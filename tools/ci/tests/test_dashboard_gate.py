@@ -247,20 +247,42 @@ class DashboardGateTest(unittest.TestCase):
                             "frontend\n",
                         )
 
-    def test_dashboard_cache_only_stores_npm_downloads(self) -> None:
-        workflow = yaml.safe_load(DASHBOARD_WORKFLOW.read_text(encoding="utf-8"))
-        steps = workflow["jobs"]["dashboard-test"]["steps"]
-        npm_caches = [
-            step["with"]
-            for step in steps
-            if step.get("uses", "").startswith("actions/cache@")
-            and "~/.npm" in step["with"]["path"]
-        ]
+    def _assert_dashboard_caches(self, steps: list[dict]) -> None:
+        npm_caches = []
+        for step in steps:
+            action = step.get("uses", "").partition("@")[0]
+            if action not in {
+                "actions/cache",
+                "actions/cache/restore",
+                "actions/cache/save",
+            }:
+                continue
+            cache = step["with"]
+            self.assertNotIn("dashboard/frontend/node_modules", cache["path"])
+            if action == "actions/cache" and "~/.npm" in cache["path"]:
+                npm_caches.append(cache)
+
         self.assertEqual(len(npm_caches), 1)
         self.assertEqual(npm_caches[0]["path"].strip(), "~/.npm")
         self.assertIn(
             "hashFiles('dashboard/frontend/package-lock.json')", npm_caches[0]["key"]
         )
+
+    def test_dashboard_cache_only_stores_npm_downloads(self) -> None:
+        workflow = yaml.safe_load(DASHBOARD_WORKFLOW.read_text(encoding="utf-8"))
+        self._assert_dashboard_caches(workflow["jobs"]["dashboard-test"]["steps"])
+
+    def test_dashboard_rejects_separate_node_modules_cache(self) -> None:
+        workflow = yaml.safe_load(DASHBOARD_WORKFLOW.read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["dashboard-test"]["steps"]
+        steps.append(
+            {
+                "uses": "actions/cache@v4",
+                "with": {"path": "dashboard/frontend/node_modules", "key": "installed"},
+            }
+        )
+        with self.assertRaisesRegex(AssertionError, "dashboard/frontend/node_modules"):
+            self._assert_dashboard_caches(steps)
 
     def test_dashboard_workflow_reuses_the_browser_make_target(self) -> None:
         workflow = DASHBOARD_WORKFLOW.read_text(encoding="utf-8")
