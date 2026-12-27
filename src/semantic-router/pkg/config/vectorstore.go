@@ -194,30 +194,36 @@ type QdrantVectorStoreConfig struct {
 
 // Validate checks the vector store configuration for errors.
 func (c *VectorStoreConfig) Validate() error {
-	return c.validate(false, false)
+	return c.validate(false)
 }
 
-func (c *VectorStoreConfig) validate(deferBackend, deferMetadata bool) error {
+// deferVectorStoreReference applies only to unexpanded values during preflight.
+func deferVectorStoreReference(value string, preflight bool) bool {
+	return preflight && len(EnvironmentReferenceNames(value)) > 0
+}
+
+func (c *VectorStoreConfig) validate(preflight bool) error {
 	if !c.Enabled {
 		return nil
 	}
+	deferBackend := deferVectorStoreReference(c.BackendType, preflight)
 	if !deferBackend {
 		if err := validateVectorStoreBackendType(c.BackendType); err != nil {
 			return err
 		}
 	}
-	if !deferMetadata {
+	if !deferVectorStoreReference(c.MetadataStore, preflight) {
 		if err := validateVectorStoreMetadataStore(c); err != nil {
 			return err
 		}
 	}
-	if err := validateVectorStoreSupportedFormats(c.SupportedFormats); err != nil {
+	if err := validateVectorStoreSupportedFormats(c.SupportedFormats, preflight); err != nil {
 		return err
 	}
 	if deferBackend {
 		return nil
 	}
-	return validateVectorStoreBackendConfig(c)
+	return validateVectorStoreBackendConfig(c, preflight)
 }
 
 // VectorStoreFormatExtension normalizes a supported_formats entry to a
@@ -234,8 +240,11 @@ func VectorStoreFormatExtension(format string) string {
 // vectorstore.ExtractText can read.
 var VectorStoreTextFormats = []string{".txt", ".md", ".json", ".csv", ".html", ".htm"}
 
-func validateVectorStoreSupportedFormats(formats []string) error {
+func validateVectorStoreSupportedFormats(formats []string, preflight bool) error {
 	for _, format := range formats {
+		if deferVectorStoreReference(format, preflight) {
+			continue
+		}
 		if !slices.Contains(VectorStoreTextFormats, VectorStoreFormatExtension(format)) {
 			return fmt.Errorf(
 				"vector_store.supported_formats must contain only '%s', got '%s'",
@@ -261,14 +270,14 @@ func validateVectorStoreBackendType(backendType string) error {
 	}
 }
 
-func validateVectorStoreBackendConfig(c *VectorStoreConfig) error {
+func validateVectorStoreBackendConfig(c *VectorStoreConfig, preflight bool) error {
 	switch c.BackendType {
 	case "milvus":
 		return validateMilvusVectorStoreConfig(c)
 	case "valkey":
 		return validateValkeyVectorStoreConfig(c)
 	case "llama_stack":
-		return validateLlamaStackVectorStoreConfig(c)
+		return validateLlamaStackVectorStoreConfig(c, preflight)
 	case "qdrant":
 		return validateQdrantVectorStoreConfig(c)
 	default:
@@ -303,12 +312,15 @@ func validateValkeyVectorStoreConfig(c *VectorStoreConfig) error {
 	return nil
 }
 
-func validateLlamaStackVectorStoreConfig(c *VectorStoreConfig) error {
+func validateLlamaStackVectorStoreConfig(c *VectorStoreConfig, preflight bool) error {
 	if c.LlamaStack == nil {
 		return fmt.Errorf("vector_store.llama_stack configuration is required when backend_type is 'llama_stack'")
 	}
 	if c.LlamaStack.Endpoint == "" {
 		return fmt.Errorf("vector_store.llama_stack.endpoint is required")
+	}
+	if deferVectorStoreReference(c.LlamaStack.SearchType, preflight) {
+		return nil
 	}
 	return validateLlamaStackVectorStoreSearchType(c.LlamaStack.SearchType)
 }

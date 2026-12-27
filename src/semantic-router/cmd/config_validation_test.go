@@ -534,3 +534,26 @@ func TestValidateConfigVectorStoreMetadataEnvironment(t *testing.T) {
 		t.Fatalf("status %d, report %+v: preflight must preserve the metadata store reference", status, report)
 	}
 }
+
+func TestValidateConfigVectorStoreFieldEnvironment(t *testing.T) {
+	t.Setenv("VSR_FMT_TEST", "invalid")
+	t.Setenv("VSR_SEARCH_TEST", "invalid")
+	base := strings.NewReplacer("CONDITION", "wants_text", "OUTPUT", "").Replace(outputValidationConfig) + "\nglobal:\n  stores:\n    vector_store:\n      enabled: true\n"
+	for _, tt := range []struct{ name, fields, wantError string }{
+		{"formats", "      backend_type: memory\n      supported_formats: ['${VSR_FMT_TEST:-.md}', '.txt']\n", ""},
+		{"format sibling", "      backend_type: memory\n      supported_formats: ['${VSR_FMT_TEST:-.md}', '.pdf']\n", "got '.pdf'"},
+		{"search", "      backend_type: llama_stack\n      llama_stack:\n        endpoint: http://127.0.0.1:8321\n        search_type: '${VSR_SEARCH_TEST:-vector}'\n", ""},
+		{"missing endpoint", "      backend_type: llama_stack\n      llama_stack:\n        search_type: '${VSR_SEARCH_TEST:-vector}'\n", "vector_store.llama_stack.endpoint is required"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, report := runValidation(t, base+tt.fields)
+			if tt.wantError == "" {
+				if status != 0 || !report.Valid || report.Error != "" {
+					t.Fatalf("status %d, report %+v", status, report)
+				}
+			} else if status != 1 || report.Valid || !strings.Contains(report.Error, tt.wantError) {
+				t.Fatalf("status %d, report %+v, want %q", status, report, tt.wantError)
+			}
+		})
+	}
+}

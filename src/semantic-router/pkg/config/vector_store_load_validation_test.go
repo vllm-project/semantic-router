@@ -243,3 +243,77 @@ func TestVectorStoreMetadataEnvironmentStartup(t *testing.T) {
 		})
 	}
 }
+
+func TestVectorStoreFieldEnvironmentPreflight(t *testing.T) {
+	t.Setenv("VSR_FMT_TEST", ".pdf")
+	t.Setenv("VSR_SEARCH_TEST", "invalid")
+	const formats = "backend_type: memory\n      supported_formats: ['${VSR_FMT_TEST:-.md}', '.txt']"
+	const search = "backend_type: llama_stack\n      llama_stack:\n        endpoint: http://127.0.0.1:8321\n        search_type: '${VSR_SEARCH_TEST:-vector}'"
+	for _, tt := range []struct{ name, fields, wantError, wantRef string }{
+		{"formats", formats, "", "${VSR_FMT_TEST:-.md}"},
+		{"format sibling", strings.Replace(formats, ".txt", ".pdf", 1), "got '.pdf'", ""},
+		{"search", search, "", "${VSR_SEARCH_TEST:-vector}"},
+		{"missing endpoint", strings.Replace(search, "        endpoint: http://127.0.0.1:8321\n", "", 1), "vector_store.llama_stack.endpoint is required", ""},
+		{"invalid concrete search", strings.Replace(search, "${VSR_SEARCH_TEST:-vector}", "invalid", 1), "vector_store.llama_stack.search_type must be", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := ParseYAMLBytesWithoutEnvExpansion([]byte(strings.Replace(findVectorStoreBaseConfig, "%s", tt.fields, 1)))
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("load error = %v, want %q", err, tt.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if tt.name == "formats" {
+				got = cfg.VectorStore.SupportedFormats[0]
+			} else {
+				got = cfg.VectorStore.LlamaStack.SearchType
+			}
+			if got != tt.wantRef {
+				t.Fatalf("preflight value = %q, want %q", got, tt.wantRef)
+			}
+		})
+	}
+}
+
+func TestVectorStoreFieldEnvironmentStartup(t *testing.T) {
+	for _, tt := range []struct{ name, variable, fields, wantDefault, wantError string }{
+		{"formats", "VSR_FMT_TEST", "backend_type: memory\n      supported_formats: ['${VSR_FMT_TEST:-.md}', '.txt']", ".md", "vector_store.supported_formats must contain only"},
+		{"search", "VSR_SEARCH_TEST", "backend_type: llama_stack\n      llama_stack:\n        endpoint: http://127.0.0.1:8321\n        search_type: '${VSR_SEARCH_TEST:-vector}'", "vector", "vector_store.llama_stack.search_type must be"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(tt.variable, "")
+			if err := os.Unsetenv(tt.variable); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(strings.Replace(findVectorStoreBaseConfig, "%s", tt.fields, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Parse(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if tt.name == "formats" {
+				got = cfg.VectorStore.SupportedFormats[0]
+			} else {
+				got = cfg.VectorStore.LlamaStack.SearchType
+			}
+			if got != tt.wantDefault {
+				t.Fatalf("startup value = %q, want %q", got, tt.wantDefault)
+			}
+			for _, v := range []string{"invalid", "${OTHER_REFERENCE}"} {
+				t.Setenv(tt.variable, v)
+				_, err = Parse(path)
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("startup value %q: error = %v, want %q", v, err, tt.wantError)
+				}
+			}
+		})
+	}
+}
