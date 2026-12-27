@@ -122,6 +122,21 @@ def _view(module: nn.Module, make: Callable[[nn.Linear], nn.Module]) -> nn.Modul
     return view
 
 
+def shared_view(module: nn.Module) -> nn.Module:
+    """``module``'s containers copied around the same leaf modules, so that wrapping a leaf in the view leaves the
+    module as it is; every weight is shared."""
+    if not module._modules:
+        return module
+    view = copy.copy(module)
+    view._parameters = dict(module._parameters)
+    view._buffers = dict(module._buffers)
+    view._modules = type(module._modules)(
+        (name, None if child is None else shared_view(child))
+        for name, child in module._modules.items()
+    )
+    return view
+
+
 def linear_bytes(module: nn.Module) -> int:
     """Bytes the view's reduced linear layers hold (shared parameters excluded)."""
     total = 0
