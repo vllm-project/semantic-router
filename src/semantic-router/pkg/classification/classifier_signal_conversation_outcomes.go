@@ -15,10 +15,15 @@ type TurnOutcome struct {
 	// InterruptedTurn is whether the user stopped the assistant since it last
 	// spoke, as the harness marks it in the conversation.
 	InterruptedTurn bool
-	// RepeatedInstruction is whether the current user instruction repeats the
-	// instruction before it.
-	RepeatedInstruction bool
+	// InstructionRepeats is how many times in a row the current user
+	// instruction has been sent again: 1 when it repeats the instruction
+	// before it, 2 when that one was a repeat too, up to
+	// maxInstructionRepeats.
+	InstructionRepeats int
 }
+
+// maxInstructionRepeats is how far back a repeated instruction is followed.
+const maxInstructionRepeats = 16
 
 // TurnOutcomeScan reads a conversation's TurnOutcome in order. Live routing
 // and the classify API feed it the same messages, so both read the same
@@ -27,8 +32,9 @@ type TurnOutcomeScan struct {
 	tests       TestRunCount
 	lastTest    TestRunStatus
 	interrupted bool
-	previous    string
-	current     string
+	// instructions are the user instructions read so far, the current one
+	// last.
+	instructions []string
 }
 
 // User reads a user message's text. A message that carries tool results
@@ -42,7 +48,7 @@ func (s *TurnOutcomeScan) User(text string, withToolResults bool) {
 	}
 	s.tests, s.lastTest = TestRunCount{}, TestRunUnknown
 	if strings.TrimSpace(text) != "" {
-		s.previous, s.current = s.current, text
+		s.instructions = append(s.instructions, text)
 	}
 }
 
@@ -63,10 +69,20 @@ func (s *TurnOutcomeScan) ToolResult(text string) {
 // Outcome is the facts of the messages read so far.
 func (s *TurnOutcomeScan) Outcome() TurnOutcome {
 	return TurnOutcome{
-		FailedTestRuns:      s.tests.Failed,
-		InterruptedTurn:     s.interrupted,
-		RepeatedInstruction: SameInstruction(s.previous, s.current),
+		FailedTestRuns:     s.tests.Failed,
+		InterruptedTurn:    s.interrupted,
+		InstructionRepeats: s.repeats(),
 	}
+}
+
+// repeats counts the instructions right before the current one that say the
+// same as it.
+func (s *TurnOutcomeScan) repeats() int {
+	current, count := len(s.instructions)-1, 0
+	for index := current - 1; index >= 0 && count < maxInstructionRepeats && SameInstruction(s.instructions[index], s.instructions[current]); index-- {
+		count++
+	}
+	return count
 }
 
 // TestRunCount is the failed_test_result fact: the test runs of the current

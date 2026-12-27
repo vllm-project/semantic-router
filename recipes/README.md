@@ -48,9 +48,9 @@ Every recipe serves every harness the Router recognizes with one configuration, 
 ## Engine mode
 
 The decision models are filed by provider, the org that publishes them. vLLM Semantic Router's own
-(`decision-models/vllm-sr/`) are the current generation, the Decision 3.x and Vela 3.x families; other providers' open
-decision models go beside them. Each file says which platforms are verified; its numbers (revision, parameters,
-memory, question types, modalities) are read from the runtime's catalogs at build time.
+(`decision-models/vllm-sr/`) are the current generation, the Decision 3.x, Vela 3.x and MOBIUS families; other
+providers' open decision models go beside them. Each file says which platforms are verified; its numbers (revision,
+parameters, memory, question types, modalities) are read from the runtime's catalogs at build time.
 
 The judgment sets: [agent turn reading](judgments/agent-turn-reading/judgment.yaml),
 [guardrails](judgments/guardrails/judgment.yaml), [image and video moderation](judgments/image-video-moderation/judgment.yaml),

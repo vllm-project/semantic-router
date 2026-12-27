@@ -138,6 +138,7 @@ def test_models_describe_both_models_and_the_plugins(client):
     assert engines["example_counts"]["outputs"] == ["hidden"]
     assert {name: card["auto_priority"] for name, card in engines.items()} == {
         "example_counts": None,
+        "llamacpp": None,
         "native": 0,
         "onnxruntime": None,
         "vllm": None,

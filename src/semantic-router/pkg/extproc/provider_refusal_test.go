@@ -1,11 +1,14 @@
 package extproc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
 
 // claudeCodeRefusalNote is the note Claude Code 2.1.284 sends, as a user
@@ -59,9 +63,39 @@ func writeAnthropicRefusal(w http.ResponseWriter, stream, late bool) {
 	}
 }
 
+// writeAnthropicLongThinking streams a thinking block with its text left out,
+// as Claude sends it unless the request asks for a summary, and answers once
+// thought is closed.
+func writeAnthropicLongThinking(w http.ResponseWriter, r *http.Request, thought <-chan struct{}) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	write := func(events ...map[string]any) {
+		for _, event := range events {
+			data, _ := json.Marshal(event)
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], data)
+		}
+		w.(http.Flusher).Flush()
+	}
+	write(map[string]any{"type": "message_start", "message": map[string]any{
+		"id": "msg-thinks", "type": "message", "role": "assistant", "model": "think-long-model", "content": []any{},
+		"stop_reason": nil, "stop_sequence": nil, "usage": map[string]any{"input_tokens": 200, "output_tokens": 1},
+	}}, map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "thinking", "thinking": "", "signature": ""}})
+	select {
+	case <-thought:
+	case <-r.Context().Done():
+		return
+	}
+	write(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "signature_delta", "signature": "c2lnbmVk"}},
+		map[string]any{"type": "content_block_stop", "index": 0},
+		map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "text", "text": ""}},
+		map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "text_delta", "text": "Here is the check"}},
+		map[string]any{"type": "content_block_stop", "index": 1},
+		map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 900}},
+		map[string]any{"type": "message_stop"})
+}
+
 // refusalModels are Claude models that refuse, before any of the answer and
-// after part of it, another Claude model, all published by Anthropic, and an
-// OpenAI model that answers.
+// after part of it, one that thinks for long and answers, another Claude
+// model, all published by Anthropic, and an OpenAI model that answers.
 const refusalModels = `    - name: other-chat
       provider_model_id: chat-only
       api_format: openai
@@ -77,6 +111,11 @@ const refusalModels = `    - name: other-chat
       api_format: messages
       publisher: Anthropic
       backend_refs: [{name: fake-refuse-late-msg, endpoint: BACKEND, protocol: http, provider: anthropic}]
+    - name: think-long-msg
+      provider_model_id: think-long-model
+      api_format: messages
+      publisher: Anthropic
+      backend_refs: [{name: fake-think-long-msg, endpoint: BACKEND, protocol: http, provider: anthropic}]
     - name: sibling-msg
       provider_model_id: sibling-model
       api_format: messages
@@ -87,6 +126,7 @@ const refusalModels = `    - name: other-chat
 const refusalSignals = `        - {name: refuseswitch, operator: OR, keywords: ["REFUSESWITCH"], case_sensitive: true}
         - {name: refusepass, operator: OR, keywords: ["REFUSEPASS"], case_sensitive: true}
         - {name: refuselate, operator: OR, keywords: ["REFUSELATE"], case_sensitive: true}
+        - {name: thinklong, operator: OR, keywords: ["THINKLONG"], case_sensitive: true}
 `
 
 // refusalDecisions route to a refusing Claude model, then its sibling and
@@ -107,6 +147,12 @@ const refusalDecisions = `      - name: refuseswitch
         priority: 220
         rules: {operator: AND, conditions: [{type: keyword, name: refuselate}]}
         modelRefs: [{model: refuse-late-msg}, {model: other-chat}]
+        fallback: {enabled: true, max_attempts: 2}
+        on_refusal: switch_vendor
+      - name: thinklong
+        priority: 220
+        rules: {operator: AND, conditions: [{type: keyword, name: thinklong}]}
+        modelRefs: [{model: think-long-msg}, {model: other-chat}]
         fallback: {enabled: true, max_attempts: 2}
         on_refusal: switch_vendor
 `
@@ -168,6 +214,50 @@ func TestAStreamRefusedBeforeItsAnswerIsAskedOfAnotherVendor(t *testing.T) {
 	require.NotContains(t, string(call.body), "refusal")
 	require.Equal(t, headers.FinishReasonRefusalRetried, call.header.Get(headers.VSRFinishReason))
 	require.Equal(t, "other-chat", call.header.Get(headers.VSRSelectedModel))
+}
+
+// Under switch_vendor a stream waits for its answer only until the model
+// starts to think: the client reads it while the model thinks, which can take
+// minutes, and not once the thinking is over.
+func TestAStreamReachesItsClientWhileTheModelThinks(t *testing.T) {
+	h := newServedModelHarness(t, withRefusals)
+	h.backend.thought = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	plan, err := h.engine.Plan(ctx, &routing.Request{Header: routing.Header{
+		{Name: ":method", Value: "POST"},
+		{Name: ":path", Value: "/v1/messages"},
+		{Name: ":authority", Value: "router"},
+		{Name: ":scheme", Value: "http"},
+		{Name: "content-type", Value: "application/json"},
+		{Name: "anthropic-version", Value: "2023-06-01"},
+	}, Body: []byte(messagesBody(t, true, agentUserText("THINKLONG explain the check")))})
+	require.NoError(t, err)
+	require.Nil(t, plan.Immediate)
+	require.NotNil(t, plan.Call.Refusal, "the decision asks another vendor on a refusal")
+	started := make(chan *upstream.Result, 1)
+	go func() {
+		result, executeErr := h.set.Execute(ctx, plan.Call, looperListener)
+		if executeErr != nil {
+			result = nil
+		}
+		started <- result
+	}()
+	var result *upstream.Result
+	select {
+	case result = <-started:
+	case <-time.After(5 * time.Second):
+		close(h.backend.thought)
+		t.Fatal("the response waited for the model to finish thinking")
+	}
+	require.NotNil(t, result)
+	require.NotNil(t, result.Response)
+	close(h.backend.thought)
+	body, err := io.ReadAll(result.Response.Body)
+	require.NoError(t, err)
+	_ = result.Response.Body.Close()
+	plan.Finish(nil)
+	require.Contains(t, string(body), "Here is the check")
 }
 
 // A stream refused after its answer started reaches the client as it was

@@ -892,7 +892,10 @@ Two Prometheus counters follow the same accounting, once per settled response.
 provenance is `authoritative` or `derived`. `llm_provider_cache_responses_total{model,state}`
 counts each response under its `state`, so a response without usage counts as
 `unavailable` or `invalid` rather than as zero reads. A Router response-cache hit
-has no `provider_cache` and is counted by neither.
+has no `provider_cache` and is counted by neither. Nor are the reads the Router
+makes to [keep a prompt cached while tools run](../tutorials/plugin/prompt-cache.md#keep-a-prompt-cached-while-tools-run):
+`llm_prompt_cache_warm_reads_total{model,result}` counts those, and each is an
+outcome of the request's record.
 
 With complete usage and configured prices:
 

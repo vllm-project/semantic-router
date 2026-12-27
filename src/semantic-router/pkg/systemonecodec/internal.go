@@ -16,9 +16,9 @@ var (
 	internalBatchMembers    = memberSet("model", "states", "options", "assets")
 	internalItemMembers     = memberSet("state", "questions", "images", "videos", "roles")
 	internalQuestionMembers = memberSet("type", "instructions", "criteria", "choices", "levels", "labels", "at", "rate",
-		"over", "require_full_input", "overflow", "head", "threshold", "preset", "decision_adapter")
+		"over", "require_full_input", "overflow", "head", "tail", "value", "locale", "threshold", "preset", "decision_adapter")
 	internalOptionMembers = memberSet("deadline_ms", "return_meta", "max_tokens", "long_context")
-	assetMembers          = memberSet("type", "format", "data_base64", "part")
+	assetMembers          = memberSet("type", "format", "data_base64", "part", "pages", "read")
 )
 
 func memberSet(names ...string) map[string]bool {
