@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -98,6 +101,54 @@ class ReusableWorkflowPermissionTests(unittest.TestCase):
         )
 
         self.assertEqual(errors, [])
+
+
+class CommunityCheckoutTests(unittest.TestCase):
+    SCRIPTS = (
+        "tools/ci/community_lifecycle.py",
+        "tools/ci/community_lifecycle_github.py",
+        "tools/ci/community_lifecycle_policy.py",
+        "tools/ci/community_reviewers.py",
+    )
+
+    def test_lifecycle_checkouts_keep_their_ref_and_limit_the_file_set(self) -> None:
+        for filename, ref in (
+            ("community.yml", None),
+            ("community-labels.yml", "main"),
+        ):
+            path = REPO_ROOT / ".github" / "workflows" / filename
+            jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+            for name, job in jobs.items():
+                with self.subTest(workflow=filename, job=name):
+                    checkouts = [
+                        step
+                        for step in job["steps"]
+                        if step.get("uses", "").startswith("actions/checkout@")
+                    ]
+                    self.assertEqual(len(checkouts), 1)
+                    inputs = checkouts[0].get("with", {})
+                    self.assertEqual(inputs.get("ref"), ref)
+                    self.assertIs(inputs.get("sparse-checkout-cone-mode"), False)
+                    self.assertCountEqual(
+                        inputs["sparse-checkout"].splitlines(), self.SCRIPTS
+                    )
+
+    def test_lifecycle_cli_runs_with_only_the_checked_out_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools/ci").mkdir(parents=True)
+            for script in self.SCRIPTS:
+                shutil.copyfile(REPO_ROOT / script, root / script)
+            (root / "event.json").write_text(
+                '{"issue": {"title": "[Bug] Check a title"}}', encoding="utf-8"
+            )
+            # Keep PYTHONPATH and installed packages from masking a missing module.
+            command = ["tools/ci/community_lifecycle.py", "validate-title"]
+            subprocess.run(
+                [sys.executable, "-E", "-S", "-B", *command, "--event", "event.json"],
+                cwd=root,
+                check=True,
+            )
 
 
 class CommunityLabelSyncConcurrencyTests(unittest.TestCase):
@@ -233,11 +284,11 @@ class CommunityValidationTests(unittest.TestCase):
         self.assertIn("contains(github.event.comment.body, '/assign')", condition)
         self.assertIn("contains(github.event.comment.body, '/unassign')", condition)
         self.assertIn("GH_TOKEN", sync["env"])
-        self.assertTrue(
-            any(
-                str(step.get("uses", "")) == "actions/checkout@v4" for step in following
-            )
+        checkout = next(
+            step for step in following if step.get("uses") == "actions/checkout@v4"
         )
+        self.assertLess(following.index(checkout), following.index(sync))
+        self.assertEqual(" ".join(checkout["if"].split()), condition)
 
     def test_three_assignment_jobs_queue_without_replacing_pending_work(self) -> None:
         concurrency = self.data["jobs"]["issue-manager"]["concurrency"]

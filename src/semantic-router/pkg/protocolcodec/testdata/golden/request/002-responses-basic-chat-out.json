@@ -3,7 +3,6 @@
   "messages": [
     {
       "content": "hello",
-      "id": "msg_1",
       "role": "user"
     }
   ],

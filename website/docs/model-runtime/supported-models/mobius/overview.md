@@ -45,15 +45,41 @@ vela3-fast; each model page shows the configuration.
 
 ## Serving
 
-Requests stay whole in the batcher: a forward packs whole requests up to
-`--max-num-batched-tokens`, and no forward reads a state twice. 16,384-token
-forwards answer about 3.4 requests a second on one MI300X at one request in
-flight
-([throughput record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-throughput.md)).
+A forward packs whole requests up to `--max-num-batched-tokens`. A request of
+more tokens runs in several forwards that read its state once, and shorter
+requests run in between, so a request of thousands of questions does not hold
+the GPU. No forward reads a state twice. 16,384-token
+forwards answer about 4.8 requests of a few questions a second on one MI300X at
+one request in flight
+([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-many-questions.md)).
 
 ```bash title="16,384-token forwards"
-vllm-sr serve vllm-sr/mobius-1 -e --platform rocm --max-num-batched-tokens 16384 --max-num-seqs 64
+vllm-sr serve vllm-sr/mobius-1 -e --platform rocm --max-num-batched-tokens 16384 --max-num-seqs 1024
 ```
+
+### Many questions about one input
+
+A request takes up to 4,096 questions. Its state is encoded once whatever their
+number, and each question adds only its own tokens.
+
+The median time to answer N questions about a 2,000-token text, in BF16 with the
+settings above:
+
+| Questions | One MI300X | One MI325X |
+| --- | --- | --- |
+| 1 | 185 ms | 157 ms |
+| 8 | 232 ms | 195 ms |
+| 128 | 967 ms | 808 ms |
+| 1,024 | 5.0 s | 4.1 s |
+| 2,048 | 9.9 s | 8.2 s |
+| 4,096 | 19.8 s | — |
+
+Up to 128 questions, the model reads a list of the request's questions in front
+of the state, so an answer can depend on what else is asked. A request of more
+questions has no list: each question is read on its own, as if it were asked
+alone. On labelled tasks this is as accurate as asking one question a request,
+and more accurate than listing a thousand
+([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-many-questions.md)).
 
 ## Requests: the `mobius/1.0` extension
 
@@ -107,7 +133,8 @@ and every other question is still answered.
 
 | Limit | Value |
 | --- | --- |
-| Questions per request | 1 to 128 |
+| Questions per request | 1 to 4,096 |
+| Tokens: the state and every question | 524,288 |
 | Options, labels | 1 to 255; score levels 1 to 10 |
 | Positions: the state and its longest question | 65,536 tokens |
 | Images in front of the state (images, PDF pages and video frames) | 64 |
