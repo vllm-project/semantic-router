@@ -236,6 +236,8 @@ def _install_fused_questions(layer: Qwen3_5Layer) -> None:
             return eager(hidden_states, *args)
         try:
             return fused(hidden_states, *args)
+        except torch.OutOfMemoryError:  # as ``run_fused``
+            raise
         except RuntimeError:
             if torch.cuda.is_current_stream_capturing():
                 raise

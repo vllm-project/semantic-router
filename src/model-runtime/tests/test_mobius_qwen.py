@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import math
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -17,7 +19,7 @@ from vllm_srun.families.mobius import family, qwen_layout
 from vllm_srun.families.mobius.bases import QuestionList
 from vllm_srun.families.mobius.family import MobiusFamily
 from vllm_srun.families.mobius.prompt import header
-from vllm_srun.plugins.base import PackageRef
+from vllm_srun.plugins.base import PackageRef, SurfaceRequest
 from vllm_srun.runtime import Runtime
 from vllm_srun.testing.mobius import write_qwen_fixture, write_segment_extensions
 
@@ -437,3 +439,69 @@ def test_a_package_says_how_it_lists_questions(value, rule) -> None:
             QuestionList.of(value, groups=True)
     else:
         assert QuestionList.of(value, groups=True) == rule
+
+
+KINDS = {
+    "core": CORE,
+    "branches": {k: v for k, v in ASKED.items() if v["type"] in ("verify", "relation")},
+    "both": ASKED,
+}
+
+
+def plain(read):
+    """A read's numbers, its tensors as lists."""
+    if isinstance(read, torch.Tensor):
+        return read.tolist()
+    return [plain(part) for part in read] if isinstance(read, list | tuple) else read
+
+
+def test_a_state_kept_for_one_request_is_shared_with_no_other(
+    runtimes, monkeypatch
+) -> None:
+    """Requests about the same text in one batch: those the engine keeps a state for read it by themselves, find it
+    again for their extension branches and leave nothing behind; the others share one encoding.
+    """
+    model = runtimes["all"].lookup(None).model
+    contexts = model.engine_model.contexts
+    body = {"state": EXTENSION_STATE, "roles": ROLES}
+
+    def planned(questions):
+        request = SurfaceRequest(
+            "decisions", {**body, "questions": questions}, None, False, time.monotonic()
+        )
+        return model.plan_surface("decisions", request).items
+
+    alone = {name: model.run(planned(asked)) for name, asked in KINDS.items()}
+    held = len(contexts)
+    branched, segmented = batches(model, monkeypatch)
+    for first, second in itertools.product(KINDS, repeat=2):
+        branched.clear(), segmented.clear()
+        one, two = planned(KINDS[first]), planned(KINDS[second])
+        reads = model.run([*one, *two])
+        assert close(plain(reads), plain([*alone[first], *alone[second]]), 1e-4)
+        assert len(contexts) == held, (first, second)
+        mixed = [name for name in (first, second) if name == "both"]
+        texts = [state for batch in branched for state in batch.states]
+        assert len(texts) == len(mixed) + ("core" in (first, second)), (first, second)
+        # Behind a state its core questions left with the engine, a request's branches take none of its rows again.
+        named = [key for tree in segmented for key in tree.keys if key is not None]
+        assert len(named) == len(set(named)) == len(mixed)
+
+
+def test_segments_are_for_a_core_that_reads_in_both_directions(
+    packages, tmp_path
+) -> None:
+    package = tmp_path / "causal"
+    shutil.copytree(packages["plain"], package)
+    path = package / "decision_config.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "mode": "causal"}))
+    with pytest.raises(PackageError, match="read in both directions"):
+        MobiusFamily().verify(PackageRef(root=package))
+    shutil.rmtree(package / "extensions")
+    runtime = start(package)
+    try:
+        engine = runtime.lookup(None).model.engine_model
+        assert engine.backbone.layout == "causal" and not engine.supports_segments
+        assert call(runtime, {"state": STATE, "questions": QUESTIONS})["answers"]
+    finally:
+        runtime.stop()

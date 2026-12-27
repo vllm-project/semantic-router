@@ -368,7 +368,16 @@ def test_images_and_videos_answer_alike_in_the_static_layout(
     monkeypatch.setattr(
         engine, "_segments_by_level", lambda *batch: levels.append(batch)
     )
+    placed, tracked = engine._placed, []
+
+    def seen(*args):
+        tracked.append(not torch.is_inference_mode_enabled())
+        return placed(*args)
+
+    monkeypatch.setattr(engine, "_placed", seen)
     got = [call(runtime, one)["answers"] for one in asked]
+    # The tower runs as every other forward does, in inference mode.
+    assert tracked and not any(tracked)
     assert not levels
     assert all(close(g, w, 1e-3) for g, w in zip(got, want, strict=True))
     assert all({k: got[i][k] for k in CORE} == got[0] for i in (1, 3))

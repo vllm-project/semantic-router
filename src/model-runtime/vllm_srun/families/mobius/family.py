@@ -356,6 +356,11 @@ class MobiusFamily(ModelFamily):
             _core(root, base),
             segmented=base.segments,
         )
+        placed = next((p for p in packages.values() if p.design), None)
+        if placed is not None and decision["mode"] != LAYOUTS[0]:
+            raise PackageError(
+                f"extensions/{placed.name} continues a state read in both directions, and the core's mode is {decision['mode']}"
+            )
         loaded = [*CONFIG_FILES, "model.safetensors.index.json", "readout.safetensors"]
         loaded += [path.name for path in weights]
         loaded += [name for package in packages.values() for name in package.files()]
@@ -708,12 +713,16 @@ class MobiusState:
     fork: tuple[str, int] | None = None
     media: ImageInputs | None = field(default=None, compare=False)
     blocks: int = field(default=0, compare=False)
+    # Core questions and extension branches both continue from it, in forwards of their own: the engine keeps it between them.
+    kept: bool = field(default=False, compare=False)
     serial: int = field(default_factory=itertools.count().__next__, compare=False)
 
     @property
     def key(self) -> Hashable:
-        """What lets two requests share one encoding of the state: an equal record and no images."""
-        return self if self.media is None else self.serial
+        """What lets two requests share one encoding of the state: an equal record, no images, and nothing left to
+        read behind it in a later forward, for which the engine keeps it under the request's own ``serial``.
+        """
+        return self if self.media is None and not self.kept else self.serial
 
 
 @dataclass(frozen=True)
@@ -1941,9 +1950,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         self, items: list[MobiusItem], indices: Sequence[int], out: list[Read]
     ) -> None:
         """One forward over the items at ``indices``, grouped by state; their reads go to ``out``."""
-        groups: dict[Hashable, list[int]] = {}
-        for index in indices:
-            groups.setdefault(items[index].state.key, []).append(index)
+        groups = self._groups(items, indices)
         if self.segmented and any(items[i].extension is not None for i in indices):
             self._segmented(items, groups, out)
             return
@@ -2006,6 +2013,21 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
             if item.pointer and found is not None and found.shape[0]:
                 tokens = heads.pointer(found, hidden[k])
             out[index] = (heads.probabilities(hidden[k], len(item.keys)), tokens)
+
+    def _groups(
+        self, items: Sequence[MobiusItem], indices: Sequence[int]
+    ) -> dict[Hashable, list[int]]:
+        """The items at ``indices`` by the encoding of a state they share. A request whose blocks are not all here shares
+        its state with no other: the engine keeps it for the rest under a key of the request's own (``_kept_key``).
+        """
+        here = Counter(items[index].state.serial for index in indices)
+        groups: dict[Hashable, list[int]] = {}
+        for index in indices:
+            state = items[index].state
+            whole = here[state.serial] >= state.blocks
+            key = state.key if whole else self._kept_key(state)
+            groups.setdefault(key, []).append(index)
+        return groups
 
     def _kept_key(self, state: MobiusState) -> Hashable:
         """What the engine keeps a state under between the forwards of a request. Rows behind a kept state run as
@@ -2205,10 +2227,16 @@ def _windows(
 
 
 def _counted(items: Sequence[MobiusItem]) -> list[MobiusItem]:
-    """``items`` whose states know how many blocks branch from them, whichever types those answer."""
+    """``items`` whose states know how many blocks branch from them, whichever types those answer, and whether core
+    questions and extension branches both do (``MobiusState.kept``)."""
     counts = Counter(item.state.key for item in items)
+    core = {item.state.key for item in items if item.extension is None}
+    extended = {item.state.key for item in items if item.extension is not None}
     states = {item.state.key: item.state for item in items}
-    states = {key: replace(state, blocks=counts[key]) for key, state in states.items()}
+    states = {
+        key: replace(state, blocks=counts[key], kept=key in core and key in extended)
+        for key, state in states.items()
+    }
     return [replace(item, state=states[item.state.key]) for item in items]
 
 

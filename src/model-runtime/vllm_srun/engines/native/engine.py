@@ -1019,6 +1019,8 @@ class NativeEngineModel(EngineModel):
     def supports_segments(self) -> bool:
         return bool(
             getattr(self.backbone, "state_once", False)
+            # Segments read a state in both directions (``models/segments.py``).
+            and getattr(self.backbone, "layout", None) == PREFIX_BIDIR
             and hasattr(self.backbone, "forward_level")
             and getattr(self.backbone, "split", None) is None
         )
@@ -1135,7 +1137,8 @@ class NativeEngineModel(EngineModel):
             ids, parent = batch.ids[index], batch.parents[index]
             shows = batch.media[index] if batch.media else None
             if parent is None and shows is not None:
-                place, starts[index], features = self._placed(backbone, ids, shows)
+                with torch.inference_mode(), self.autocast():
+                    place, starts[index], features = self._placed(backbone, ids, shows)
                 shown += features
                 positions = place.numpy()
             else:

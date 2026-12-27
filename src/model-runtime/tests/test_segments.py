@@ -453,3 +453,27 @@ def test_a_full_device_switches_off_no_fused_layer(monkeypatch, error):
     with pytest.raises(torch.OutOfMemoryError):
         fast.run_fused(layer, lambda hidden: "eager", hidden)
     assert not layer._fused_failed
+
+
+@pytest.mark.parametrize("error", [torch.OutOfMemoryError, RuntimeError])
+def test_a_full_device_switches_off_no_question_pass(monkeypatch, error):
+    """The question passes of a loop, as ``run_fused``."""
+
+    def fail(layer, hidden):
+        raise error("no")
+
+    monkeypatch.setattr(fast, "fused_applies", lambda hidden: True)
+    monkeypatch.setattr(fast, "_qwen3_5_questions", fail)
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
+    layer = SimpleNamespace(
+        _fused_failed=set(), forward_questions=lambda hidden: "eager"
+    )
+    fast._install_fused_questions(layer)
+    hidden = torch.zeros(1, 3, 4)
+    if error is RuntimeError:
+        assert layer.forward_questions(hidden) == "eager"
+        assert layer._fused_failed == {("questions", (1, 3, 4))}
+        return
+    with pytest.raises(torch.OutOfMemoryError):
+        layer.forward_questions(hidden)
+    assert not layer._fused_failed
