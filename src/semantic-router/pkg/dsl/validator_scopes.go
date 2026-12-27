@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
@@ -108,7 +109,7 @@ func (v *Validator) checkCandidateRequirements(requirements *config.CandidateReq
 func (v *Validator) checkDuplicateLocalNames() {
 	seenSignal := make(map[string]Position)
 	for _, signal := range v.prog.Signals {
-		key := signal.SignalType + "/" + signal.Name
+		key := signal.SignalType + "/" + strings.TrimSpace(signal.Name)
 		if first, exists := seenSignal[key]; exists {
 			v.addDiag(DiagError, signal.Pos,
 				fmt.Sprintf("%s signal %q is declared more than once (first declaration at %s)", signal.SignalType, signal.Name, first), nil)
@@ -118,11 +119,12 @@ func (v *Validator) checkDuplicateLocalNames() {
 	}
 	seenRoute := make(map[string]Position)
 	for _, route := range v.prog.Routes {
-		if first, exists := seenRoute[route.Name]; exists {
+		key := strings.TrimSpace(route.Name)
+		if first, exists := seenRoute[key]; exists {
 			v.addDiag(DiagError, route.Pos,
 				fmt.Sprintf("decision %q is declared more than once (first declaration at %s)", route.Name, first), nil)
 			continue
 		}
-		seenRoute[route.Name] = route.Pos
+		seenRoute[key] = route.Pos
 	}
 }

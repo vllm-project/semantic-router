@@ -1,6 +1,7 @@
 package dsl
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -82,5 +83,72 @@ RECIPE beta {
 	}
 	if reportsDuplicate(t, diags, "dup") || reportsDuplicate(t, diags, `"r"`) {
 		t.Fatalf("different recipe scopes must not conflict: %v", diags)
+	}
+}
+
+func TestDuplicateLocalNamesTrimWhitespace(t *testing.T) {
+	for _, scope := range []struct {
+		name   string
+		wrap   string
+		second Position
+		first  Position
+	}{
+		{"root", "%s\n%s", Position{Line: 2, Column: 1}, Position{Line: 1, Column: 1}},
+		{"recipe", "RECIPE alpha {\n  %s\n  %s\n}", Position{Line: 3, Column: 3}, Position{Line: 2, Column: 3}},
+	} {
+		for _, kind := range []struct {
+			name   string
+			first  string
+			second string
+		}{
+			{"signal", `SIGNAL metadata "%s" { key: "tenant" predicate: { equals: "a" } }`, `SIGNAL metadata "%s" { key: "tenant" predicate: { equals: "b" } }`},
+			{"route", `ROUTE "%s" { PRIORITY 10 MODEL "m" }`, `ROUTE "%s" { PRIORITY 20 MODEL "m" }`},
+		} {
+			for _, whitespace := range []struct {
+				name  string
+				value string
+			}{
+				{"trailing", "dup "},
+				{"leading_unicode", "\u2003dup"},
+			} {
+				t.Run(scope.name+"/"+kind.name+"/"+whitespace.name, func(t *testing.T) {
+					input := fmt.Sprintf(scope.wrap, fmt.Sprintf(kind.first, "dup"), fmt.Sprintf(kind.second, whitespace.value))
+					diags, errs := Validate(input)
+					if len(errs) != 0 {
+						t.Fatalf("unexpected parse errors: %v", errs)
+					}
+					for _, d := range diags {
+						if d.Level == DiagError &&
+							strings.Contains(d.Message, fmt.Sprintf("%q is declared more than once", whitespace.value)) &&
+							strings.Contains(d.Message, "first declaration at "+scope.first.String()) &&
+							d.Pos == scope.second {
+							return
+						}
+					}
+					t.Fatalf("expected duplicate diagnostic preserving second declaration name and position: %v", diags)
+				})
+			}
+		}
+	}
+}
+
+func TestTrimmedLocalNamesAreIndependentAcrossScopesAndSignalTypes(t *testing.T) {
+	input := `SIGNAL metadata "dup" { key: "tenant" predicate: { equals: "a" } }
+SIGNAL keyword "dup " { operator: "any" keywords: ["secret"] }
+ROUTE "r" { PRIORITY 10 MODEL "m" }
+RECIPE alpha {
+  SIGNAL metadata "dup " { key: "tenant" predicate: { equals: "b" } }
+  ROUTE "r " { PRIORITY 10 MODEL "m" }
+}
+RECIPE beta {
+  SIGNAL metadata " dup" { key: "tenant" predicate: { equals: "c" } }
+  ROUTE " r" { PRIORITY 10 MODEL "m" }
+}`
+	diags, errs := Validate(input)
+	if len(errs) != 0 {
+		t.Fatalf("unexpected parse errors: %v", errs)
+	}
+	if reportsDuplicate(t, diags, "dup") || reportsDuplicate(t, diags, "r") {
+		t.Fatalf("independent scopes and signal types must not conflict: %v", diags)
 	}
 }
