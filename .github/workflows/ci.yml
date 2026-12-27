@@ -318,6 +318,7 @@ jobs:
     uses: ./.github/workflows/test-tools.yml
     with:
       batch: ${{ toJSON(fromJSON(needs.plan.outputs.dispatch)['tools'][matrix.label]) }}
+      model_runtime_receipt_sha256: ${{ needs.plan.outputs.model_runtime_receipt_sha256 }}
     secrets: inherit
 
   e2e-router:
