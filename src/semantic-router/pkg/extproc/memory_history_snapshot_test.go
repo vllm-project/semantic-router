@@ -57,7 +57,7 @@ func TestExtractMemoryInfo_DetachesNestedHistory(t *testing.T) {
 	sessionID, userID, history, err := extractMemoryInfo(reqCtx)
 	require.NoError(t, err)
 
-	require.Zero(t, len(history[0].Content[1].ToolCall.ExtraContent))
+	require.Empty(t, history[0].Content[1].ToolCall.ExtraContent)
 	require.Equal(t, extra, string(call.ExtraContent))
 	reqCtx.SessionID = "changed-session"
 	reqCtx.Headers[headers.AuthzUserID] = "changed-user"
