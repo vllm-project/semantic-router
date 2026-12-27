@@ -108,3 +108,99 @@ func TestUsageOnAColdRouterAddsToTheSharedTotals(t *testing.T) {
 		t.Fatalf("prompt %d at turn %d, want 6000 at 3", got.CumulativePromptTokens, got.TurnCount)
 	}
 }
+
+// The progress gate sets its window on this Router only. The outcome of a late
+// turn must still be kept by that window, not by the default one, after another
+// Router's later turn is read.
+func TestOutcomeWindowSurvivesAnotherRoutersLaterTurn(t *testing.T) {
+	const sessionID = "configured-window"
+	ResetRouterSessionMemoryForTesting()
+	store := newCASSessionStateStore()
+	SetRouterSessionStateStore(store)
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		ResetRouterSessionMemoryForTesting()
+	})
+	start := time.Now().Add(-time.Minute)
+	RecordSessionDecision(SessionDecisionParams{SessionID: sessionID, SelectedModel: "model-a", Timestamp: start})
+	anotherRouterRecordsATurn(t, store, sessionID, "model-b", 300, start.Add(10*time.Second))
+
+	ConfigureTurnOutcomeWindow(sessionID, 20, 2*defaultRecentWindowTTL, start.Add(15*time.Second))
+	RecordTurnOutcome(sessionID, TurnOutcome{RequestID: "early", Model: "model-a", Category: TurnRegression}, start.Add(-defaultRecentWindowTTL))
+
+	if got := store.snapshot(t, sessionID); len(got.RecentOutcomes) != 1 || got.OutcomeWindowSize != 20 {
+		t.Errorf("outcomes %+v in a window of %d, want the one that only the configured window keeps", got.RecentOutcomes, got.OutcomeWindowSize)
+	}
+}
+
+// loadHookStore runs a function once, after a load has read the stored session.
+type loadHookStore struct {
+	*casSessionStateStore
+	afterLoad func()
+}
+
+func (s *loadHookStore) Load(sessionID string) (RouterSessionSnapshot, bool, error) {
+	snapshot, found, err := s.casSessionStateStore.Load(sessionID)
+	if hook := s.afterLoad; hook != nil {
+		s.afterLoad = nil
+		hook()
+	}
+	return snapshot, found, err
+}
+
+// This Router can record the session's next turn while it reads another
+// Router's turn for an answer that just ended. The read must not undo it.
+func TestLocalTurnDuringTheReadIsKept(t *testing.T) {
+	const sessionID = "turn-during-read"
+	ResetRouterSessionMemoryForTesting()
+	store := &loadHookStore{casSessionStateStore: newCASSessionStateStore()}
+	SetRouterSessionStateStore(store)
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		ResetRouterSessionMemoryForTesting()
+	})
+	start := time.Now().Add(-time.Minute)
+	RecordSessionDecision(SessionDecisionParams{SessionID: sessionID, SelectedModel: "model-a", Timestamp: start})
+	anotherRouterRecordsATurn(t, store.casSessionStateStore, sessionID, "model-b", 300, start.Add(10*time.Second))
+
+	store.afterLoad = func() {
+		RecordSessionDecision(SessionDecisionParams{SessionID: sessionID, SelectedModel: "model-c", Timestamp: start.Add(15 * time.Second)})
+	}
+	RecordSessionUsage(SessionUsageParams{SessionID: sessionID, Model: "model-a", PromptTokens: 1000, Timestamp: start.Add(20 * time.Second)})
+
+	local, ok := GetRouterSessionSnapshot(sessionID, start.Add(21*time.Second))
+	if !ok {
+		t.Fatal("session is missing")
+	}
+	for name, got := range map[string]RouterSessionSnapshot{"shared store": store.snapshot(t, sessionID), "this Router": local} {
+		if got.CurrentModel != "model-c" || got.CumulativePromptTokens != 1300 {
+			t.Errorf("%s: model %q with %d prompt tokens, want model-c with 1300", name, got.CurrentModel, got.CumulativePromptTokens)
+		}
+	}
+}
+
+// An answer can carry an earlier time than the turn another Router recorded,
+// when the clocks differ or the usage settles late.
+func TestEarlierUsageKeepsTheLaterTurnsTime(t *testing.T) {
+	const sessionID = "earlier-usage"
+	ResetRouterSessionMemoryForTesting()
+	store := newCASSessionStateStore()
+	SetRouterSessionStateStore(store)
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		ResetRouterSessionMemoryForTesting()
+	})
+	start := time.Now().Add(-time.Minute)
+	later := start.Add(30 * time.Second)
+	RecordSessionDecision(SessionDecisionParams{SessionID: sessionID, SelectedModel: "model-a", Timestamp: start})
+	anotherRouterRecordsATurn(t, store, sessionID, "model-b", 300, later)
+
+	RecordSessionUsage(SessionUsageParams{SessionID: sessionID, Model: "model-a", PromptTokens: 1000, Timestamp: start.Add(20 * time.Second)})
+
+	globalRouterSessionMemory.mu.Lock()
+	lastSeen := globalRouterSessionMemory.sessions[sessionID].lastSeen
+	globalRouterSessionMemory.mu.Unlock()
+	if !lastSeen.Equal(store.snapshot(t, sessionID).LastSeen) || lastSeen.Before(later.Truncate(time.Millisecond)) {
+		t.Errorf("last seen %v, want the later turn's %v", lastSeen, later)
+	}
+}

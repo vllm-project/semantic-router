@@ -292,7 +292,8 @@ func RecordSessionUsage(p SessionUsageParams) {
 		st.currentModel = p.Model
 		st.modelAt = now
 	}
-	st.lastSeen = now
+	// The turn another Router recorded can be later than this answer.
+	st.lastSeen = laterTime(st.lastSeen, now)
 	st.closeReservation(p.Reservation)
 	usage := modelpricing.Normalize(modelpricing.Usage{
 		PromptTokens:       p.PromptTokens,
