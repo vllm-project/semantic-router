@@ -66,6 +66,18 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         self.assertIn("swapon", steps[swap]["run"])
         self.assertEqual(steps[swap]["if"], "runner.environment == 'github-hosted'")
 
+    def test_hosted_probes_extend_model_readiness_before_launch(self) -> None:
+        steps = self.workflow.jobs["live-cpu"]["steps"]
+        probes = next(
+            s for s in steps if s.get("name") == "Run maintained recipe probes"
+        )
+        run = probes["run"]
+        self.assertIn('if [[ "$CI_RUNNER_ENVIRONMENT" == "github-hosted" ]]; then', run)
+        self.assertLess(
+            run.index("export VLLM_SRUN_READY_TIMEOUT=20m"),
+            run.index("make recipe-conformance-live-cpu"),
+        )
+
     def test_report_fails_closed_on_the_source_aware_live_matrix(self) -> None:
         report_needs = needs(self.workflow.jobs["report"])
 

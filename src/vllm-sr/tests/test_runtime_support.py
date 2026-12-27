@@ -99,6 +99,22 @@ def test_cpu_worker_threads_reach_container_without_overriding_explicit_env(
     assert env_vars["VLLM_SRUN_CPU_THREADS"] == expected
 
 
+def test_model_ready_timeout_passthrough(monkeypatch):
+    key = "VLLM_SRUN_READY_TIMEOUT"
+    monkeypatch.delenv(key, raising=False)
+    env_vars = {}
+    append_passthrough_env_vars(env_vars)
+    assert key not in env_vars
+
+    monkeypatch.setenv(key, "20m")
+    append_passthrough_env_vars(env_vars)
+    assert env_vars[key] == "20m"
+
+    explicit = {key: "12m"}
+    append_passthrough_env_vars(explicit)
+    assert explicit[key] == "12m"
+
+
 def test_append_passthrough_env_vars_includes_envoy_log_level_without_changing_router_level(
     monkeypatch,
 ):

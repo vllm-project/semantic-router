@@ -142,6 +142,9 @@ jobs:
           RECIPE_CONFORMANCE_REPORT_DIR: >-
             ${{ github.workspace }}/.agent-harness/recipe-conformance/${{ matrix.report_dir }}
         run: |
+          if [[ "$CI_RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
+            export VLLM_SRUN_READY_TIMEOUT=20m
+          fi
           make recipe-conformance-live-cpu \
             RECIPE_CONFORMANCE_RECIPES="$RECIPE_CONFORMANCE_RECIPES" \
             RECIPE_CONFORMANCE_PROBE_SHARD="$RECIPE_CONFORMANCE_PROBE_SHARD" \
