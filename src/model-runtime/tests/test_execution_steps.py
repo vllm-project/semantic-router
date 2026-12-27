@@ -113,3 +113,17 @@ def test_runner_failure_closes_plan_without_publishing_partial_results():
 
     with pytest.raises(RuntimeError, match="read failed"):
         execute_steps(2, plan(), run)
+
+
+def test_runner_buffer_is_read_once():
+    class Buffer(list):
+        def __iter__(self):
+            yield from super().__iter__()
+            self.clear()
+
+    def plan():
+        previous = yield Step("first", (0, 1))
+        assert previous == ("alpha", "beta")
+
+    rows = Buffer([(0, "alpha"), (1, "beta")])
+    assert execute_steps(2, plan(), lambda _: rows) == ["alpha", "beta"]

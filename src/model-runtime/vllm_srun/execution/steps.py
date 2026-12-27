@@ -45,7 +45,8 @@ def execute_steps(
                 slot < 0 or slot >= count or slot in results for slot in step.slots
             ):
                 raise ValueError("invalid or repeated output slot in execution plan")
-            rows = run(step.payload)
+            # Validate and deliver the same view even for a mutable runner buffer.
+            rows = tuple(run(step.payload))
             if tuple(slot for slot, _ in rows) != step.slots:
                 raise ValueError("runner output slots do not match the execution plan")
             results.update(rows)
