@@ -482,6 +482,7 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 - **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名。
 - **会被报告。** `x-vsr-warnings` 为 `reasoning.signature` 报告一条 `approximated` 诊断。
 - **Anthropic 后端不受影响。** `anthropic` 后端（无论作为决策的选择还是回退候选）仍会收到签名。
+- **Looper 决策连文本一起丢弃。** Fusion 或 ReMoM 等 Looper 决策发给其模型的对话不含 thinking 块。它为 `reasoning.signature` 报告一条 `dropped` 诊断。
 
 签名为空的 thinking 块（`"signature": ""`）不携带签名，因此无需该设置即可到达每种后端。
 
