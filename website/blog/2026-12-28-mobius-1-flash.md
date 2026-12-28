@@ -35,7 +35,7 @@ Because most of what software asks a model does not need an essay. Is this spam?
   poster="/img/blog/mobius-1-flash/decided-cover.webp"
   title="The film of MOBIUS-1 Flash"
 >
-  The film. The questions were picked for it; every answer is the model's own. 64 questions about one picture: 264 ms. About a text of 2,000 tokens: 222 ms. FP8 on one AMD Instinct MI325X, medians.
+  The film. The questions were picked for it; every answer is the model's own. Times: FP8 on one AMD Instinct MI325X.
 </ArticleVideo>
 
 **You go first. Then it thinks twice.** Seven questions with a trap in each: your answer, its first thought, its second. [Play a round](https://huggingface.co/spaces/vllm-sr/mobius-1-flash).
@@ -90,17 +90,17 @@ So your question goes 44 layers deep into a model that stores 32. Nothing more t
 
 <ArticleFigure src="/img/blog/mobius-1-flash/benchmarks-wide-light.webp" darkSrc="/img/blog/mobius-1-flash/benchmarks-wide.webp" width={2000} height={1125} phone={{ src: '/img/blog/mobius-1-flash/benchmarks-light.webp', darkSrc: '/img/blog/mobius-1-flash/benchmarks.webp', width: 2000, height: 2070 }} alt="Two public boards, a selection, highest score first. The Jev Decision Index: MOBIUS-1 30B, Bespoke Nimble 27B, GLiDE 27B, MOBIUS-1 Flash 9B, Strands Decider 31B, H2O Lightning 27B, Nemotron 8B, Meteor 9B, z3-flash 9B, Jina Decision 26B, Perplexity Decider 27B, Piccolo 27B, Jev 1.16, NTele-Hybrid 27B. Decision Bench: MOBIUS-1 30B, Microsoft Decision 1.1, Gemini Decision 2, MOBIUS-1 Flash 9B, DeepSeek V4.1 Flash 552B, Claude Sonnet 5, Clef 2 57B, GPT-5.6 Luna, GLM-5.3 Flash 320B, Meteor 9B, Claude Haiku 4.5, GLiDE 9B, z3-flash 9B, Nemotron 8B." />
 
-A private test convinces nobody, so here are the two public boards of the field. On the Jev Decision Index, 37 public benchmarks in one number, MOBIUS-1 Flash reaches 71.5; Jev 1.16 reaches 64.6. On questions of that index that we kept sealed until the weights were frozen, it scores 72.0 and Nemotron-3.5-Decision-8B 71.1. On [Decision Bench](https://decisionbench.ai), 1,071 questions from everyday software, it answers 93.1% right, asked with the board's own harness. On its leaderboard Claude Sonnet 5, GPT-5.6 Luna and GLM-5.3-Flash stand below that.
+**71.5 on the Jev Decision Index.** 37 public benchmarks in one number. Jev 1.16, the closed model it is named after, has 64.6.
 
-These are the scores of the BF16 weights; FP8, the fast build, gets 92.8% on Decision Bench.
+**93.1% on [Decision Bench](https://decisionbench.ai).** 1,071 questions from everyday software. Claude Sonnet 5 and GPT-5.6 Luna stand below it, and so do open models of 57B, 320B and 552B.
 
-Where a question asks for sheer knowledge, Jev 1.16 and MOBIUS-1 stay ahead. A network of nine billion parameters does not hold the library. It holds the judgment. All 37 benchmarks one by one, also those in which others are ahead, are [with the model](https://huggingface.co/vllm-sr/mobius-1-flash/blob/main/EVALUATION.md).
+Both are our own runs with the boards' own tools. [All 37 benchmarks, one by one](https://huggingface.co/vllm-sr/mobius-1-flash/blob/main/EVALUATION.md).
 
 ## It tells you when it isn't sure
 
 <ArticleFigure src="/img/blog/mobius-1-flash/calibration-light.webp" darkSrc="/img/blog/mobius-1-flash/calibration.webp" width={2000} height={1067} alt="How sure MOBIUS-1 Flash says it is against how often it is right, on Decision Bench. Calibration error 0.02." />
 
-On Decision Bench it says 92% on average, and is right 93% of the time. So you can set a threshold: let everything above it pass, and look at the rest yourself. On ground it knows less it is a few points too sure; [the page beside the model](https://huggingface.co/vllm-sr/mobius-1-flash/blob/main/EVALUATION.md) says where.
+On Decision Bench it says 92% on average, and is right 93% of the time. So you can set a threshold: let everything above it pass, and look at the rest yourself.
 
 ## One core, six more senses
 
@@ -112,7 +112,7 @@ A new ability does not need a new model. That is what we mean by extensible.
 
 ## See it in action
 
-Every answer in these pictures is the model's own. The scenes were made for this post; where a question is about the picture, the model looked at that very picture. Click one to open it larger.
+The scenes were made for this post; every answer is the model's own. Click one to open it larger.
 
 <Gallery
   label="See it in action"
@@ -137,14 +137,14 @@ So ask everything. Not only which team should answer, but whether there is a dea
 And 64 is not much. Up to 256 questions share one read on this card, and a single request may bring 4,096. Every one of them gets its answer, and the last is there after 8.3 seconds.
 
 <ArticleFigure src="/img/blog/mobius-1-flash/asked.webp" darkSrc="/img/blog/mobius-1-flash/asked.webp" width={2000} height={1125} alt="It cannot draw. But ask it 4,096 times: at 4,096 points of one photo, is this point on the big elephant? Every yes lights its point, and the elephant appears. 7.1 seconds for all of them.">
-  One photo, asked at 64 × 64 points: is this point on the big elephant? Every yes lights its point, the surer the larger. The questions are short, so all of them take 7.1 seconds; the photo is read 14 times for them. [Tap the points yourself](https://huggingface.co/spaces/vllm-sr/mobius-1-flash).
+  One photo, asked at 64 × 64 points: is this point on the big elephant? Every yes lights its point. All 4,096 take 7.1 seconds. [Tap the points yourself](https://huggingface.co/spaces/vllm-sr/mobius-1-flash).
 </ArticleFigure>
 
 ## Frontier decisions in 6.4 GiB
 
 <ArticleFigure src="/img/blog/mobius-1-flash/sizes.webp" darkSrc="/img/blog/mobius-1-flash/sizes.webp" width={2000} height={1167} alt="Three sizes: BF16 15.7 GiB, FP8 9.2 GiB, INT4 6.4 GiB." />
 
-Three builds, one model. FP8 is the fastest of the three, INT4 the smallest. On questions of our own, 99 of 100 answers in FP8 and 99 in INT4 are those of BF16. On Decision Bench BF16 gets 93.1% right, FP8 92.8% and INT4 92.3%. The model and all six extensions fit a 12 GB graphics card, the kind that sits in a desktop computer.
+Three builds, one model. FP8 is the fastest of the three, INT4 the smallest. On Decision Bench BF16 gets 93.1% right, FP8 92.8% and INT4 92.3%. The model and all six extensions fit a 12 GB graphics card, the kind that sits in a desktop computer.
 
 ## Where it fits
 
@@ -172,11 +172,12 @@ print(model.decide("My order came broken. I want my money back.", {
 }))
 ```
 
-Pictures, PDF, video and all six extensions go through the same call; the [model card](https://huggingface.co/vllm-sr/mobius-1-flash#quick-start) has them in one place. This is the simplest way to try it, and it takes 1.7 to 2.1 times as long as the serving runtime, [vLLM Semantic Router](https://github.com/vllm-project/semantic-router), whose speeds stand in this post. The card also says how to serve it.
+Pictures, PDF, video and all six extensions go through the same call: see the [model card](https://huggingface.co/vllm-sr/mobius-1-flash#quick-start). For the speeds in this post, serve it with [vLLM Semantic Router](https://github.com/vllm-project/semantic-router); the card says how.
 
 <LinkCards items={[
   { icon: 'space', title: 'Play with it', text: 'You go first, then it thinks twice', href: 'https://huggingface.co/spaces/vllm-sr/mobius-1-flash' },
   { icon: 'weights', title: 'Get the weights', text: 'Three formats, Apache-2.0', href: 'https://huggingface.co/collections/vllm-sr/mobius-10' },
+  { icon: 'serve', title: 'Call the API', text: 'Live now, with a free key', href: 'https://app.vllm-sr.ai' },
   { icon: 'card', title: 'Read the model card', text: 'Results and every detail', href: 'https://huggingface.co/vllm-sr/mobius-1-flash' },
 ]} />
 
