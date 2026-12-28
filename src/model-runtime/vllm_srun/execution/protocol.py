@@ -14,11 +14,15 @@ from ..distributed.topology import Replica
 
 _VERSION = 1
 _HEADER = struct.Struct("!BQQQBBBBI")
-_MAX_ROWS = 4096
-_MAX_WORDS = 3 * _MAX_ROWS + 16
+MAX_ROWS = 4096
+_MAX_WORDS = 3 * MAX_ROWS + 16
 _PREFIX = 7
 _PAIR = 2
 Words = tuple[int, ...]
+
+
+def _word(value: int) -> bool:
+    return type(value) is int and -(1 << 63) <= value < 1 << 63
 
 
 class ProtocolError(RuntimeError):
@@ -59,25 +63,28 @@ class RankStep:
     def rows(self) -> Words:
         return tuple(row for row, _ in self.inputs)
 
-    def pack(self, slots: Words) -> Words:
+    def fits_frame(self, slots: Words) -> bool:
+        return len(self.inputs) <= MAX_ROWS and len(slots) <= MAX_ROWS
+
+    def validate(self, slots: Words) -> None:
+        """Check plan semantics independently of the transport's row limit."""
         if (
             not isinstance(self.access, Access)
             or any(
-                type(x) is not int
+                not _word(x)
                 for x in (self.operation, self.key, self.version, self.units)
             )
             or any(
-                len(pair) != _PAIR or any(type(x) is not int for x in pair)
+                len(pair) != _PAIR or any(not _word(x) for x in pair)
                 for pair in self.inputs
             )
-            or any(type(i) is not int or i < 0 for i in slots)
+            or any(not _word(i) or i < 0 for i in slots)
             or len(set(slots)) != len(slots)
             or self.operation < 0
             or self.units <= 0
-            or not 0 < len(self.inputs) <= _MAX_ROWS
+            or not self.inputs
             or len(set(self.rows)) != len(self.inputs)
             or min(self.rows) < 0
-            or len(slots) > _MAX_ROWS
         ):
             raise ValueError("invalid rank step")
         if self.access == Access.NONE:
@@ -85,6 +92,11 @@ class RankStep:
                 raise ValueError("unexpected state reference")
         elif self.key <= 0 or self.version <= 0:
             raise ValueError("invalid state reference")
+
+    def pack(self, slots: Words) -> Words:
+        self.validate(slots)
+        if not self.fits_frame(slots):
+            raise ValueError("rank step exceeds frame row limit")
         return (
             self.operation,
             self.units,
@@ -103,8 +115,8 @@ class RankStep:
             raise ProtocolError("truncated preparation")
         op, units, access, key, version, count, width = data[:_PREFIX]
         if not (
-            0 < count <= _MAX_ROWS
-            and 0 <= width <= _MAX_ROWS
+            0 < count <= MAX_ROWS
+            and 0 <= width <= MAX_ROWS
             and len(data) == _PREFIX + width + _PAIR * count
         ):
             raise ProtocolError("invalid preparation length")
@@ -141,9 +153,7 @@ class Frame:
             or not 0 <= self.seq < 1 << 64
             or not isinstance(self.phase, Phase)
             or len(self.data) > _MAX_WORDS
-            or any(
-                type(x) is not int or not -(1 << 63) <= x < 1 << 63 for x in self.data
-            )
+            or any(not _word(x) for x in self.data)
         ):
             raise ProtocolError("invalid frame layout")
         code = int(self.phase) | (128 if reply else 0)

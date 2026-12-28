@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from vllm_srun.config import EngineArgs
 from vllm_srun.errors import RuntimeServiceError
+from vllm_srun.plugins.execution import BatchRejectedError
 from vllm_srun.scheduler.batching import Batcher
 from vllm_srun.scheduler.scheduler import Scheduler, SchedulerLimits
 
@@ -22,6 +23,30 @@ def _scheduler(run, **kwargs):
 
 def _row(value):
     return SimpleNamespace(ids=[value])
+
+
+@pytest.mark.parametrize(
+    ("jobs", "hard", "status"), [(1, True, 413), (2, True, 429), (1, False, 429)]
+)
+def test_clean_refusal_is_a_request_error_and_keeps_the_executor(jobs, hard, status):
+    def run(batch, control):
+        if batch.items[0].ids[0] != 3:
+            raise BatchRejectedError("capacity", exceeds_limit=hard)
+        return [3]
+
+    scheduler = _scheduler(run)
+    futures = scheduler.submit_group(
+        [[_row(i)] for i in range(jobs)], deadlines=[None] * jobs
+    )
+    scheduler.start()
+    try:
+        for future in futures:
+            error = future.exception(timeout=5)
+            assert isinstance(error, RuntimeServiceError) and error.status == status
+        assert scheduler.submit([_row(3)], deadline=None).result(timeout=5) == [3]
+        assert scheduler.failure is None
+    finally:
+        assert scheduler.stop()
 
 
 def test_idle_failure_wakes_the_worker_and_reports_only_once():

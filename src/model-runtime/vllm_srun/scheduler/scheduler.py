@@ -66,7 +66,12 @@ from typing import Any, TypeVar, cast
 from ..errors import RuntimeServiceError
 from ..execution.local import LocalExecutor
 from ..plugins.base import DEADLINE, Batch, Job, LoadedModel, Results
-from ..plugins.execution import BatchExecutor, BatchInput, BatchPolicy
+from ..plugins.execution import (
+    BatchExecutor,
+    BatchInput,
+    BatchPolicy,
+    BatchRejectedError,
+)
 from ..timing import RunTiming
 from . import yielding
 from .batching import Batcher, _turn, reference
@@ -381,9 +386,11 @@ class Scheduler:
             if self._stopped or self._owned or self._queue or self._ready:
                 return None
             self._owned = True
+        admitting = False
         try:
             futures, pending = self._jobs(item_lists, deadlines, timing)
             with self._lock:
+                admitting = True
                 self._admit(pending)
             self._plan(pending)
             while self._ready:
@@ -394,6 +401,12 @@ class Scheduler:
                 with self._lock:
                     if self._queue:
                         break
+        except BaseException as exc:
+            # Errors building jobs belong to the caller. Once admission starts,
+            # this thread owns the same queues and futures as the worker loop.
+            if admitting:
+                self._fail_worker(exc)
+            raise
         finally:
             self._release()
         return futures
@@ -852,9 +865,16 @@ class Scheduler:
                 return
             if self.device_fault(exc):
                 self._failure = exc
-            error = _out_of_memory(exc, len(members), nested) or exc
-            if nested and error is not exc:
-                self._nested_oom = True
+            if isinstance(exc, BatchRejectedError):
+                alone = len(members) == 1 and not nested
+                code = (
+                    "request_too_large" if alone and exc.exceeds_limit else "overloaded"
+                )
+                error: Exception = RuntimeServiceError(code, str(exc))
+            else:
+                error = _out_of_memory(exc, len(members), nested) or exc
+                if nested and error is not exc:
+                    self._nested_oom = True
             for pending in members:
                 _fail(pending.future, error)
             return

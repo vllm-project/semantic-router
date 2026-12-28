@@ -16,6 +16,7 @@ from ..plugins.binding import ExecutionReport
 from ..plugins.execution import BatchInput, RunControl
 from ..supervision.group import GroupSupervisor
 from .coordinator import Coordinator, ReservationError, Work
+from .protocol import MAX_ROWS
 from .steps import Step
 from .worker import RunnerFactory, worker_main
 
@@ -54,6 +55,10 @@ class WorkerGroupExecutor(Generic[ItemT]):
     @property
     def capacity(self) -> int:
         return self._control.capacity
+
+    @property
+    def max_batch_rows(self) -> int:
+        return MAX_ROWS
 
     def set_failure_handler(self, handler: Callable[[Exception], None]) -> None:
         with self._lock:

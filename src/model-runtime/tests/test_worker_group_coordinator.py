@@ -155,6 +155,60 @@ def test_acknowledged_abort_allows_later_request(simulated, fault):
     assert owner.run(pair_batch(), CONTROL) == [11, 22]
 
 
+@pytest.mark.parametrize("overflow", ["inputs", "slots", "recompute"])
+def test_frame_limit_declines_only_this_batch(simulated, overflow):
+    owner, members = simulated
+    default = owner._plan
+    width = owner.max_batch_rows + 1
+    expanded = tuple((i, 1) for i in range(width))
+    count = width if overflow == "slots" else 1
+    batch = replace(pair_batch(), items=[object() for _ in range(count)])
+
+    def plan(batch):
+        if overflow == "recompute":
+            seed = RankStep(1, ((9, 1),), 1, Access.SAVE, 7, 1)
+            yield Step(Work((seed, seed)), ())
+        inputs = expanded if overflow == "inputs" else ((9, 1),)
+        read = RankStep(2, inputs, 1, Access.RELEASE, 7, 1)
+        fallback = RankStep(3, expanded, 1)
+        yield Step(Work((read, read), (fallback, fallback)), tuple(range(count)))
+
+    owner._plan = plan
+    members.fault = "miss"
+    with pytest.raises(ReservationError, match="frame row limit"):
+        owner.run(batch, CONTROL)
+    if overflow == "recompute":
+        assert members.phases.count(Phase.RUN) == 1
+        assert members.phases[-4:] == [
+            Phase.PROBE,
+            Phase.ABORT,
+            Phase.DROP,
+            Phase.CLEAR,
+        ]
+    else:
+        assert members.phases == [Phase.START, Phase.TRAFFIC, Phase.CLEAR]
+    assert all(not w.states and w.pinned is None for w in members.workers)
+    owner._plan = default
+    members.fault = None
+    assert owner.run(pair_batch(), CONTROL) == [11, 22]
+
+
+def test_oversized_plan_cannot_hide_malformed_rank(simulated):
+    owner, members = simulated
+
+    def plan(batch):
+        rows = tuple((i, 1) for i in range(owner.max_batch_rows + 1))
+        valid = RankStep(1, rows, 1)
+        yield Step(Work((valid, replace(valid, units=0))), ())
+
+    owner._plan = plan
+    with pytest.raises(ValueError, match="invalid rank step"):
+        owner.run(pair_batch(), CONTROL)
+    assert members.phases == [Phase.START, Phase.TRAFFIC]
+    with pytest.raises(RuntimeError, match="failed"):
+        owner.check_alive()
+
+
 @pytest.mark.parametrize(
     ("fault", "error", "last_phase"),
     [

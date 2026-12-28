@@ -1,13 +1,16 @@
 """Exercise a weightless binding through the actual service and scheduler."""
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
+from vllm_srun import media
 from vllm_srun.config import ModelConfig, ServeConfig
+from vllm_srun.errors import VerificationError
 from vllm_srun.plugins.base import ModelInfo, SurfacePlan
 from vllm_srun.plugins.binding import ExecutionReport, GroupBinding
-from vllm_srun.runtime import Runtime
+from vllm_srun.runtime import Runtime, _RuntimeStoppingError
 from vllm_srun.timing import ServerTiming
 
 from .test_execution_binding import Policy
@@ -88,6 +91,7 @@ def call_pair(runtime):
 
 class Replica:
     capacity = 32
+    max_batch_rows = 4096
     closed = False
     failure = None
 
@@ -127,6 +131,101 @@ class Replica:
         assert not self.closed
         self.closed = True
         self.events.append("close")
+
+
+def test_worker_row_limit_is_independent_of_capacity_and_splits_traffic():
+    owner = Replica()
+    owner.capacity = 65536
+    owner.max_batch_rows = 2
+    runtime = group_runtime(lambda: owner)
+    try:
+        runtime.load()
+        served = runtime.lookup(None)
+        assert served.args.max_num_seqs == 2
+        assert served.args.max_num_batched_tokens == 65536
+        status, body = asyncio.run(runtime.call("classify", {"input": [1, 2, 3]}))
+        assert status == 200 and body["results"] == [11, 22, 33]
+        assert owner.events.count("run") == 2
+    finally:
+        assert not runtime.stop()
+
+
+def test_empty_reference_cannot_verify_a_worker_without_running_it():
+    owner = Replica()
+    runtime = group_runtime(
+        lambda: owner, verify=lambda ref: ref("classify", {"input": []})
+    )
+    with pytest.raises(VerificationError, match="no items"):
+        runtime.load()
+    assert owner.events == ["start", "close"]
+    assert not runtime.stop()
+
+
+def test_stop_during_factory_does_not_spawn_workers():
+    owner = Replica()
+
+    def build():
+        assert runtime.stop(0) == ["pair: its load has not finished"]
+        return owner
+
+    runtime = group_runtime(build)
+    with pytest.raises(_RuntimeStoppingError, match="shutdown before worker startup"):
+        runtime.load()
+    assert owner.events == ["close"]
+    assert not runtime.stop()
+
+
+def test_failure_policy_applies_only_after_group_readiness(monkeypatch):
+    exits = []
+    monkeypatch.setattr(
+        threading, "Timer", lambda *args: SimpleNamespace(start=lambda: exits.append(1))
+    )
+    first, second = Replica(), Replica()
+    served_models = (ModelConfig(model="pair", name="pair"),)
+
+    def fail_reference(reference):
+        verify_pair(reference)
+        first.notify(RuntimeError("worker lost at startup"))
+        assert runtime.lookup(None).scheduler.stop(5)
+
+    attempts = iter([pair_binding(first, fail_reference), pair_binding(second)])
+    runtime = Runtime(
+        ServeConfig(models=served_models, offline=True),
+        group_bindings={"pair": attempts.__next__},
+    )
+    try:
+        with pytest.raises(RuntimeError, match="failed during startup"):
+            runtime.load()
+        assert first.closed and not runtime._exit_pending and not exits
+        runtime._recover_group("pair")
+        assert call_pair(runtime) == (200, [11, 22])
+        second.notify(RuntimeError("worker lost in service"))
+        assert runtime.lookup(None).scheduler.stop(5)
+        assert runtime._exit_pending and exits == [1]
+    finally:
+        assert not runtime.stop()
+
+
+def test_plugin_close_error_does_not_strand_workers_or_media(monkeypatch):
+    events = []
+    owner = Replica()
+    models = tuple(ModelConfig(model=name, name=name) for name in ("local", "pair"))
+    runtime = Runtime(
+        ServeConfig(models=models, offline=True),
+        group_bindings={"pair": lambda: pair_binding(owner)},
+    )
+
+    def broken_close():
+        events.append("local")
+        raise RuntimeError("local close failed")
+
+    runtime.lookup("local").model = SimpleNamespace(close=broken_close)
+    runtime.lookup("pair").load()
+    monkeypatch.setattr(media, "stop", lambda: events.append("media"))
+    with pytest.raises(RuntimeError, match="local close failed"):
+        runtime.stop()
+    assert events == ["local", "media"] and owner.closed
+    assert not runtime.stop()
 
 
 def test_weightless_binding_verifies_before_traffic_and_reloads_after_cleanup():

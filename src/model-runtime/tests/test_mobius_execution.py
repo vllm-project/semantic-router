@@ -364,3 +364,36 @@ def test_reject_extra_engine_rows_before_readout(models, monkeypatch):
         monkeypatch.setattr(engine, "branch_reads", extra_block)
     with pytest.raises(ValueError, match="unexpected number of MOBIUS"):
         run_planned(model, items)
+
+
+@pytest.mark.parametrize("fault", ["missing", "short", "extra"])
+def test_pointer_readouts_match_each_state_or_segment(models, monkeypatch, fault):
+    model = models[1]
+    engine = model.engine_model
+    items = _plan(model, {"grounded": QUESTIONS["grounded"]}).items
+    (step,) = model.forwards(items)
+    if model.segmented:
+        index = next(text for item, _, text in step.reads if item.pointer)
+        rows = engine.segments(step.batch)
+    else:
+        index = next(i for i, wanted in enumerate(step.batch.state_reads) if wanted)
+        result = engine.branch_reads(step.batch)
+        rows = result.states
+
+    # Keep the outer list and every block intact. Only one pointer is wrong.
+    original = rows[index]
+    assert original.shape[0] > 0
+    if fault == "missing":
+        rows[index] = None
+    elif fault == "short":
+        rows[index] = original[:-1]
+    else:
+        rows[index] = torch.cat([original, original[:1]])
+    if model.segmented:
+        monkeypatch.setattr(engine, "segments", lambda batch: rows)
+    else:
+        monkeypatch.setattr(engine, "branch_reads", lambda batch: result)
+
+    for run in (model.run, lambda batch: run_planned(model, batch)):
+        with pytest.raises(ValueError, match="unexpected number of MOBIUS"):
+            run(items)

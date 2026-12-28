@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from vllm_srun.distributed.topology import MAX_WORKERS, Replica
 from vllm_srun.execution.protocol import (
+    MAX_ROWS,
     Access,
     Frame,
     Phase,
@@ -104,6 +105,19 @@ def test_rank_step_keeps_materialized_row_ids_separate_from_result_slots():
     ):
         with pytest.raises(ProtocolError):
             RankStep.unpack(bad)
+
+
+def test_largest_step_round_trips_and_oversized_wire_data_stays_invalid():
+    replica = Replica(4, 2, 1)
+    slots = tuple(range(MAX_ROWS))
+    step = replace(STEP, inputs=tuple((i, -i) for i in slots))
+    raw = Frame(1, Phase.PREPARE, step.pack(slots)).encode(replica, 0)
+    assert RankStep.unpack(Frame.decode(raw, replica, 0).data) == (step, slots)
+    with pytest.raises(ValueError, match="frame row limit"):
+        step.pack((*slots, MAX_ROWS))
+    data = step.pack(slots)
+    with pytest.raises(ProtocolError, match="invalid preparation length"):
+        RankStep.unpack((*data[:6], MAX_ROWS + 1, *data[7:], MAX_ROWS))
 
 
 def _worker(*, output=True):

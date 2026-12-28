@@ -407,6 +407,8 @@ class ServedModel:
         # The scheduler failure the model was degraded for (``report_failure``).
         self._reported: BaseException | None = None
         self._reporting = threading.Lock()
+        # Set only at the ready transition, independent of watchdog stalls.
+        self._group_published = False
         self._stop_lock = threading.Lock()
         # Some planners generate on the device before the scheduler sees a job.
         self._planning_idle = threading.Condition()
@@ -540,6 +542,8 @@ class ServedModel:
             if args.batch_invariant and not binding.policy.batch_invariant:
                 raise ValueError("worker group cannot guarantee batch invariance")
             executor.set_failure_handler(failed)
+            if self.runtime._stopping.is_set():
+                raise _RuntimeStoppingError("shutdown before worker startup")
             actual = executor.start(
                 engine=report.engine,
                 accelerator=report.accelerator,
@@ -553,7 +557,7 @@ class ServedModel:
             tokens = executor.capacity
             if args.max_num_batched_tokens is not None:
                 tokens = min(tokens, args.max_num_batched_tokens)
-            rows = tokens // MIN_ROW_TOKENS
+            rows = min(tokens // MIN_ROW_TOKENS, executor.max_batch_rows)
             self.args = replace(
                 args,
                 max_num_batched_tokens=tokens,
@@ -854,8 +858,14 @@ class ServedModel:
             metrics.model_memory.labels(model=self.label).set(memory)
             if isinstance(binding, GroupBinding):
                 binding.executor.check_alive()
+                failure = self.device_failure()
+                if failure is not None:
+                    raise RuntimeError(
+                        "worker group failed during startup"
+                    ) from failure
                 if not self.health.set_if(("warming", None), "ready"):
                     raise RuntimeError("worker group stopped during startup")
+                self._group_published = True
             else:
                 self.health.set("ready", self.unpinned or self.bf16_refused)
 
@@ -904,6 +914,22 @@ class ServedModel:
             and not executor.approximate_kernels()
             else "approximate"
         )
+
+        def failed(error: BaseException) -> None:
+            if isinstance(binding, GroupBinding):
+                # Before readiness the loader owns cleanup and retries. A worker
+                # lost during verification must not exit a multi-model process.
+                with self.runtime._lifecycle_lock:
+                    if (
+                        self.binding is not binding
+                        or not self._group_published
+                        or self.runtime._stopping.is_set()
+                    ):
+                        return
+            self.report_failure(
+                error, f"model worker failed: {type(error).__name__}: {error}"
+            )
+
         scheduler = Scheduler(
             policy,
             batcher,
@@ -917,9 +943,7 @@ class ServedModel:
             executor=executor,
             device_fault=placement.accelerator.device_fault if placement else None,
             planning=self.runtime.planning_before,
-            on_failure=lambda error: self.report_failure(
-                error, f"model worker failed: {type(error).__name__}: {error}"
-            ),
+            on_failure=failed,
         )
 
         with self.runtime._lifecycle_lock:
@@ -1091,6 +1115,7 @@ class ServedModel:
                         # Do not detach an owner that still has workers to reap.
                         return f"{self.label}: worker cleanup failed: {exc}"
                     with self.runtime._lifecycle_lock:
+                        self._group_published = False
                         self.scheduler = None
                         self.binding = None
                         self._stall = None
@@ -1191,6 +1216,8 @@ class ServedModel:
         assert binding is not None
         request = SurfaceRequest(surface, body, None, False, time.monotonic())
         plan = self.plan(binding, request, cached=False)
+        if isinstance(binding, GroupBinding) and not plan.items:
+            raise VerificationError("worker reference has no items to execute")
         results = self.submit_items(plan.items, None, reference=True).result()
         return binding.frontend.finish_surface(plan, results)
 
@@ -1587,11 +1614,20 @@ class Runtime:
             scheduler = served.scheduler
             if scheduler is not None:
                 scheduler.stop(0)
+        failure = None
         for served in models:
-            running = served.stop(max(0.0, deadline - time.monotonic()))
-            if running is not None:
-                abandoned.append(running)
+            try:
+                running = served.stop(max(0.0, deadline - time.monotonic()))
+                if running is not None:
+                    abandoned.append(running)
+            except Exception as exc:
+                # One plugin's close must not strand other models' workers.
+                log.exception("Failed to close model %s", served.label)
+                if failure is None:
+                    failure = exc
         media.stop()
+        if failure is not None:
+            raise failure
         return abandoned
 
     def stalls(self) -> list[str]:

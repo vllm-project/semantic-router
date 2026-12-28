@@ -9,6 +9,7 @@ from functools import partial
 from typing import Protocol
 
 from ..distributed.topology import Replica
+from ..plugins.execution import BatchRejectedError
 from .protocol import Access, Frame, Phase, ProtocolError, RankStep, Words, stale
 from .steps import Step, StepResult, execute_ordered
 
@@ -22,8 +23,8 @@ class Work:
     recompute: tuple[RankStep, ...] | None = None
 
 
-class ReservationError(RuntimeError):
-    """All workers are idle and have acknowledged the rejected reservation."""
+class ReservationError(BatchRejectedError):
+    """No worker was reserved, or all workers acknowledged the abort."""
 
 
 class Channel(Protocol):
@@ -87,10 +88,14 @@ class Coordinator:
     def begin_traffic(self) -> None:
         self._barrier(Phase.TRAFFIC)
 
-    def _validate(self, ranks: tuple[RankStep, ...]) -> RankStep:
+    def _validate(
+        self, ranks: tuple[RankStep, ...], slots: Words, *, recompute: bool = False
+    ) -> RankStep:
         if len(ranks) != self.replica.size:
             raise ProtocolError("expected one input per rank")
         first = ranks[0]
+        if recompute and first.access != Access.NONE:
+            raise ProtocolError("recomputation must be self-contained")
         for rank in ranks[1:]:
             if (
                 rank.operation != first.operation
@@ -99,11 +104,19 @@ class Coordinator:
                 or (rank.key, rank.version) != (first.key, first.version)
             ):
                 raise ProtocolError("incompatible worker plans")
+        # A plan can expand one scheduler item into many rows. Decline before
+        # consuming a sequence number or pinning state, including on a retry.
+        if not first.fits_frame(slots):
+            for rank in ranks:
+                rank.validate(slots)
+            raise ReservationError(
+                "worker step exceeds frame row limit", exceeds_limit=True
+            )
         return first
 
     def _reserve(self, step: Step[Work]) -> None:
         ranks = step.payload.ranks
-        first = self._validate(ranks)
+        first = self._validate(ranks, step.slots)
         self.seq += 1
         self.deadline = time.monotonic() + self.timeout
         if first.access in (Access.READ, Access.RELEASE):
@@ -127,8 +140,7 @@ class Coordinator:
                     raise ReservationError(
                         "missing worker state and no recomputation plan"
                     )
-                if self._validate(fallback).access != Access.NONE:
-                    raise ProtocolError("recomputation must be self-contained")
+                self._validate(fallback, step.slots, recompute=True)
                 ranks = fallback
                 self.seq += 1
 
@@ -139,9 +151,12 @@ class Coordinator:
         for rank, reply in zip(ranks, ready, strict=True):
             if reply not in ((0,), (1, rank.units, *rank.rows)):
                 raise ProtocolError("incompatible prepared layout")
-        if (0,) in ready or any(r.units > self.capacity for r in ranks):
+        exceeds = any(r.units > self.capacity for r in ranks)
+        if (0,) in ready or exceeds:
             self._ack(Phase.ABORT)
-            raise ReservationError("insufficient worker capacity")
+            raise ReservationError(
+                "insufficient worker capacity", exceeds_limit=exceeds
+            )
 
     def _dispatch(self, step: Step[Work]) -> StepResult[int, int | None]:
         self._reserve(step)
