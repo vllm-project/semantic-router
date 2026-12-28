@@ -171,7 +171,8 @@ func moveOutputLimit(ctx *RequestContext, decision *config.Decision) int {
 // model, because its window cannot hold output tokens beside the prompt. A
 // limit that admission would only lower does not overrun, nor does one it
 // cannot judge: an unknown window, media, or a prompt that the decision's
-// compression or the backend itself may still shorten.
+// compression, unless the request bypasses it, or the backend itself may still
+// shorten.
 func (r *OpenAIRouter) outputLimitOverruns(ctx *RequestContext, decision *config.Decision, model string, output int) bool {
 	window := r.contextWindowSize(model)
 	if window <= 0 || output <= 0 {
@@ -181,7 +182,7 @@ func (r *OpenAIRouter) outputLimitOverruns(ctx *RequestContext, decision *config
 	if room < 0 || room == 0 && requestCarriesMedia(ctx.SemanticRequest) {
 		return true
 	}
-	if decision != nil && contextCompression(decision.Plugins) != nil ||
+	if decisionCompressesRequest(ctx, decision) ||
 		ctx.SemanticRequest.Truncation == llmprotocol.TruncationAuto && r.Config.GetModelAPIFormat(model) == config.APIFormatResponses {
 		return false
 	}

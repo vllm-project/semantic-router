@@ -49,6 +49,13 @@ type moveGateway struct {
 // and wide. A recipe that names a model other gets it too, as large as wide.
 func newMoveGateway(t *testing.T, narrowWindow int, recipe string, roles ...string) *moveGateway {
 	t.Helper()
+	return newMoveGatewayOn(t, llmprotocol.OpenAIChatV1, narrowWindow, recipe, roles...)
+}
+
+// newMoveGatewayOn is newMoveGateway with backends that speak format, Chat
+// Completions or Responses.
+func newMoveGatewayOn(t *testing.T, format llmprotocol.WireFormat, narrowWindow int, recipe string, roles ...string) *moveGateway {
+	t.Helper()
 	reset := func() {
 		sessiontelemetry.ResetRouterSessionMemoryForTesting()
 		sessiontelemetry.ResetLastModelForTesting()
@@ -67,10 +74,13 @@ func newMoveGateway(t *testing.T, narrowWindow int, recipe string, roles ...stri
 		if !strings.Contains(recipe, "{model: "+model.name+"}") {
 			continue
 		}
-		backend, server := newUmbrellaBackend(t, llmprotocol.OpenAIChatV1)
+		backend, server := newUmbrellaBackend(t, format)
 		backends[model.name] = backend
 		document += fmt.Sprintf("    - name: %s\n      tokenizer: o200k_base\n      backend_refs: [{endpoint: %q, protocol: http, provider: vllm}]\n",
 			model.name, strings.TrimPrefix(server.URL, "http://"))
+		if format == llmprotocol.OpenAIResponsesV1 {
+			document += "      api_format: responses\n"
+		}
 		if model.window > 0 {
 			document += fmt.Sprintf("      context_window_size: %d\n", model.window)
 		}
@@ -131,6 +141,10 @@ type moveRequest struct {
 	prompt  string
 	steps   []step
 	release bool
+	// headers are sent as they are, and truncation is that of a Responses
+	// request.
+	headers    map[string]string
+	truncation string
 }
 
 func (q moveRequest) encode(t *testing.T) (string, []byte) {
@@ -165,6 +179,9 @@ func (q moveRequest) encode(t *testing.T) (string, []byte) {
 	if q.limit > 0 {
 		wire[limit] = q.limit
 	}
+	if q.truncation != "" {
+		wire["truncation"] = q.truncation
+	}
 	return path, mustToolLoopJSON(t, wire)
 }
 
@@ -181,6 +198,9 @@ func (g *moveGateway) post(q moveRequest) *httptest.ResponseRecorder {
 	}
 	if q.release {
 		req.Header.Set(headers.VSRProtectionRelease, "true")
+	}
+	for name, value := range q.headers {
+		req.Header.Set(name, value)
 	}
 	recorder := httptest.NewRecorder()
 	g.handler.ServeHTTP(recorder, req)
