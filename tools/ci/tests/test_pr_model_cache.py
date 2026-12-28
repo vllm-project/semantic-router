@@ -44,7 +44,7 @@ class PullRequestModelCacheTests(unittest.TestCase):
                     {"type": "boolean", "default": False},
                 )
 
-    def test_only_ordinary_prs_skip_cache_uploads(self):
+    def test_ordinary_prs_and_scheduled_runs_skip_cache_uploads(self):
         # A branch prefix alone cannot identify a Mergify queue PR.
         draft = " ".join(load("pr.yml")["jobs"]["ci"]["with"]["draft"].split())
         jobs = load("ci.yml")["jobs"]
@@ -52,10 +52,12 @@ class PullRequestModelCacheTests(unittest.TestCase):
             self.assertEqual(jobs[caller]["uses"], f"./.github/workflows/{filename}")
             policy = " ".join(jobs[caller]["with"][POLICY].split())
             match = re.fullmatch(
-                r"\$\{\{ github\.event_name == '([a-z_]+)' && (!\(.+\)) \}\}", policy
+                r"\$\{\{ github\.event_name == '([a-z_]+)' \|\| "
+                r"\(github\.event_name == '([a-z_]+)' && (!\(.+\))\) \}\}",
+                policy,
             )
             self.assertIsNotNone(match, policy)
-            restore_event, queue_guard = match.groups()
+            scheduled, pr, queue_guard = match.groups()
             self.assertEqual(
                 draft, "${{ github.event.pull_request.draft && " + queue_guard + " }}"
             )
@@ -65,12 +67,12 @@ class PullRequestModelCacheTests(unittest.TestCase):
                 ("pull_request", True, "actions/cache@v4"),
                 ("merge_group", False, "actions/cache@v4"),
                 ("push", False, "actions/cache@v4"),
-                ("schedule", False, "actions/cache@v4"),
+                ("schedule", False, "actions/cache/restore@v4"),
                 ("workflow_dispatch", False, "actions/cache@v4"),
                 ("release", False, "actions/cache@v4"),
             ):
                 with self.subTest(workflow=filename, event=event, queue=queue):
-                    restore = event == restore_event and not queue
+                    restore = event == scheduled or (event == pr and not queue)
                     enabled = {
                         None: True,
                         "inputs.model-cache-restore-only": restore,

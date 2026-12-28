@@ -511,6 +511,51 @@
         "image",
         "video"
       ]
+    },
+    {
+      "id": "vllm-sr/mobius-1-flash",
+      "family": "mobius",
+      "question_types": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ]
+    },
+    {
+      "id": "vllm-sr/mobius-1-flash-FP8",
+      "family": "mobius",
+      "question_types": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ]
+    },
+    {
+      "id": "vllm-sr/mobius-1-flash-INT4",
+      "family": "mobius",
+      "question_types": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ]
     }
   ]
 }

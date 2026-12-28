@@ -76,11 +76,12 @@ its remaining contracts could otherwise run against contaminated state.
 Heavy model profiles remain isolated. Recipes use three balanced standalone
 shards and a separate built-in MoM shard; all authored sources remain required.
 
-On ordinary PRs, Platform Contracts and Production Benchmarks restore matching
-model caches but skip the multi-GB uploads. A miss can require another download
-on a later attempt. Each job still verifies its pinned models, and the base and
-current benchmark measurements share one local model directory. Mergify queue
-PRs keep the usual cache saves.
+On ordinary PRs and scheduled Nightly runs, Platform Contracts and Production
+Benchmarks restore matching model caches but skip the multi-GB uploads. A miss
+can require another download on a later attempt. Each job still verifies its
+pinned models, and the base and current benchmark measurements share one local
+model directory. Mergify queue PRs, manual Nightly runs and pushes to main
+keep the usual cache saves.
 
 Local deployment contracts appear under **Local Stack**. The existing serving,
 routing, and lifecycle tests and the stateful memory tests remain separate
