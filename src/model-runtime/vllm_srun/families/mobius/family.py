@@ -1887,7 +1887,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
     def run(self, items: list[MobiusItem]) -> list[Read]:
         out: list[Read] = [None] * len(items)
         for step in self.forwards(items):
-            self.runner.run_into(items, step, out)
+            self.runner.run_into(step, out)
         return out
 
     def run_shared(self, items: list[MobiusItem], shared_prefix: int) -> list[Read]:
@@ -1914,10 +1914,12 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
     def probabilities(
         self, hidden: torch.Tensor, items: Sequence[MobiusItem]
     ) -> list[list[float]]:
-        return self.runner.probabilities(hidden, items)
+        return self.runner.probabilities(
+            hidden, [planning.readout(i, item) for i, item in enumerate(items)]
+        )
 
     def temperature(self, item: MobiusItem) -> float:
-        return self.runner.temperature(item)
+        return self.runner.temperature(item.task_type, len(item.keys))
 
     def answer(self, item: Any, logits: Read) -> dict[str, Any]:
         if logits is None or not isinstance(logits, list):

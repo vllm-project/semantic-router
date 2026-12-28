@@ -239,3 +239,40 @@ def test_a_box_keeps_all_four_readouts(tmp_path):
         assert model.finish_surface(plan, actual) == reference
     finally:
         runtime.stop()
+
+
+def test_steps_run_without_the_original_request_list(models):
+    baseline, model = models
+    expected = baseline.run(_plan(baseline, QUESTIONS).items)
+    items = _plan(model, QUESTIONS).items
+    steps = list(model.forwards(items))
+    items.clear()
+    out = {}
+    for step in steps:
+        model.runner.run_into(step, out)
+    assert sorted(out) == list(range(len(expected)))
+    assert plain([out[i] for i in range(len(expected))]) == plain(expected)
+
+
+def test_reject_extra_engine_rows_before_readout(models, monkeypatch):
+    model = models[1]
+    engine = model.engine_model
+    items = _plan(model, QUESTIONS).items
+    if model.segmented:
+        segments = engine.segments
+
+        def extra_segment(batch):
+            rows = segments(batch)
+            return [*rows, rows[-1]]
+
+        monkeypatch.setattr(engine, "segments", extra_segment)
+    else:
+        branch_reads = engine.branch_reads
+
+        def extra_block(batch):
+            result = branch_reads(batch)
+            return replace(result, blocks=torch.cat([result.blocks[:1], result.blocks]))
+
+        monkeypatch.setattr(engine, "branch_reads", extra_block)
+    with pytest.raises(ValueError, match="unexpected number of MOBIUS"):
+        run_planned(model, items)

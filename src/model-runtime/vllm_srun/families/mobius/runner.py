@@ -5,7 +5,6 @@ from __future__ import annotations
 import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -14,9 +13,7 @@ from . import extensions as ext
 from . import mobius_boxes as boxes
 from . import planning
 from .answers import tempered
-
-if TYPE_CHECKING:
-    from .family import MobiusItem
+from .planning import Readout
 
 # A core question's option probabilities; a text extension branch's, with its pointer's token probabilities; a box
 # or track branch's distribution per readout (a box's four edges in ``mobius_boxes.EDGES`` order).
@@ -47,71 +44,83 @@ class MobiusRunner:
 
     def run_into(
         self,
-        items: list[MobiusItem],
         step: planning.Branches | planning.Segments,
         out: list[Read] | dict[int, Read],
     ) -> None:
         if isinstance(step, planning.Segments):
-            self._segmented(items, step, out)
+            self._segmented(step, out)
             return
-        batch, picked, readouts = step.batch, step.picked, step.readouts
-        boxed = batch.readouts is not None
+        batch, items = step.batch, step.reads
+        readouts = batch.readouts
         reads: list[torch.Tensor | None] = [None] * len(batch.states)
         if batch.adapters is not None:
             got = self.engine_model.branch_reads(batch)
             hidden, reads = got.blocks, got.states
+            if len(reads) != len(batch.states):
+                raise ValueError("unexpected number of MOBIUS state readouts")
         else:
             hidden = self.engine_model.branch(batch)
         edges = hidden
-        ends = list(itertools.accumulate(len(offsets) for offsets in readouts))
-        if boxed:
+        ends = list(itertools.accumulate(map(len, readouts))) if readouts else []
+        if hidden.shape[0] != (ends[-1] if ends else len(items)):
+            raise ValueError("unexpected number of MOBIUS branch readouts")
+        if ends:
             hidden = edges[torch.tensor([end - 1 for end in ends], device=edges.device)]
-        core = [k for k, i in enumerate(picked) if items[i].extension is None]
+        core = [k for k, item in enumerate(items) if item.extension is None]
         if core:
-            rows = hidden if len(core) == len(picked) else hidden[core]
+            rows = hidden if len(core) == len(items) else hidden[core]
             for k, probabilities in zip(
                 core,
-                self.probabilities(rows, [items[picked[k]] for k in core]),
+                self.probabilities(rows, [items[k] for k in core]),
                 strict=True,
             ):
-                out[picked[k]] = probabilities
-        for k, index in enumerate(picked):
-            item = items[index]
+                out[items[k].slot] = probabilities
+        for k, item in enumerate(items):
+            index = item.slot
             if item.extension is None:
                 continue
             heads = self.heads[item.extension]
             if item.extension in ext.BOXES:
-                count = len(readouts[k])
-                rows = edges[ends[k] - count : ends[k]] if boxed else hidden[k : k + 1]
-                codes = [boxes.BINS] * count if item.readouts else [len(item.keys)]
+                count = len(readouts[k]) if readouts else 1
+                rows = edges[ends[k] - count : ends[k]] if ends else hidden[k : k + 1]
+                codes = [boxes.BINS] * count if count > 1 else [item.options]
                 out[index] = heads.distributions(rows, codes)
                 continue
             tokens = None
             found = reads[batch.owners[k]]
             if item.pointer and found is not None and found.shape[0]:
                 tokens = heads.pointer(found, hidden[k])
-            out[index] = (heads.probabilities(hidden[k], len(item.keys)), tokens)
+            out[index] = (heads.probabilities(hidden[k], item.options), tokens)
 
     def _segmented(
         self,
-        items: list[MobiusItem],
         step: planning.Segments,
         out: list[Read] | dict[int, Read],
     ) -> None:
         found = self.engine_model.segments(step.batch)
         self.engine_model.release(step.release)
-        reads = step.reads
-        by_kind: dict[str, list[tuple[int, int, int | None]]] = {}
-        for entry in reads:
-            by_kind.setdefault(cast(str, items[entry[0]].extension), []).append(entry)
+        if len(found) != len(step.batch.reads):
+            raise ValueError("unexpected number of MOBIUS segments")
+        by_kind: dict[str, list[tuple[Readout, int, int | None]]] = {}
+        for entry in step.reads:
+            item, own, text = entry
+            if found[own].shape[0] != len(step.batch.reads[own]):
+                raise ValueError("unexpected number of MOBIUS segment readouts")
+            if (
+                item.pointer
+                and text is not None
+                and found[text].shape[0] != len(step.batch.reads[text])
+            ):
+                raise ValueError("unexpected number of MOBIUS pointer readouts")
+            assert item.extension is not None
+            by_kind.setdefault(item.extension, []).append(entry)
         for kind, entries in by_kind.items():
-            self._read_branches(kind, items, entries, found, out)
+            self._read_branches(kind, entries, found, out)
 
     def _read_branches(
         self,
         kind: str,
-        items: Sequence[MobiusItem],
-        entries: Sequence[tuple[int, int, int | None]],
+        entries: Sequence[tuple[Readout, int, int | None]],
         found: Sequence[torch.Tensor],
         out: list[Read] | dict[int, Read],
     ) -> None:
@@ -122,39 +131,38 @@ class MobiusRunner:
         rows = [found[own] for _, own, _ in entries]
         if kind in ext.BOXES:
             codes = []
-            for (i, _, _), read in zip(entries, rows, strict=True):
-                item = items[i]
-                plain = [boxes.BINS] * len(read) if item.readouts else [len(item.keys)]
+            for (item, _, _), read in zip(entries, rows, strict=True):
+                plain = [boxes.BINS] * len(read) if len(read) > 1 else [item.options]
                 codes.append(list(item.codes or plain))
             together = heads.read(torch.cat(rows), [n for own in codes for n in own])
             start = 0
-            for (i, _, _), own in zip(entries, codes, strict=True):
-                out[i] = [together[start + k, :n] for k, n in enumerate(own)]
+            for (item, _, _), own in zip(entries, codes, strict=True):
+                out[item.slot] = [together[start + k, :n] for k, n in enumerate(own)]
                 start += len(own)
             return
         lasts = torch.stack([read[-1] for read in rows])
-        counts = [len(items[i].keys) for i, _, _ in entries]
+        counts = [item.options for item, _, _ in entries]
         options = heads.read(lasts, counts).tolist()
         tokens: dict[int, list[float]] = {}
         by_text: dict[int, list[int]] = {}
-        for k, (i, _, text) in enumerate(entries):
-            if items[i].pointer and text is not None:
+        for k, (item, _, text) in enumerate(entries):
+            if item.pointer and text is not None:
                 by_text.setdefault(text, []).append(k)
         for text, members in by_text.items():
             together = lasts if len(members) == len(entries) else lasts[members]
             scores = heads.points(found[text], together)
             tokens |= dict(zip(members, scores, strict=True))
-        for k, (i, _, _) in enumerate(entries):
-            out[i] = (options[k][: counts[k]], tokens.get(k))
+        for k, (item, _, _) in enumerate(entries):
+            out[item.slot] = (options[k][: counts[k]], tokens.get(k))
 
     def probabilities(
-        self, hidden: torch.Tensor, items: Sequence[MobiusItem]
+        self, hidden: torch.Tensor, items: Sequence[Readout]
     ) -> list[list[float]]:
         """Each question's option probabilities from its last token's hidden state (the FP32 readout).
 
         Questions with as many options take one softmax, and the host reads them all at once.
         """
-        counts = [len(item.keys) for item in items]
+        counts = [item.options for item in items]
         with torch.inference_mode():
             logits = torch.nn.functional.linear(hidden.float(), self.readout)
             if self.multiplier != 1.0:
@@ -169,13 +177,13 @@ class MobiusRunner:
                 logits[at, :count] = torch.softmax(logits[at, :count], -1)
             rows = logits.double().cpu().tolist()
         return [
-            tempered(row[:count], self.temperature(item))
+            tempered(row[:count], self.temperature(item.task_type, count))
             for row, count, item in zip(rows, counts, items, strict=True)
         ]
 
-    def temperature(self, item: MobiusItem) -> float:
+    def temperature(self, task_type: str, options: int) -> float:
         """The package's temperature for this question's type, or its option-count bucket's."""
-        value = self.temperatures[item.task_type]
+        value = self.temperatures[task_type]
         if not isinstance(value, dict):
             return value
-        return value.get(_bucket(len(item.keys)), value.get("default", 1.0))
+        return value.get(_bucket(options), value.get("default", 1.0))

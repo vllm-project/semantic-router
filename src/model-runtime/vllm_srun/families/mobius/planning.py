@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from ...plugins.base import BranchBatch, ImageInputs, SegmentBatch
 
@@ -131,13 +131,32 @@ def _kept_key(state: MobiusState, supports_segments: bool) -> Hashable:
     return state.serial if supports_segments else state.key
 
 
+class Readout(NamedTuple):
+    """Only the head selection and dimensions needed for one block."""
+
+    slot: int
+    task_type: str
+    options: int
+    extension: str | None
+    pointer: bool
+    codes: tuple[int, ...]
+
+
+def readout(slot: int, item: MobiusItem) -> Readout:
+    return Readout(
+        slot, item.task_type, len(item.keys), item.extension, item.pointer, item.codes
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Branches:
     """Block order and the original item for each block, independent of cache order."""
 
     batch: BranchBatch
-    picked: list[int]
-    readouts: list[tuple[int, ...]]
+    reads: tuple[Readout, ...]
+
+    def slots(self) -> tuple[int, ...]:
+        return tuple(read.slot for read in self.reads)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,8 +164,11 @@ class Segments:
     """Each read names its item, its branch and optionally its pointer's text."""
 
     batch: SegmentBatch
-    reads: list[tuple[int, int, int | None]]
+    reads: list[tuple[Readout, int, int | None]]
     release: list[Hashable]
+
+    def slots(self) -> tuple[int, ...]:
+        return tuple(read.slot for read, _, _ in self.reads)
 
 
 def _branches(
@@ -179,7 +201,7 @@ def _branches(
         batch.adapters = [items[i].adapter for i in picked]
         batch.forks = [state.fork for state in states]
         batch.state_reads = [state.reads or None for state in states]
-    return Branches(batch, picked, readouts)
+    return Branches(batch, tuple(readout(i, items[i]) for i in picked))
 
 
 def _segments(
@@ -188,7 +210,7 @@ def _segments(
     supports_segments: bool,
 ) -> Segments:
     tree = Tree()
-    reads: list[tuple[int, int, int | None]] = []
+    reads: list[tuple[Readout, int, int | None]] = []
     for members in groups.values():
         mine = [i for i in members if items[i].extension]
         if not mine:
@@ -227,7 +249,7 @@ def _segments(
                 None if item.adapter is None else (item.adapter, 0),
                 parent,
             )
-            reads.append((i, own, text))
+            reads.append((readout(i, item), own, text))
     # A state whose blocks all ran here has none left to wait for.
     release = [
         _kept_key(items[members[0]].state, supports_segments)

@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator
 from functools import partial
 from typing import Generic, TypeVar
 
 from ..plugins.base import ItemT, ResultT
 from ..plugins.execution import BatchInput, RunControl
 from .local import LocalExecutor
-from .steps import Step, execute_steps
+from .steps import Feedback, Step, StepResult, execute_steps
 
 Payload = TypeVar("Payload")
 
 
-class PlannedExecutor(LocalExecutor[ItemT, ResultT], Generic[ItemT, ResultT, Payload]):
+class PlannedExecutor(
+    LocalExecutor[ItemT, ResultT], Generic[ItemT, ResultT, Payload, Feedback]
+):
     """Borrow an existing local executor's model and device context.
 
     Construct explicitly for comparisons. The planner sees the full batch
@@ -24,10 +26,8 @@ class PlannedExecutor(LocalExecutor[ItemT, ResultT], Generic[ItemT, ResultT, Pay
     def __init__(
         self,
         local: LocalExecutor[ItemT, ResultT],
-        plan: Callable[
-            [BatchInput[ItemT]], Generator[Step[Payload], tuple[ResultT, ...], None]
-        ],
-        run_step: Callable[[Payload], Sequence[tuple[int, ResultT]]],
+        plan: Callable[[BatchInput[ItemT]], Generator[Step[Payload], Feedback, None]],
+        run_step: Callable[[Payload], StepResult[ResultT, Feedback]],
     ) -> None:
         super().__init__(local.model, local.execute)
         self._plan = plan

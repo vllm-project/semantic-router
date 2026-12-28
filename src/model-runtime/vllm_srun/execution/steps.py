@@ -12,6 +12,7 @@ from typing import Generic, TypeVar
 
 Payload = TypeVar("Payload")
 Result = TypeVar("Result")
+Feedback = TypeVar("Feedback")
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,37 +23,52 @@ class Step(Generic[Payload]):
     slots: tuple[int, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class StepResult(Generic[Result, Feedback]):
+    """Final item rows and independent feedback for the next planning decision."""
+
+    rows: Sequence[tuple[int, Result]]
+    feedback: Feedback
+
+
 def execute_steps(
     count: int,
-    steps: Generator[Step[Payload], tuple[Result, ...], None],
-    run: Callable[[Payload], Sequence[tuple[int, Result]]],
+    steps: Generator[Step[Payload], Feedback, None],
+    run: Callable[[Payload], StepResult[Result, Feedback]],
 ) -> list[Result]:
     """Validate each step before advancing the plan. Publish only a complete batch.
 
-    The plan can use the last step's results to choose its next step. A
+    A step can report feedback without completing an item. A
     runner may compute a value once and explicitly return it for several
     slots. None is a legitimate result, so track completion separately.
     """
     results: dict[int, Result] = {}
-    previous: tuple[Result, ...] | None = None
+    previous: Feedback | None = None
     try:
         while True:
             try:
                 step = next(steps) if previous is None else steps.send(previous)
             except StopIteration:
                 break
-            if len(set(step.slots)) != len(step.slots) or any(
-                slot < 0 or slot >= count or slot in results for slot in step.slots
-            ):
+            if any(
+                type(slot) is not int or not 0 <= slot < count or slot in results
+                for slot in step.slots
+            ) or len(set(step.slots)) != len(step.slots):
                 raise ValueError("invalid or repeated output slot in execution plan")
-            # Validate and deliver the same view even for a mutable runner buffer.
-            rows = tuple(run(step.payload))
-            if tuple(slot for slot, _ in rows) != step.slots:
+            reply = run(step.payload)
+            rows = tuple(reply.rows)
+            slots = tuple(slot for slot, _ in rows)
+            if slots != step.slots or any(type(slot) is not int for slot in slots):
                 raise ValueError("runner output slots do not match the execution plan")
             results.update(rows)
-            previous = tuple(value for _, value in rows)
-    finally:
-        steps.close()
+            previous = reply.feedback
+    except BaseException as failure:
+        # The scheduler must still see the original device fault or cancellation.
+        try:
+            steps.close()
+        except BaseException as cleanup:
+            raise failure from cleanup
+        raise
     if len(results) != count:
         raise ValueError("execution plan did not complete every input")
     return [results[i] for i in range(count)]
