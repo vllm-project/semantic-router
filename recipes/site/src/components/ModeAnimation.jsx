@@ -4,16 +4,16 @@ import { logoSrc } from "@/lib/logos";
 
 // Router mode and Engine mode side by side, in one loop: an agent's turns reach the Router, where
 // System One reads each and memory remembers the session, and each goes to a model among the
-// levels; an app or gateway asks a decision model and gets judgments back. SVG and CSS only
+// levels; an app or gateway asks a decision model and gets answers back. SVG and CSS only
 // (globals.css, `.ma`): the boxes have fixed geometry, so nothing moves the page, and with reduced
 // motion it holds the first frame. Two geometries: wide, and narrow for phones.
 
 // valueX: where an answer's value starts in its row, past the widest kind ("YES/NO").
 const WIDE = {
-  w: 560, h: 232, x: [16, 180, 350], cw: [124, 124, 194], font: 11, small: 9.5, rowH: 18, valueX: 58, models: true,
+  w: 560, h: 232, x: [16, 180, 350], cw: [124, 124, 194], font: 11, small: 9.5, rowH: 18, valueX: 58, models: true, asker: "App or gateway",
 };
 const NARROW = {
-  w: 340, h: 232, x: [8, 118, 232], cw: [100, 102, 100], font: 10, small: 8.5, rowH: 18, valueX: 52, models: false,
+  w: 340, h: 232, x: [8, 118, 232], cw: [100, 102, 100], font: 10, small: 8.5, rowH: 18, valueX: 52, models: false, asker: "App/gateway",
 };
 
 function Lanes({ g, mode, levels, turns, engine }) {
@@ -87,9 +87,9 @@ function Lanes({ g, mode, levels, turns, engine }) {
         <text x={ax} y={134} className="ma-caption">Engine mode</text>
         <rect x={ax} y={150} width={aw} height={50} rx={12} className="ma-node" />
         <Plug x={ax + 11} y={159} width={13} height={13} className="ma-icon" aria-hidden />
-        <text x={ax + 29} y={170} className="ma-title" style={{ fontSize: g.small + 1 }}>App or gateway</text>
+        <text x={ax + 29} y={170} className="ma-title" style={{ fontSize: g.small + 1 }}>{g.asker}</text>
         {engine.requests.map((r, i) => (
-          <text key={r.kind} x={ax + 11} y={189} className="ma-req" style={{ "--i": i, fontSize: g.small }} data-i={i}>{g.models ? r.text : r.shortText || r.text}</text>
+          <text key={r.kind} x={ax + 11} y={189} className="ma-req" style={{ "--i": i, fontSize: g.small }} data-i={i}>{r.text}</text>
         ))}
         <line x1={ax + aw + 4} y1={engineMid} x2={bx - 2} y2={engineMid} className="ma-wire" />
         {engine.requests.map((r, i) => (
@@ -124,7 +124,7 @@ export function ModeAnimation({ mode = "router", levels, turns, engine }) {
   const model = engine.requests[0]?.model.split("/").pop();
   const kinds = engine.requests.map((r) => `a ${r.kind}`);
   const label = "Router mode: an agent's turns reach the Router, where System One reads each and memory remembers the session, then each goes to a model among the levels. "
-    + `Engine mode: an app or gateway asks ${model ? `the decision model ${model}` : "a decision model"} and gets judgments back`
+    + `Engine mode: an app or gateway asks ${model ? `the decision model ${model}` : "a decision model"} and gets answers back`
     + `${kinds.length ? `: ${kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : kinds[0]}` : ""}.`;
   return (
     <div className="ma rounded-2xl border border-border bg-card/60 p-3 sm:p-4" role="img" aria-label={label} data-mode={mode}>

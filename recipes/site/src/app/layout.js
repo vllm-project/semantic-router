@@ -54,8 +54,8 @@ const mono = localFont({
   display: "swap",
 });
 
-// What the search offers before anything is typed.
-const SUGGESTIONS = ["software-engineering", "private-assistant", "vllm-sr/d3-flash", "claude-code", "agent-turn-reading"];
+// What the search offers before anything is typed, with the new models.
+const suggestions = (content) => ["software-engineering", "private-assistant", ...content.decisionModels.filter((dm) => dm.isNew).map((dm) => dm.id), "claude-code"];
 
 export default function RootLayout({ children }) {
   const content = loadContent();
@@ -82,7 +82,7 @@ export default function RootLayout({ children }) {
               <span className="hidden sm:inline font-semibold text-[15px] group-hover:text-accent-text transition-colors">Recipes</span>
             </Link>
             <div className="flex-1 flex justify-center min-w-0">
-              <SearchBox index={searchIndex(content)} suggestions={SUGGESTIONS} />
+              <SearchBox index={searchIndex(content)} suggestions={suggestions(content)} />
             </div>
             <nav aria-label="Site" className="flex items-center gap-4 text-[13px] text-muted-foreground shrink-0">
               {NAV.map((item) => item.internal ? (

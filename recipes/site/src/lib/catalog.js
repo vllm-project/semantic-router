@@ -1,5 +1,6 @@
 // What the catalogs, the home page and the search need, taken from the loaded content at build time.
-import { answers, byId } from "./content.js";
+import { byId } from "./content.js";
+import { hardwareState } from "./hardware.js";
 import { modelLogo, modelTitle } from "./logos.js";
 
 // The home page's featured recipes, in this order, when the tree has them.
@@ -86,6 +87,13 @@ export function supportMatrix(content) {
 
 const MODALITY_ORDER = ["text", "image", "video"];
 
+// The memory a model needs, from its smallest format to its largest: "12–24 GiB", or "32 GiB" with one.
+function memoryOf(formats) {
+  const gib = formats.map((f) => f.memoryGib).filter(Boolean).sort((a, b) => a - b);
+  if (!gib.length) return null;
+  return `${gib[0] === gib.at(-1) ? gib[0] : `${gib[0]}–${gib.at(-1)}`} GiB`;
+}
+
 export function engineCatalog(content) {
   const models = content.decisionModels.map((dm) => ({
     id: dm.id,
@@ -94,30 +102,32 @@ export function engineCatalog(content) {
     family: dm.family,
     familyTitle: dm.familyTitle,
     provider: dm.provider,
+    isNew: dm.isNew,
+    tagline: dm.tagline,
+    size: dm.size,
+    cover: dm.cover,
+    formats: dm.formats.map((f) => ({ id: f.id, label: f.label, modelId: f.modelId })),
     description: dm.description,
     parameters: dm.parameters,
     parameterCount: dm.parameterCount,
-    memoryGib: dm.memoryGib,
+    memory: memoryOf(dm.formats),
     platforms: dm.platforms,
-    questionTypes: dm.questionTypes,
+    // Per platform, the first hardware it's verified on.
+    verifiedOn: Object.fromEntries(content.taxonomy.platforms.map((p) => [p.id, Object.values(content.taxonomy.hardware)
+      .find((h) => h.platform === p.id && hardwareState(dm, h).state === "verified")?.id || null])),
     modalities: dm.modalities,
     spans: dm.spans,
-    judgments: content.judgments.filter((j) => answers(dm, j)).map((j) => j.id),
   }));
   return {
     models,
     providers: content.providers,
-    judgments: content.judgments.map((j) => ({
-      id: j.id, title: j.title, summary: j.summary, requires: j.requires,
-      models: models.filter((m) => m.judgments.includes(j.id)).length,
-    })),
     platforms: content.taxonomy.platforms.map((p) => ({ id: p.id, title: p.title })),
     families: content.providers.flatMap((p) => p.families),
     modalities: MODALITY_ORDER.filter((m) => models.some((x) => x.modalities.includes(m))),
   };
 }
 
-// Engine mode's sidebar: providers, their families, and each family's models, smallest first.
+// Engine mode's sidebar: providers, their families, and each family's models, the new ones first, then smallest first.
 export function modelTree(content) {
   return content.providers.map((p) => {
     const mine = content.decisionModels.filter((dm) => dm.provider.id === p.id);
@@ -127,20 +137,19 @@ export function modelTree(content) {
       families: p.families.map((f) => ({
         ...f,
         models: mine.filter((dm) => dm.family === f.id)
-          .sort((a, b) => (a.parameterCount || 0) - (b.parameterCount || 0))
-          .map((dm) => ({ slug: dm.slug, parameters: dm.parameters })),
+          .sort((a, b) => (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0) || (a.parameterCount || 0) - (b.parameterCount || 0))
+          .map((dm) => ({ slug: dm.slug, parameters: dm.parameters, isNew: dm.isNew })),
       })),
     };
   });
 }
 
-// The Engine side of the home animation: the kinds of answer a decision model gives, each asked
-// through a judgment set. The values are illustrative and carry no probability, so none reads as
-// a model's result.
+// The Engine side of the home animation: the kinds of answer a decision model gives. The values are
+// illustrative and carry no probability, so none reads as a model's result.
 const ENGINE_ANSWERS = [
-  { kind: "label", serves: (dm) => dm.questionTypes.includes("choice"), judgment: "agent-turn-reading", shortText: "Turn reading", value: "role: plan", short: "plan" },
-  { kind: "yes/no", serves: (dm) => dm.questionTypes.includes("noul"), judgment: "guardrails", value: "jailbreak: yes", short: "yes" },
-  { kind: "span", serves: (dm) => !!dm.spans, judgment: "guardrails", value: "email: jane@…", short: "email" },
+  { kind: "label", serves: (dm) => dm.questionTypes.includes("choice"), text: "Which team?", value: "team: support", short: "support" },
+  { kind: "yes/no", serves: (dm) => dm.questionTypes.includes("noul"), text: "Is it urgent?", value: "urgent: yes", short: "yes" },
+  { kind: "span", serves: (dm) => !!dm.spans, text: "Who wrote it?", value: "email: jane@…", short: "email" },
 ];
 
 // The home animation's content, from the data: the levels and their first recommended model in
@@ -171,15 +180,11 @@ export function modeAnimation(content) {
 
   // The CPU default, as `vllm-sr serve` starts it, and only the kinds of answer it gives.
   const dm = byId(content.decisionModels, recipe.decisionModel.defaults?.cpu || recipe.decisionModel.default);
-  const requests = dm ? ENGINE_ANSWERS.filter((a) => a.serves(dm)).flatMap((a) => {
-    const set = byId(content.judgments, a.judgment);
-    if (!set || !answers(dm, set)) return [];
-    return [{ kind: a.kind, text: set.title, shortText: a.shortText || set.title, model: dm.id, value: a.value, short: a.short }];
-  }) : [];
+  const requests = dm ? ENGINE_ANSWERS.filter((a) => a.serves(dm)).map(({ serves, ...a }) => ({ ...a, model: dm.id })) : [];
   return { levels, turns, engine: { requests } };
 }
 
-// The header search: recipes, decision models, harnesses and judgment sets.
+// The header search: recipes, decision models and harnesses.
 export function searchIndex(content) {
   const titles = categoryTitles(content);
   return [
@@ -188,16 +193,12 @@ export function searchIndex(content) {
       icon: r.id, terms: [r.summary, ...r.tags, ...r.aliases, r.category].join(" "),
     })),
     ...content.decisionModels.map((dm) => ({
-      type: "model", id: dm.id, title: dm.id, detail: `Decision model · ${[dm.parameters, dm.provider.name].filter(Boolean).join(" · ")}`, href: `/e/${dm.slug}/`,
-      providerLogo: dm.provider.logoUrl, terms: [dm.description, dm.family, dm.provider.name, ...dm.modalities].join(" "),
+      type: "model", id: dm.id, title: dm.id, isNew: dm.isNew, formats: dm.formats.map((f) => ({ id: f.id, modelId: f.modelId })), detail: `Decision model · ${[dm.parameters, dm.provider.name].filter(Boolean).join(" · ")}`, href: `/e/${dm.slug}/`,
+      providerLogo: dm.provider.logoUrl, terms: [dm.title, dm.description, dm.family, dm.provider.name, ...dm.modalities, ...dm.formats.map((f) => f.id)].join(" "),
     })),
     ...content.harnesses.map((h) => ({
       type: "harness", id: h.id, title: h.title, detail: `Harness · ${h.support.level === "supported" ? "Supported" : "Preview"}`, href: `/harnesses/${h.id}/`,
       logo: h.id, terms: [h.protocol, h.connect ? "connect" : "manual"].filter(Boolean).join(" "),
-    })),
-    ...content.judgments.map((j) => ({
-      type: "judgment", id: j.id, title: j.title, detail: "Judgment set · Engine mode", href: `/engine/?judgment=${j.id}`,
-      terms: [j.summary, ...j.requires.questionTypes, ...j.requires.modalities].join(" "),
     })),
   ];
 }
