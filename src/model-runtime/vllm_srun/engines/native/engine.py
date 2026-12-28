@@ -18,6 +18,7 @@ from torch import nn
 from ...accel import onednn, zentorch
 from ...accel.kernels import CONTIGUOUS
 from ...accel.transposed_linear import TransposedLinear
+from ...placement import check_towers
 from ...plugins.base import (
     Accelerator,
     BackboneSpec,
@@ -2422,6 +2423,8 @@ class NativeEngine(Engine):
         device: DeviceInfo,
         options: EngineOptions,
     ) -> HostStacks:
+        if options.split is not None:
+            check_towers(spec, accelerator, options.split)
         if options.threads:
             torch.set_num_threads(options.threads)
         target = accelerator.torch_device(device)

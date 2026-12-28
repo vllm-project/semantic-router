@@ -6,15 +6,17 @@ import math
 import re
 import shutil
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
 import torch
 from vllm_srun import media
 from vllm_srun.accel import cpu
+from vllm_srun.accel.cuda import CUDAAccelerator
 from vllm_srun.engines.native import fast
 from vllm_srun.engines.native.engine import NativeEngine
-from vllm_srun.errors import PackageError
+from vllm_srun.errors import PackageError, PlacementError
 from vllm_srun.families.decision3 import images as img
 from vllm_srun.families.decision3 import package as pkg
 from vllm_srun.families.decision3 import prompt
@@ -27,7 +29,7 @@ from vllm_srun.families.decision3.family import (
 )
 from vllm_srun.families.decision3.state_once import StateOnceModel
 from vllm_srun.families.image_decode import MAX_IMAGE_BYTES
-from vllm_srun.plugins.base import EngineOptions, PackageRef
+from vllm_srun.plugins.base import DeviceInfo, EngineOptions, PackageRef
 from vllm_srun.registry.tables.common import REGISTRY_DIR
 from vllm_srun.registry.tables.decision3 import DECISION3_MODELS
 from vllm_srun.scheduler import yielding
@@ -1116,3 +1118,32 @@ def test_a_separate_tower_requires_the_decoder_on_one_device(d3_package):
     split = Split((torch.device("cpu"), torch.device("cpu", 0)), (0, 0, 1, 1), towers=1)
     with pytest.raises(ValueError, match="all decoder layers on the model device"):
         load_split(d3_package, cpu.CPUAccelerator(), split)
+
+
+def test_a_tower_device_without_room_is_refused_before_loading(d3_package, monkeypatch):
+    free = {0: 40 << 30, 1: 1 << 30}
+    monkeypatch.setattr(
+        CUDAAccelerator,
+        "devices",
+        lambda self: [
+            DeviceInfo("cuda", index, "fake", free_memory=memory, bf16=True)
+            for index, memory in free.items()
+        ],
+    )
+    accelerator = CUDAAccelerator()
+    family = Decision3Family()
+    spec = family.describe(family.verify(PackageRef(d3_package)))
+    split = Split(
+        (torch.device("cuda", 0), torch.device("cuda", 1)), (0, 0, 0, 0), towers=1
+    )
+    read = partial(
+        NativeEngine().read,
+        spec,
+        accelerator,
+        accelerator.devices()[0],
+        EngineOptions(split=split),
+    )
+    with pytest.raises(PlacementError, match="cuda:1: the towers of"):
+        read()
+    free[1] = 40 << 30
+    assert callable(read())
