@@ -7,6 +7,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { categoryIcon, recipeIcon } from "@/components/icons";
 import { ProviderMark } from "@/components/Logo";
+import { NewMark } from "@/components/ui";
 
 function Group({ id, title, icon, count, open, onToggle, children }) {
   return (
@@ -35,7 +36,7 @@ function Item({ href, active, children }) {
         prefetch={false}
         href={href}
         aria-current={active ? "page" : undefined}
-        className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-[12.5px] transition-colors ${active ? "bg-vsr-blue/10 text-foreground font-semibold" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"}`}
+        className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12.5px] transition-colors ${active ? "bg-vsr-blue/10 text-foreground font-semibold" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"}`}
       >
         {children}
       </Link>
@@ -99,7 +100,8 @@ export function ModelSidebar({ providers, current }) {
                 <ul className="space-y-px">
                   {f.models.map((m) => (
                     <Item key={m.slug} href={`/e/${m.slug}/`} active={m.slug === current}>
-                      <span className="font-mono truncate">{m.slug}</span>
+                      <span className="font-mono text-[12px] truncate">{m.slug}</span>
+                      {m.isNew && <NewMark size="sm" />}
                       {m.parameters && <span className="ml-auto text-[10.5px] font-mono text-muted-foreground">{m.parameters}</span>}
                     </Item>
                   ))}

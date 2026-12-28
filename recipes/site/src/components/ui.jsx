@@ -202,6 +202,16 @@ export function StatusDot({ status, className = "", title }) {
   return <span title={title} className={`inline-block w-1.5 h-1.5 rounded-full bg-verified shrink-0 ${className}`} aria-hidden />;
 }
 
+// The mark of a new model, wherever it stands: one solid blue, bright on a dark ground.
+export function NewMark({ size = "md", onDark = false }) {
+  const box = { sm: "px-1 py-[3px] text-[10px]", md: "px-1.5 py-1 text-[11px]", lg: "px-2 py-1 text-[13px]" }[size];
+  return (
+    <span className={`inline-flex shrink-0 items-center rounded-md font-sans font-semibold leading-none tracking-normal ${box} ${onDark ? "bg-vsr-blue text-[#02042a]" : "bg-vsr-blue-strong text-white dark:bg-vsr-blue dark:text-[#02042a]"}`}>
+      New
+    </span>
+  );
+}
+
 export function Badge({ children, className = "" }) {
   return (
     <span className={`inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground ${className}`}>

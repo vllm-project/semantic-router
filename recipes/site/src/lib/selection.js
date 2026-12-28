@@ -1,6 +1,7 @@
 // The selection a page opens on: its query when it names valid choices, else the defaults.
 // Pure, so the static HTML and the client agree.
 import { CPU_ROUTING_GIB, decisionModelFor, memoryFit } from "./router.js";
+import { formatOf, withFormat } from "./formats.js";
 import { hardwareState } from "./hardware.js";
 
 const valid = (map, id) => (id && map[id] ? id : null);
@@ -13,8 +14,10 @@ function bySlug(map, slug) {
 function firstVerifiedHardware(hardware, dm) {
   const platforms = Object.entries(dm?.platforms || {}).filter(([, s]) => s === "verified").map(([p]) => p);
   for (const p of platforms) {
-    const validated = dm.serving?.[p]?.validatedOn?.find((h) => hardware[h]);
-    if (validated) return validated;
+    // A format can be verified on less hardware than the model's own.
+    const validated = (dm.serving?.[p]?.validatedOn || []).filter((h) => hardware[h]);
+    const best = validated.find((h) => hardwareState(dm, hardware[h]).state === "verified") || validated[0];
+    if (best) return best;
     const any = Object.values(hardware).find((h) => h.platform === p);
     if (any) return any.id;
   }
@@ -56,16 +59,18 @@ export function routerSelection(data, query = {}) {
   return { pack: p, dm, hw, harness, target, ...(renamed ? { styleRenamedFrom: query.style } : {}) };
 }
 
-// Engine mode: the link's hardware unless the model doesn't run there, else where it's verified.
+// Engine mode: the link's format, else the model's own; and the link's hardware unless that format
+// doesn't run there, else where it's verified.
 export function engineSelection(data, query = {}) {
+  const format = formatOf(data.dm, query.format).id;
+  const dm = withFormat(data.dm, format);
   const asked = valid(data.hardware, query.hardware);
-  const runs = asked && hardwareState(data.dm, data.hardware[asked], data.hardware).state !== "unsupported";
-  const hw = (runs ? asked : null) || firstVerifiedHardware(data.hardware, data.dm) || Object.keys(data.hardware)[0];
-  const judgment = valid(data.judgments, query.judgment) || Object.keys(data.judgments)[0] || null;
+  const runs = asked && hardwareState(dm, data.hardware[asked], data.hardware).state !== "unsupported";
+  const hw = (runs ? asked : null) || firstVerifiedHardware(data.hardware, dm) || Object.keys(data.hardware)[0];
   const target = query.target === "kubernetes" ? "kubernetes" : "docker";
   const replicas = Math.min(Math.max(parseInt(query.replicas, 10) || 1, 1), 8);
   const lang = ["curl", "python", "typescript"].includes(query.lang) ? query.lang : "curl";
-  return { hw, judgment, target, replicas, lang };
+  return { format, hw, target, replicas, lang };
 }
 
 export function readQuery(keys) {

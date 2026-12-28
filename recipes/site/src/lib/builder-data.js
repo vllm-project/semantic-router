@@ -5,11 +5,10 @@ import { groupOf, ruleText } from "./rules.js";
 
 const keyed = (items) => Object.fromEntries(items.filter(Boolean).map((x) => [x.id, x]));
 
-// The decision models that can run a recipe: every one that answers its judgment set. A page
-// offers those that fit the chosen hardware.
+// The decision models that can run a recipe: every one that answers the question types it asks. A
+// page offers those that fit the chosen hardware.
 export function decisionModelsFor(content, recipe) {
-  const judgmentSet = byId(content.judgments, recipe.decisionModel.judgment);
-  return content.decisionModels.filter((dm) => answers(dm, judgmentSet));
+  return content.decisionModels.filter((dm) => answers(dm, recipe.decisionModel.asks));
 }
 
 function dmCard(dm) {
@@ -20,6 +19,7 @@ function dmCard(dm) {
     family: dm.family,
     familyTitle: dm.familyTitle,
     provider: dm.provider,
+    isNew: dm.isNew,
     description: dm.description,
     parameters: dm.parameters,
     memoryGib: dm.memoryGib,
@@ -109,10 +109,7 @@ export function connectSummary(content, recipe) {
 
 export function engineData(content, dm) {
   return {
-    dm: { ...dmCard(dm), revision: dm.revision, precision: dm.precision },
-    judgments: keyed(content.judgments.filter((j) => answers(dm, j)).map((j) => ({
-      id: j.id, title: j.title, summary: j.summary, request: j.request, requires: j.requires,
-    }))),
+    dm: { ...dmCard(dm), formats: dm.formats, apiQuestionTypes: dm.apiQuestionTypes, source: dm.source },
     hardware: content.taxonomy.hardware,
     platforms: content.taxonomy.platforms,
   };

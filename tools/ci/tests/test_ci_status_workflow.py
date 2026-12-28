@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import copy
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -397,17 +399,49 @@ class CIStatusWorkflowTests(unittest.TestCase):
             errors, [".mergify.yml: merge_conditions retains compatibility contexts"]
         )
 
-    def test_publisher_checkout_cannot_use_the_observed_pr_head(self) -> None:
-        for name in ("publish-pr", "publish"):
-            with self.subTest(job=name):
-                workflows = copy.deepcopy(self.workflows)
-                checkout = workflows["ci-status.yml"].jobs[name]["steps"][0]
-                checkout["with"]["ref"] = "${{ github.event.workflow_run.head_sha }}"
-                errors: list[str] = []
-                validate_status_publisher(workflows, errors)
-                self.assertTrue(
-                    any("never check out" in error for error in errors), errors
+    def test_publisher_starts_with_only_the_sparse_checkout(self) -> None:
+        entrypoint = "tools/ci/pr_ci_status.py"
+        for name in ("publish-pr", "resolve", "publish"):
+            with self.subTest(job=name), tempfile.TemporaryDirectory() as root:
+                inputs = self.publisher.jobs[name]["steps"][0]["with"]
+                self.assertIs(inputs.get("sparse-checkout-cone-mode"), False)
+                scripts = Path(root) / "tools/ci"
+                scripts.mkdir(parents=True)
+                for path in inputs["sparse-checkout"].splitlines():
+                    self.assertRegex(path, r"^tools/ci/[a-z0-9_]+\.py$")
+                    shutil.copyfile(ROOT / path, scripts / Path(path).name)
+                # Ignore PYTHONPATH and site packages so missing helpers cannot
+                # be supplied by the full checkout or the test environment.
+                subprocess.run(
+                    [sys.executable, "-E", "-S", "-B", entrypoint, "--help"],
+                    cwd=root,
+                    stdout=subprocess.DEVNULL,
+                    check=True,
                 )
+
+    def test_publisher_rejects_untrusted_or_broadened_checkouts(self) -> None:
+        changes = {
+            "ref": "${{ github.event.workflow_run.head_sha }}",
+            "persist-credentials": True,
+            "sparse-checkout-cone-mode": True,
+            "sparse-checkout": "tools/ci/",
+        }
+        for name in ("publish-pr", "resolve", "publish"):
+            checkout = self.publisher.jobs[name]["steps"][0]
+            for key, value in changes.items():
+                with self.subTest(job=name, key=key):
+                    # Replace the input map for one job without mutating its aliases.
+                    inputs = {**checkout["with"], key: value}
+                    errors: list[str] = []
+                    with mock.patch.dict(checkout, {"with": inputs}):
+                        validate_status_publisher(self.workflows, errors)
+                    self.assertTrue(
+                        any(
+                            f"ci-status.yml {name} must use a sparse checkout" in e
+                            for e in errors
+                        ),
+                        errors,
+                    )
 
     def test_publisher_cannot_execute_untrusted_artifacts(self) -> None:
         self.publisher.jobs["publish"]["steps"].append(

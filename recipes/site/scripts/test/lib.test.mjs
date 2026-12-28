@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
-import { requestExamples, serveCommand } from "../../src/lib/engine.js";
+import { exampleRequest, requestExamples, serveCommand } from "../../src/lib/engine.js";
+import { formatQuery, namedFormat, withFormat } from "../../src/lib/formats.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { engineSelection, routerSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
@@ -119,12 +121,62 @@ test("Engine mode serves with the platform's flags, replicas and target", () => 
 });
 
 test("the request examples carry the same body", () => {
-  const set = { request: { state: "It's 'quoted'", questions: { ok: { type: "noul", instructions: "Fine?" } } } };
-  const ex = requestExamples({ id: "vllm-sr/vela3-fast" }, set);
+  const dm = { id: "vllm-sr/vela3-fast", questionTypes: ["choice", "noul", "span"] };
+  const ex = requestExamples(dm);
   const curlBody = ex.curl.match(/-d '([\s\S]*)'$/)[1].replace(/'\\''/g, "'");
-  assert.deepEqual(JSON.parse(curlBody), { model: "vllm-sr/vela3-fast", ...set.request });
+  assert.deepEqual(JSON.parse(curlBody), { model: "vllm-sr/vela3-fast", ...exampleRequest(dm) });
   assert.match(ex.python, /"model": "vllm-sr\/vela3-fast"/);
   assert.match(ex.typescript, /JSON\.stringify\(\{/);
+});
+
+test("the example asks one question of each kind the model answers", () => {
+  const asked = (questionTypes, apiQuestionTypes) => Object.values(exampleRequest({ questionTypes, apiQuestionTypes }).questions).map((q) => q.type);
+  assert.deepEqual(asked(["choice", "noul"]), ["choice", "noul"]);
+  assert.deepEqual(asked(["choice", "noul", "score"]), ["choice", "noul", "score"]);
+  assert.deepEqual(asked(["choice", "noul", "span"]), ["choice", "noul", "span"]);
+  assert.deepEqual(asked(["choice", "noul", "score", "set"], ["verify", "extract", "box"]), ["choice", "noul", "score", "extract"]);
+});
+
+const formatted = {
+  title: "MOBIUS-1 Flash", serving: { amd: { args: ["--platform", "rocm"], replicasFlag: "-dp", validatedOn: ["mi325x"] } },
+  questionTypes: ["choice"],
+  formats: [
+    { id: "bf16", label: "BF16", modelId: "vllm-sr/mobius-1-flash", memoryGib: 24, revision: "aaa", platforms: { amd: "verified" }, testedOn: ["mi325x"] },
+    { id: "fp8", label: "FP8", modelId: "vllm-sr/mobius-1-flash-FP8", memoryGib: 16, revision: "bbb", platforms: { amd: "verified" }, testedOn: [] },
+    { id: "int4", label: "INT4", modelId: "vllm-sr/mobius-1-flash-INT4", memoryGib: 12, revision: "ccc", platforms: { amd: "verified" }, testedOn: ["mi325x"] },
+  ],
+};
+
+test("a format changes the model id, its memory, its state and every command", () => {
+  const hw = { mi325x: { id: "mi325x", platform: "amd", brand: "AMD", displayName: "MI325X", perGpuGb: 256 } };
+  const fp8 = withFormat(formatted, "fp8");
+  assert.deepEqual([fp8.id, fp8.memoryGib, fp8.revision], ["vllm-sr/mobius-1-flash-FP8", 16, "bbb"]);
+  assert.equal(serveCommand(fp8, "amd"), "vllm-sr serve vllm-sr/mobius-1-flash-FP8 -e --platform rocm --device-ids 0");
+  assert.match(requestExamples(fp8).curl, /"model": "vllm-sr\/mobius-1-flash-FP8"/);
+  // No record of a run there lists FP8; the other formats have one.
+  assert.equal(hardwareState(fp8, hw.mi325x, hw).state, "unverified");
+  assert.equal(hardwareState(withFormat(formatted, "int4"), hw.mi325x, hw).state, "verified");
+  assert.equal(withFormat(formatted, "nf4").id, "vllm-sr/mobius-1-flash");
+});
+
+test("a page's address names a format other than the model's own", () => {
+  assert.equal(formatQuery(formatted, "fp8"), "format=fp8");
+  assert.equal(formatQuery(formatted, "bf16"), "");
+  assert.equal(formatQuery(formatted, undefined), "");
+});
+
+test("an address opens the format it names, and one of the time of judgment sets still opens the page", () => {
+  const data = { dm: formatted, hardware: { mi325x: { id: "mi325x", platform: "amd", displayName: "MI325X", perGpuGb: 256 } } };
+  assert.deepEqual(engineSelection(data, { format: "int4" }), { format: "int4", hw: "mi325x", target: "docker", replicas: 1, lang: "curl" });
+  assert.equal(engineSelection(data, { judgment: "guardrails" }).format, "bf16");
+});
+
+test("a format opens on hardware it's verified on, not only the model", () => {
+  const gpu = (id) => ({ id, platform: "amd", displayName: id, perGpuGb: 192 });
+  const dm = { ...formatted, serving: { amd: { ...formatted.serving.amd, validatedOn: ["mi300x", "mi325x"] } } };
+  dm.formats = formatted.formats.map((f) => (f.id === "bf16" ? { ...f, testedOn: ["mi300x", "mi325x"] } : f));
+  const data = { dm, hardware: { mi300x: gpu("mi300x"), mi325x: gpu("mi325x") } };
+  assert.deepEqual(["bf16", "fp8", "int4"].map((format) => engineSelection(data, { format }).hw), ["mi300x", "mi300x", "mi325x"]);
 });
 
 test("parameters print as the docs' model pages print them", async () => {
@@ -253,29 +305,25 @@ const animationContent = (cpuDefault) => ({
     { id: "vllm-sr/vela3.1-fast", questionTypes: ["choice", "noul", "span"], modalities: ["text"], spans: true },
     { id: "vllm-sr/d3-flash", questionTypes: ["choice", "noul", "score"], modalities: ["text", "image"], spans: false },
   ],
-  judgments: [
-    { id: "agent-turn-reading", title: "Agent turn reading", requires: { questionTypes: ["choice"], modalities: ["text"], spans: false } },
-    { id: "guardrails", title: "Guardrails", requires: { questionTypes: ["noul", "span"], modalities: ["text"], spans: true } },
-  ],
 });
 
 test("the home animation's Engine side asks the CPU default for the kinds it serves, with no numbers", () => {
   const { requests } = modeAnimation(animationContent("vllm-sr/vela3.1-fast")).engine;
   assert.deepEqual(requests.map((r) => [r.kind, r.text, r.model]), [
-    ["label", "Agent turn reading", "vllm-sr/vela3.1-fast"],
-    ["yes/no", "Guardrails", "vllm-sr/vela3.1-fast"],
-    ["span", "Guardrails", "vllm-sr/vela3.1-fast"],
+    ["label", "Which team?", "vllm-sr/vela3.1-fast"],
+    ["yes/no", "Is it urgent?", "vllm-sr/vela3.1-fast"],
+    ["span", "Who wrote it?", "vllm-sr/vela3.1-fast"],
   ]);
   for (const r of requests) assert.doesNotMatch(`${r.value} ${r.short}`, /\d/);
 });
 
 test("the home animation leaves out a kind its model doesn't give", () => {
   const { requests } = modeAnimation(animationContent("vllm-sr/d3-flash")).engine;
-  assert.deepEqual(requests.map((r) => r.kind), ["label"]);
+  assert.deepEqual(requests.map((r) => r.kind), ["label", "yes/no"]);
 });
 
 test("an Engine link's hardware is kept only where the model runs", () => {
-  const data = { dm: flash, hardware: HW, judgments: {} };
+  const data = { dm: { ...flash, formats: [{ id: "bf16", modelId: "vllm-sr/d3-flash", ...flash }] }, hardware: HW };
   assert.equal(engineSelection(data, { hardware: "mi355x" }).hw, "mi355x");
   assert.equal(engineSelection(data, { hardware: "rtx_4090" }).hw, "cpu");
 });
@@ -379,6 +427,26 @@ test("search ranks title matches first, then recipes before models and harnesses
   assert.deepEqual(search(index, "   "), []);
 });
 
+test("a model is one result: naming a format opens it there, and new models come before the others", () => {
+  const model = (slug, extra = {}) => ({
+    type: "model", title: `vllm-sr/${slug}`, detail: "Decision model", terms: "bf16", href: `/e/${slug}/`,
+    formats: [{ id: "bf16", modelId: `vllm-sr/${slug}` }], ...extra,
+  });
+  const index = [model("d3-flash"), model("vela3-flash"), model("mobius-1-flash", {
+    isNew: true, terms: "bf16 fp8 int4", formats: formatted.formats.map((f) => ({ id: f.id, modelId: f.modelId })),
+  }), model("mobius-1", { isNew: true })];
+  const hrefs = (q) => search(index, q).map((e) => e.href);
+  assert.deepEqual(hrefs("fp8"), ["/e/mobius-1-flash/?format=fp8"]);
+  assert.deepEqual(hrefs("int4"), ["/e/mobius-1-flash/?format=int4"]);
+  assert.deepEqual(hrefs("mobius-1-flash-FP8"), ["/e/mobius-1-flash/?format=fp8"]);
+  assert.equal(search(index, "vllm-sr/mobius-1-flash-INT4")[0].title, "vllm-sr/mobius-1-flash-INT4");
+  assert.deepEqual(hrefs("mobius"), ["/e/mobius-1-flash/", "/e/mobius-1/"], "the new ones in their own order");
+  assert.deepEqual(hrefs("mobius-1"), ["/e/mobius-1/", "/e/mobius-1-flash/"], "the one it names first");
+  assert.deepEqual(hrefs("new"), ["/e/mobius-1-flash/", "/e/mobius-1/"]);
+  assert.deepEqual(hrefs("flash"), ["/e/mobius-1-flash/", "/e/d3-flash/", "/e/vela3-flash/"]);
+  assert.equal(namedFormat(formatted.formats, ["flash"]), null);
+});
+
 test("models read as names with their family's mark", () => {
   assert.equal(modelTitle("anthropic/claude-sonnet-5.5"), "Claude Sonnet 5.5");
   assert.equal(modelTitle("openai/gpt-6.2-astra"), "GPT-6.2 Astra");
@@ -418,4 +486,19 @@ test("a page opens on the CPU default, and GPU hardware takes the GPU default", 
   assert.deepEqual([routerSelection(defaults, {}).hw, routerSelection(defaults, {}).dm], ["cpu", "vllm-sr/vela3.1-fast"]);
   assert.equal(decisionModelFor(defaults, "mi300x"), "vllm-sr/d3-flash");
   assert.equal(decisionModelFor(defaults, "cpu"), "vllm-sr/vela3.1-fast");
+});
+
+// `next build` renders each page's first state only, so a component a choice brings up later would
+// fail in the reader's browser.
+test("every component a file uses is imported or defined there", () => {
+  const src = new URL("../../src/", import.meta.url);
+  const files = fs.readdirSync(src, { recursive: true }).filter((f) => /\.jsx?$/.test(f));
+  assert.ok(files.length > 20);
+  for (const file of files) {
+    const text = fs.readFileSync(new URL(file, src), "utf8");
+    const used = new Set([...text.matchAll(/<([A-Z]\w*)[\s/>]/g)].map((m) => m[1]));
+    for (const name of used) {
+      assert.match(text, new RegExp(`(?:import[^;]*|function |const |[{,]\\s*(?:\\w+: )?)\\b${name}\\b`), `${file}: ${name}`);
+    }
+  }
 });

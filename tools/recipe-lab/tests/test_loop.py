@@ -12,6 +12,7 @@ from unittest.mock import patch
 import yaml
 from recipe_lab import loop
 from recipe_lab.core.loop_evidence import digest
+from recipe_lab.evidence.decision_summary import requests_and_terminal
 
 
 class LedgerTest(unittest.TestCase):
@@ -348,6 +349,143 @@ class LoopTest(unittest.TestCase):
             context["measurements"][1]["cases"]["task"]["returned_models"],
             {"B-upstream": 1},
         )
+
+    def no_submission(self, reason="agent_step_limit", **overrides):
+        folder = self.root / "fixed/dsh/runs/task/fixed/main"
+        (folder / "grade/score.json").unlink(missing_ok=True)
+        result = get(folder / "result.json")
+        for key in ("grade", "judge_exit", "judge_sha256"):
+            result.pop(key, None)
+        result.update(
+            termination=reason,
+            submitted=False,
+            agent_seconds=100 if reason == "timeout" else 12.5,
+        )
+        result.update(overrides)
+        put(folder / "result.json", result)
+        put(
+            folder / "execution-end.json",
+            {
+                "termination": reason,
+                "submitted": False,
+                "result_sha256": digest((folder / "result.json").read_bytes()),
+            },
+        )
+        return folder
+
+    def test_unsubmitted_budget_stop_counts_as_a_loss_without_a_judge(self):
+        folder = self.no_submission()
+        base = self.record("fixed")
+        row = loop.Ledger(self.workspace).measure(base)
+        case = row["cases"]["task"]
+        self.assertFalse(case["correct"])
+        self.assertIsNone(case["total"])
+        self.assertEqual(case["grade_status"], "not_run_no_submission")
+        self.assertEqual(case["seconds"], 12.5)
+        _, _, terminal = requests_and_terminal(row, "task")
+        self.assertEqual(terminal["termination"], "agent_step_limit")
+        case.pop("grade_status")
+        with self.assertRaisesRegex(ValueError, "disagrees with measurement"):
+            requests_and_terminal(row, "task")
+        case["grade_status"] = "not_run_no_submission"
+        candidate = self.record("draft", "--based-on", base)
+        comparison = self.cli("compare", "--baseline", base, "--candidate", candidate)
+        self.assertEqual(comparison["wins"], ["task"])
+        self.assertEqual(comparison["jointly_correct"], {})
+        put(folder / "execution-end.json", {"submitted": True})
+        with self.assertRaises(ValueError):
+            loop.verify(row)
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+
+    def test_stop_must_agree_with_a_pinned_terminal_receipt(self):
+        folder = self.no_submission()
+        receipt = folder / "execution-end.json"
+        end = get(receipt)
+        for conflict in (
+            {"submitted": True},
+            {"result_sha256": "a" * 64},
+            {"termination": "timeout"},
+        ):
+            put(receipt, {**end, **conflict})
+            with self.assertRaises(SystemExit):
+                self.record("fixed")
+        receipt.unlink()
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+
+    def test_stop_rejects_client_specific_inference_and_conflicting_grade(self):
+        folder = self.no_submission("validation_error_loop")
+        (folder / "dsh.stdout.log").write_text("Repeated invalid tool call")
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+        self.no_submission()
+        put(folder / "grade/score.json", {"correct": True})
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+
+    def test_unsubmitted_timeout_and_invalid_execution(self):
+        self.no_submission("timeout")
+        self.record("fixed")
+        for reason, overrides in (
+            ("agent_startup_timeout", {}),
+            ("harness_error", {}),
+            ("timeout", {"agent_seconds": 3}),
+            ("agent_step_limit", {"runner_error": "cleanup failed"}),
+            ("max_tokens", {"judge_error": True}),
+        ):
+            self.no_submission(reason, **overrides)
+            with self.assertRaises(SystemExit):
+                self.record("fixed")
+        folder = self.no_submission()
+        receipts = folder / "requests.jsonl"
+        rows = [json.loads(line) for line in receipts.read_bytes().splitlines()]
+        rows[-1].update(done=False, http=503)
+        receipts.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            self.record("fixed")
+
+    def test_record_refuses_a_smaller_or_duplicated_planned_scope(self):
+        frozen = self.root / "fixed/dsh/frozen.json"
+        for tasks in (["task", "missing"], ["task", "task"]):
+            put(frozen, dict(get(frozen), planned_tasks=tasks))
+            proto = frozen.parent / "runs/task/fixed/main/protocol.json"
+            put(
+                proto,
+                dict(
+                    get(proto), verified_task_packet_sha256=digest(frozen.read_bytes())
+                ),
+            )
+            with self.assertRaises(SystemExit):
+                self.record("fixed")
+
+    def test_record_keeps_the_harness_request_log(self):
+        harness = self.root / "fixed" / "requests.jsonl"
+        harness.write_text(
+            json.dumps(
+                {
+                    "request_id": "req-1",
+                    "input_tokens": 120,
+                    "output_tokens": 11,
+                    "status_code": 200,
+                    "latency_seconds": 1.23,
+                    "response_headers": {
+                        "x-vsr-replay-id": "rp-1",
+                        "x-vsr-selected-model": "A",
+                    },
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        record = self.record("fixed")
+        row = loop.Ledger(self.workspace).measure(record)
+        self.assertIn(str(harness.resolve()), row["evidence"])
+        model = row["execution_usage"]["by_model"]["A"]
+        self.assertEqual(model["roles"], ["strong"])
+        self.assertEqual(model["input_tokens"]["total"], 120)
+        self.assertIsNone(model["cache_read_tokens"]["total"])
+        loop.verify_evidence(row)
 
     def test_working_proposal_targets_only_public_recipe(self):
         base = self.record("fixed")
