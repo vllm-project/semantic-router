@@ -18,7 +18,10 @@ from cli.commands.recipe_learning_artifacts import (
     build_recipe_patch_suggestions,
     empty_recipe_patch,
 )
-from cli.commands.recipe_learning_findings import build_recipe_learning_findings
+from cli.commands.recipe_learning_findings import (
+    build_recipe_learning_findings,
+    build_run_findings,
+)
 from cli.commands.recipe_learning_metrics import (
     DecisionMetrics,
     EvalCase,
@@ -29,6 +32,7 @@ from cli.commands.recipe_learning_metrics import (
     update_experience_counts,
     update_metrics,
 )
+from cli.commands.recipe_learning_runs import build_run_model_choice
 from cli.consts import DEFAULT_API_PORT
 from cli.router_management_client import (
     OBSERVABILITY_REPLAYS_PATH,
@@ -40,7 +44,7 @@ from cli.utils import get_logger
 log = get_logger(__name__)
 
 _DEFAULT_REPLAY_LIMIT = 100
-_MAX_REPLAY_LIMIT = 500
+_MAX_REPLAY_LIMIT = 100_000
 
 
 def load_replay_records(
@@ -51,17 +55,38 @@ def load_replay_records(
     if replay_file is not None:
         payload = json.loads(replay_file.read_text(encoding="utf-8"))
     else:
+        limit = min(limit, _MAX_REPLAY_LIMIT)
         payload = fetch_replay_payload(endpoint or "", limit, timeout)
     return normalize_replay_payload(payload)
 
 
-def fetch_replay_payload(endpoint: str, limit: int, timeout: int) -> Any:
+def fetch_replay_payload(
+    endpoint: str, limit: int, timeout: float, filters: dict[str, str] | None = None
+) -> Any:
+    """Fetch up to limit records the list filters select, following next_offset
+    past the Router's page cap.
+
+    The list is newest first, so a record stored between two pages shifts the
+    next one and repeats a record; records are kept once by id."""
     client = RouterManagementClient(endpoint or None, timeout=timeout)
-    return client.request(
-        "GET",
-        OBSERVABILITY_REPLAYS_PATH,
-        params={"limit": str(max(1, min(limit, _MAX_REPLAY_LIMIT)))},
-    ).payload
+    limit = max(1, limit)
+    filters = filters or {}
+    records: dict[Any, dict[str, Any]] = {}
+    params = {**filters, "limit": str(limit)}
+    offset = 0
+    while True:
+        payload = client.request(
+            "GET", OBSERVABILITY_REPLAYS_PATH, params=params
+        ).payload
+        for record in normalize_replay_payload(payload):
+            records.setdefault(record.get("id") or len(records), record)
+        next_offset = payload.get("next_offset") if isinstance(payload, dict) else None
+        stalled = not isinstance(next_offset, int) or next_offset <= offset
+        if stalled or len(records) >= limit:
+            break
+        offset = next_offset
+        params = {**filters, "limit": str(limit - len(records)), "offset": str(offset)}
+    return {"object": "router_replay.list", "data": list(records.values())[:limit]}
 
 
 def normalize_replay_payload(payload: Any) -> list[dict[str, Any]]:
@@ -130,9 +155,13 @@ def build_recipe_learning_artifact(
     recipe: dict[str, Any] | None = None,
     *,
     generate_patches: bool = True,
+    values_per_success: list[float] | None = None,
 ) -> dict[str, Any]:
     metrics_payload, experience_counts = build_metrics_payload(records, cases or {})
-    findings = build_recipe_learning_findings(metrics_payload)
+    metrics_payload["runs"] = build_run_model_choice(records, values_per_success)
+    findings = build_recipe_learning_findings(metrics_payload) + build_run_findings(
+        metrics_payload["runs"], recipe
+    )
     recipe_patch = (
         build_recipe_patch_suggestions(findings)
         if generate_patches
@@ -244,9 +273,13 @@ def write_candidate_recipes(artifact: dict[str, Any], output_dir: Path) -> None:
 )
 @click.option(
     "--limit",
-    default=_DEFAULT_REPLAY_LIMIT,
-    show_default=True,
-    help="Replay records to fetch from the endpoint.",
+    type=int,
+    default=None,
+    help=(
+        f"Replay records to fetch from the endpoint, in pages of 100. Defaults to "
+        f"{_DEFAULT_REPLAY_LIMIT}, or with --value-per-success to every record up "
+        f"to {_MAX_REPLAY_LIMIT}, so runs are not cut short."
+    ),
 )
 @click.option(
     "--output-dir",
@@ -265,6 +298,17 @@ def write_candidate_recipes(artifact: dict[str, Any], output_dir: Path) -> None:
     help="Compute metrics and findings without generating recipe patches.",
 )
 @click.option(
+    "--value-per-success",
+    "values_per_success",
+    type=float,
+    multiple=True,
+    help=(
+        "Value of one successful run (an agent task whose outcome was reported), in the "
+        "replay cost currency. Repeat to compare several. Enables default-model "
+        "recommendations from run outcomes and realized run cost."
+    ),
+)
+@click.option(
     "--timeout", default=15, show_default=True, help="HTTP request timeout in seconds."
 )
 @exit_with_logged_error(log)
@@ -273,14 +317,17 @@ def recipe_learning(
     endpoint: str | None,
     cases_file: Path | None,
     recipe_file: Path | None,
-    limit: int,
+    limit: int | None,
     output_dir: Path | None,
     output_json: bool,
     report_only: bool,
+    values_per_success: tuple[float, ...],
     timeout: int,
 ) -> None:
     """Analyze replay and outcomes to produce recipe-learning artifacts."""
 
+    if limit is None:
+        limit = _MAX_REPLAY_LIMIT if values_per_success else _DEFAULT_REPLAY_LIMIT
     records = load_replay_records(replay_file, endpoint, limit, timeout)
     cases = load_eval_cases(cases_file)
     recipe = load_recipe_file(recipe_file)
@@ -289,6 +336,7 @@ def recipe_learning(
         cases,
         recipe,
         generate_patches=not report_only,
+        values_per_success=list(values_per_success),
     )
     if output_dir is not None:
         write_recipe_learning_artifacts(artifact, output_dir)

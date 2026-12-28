@@ -92,6 +92,10 @@ def test_memory_rewrite_only_adds_relevant_context(query, expected):
         ("Compare the panel responses", "fusion-one-call-answer"),
         ("Synthesize a final answer directly", "fusion-none-answer"),
         ("Structured analysis:", "fusion-separate-answer"),
+        (
+            "Original Problem: test\nReference Responses:\nReference 1: candidate",
+            "remom-synthesized-answer",
+        ),
     ],
 )
 async def test_looper_judge_branches_and_observation(prompt, expected):
@@ -140,6 +144,102 @@ async def test_looper_failure_empty_slow_and_confidence(monkeypatch):
                 == expected
             )
         assert len((await client.get("/test/calls")).json()["calls"]) == 6
+
+
+def _parse_sse_chunks(text: str) -> list[dict]:
+    frames = [
+        line.removeprefix("data: ")
+        for line in text.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert frames[-1] == "[DONE]"
+    return [json.loads(item) for item in frames[:-1]]
+
+
+async def test_looper_judge_streaming_and_output_contract(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr("provider_mocker.looper.asyncio.sleep", sleep)
+    async with client_for("looper") as client:
+        without_usage = await client.post(
+            "/v1/chat/completions",
+            json=body(
+                "Synthesize a final answer directly", "fusion-judge", stream=True
+            ),
+        )
+        assert without_usage.headers["content-type"].startswith("text/event-stream")
+        chunks = _parse_sse_chunks(without_usage.text)
+        assert all(c["model"] == "fusion-judge" and "usage" not in c for c in chunks)
+        assert (
+            "".join(
+                ch["delta"].get("content", "") for c in chunks for ch in c["choices"]
+            )
+            == "fusion-none-answer"
+        )
+        sleep.assert_not_awaited()
+
+        paced = await client.post(
+            "/v1/chat/completions",
+            json=body(
+                "__LOOPER_STREAM_PACED__ Synthesize a final answer directly",
+                "fusion-judge",
+                stream=True,
+                stream_options={"include_usage": True},
+            ),
+        )
+        usage_chunks = [
+            c["usage"] for c in _parse_sse_chunks(paced.text) if "usage" in c
+        ]
+        assert usage_chunks == [
+            {"prompt_tokens": 17, "completion_tokens": 5, "total_tokens": 22}
+        ]
+        assert sleep.await_count == 3
+
+        tool_resp = await client.post(
+            "/v1/chat/completions",
+            json=body(
+                "__mock_tool_call__ Synthesize a final answer directly",
+                "fusion-judge",
+                stream=True,
+                tools=[{"type": "function", "function": {"name": "lookup_weather"}}],
+            ),
+        )
+        assert any(
+            ch.get("finish_reason") == "tool_calls"
+            for c in _parse_sse_chunks(tool_resp.text)
+            for ch in c["choices"]
+        )
+
+        contract = await client.post(
+            "/v1/chat/completions",
+            json=body(
+                "__LOOPER_OUTPUT_CONTRACT_PROBE__ Synthesize a final answer directly",
+                "fusion-judge",
+            ),
+        )
+        assert contract.json()["choices"][0]["message"]["content"] == "B"
+
+        held_session = "looper-held-unit"
+        await client.post(f"/debug/held-stream/{held_session}/release")
+        held_resp = await client.post(
+            "/v1/chat/completions",
+            json=body(
+                "__mock_held_stream__ Synthesize a final answer directly",
+                "fusion-judge",
+                stream=True,
+            ),
+            headers={"x-vsr-test-session-id": held_session},
+        )
+        assert (
+            "".join(
+                ch["delta"].get("content", "")
+                for c in _parse_sse_chunks(held_resp.text)
+                for ch in c["choices"]
+            )
+            == "fusion-none-answer"
+        )
+        assert (await client.get(f"/debug/held-stream/{held_session}")).json()[
+            "state"
+        ] == "released"
 
 
 @pytest.mark.parametrize(
@@ -214,6 +314,38 @@ async def test_demo_toolcall_roundtrip_and_creative_bypass():
         ).json()
         assert "tool_calls" not in creative["choices"][0]["message"]
         assert "Bits flow like water" in creative["choices"][0]["message"]["content"]
+
+
+async def test_demo_toolcall_streams_its_tool_call_and_the_answer_after_it():
+    async with client_for("toolcall") as client:
+        request = body(
+            "What time is it? Use the tool.",
+            tools=[{"type": "function", "function": {"name": "get_time"}}],
+        )
+        request["stream"] = True
+        first = await client.post("/v1/chat/completions", json=request)
+        chunks = [
+            json.loads(line[6:])
+            for line in first.text.splitlines()
+            if line.startswith("data: {")
+        ]
+        call = chunks[0]["choices"][0]["delta"]["tool_calls"][0]
+        assert call["function"]["name"] == "web_search" and call["index"] == 0
+        assert chunks[-1]["choices"][0]["finish_reason"] == "tool_calls"
+        assert first.text.rstrip().endswith("data: [DONE]")
+        request["messages"] += [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {key: value for key, value in call.items() if key != "index"}
+                ],
+            },
+            {"role": "tool", "tool_call_id": call["id"], "content": "12:00"},
+        ]
+        second = await client.post("/v1/chat/completions", json=request)
+        assert '"finish_reason":"stop"' in second.text
+        assert second.text.rstrip().endswith("data: [DONE]")
 
 
 @pytest.mark.parametrize(

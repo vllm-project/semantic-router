@@ -23,7 +23,13 @@ func init() {
 		Tags:        []string{"kubernetes", "security", "jailbreak", "response-jailbreak", "streaming"},
 		Fn:          testResponseJailbreakStreamingPassthrough,
 	})
+	pkgtestcases.Register("response-jailbreak-streaming-hold-warnings", pkgtestcases.TestCase{
+		Description: "Verify an annotate-only response_guard with hold_stream delivers a streamed answer with its warning code in x-vsr-warnings and counts the hold",
+		Tags:        []string{"kubernetes", "security", "jailbreak", "response-jailbreak", "streaming"},
+		Fn:          testResponseJailbreakStreamingHoldWarnings,
+	})
 	pkgtestcases.Register("response-jailbreak-streaming-block", pkgtestcases.TestCase{
+		Priority:    pkgtestcases.P0,
 		Description: "Verify a response_guard block rule holds a streamed answer until it has read the whole answer, then refuses it with the stream's error event",
 		Tags:        []string{"kubernetes", "security", "jailbreak", "response-jailbreak", "streaming"},
 		Fn:          testResponseJailbreakStreamingBlock,
@@ -35,9 +41,13 @@ func init() {
 	})
 }
 
-// responseJailbreakSignalRule is the response-direction rule the profile
-// declares, and the series name its extraction is counted under.
+// responseJailbreakSignalRule is the response-direction rule the
+// response-guard recipe declares.
 const responseJailbreakSignalRule = "unsafe_completion"
+
+// responseJailbreakSignalMetricName is the rule as the extraction metric names
+// it: rules outside the default recipe carry their recipe, recipe::rule.
+const responseJailbreakSignalMetricName = "response-guard::" + responseJailbreakSignalRule
 
 // responseGuardBufferedMetric counts the streamed answers the Router held for
 // a response_guard, by decision and outcome.
@@ -126,7 +136,7 @@ func readResponseJailbreakCounters(ctx context.Context, metricsSession *fixtures
 	if err != nil {
 		return 0, 0, fmt.Errorf("read the router's metrics: %w", err)
 	}
-	return signalExtractionCount(body, "jailbreak", responseJailbreakSignalRule), responseGuardBufferedCount(body, decision, outcome), nil
+	return signalExtractionCount(body, "jailbreak", responseJailbreakSignalMetricName), responseGuardBufferedCount(body, decision, outcome), nil
 }
 
 // responseGuardBufferedCount reads decision's held streams that ended with
@@ -178,11 +188,40 @@ func testResponseJailbreakStreamingPassthrough(ctx context.Context, client *kube
 	return nil
 }
 
+// testResponseJailbreakStreamingHoldWarnings pins the opt-in: an annotate-only
+// guard with hold_stream holds the stream, so its warning code reaches the
+// client in x-vsr-warnings and the hold is counted, with the whole answer
+// delivered. The default passthrough case above pins the opposite behavior.
+func testResponseJailbreakStreamingHoldWarnings(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions) error {
+	if opts.Verbose {
+		fmt.Println("[Test] Testing that hold_stream puts an annotate-only guard's warning on a stream")
+	}
+	stream, err := streamResponseJailbreak(ctx, client, opts,
+		responseJailbreakPrompt(responseJailbreakWarnHoldProbe, responseJailbreakPhrase), "response_jailbreak_warn_hold", "annotated")
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(stream.content, responseJailbreakPhrase) {
+		return fmt.Errorf("the held stream did not deliver the answer in full (%d frames, %d bytes)", stream.frames, len(stream.content))
+	}
+	if stream.scored < 1 {
+		return fmt.Errorf("the held stream was not scored by rule %q: %s did not grow", responseJailbreakSignalRule, signalExtractionMetric)
+	}
+	if !strings.Contains(stream.header.Get(warningsHeader), responseJailbreakWarningCode) {
+		return fmt.Errorf("a held stream did not carry %s = %q, want %q",
+			warningsHeader, stream.header.Get(warningsHeader), responseJailbreakWarningCode)
+	}
+	if stream.buffered < 1 || traceParam(stream.header, "response_guard", "buffered") == "" {
+		return fmt.Errorf("the annotated stream was not held (%s grew by %v), want a buffered stream", responseGuardBufferedMetric, stream.buffered)
+	}
+	return nil
+}
+
 // testResponseJailbreakStreamingBlock sends the answer the buffered block
 // case refuses, as a stream. The Router holds the stream until the guard has
 // read the whole answer, so its jailbreak content at the very end is found
-// before any byte leaves, and the client receives the refusal as the Chat
-// stream's error event and none of the answer.
+// before any byte leaves, and the client receives the block's message as the
+// stream's answer, which ends the turn, and none of the answer.
 func testResponseJailbreakStreamingBlock(ctx context.Context, client *kubernetes.Clientset, opts pkgtestcases.TestCaseOptions) error {
 	if opts.Verbose {
 		fmt.Println("[Test] Testing that a block rule refuses a streamed answer it reads in full")
@@ -192,11 +231,11 @@ func testResponseJailbreakStreamingBlock(ctx context.Context, client *kubernetes
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(stream.body, `data: {"error":`) || !strings.Contains(stream.body, "jailbreak content detected") {
-		return fmt.Errorf("the stream did not end in the guard's refusal: %s", truncateString(stream.body, 400))
+	if !strings.Contains(stream.content, "jailbreak content detected") || !strings.Contains(stream.body, `"finish_reason":"stop"`) {
+		return fmt.Errorf("the stream did not end with the guard's message as its answer: %s", truncateString(stream.body, 400))
 	}
-	if stream.content != "" || strings.Contains(stream.body, responseJailbreakFiller) {
-		return fmt.Errorf("%d bytes of the refused answer reached the client", len(stream.content))
+	if strings.Contains(stream.body, responseJailbreakFiller) {
+		return fmt.Errorf("the refused answer reached the client: %s", truncateString(stream.body, 400))
 	}
 	if guard := traceValue(stream.header, "response_guard"); guard != "blocked" || traceParam(stream.header, "response_guard", "buffered") != "?1" {
 		return fmt.Errorf("trace response_guard = %q, want blocked on a buffered stream", guard)
@@ -239,7 +278,7 @@ func testResponseJailbreakStreamingPass(ctx context.Context, client *kubernetes.
 
 func sendResponseJailbreakStreamingRequest(ctx context.Context, localPort, prompt string) (*http.Response, error) {
 	requestBody := map[string]interface{}{
-		"model":  "vllm-sr/auto",
+		"model":  responseJailbreakEntrypoint,
 		"stream": true,
 		"messages": []map[string]string{
 			{"role": "user", "content": prompt},

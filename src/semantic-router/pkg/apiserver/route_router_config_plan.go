@@ -53,10 +53,16 @@ func (s *ClassificationAPIServer) handleConfigPlan(
 		return
 	}
 	paths := resolveConfigPersistencePaths(s.configPath)
-	candidate, current, ok := s.prepareRouterConfigMutationPayload(w, doc, paths.sourcePath, req.Mode)
+	candidate, current, _, ok := s.prepareRouterConfigMutationPayload(w, doc, paths.sourcePath, req.Mode)
 	if !ok {
 		return
 	}
+	save, err := s.storeConfigKeys(paths.sourcePath, candidate, false)
+	if err != nil {
+		s.writeErrorResponse(w, http.StatusInternalServerError, "KEY_STORE_ERROR", "Failed to read the configuration's stored keys: "+err.Error())
+		return
+	}
+	candidate = save.Data
 
 	s.writeJSONResponse(w, http.StatusOK, routerConfigPlanResponse{
 		Valid:         true,

@@ -3,11 +3,35 @@
     {
       "name": "reasoning_context",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_reasoning_context"
-        }
+        "status": "ok",
+        "body": {
+          "max_tokens": 4096,
+          "messages": [
+            {
+              "content": [
+                {
+                  "text": "hello",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "diagnostics": [
+          {
+            "field": "reasoning.context",
+            "action": "dropped"
+          },
+          {
+            "field": "max_tokens",
+            "action": "generated"
+          }
+        ]
       }
     },
     {
@@ -153,6 +177,10 @@
         },
         "diagnostics": [
           {
+            "field": "content.file.filename",
+            "action": "dropped"
+          },
+          {
             "field": "max_tokens",
             "action": "generated"
           }
@@ -213,6 +241,10 @@
         },
         "diagnostics": [
           {
+            "field": "content.file.filename",
+            "action": "dropped"
+          },
+          {
             "field": "max_tokens",
             "action": "generated"
           }
@@ -242,6 +274,10 @@
           "model": "routed-model"
         },
         "diagnostics": [
+          {
+            "field": "content.image.detail",
+            "action": "dropped"
+          },
           {
             "field": "max_tokens",
             "action": "generated"
@@ -275,8 +311,14 @@
         "status": "error",
         "error": {
           "category": "unsupported_feature",
-          "code": "unsupported_input_encrypted_content"
-        }
+          "code": "anthropic_messages_required"
+        },
+        "diagnostics": [
+          {
+            "field": "input[].encrypted_content",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {

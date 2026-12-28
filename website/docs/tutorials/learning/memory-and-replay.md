@@ -1,11 +1,17 @@
+---
+title: Memory And Replay
+description: Where Router Learning keeps its online state, and how Router Replay records routing data and keeps it across reloads and restarts.
+---
+
 # Memory And Replay
 
 ## Overview
 
-Router Learning uses in-process online state on the hot path. Router Replay can
-record events when enabled; persistence across configuration reloads and restarts
-requires a durable backend. Request routing does not depend on synchronous
-replay-store reads.
+Router Learning uses in-process online state on the hot path. Router Replay
+records routing data by default, in a file that
+[survives reloads and restarts](../plugin/router-replay#keep-records-across-restarts); records that keep request text
+need a durable backend to survive them. Request routing does not depend on
+synchronous replay-store reads.
 
 ## Key Advantages
 
@@ -44,7 +50,8 @@ on the selected backend.
 
 ## Configuration
 
-Enable Router Replay with a `router_replay` plugin in `global.plugins`; the
+Router Replay records each request's routing data by default. A
+`router_replay` plugin in `global.plugins` sets what it captures, and the
 service config holds its store:
 
 ```yaml
@@ -58,10 +65,17 @@ global:
         enabled: true
 ```
 
-This example uses Postgres for persistence. The default `memory` backend loses
-records on configuration reload or restart, even when a reload keeps the router
-process running. Use durable storage to keep session traces available in the API
-and Dashboard while tuning recipes.
+This example uses Postgres for persistence. The default `file` backend keeps
+routing data only, as
+[Router Replay](../plugin/router-replay#keep-records-across-restarts)
+describes, and the `memory` backend loses records on configuration reload or
+restart, even when a reload keeps the router process running. Use durable
+storage to keep session traces available in the API and Dashboard while tuning
+recipes.
+
+Postgres Replay writes its times in UTC and compares them only with UTC times,
+so its time windows and its `ttl_seconds` retention keep the same records on a
+database whose sessions default to another time zone.
 
 Learning diagnostics are written into replay records when replay is enabled:
 
@@ -120,6 +134,12 @@ POST /api/v1/observability/outcomes
 `target: router` outcomes are kept for replay and offline recipe learning unless
 a typed online consumer exists.
 
+A model outcome is credited to the model that answered the request. When a
+fallback candidate's answer reached the client, that is the candidate the
+response named in `x-vsr-selected-model`, not the model the request was first
+routed to. A candidate whose answer a response policy blocked did not answer. A
+`target_ref` naming any other model is rejected with `409`.
+
 ## Recipe Learning Command
 
 Run the offline loop from replay:
@@ -139,3 +159,44 @@ The command writes:
 - `recipe_patch.json`
 - `experience_seed_pack.json`
 - candidate recipe YAML files when `--recipe-file` is provided
+
+### Choose a default model from agent-run outcomes
+
+An agent run makes many model calls, but its outcome, such as whether the
+task's tests passed, belongs to the whole run. Report it once, as a
+`target: model` outcome on one of the run's replay records, and send the same
+`x-session-id` and `x-conversation-id` on every call of the run. Under the
+default `conversation` protection scope the router records the conversation
+only when both headers are present. Recipe learning then groups records into
+runs, adds up each run's recorded cost, and reports for each decision and
+model how many runs succeeded, with a 95% interval, and what a run cost:
+
+```bash
+vllm-sr optimize recipe-learning \
+  --replay-file replay.json \
+  --recipe-file config.yaml \
+  --value-per-success 1 --value-per-success 4 \
+  --output-dir ./router-learning-report
+```
+
+`--value-per-success` states what one successful run is worth in the replay's
+cost currency. For each value, `metrics.json` names the model with the highest
+expected value minus cost under `runs.per_decision`, keyed `recipe/decision`
+by the recipe that served the run. When that model wins even at the low end of
+its interval against every other model's high end, and it is not already the
+decision's first `modelRefs` entry in that recipe, the command adds a
+`default_model` finding and a patch that moves it to the front. Models
+need at least 20 runs with outcomes before they are compared. Without `--limit`,
+`--value-per-success` reads every replay record from the endpoint so runs are
+not cut short.
+
+A run whose calls went to more than one model is counted under
+`switched_runs` and left out of the rates, because its outcome and cost belong
+to several models. That covers a run the router moved, a harness falling back
+to another model, and a subagent that shares the run's session but runs on a
+different model.
+
+A call with no recorded price counts as unpriced, never as free. A run with
+one is still counted in the rates and under `unpriced_runs`, and a model with
+such runs is never named the confident default, since its real cost can only
+be higher.

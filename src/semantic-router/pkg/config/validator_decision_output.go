@@ -92,10 +92,35 @@ func modelOutputsText(params ModelParams) bool {
 // contract's output, or "" when it can. The images API carries a generated
 // image and nothing else; the Responses API carries text with it.
 func outputWireMismatch(output *DecisionOutput, apiFormat string) string {
-	if !output.GeneratesImages() {
+	format := CanonicalAPIFormat(strings.ToLower(strings.TrimSpace(apiFormat)))
+	if output.Includes(OutputKindAudio) && !output.Includes(OutputKindText) {
+		if format == APIFormatSpeech || format == APIFormatResponses {
+			return ""
+		}
+		if format == "" {
+			format = APIFormatChatCompletions
+		}
+		return fmt.Sprintf("answers on the %s API, which cannot carry speech output; reach it with api_format: speech or responses", format)
+	}
+	if !output.ProducesImages() {
 		return ""
 	}
-	switch format := strings.ToLower(strings.TrimSpace(apiFormat)); {
+	if output.EditsImages() {
+		switch {
+		case format == APIFormatResponses:
+			return ""
+		case format == APIFormatImageEdits && output.ImageOnly():
+			return ""
+		case format == APIFormatImageEdits:
+			return "answers on the image_edits API, which carries no text; reach it with api_format: responses"
+		default:
+			if format == "" {
+				format = APIFormatChatCompletions
+			}
+			return fmt.Sprintf("answers on the %s API, which cannot carry an edited image; reach it with api_format: image_edits or responses", format)
+		}
+	}
+	switch {
 	case format == APIFormatResponses:
 		return ""
 	case format == APIFormatImages && output.ImageOnly():
@@ -104,7 +129,7 @@ func outputWireMismatch(output *DecisionOutput, apiFormat string) string {
 		return "answers on the images API, which carries no text; reach it with api_format: responses"
 	default:
 		if format == "" {
-			format = APIFormatOpenAI
+			format = APIFormatChatCompletions
 		}
 		return fmt.Sprintf("answers on the %s API, which cannot carry a generated image; reach it with api_format: images or responses", format)
 	}

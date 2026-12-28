@@ -122,7 +122,7 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
           type: 'select',
           options: ['', 'weighted', 'equal', 'round_robin', 'first_only'],
         },
-        { key: 'temperature', label: 'Temperature', type: 'number', placeholder: '1.0' },
+        { key: 'temperature', label: 'Temperature', type: 'number', placeholder: 'request value' },
         {
           key: 'include_reasoning',
           label: 'Include Reasoning',
@@ -314,13 +314,22 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
           key: 'objective',
           label: 'Objective',
           type: 'object',
-          description: 'Use weighted for balance or ordered priorities for quality/cost first',
+          description:
+            'Use weighted for balance, ordered priorities for quality/cost first, or utility over candidate estimates',
           fields: [
             {
               key: 'strategy',
               label: 'Strategy',
               type: 'select',
-              options: ['weighted', 'lexicographic'],
+              options: ['weighted', 'lexicographic', 'utility'],
+            },
+            {
+              key: 'value_per_success',
+              label: 'Value per Success',
+              type: 'number',
+              min: 0,
+              description:
+                'Utility only: the value of one correct answer, in the pricing currency; requires candidate estimates',
             },
             {
               key: 'priorities',
@@ -378,6 +387,14 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
               placeholder: '5.0',
             },
             { key: 'max_inflight', label: 'Max Inflight', type: 'number', placeholder: '50' },
+            {
+              key: 'max_estimated_cost',
+              label: 'Max Estimated Cost',
+              type: 'number',
+              min: 0,
+              description:
+                'Per-request ceiling on the estimated request cost; requires candidate estimates and holds when they are applied',
+            },
           ],
         },
         {
@@ -430,6 +447,29 @@ function getAlgorithmSpecificFieldSchema(algoType: string): FieldSchema[] {
           label: 'No Candidates Policy',
           type: 'select',
           options: ['', 'cheapest', 'first', 'fail'],
+        },
+        {
+          key: 'estimates',
+          label: 'Candidate Estimates',
+          type: 'object',
+          description:
+            'Ask the decision model, per candidate, for its success probability and output length; observe records them in Router Replay, apply (experimental) chooses with them',
+          fields: [
+            {
+              key: 'mode',
+              label: 'Mode',
+              type: 'select',
+              required: true,
+              options: ['observe', 'apply'],
+            },
+            {
+              key: 'deployment',
+              label: 'Deployment',
+              type: 'string',
+              description: 'Defaults to the decision model',
+            },
+            { key: 'timeout_ms', label: 'Timeout (ms)', type: 'number', placeholder: '1000' },
+          ],
         },
       ]
     default:

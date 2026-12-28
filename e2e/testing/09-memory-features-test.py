@@ -14,6 +14,7 @@ Test classes live in the memory_tests package:
   - SimilarityThresholdTest: Irrelevant NOT injected, relevant IS injected
   - MemoryDefaultThresholdTest: Zero plugin fallback and calibrated 0.40 cutoff
   - StaleMemoryTest: Contradicting facts baseline (soft-insert, no contradiction detection)
+  - SupersededMemoryTest: A correction hides only the fact it replaces
   - PluginCombinationTest: Memory + system_prompt coexistence
   - MemoryStorageTest: Conversation turns stored in Milvus
   - PerDecisionMemoryDisabledTest: Decision with memory.enabled=false skips retrieval
@@ -59,15 +60,18 @@ from memory_tests import (
     PluginCombinationTest,
     SimilarityThresholdTest,
     StaleMemoryTest,
+    SupersededMemoryTest,
     UserIsolationTest,
 )
 from memory_tests.base import HTTP_OK
 from memory_tests.reporting import InventoryResult, summarize_result, test_ids
 from memory_tests.test_milvus_fault_proxy import MilvusFaultProxyTest
+from memory_tests.test_milvus_verifier import MilvusVerifierTest
 from memory_tests.test_persistence_receipts_unit import (
     PersistenceReceiptAssertionsTest,
     ShutdownReceiptAssertionsTest,
 )
+from memory_tests.test_storage_unit import MemoryStorageAssertionsTest
 
 
 def run_tests():
@@ -114,12 +118,15 @@ def run_tests():
             SimilarityThresholdTest,
             MemoryDefaultThresholdTest,
             StaleMemoryTest,
+            SupersededMemoryTest,
             PluginCombinationTest,
             MemoryStorageTest,
+            MemoryStorageAssertionsTest,
             # P1: Per-decision plugin behavior
             PerDecisionMemoryDisabledTest,
             PerDecisionThresholdOverrideTest,
             MilvusFaultProxyTest,
+            MilvusVerifierTest,
             PersistenceReceiptAssertionsTest,
             # P2: Persistence receipts with controlled write faults
             MemoryPersistenceReceiptTest,

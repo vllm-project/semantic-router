@@ -8,9 +8,11 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from starlette.testclient import TestClient
+from vllm_srun import runtime as runtime_module
 from vllm_srun.api import server
 from vllm_srun.api.app import create_app
 from vllm_srun.cli import build_parser, config_from_args
@@ -26,8 +28,8 @@ from .test_server import SOURCE, free_port, request, wait_ready
 REQUEST = {"state": STATE, "questions": QUESTIONS}
 
 
-def hold(served):
-    """Make the model's forwards wait for the returned event before they run."""
+def hold(served, error=None):
+    """Make the model's forwards wait for the returned event before they run, or raise ``error`` then."""
     gate = threading.Event()
     model = served.model
     for name in ("run", "run_shared", "run_approximate"):
@@ -37,6 +39,8 @@ def hold(served):
 
         def held(*args, _run=run, **kwargs):
             gate.wait()
+            if error is not None:
+                raise error
             return _run(*args, **kwargs)
 
         setattr(model, name, held)
@@ -167,6 +171,49 @@ def test_a_forward_timeout_of_zero_turns_the_watchdog_off(qwen3_package):
         assert runtime.stalls() == [] and runtime.health.ready
         gate.set()
         answer.join(timeout=10)
+    finally:
+        gate.set()
+        runtime.stop()
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_device_fault_from_a_stalled_forward_keeps_the_model_degraded(
+    qwen3_package, monkeypatch, restart
+):
+    # The watchdog thread is off: the test flags the stall and its return itself.
+    runtime = start_runtime(
+        qwen3_package, forward_timeout_seconds=0, exit_on_device_error=restart
+    )
+    served = runtime.served[0]
+    fault = RuntimeError("injected device fault")
+    monkeypatch.setattr(served.scheduler, "device_fault", lambda error: error is fault)
+    restarts = []
+    monkeypatch.setattr(
+        runtime_module.threading,
+        "Timer",
+        lambda seconds, _: SimpleNamespace(start=lambda: restarts.append(seconds)),
+    )
+    gate = hold(served, fault)
+    client = TestClient(create_app(runtime))
+    responses = []
+    answer = threading.Thread(
+        target=lambda: responses.append(client.post("/v1/decisions", json=REQUEST)),
+        daemon=True,
+    )
+    try:
+        answer.start()
+        wait_until(lambda: served.scheduler.forward is not None)
+        served.watch(1, time.monotonic() + 2)
+        assert served.stalled is not None and served.health.state == "degraded"
+        gate.set()
+        answer.join(timeout=10)
+        assert responses[0].status_code == 500
+        served.watch(1, time.monotonic())
+        assert served.stalled is None
+        assert client.get("/health").status_code == 503
+        assert served.health.state == "degraded"
+        assert served.health.reason == "RuntimeError: injected device fault"
+        assert restarts == ([0.5] if restart else [])
     finally:
         gate.set()
         runtime.stop()
@@ -316,3 +363,135 @@ def test_a_hung_forward_fails_liveness_and_sigterm_still_ends_the_process(
         if process.poll() is None:
             process.kill()
             process.wait(timeout=30)
+
+
+def test_served_model_stop_does_not_close_the_model_twice():
+    class FakeScheduler:
+        def stop(self, timeout):
+            return True
+
+    class FakeModel:
+        def __init__(self):
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+
+    served = object.__new__(runtime_module.ServedModel)
+    served.scheduler = FakeScheduler()
+    served.model = FakeModel()
+    served._stop_lock = threading.Lock()
+    model = served.model
+
+    served.stop(0)
+    served.stop(0)
+
+    assert model.close_calls == 1
+    assert served.model is None
+
+
+def test_served_model_stop_does_not_close_again_if_close_raises():
+    class FakeScheduler:
+        def stop(self, timeout):
+            return True
+
+    class FakeModel:
+        def __init__(self):
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+            raise RuntimeError("close failed after releasing resources")
+
+    served = object.__new__(runtime_module.ServedModel)
+    served.scheduler = FakeScheduler()
+    served.model = FakeModel()
+    served._stop_lock = threading.Lock()
+    model = served.model
+
+    with pytest.raises(
+        RuntimeError,
+        match="close failed after releasing resources",
+    ):
+        served.stop(0)
+
+    assert model.close_calls == 1
+    assert served.model is None
+
+    assert served.stop(0) is None
+    assert model.close_calls == 1
+
+
+def test_server_shutdown_closes_model_twice_through_duplicate_cleanup(
+    monkeypatch,
+):
+    import asyncio
+
+    class FakeScheduler:
+        def stop(self, timeout):
+            return True
+
+    class FakeModel:
+        def __init__(self):
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+
+    served = object.__new__(runtime_module.ServedModel)
+    served.scheduler = FakeScheduler()
+    served.model = FakeModel()
+    served._stop_lock = threading.Lock()
+    model = served.model
+
+    class FakeRuntime:
+        def __init__(self, config):
+            self.served = [served]
+            self.stop_calls = 0
+
+        def start(self, background=False):
+            pass
+
+        def stop(self, timeout):
+            self.stop_calls += 1
+            for model in self.served:
+                model.stop(timeout)
+            return []
+
+    class FakeUvicornServer:
+        def __init__(self, config):
+            pass
+
+        async def shutdown(self, sockets=None):
+            pass
+
+        def run(self):
+            asyncio.run(self.shutdown())
+
+    class FakeUvicornConfig:
+        def __init__(self, app, **options):
+            pass
+
+    monkeypatch.setattr(server, "Runtime", FakeRuntime)
+    monkeypatch.setattr(server, "create_app", lambda runtime: object())
+    monkeypatch.setitem(
+        sys.modules,
+        "uvicorn",
+        SimpleNamespace(
+            Server=FakeUvicornServer,
+            Config=FakeUvicornConfig,
+        ),
+    )
+
+    config = SimpleNamespace(
+        uds=None,
+        shutdown_grace_seconds=1.0,
+        log_level="warning",
+        host="127.0.0.1",
+        port=8000,
+    )
+
+    server.serve(config)
+
+    assert model.close_calls == 1
+    assert served.model is None

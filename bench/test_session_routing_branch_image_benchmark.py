@@ -227,6 +227,21 @@ def test_full_branch_image_summary_passes_with_complete_evidence(tmp_path):
     assert summary["validation_failures"] == []
 
 
+def test_agent_task_overall_success_rate_uses_configured_threshold(tmp_path):
+    benchmark = load_benchmark_module()
+    arg_values = complete_args(tmp_path)
+
+    tasks = complete_agent_task_summary()
+    tasks["success_rate"] = 0.90
+    write_json(tmp_path / "tasks.json", tasks)
+
+    args = benchmark.parse_args(arg_values)
+    summary = benchmark.build_summary(args)
+
+    assert args.min_agent_task_success_rate == 0.75
+    assert summary["validation_failures"] == []
+
+
 def test_full_branch_image_summary_blocks_mounted_binary_and_stale_tasks(tmp_path):
     benchmark = load_benchmark_module()
     arg_values = complete_args(tmp_path)

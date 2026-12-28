@@ -4,10 +4,13 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 // waitRecorder is a Clock whose timers fire at once, recording each wait, so
@@ -41,6 +44,19 @@ func TestParseRetryOnIgnoresTokensItCannotAct(t *testing.T) {
 	got := ParseRetryOn(" 5xx, connect-failure ,retriable-status-codes,unavailable,typo")
 	if got != Retry5xx|RetryConnectFailure|RetryRetriableStatusCodes {
 		t.Fatalf("ParseRetryOn = %b", got)
+	}
+}
+
+// The config loader, like the CLI against the shared table, accepts the names
+// Envoy documents, and every condition this package acts on is one of them.
+func TestRetryOnConditionsTheConfigAcceptsCoverThisPackage(t *testing.T) {
+	if want := loadReliabilityDefaults(t).RetryOnConditions; !slices.Equal(config.RetryOnConditions, want) {
+		t.Fatalf("config.RetryOnConditions = %v, the shared table has %v", config.RetryOnConditions, want)
+	}
+	for condition := range retryOnTokens {
+		if !slices.Contains(config.RetryOnConditions, condition) {
+			t.Errorf("ParseRetryOn acts on %q, which the config refuses", condition)
+		}
 	}
 }
 
@@ -114,7 +130,10 @@ func TestRetryAfterIsHonoredWithinItsBound(t *testing.T) {
 	if wait, ok := policy.retryAfter(withHeader("2"), rnd); !ok || wait < 2*time.Second || wait >= 3*time.Second {
 		t.Fatalf("Retry-After 2 waits %v (%v), want 2s to 3s", wait, ok)
 	}
-	for _, value := range []string{"60", "soon", "-1", ""} {
+	if wait, ok := policy.retryAfter(withHeader("30"), rnd); !ok || wait < 30*time.Second {
+		t.Fatalf("Retry-After at the cap waits %v (%v), want at least 30s", wait, ok)
+	}
+	for _, value := range []string{"60", "soon", "-1", "", "9223372037", "18446744074"} {
 		if _, ok := policy.retryAfter(withHeader(value), rnd); ok {
 			t.Fatalf("Retry-After %q was honored", value)
 		}

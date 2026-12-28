@@ -1,0 +1,154 @@
+# The recipes' one vocabulary. Every id a recipe, style, decision model, judgment set or harness names is defined
+# here; recipes/tools/check.py rejects any other, and the JSON Schemas are generated from this file.
+schema: vllm-sr/recipes-taxonomy/v1
+
+# The levels a routing recipe climbs, cheapest first. A recommendation style names models for each.
+levels:
+  - id: free
+    title: Free
+    description: Session titles and quick questions, on the cheapest model a style has.
+  - id: fast
+    title: Fast
+    description: Quick answers, compactions and routine work.
+  - id: general
+    title: General
+    description: Everyday implementation and questions that need some thought.
+  - id: strong
+    title: Strong
+    description: Planning, design, reviews and hard implementation.
+  - id: max
+    title: Max
+    description: The hardest work, and the top of a recipe's ladder.
+
+# Reasoning efforts, lowest first. A step's effort is clamped to the levels its model takes.
+efforts: [none, minimal, low, medium, high, xhigh, max]
+
+# The home page's filter: the groups routing recipes are listed under.
+categories:
+  - {id: engineering, title: Engineering}
+  - {id: knowledge-work, title: Knowledge work}
+  - {id: business, title: Business}
+  - {id: operations, title: Operations}
+  - {id: personal-on-prem, title: Personal and on-prem}
+
+# What each routing recipe is for, one per recipe.
+scenarios:
+  - {id: software-engineering, title: Software Engineering}
+  - {id: hardware-engineering, title: Hardware Engineering}
+  - {id: research, title: Research}
+  - {id: information-technology, title: IT}
+  - {id: solutions, title: Solutions & Field}
+  - {id: sales-marketing, title: Sales & Marketing}
+  - {id: operations, title: Operations}
+  - {id: business, title: Business}
+  - {id: private-assistant, title: Private Assistant}
+
+# A recommendation style's deployment, the home page's second filter.
+deployments:
+  - {id: cloud, title: Cloud APIs}
+  - {id: self-hosted, title: "Open weights, self-hosted"}
+  - {id: hybrid, title: "Local first, the cloud when needed"}
+
+# Decision-model families, each published by one provider (a decision model's `provider.id`, the org whose model
+# ids it holds): the model hub's family filter.
+decision_model_families:
+  - {id: decision-3, title: Decision 3.x, provider: vllm-sr}
+  - {id: vela-3, title: Vela 3.x, provider: vllm-sr}
+  - {id: mobius, title: MOBIUS, provider: vllm-sr}
+
+# Where a decision model runs: `vllm-sr serve --platform` and the device the Router's config names.
+platforms:
+  - {id: cpu, title: CPU, serve_platform: cpu, device: cpu}
+  - {id: amd, title: AMD Instinct, serve_platform: rocm, device: "rocm:0"}
+  - {id: nvidia, title: NVIDIA, serve_platform: cuda, device: "cuda:0"}
+
+# Hardware, by vLLM recipes' ids (https://github.com/vllm-project/recipes/blob/2ee2733/taxonomy.yaml), plus cpu.
+# vram_gb is the node's total; platform says which decision-model platform runs there.
+hardware:
+  cpu: {brand: CPU, display_name: CPU, gpu_count: 0, vram_gb: 0, platform: cpu}
+  h100: {brand: NVIDIA, display_name: H100, description: "NVIDIA H100 80GB NVLink (8-GPU node)", gpu_count: 8, vram_gb: 640, platform: nvidia}
+  h200: {brand: NVIDIA, display_name: H200, description: "NVIDIA H200 SXM 141 GB HBM3e · 8-GPU HGX node", gpu_count: 8, vram_gb: 1128, platform: nvidia}
+  b200: {brand: NVIDIA, display_name: B200, description: "NVIDIA B200 SXM 180 GB HBM3e · 8-GPU HGX B200 node", gpu_count: 8, vram_gb: 1440, platform: nvidia}
+  b300: {brand: NVIDIA, display_name: B300, description: "NVIDIA B300 SXM 268 GB HBM3e · 8-GPU HGX B300 node (Blackwell Ultra)", gpu_count: 8, vram_gb: 2144, platform: nvidia}
+  gb200: {brand: NVIDIA, display_name: GB200 NVL4, description: "NVIDIA GB200 Grace-Blackwell compute tray · 192 GB HBM3e/GPU · 4 Blackwell GPUs (NVL72 tray unit)", gpu_count: 4, vram_gb: 768, platform: nvidia}
+  gb300: {brand: NVIDIA, display_name: GB300 NVL4, description: "NVIDIA GB300 Grace-Blackwell Ultra compute tray · 288 GB HBM3e/GPU · 4 GPUs (NVL72 tray unit)", gpu_count: 4, vram_gb: 1152, platform: nvidia}
+  rtx_pro_6000: {brand: NVIDIA, display_name: RTX Pro 6000, description: "NVIDIA RTX Pro 6000 · 1× RTX Pro 6000 GPU · 96 GB VRAM", gpu_count: 1, vram_gb: 96, platform: nvidia}
+  dgx_spark_gb10: {brand: NVIDIA, display_name: DGX Spark (GB10), description: "NVIDIA DGX Spark · 1× GB10 Grace Blackwell Superchip · 128 GB unified memory", gpu_count: 1, vram_gb: 128, platform: nvidia}
+  l40s: {brand: NVIDIA, display_name: L40S, description: "NVIDIA L40S · 1× L40S GPU · 48 GB GDDR6 ECC (PCIe, no NVLink)", gpu_count: 1, vram_gb: 48, platform: nvidia}
+  rtx_4090: {brand: NVIDIA, display_name: RTX 4090, description: "NVIDIA RTX 4090 · 1× RTX 4090 GPU · 24 GB VRAM", gpu_count: 1, vram_gb: 24, platform: nvidia}
+  mi300x: {brand: AMD, display_name: MI300X, description: "AMD Instinct MI300X 192 GB HBM3 · 8-GPU OAM node (CDNA 3)", gpu_count: 8, vram_gb: 1536, platform: amd}
+  mi325x: {brand: AMD, display_name: MI325X, description: "AMD Instinct MI325X 256 GB HBM3e · 8-GPU OAM node (CDNA 3)", gpu_count: 8, vram_gb: 2048, platform: amd}
+  mi350x: {brand: AMD, display_name: MI350X, description: "AMD Instinct MI350X 288 GB HBM3e · 8-GPU OAM node (CDNA 4)", gpu_count: 8, vram_gb: 2304, platform: amd}
+  mi355x: {brand: AMD, display_name: MI355X, description: "AMD Instinct MI355X 288 GB HBM3e · 8-GPU OAM node (CDNA 4)", gpu_count: 8, vram_gb: 2304, platform: amd}
+
+# The agent harnesses recipes support, by the Router's agent-signal ids (src/semantic-router/pkg/config/agent_signal.go).
+router_harnesses: [claude_code, codex, opencode, deepseek_harness, openclaw, antigravity, pi]
+
+# The harness support contract: twelve checks in four layers, each declared in every harnesses/<id>.yaml with its
+# evidence. A harness is Supported when every check is done or not applicable, and in Preview when connect and
+# identity are done; below that the site doesn't list it.
+support_layers:
+  - {id: connect, title: Connect}
+  - {id: recognition, title: Recognition}
+  - {id: protocol, title: Protocol}
+  - {id: proof, title: Proof}
+support_checks:
+  - id: connect
+    layer: connect
+    title: One-command connect
+    description: vllm-sr connect writes the harness's settings, with a dry run, an undo to the exact bytes, and a status.
+  - id: self-check
+    layer: connect
+    title: Self-check
+    description: The probes, and --check running the harness itself; --launch where the harness can.
+  - id: limits
+    layer: connect
+    title: Limits, model names and tools
+    description: Context and output limits, the harness's own model names reaching the entrypoint, unsupported tools off.
+  - id: identity
+    layer: recognition
+    title: Harness identity
+    description: The Router knows the harness, so rules can name it.
+  - id: session
+    layer: recognition
+    title: Session
+    description: Each session has its routing memory and keeps its step.
+  - id: subagents
+    layer: recognition
+    title: Subagents
+    description: Each subagent has a session of its own; not applicable to a harness without subagents.
+  - id: housekeeping
+    layer: recognition
+    title: Housekeeping calls
+    description: Titles and compactions are classed, sent small, and never move the step.
+  - id: harness-turns
+    layer: recognition
+    title: Harness-written turns
+    description: Reports, reminders, notifications and command echoes the harness writes are held, not decided.
+  - id: compaction
+    layer: recognition
+    title: Compaction continuity
+    description: A compacted session keeps its routing memory and step.
+  - id: api
+    layer: protocol
+    title: API
+    description: The harness's API is translated to any backend.
+  - id: recipes
+    layer: proof
+    title: Recipes
+    description: Every routing recipe, with every style it supports, passes connect's configuration check with no finding.
+  - id: recording
+    layer: proof
+    title: Recording
+    description: A recording of a real session from an official install is replayed in CI for each version tested.
+support_statuses: [done, open, not-applicable]
+
+# Client and backend protocols: OpenAI Chat Completions, OpenAI Responses, Anthropic Messages.
+protocols: [chat, responses, messages]
+
+# What a System One model answers and reads.
+question_types: [choice, noul, score, set, span, box, track]
+modalities: [text, image, video]
+
+# A combination CI ran (verified), or one that should work and hasn't been measured (unverified).
+verification: [verified, unverified]

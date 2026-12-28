@@ -203,15 +203,18 @@ class ImpactTests(unittest.TestCase):
                 "quality",
                 "security",
                 "cli-unit",
+                "agent-plugins",
                 "model-runtime",
                 "bench-tools",
                 "training",
                 "onnx-artifacts",
                 "mock-provider",
+                "client-matrix",
                 "learning-tools",
                 "harness-tools",
                 "e2e-unit",
                 "soak-tools",
+                "recipes-site",
             },
         )
         self.assertEqual(result["optional_e2e_profiles"], [])

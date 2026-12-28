@@ -29,6 +29,17 @@ func (r *OpenAIRouter) responseCacheService() *cache.ResponseCacheService {
 	return service
 }
 
+// loadedResponseCacheService never builds a service, so callers holding
+// RouterService.mu do not resolve an embedding identity under that lock.
+func (r *OpenAIRouter) loadedResponseCacheService() *cache.ResponseCacheService {
+	if r == nil {
+		return nil
+	}
+	r.responseCacheMu.Lock()
+	defer r.responseCacheMu.Unlock()
+	return r.ResponseCache
+}
+
 func newResponseCacheService(cfg *config.RouterConfig, backend cache.CacheBackend, boundIdentity string, embeddings *embedding.Set) (*cache.ResponseCacheService, error) {
 	backendType, options := (&OpenAIRouter{Config: cfg}).responseCacheServiceConfig()
 	var provider embedding.Provider

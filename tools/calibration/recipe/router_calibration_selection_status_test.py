@@ -287,8 +287,8 @@ class ComplexityCoverageTest(unittest.TestCase):
         self.assertEqual(
             coverage["signals"]["asserted"],
             [
-                "complexity:difficulty",
-                "keywords:semantic:v1",
+                "default:complexity:difficulty",
+                "default:keywords:semantic:v1",
             ],
         )
         exact = compare_expected_signals(

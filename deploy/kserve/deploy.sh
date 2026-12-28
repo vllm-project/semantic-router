@@ -241,6 +241,18 @@ echo "  Cache PVC Size:         $CACHE_PVC_SIZE"
 echo "  Dry Run:                $DRY_RUN"
 echo ""
 
+get_existing_service_ip() {
+    local name="$1"
+    local ip
+    ip=$(oc get svc "${name}-predictor-stable" -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}' 2>/dev/null || echo "")
+    if [[ -z "$ip" || ( "$DRY_RUN" = true && "$ip" = "None" ) ]]; then
+        echo -e "${YELLOW}⚠ Warning: No ClusterIP for ${name}-predictor-stable. Using placeholder 10.0.0.1.${NC}" >&2
+        echo "10.0.0.1"  # fallback
+    else
+        echo "$ip"
+    fi
+}
+
 # Pre-deployment validation
 if [ "$SKIP_VALIDATION" = false ]; then
     echo -e "${BLUE}Step 1: Validating prerequisites...${NC}"
@@ -270,7 +282,13 @@ if [ "$SKIP_VALIDATION" = false ]; then
     fi
 
     # Check if namespace exists
-    if ! oc get namespace "$NAMESPACE" &> /dev/null; then
+    namespace_available=true
+    if oc get namespace "$NAMESPACE" &> /dev/null; then
+        echo -e "${GREEN}✓${NC} Namespace exists: $NAMESPACE"
+    elif [ "$DRY_RUN" = true ]; then
+        namespace_available=false
+        echo -e "${YELLOW}Namespace '$NAMESPACE' unavailable. Previewing without model validation.${NC}"
+    else
         echo -e "${YELLOW}⚠ Warning: Namespace '$NAMESPACE' does not exist.${NC}"
         read -p "Create namespace? (y/n) " -n 1 -r
         echo
@@ -281,12 +299,13 @@ if [ "$SKIP_VALIDATION" = false ]; then
             echo -e "${RED}✗ Aborted${NC}"
             exit 1
         fi
-    else
-        echo -e "${GREEN}✓${NC} Namespace exists: $NAMESPACE"
     fi
 
     validate_inferenceservice() {
         local name="$1"
+        if [ "$namespace_available" = false ]; then
+            return
+        fi
         if ! oc get llminferenceservice "$name" -n "$NAMESPACE" &> /dev/null; then
             echo -e "${RED}✗ Error: LLMInferenceService '$name' not found in namespace '$NAMESPACE'${NC}"
             echo "  Please deploy your LLMInferenceService first."
@@ -346,29 +365,22 @@ if [ "$SKIP_VALIDATION" = false ]; then
         echo "serving.kserve.io/llm-inferenceservice"
     }
 
-    create_stable_service() {
+    prepare_stable_service() {
         local name="$1"
-        local output
+        local output="$TEMP_DIR/service-predictor-stable-${name}.yaml"
         local selector_label
         local selector_value
 
-        echo "Creating stable ClusterIP service for predictor: $name" >&2
         selector_label=$(detect_predictor_selector_label "$name")
         selector_value="$name"
         if [ -f "$SCRIPT_DIR/service-predictor-stable.yaml" ]; then
-            output="$TEMP_DIR/service-predictor-stable-${name}.yaml.tmp"
             sed -e "s|{{INFERENCESERVICE_NAME}}|$name|g" \
                 -e "s|{{NAMESPACE}}|$NAMESPACE|g" \
                 -e "s|{{PREDICTOR_SELECTOR_LABEL}}|$selector_label|g" \
                 -e "s|{{PREDICTOR_SELECTOR_VALUE}}|$selector_value|g" \
                 "$SCRIPT_DIR/service-predictor-stable.yaml" > "$output"
-            oc apply -f "$output" -n "$NAMESPACE" > /dev/null 2>&1
-            # Ensure selector is replaced (not merged) in case a previous selector exists.
-            oc patch svc "${name}-predictor-stable" -n "$NAMESPACE" --type='json' \
-                -p="[{'op':'replace','path':'/spec/selector','value':{'${selector_label}':'${selector_value}'}}]" \
-                > /dev/null 2>&1 || true
         else
-            cat <<EOF | oc apply -f - -n "$NAMESPACE" > /dev/null 2>&1
+            cat > "$output" <<EOF
 apiVersion: v1
 kind: Service
 metadata:
@@ -391,6 +403,20 @@ spec:
 EOF
         fi
 
+        if [ "$DRY_RUN" = true ]; then
+            get_existing_service_ip "$name"
+            return
+        fi
+
+        echo "Creating stable ClusterIP service for predictor: $name" >&2
+        oc apply -f "$output" -n "$NAMESPACE" > /dev/null 2>&1
+        if [ -f "$SCRIPT_DIR/service-predictor-stable.yaml" ]; then
+            # Ensure selector is replaced (not merged) in case a previous selector exists.
+            oc patch svc "${name}-predictor-stable" -n "$NAMESPACE" --type='json' \
+                -p="[{'op':'replace','path':'/spec/selector','value':{'${selector_label}':'${selector_value}'}}]" \
+                > /dev/null 2>&1 || true
+        fi
+
         local ip
         ip=$(oc get svc "${name}-predictor-stable" -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}' 2>/dev/null || echo "")
         if [ -z "$ip" ]; then
@@ -405,15 +431,15 @@ EOF
         validate_inferenceservice "$SIM_INFERENCESERVICE_A"
         validate_inferenceservice "$SIM_INFERENCESERVICE_B"
 
-        PREDICTOR_SERVICE_IP_A=$(create_stable_service "$SIM_INFERENCESERVICE_A")
-        echo -e "${GREEN}✓${NC} Predictor service ClusterIP A: $PREDICTOR_SERVICE_IP_A (stable across pod restarts)"
-        PREDICTOR_SERVICE_IP_B=$(create_stable_service "$SIM_INFERENCESERVICE_B")
-        echo -e "${GREEN}✓${NC} Predictor service ClusterIP B: $PREDICTOR_SERVICE_IP_B (stable across pod restarts)"
+        PREDICTOR_SERVICE_IP_A=$(prepare_stable_service "$SIM_INFERENCESERVICE_A")
+        echo -e "${GREEN}✓${NC} Predictor service ClusterIP A: $PREDICTOR_SERVICE_IP_A"
+        PREDICTOR_SERVICE_IP_B=$(prepare_stable_service "$SIM_INFERENCESERVICE_B")
+        echo -e "${GREEN}✓${NC} Predictor service ClusterIP B: $PREDICTOR_SERVICE_IP_B"
     else
         validate_inferenceservice "$INFERENCESERVICE_NAME"
 
-        PREDICTOR_SERVICE_IP=$(create_stable_service "$INFERENCESERVICE_NAME")
-        echo -e "${GREEN}✓${NC} Predictor service ClusterIP: $PREDICTOR_SERVICE_IP (stable across pod restarts)"
+        PREDICTOR_SERVICE_IP=$(prepare_stable_service "$INFERENCESERVICE_NAME")
+        echo -e "${GREEN}✓${NC} Predictor service ClusterIP: $PREDICTOR_SERVICE_IP"
     fi
 
     echo ""
@@ -421,18 +447,6 @@ else
     # When validation is skipped, we still need to get the service ClusterIPs
     # for the config template substitution
     echo -e "${BLUE}Skipping validation, retrieving existing service IPs...${NC}"
-
-    get_existing_service_ip() {
-        local name="$1"
-        local ip
-        ip=$(oc get svc "${name}-predictor-stable" -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}' 2>/dev/null || echo "")
-        if [ -z "$ip" ]; then
-            echo -e "${YELLOW}⚠ Warning: Could not get ClusterIP for ${name}-predictor-stable${NC}" >&2
-            echo "10.0.0.1"  # fallback
-        else
-            echo "$ip"
-        fi
-    }
 
     if [ "$SIMULATOR" = true ]; then
         PREDICTOR_SERVICE_IP_A=$(get_existing_service_ip "$SIM_INFERENCESERVICE_A")

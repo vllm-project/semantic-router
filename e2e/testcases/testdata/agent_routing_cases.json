@@ -1,0 +1,48 @@
+[
+  {
+    "name": "Claude Code Explore subagent",
+    "description": "A Claude Code subagent's id and its Explore type match explore_subagent",
+    "query": "Find where the request headers are parsed.",
+    "headers": {
+      "x-claude-code-session-id": "e2e-claude-explore-session",
+      "x-claude-code-agent-id": "e2e-explore-agent",
+      "x-claude-code-agent-type": "Explore"
+    },
+    "expected_decision": "explore_subagent_routing",
+    "expected_matched_signal": "explore_subagent",
+    "should_match": true
+  },
+  {
+    "name": "Codex review child thread",
+    "description": "A Codex thread other than its session's root thread, sent for a review child, matches codex_review",
+    "query": "Review the staged changes for correctness.",
+    "headers": {
+      "session-id": "e2e-codex-session",
+      "thread-id": "e2e-codex-review-thread",
+      "x-openai-subagent": "review"
+    },
+    "expected_decision": "codex_review_routing",
+    "expected_matched_signal": "codex_review",
+    "should_match": true
+  },
+  {
+    "name": "Claude Code compaction",
+    "description": "The compaction request class Claude Code names matches housekeeping",
+    "query": "Summarize the conversation so far.",
+    "headers": {
+      "x-claude-code-session-id": "e2e-claude-compaction-session",
+      "x-claude-code-request-class": "compaction"
+    },
+    "expected_decision": "housekeeping_routing",
+    "expected_matched_signal": "housekeeping",
+    "should_match": true
+  },
+  {
+    "name": "Request with no agent headers",
+    "description": "A request that names no harness matches no agent rule and falls back to default-route",
+    "query": "Find where the request headers are parsed.",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  }
+]

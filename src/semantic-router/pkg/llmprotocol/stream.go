@@ -1,6 +1,9 @@
 package llmprotocol
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type EventType string
 
@@ -46,25 +49,37 @@ type Event struct {
 	Content             *Content
 	GeneratedImage      *GeneratedImage
 	StopReason          StopReason
+	SourceStopReason    string
 	MatchedStopSequence string
 	Usage               *Usage
 	Error               *ProtocolError
 	Failure             FailureScope
 	Opaque              []byte
+	// CreatedAt is the response's creation time, on the first event of a
+	// stream whose source reports one.
+	CreatedAt time.Time
+	// Reported is what a decoded stream has said so far about who answered
+	// it, as Response.Reported. Model is the name the client reads, which can
+	// be the public model instead.
+	Reported ReportedIdentity
 }
 
 type StreamContext struct {
-	Context            context.Context
-	Source             WireFormat
-	Target             WireFormat
-	Options            StreamOptions
-	PublicModel        string
-	ProviderModel      string
-	ResponseID         string
-	PreviousResponseID string
+	Context        context.Context
+	Source         WireFormat
+	Target         WireFormat
+	Options        StreamOptions
+	PublicModel    string
+	ProviderModel  string
+	ResponseID     string
+	ResponseRender ResponseRenderContext
 	// PreferProviderModel names events with the model the provider's stream
 	// reports, once it reports one, and with PublicModel until then.
 	PreferProviderModel bool
+	// EstimatedInputTokens is the Router's own count of the request's input
+	// tokens, which an encoder that reports input usage before the provider
+	// does reports instead, as Messages message_start does. 0 reports none.
+	EstimatedInputTokens int64
 }
 
 type StreamDecoder interface {
