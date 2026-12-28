@@ -332,9 +332,35 @@ def test_rewrite_task_categories_merges_rare_labels(tmp_path):
     assert uncovered == 1
 
 
-def test_portable_path_recognizes_login_and_real_home(tmp_path, monkeypatch):
-    login = tmp_path / "login" / "researcher"
-    storage = tmp_path / "storage" / "researcher"
+def test_portable_path_redacts_other_accounts_home(monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: Path("/root"))
+    if os.name == "nt":
+        assert (
+            _portable_path(r"C:\Users\another-account\work\run.py")
+            == r"C:\Users\<user>\work\run.py"
+        )
+    else:
+        assert (
+            _portable_path("/home/another-account/work/run.py")
+            == "/home/<user>/work/run.py"
+        )
+        assert (
+            _portable_path("/Users/another-account/work/run.py")
+            == "/Users/<user>/work/run.py"
+        )
+    assert _portable_path("--output") == "--output"
+    assert (
+        _portable_path("http://example.test/home/account")
+        == "http://example.test/home/account"
+    )
+
+
+def test_portable_path_recognizes_login_and_real_home(monkeypatch):
+    # This pure path test must not depend on pytest's temporary directory
+    # itself living inside another account's home.
+    root = Path("C:/workspace" if os.name == "nt" else "/workspace")
+    login = root / "login" / "researcher"
+    storage = root / "storage" / "researcher"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: login))
     monkeypatch.setattr(os.path, "realpath", lambda path: os.fspath(storage))
     suffix = Path("venv") / "bin" / "python"

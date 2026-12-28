@@ -6,7 +6,8 @@ fused layers. One copy runs on the first GPU. The other runs its layers in two s
 second GPU with the embeddings on the first. Padded, packed, forest and tree forwards must equal the
 first copy's (``torch.equal``) and come back on the first GPU; no fused call may fall back to eager. Its
 padded forwards also replay each stage's graphs on the stage's GPU (``fast.StageGraphs``), and must equal
-the first copy's forward outside a graph.
+the first copy's forward outside a graph. A state-once fixture loaded split in two stages must branch, run
+its rows and decode like the same fixture on the first GPU, eager, each layer's cache held on its own GPU.
 """
 
 from __future__ import annotations
@@ -20,13 +21,19 @@ torch = pytest.importorskip("torch")
 from vllm_srun.accel.cuda import CUDAAccelerator  # noqa: E402
 from vllm_srun.engines.native import fast  # noqa: E402
 from vllm_srun.engines.native.engine import NativeEngine  # noqa: E402
+from vllm_srun.engines.native.models.qwen3_5_decode import (  # noqa: E402
+    pad_batch,
+    prefill,
+)
 from vllm_srun.families.decision2.family import Decision2Family  # noqa: E402
+from vllm_srun.families.decision3.family import Decision3Family  # noqa: E402
 from vllm_srun.plugins.base import EngineOptions, ForwardBatch, PackageRef  # noqa: E402
 from vllm_srun.split import Split  # noqa: E402
+from vllm_srun.testing.decision3 import write_fixture  # noqa: E402
 from vllm_srun.testing.fixtures import write_package  # noqa: E402
 
 from .test_gpu_fast_path import batch, build, qwen3_5  # noqa: E402
-from .test_split import answers  # noqa: E402
+from .test_split import answers, state_once_answers  # noqa: E402
 
 pytestmark = pytest.mark.gpu
 
@@ -156,3 +163,33 @@ def test_the_engine_replays_a_split_model_as_it_runs_eager(tmp_path):
         (stage["device"], stage["captures"], stage["replays"])
         for stage in graphed.receipt()["graphs"]
     ] == [(str(first), 1, 2), (str(second), 1, 2)]
+
+
+def test_a_split_state_once_model_answers_like_one_gpu(tmp_path):
+    accelerator, devices = _devices()
+    first, second = (accelerator.torch_device(device) for device in devices)
+    family = Decision3Family()
+    spec = family.describe(
+        family.verify(PackageRef(write_fixture(tmp_path / "turbo", "turbo", seed=31)))
+    )
+    stages = STAGES["two stages"]
+    whole = NativeEngine().load(
+        spec, accelerator, devices[0], EngineOptions(graphs=False, fused_kernels=False)
+    )
+    split = NativeEngine().load(
+        spec,
+        accelerator,
+        devices[0],
+        EngineOptions(split=Split((first, second), stages)),
+    )
+    with torch.cuda.device(first):
+        want, got = state_once_answers(whole), state_once_answers(split)
+        ids, mask = pad_batch([[5, 6, 7], [8, 9]], 0, first)
+        with torch.inference_mode():
+            hidden, past = prefill(split.backbone, ids, mask)
+    for a, b in zip(want, got, strict=True):
+        assert torch.equal(a, b)
+    assert hidden.device == first
+    held = [(first, second)[stage] for stage in stages]
+    assert [state[0].device for state in past] == held
+    assert [state[1].device for state in past] == held

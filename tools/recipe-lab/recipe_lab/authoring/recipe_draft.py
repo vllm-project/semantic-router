@@ -85,7 +85,11 @@ def validate_cards(providers_doc, template, bindings):
         )
     models = (providers_doc.get("providers") or {}).get("models") or []
     cards = {card.get("name"): card for card in models if isinstance(card, dict)}
+    if len(cards) != len(models) or not all(cards):
+        raise ValueError("expected uniquely named provider cards")
     for group, names in bindings.items():
+        if not isinstance(names, list) or not names or len(set(names)) != len(names):
+            raise ValueError(f"{group}: expected a non-empty list of distinct models")
         requirement = groups[group]["requirement"]
         for name in names:
             card = cards.get(name)
@@ -203,6 +207,15 @@ def generate(args):
             "business_quality_measured": False,
             "public_model": args.public_model,
             "bindings": bindings,
+            "search_options": {
+                "source": {
+                    "bindings": bindings,
+                    "template": {
+                        k: template[k] for k in ("recipe", "style", "version", "sha256")
+                    },
+                    "platform": args.platform,
+                }
+            },
             "template": {
                 key: template[key] for key in ("recipe", "style", "version", "sha256")
             },

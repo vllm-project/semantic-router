@@ -48,7 +48,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	r.restoreHeldModel(ctx, signalInput.conversationFacts)
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
 	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
-		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx)
+		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx, hold.decision)
 		if err != nil {
 			return "", 0, entropy.ReasoningDecision{}, "", err
 		}
@@ -325,12 +325,18 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	if activeToolLoop {
 		phase = selection.AgenticPhaseToolLoop
 	}
+	previousCandidate := snapshot.CurrentCandidate
+	if hold := reqCtx.toolTurnHold; hold != nil && hold.handoff != "" {
+		// The decision's handoff gave the loop to this model, which protection
+		// locks it to from here on.
+		previousModel, previousCandidate = hold.candidate.Model, &hold.candidate
+	}
 	return &selection.AgenticSessionContext{
 		ID:                          sessionID,
 		UserID:                      userID,
 		TurnIndex:                   reqCtx.TurnIndex,
 		PreviousModel:               previousModel,
-		PreviousCandidate:           snapshot.CurrentCandidate,
+		PreviousCandidate:           previousCandidate,
 		PreviousResponseID:          reqCtx.PreviousResponseID,
 		MemoryPresent:               hasMemory,
 		MemoryTurnCount:             snapshot.TurnCount,

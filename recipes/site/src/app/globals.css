@@ -1,114 +1,218 @@
-/* Adapted from vllm-project/recipes src/app/globals.css (Apache-2.0); changed: vLLM-SR's
-   mark colors, a dark theme of its own, the decision-group colors, the mode animation, the
-   recipe diagram, and the step and Markdown styles this site uses. */
+/* Adapted from vllm-project/recipes src/app/globals.css (Apache-2.0); changed: the look of the
+   vLLM Semantic Router's own sites. Two typefaces: Manrope for words, Fragment Mono for what the
+   machines say (model ids, commands, sizes). White or near-black ground, hairlines, one accent. The
+   five levels a recipe climbs keep one color each, from the light blue of the smallest model to the
+   violet of the strongest. Three sizes of heading, two of text. */
 @import "tailwindcss";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.dark *, .dark));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-inter), "Inter Variable", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --font-mono: var(--font-jetbrains), "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans: var(--font-manrope), "Manrope Variable", Manrope, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --font-mono: var(--font-fragment), "Fragment Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* The vLLM-SR mark's two colors (website/static/img/vllm-sr-mark.svg), and its blue darkened
-     for text on white (5.1:1). */
+  /* The vLLM-SR mark's two colors (website/static/img/vllm-sr-mark.svg). */
   --color-vsr-yellow: #fdb515;
   --color-vsr-blue: #30a2ff;
-  --color-vsr-blue-strong: #0a70c2;
 
-  --color-ring: var(--ring);
-  --color-input: var(--input);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-accent-text: var(--accent-text);
+  --color-wash: var(--wash);
+  --color-ring: var(--accent);
+  --color-input: var(--border-strong);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
   --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
+  --color-card-foreground: var(--foreground);
   --color-verified: var(--verified);
   --color-warn: var(--warn);
-  --color-accent-text: var(--accent-text);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-2xl: 20px;
+
+  --text-display: 5rem;
+  --text-display--line-height: 0.98;
+  --text-display--letter-spacing: -0.045em;
+  --text-title: 3rem;
+  --text-title--line-height: 1.06;
+  --text-title--letter-spacing: -0.036em;
+  --text-head: 1.375rem;
+  --text-head--line-height: 1.3;
+  --text-head--letter-spacing: -0.02em;
+  --text-lead: 1.25rem;
+  --text-lead--line-height: 1.5;
+  --text-lead--letter-spacing: -0.012em;
+  --text-body: 1rem;
+  --text-body--line-height: 1.55;
+  --text-small: 0.875rem;
+  --text-small--line-height: 1.5;
 }
 
 :root {
-  --radius: 0.625rem;
-  --command-bg: oklch(0.975 0.004 265);
-  --command-fg: oklch(0.18 0.04 265);
-  --code-bg: oklch(0.97 0.005 265);
-  --code-fg: oklch(0.25 0.04 265);
-  --sh-flag: oklch(0.45 0.07 262);
-  --sh-string: oklch(0.47 0.09 160);
-  --sh-var: oklch(0.5 0.1 65);
-  --sh-accent: oklch(0.5 0.17 250);
-  --sh-image: oklch(0.5 0.16 300);
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.17 0.03 264);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.17 0.03 264);
-  --muted: oklch(0.968 0.006 255);
-  --muted-foreground: oklch(0.5 0.035 257);
-  --border: oklch(0.925 0.01 255);
-  --border-strong: oklch(0.86 0.015 255);
-  --input: oklch(0.925 0.01 255);
-  --ring: oklch(0.704 0.04 256.788);
-  --verified: oklch(0.5 0.13 150);
-  --warn: oklch(0.52 0.13 65);
-  --accent-text: #0a70c2;
+  --background: #ffffff;
+  --foreground: #1b1f27;
+  --card: #ffffff;
+  --muted: #f5f6f8;
+  --muted-foreground: #4b5363;
+  --border: #e3e6eb;
+  --border-strong: #c9ced6;
+  --accent: #2462e8;
+  --accent-hover: #1d55d0;
+  --on-accent: #ffffff;
+  --accent-text: #1747b8;
+  --wash: #eef3ff;
+  --verified: #1f7a5e;
+  --warn: #8f5a0c;
 
-  /* The recipe diagram's decision groups. */
-  --g-private: oklch(0.62 0.13 160);
-  --g-plan: oklch(0.56 0.19 295);
-  --g-review: oklch(0.6 0.11 195);
-  --g-implement: oklch(0.58 0.17 255);
-  --g-ask: oklch(0.72 0.15 70);
-  --g-pictures: oklch(0.64 0.18 350);
-  --g-moves: oklch(0.56 0.06 265);
-  --g-harness: oklch(0.66 0.02 260);
-  --g-other: oklch(0.66 0.02 260);
-  --sankey-node: oklch(0.62 0.012 260);
-  --sankey-flow: 0.3;
+  /* The levels, smallest model first; -ink for text. */
+  --lv-free: #39a7ff;
+  --lv-fast: #2f86f6;
+  --lv-general: #2462e8;
+  --lv-strong: #4a48df;
+  --lv-max: #6b3bd8;
+  --lv-vision: #fdb515;
+  --lv-fold: #141a63;
+  --lv-free-ink: #0b66b8;
+  --lv-fast-ink: #1c5ec6;
+  --lv-general-ink: #1747b8;
+  --lv-strong-ink: #3f3dcb;
+  --lv-max-ink: #5b2fc4;
+  --band-shade: 0.3;
+
+  /* What a machine says or takes: dark in both themes. */
+  --command-bg: #0f1218;
+  --command-fg: #e6eaf1;
+  --command-dim: #9aa3b4;
+  --command-line: #232934;
+  --code-bg: #eff1f5;
+  --code-fg: #1b1f27;
+  --sh-flag: #aeb9cd;
+  --sh-string: #8fd3b9;
+  --sh-var: #e8c88b;
+  --sh-accent: #8fb3ff;
+  --sh-image: #c3b3ff;
 }
 
 .dark {
-  --command-bg: oklch(0.13 0.012 265);
-  --command-fg: oklch(0.95 0.006 250);
-  --code-bg: oklch(0.24 0.014 265);
-  --code-fg: oklch(0.92 0.008 245);
-  --sh-flag: oklch(0.76 0.05 255);
-  --sh-string: oklch(0.8 0.08 160);
-  --sh-var: oklch(0.83 0.09 75);
-  --sh-accent: oklch(0.76 0.14 245);
-  --sh-image: oklch(0.78 0.11 300);
-  --background: oklch(0.155 0.012 265);
-  --foreground: oklch(0.96 0.005 250);
-  --card: oklch(0.19 0.014 265);
-  --card-foreground: oklch(0.96 0.005 250);
-  --muted: oklch(0.24 0.015 265);
-  --muted-foreground: oklch(0.72 0.02 258);
-  --border: oklch(1 0 0 / 9%);
-  --border-strong: oklch(1 0 0 / 17%);
-  --input: oklch(1 0 0 / 14%);
-  --ring: oklch(0.551 0.027 264.364);
-  --verified: oklch(0.78 0.15 150);
-  --warn: oklch(0.82 0.13 75);
-  --accent-text: #30a2ff;
+  --background: #0a0c10;
+  --foreground: #eef1f6;
+  --card: #0e1116;
+  --muted: #13161d;
+  --muted-foreground: #b0b8c6;
+  --border: #1f242d;
+  --border-strong: #353c49;
+  --accent: #5b8cff;
+  --accent-hover: #7aa3ff;
+  --on-accent: #0a0c10;
+  --accent-text: #a9c3ff;
+  --wash: #101a33;
+  --verified: #58c7a6;
+  --warn: #e0a84a;
 
-  --g-private: oklch(0.72 0.13 160);
-  --g-plan: oklch(0.68 0.17 295);
-  --g-review: oklch(0.72 0.1 195);
-  --g-implement: oklch(0.68 0.15 255);
-  --g-ask: oklch(0.8 0.14 75);
-  --g-pictures: oklch(0.72 0.16 350);
-  --g-moves: oklch(0.66 0.05 265);
-  --g-harness: oklch(0.6 0.02 260);
-  --g-other: oklch(0.6 0.02 260);
-  --sankey-node: oklch(0.5 0.012 260);
-  --sankey-flow: 0.28;
+  --lv-free: #6cc3ff;
+  --lv-fast: #5b9dff;
+  --lv-general: #4f7dff;
+  --lv-strong: #7a70ff;
+  --lv-max: #9c6bff;
+  --lv-vision: #fdb515;
+  --lv-fold: #1a1f6e;
+  --lv-free-ink: #8fd0ff;
+  --lv-fast-ink: #8fbaff;
+  --lv-general-ink: #9cb6ff;
+  --lv-strong-ink: #b2abff;
+  --lv-max-ink: #c4a8ff;
+  --band-shade: 0.55;
+
+  --command-bg: #12151c;
+  --command-line: #262c38;
+  --code-bg: #1b1f28;
+  --code-fg: #e6eaf1;
   color-scheme: dark;
+}
+
+/* The page's width and its margins. */
+@utility wrap {
+  width: min(100% - 5rem, 77.5rem);
+  margin-inline: auto;
+  @media (width < 64rem) {
+    width: min(100% - 4rem, 77.5rem);
+  }
+  @media (width < 40rem) {
+    width: calc(100% - 2.5rem);
+  }
+}
+
+@layer base {
+  body {
+    font-weight: 500;
+    font-size: 1rem;
+    line-height: 1.55;
+    /* Manrope joins two hyphens into a dash; a flag such as --check keeps both. */
+    font-variant-ligatures: no-common-ligatures;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+  code, pre, kbd, .font-mono {
+    font-weight: 400;
+    font-variant-ligatures: none;
+  }
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+}
+
+/* A link with an arrow, and the two buttons. */
+@utility go {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  color: var(--accent-text);
+  & svg {
+    transition: transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  &:hover svg {
+    transform: translateX(3px);
+  }
+}
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  height: 3.25rem;
+  padding-inline: 1.5rem;
+  border-radius: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.15s, box-shadow 0.15s;
+  & svg {
+    transition: transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  &:hover svg {
+    transform: translateX(3px);
+  }
+}
+@utility btn-solid {
+  background: var(--accent);
+  color: var(--on-accent);
+  &:hover {
+    background: var(--accent-hover);
+  }
+}
+@utility btn-line {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  &:hover {
+    background: var(--muted);
+  }
 }
 
 html {
@@ -116,7 +220,7 @@ html {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-vsr-blue);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -156,122 +260,38 @@ html {
 .md-compact { font-size: 0.875rem; line-height: 1.65; }
 .md-compact ul { margin-bottom: 0; }
 
-/* The home page's glow behind the hero, in the mark's two colors. */
-.hero-glow {
-  background:
-    radial-gradient(40rem 18rem at 85% 0%, color-mix(in oklch, var(--color-vsr-blue) 12%, transparent), transparent 70%),
-    radial-gradient(30rem 14rem at 10% 10%, color-mix(in oklch, var(--color-vsr-yellow) 8%, transparent), transparent 70%);
-}
+/* ---- The session's band (src/components/SessionStage.jsx) ----
+   Light runs along it once every nine seconds; each turn's words and each model's name light up as
+   it passes. Everything is there without motion. */
+.band-shade { opacity: var(--band-shade); }
+.band-line { fill: none; stroke: #fff; }
+.band-run { fill: none; stroke: #fff; stroke-linecap: round; opacity: 0; }
 
-/* ---- The mode animation (src/components/ModeAnimation.jsx) ----
-   Router mode loops four turns, 3 s each; Engine mode three requests, 4 s each. Every element
-   holds the first frame until motion is allowed. */
-.ma-svg text { font-family: inherit; }
-.ma-req { fill: var(--muted-foreground); }
-.ma-caption { font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 650; fill: var(--muted-foreground); }
-.ma-active .ma-caption { fill: var(--accent-text); }
-.ma-lane { transition: opacity 0.3s; }
-.ma-lane:not(.ma-active) { opacity: 0.55; }
-.ma-node { fill: var(--background); stroke: var(--border-strong); }
-.ma-row { fill: var(--muted); }
-.ma-wire { stroke: var(--border-strong); stroke-width: 1.2; }
-.ma-wire-on { stroke: var(--color-vsr-blue); stroke-width: 1.6; }
-.ma-divider { stroke: var(--border); stroke-dasharray: 3 4; }
-.ma-chip-box { fill: color-mix(in oklch, var(--color-vsr-blue) 10%, var(--background)); stroke: color-mix(in oklch, var(--color-vsr-blue) 45%, transparent); }
-.ma-chip-text, .ma-title, .ma-label { fill: var(--foreground); }
-.ma-chip-text { font-weight: 500; }
-.ma-title, .ma-label { font-weight: 600; }
-.ma-mono, .ma-value { font-family: var(--font-mono); }
-.ma-muted { fill: var(--muted-foreground); }
-.ma-read { fill: var(--accent-text); font-weight: 600; }
-.ma-kind { fill: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 650; }
-.ma-value { fill: var(--foreground); }
-.ma-icon { color: var(--muted-foreground); }
-.ma-model { height: 100%; display: flex; align-items: center; gap: 5px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; }
-.ma-model > span { font-weight: 500; }
-.ma-dot, .ma-edot, .ma-mem { fill: var(--color-vsr-blue); }
-.ma-pick, .ma-out { fill: color-mix(in oklch, var(--color-vsr-blue) 16%, transparent); stroke: var(--color-vsr-blue); stroke-width: 1.2; }
-.ma-pulse { fill: none; stroke: var(--color-vsr-blue); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
-
-.ma-chip, .ma-read, .ma-pick, .ma-wire-on, .ma-req, .ma-out { opacity: 0; }
-:is(.ma-chip, .ma-read, .ma-pick, .ma-wire-on, .ma-req, .ma-out)[data-i="0"] { opacity: 1; }
-.ma-dot, .ma-edot, .ma-pulse { opacity: 0; }
-.ma-mem { opacity: 0.25; }
-.ma-mem-0 { opacity: 1; }
+/* The map's strands (src/components/RecipeMap.jsx): the same light, one after the other. */
+.strands { filter: drop-shadow(0 10px 14px rgb(20 26 99 / 0.16)); }
+.dark .strands { filter: drop-shadow(0 0 16px rgb(91 140 255 / 0.35)); }
+.strand { transition: opacity 0.2s; }
+.strand[data-off] { opacity: 0.16; }
+.strand-run { fill: none; stroke: #fff; stroke-linecap: round; opacity: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ma-chip { animation: ma-chip 12s cubic-bezier(0.22, 1, 0.36, 1) infinite backwards; animation-delay: calc(var(--i) * 3s); }
-  .ma-dot { animation: ma-dot 12s ease-in-out infinite backwards; animation-delay: calc(var(--i) * 3s); }
-  .ma-read { animation: ma-read 12s ease infinite backwards; animation-delay: calc(var(--i) * 3s); }
-  .ma-pick, .ma-wire-on { animation: ma-pick 12s ease infinite backwards; animation-delay: calc(var(--i) * 3s); }
-  .ma-mem-0 { animation: ma-mem-0 12s step-end infinite; }
-  .ma-mem-1 { animation: ma-mem-1 12s step-end infinite; }
-  .ma-mem-2 { animation: ma-mem-2 12s step-end infinite; }
-  .ma-mem-3 { animation: ma-mem-3 12s step-end infinite; }
-  .ma-req { animation: ma-req 12s ease infinite backwards; animation-delay: calc(var(--i) * 4s); }
-  .ma-edot { animation: ma-edot 12s ease-in-out infinite backwards; animation-delay: calc(var(--i) * 4s); }
-  .ma-pulse { animation: ma-pulse 12s ease-out infinite backwards; animation-delay: calc(var(--i) * 4s); }
-  .ma-out { animation: ma-out 12s ease infinite backwards; animation-delay: calc(var(--i) * 4s); }
+  .strand-run { animation: strand-run 13s linear infinite both; animation-delay: calc(0.6s + var(--i) * 0.9s); }
+  .band-draw { animation: band-draw 1.5s cubic-bezier(0.45, 0, 0.2, 1) both; }
+  .band-run { opacity: 1; animation: band-run 9s linear 1.2s infinite both; }
+  .turn-on { animation: turn-on 9s linear infinite both; animation-delay: calc(1.2s + var(--at) * 9s); }
 }
-
-/* Within each turn's 3 s (25% of the loop): the turn arrives, travels to the Router (0.96–1.44 s),
-   System One's reading and memory update land (from 1.44 s), then the chosen level lights (from 1.68 s). */
-@keyframes ma-chip {
-  0% { opacity: 0; transform: translateX(-8px); }
-  3%, 19% { opacity: 1; transform: translateX(0); }
-  23%, 100% { opacity: 0; transform: translateX(10px); }
+@keyframes band-draw { from { clip-path: inset(-80px 100% -80px 0); } to { clip-path: inset(-80px -1200px -80px 0); } }
+.band-down.band-draw { animation-name: band-draw-down; }
+@keyframes band-draw-down { from { clip-path: inset(0 -40px 100% -40px); } to { clip-path: inset(0 -40px -40px -40px); } }
+@keyframes band-run { from { stroke-dashoffset: 40; } to { stroke-dashoffset: -1000; } }
+@keyframes strand-run {
+  0% { stroke-dashoffset: 60; opacity: 1; }
+  11% { stroke-dashoffset: -1000; opacity: 1; }
+  11.1%, 100% { stroke-dashoffset: -1000; opacity: 0; }
 }
-@keyframes ma-dot {
-  0%, 7.5% { opacity: 0; transform: translateX(0); }
-  8% { opacity: 1; transform: translateX(0); }
-  12% { opacity: 1; transform: translateX(var(--dx)); }
-  12.5%, 100% { opacity: 0; transform: translateX(var(--dx)); }
+@keyframes turn-on {
+  0% { color: var(--foreground); }
+  10% { color: var(--foreground); }
+  18%, 94% { color: var(--muted-foreground); }
+  100% { color: var(--foreground); }
 }
-@keyframes ma-read {
-  0%, 11.5% { opacity: 0; }
-  13%, 24% { opacity: 1; }
-  25%, 100% { opacity: 0; }
-}
-@keyframes ma-pick {
-  0%, 13.5% { opacity: 0; }
-  15%, 24% { opacity: 1; }
-  25%, 100% { opacity: 0; }
-}
-@keyframes ma-mem-0 { 0% { opacity: 0.25; } 12% { opacity: 1; } }
-@keyframes ma-mem-1 { 0% { opacity: 0.25; } 37% { opacity: 1; } }
-@keyframes ma-mem-2 { 0% { opacity: 0.25; } 62% { opacity: 1; } }
-@keyframes ma-mem-3 { 0% { opacity: 0.25; } 87% { opacity: 1; } }
-@keyframes ma-req {
-  0% { opacity: 0; }
-  3%, 30% { opacity: 1; }
-  33.3%, 100% { opacity: 0; }
-}
-@keyframes ma-edot {
-  0%, 6% { opacity: 0; transform: translateX(0); }
-  7% { opacity: 1; transform: translateX(0); }
-  12% { opacity: 1; transform: translateX(var(--dx)); }
-  13%, 100% { opacity: 0; transform: translateX(var(--dx)); }
-}
-@keyframes ma-pulse {
-  0%, 12% { opacity: 0; transform: scale(1); }
-  13% { opacity: 0.9; transform: scale(1); }
-  21%, 100% { opacity: 0; transform: scale(1.1); }
-}
-@keyframes ma-out {
-  0%, 17% { opacity: 0; }
-  19%, 31% { opacity: 1; }
-  33.3%, 100% { opacity: 0; }
-}
-
-/* ---- The recipe diagram (src/components/RecipeDiagram.jsx) ---- */
-.sk text { font-family: inherit; }
-.sk-node { fill: var(--sankey-node); }
-.sk-label { fill: var(--foreground); font-weight: 600; }
-.sk-sub { fill: var(--muted-foreground); }
-.sk-flow { opacity: var(--sankey-flow); transition: opacity 0.15s; }
-.sk-dim .sk-flow:not(.sk-on) { opacity: 0.07; }
-.sk-dim .sk-flow.sk-on { opacity: 0.6; }
-.sk-dim .sk-seg:not(.sk-on) { opacity: 0.35; }
-.sk-seg { transition: opacity 0.15s; }
-.sk-seg:focus-visible { outline: none; stroke: var(--foreground); stroke-width: 2; }
-.sk-empty { fill: none; stroke: var(--sankey-node); stroke-dasharray: 3 3; }
