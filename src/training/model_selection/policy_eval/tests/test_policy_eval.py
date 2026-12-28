@@ -255,7 +255,9 @@ class AurocTest(unittest.TestCase):
         ]
         for positive, negative in cases:
             with self.subTest(positive=positive, negative=negative):
-                pos, neg = np.array(positive, dtype=float), np.array(negative, dtype=float)
+                pos, neg = np.array(positive, dtype=float), np.array(
+                    negative, dtype=float
+                )
                 expected = pairwise_auroc(pos, neg)
                 got = auroc(pos, neg)
                 if expected is None:
@@ -330,6 +332,47 @@ class AurocTest(unittest.TestCase):
         self.assertIsNone(within)
         self.assertEqual(pairs, 0)
 
+    def test_preserves_non_finite_score_credit(self):
+        cases = [
+            ([np.inf], [np.inf], 0.0),
+            ([-np.inf], [-np.inf], 0.0),
+            ([np.nan], [0.0], 0.0),
+            ([np.nan], [np.inf], 0.0),
+            ([np.nan], [-np.inf], 0.0),
+            ([0.0], [np.nan], 0.0),
+            ([np.nan], [np.nan], 0.0),
+            ([0.0], [np.inf], 0.0),
+            ([-np.inf], [0.0], 0.0),
+            ([np.inf], [0.0], 1.0),
+            ([np.inf], [-np.inf], 1.0),
+            ([0.0], [-np.inf], 1.0),
+            ([0.2, np.inf], [0.1, 0.3], 0.75),
+        ]
+        for positive, negative, expected in cases:
+            with self.subTest(positive=positive, negative=negative):
+                got = auroc(
+                    np.array(positive, dtype=float), np.array(negative, dtype=float)
+                )
+                self.assertEqual(got, expected)
+
+    def test_non_finite_scores_keep_previous_overall_and_within_task_auroc(self):
+        records = [
+            ("A0", "A", 0.0, float("nan")),
+            ("A1", "A", 1.0, 0.1),
+            ("B0", "B", 0.0, 0.9),
+            ("B1", "B", 1.0, 0.1),
+        ]
+        rows, scores = [], {}
+        for rid, task, ok, score in records:
+            rows.append(row(rid, task, cheap=(ok, 0.1), strong=(1.0, 1.0)))
+            scores[rid] = score
+        overall, within, pairs = judge_auroc(
+            Table(rows, "cheap", "strong", scores=scores)
+        )
+        self.assertEqual(overall, 0.5)
+        self.assertEqual(within, 0.5)
+        self.assertEqual(pairs, 2)
+
     def test_large_auroc_does_not_allocate_the_pair_matrix(self):
         n = 4000
         positive = np.linspace(1.0, 2.0, n)
@@ -340,7 +383,7 @@ class AurocTest(unittest.TestCase):
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
-        self.assertAlmostEqual(value, ((n * n - 1) + 0.5) / (n * n))
+        self.assertAlmostEqual(value, ((n * n - 1) + 0.5) / (n * n), places=12)
         self.assertLess(peak, 1_000_000)
 
 

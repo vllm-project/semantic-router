@@ -275,12 +275,29 @@ def stream_gain(table, name, value, n, draws=100, seed=0, quantiles=QUANTILES):
 
 def _pair_credit(positive, negative):
     """Twice the pairwise credit (two per win, one per tie) and pair count."""
-    if not len(positive) or not len(negative):
+    pairs = len(positive) * len(negative)
+    if not pairs:
         return 0, 0
-    ordered = np.sort(negative)
-    left = np.searchsorted(ordered, positive, side="left")
-    right = np.searchsorted(ordered, positive, side="right")
-    return int(left.sum()) + int(right.sum()), len(positive) * len(negative)
+    pos = np.asarray(positive, dtype=float)
+    neg = np.asarray(negative, dtype=float)
+    finite_pos = pos[np.isfinite(pos)]
+    finite_neg = neg[np.isfinite(neg)]
+    credit = 0
+    if len(finite_pos) and len(finite_neg):
+        ordered = np.sort(finite_neg)
+        left = np.searchsorted(ordered, finite_pos, side="left")
+        right = np.searchsorted(ordered, finite_pos, side="right")
+        credit += int(left.sum()) + int(right.sum())
+    # inf - inf and any NaN comparison are NaN; the subtraction matrix gave
+    # them no credit. Keep that: +inf wins over finite/-inf negatives, and
+    # finite positives win over -inf negatives.
+    pos_inf = int(np.isposinf(pos).sum())
+    neg_posinf = int(np.isposinf(neg).sum())
+    neg_neginf = int(np.isneginf(neg).sum())
+    neg_nan = int(np.isnan(neg).sum())
+    credit += 2 * pos_inf * (len(neg) - neg_posinf - neg_nan)
+    credit += 2 * len(finite_pos) * neg_neginf
+    return credit, pairs
 
 
 def auroc(positive, negative):
