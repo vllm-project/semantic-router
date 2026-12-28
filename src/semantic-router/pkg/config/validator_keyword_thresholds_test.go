@@ -7,8 +7,8 @@ import (
 
 // A negative threshold makes a fuzzy rule never match (no edit distance is
 // below it) and filters nothing for BM25 and n-gram (no score is below it). An
-// n-gram threshold above 1 can never be reached, and the DSL validator keeps
-// both BM25 and n-gram thresholds in [0, 1]; config validation matches it.
+// n-gram threshold above 1 can never be reached. BM25 scores can go past 1, so
+// a BM25 threshold above 1 stays valid.
 func TestKeywordRuleRejectsOutOfRangeThresholds(t *testing.T) {
 	invalid := map[string]struct {
 		rule KeywordRule
@@ -25,10 +25,6 @@ func TestKeywordRuleRejectsOutOfRangeThresholds(t *testing.T) {
 		"ngram_threshold": {
 			KeywordRule{Name: "k", Operator: "OR", Method: "ngram", Keywords: []string{"urgent"}, NgramThreshold: -0.2},
 			"ngram_threshold",
-		},
-		"bm25_threshold above 1": {
-			KeywordRule{Name: "k", Operator: "OR", Method: "bm25", Keywords: []string{"code"}, BM25Threshold: 1.5},
-			"bm25_threshold",
 		},
 		"ngram_threshold above 1": {
 			KeywordRule{Name: "k", Operator: "OR", Method: "ngram", Keywords: []string{"urgent"}, NgramThreshold: 1.5},
@@ -50,6 +46,7 @@ func TestKeywordRuleRejectsOutOfRangeThresholds(t *testing.T) {
 		"bm25 threshold":  {Name: "k", Operator: "OR", Method: "bm25", Keywords: []string{"code"}, BM25Threshold: 0.3},
 		"ngram threshold": {Name: "k", Operator: "OR", Method: "ngram", Keywords: []string{"urgent"}, NgramThreshold: 0.4},
 		"bm25 at 1":       {Name: "k", Operator: "OR", Method: "bm25", Keywords: []string{"code"}, BM25Threshold: 1},
+		"bm25 above 1":    {Name: "k", Operator: "OR", Method: "bm25", Keywords: []string{"code"}, BM25Threshold: 1.5},
 		"ngram at 1":      {Name: "k", Operator: "OR", Method: "ngram", Keywords: []string{"urgent"}, NgramThreshold: 1},
 	}
 	for name, rule := range valid {
