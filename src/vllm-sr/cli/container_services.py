@@ -629,7 +629,15 @@ def _reuse_running_storage_container(
     leaves the container on the network it already had rather than on none.
     """
     status = container_status(container_name)
-    if status not in {"running", "created", "exited", "paused", "dead", "not found"}:
+    if status not in {
+        "running",
+        "created",
+        "exited",
+        "paused",
+        "dead",
+        "restarting",
+        "not found",
+    }:
         return 1, "", f"Cannot reuse {label}: {container_name} state is {status}"
     if status == "running":
         safe, detail = _storage_ports_are_loopback_only(container_name)
@@ -816,7 +824,7 @@ def _replace_existing_container(container_name, *, adopt_volume_destination=None
     status = container_status(container_name)
     if status == "not found":
         return None
-    if status not in {"running", "created", "exited", "paused", "dead"}:
+    if status not in {"running", "created", "exited", "paused", "dead", "restarting"}:
         raise RuntimeError(f"Cannot replace {container_name}: state is {status}")
     log.info(f"{container_name} already exists (status: {status}), cleaning up...")
     adopted = None

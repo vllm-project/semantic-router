@@ -236,12 +236,13 @@ def test_postgres_reads_its_password_from_a_file_never_from_argv(monkeypatch, tm
     assert not any("router-secret" in argument for argument in command)
 
 
+@pytest.mark.parametrize("status", ["exited", "restarting"])
 def test_replacing_a_storage_container_reads_its_volume_before_removing_it(
-    monkeypatch,
+    monkeypatch, status
 ):
     events = []
     monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
-    monkeypatch.setattr(container_services, "container_status", lambda _name: "exited")
+    monkeypatch.setattr(container_services, "container_status", lambda _name: status)
     monkeypatch.setattr(
         container_services,
         "adopted_volume_name",
@@ -272,6 +273,18 @@ def test_replacing_a_storage_container_reads_its_volume_before_removing_it(
     ]
 
 
+def test_restarting_container_is_not_removed_when_stop_fails(monkeypatch):
+    monkeypatch.setattr(container_services, "container_status", lambda _: "restarting")
+    monkeypatch.setattr(container_services, "container_stop_container", lambda _: False)
+    monkeypatch.setattr(
+        container_services,
+        "container_remove_container",
+        lambda _: pytest.fail("removed a container with an unconfirmed stop"),
+    )
+    with pytest.raises(RuntimeError, match="Failed to stop"):
+        container_services._replace_existing_container("redis")
+
+
 def test_a_replaced_container_with_no_volume_mount_is_not_an_error(monkeypatch):
     monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
     monkeypatch.setattr(container_services, "container_status", lambda _name: "exited")
@@ -292,11 +305,12 @@ def test_a_replaced_container_with_no_volume_mount_is_not_an_error(monkeypatch):
     )
 
 
+@pytest.mark.parametrize("status", ["exited", "restarting"])
 def test_an_adopted_volume_is_mounted_when_the_caller_records_no_name(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, status
 ):
     commands = []
-    _storage_start_environment(monkeypatch, commands, status="exited")
+    _storage_start_environment(monkeypatch, commands, status=status)
     monkeypatch.setattr(
         container_services, "adopted_volume_name", lambda _name, _dest: "anon-hex-id"
     )
@@ -307,12 +321,13 @@ def test_an_adopted_volume_is_mounted_when_the_caller_records_no_name(
 
     # No `data_volume`: the volume read off the replaced container is the only
     # thing that can carry the data forward here.
-    container_services.container_start_redis(
+    result = container_services.container_start_redis(
         "test-network",
         resolve_runtime_stack(),
         redis_conf_file=str(tmp_path / "redis.conf"),
     )
 
+    assert result[0] == 0
     assert f"anon-hex-id:{container_services.REDIS_DATA_MOUNT_PATH}" in commands[0]
 
 
