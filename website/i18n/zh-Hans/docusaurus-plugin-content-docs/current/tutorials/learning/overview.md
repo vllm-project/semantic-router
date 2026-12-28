@@ -1,9 +1,11 @@
 ---
+title: 路由学习
 is_mtpe: false
 translation:
   source_commit: "1d0cf50836e65781e08bbb4c2c6c4d9ec5c83929"
   source_file: "docs/tutorials/learning/overview.md"
   outdated: false
+description: 路由学习根据之前请求的表现调整决策提出的模型，例如会话保护和自适应。
 ---
 
 # 路由学习

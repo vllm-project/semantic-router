@@ -32,17 +32,18 @@ func sharedVerdictTestServer(t *testing.T) (*miniredis.Miniredis, *config.GuardV
 	t.Helper()
 	server := miniredis.RunT(t)
 	server.RequireAuth("guard-test-password")
-	return server, sharedVerdictTestConfig(t, server.Addr())
+	cfg := sharedVerdictTestConfig(t, server.Addr())
+	// A Redis call past the store's timeout is a miss and pauses the store for a
+	// second; a loaded runner can hold one past the 50 ms default.
+	timeout := 1000
+	cfg.TimeoutMs = &timeout
+	return server, cfg
 }
 
 // Two independently initialized classifiers alternate the same long turn.
 // Model reads and public coverage/decision metrics cross the cache boundary.
 func TestSharedGuardWindowsAcrossReplicas(t *testing.T) {
 	server, storeConfig := sharedVerdictTestServer(t)
-	// A Redis call past the store's timeout is a miss and drops its refresh;
-	// a loaded runner can hold one past the 50 ms default.
-	timeout := 1000
-	storeConfig.TimeoutMs = &timeout
 	configure := func(cfg *config.RouterConfig) { cfg.GuardVerdicts = storeConfig }
 	first, firstModel := refusingGuardClassifier(t, 20*time.Second, "", time.Millisecond, configure)
 	second, secondModel := refusingGuardClassifier(t, 20*time.Second, "", time.Millisecond, configure)

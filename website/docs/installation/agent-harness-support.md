@@ -1,11 +1,15 @@
 ---
 title: Agent harness support
-sidebar_label: Agent harness support
+sidebar_label: Harness support
+description: The twelve checks an agent harness passes to be Supported, where each harness stands today, and how to add a harness.
 ---
 
 import Matrix from './_harness-support-matrix.md';
 
 # Agent harness support
+
+To connect a harness, see [Connect your agent](agent-harness). This page is
+for checking how well a harness is supported, and for contributors adding one.
 
 vLLM Semantic Router supports an agent harness when it passes twelve checks:
 three for connecting it, six for the Router reading its requests, one for its
@@ -57,6 +61,12 @@ A new harness, or a new version of one, takes the same steps.
    what the Router must read from it, and add the file beside the other
    recordings in `e2e/testcases/testdata/agent_clients/sessions/`, with its
    copy for the Router's unit tests. That folder's README gives the format.
+   A login can live outside the home: Copilot CLI reads one from the desktop
+   keyring, so run without a session bus and check the harness's log for an
+   account. Add the harness id to `agentHarnessIDs` in
+   `e2e/testcases/agent_harness_recordings_test.go`, and its housekeeping,
+   subagent and call decisions to the `agent-harnesses` profile's
+   `values.yaml`.
 2. **Make the Router read it (checks 4–9).** In `src/semantic-router/pkg/extproc`,
    `TestRecordedHarnessSessionsAreRecognized` checks each request's harness,
    role, class, turn kind, session and agent, and

@@ -30,7 +30,7 @@ from cli.config_yaml import safe_load_router_config
 from cli.model_catalog_validation import (
     redact_embedded_secret_literals,
 )
-from cli.parser import ConfigParseError, parse_user_config
+from cli.parser import CREDENTIAL_KEY_PATTERN, ConfigParseError, parse_user_config
 from cli.terminal import echo
 from cli.url_display import redact_url
 from cli.validator import validate_user_config
@@ -65,11 +65,6 @@ _WITHHELD_INTENTS = {
     ),
 }
 
-# Same credential key names as cli.recipe_package. Callers lowercase first.
-_CREDENTIAL_KEY_PATTERN = re.compile(
-    r"(?:api_?key|access_?key|access_?token|authorization|proxy_?authorization|"
-    r"cookie|client_?secret|password|secret|token|private_?key|x_?api_?key)$"
-)
 _CREDENTIAL_COLLECTION_KEYS = frozenset({"api_keys"})
 # Lines shorter than this are ordinary words. The same floor is used for
 # embedded api_key literals in catalog validation.
@@ -405,7 +400,7 @@ def _is_secret_key(key: str) -> bool:
         return False
     if normalized in _CREDENTIAL_COLLECTION_KEYS:
         return True
-    return _CREDENTIAL_KEY_PATTERN.search(normalized) is not None
+    return CREDENTIAL_KEY_PATTERN.search(normalized) is not None
 
 
 def _redact_text(text: str) -> str:

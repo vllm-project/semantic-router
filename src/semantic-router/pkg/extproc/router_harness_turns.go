@@ -122,6 +122,9 @@ var (
 		{taggedBlock("CONTEXT_SUMMARY"), headers.TurnKindContext},
 		{taggedBlock("ADDITIONAL_METADATA"), headers.TurnKindContext},
 		{taggedBlock("USER_SETTINGS_CHANGE"), headers.TurnKindContext},
+		// Copilot CLI's reminders and notifications.
+		{taggedBlock("system_reminder"), headers.TurnKindContext},
+		{taggedBlock("system_notification"), headers.TurnKindContext},
 		// OpenClaw's internal context, around a subagent's task.
 		{regexp.MustCompile(`(?s)` + regexp.QuoteMeta(openClawInternalContextBegin) + `.*?` + regexp.QuoteMeta(openClawInternalContextEnd)), headers.TurnKindContext},
 	}
@@ -209,6 +212,23 @@ func (ctx *RequestContext) requestAgentID() string {
 // agent's harness wrote.
 func (ctx *RequestContext) harnessTurn() bool {
 	return isHarnessTurnKind(ctx.turnKind())
+}
+
+// toolLoopAnswersHarnessTurn reports whether the request's tool loop goes on
+// from user messages the agent's harness wrote. Copilot CLI follows its
+// notification of a background agent with a read_agent call it makes itself,
+// so the Router sees no request that ends with the notification, and the
+// user turn it adds was never an instruction.
+func (ctx *RequestContext) toolLoopAnswersHarnessTurn() bool {
+	if ctx.turnKind() != headers.TurnKindTool {
+		return false
+	}
+	messages := originalConversation(ctx).Messages
+	end := len(messages)
+	for end > 0 && (messages[end-1].Role != llmprotocol.RoleUser || messages[end-1].WithToolResults || messages[end-1].ToolResultMedia) {
+		end--
+	}
+	return isHarnessTurnKind(requestTurnKind(messages[:end], ctx.turnAuthors()))
 }
 
 // requestTurnKind is what the newest user turn of messages is: tool when the
@@ -322,7 +342,7 @@ func harnessTextOpening(text string, subagent bool) (string, bool) {
 	case hasAnyPrefix(body, claudeCodeSessionMessageOpenings), hasAnyPrefix(text, claudeCodeAgentMessageOpenings):
 		return headers.TurnKindAgentMessage, true
 	case hasAnyPrefix(body, claudeCodeNotificationOpenings), hasAnyPrefix(body, claudeCodeContinuationNotes),
-		strings.HasPrefix(text, claudeCodeActivityObserved), openClawRuntimeContext(text):
+		strings.HasPrefix(text, claudeCodeActivityObserved), openClawRuntimeContext(text), hasAnyPrefix(text, copilotSummaryOpenings):
 		return headers.TurnKindContext, true
 	case text == openCodeUserToolNote:
 		return headers.TurnKindCommand, true

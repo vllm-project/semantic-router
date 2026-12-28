@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -55,6 +56,10 @@ type umbrellaBackend struct {
 	billed bool
 	mu     sync.Mutex
 	calls  []llmprotocol.Request
+	// providers, when set, are the providers a Chat answer names, as
+	// OpenRouter does: the first without an output format, the second with
+	// one.
+	providers []string
 }
 
 func newUmbrellaBackend(t *testing.T, format llmprotocol.WireFormat) (*umbrellaBackend, *httptest.Server) {
@@ -121,13 +126,47 @@ func (b *umbrellaBackend) reply(request llmprotocol.Request) ([]byte, string) {
 		if err != nil {
 			b.t.Errorf("encode the backend's stream: %v", err)
 		}
-		return frames, "text/event-stream"
+		return b.nameProvider(request, frames), "text/event-stream"
 	}
 	encoded, err := engine.EncodeResponse(b.format, answer, llmprotocol.Envelope{})
 	if err != nil {
 		b.t.Errorf("encode the backend's answer: %v", err)
 	}
-	return encoded.Body, "application/json"
+	return b.nameProvider(request, encoded.Body), "application/json"
+}
+
+// nameProvider adds the provider the backend names for request to a Chat
+// answer, buffered or every chunk of a stream.
+func (b *umbrellaBackend) nameProvider(request llmprotocol.Request, reply []byte) []byte {
+	if len(b.providers) != 2 || b.format != llmprotocol.OpenAIChatV1 {
+		return reply
+	}
+	provider := b.providers[0]
+	if request.OutputFormat.Kind == llmprotocol.OutputJSONSchema || request.OutputFormat.Kind == llmprotocol.OutputJSONObject {
+		provider = b.providers[1]
+	}
+	name := func(object []byte) []byte {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(object, &fields) != nil {
+			return object
+		}
+		fields["provider"], _ = json.Marshal(provider)
+		named, err := json.Marshal(fields)
+		if err != nil {
+			b.t.Errorf("name the provider: %v", err)
+		}
+		return named
+	}
+	if !request.Stream {
+		return name(reply)
+	}
+	lines := bytes.Split(reply, []byte("\n"))
+	for i, line := range lines {
+		if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok && !bytes.Equal(data, []byte("[DONE]")) {
+			lines[i] = append([]byte("data: "), name(data)...)
+		}
+	}
+	return bytes.Join(lines, []byte("\n"))
 }
 
 func umbrellaAnswer(request llmprotocol.Request) llmprotocol.Response {
@@ -388,7 +427,7 @@ func TestStructuredOutputPassLetsTheModelCallToolsAndHoldsTheFinalAnswerToTheSch
 					if stream {
 						require.Equal(t, http_ext.ProcessingMode_BUFFERED, replies[0].GetModeOverride().GetResponseBodyMode(), "the stream is held")
 						_, live, _, _ := umbrellaTurn(t, router, backend, client, question, true)
-						require.Equal(t, mintedResponseID.ReplaceAllString(live, "resp_"), mintedResponseID.ReplaceAllString(answer, "resp_"),
+						require.Equal(t, withoutMinted(live), withoutMinted(answer),
 							"the held stream is released as it would have streamed")
 						require.Contains(t, answer, "get_weather")
 					} else {
@@ -453,9 +492,13 @@ func TestStructuredOutputPassReportsBothCallsCharges(t *testing.T) {
 	}
 }
 
-// mintedResponseID is the ID a Responses stream of another backend format
-// mints for itself, a new one for every stream.
-var mintedResponseID = regexp.MustCompile(`resp_[0-9a-f]{24}`)
+// mintedResponse is what a Responses stream of another backend format mints
+// for itself, new for every stream: its ID and the second it was created.
+var mintedResponse = regexp.MustCompile(`resp_[0-9a-f]{24}|"created_at":\d+`)
+
+func withoutMinted(stream string) string {
+	return mintedResponse.ReplaceAllString(stream, "minted")
+}
 
 func hasDiagnosticField(diagnostics llmprotocol.Diagnostics, field string) bool {
 	for _, diagnostic := range diagnostics {
