@@ -269,6 +269,7 @@ type RouteDiagnostics struct {
 	Annotations                    map[string]interface{}               `json:"annotations,omitempty"`
 	SignalErrors                   map[string]string                    `json:"signal_errors,omitempty"`
 	SignalDeployments              map[string]string                    `json:"signal_deployments,omitempty"`
+	SignalErrorDeployments         map[string]string                    `json:"signal_error_deployments,omitempty"`
 	AppliedUnknownPolicies         map[string]string                    `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking                *DecisionRanking                     `json:"decision_ranking,omitempty"`
 	Retention                      *retention.Outcome                   `json:"retention,omitempty"`
@@ -286,6 +287,9 @@ type RouteDiagnostics struct {
 	// UpstreamError is the upstream error reply the request got, without its
 	// text.
 	UpstreamError *UpstreamError `json:"upstream_error,omitempty"`
+	// Upstream is the backend whose reply answered the request and what the
+	// reply said about who answered.
+	Upstream *UpstreamAttribution `json:"upstream,omitempty"`
 }
 
 // HostedToolExecution names the hosted tool executor routing sent a request
@@ -582,6 +586,7 @@ type Storage interface {
 	ServedModelWriter
 	StageTimingWriter
 	UpstreamErrorWriter
+	UpstreamAttributionWriter
 	ReviewWriter
 	io.Closer
 }
@@ -782,9 +787,14 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 		cloned.HostedToolExecutor = &executor
 	}
 	cloned.UpstreamError = value.UpstreamError.clone()
+	if value.Upstream != nil {
+		upstream := *value.Upstream
+		cloned.Upstream = &upstream
+	}
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)
+	cloned.SignalErrorDeployments = cloneStringMap(value.SignalErrorDeployments)
 	cloned.AppliedUnknownPolicies = cloneStringMap(value.AppliedUnknownPolicies)
 	cloned.SkippedQuestions = cloneStringMap(value.SkippedQuestions)
 	cloned.StageTimings = value.StageTimings.clone()

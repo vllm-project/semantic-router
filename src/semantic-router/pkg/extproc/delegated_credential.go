@@ -23,7 +23,9 @@ import (
 // the header from every upstream request, and presents the value only to an
 // upstream whose auth is credential: delegated, under that upstream's auth
 // header. It never stands in for a static key, and no Router-own call can
-// present it.
+// present it: the reads that keep a request's prompt cached while the
+// client's tools run (prompt_cache.keep_warm) are the request's own calls,
+// and hold it in memory until the session's next request.
 
 // delegatedCredentialMessage is the client-visible reason; it never carries a
 // credential value. delegatedCredentialCode is its protocol error code.

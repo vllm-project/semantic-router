@@ -175,7 +175,8 @@ const postgresSummaryToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_tra
 // last assistant turn on, else every one.
 const postgresRunToolTraceColumn = `CASE WHEN tool_trace IS NULL OR tool_trace = 'null'::jsonb THEN NULL ELSE
 			jsonb_strip_nulls(jsonb_build_object('flow', tool_trace->'flow', 'stage', tool_trace->'stage',
-			'tool_names', tool_trace->'tool_names', 'steps_truncated', tool_trace->'steps_truncated',
+			'tool_names', tool_trace->'tool_names', 'offered_tools', tool_trace->'offered_tools',
+			'steps_truncated', tool_trace->'steps_truncated',
 			'dropped_step_count', tool_trace->'dropped_step_count', 'steps',
 			(SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('type', step->'type', 'source', step->'source',
 			'tool_name', step->'tool_name', 'tool_call_id', step->'tool_call_id', 'status', step->'status'))
@@ -197,6 +198,29 @@ const postgresRunRouteDiagnosticsColumn = `CASE WHEN route_diagnostics IS NULL O
 			jsonb_strip_nulls(jsonb_build_object('looper', route_diagnostics->'looper',
 			'session_action', route_diagnostics->'session_action', 'session_reason', route_diagnostics->'session_reason',
 			'hard_lock_reason', route_diagnostics->'hard_lock_reason', 'decision_reason', route_diagnostics->'decision_reason')) END`
+
+// postgresRunOutcomesColumn keeps of a record's outcomes what an agent run
+// reads: each typed field and only the stop_reason and attempts metadata keys,
+// preserving order while dropping bulky metadata such as execution_record and
+// skipping any legacy null array elements.
+const postgresRunOutcomesColumn = `CASE WHEN outcomes IS NULL OR jsonb_typeof(outcomes) <> 'array' THEN NULL ELSE
+			(SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+			'timestamp', elem->'timestamp', 'source', elem->'source', 'target', elem->'target',
+			'target_ref', elem->'target_ref', 'verdict', elem->'verdict', 'reason', elem->'reason',
+			'score', elem->'score', 'idempotency_key', elem->'idempotency_key', 'metadata',
+			CASE WHEN jsonb_typeof(elem->'metadata') = 'object' THEN
+			NULLIF(jsonb_strip_nulls(jsonb_build_object(
+			'stop_reason', elem->'metadata'->'stop_reason',
+			'attempts', elem->'metadata'->'attempts')), '{}'::jsonb)
+			ELSE NULL END)) ORDER BY position)
+			FROM jsonb_array_elements(outcomes) WITH ORDINALITY AS elements(elem, position)
+			WHERE elem IS NOT NULL AND jsonb_typeof(elem) = 'object') END`
+
+// postgresSafetyBoolColumn projects one boolean guard flag from the nullable
+// safety_evidence JSONB column without transferring the full document.
+func postgresSafetyBoolColumn(key string) string {
+	return fmt.Sprintf(`CASE WHEN jsonb_typeof(safety_evidence) = 'object' THEN COALESCE(safety_evidence->'%s' = 'true'::jsonb, false) ELSE false END`, key)
+}
 
 func postgresSummarySelectColumns() string {
 	return postgresLeanSelectColumns(postgresSummaryToolTraceColumn)
@@ -289,12 +313,16 @@ func (p *PostgresStore) ScanRunList(ctx context.Context, filters QueryFilters, v
 }
 
 // postgresMetadataQuery is ScanMetadata's query, or with runList
-// ScanRunList's, which reads the provider cache and session policy as NULL.
+// ScanRunList's, which reads the provider cache and session policy as NULL and
+// adds the lean tool trace, route diagnostics and outcomes projections. Both
+// scans project the four lightweight guard booleans directly in SQL.
 // The filters, including Since on the indexed timestamp, are parameters.
 func postgresMetadataQuery(table string, filters QueryFilters, runList bool) (string, []interface{}) {
 	providerCache, sessionPolicy := "provider_cache", "session_policy"
+	toolTrace, routeDiagnostics, outcomes := "NULL::jsonb", "NULL::jsonb", "NULL::jsonb"
 	if runList {
 		providerCache, sessionPolicy = "NULL::jsonb", "NULL::jsonb"
+		toolTrace, routeDiagnostics, outcomes = postgresRunToolTraceColumn, postgresRunRouteDiagnosticsColumn, postgresRunOutcomesColumn
 	}
 	where, args := postgresReplayWhere(filters)
 	//nolint:gosec // table is validated during store creation; filters are parameters
@@ -304,8 +332,14 @@ func postgresMetadataQuery(table string, filters QueryFilters, runList bool) (st
 		prompt_tokens, completion_tokens, total_tokens, actual_cost, baseline_cost, cost_savings, currency, baseline_model,
 		%s, timestamp, COALESCE(duration_ms, 0), request_kind, %s, COALESCE(turn_id, ''), COALESCE(parent_turn_id, ''), cost_accounting,
 		routing_metadata, COALESCE(response_status, 0), COALESCE(terminal_reason, ''),
-		%s, cached_prompt_tokens, cache_write_tokens
-		FROM %s%s`, providerCache, postgresReviewMetadataColumn, sessionPolicy, table, where), args
+		%s, cached_prompt_tokens, cache_write_tokens,
+		%s, %s, %s, COALESCE(hallucination_detected, false),
+		%s, %s, %s
+		FROM %s%s`,
+		providerCache, postgresReviewMetadataColumn, sessionPolicy,
+		postgresSafetyBoolColumn("pii_blocked"), postgresSafetyBoolColumn("pii_detected"), postgresSafetyBoolColumn("jailbreak_detected"),
+		toolTrace, routeDiagnostics, outcomes,
+		table, where), args
 }
 
 func (p *PostgresStore) scanMetadata(ctx context.Context, query string, args []interface{}, visit func(Record) error) (err error) {
@@ -329,7 +363,9 @@ func (p *PostgresStore) scanMetadata(ctx context.Context, query string, args []i
 			&row.record.Timestamp, &row.record.DurationMS, &row.review.requestKind, &row.review.reviewJSON,
 			&row.record.TurnID, &row.record.ParentTurnID, &row.costAccountingJSON, &row.routingMetadataJSON,
 			&row.record.ResponseStatus, &row.record.TerminalReason,
-			&row.sessionPolicyJSON, &row.cachedPromptTokens, &row.cacheWriteTokens); err != nil {
+			&row.sessionPolicyJSON, &row.cachedPromptTokens, &row.cacheWriteTokens,
+			&row.record.PIIBlocked, &row.record.PIIDetected, &row.record.JailbreakDetected, &row.record.HallucinationDetected,
+			&row.toolTraceJSON, &row.routeDiagnosticsJSON, &row.outcomesJSON); err != nil {
 			return err
 		}
 		if err = unmarshalPostgresRoutingMetadata(row.routingMetadataJSON, &row.record); err != nil {
@@ -348,6 +384,15 @@ func (p *PostgresStore) scanMetadata(ctx context.Context, query string, args []i
 			return err
 		}
 		if err = unmarshalReplayOptionalJSON(row.sessionPolicyJSON, &row.record.SessionPolicy); err != nil {
+			return err
+		}
+		if err = unmarshalReplayOptionalJSON(row.toolTraceJSON, &row.record.ToolTrace); err != nil {
+			return err
+		}
+		if err = unmarshalReplayOptionalJSON(row.routeDiagnosticsJSON, &row.record.RouteDiagnostics); err != nil {
+			return err
+		}
+		if err = unmarshalReplayOptionalJSON(row.outcomesJSON, &row.record.Outcomes); err != nil {
 			return err
 		}
 		assignUsageCostFields(&row.record, row.promptTokens, row.cachedPromptTokens, row.cacheWriteTokens, row.completionTokens,

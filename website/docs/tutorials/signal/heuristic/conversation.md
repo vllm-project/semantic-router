@@ -89,12 +89,17 @@ recipes:
 | `failed_tool_result` | — | Counts the failed tool results of the current user turn since the last two successful results in a row. See [Escalate when tool calls keep failing](#escalate-when-tool-calls-keep-failing). |
 | `failed_test_result` | — | Counts the test runs of the current user turn whose summary reports a failure, since the last run whose summary reports none. See [Read how the turn is going](#read-how-the-turn-is-going). |
 | `interrupted_turn` | — | Returns 1 when the user stopped the assistant since it last spoke, as the harness marks it in the conversation. |
-| `repeated_instruction` | — | Returns 1 when the current user instruction repeats the instruction before it. |
+| `repeated_instruction` | — | Counts how many times in a row the current user instruction has been sent again: 1 when it repeats the instruction before it, 2 when that one was a repeat too. See [Tell a retry from a loop](#tell-a-retry-from-a-loop). |
+| `turn_image` | — | Counts the images in the messages since the assistant last spoke: the user's newest message, or the newest tool results. Images from earlier turns, which the client sends again, do not count. |
+| `session_idle_seconds` | — | Seconds since the session's last answer ended, from the [session's routing memory](../../learning/session-memory). Resolves to 0 for a session the Router does not remember, and always without `protection.session_policy`. |
 | `turn_index` | — | Zero-based user turn index within the session. Tool continuations (tool results, including tool-result text the client sent as user content) are grouped with the user message that started them, matching the router-replay turn semantics. Resolves to 0 when no user history is visible. |
 | `session_history_tokens` | — | Estimated token size of the conversation history the request carries, excluding the current user message. Resolves to 0 when no history is visible. |
 
-To route on images in the request, use an [`input_modality`](./input-modality)
-rule with `modality: image`.
+To route on images anywhere in the conversation, use an
+[`input_modality`](./input-modality) rule with `modality: image`. It matches
+every request after an image until the client compacts the conversation, so a
+decision that should serve only the instruction an image came with reads
+`turn_image` instead.
 
 ### Session-position example
 
@@ -314,7 +319,8 @@ next message, so it describes the instruction the user writes next, and its
 tool loop no longer reads it.
 
 **Repeated instructions.** `repeated_instruction` compares the current user
-instruction with the one before it, ignoring case, spacing and punctuation.
+instruction with the ones right before it, ignoring case, spacing and
+punctuation, and counts those that say the same, up to 16.
 User text sent with tool results continues the turn and is no instruction,
 and neither is an interrupt marker. It holds through the instruction's tool
 loop. A reworded instruction is not a repeat; to read those, ask the decision
@@ -327,6 +333,55 @@ reports the same three values as live routing for a Chat request. The replay
 record lists each value under `signal_values`, as
 `conversation:failing_tests` for the example above. See
 [`config/fragments/signal/conversation/turn-outcome.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/conversation/turn-outcome.yaml).
+
+## Tell a Retry From a Loop
+
+A user who sends an instruction again usually did not get what they asked for,
+and a stronger model may do better. A loop or a schedule sends one instruction
+over and over because it is due, whatever the last answer was: an agent told to
+go on until the work is done, or a check that runs every few hours in one long
+session. Two more facts tell them apart:
+
+```yaml
+recipes:
+  - name: agent
+    signals:
+      turn_relation:
+        - name: asked_again
+          labels: [reask]
+      conversation:
+        - name: loop
+          description: The third time in a row or later.
+          feature:
+            type: count
+            source:
+              type: repeated_instruction
+          predicate:
+            gte: 2
+        - name: idle_half_an_hour
+          description: The session's last answer ended at least 30 minutes ago.
+          feature:
+            type: count
+            source:
+              type: session_idle_seconds
+          predicate:
+            gte: 1800
+    decisions:
+      - name: retry
+        priority: 200
+        rules:
+          operator: AND
+          conditions:
+            - {type: turn_relation, name: asked_again}
+            - {operator: NOT, conditions: [{type: conversation, name: loop}]}
+            - {operator: NOT, conditions: [{type: conversation, name: idle_half_an_hour}]}
+        modelRefs:
+          - model: premium-ref
+```
+
+A session that has been idle for longer than its provider keeps a prompt cache
+has no warm model to stay on either, so `session_idle_seconds` also serves a
+decision that would otherwise keep one.
 
 ## Dependencies and Limitations
 
