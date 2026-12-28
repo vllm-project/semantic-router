@@ -163,25 +163,69 @@ func (r *SemanticRouterReconciler) cleanupRetiredServiceAccounts(
 		}
 	}
 
-	// Protect the actual Deployment Pod template.
-	addReference(deployment.Spec.Template.Spec.ServiceAccountName)
-
-	// Protect every retained ReplicaSet template, including zero-replica
-	// ReplicaSets that may still be used for rollback.
-	replicaSets, err := listDeploymentReplicaSets(
+	// Protect ServiceAccounts declared by every SemanticRouter in the namespace.
+	// This includes Routers using externally managed accounts (create: false).
+	semanticRouters := &vllmv1alpha1.SemanticRouterList{}
+	if err := reader.List(
 		ctx,
-		reader,
-		deployment,
-	)
-	if err != nil {
-		return false, err
-	}
-
-	for i := range replicaSets {
-		addReference(
-			replicaSets[i].Spec.Template.Spec.ServiceAccountName,
+		semanticRouters,
+		client.InNamespace(sr.Namespace),
+	); err != nil {
+		return false, fmt.Errorf(
+			"list SemanticRouters for ServiceAccount cleanup in namespace %q: %w",
+			sr.Namespace,
+			err,
 		)
 	}
+
+	for i := range semanticRouters.Items {
+		addReference(serviceAccountName(&semanticRouters.Items[i]))
+	}
+
+	// Protect every Deployment Pod template in the namespace.
+	// Do not restrict this to Deployments owned by the current Router.
+	deployments := &appsv1.DeploymentList{}
+	if err := reader.List(
+		ctx,
+		deployments,
+		client.InNamespace(sr.Namespace),
+	); err != nil {
+		return false, fmt.Errorf(
+			"list Deployments for ServiceAccount cleanup in namespace %q: %w",
+			sr.Namespace,
+			err,
+		)
+	}
+
+	for i := range deployments.Items {
+		addReference(
+			deployments.Items[i].Spec.Template.Spec.ServiceAccountName,
+		)
+	}
+
+	// Protect every retained ReplicaSet template in the namespace,
+	// including zero-replica ReplicaSets that may be used for rollback.
+	replicaSets := &appsv1.ReplicaSetList{}
+	if err := reader.List(
+		ctx,
+		replicaSets,
+		client.InNamespace(sr.Namespace),
+	); err != nil {
+		return false, fmt.Errorf(
+			"list ReplicaSets for ServiceAccount cleanup in namespace %q: %w",
+			sr.Namespace,
+			err,
+		)
+	}
+
+	for i := range replicaSets.Items {
+		addReference(
+			replicaSets.Items[i].Spec.Template.Spec.ServiceAccountName,
+		)
+	}
+
+	// Explicitly protect the current Router's actual Deployment template.
+	addReference(deployment.Spec.Template.Spec.ServiceAccountName)
 
 	pending := false
 
@@ -222,7 +266,34 @@ func (r *SemanticRouterReconciler) cleanupRetiredServiceAccounts(
 			pending = true
 			continue
 		}
+		// Re-read the SemanticRouter immediately before deletion. The object
+		// passed to reconciliation may be stale.
+		liveSR := &vllmv1alpha1.SemanticRouter{}
+		if err := reader.Get(ctx, client.ObjectKeyFromObject(sr), liveSR); err != nil {
+			if errors.IsNotFound(err) {
+				pending = true
+				continue
+			}
 
+			return false, fmt.Errorf(
+				"re-read SemanticRouter before deleting ServiceAccount %q: %w",
+				candidate.Name,
+				err,
+			)
+		}
+
+		// Do not perform cleanup using an outdated reconciliation object
+		// or a different SemanticRouter instance with the same name.
+		if liveSR.UID != sr.UID || liveSR.Generation != sr.Generation {
+			pending = true
+			continue
+		}
+
+		// Protect the account if it is now the live desired account.
+		if candidate.Name == serviceAccountName(liveSR) {
+			pending = true
+			continue
+		}
 		// Re-read the account immediately before deletion. Its ownership
 		// might have changed since the initial namespace-wide list.
 		current := &corev1.ServiceAccount{}

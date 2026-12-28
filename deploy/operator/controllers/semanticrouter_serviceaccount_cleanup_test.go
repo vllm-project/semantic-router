@@ -1406,3 +1406,357 @@ func TestCleanupRetiredServiceAccountsUsesDeletionPreconditions(t *testing.T) {
 		t.Fatal("expected the retired ServiceAccount to be deleted")
 	}
 }
+
+func TestCleanupRetiredServiceAccountsDefersWhenSemanticRouterGenerationChanged(t *testing.T) {
+	scheme := newOperatorTestScheme(t)
+
+	// This is the stale object received by reconciliation.
+	cachedSR := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "router",
+			Namespace:  "default",
+			UID:        "router-uid",
+			Generation: 1,
+		},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			ServiceAccount: vllmv1alpha1.ServiceAccountSpec{
+				Create: ptr.To(true),
+				Name:   "router-new",
+			},
+		},
+	}
+
+	// The live API object has already switched back to router-old.
+	liveSR := cachedSR.DeepCopy()
+	liveSR.Generation = 2
+	liveSR.Spec.ServiceAccount = vllmv1alpha1.ServiceAccountSpec{
+		Create: ptr.To(false),
+		Name:   "router-old",
+	}
+
+	oldSA := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "router-old",
+			Namespace: cachedSR.Namespace,
+			UID:       "old-sa-uid",
+		},
+	}
+
+	desiredSA := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "router-new",
+			Namespace: cachedSR.Namespace,
+			UID:       "new-sa-uid",
+		},
+	}
+
+	for _, sa := range []*corev1.ServiceAccount{oldSA, desiredSA} {
+		if err := controllerutil.SetControllerReference(cachedSR, sa, scheme); err != nil {
+			t.Fatalf("SetControllerReference() failed: %v", err)
+		}
+	}
+
+	replicas := int32(1)
+	labels := map[string]string{"app": cachedSR.Name}
+
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       cachedSR.Name,
+			Namespace:  cachedSR.Namespace,
+			UID:        "deployment-uid",
+			Generation: 1,
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Selector: &metav1.LabelSelector{
+				MatchLabels: labels,
+			},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: labels,
+				},
+				Spec: corev1.PodSpec{
+					ServiceAccountName: "router-new",
+				},
+			},
+		},
+		Status: appsv1.DeploymentStatus{
+			ObservedGeneration: 1,
+			Replicas:           1,
+			UpdatedReplicas:    1,
+			AvailableReplicas:  1,
+		},
+	}
+
+	if err := controllerutil.SetControllerReference(cachedSR, deployment, scheme); err != nil {
+		t.Fatalf("SetControllerReference() failed: %v", err)
+	}
+
+	// The fake API contains the newer live CR, not the stale reconciliation copy.
+	apiClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(liveSR, oldSA, desiredSA, deployment).
+		Build()
+
+	r := &SemanticRouterReconciler{
+		Client:    apiClient,
+		APIReader: apiClient,
+		Scheme:    scheme,
+	}
+
+	pending, err := r.cleanupRetiredServiceAccounts(t.Context(), cachedSR)
+	if err != nil {
+		t.Fatalf("cleanupRetiredServiceAccounts() failed: %v", err)
+	}
+
+	if !pending {
+		t.Fatal("cleanup reported no pending work despite a newer live SemanticRouter generation")
+	}
+
+	retainedSA := &corev1.ServiceAccount{}
+	if err := apiClient.Get(
+		t.Context(),
+		client.ObjectKeyFromObject(oldSA),
+		retainedSA,
+	); err != nil {
+		t.Fatalf("router-old was deleted despite being the desired account in the live CR: %v", err)
+	}
+}
+
+func TestCleanupRetiredServiceAccountsWaitsForOtherRouterReplicaSetReference(t *testing.T) {
+	scheme := newOperatorTestScheme(t)
+	ctx := t.Context()
+
+	namespace := "default"
+
+	routerA := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "router-a",
+			Namespace:  namespace,
+			UID:        "router-a-uid",
+			Generation: 1,
+		},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			ServiceAccount: vllmv1alpha1.ServiceAccountSpec{
+				Create: ptr.To(true),
+				Name:   "router-a-new",
+			},
+		},
+	}
+
+	routerB := &vllmv1alpha1.SemanticRouter{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "router-b",
+			Namespace:  namespace,
+			UID:        "router-b-uid",
+			Generation: 1,
+		},
+		Spec: vllmv1alpha1.SemanticRouterSpec{
+			ServiceAccount: vllmv1alpha1.ServiceAccountSpec{
+				Create: ptr.To(false),
+				Name:   "router-shared",
+			},
+		},
+	}
+
+	sharedSA := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "router-shared",
+			Namespace: namespace,
+			UID:       "shared-sa-uid",
+		},
+	}
+
+	if err := controllerutil.SetControllerReference(routerA, sharedSA, scheme); err != nil {
+		t.Fatalf("SetControllerReference(sharedSA) failed: %v", err)
+	}
+
+	replicasA := int32(1)
+	labelsA := map[string]string{"app": "router-a"}
+
+	deploymentA := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "router-a",
+			Namespace:  namespace,
+			UID:        "deployment-a-uid",
+			Generation: 1,
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicasA,
+			Selector: &metav1.LabelSelector{MatchLabels: labelsA},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labelsA},
+				Spec: corev1.PodSpec{
+					ServiceAccountName: "router-a-new",
+				},
+			},
+		},
+		Status: appsv1.DeploymentStatus{
+			ObservedGeneration: 1,
+			Replicas:           1,
+			UpdatedReplicas:    1,
+			AvailableReplicas:  1,
+		},
+	}
+
+	if err := controllerutil.SetControllerReference(routerA, deploymentA, scheme); err != nil {
+		t.Fatalf("SetControllerReference(deploymentA) failed: %v", err)
+	}
+
+	replicasB := int32(0)
+	labelsB := map[string]string{"app": "router-b"}
+
+	deploymentB := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "router-b",
+			Namespace:  namespace,
+			UID:        "deployment-b-uid",
+			Generation: 1,
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicasB,
+			Selector: &metav1.LabelSelector{MatchLabels: labelsB},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labelsB},
+				Spec: corev1.PodSpec{
+					ServiceAccountName: "router-b-new",
+				},
+			},
+		},
+		Status: appsv1.DeploymentStatus{
+			ObservedGeneration: 1,
+		},
+	}
+
+	if err := controllerutil.SetControllerReference(routerB, deploymentB, scheme); err != nil {
+		t.Fatalf("SetControllerReference(deploymentB) failed: %v", err)
+	}
+
+	replicaSetB := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "router-b-old",
+			Namespace: namespace,
+			UID:       "replicaset-b-uid",
+		},
+		Spec: appsv1.ReplicaSetSpec{
+			Replicas: &replicasB,
+			Selector: &metav1.LabelSelector{MatchLabels: labelsB},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labelsB},
+				Spec: corev1.PodSpec{
+					ServiceAccountName: "router-b-new",
+				},
+			},
+		},
+	}
+
+	if err := controllerutil.SetControllerReference(deploymentB, replicaSetB, scheme); err != nil {
+		t.Fatalf("SetControllerReference(replicaSetB) failed: %v", err)
+	}
+
+	apiClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(
+			routerA,
+			routerB,
+			sharedSA,
+			deploymentA,
+			deploymentB,
+			replicaSetB,
+		).
+		Build()
+
+	r := &SemanticRouterReconciler{
+		Client:    apiClient,
+		APIReader: apiClient,
+		Scheme:    scheme,
+	}
+
+	// Stage 1: Router B still explicitly uses the shared account.
+	pending, err := r.cleanupRetiredServiceAccounts(ctx, routerA)
+	if err != nil {
+		t.Fatalf("cleanup stage 1 failed: %v", err)
+	}
+	if !pending {
+		t.Fatal("cleanup should defer while another Router references the ServiceAccount")
+	}
+
+	// Stage 2: Router B switches accounts and updates its Deployment.
+	// Its old zero-replica ReplicaSet still references router-shared.
+	liveRouterB := &vllmv1alpha1.SemanticRouter{}
+	if err = apiClient.Get(ctx, client.ObjectKeyFromObject(routerB), liveRouterB); err != nil {
+		t.Fatalf("get Router B: %v", err)
+	}
+
+	liveRouterB.Spec.ServiceAccount.Name = "router-b-new"
+	if err = apiClient.Update(ctx, liveRouterB); err != nil {
+		t.Fatalf("update Router B: %v", err)
+	}
+
+	liveDeploymentB := &appsv1.Deployment{}
+	if err = apiClient.Get(ctx, client.ObjectKeyFromObject(deploymentB), liveDeploymentB); err != nil {
+		t.Fatalf("get Router B Deployment: %v", err)
+	}
+
+	liveDeploymentB.Spec.Template.Spec.ServiceAccountName = "router-shared"
+	if err = apiClient.Update(ctx, liveDeploymentB); err != nil {
+		t.Fatalf("update Router B Deployment: %v", err)
+	}
+
+	pending, err = r.cleanupRetiredServiceAccounts(ctx, routerA)
+	if err != nil {
+		t.Fatalf("cleanup stage 2 failed: %v", err)
+	}
+	if !pending {
+		t.Fatal("cleanup should defer while Router B's retained ReplicaSet references the ServiceAccount")
+	}
+
+	retainedSA := &corev1.ServiceAccount{}
+	if err = apiClient.Get(ctx, client.ObjectKeyFromObject(sharedSA), retainedSA); err != nil {
+		t.Fatalf("shared ServiceAccount was deleted while ReplicaSet still references it: %v", err)
+	}
+
+	// Existing Stage 2 verification remains above this point.
+
+	// NEW Stage 3: Deployment no longer references the account,
+	// but the retained ReplicaSet still does.
+	liveDeploymentB.Spec.Template.Spec.ServiceAccountName = "router-b-new"
+	if err = apiClient.Update(ctx, liveDeploymentB); err != nil {
+		t.Fatalf("restore Router B Deployment: %v", err)
+	}
+
+	liveReplicaSetB := &appsv1.ReplicaSet{}
+	if err = apiClient.Get(ctx, client.ObjectKeyFromObject(replicaSetB), liveReplicaSetB); err != nil {
+		t.Fatalf("get Router B ReplicaSet: %v", err)
+	}
+
+	liveReplicaSetB.Spec.Template.Spec.ServiceAccountName = "router-shared"
+	if err = apiClient.Update(ctx, liveReplicaSetB); err != nil {
+		t.Fatalf("update Router B ReplicaSet: %v", err)
+	}
+
+	pending, err = r.cleanupRetiredServiceAccounts(ctx, routerA)
+	if err != nil {
+		t.Fatalf("cleanup stage 3 failed: %v", err)
+	}
+	if !pending {
+		t.Fatal("cleanup should defer while Router B's retained ReplicaSet references the ServiceAccount")
+	}
+
+	// Stage 4: Router B's final reference disappears.
+	if err = apiClient.Delete(ctx, liveReplicaSetB); err != nil {
+		t.Fatalf("delete Router B ReplicaSet: %v", err)
+	}
+
+	pending, err = r.cleanupRetiredServiceAccounts(ctx, routerA)
+	if err != nil {
+		t.Fatalf("cleanup stage 3 failed: %v", err)
+	}
+	if pending {
+		t.Fatal("cleanup should finish after the final reference disappears")
+	}
+
+	if err = apiClient.Get(ctx, client.ObjectKeyFromObject(sharedSA), retainedSA); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected shared ServiceAccount to be deleted after its final reference disappeared, got error: %v", err)
+	}
+}
