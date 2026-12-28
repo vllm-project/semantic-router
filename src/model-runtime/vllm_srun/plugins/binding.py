@@ -107,3 +107,30 @@ class ExecutionBinding(Generic[ItemT, ResultT]):
     policy: BatchPolicy[ItemT]
     executor: ManagedExecutor[ItemT, ResultT]
     report: ExecutionReport
+
+
+class GroupExecutor(ManagedExecutor[ItemT, ResultT], Protocol[ItemT, ResultT]):
+    """Extra lifetime operations needed only by a supervised replica."""
+
+    @property
+    def capacity(self) -> int: ...
+
+    def set_failure_handler(self, handler: Callable[[Exception], None]) -> None: ...
+
+    def check_alive(self) -> None: ...
+
+    def publish_cache(self, write: Callable[[], None]) -> None:
+        """Run a short cache write only while this generation is valid."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class GroupBinding(ExecutionBinding[ItemT, ResultT]):
+    """An internal factory supplies an unstarted owner and a reference check.
+
+    The initial report describes the requested execution environment. The
+    runtime replaces it with the facts returned after all workers start.
+    """
+
+    executor: GroupExecutor[ItemT, ResultT]
+    verify: Callable[[Callable[[str, dict[str, Any]], dict[str, Any]]], None]
