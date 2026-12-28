@@ -14,7 +14,7 @@ import { search } from "@/lib/search";
 function EntryIcon({ entry }) {
   if (entry.type === "recipe") {
     const Icon = recipeIcon(entry.icon);
-    return <span className="w-6 h-6 rounded-md bg-vsr-blue/10 text-accent-text flex items-center justify-center shrink-0"><Icon size={13} aria-hidden /></span>;
+    return <span className="w-6 h-6 rounded-md bg-wash text-accent-text flex items-center justify-center shrink-0"><Icon size={14} aria-hidden /></span>;
   }
   if (entry.type === "harness") return <span className="w-6 h-6 flex items-center justify-center shrink-0"><Logo id={entry.logo} size={16} /></span>;
   // eslint-disable-next-line @next/next/no-img-element
@@ -70,7 +70,7 @@ export function SearchBox({ index, suggestions }) {
 
   const shown = open && results.length > 0;
   return (
-    <div className="relative w-full max-w-md">
+    <div className="relative w-full min-w-0 max-w-60">
       <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" aria-hidden />
       <input
         ref={inputRef}
@@ -87,11 +87,11 @@ export function SearchBox({ index, suggestions }) {
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={onKeyDown}
         placeholder="Search"
-        className="peer w-full rounded-lg border border-border bg-muted/50 hover:bg-muted focus:bg-background pl-9 pr-3 sm:pr-12 py-1.5 text-base sm:text-[13px] placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-vsr-blue/40 transition-colors"
+        className="h-10 w-full rounded-lg bg-muted pl-9 pr-3 text-base transition-colors placeholder:text-muted-foreground focus:bg-background focus:outline-2 focus:outline-offset-0 focus:outline-accent sm:text-[15px] xl:pr-12"
       />
       {!query && (
-        <span className="hidden sm:flex absolute inset-y-0 right-2.5 items-center gap-1 pointer-events-none" aria-hidden>
-          <kbd className="font-sans text-[11px] text-muted-foreground rounded border border-border bg-background px-1.5 py-px">⌘K</kbd>
+        <span className="hidden xl:flex absolute inset-y-0 right-2.5 items-center gap-1 pointer-events-none" aria-hidden>
+          <kbd className="font-sans text-[12px] font-medium text-muted-foreground">⌘K</kbd>
         </span>
       )}
       {shown && (
@@ -99,9 +99,9 @@ export function SearchBox({ index, suggestions }) {
           id="site-search-results"
           role="listbox"
           aria-label={query.trim() ? "Search results" : "Suggestions"}
-          className="fixed inset-x-3 top-[3.75rem] sm:absolute sm:inset-x-0 sm:top-full sm:mt-1.5 max-h-[70vh] overflow-y-auto rounded-xl border border-border bg-card shadow-xl z-50 py-1"
+          className="fixed inset-x-3 top-16 z-50 max-h-[70vh] overflow-y-auto rounded-2xl border border-border bg-card p-2 shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[26rem]"
         >
-          {!query.trim() && <li role="presentation" className="px-3 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Start here</li>}
+          {!query.trim() && <li role="presentation" className="px-3 pb-2 pt-1.5 text-small text-muted-foreground">Start here</li>}
           {results.map((entry, i) => (
             <li
               key={`${entry.type}-${entry.id}`}
@@ -110,15 +110,15 @@ export function SearchBox({ index, suggestions }) {
               aria-selected={i === active}
               onMouseDown={(e) => { e.preventDefault(); go(entry); }}
               onMouseEnter={() => setActive(i)}
-              className={`mx-1 px-2.5 py-2 rounded-lg flex items-center gap-3 ${i === active ? "bg-muted" : ""}`}
+              className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 ${i === active ? "bg-muted" : ""}`}
             >
               <EntryIcon entry={entry} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
-                  <span className={`truncate text-[13px] font-medium ${entry.type === "model" ? "font-mono" : ""}`}>{entry.title}</span>
+                  <span className={`truncate text-[15px] ${entry.type === "model" ? "font-mono text-[14px]" : ""}`}>{entry.title}</span>
                   {entry.isNew && <NewMark />}
                 </span>
-                <span className="block truncate text-[11px] text-muted-foreground">{entry.detail}</span>
+                <span className="block truncate text-[13px] text-muted-foreground">{entry.detail}</span>
               </span>
               <ArrowRight size={13} className="text-muted-foreground shrink-0" aria-hidden />
             </li>

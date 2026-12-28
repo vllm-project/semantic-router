@@ -1,8 +1,6 @@
 import { loadContent } from "@/lib/content";
-import { engineCatalog, modeAnimation } from "@/lib/catalog";
+import { engineCatalog } from "@/lib/catalog";
 import { EngineHub } from "@/components/EngineHub";
-import { ModeSwitch } from "@/components/ModeSwitch";
-import { ModeAnimation } from "@/components/ModeAnimation";
 
 export const metadata = {
   title: "Engine mode",
@@ -10,27 +8,15 @@ export const metadata = {
 };
 
 export default function EnginePage() {
-  const content = loadContent();
-  const animation = modeAnimation(content);
   return (
-    <main>
-      <section className="relative overflow-hidden border-b border-border">
-        <div className="hero-glow absolute inset-0 pointer-events-none" aria-hidden />
-        <div className="relative max-w-[1480px] mx-auto px-4 sm:px-6 py-10 sm:py-14 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,640px)] lg:items-center">
-          <div className="space-y-5">
-            <p className="text-[12px] font-semibold uppercase tracking-widest text-accent-text">Engine mode</p>
-            <h1 className="text-[34px] sm:text-5xl font-semibold tracking-tight leading-[1.05]">
-              Decisions from<br />one open model.
-            </h1>
-            <p className="text-base sm:text-lg text-muted-foreground">Labels, scores and spans for any app or gateway, with no credentials.</p>
-            <ModeSwitch current="engine" />
-          </div>
-          {animation && <ModeAnimation mode="engine" {...animation} />}
-        </div>
-      </section>
-      <div className="max-w-[1480px] mx-auto px-4 sm:px-6 py-10">
-        <EngineHub catalog={engineCatalog(content)} />
+    <main className="wrap pb-24 pt-14 sm:pt-20 lg:pb-32">
+      <div className="grid items-end gap-x-16 gap-y-7 xl:grid-cols-[minmax(0,1fr)_25rem]">
+        <h1 className="text-[2.375rem] font-semibold leading-[1.04] tracking-[-0.042em] sm:text-display">
+          Decisions from<br />one open model.
+        </h1>
+        <p className="text-balance text-lead text-muted-foreground xl:pb-2.5">Labels, scores and spans for any app or gateway, with no credentials.</p>
       </div>
+      <EngineHub catalog={engineCatalog(loadContent())} />
     </main>
   );
 }

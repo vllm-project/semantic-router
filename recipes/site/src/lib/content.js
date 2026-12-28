@@ -115,23 +115,31 @@ function wordsOf(id) {
   return String(id || "").split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
+// What a user asked last in an example, in words; a picture is left out.
+function lastTurn(messages) {
+  const content = messages.filter((m) => m.role === "user").at(-1)?.content;
+  return (Array.isArray(content) ? content.map((part) => part?.text || "").join(" ") : String(content || "")).trim();
+}
+
 // The recipe's example prompts per decision (each probe's variants, on the decision it expects),
-// and one short single-turn prompt to show in a request, a planning one first.
+// the first one's words, and one short single-turn prompt to show in a request, a planning one first.
 function examples(dir) {
   const counts = {};
+  const turns = {};
   const short = [];
   for (const probe of readYaml(path.join(dir, "probes.yaml")).decisions || []) {
     const name = probe.expected_decision || probe.id;
     counts[name] = (counts[name] || 0) + Math.max(list(probe.variants).length, 1);
     for (const v of list(probe.variants)) {
       const msgs = list(v.messages);
+      turns[name] ||= lastTurn(msgs);
       if (msgs.length === 1 && msgs[0].role === "user" && typeof msgs[0].content === "string" && msgs[0].content.length <= 140 && !v.agent) {
         short.push({ name, text: msgs[0].content });
       }
     }
   }
   const pick = short.find((s) => /^plan/.test(s.name)) || short[0];
-  return { counts, prompt: pick?.text || null };
+  return { counts, turns, prompt: pick?.text || null };
 }
 
 function routingRecipe(dir, root, asks) {
@@ -141,7 +149,7 @@ function routingRecipe(dir, root, asks) {
   const supported = packs.supported || [];
   const dm = r.decision_model || {};
   const policy = r.recipe || {};
-  const { counts: prompts, prompt } = examples(dir);
+  const { counts: prompts, turns, prompt } = examples(dir);
   return {
     id: r.id || path.basename(dir),
     // The ids this recipe had before; their pages and links redirect here.
@@ -177,6 +185,7 @@ function routingRecipe(dir, root, asks) {
     signals: policy.signals || {},
     prompts: Object.values(prompts).reduce((n, c) => n + c, 0),
     examplePrompt: prompt,
+    turns,
     readme,
     changelog: parseChangelog(readText(path.join(dir, "CHANGELOG.md"))),
     source: rel(root, dir),

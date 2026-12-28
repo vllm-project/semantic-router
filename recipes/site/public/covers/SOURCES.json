@@ -1,17 +1,17 @@
 {
-  "note": "The pictures on the new models' cards, one a model, named after its page. 1536 x 640 pixels, WebP; the left half stays dark for the words.",
+  "note": "The pictures on the new models' cards and pages, one a model, named after its page. 2400 x 1000 pixels, WebP; the left half stays dark for the words.",
   "covers": {
     "mobius-1-flash.webp": {
       "shows": "Rodin's Thinker in a Möbius band with three lines of light",
       "source": "Rendered for the model's launch; the figure is modeled after the Cleveland Museum of Art's photographs of its two casts, 1979.138 and 1917.42 (CC0)",
       "license": "Apache-2.0, as this repository",
-      "sha256": "f03816c1c1fa399e58b9417377781cd356b87d8825bba32a4e0db663f3ea5836"
+      "sha256": "62623b06da0f14b6fd66437ee025a363495122fe8a16fab0beccf5bbc9de0193"
     },
     "mobius-1.webp": {
       "shows": "The same Möbius band with one line of light",
       "source": "Rendered for this page",
       "license": "Apache-2.0, as this repository",
-      "sha256": "5c0125beeecf37de5891ac9ab5593a83c8352b93e54b13ca9fb44b887c7c8407"
+      "sha256": "88103cac2a8b075cf63c499208a71ba143dc5903eb54d5c20cee56dcda05578c"
     }
   }
 }

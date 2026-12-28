@@ -1,11 +1,10 @@
 "use client";
-// Pill, ConfigRow, Chip, CopyButton and the command block follow the look of vllm-project/recipes'
-// CommandBuilder.jsx and BrowseList.jsx (Apache-2.0); rewritten for this site.
+// The site's shared parts. The copy button follows vllm-project/recipes' CommandBuilder.jsx (Apache-2.0).
 
 import { useCallback, useState } from "react";
-import { Ban, Check, CircleCheck, CircleDashed, Copy, Terminal } from "lucide-react";
+import Link from "next/link";
+import { Ban, Check, ChevronDown, CircleCheck, CircleDashed, Copy, Plus } from "lucide-react";
 import { highlightShell } from "@/lib/shell-highlight";
-import { STATES } from "@/lib/hardware";
 
 export function ShellCode({ children }) {
   const text = Array.isArray(children) ? children.join("") : String(children ?? "");
@@ -14,7 +13,7 @@ export function ShellCode({ children }) {
   );
 }
 
-export function CopyButton({ text, label = "Copy", className = "" }) {
+export function CopyButton({ text, label = "Copy", icon = Copy, iconOnly = false, className = "" }) {
   const [copied, setCopied] = useState(false);
   const copy = useCallback(async () => {
     try {
@@ -25,37 +24,163 @@ export function CopyButton({ text, label = "Copy", className = "" }) {
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }, [text]);
+  const Icon = copied ? Check : icon;
   return (
     <button
       type="button"
       onClick={copy}
       aria-label={copied ? "Copied" : label}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${copied
-        ? "bg-green-500/15 text-verified"
-        : "bg-foreground/[0.07] text-foreground/75 hover:bg-foreground/15 hover:text-foreground"} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-[13px] transition-colors ${iconOnly ? "size-9" : "h-9 px-3"} ${copied ? "text-[var(--sh-string)]" : "text-[var(--command-dim)] hover:bg-white/10 hover:text-white"} ${className}`}
     >
-      {copied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}
-      <span aria-live="polite">{copied ? "Copied" : label}</span>
+      <Icon size={16} aria-hidden />
+      <span aria-live="polite" className={iconOnly ? "sr-only" : ""}>{copied ? "Copied" : iconOnly ? "" : label}</span>
     </button>
   );
 }
 
-export function Tabs({ label, tabs, active, onChange, className = "" }) {
+// The neighbours of a page, in one line under the header: the other recipes, the models of a family, the agents.
+export function PageNav({ label, items }) {
   return (
-    <div role="tablist" aria-label={label} className={`flex gap-0.5 bg-foreground/5 rounded-md p-0.5 w-fit ${className}`}>
-      {tabs.map((t) => (
+    <div className="border-b border-border">
+      <nav aria-label={label} className="wrap -mb-px flex gap-7 overflow-x-auto pt-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {items.map((i) => (
+          <Link key={i.href} prefetch={false} href={i.href} aria-current={i.current ? "page" : undefined}
+            className={`shrink-0 whitespace-nowrap border-b-2 pb-3.5 text-[15px] transition-colors ${i.current ? "border-accent text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+            {i.title}
+          </Link>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+// A section's title.
+export const TITLE = "text-[2.125rem] font-semibold leading-[1.08] tracking-[-0.034em] sm:text-title";
+
+export function Field({ label, children }) {
+  return (
+    <div>
+      <p className="mb-2.5 text-small text-muted-foreground" aria-hidden>{label}</p>
+      {children}
+    </div>
+  );
+}
+
+// Where a page's commands are, on a dark ground in both themes: the choices beside one block.
+export function RunSection({ title, side, className = "", children }) {
+  return (
+    <section id="run" aria-labelledby="run-title" className={`dark scroll-mt-16 bg-background py-20 text-foreground lg:py-28 ${className}`}>
+      <div className="wrap grid items-start gap-x-16 gap-y-12 lg:grid-cols-[22rem_minmax(0,1fr)]">
+        <div className="space-y-8 lg:sticky lg:top-28">
+          <h2 id="run-title" className={TITLE}>{title}</h2>
+          {side}
+        </div>
+        <div className="min-w-0">{children}</div>
+      </div>
+    </section>
+  );
+}
+
+// Where to run it, and the steps in order. Only what can be copied has a box.
+export function RunSteps({ target, onTarget, aside, children }) {
+  return (
+    <>
+      {onTarget && (
+        <div className="mb-12 flex flex-wrap items-center justify-between gap-4 lg:mb-14">
+          <Segmented label="Deployment target" options={[{ id: "docker", label: "Docker" }, { id: "kubernetes", label: "Kubernetes" }]} value={target} onChange={onTarget} />
+          {aside}
+        </div>
+      )}
+      <ol className="space-y-12 lg:space-y-14">{children}</ol>
+    </>
+  );
+}
+
+export function StepItem({ n, title, summary, aside, children }) {
+  return (
+    <li>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="flex items-baseline gap-4 text-head font-semibold">
+          <span className="font-mono text-[15px] text-muted-foreground" aria-hidden>{n}</span>
+          <span><span className="sr-only">Step {n}: </span>{title}</span>
+        </h3>
+        {aside}
+      </div>
+      {summary && <p className="mt-2 max-w-[42rem] text-pretty text-muted-foreground">{summary}</p>}
+      {children}
+    </li>
+  );
+}
+
+// One command, or a request (dense); a long line wraps.
+export function Command({ code, language = "shell", label, dense = false }) {
+  return (
+    <div className="mt-5 flex items-start gap-2 rounded-xl bg-[var(--command-bg)] py-3.5 pl-5 pr-2.5 text-[var(--command-fg)] sm:pl-6 sm:pr-3.5">
+      <pre className={`min-w-0 flex-1 whitespace-pre-wrap py-1.5 font-mono [overflow-wrap:anywhere] ${dense ? "text-[13.5px] leading-[1.75]" : "text-[15px] leading-[1.7]"}`}><code>{language === "shell" ? <ShellCode>{code}</ShellCode> : code}</code></pre>
+      <CopyButton text={code} label={label} iconOnly />
+    </div>
+  );
+}
+
+// A part of a page that opens on its title.
+export function Disclosure({ id, title, open = false, children }) {
+  return (
+    <details id={id} open={open || undefined} className="group scroll-mt-20 border-b border-border first:border-t">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-6 text-head font-semibold transition-colors hover:text-accent-text [&::-webkit-details-marker]:hidden">
+        {title}
+        <Plus size={20} className="shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-45" aria-hidden />
+      </summary>
+      <div className="pb-12 pt-2">{children}</div>
+    </details>
+  );
+}
+
+// One choice of a few, side by side; the arrow keys move it.
+export function Segmented({ label, options, value, onChange, small = false, className = "" }) {
+  const onKeyDown = (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = options[(options.findIndex((o) => o.id === value) + step + options.length) % options.length];
+    onChange(next.id);
+    e.currentTarget.querySelector(`[data-id="${CSS.escape(next.id)}"]`)?.focus();
+  };
+  return (
+    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={`inline-flex max-w-full rounded-lg bg-muted p-1 ${className}`}>
+      {options.map((o) => (
         <button
-          key={t.id}
+          key={o.id}
           type="button"
-          role="tab"
-          aria-selected={t.id === active}
-          onClick={() => onChange(t.id)}
-          className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${t.id === active ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground"}`}
+          role="radio"
+          data-id={o.id}
+          aria-checked={o.id === value}
+          tabIndex={o.id === value ? 0 : -1}
+          onClick={() => onChange(o.id)}
+          className={`inline-flex items-center gap-2 whitespace-nowrap rounded-[7px] leading-none transition-colors ${small ? "px-3 py-1.5 text-[13px]" : "px-3.5 py-2 text-small"} ${o.id === value ? "bg-background text-foreground shadow-sm dark:bg-border-strong" : "text-muted-foreground hover:text-foreground"}`}
         >
-          {t.label}
+          {o.icon}{o.label}
         </button>
       ))}
     </div>
+  );
+}
+
+// A native select in the site's look: the system's own list, on a phone too. groups: [{ label, options }].
+export function Select({ label, value, onChange, options = [], groups = [], active = false, compact = false, className = "" }) {
+  const option = (o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>;
+  return (
+    <span className={`relative inline-flex min-w-0 ${className}`}>
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`w-full cursor-pointer appearance-none truncate rounded-lg border bg-background transition-colors hover:border-foreground/40 [&>optgroup]:bg-background [&>option]:bg-background ${compact ? "h-9 pl-3 pr-8 text-[13px]" : "h-11 pl-3.5 pr-9 text-[15px]"} ${active ? "border-accent text-foreground" : "border-border-strong"}`}
+      >
+        {options.map(option)}
+        {groups.map((g) => <optgroup key={g.label} label={g.label}>{g.options.map(option)}</optgroup>)}
+      </select>
+      <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
+    </span>
   );
 }
 
@@ -66,178 +191,12 @@ export function StateIcon({ state, size = 13, className = "" }) {
   return <CircleDashed size={size} className={`text-muted-foreground shrink-0 ${className}`} aria-hidden />;
 }
 
-export function StateLegend({ className = "" }) {
-  return (
-    <ul aria-label="Hardware states" className={`flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground ${className}`}>
-      {Object.entries(STATES).map(([id, s]) => (
-        <li key={id} className="inline-flex items-center gap-1.5" title={s.hint}>
-          <StateIcon state={id} size={12} />
-          <span className={id === "verified" ? "text-verified font-medium" : ""}>{s.label}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-// The status line on top of a command block: green when verified.
-export function StatusBadge({ state, children }) {
-  const tone = state === "verified" ? "text-verified" : "text-[var(--command-fg)]/70";
-  return (
-    <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${tone}`}>
-      <StateIcon state={state} size={13} className={state === "verified" ? "" : "text-current"} />
-      {children}
-    </span>
-  );
-}
-
-// A command, as vLLM recipes shows one: a status on the left; Copy, and the views that apply
-// (a cURL check, environment), on the right.
-export function CommandCard({ code, header, badge, tabs, active, onTab, note, language = "shell", label, views = [] }) {
-  const [view, setView] = useState(null);
-  const shown = views.find((v) => v.id === view) || null;
-  const text = shown ? shown.code : code;
-  return (
-    <div className="rounded-xl overflow-hidden bg-[var(--command-bg)] text-[var(--command-fg)] border border-border">
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
-        {badge}
-        {header}
-        {tabs && tabs.length > 1 && <Tabs label={label || "Variant"} tabs={tabs} active={active} onChange={onTab} />}
-        <div className="ml-auto flex items-center gap-1">
-          <CopyButton text={text} />
-          {views.map((v) => (
-            <button
-              key={v.id}
-              type="button"
-              aria-pressed={view === v.id}
-              onClick={() => setView(view === v.id ? null : v.id)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${view === v.id ? "bg-vsr-blue/15 text-accent-text" : "bg-foreground/[0.07] text-foreground/75 hover:bg-foreground/15 hover:text-foreground"}`}
-            >
-              <Terminal size={12} aria-hidden /> {v.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {(shown?.note || note) && <p className="px-4 pt-2 text-[12px] text-[var(--command-fg)]/75 leading-snug">{shown?.note || note}</p>}
-      {/* Focusable, so a keyboard can scroll a long line into view. */}
-      <pre tabIndex={0} className="px-4 py-3 text-[13px] font-mono leading-relaxed whitespace-pre overflow-x-auto">
-        <code>{language === "shell" ? <ShellCode>{text}</ShellCode> : text}</code>
-      </pre>
-    </div>
-  );
-}
-
-export function ConfigRow({ label, hint, id, children }) {
-  return (
-    <div role="group" aria-labelledby={id} className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
-      <div id={id} className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-32 sm:pt-1.5 shrink-0">
-        {label}
-      </div>
-      <div className="flex-1 min-w-0">
-        {children}
-        {hint && <div className="text-[12px] text-muted-foreground mt-2 leading-snug">{hint}</div>}
-      </div>
-    </div>
-  );
-}
-
-// A row of mutually exclusive choices, reachable with the arrow keys like a radio group.
-export function PillGroup({ label, value, options, onChange, renderOption }) {
-  const onKeyDown = (e) => {
-    if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(e.key)) return;
-    const enabled = options.filter((o) => !o.disabled);
-    const i = enabled.findIndex((o) => o.id === value);
-    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-    const next = enabled[(i + step + enabled.length) % enabled.length];
-    if (!next) return;
-    e.preventDefault();
-    onChange(next.id);
-    e.currentTarget.querySelector(`[data-id="${CSS.escape(next.id)}"]`)?.focus();
-  };
-  return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5" onKeyDown={onKeyDown}>
-      {options.map((o) => (
-        <Pill
-          key={o.id}
-          id={o.id}
-          active={o.id === value}
-          disabled={o.disabled}
-          muted={o.muted}
-          title={o.title}
-          onClick={() => !o.disabled && onChange(o.id)}
-        >
-          {renderOption ? renderOption(o) : o.label}
-        </Pill>
-      ))}
-    </div>
-  );
-}
-
-export function Pill({ id, active, disabled, muted, title, onClick, children }) {
-  const style = disabled
-    ? "border-dashed border-border text-muted-foreground/60 bg-muted/30"
-    : active
-      ? "border-vsr-blue bg-vsr-blue/[0.07] text-foreground ring-1 ring-vsr-blue/30 shadow-sm"
-      : muted
-        ? "border-border text-muted-foreground hover:text-foreground hover:border-border-strong hover:bg-muted/40"
-        : "border-border-strong/70 text-foreground/85 hover:text-foreground hover:border-border-strong hover:bg-muted/40";
-  return (
-    <button
-      type="button"
-      role="radio"
-      data-id={id}
-      aria-checked={!!active}
-      aria-disabled={disabled || undefined}
-      tabIndex={active ? 0 : -1}
-      title={title}
-      onClick={onClick}
-      className={`inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs transition-all ${style}`}
-    >
-      {children}
-    </button>
-  );
-}
-
-export function StatusDot({ status, className = "", title }) {
-  if (status !== "verified") return null;
-  return <span title={title} className={`inline-block w-1.5 h-1.5 rounded-full bg-verified shrink-0 ${className}`} aria-hidden />;
-}
-
 // The mark of a new model, wherever it stands: one solid blue, bright on a dark ground.
 export function NewMark({ size = "md", onDark = false }) {
   const box = { sm: "px-1 py-[3px] text-[10px]", md: "px-1.5 py-1 text-[11px]", lg: "px-2 py-1 text-[13px]" }[size];
   return (
-    <span className={`inline-flex shrink-0 items-center rounded-md font-sans font-semibold leading-none tracking-normal ${box} ${onDark ? "bg-vsr-blue text-[#02042a]" : "bg-vsr-blue-strong text-white dark:bg-vsr-blue dark:text-[#02042a]"}`}>
+    <span className={`inline-flex shrink-0 items-center rounded-md font-sans font-semibold leading-none tracking-normal ${box} ${onDark ? "bg-vsr-blue text-[#02042a]" : "bg-accent text-on-accent"}`}>
       New
     </span>
-  );
-}
-
-export function Badge({ children, className = "" }) {
-  return (
-    <span className={`inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground ${className}`}>
-      {children}
-    </span>
-  );
-}
-
-// A filter chip: toggles one value of a facet, with the count that the other active filters leave.
-export function Chip({ active, count, onClick, children }) {
-  const disabled = !active && !count;
-  const style = disabled
-    ? "border-dashed border-foreground/15 text-muted-foreground/60"
-    : active
-      ? "border-vsr-blue bg-vsr-blue/10 text-foreground ring-1 ring-vsr-blue/30 shadow-sm"
-      : "border-border-strong/70 text-foreground/85 hover:text-foreground hover:border-border-strong hover:bg-muted/40";
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={!!active}
-      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[13px] transition-all ${style}`}
-    >
-      {children}
-      {count != null && <span className={`tabular-nums text-[11px] ${active ? "text-foreground/60" : "text-muted-foreground"}`}>{count}</span>}
-    </button>
   );
 }
