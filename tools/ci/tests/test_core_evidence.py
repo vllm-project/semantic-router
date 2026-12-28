@@ -255,7 +255,7 @@ class RequiredInventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "required race tests"):
                 unit_groups(inventory, exclusions, {}, {package: {"TestOwned"}})
 
-    def test_full_run_batches_only_compatible_ordinary_go_packages(self) -> None:
+    def test_runs_batch_only_compatible_ordinary_go_packages(self) -> None:
         inventory = {
             "./pkg/a": ("TestA", "TestClassifier"),
             "./pkg/b": ("TestClassifier", "TestRace"),
@@ -318,19 +318,16 @@ class RequiredInventoryTests(unittest.TestCase):
                 )
                 batches = [call.args[0] for call in go.call_args_list[1:]]
                 self.assertIn(["-race", "-run", "^(TestRace)$", "./pkg/b"], batches)
-                if mode == "shadow":
-                    self.assertEqual(len(batches), 3)
-                    self.assertIn(
-                        [
-                            "-skip",
-                            "^(TestClassifier|TestStorage)$",
-                            "./pkg/a",
-                            "./pkg/c",
-                        ],
-                        batches,
-                    )
-                else:
-                    self.assertEqual(len(batches), 4)
+                self.assertEqual(len(batches), 3)
+                self.assertIn(
+                    [
+                        "-skip",
+                        "^(TestClassifier|TestStorage)$",
+                        "./pkg/a",
+                        "./pkg/c",
+                    ],
+                    batches,
+                )
 
     def test_race_contracts_require_existing_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

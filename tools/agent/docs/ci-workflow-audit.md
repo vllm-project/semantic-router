@@ -306,14 +306,21 @@ results to decide the next reductions, especially remaining Operator behavior
 assertions, repeated tool installation, and maintenance polling; do not infer savings from fewer
 green check names alone.
 
-Core Router package selection is initially **shadow only**: `run_core_tests.py`
-continues discovering and running every eligible package and writes
-`.agent-harness/core/unit/selection.json` alongside the framework logs, including
-on failure. It records the selected import paths, fallback reasons, completion,
-and failing packages outside the selection, and prints one summary line to the
-job log and the step summary. An interrupted run without package
-failure events is not a complete comparison. The current fail-fast lane can
-observe only failures reached before it stops.
+A pull request's core Router lane runs only the packages its change can affect.
+The merge queue's draft and a push to main stay in **shadow** mode:
+`run_core_tests.py` runs every eligible package there and records any failure the
+selection would have missed, so an unmapped input is caught before it merges.
+Both modes write `.agent-harness/core/unit/selection.json` alongside the framework
+logs, including on failure, with the mode, the selected import paths, fallback
+reasons, completion, and failing packages outside the selection, and print one
+summary line to the job log and the step summary. The lane stops at its first
+failing group, so a failed shadow run compares only the failures it reached.
+
+Enforcement followed 352 shadow runs from 2026-12-19 to 2026-12-27. The selection
+held a median of 12.5 % of the packages. 45 runs failed: 33 inside the selection,
+and 12 outside it, all on `TestMigrateEndToEnd` while main itself failed it.
+On four CPUs the lane took 351 s in full, and 173 s, 188 s, 206 s and 254 s with 9,
+13, 22 and 65 packages selected.
 
 The stdlib selector uses `go list -json ./...` production, test and external-test
 imports to close changed packages over reverse dependencies. Explicit input
@@ -330,7 +337,8 @@ Otherwise a pull request compares its merge commit with the first parent, which
 the Router Contracts checkout fetches at depth 2, and a push compares `before`
 with HEAD; missing history safely falls back to all packages. A change to
 `core_test_profiles.json` also selects everything, since it moves tests in or
-out of the lane. Set
-`CORE_TEST_SELECTION_ENFORCE=1` to opt into filtering module discovery, ordinary
-units, race contracts and Ginkgo suites. External repository Go tool tests still
-run in full. Review shadow misses and fallback rates before enabling this switch.
+out of the lane. `CORE_TEST_SELECTION_ENFORCE=1`, which `test-and-build.yml` sets
+on pull requests, filters module discovery, ordinary units, race contracts and
+Ginkgo suites. External repository Go tool tests still run in full. If a shadow
+run of the queue or of main names a failure outside the selection that main did
+not already have, map the input it read before relying on the selection again.
