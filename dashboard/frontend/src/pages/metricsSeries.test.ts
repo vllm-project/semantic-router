@@ -184,6 +184,13 @@ describe('ranked series', () => {
 })
 
 describe('time ticks', () => {
+  it('keeps ten-minute ticks across the November clock change in America/New_York', () => {
+    // TZ=America/New_York puts the entire repeated hour inside this window.
+    const start = new Date(2026, 10, 1, 1, 59).getTime()
+    const ticks = timeTicks(start, start + 3_600_000)
+    expect(ticks).toEqual(Array.from({ length: 6 }, (_, i) => start + (1 + i * 10) * 60_000))
+  })
+
   it('places round ticks inside the window', () => {
     const start = new Date(2026, 10, 18, 9, 7).getTime()
     const ticks = timeTicks(start, start + 3_600_000)

@@ -488,6 +488,21 @@ func formatMatchedRule(node config.RuleNode) string {
 	return rule
 }
 
+// MatchedDomainName is the domain rule name of the first domain condition in
+// matchedRules. formatMatchedRule writes a condition as "type:name" or
+// "type:name:label" with the type as configured, and a domain rule name has
+// no ':'.
+func MatchedDomainName(matchedRules []string) string {
+	for _, rule := range matchedRules {
+		signalType, rest, _ := strings.Cut(rule, ":")
+		if strings.EqualFold(strings.TrimSpace(signalType), config.SignalTypeDomain) {
+			name, _, _ := strings.Cut(rest, ":")
+			return name
+		}
+	}
+	return ""
+}
+
 func signalPredicateValue(
 	signals *SignalMatches,
 	signalType string,
