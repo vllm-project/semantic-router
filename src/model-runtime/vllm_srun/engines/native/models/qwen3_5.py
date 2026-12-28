@@ -1005,7 +1005,9 @@ class Qwen3_5Backbone(nn.Module):
         with ``rows``, the final norm of those rows only (``[1, len(rows), hidden]``). ``keeper`` takes what its
         states leave in every layer and pass, for ``forward_level``; no row is computed otherwise for it.
         """
-        if not self.state_once:
+        if not self.state_once and not (
+            self.noncausal and getattr(branches, "noncausal_rows", False)
+        ):
             raise ValueError(f"attention mode {self.layout!r} cannot branch")
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(embeds, positions[:, None])
