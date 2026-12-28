@@ -41,7 +41,7 @@ environment variables or referenced files, never in the proposal.
 ## 2. Select a supported path
 
 Inspect a candidate with `vllm-sr recipe builtin export BUNDLE --output-dir
-DIR` and its maintained [recipe card](https://github.com/vllm-project/semantic-router/tree/main/config/recipes).
+DIR` and its maintained [recipe card](https://github.com/vllm-project/semantic-router/tree/main/recipes/routing).
 Choose a single recipe when one policy covers the workload; use separate
 entrypoints when objectives or policy boundaries differ. A concrete provider
 model name bypasses recipe routing. See

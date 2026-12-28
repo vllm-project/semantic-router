@@ -486,7 +486,7 @@ type momFixtureReceipt struct {
 }
 
 func TestMoMGeneratedTextPreservesPortableTextReceipt(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "config", "recipes", "built-in", "latest", "mom-v1", "probes.yaml")
+	path := filepath.Join("..", "..", "..", "src", "semantic-router", "pkg", "config", "testdata", "recipes", "mom-v1", "probes.yaml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile(%s): %v", path, err)

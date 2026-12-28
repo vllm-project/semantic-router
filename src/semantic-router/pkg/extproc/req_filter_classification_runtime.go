@@ -34,6 +34,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	_, signalSpan := tracing.StartSpan(ctx.TraceContext, tracing.SpanSignalEvaluation)
 	defer signalSpan.End()
 	defer observeRoutingStage(ctx, "signals", signalStart)
+	defer ctx.timeStage(stageSignals, signalStart, "")
 
 	classifier := r.classifierForRequest(ctx)
 	if classifier == nil {
@@ -87,6 +88,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 
 	signalLatency := time.Since(signalStart).Milliseconds()
 	r.applySignalResultsToContext(ctx, signals)
+	ctx.routingSignalsRead = signalInput.toolResultGuards == nil
 	ctx.ResponseStage = responseStageInput(signalInput)
 	ensureContextTokenCount(ctx, signalInput)
 	logSignalEvaluationResults(ctx, signalLatency, signals)
@@ -238,6 +240,7 @@ func (r *OpenAIRouter) runDecisionEngine(
 	// emit them here or both metrics will be double-counted.
 	decisionStart := time.Now()
 	defer observeRoutingStage(ctx, "decision", decisionStart)
+	defer ctx.timeStage(stageDecision, decisionStart, "")
 	defer func() {
 		logging.ComponentEvent("extproc", "decision_phase_timing", map[string]interface{}{
 			"request_id":  ctx.RequestID,
@@ -387,18 +390,9 @@ func (r *OpenAIRouter) applyDecisionResultToContext(result *decision.DecisionRes
 	applyDecisionRetention(result.Decision, ctx)
 	observeDecisionRetention(ctx)
 
-	categoryName := extractDecisionCategory(result.MatchedRules)
+	categoryName := decision.MatchedDomainName(result.MatchedRules)
 	ctx.VSRSelectedCategory = categoryName
 	return categoryName
-}
-
-func extractDecisionCategory(matchedRules []string) string {
-	for _, rule := range matchedRules {
-		if strings.HasPrefix(rule, "domain:") {
-			return strings.TrimPrefix(rule, "domain:")
-		}
-	}
-	return ""
 }
 
 func (r *OpenAIRouter) selectDecisionRuntimeModel(
@@ -414,6 +408,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	defer func() {
 		observeAlgorithmSelection(ctx, span, model, selectionErr)
 		observeRoutingStage(ctx, "algorithm", started)
+		ctx.timeStage(stageSelection, started, "")
 		span.End()
 	}()
 	if result.Decision.GetFastResponseConfig() != nil {
@@ -440,7 +435,10 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	}
 	eligibleForFailover := eligibleModelRefs
 	move, moving := ctx.retentionMoves[decisionName]
-	if hold := ctx.toolTurnHold; hold != nil && !moving {
+	if hold := ctx.toolTurnHold; hold != nil {
+		// The step the session holds, even under a decision that moves from it
+		// when it matches: an instruction the decision model gave no reading
+		// can be held on the decision that moved the session there.
 		move, moving = hold.rung, true
 	}
 	if moving {

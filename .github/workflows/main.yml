@@ -19,14 +19,17 @@ permissions:
 jobs:
   ci:
     name: CI
-    # A newer push cancels an older push's qualification, queued or running,
-    # and its plan checks the cancelled commits' changes too (main_push_base.py).
+    # A push's qualification that started runs to the end, so it publishes its
+    # commit: a newer push waits behind it, and the newest waiting push replaces
+    # an older waiting one. Its plan checks the replaced commits' changes too
+    # (main_push_base.py). Cancelling the running push instead let a steady
+    # stream of merges keep main from publishing any image for hours.
     # A re-run is explicit, so it neither cancels nor is cancelled by a push.
     # A newer publication dispatch cancels an older one's. Publication jobs
     # are outside these groups, so a publication that started always finishes.
     concurrency:
       group: ${{ github.event_name == 'push' && github.run_attempt == '1' && 'main-push' || github.event_name == 'workflow_dispatch' && inputs.publish && 'main-publication' || format('main-{0}', github.run_id) }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name != 'push' }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read

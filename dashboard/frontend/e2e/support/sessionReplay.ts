@@ -5,7 +5,7 @@ import {
   REPLAY_RUN,
   REPLAY_SESSION,
 } from '../../src/pages/insightsSessionReplayFixtures'
-import type { RunSummary } from '../../src/pages/insightsRunTypes'
+import type { RunResponse, RunSummary } from '../../src/pages/insightsRunTypes'
 import { mockAuthenticatedAppShell } from './auth'
 
 export { REPLAY_RECORDS, REPLAY_RUN, REPLAY_SESSION }
@@ -39,7 +39,8 @@ export async function mockSessionReplay(
   {
     records = REPLAY_RECORDS,
     reads,
-  }: { records?: Record<string, unknown>[]; reads?: URLSearchParams[] } = {},
+    run = REPLAY_RUN,
+  }: { records?: Record<string, unknown>[]; reads?: URLSearchParams[]; run?: RunResponse } = {},
 ) {
   await mockAuthenticatedAppShell(page)
   const newestFirst = [...records].reverse()
@@ -85,7 +86,7 @@ export async function mockSessionReplay(
   await page.route('**/api/router/api/v1/observability/replays/run?*', (route) => {
     const session = new URL(route.request().url()).searchParams.get('session_id')
     return session === REPLAY_SESSION
-      ? route.fulfill({ json: REPLAY_RUN })
+      ? route.fulfill({ json: run })
       : route.fulfill({ status: 404, json: { error: 'run not found' } })
   })
   await page.route('**/api/router/api/v1/observability/replays/models', (route) =>

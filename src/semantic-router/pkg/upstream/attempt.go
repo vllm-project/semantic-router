@@ -119,18 +119,24 @@ func (c *call) record(ep *endpoint, start time.Time, status int, failure *Error)
 
 func (c *call) respond(r *run, resp *http.Response, head []byte) *Response {
 	removeHopByHop(resp.Header)
-	r.served = true
+	r.status = resp.StatusCode
 	body := newStream(r, resp.Body, head, c.policy.Timeouts.Idle)
 	c.served = body
+	refused := false
+	if c.req.Refusal != nil && streamsAnswer(resp) {
+		_, refused = c.req.Refusal(head)
+	}
 	return &Response{
 		StatusCode:   resp.StatusCode,
 		Header:       resp.Header,
 		Body:         body,
+		BodyEmpty:    resp.ContentLength == 0 || resp.Body == http.NoBody,
 		Trailer:      resp.Trailer,
 		Cluster:      c.cluster.spec.Name,
 		DefaultRoute: c.defaultRoute,
 		Endpoint:     r.ep.spec,
 		Attempts:     c.attempts,
+		Refused:      refused,
 	}
 }
 
@@ -146,8 +152,8 @@ type run struct {
 	cluster string
 	// release returns the attempt's circuit-breaker slot.
 	release func()
-	// served is set once the attempt's response is handed to the caller.
-	served bool
+	// status is the HTTP status observed in try, or zero before a response.
+	status int
 	once   sync.Once
 }
 
@@ -202,6 +208,9 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 			head, err = readUntilStarted(resp.Body, head, c.req.Started)
 		}
 	}
+	if err == nil && c.req.Refusal != nil && streamsAnswer(resp) {
+		head, err = readUntilSettled(resp.Body, head, c.req.Refusal)
+	}
 	r.timers.stop()
 	if err == nil && r.ctx.Err() != nil {
 		err = context.Cause(r.ctx)
@@ -238,14 +247,16 @@ func (r *run) located(e *Error) *Error {
 // context, and ends its span. A served attempt finishes when its body ends.
 func (r *run) finish(outcome string, failure *Error) {
 	r.once.Do(func() {
-		// The response status already counted before fallback inspected its body.
-		if code, charged := outlierCode(failure); charged && (!r.served || !errors.Is(failure, errResponseStartDeadline)) {
+		// A 5xx already charged the endpoint. A reset after a successful
+		// status still counts, but the fallback deadline is local.
+		if code, charged := outlierCode(failure); charged && r.status < http.StatusInternalServerError &&
+			(r.status == 0 || !errors.Is(failure, errResponseStartDeadline)) {
 			r.owner.observe(r.ep, code)
 		}
 		r.release()
 		r.ep.active.Add(-1)
 		metrics.AddUpstreamActiveRequests(r.cluster, r.ep.spec.Name, -1)
-		if r.served {
+		if r.status != 0 {
 			metrics.RecordUpstreamStream(r.cluster, r.ep.spec.Name, outcome)
 		}
 		r.span.SetAttributes(attribute.String(tracing.AttrUpstreamOutcome, outcome))
@@ -303,6 +314,27 @@ func streamsAnswer(resp *http.Response) bool {
 func readUntilStarted(body io.Reader, head []byte, started func([]byte) bool) ([]byte, error) {
 	buf := make([]byte, firstChunkSize)
 	for !started(head) && len(head) < startedHeadLimit {
+		n, err := body.Read(buf)
+		head = append(head, buf[:n]...)
+		if errors.Is(err, io.EOF) {
+			return head, nil
+		}
+		if err != nil {
+			return head, err
+		}
+	}
+	return head, nil
+}
+
+// readUntilSettled reads on from head until refusal reports it settled, the
+// body ends or head reaches startedHeadLimit, so a stream refused before any
+// of its answer is whole in head before the response commits.
+func readUntilSettled(body io.Reader, head []byte, refusal func([]byte) (bool, bool)) ([]byte, error) {
+	buf := make([]byte, firstChunkSize)
+	for len(head) < startedHeadLimit {
+		if settled, _ := refusal(head); settled {
+			return head, nil
+		}
 		n, err := body.Read(buf)
 		head = append(head, buf[:n]...)
 		if errors.Is(err, io.EOF) {

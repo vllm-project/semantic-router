@@ -18,6 +18,7 @@ import {
 } from './metricsFormat'
 import {
   amountsByCurrency,
+  failureOutcomes,
   quantileSeries,
   quantileSummary,
   requestSeries,
@@ -71,6 +72,10 @@ export function MetricsOverview({
     [series.tokens.data, count],
   )
   const requestTotals = requestSummary(summary.outcomes.data ?? [])
+  const failedOutcomes = useMemo(
+    () => failureOutcomes(summary.outcomes.data ?? []),
+    [summary.outcomes.data],
+  )
   const latencyTotals = quantileSummary(summary.latency.data ?? [])
   const tokenTotals = tokenSummary(summary.tokens.data ?? [])
   const spend = useMemo(() => amountsByCurrency(summary.cost.data ?? []), [summary.cost.data])
@@ -107,7 +112,11 @@ export function MetricsOverview({
           ? 'No samples in this range'
           : requestTotals.total === 0
             ? 'No requests in this range'
-            : `${formatCount(requestTotals.failed)} of ${formatCount(requestTotals.total)} failed`,
+            : failedOutcomes.length > 0
+              ? `${formatCount(requestTotals.failed)} of ${formatCount(requestTotals.total)} failed (${failedOutcomes
+                  .map((entry) => `${entry.outcome.replace(/_/g, ' ')} ${formatCount(entry.count)}`)
+                  .join(' · ')})`
+              : `${formatCount(requestTotals.failed)} of ${formatCount(requestTotals.total)} failed`,
       help: 'Share of inference requests that ended in a client error, server error, timeout, cancellation or incomplete response.',
       spark: requests?.errorRate,
     },

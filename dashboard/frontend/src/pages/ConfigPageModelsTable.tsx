@@ -27,7 +27,7 @@ import {
   MiniBar,
   Tooltip,
   cn,
-  toast,
+  copyTextWithFeedback,
   type Column,
 } from '../ui'
 import { ModelHealthCell } from './ConfigPageModelHealth'
@@ -437,8 +437,7 @@ export default function ConfigPageModelsTable({
               )}
               <DropdownMenuItem
                 onSelect={() => {
-                  void navigator.clipboard?.writeText(model.name)
-                  toast.success('Model name copied')
+                  void copyTextWithFeedback(model.name, 'Model name copied')
                 }}
               >
                 <Copy />

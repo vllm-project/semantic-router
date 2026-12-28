@@ -143,8 +143,8 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             sha="$(git rev-parse --verify "$GITHUB_SHA^1")"
           elif [[ "$PROFILE" == main && "$GITHUB_EVENT_NAME" == push ]]; then
-            # A newer push cancels older pushes' qualification, so check their
-            # changes too: compare with the last commit whose checks finished.
+            # A newer push replaces older pushes still waiting to qualify, so check
+            # their changes too: compare with the last commit whose checks finished.
             sha="$(python3 tools/ci/main_push_base.py --head "$GITHUB_SHA" --before "$EVENT_BEFORE")"
           else
             sha="$EVENT_BEFORE"
@@ -200,6 +200,10 @@ jobs:
             --base "$BASE_SHA" --head "$GITHUB_SHA" "${flags[@]}" \
             --output .agent-harness/ci/plan.json --github-output "$GITHUB_OUTPUT"
           printf 'plan_run=%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Summarize Python dependency compatibility
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python3 -I tools/ci/check_dependency_contracts.py .agent-harness/ci/plan.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           overwrite: true

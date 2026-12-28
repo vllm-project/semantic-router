@@ -17,6 +17,10 @@ const (
 	ToolTraceSourceStream   = "stream"
 )
 
+// ToolTraceStepAssistantToolCall is the type of a step that holds a tool call
+// the model asked for.
+const ToolTraceStepAssistantToolCall = "assistant_tool_call"
+
 // fallbackExecutionRecordKey is the outcome metadata entry that holds a
 // fallback execution record, whose failed attempts carry provider replies.
 const fallbackExecutionRecordKey = "execution_record"

@@ -74,7 +74,7 @@ def _matches(value, predicate):
     )
 
 
-def leaf_state(recipe, row, condition):
+def leaf_state(recipe, row, condition, changed_signals=()):
     """Return True/False, or None when the packet cannot answer the condition."""
     kind = condition.get("type")
     name = condition.get("name")
@@ -86,7 +86,29 @@ def leaf_state(recipe, row, condition):
         key = SIGNAL_LIST_KINDS.get(kind)
         if key is None:
             return None
-        return name in ((row.get("signals") or {}).get(key) or [])
+        declared = signal_definition(recipe, kind, name) or {}
+        feature = declared.get("feature") or {}
+        value = (row.get("signal_values") or {}).get(f"{kind}:{name}")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if feature.get("type") == "exists":
+                return value > 0
+            if feature.get("type") == "count":
+                predicate = declared.get("predicate")
+                return None if predicate is None else _matches(value, predicate)
+        if name in ((row.get("signals") or {}).get(key) or []):
+            if name in changed_signals:
+                # The recorded match bit answers the parent threshold only; an
+                # edited threshold needs the raw value to be replayed.
+                return None
+            return True
+        # A packet that carries numeric signal values for this kind can tell
+        # "the condition did not match" from "the capture never published it".
+        if any(
+            str(signal_key).startswith(f"{kind}:")
+            for signal_key in (row.get("signal_values") or {})
+        ):
+            return None
+        return False
     declared = signal_definition(recipe, "systemone", name)
     if declared is None:
         # An undeclared signal cannot match; it is not an unanswered score.
@@ -143,7 +165,7 @@ def _decided(node, state):
     return None
 
 
-def node_state(recipe, row, node, unknown):
+def node_state(recipe, row, node, unknown, changed_signals=()):
     """Evaluate one rule node; None means an unknown leaf made it undecidable."""
     if not isinstance(node, dict):
         return None
@@ -152,13 +174,16 @@ def node_state(recipe, row, node, unknown):
         children = node.get("conditions") or []
         if len(children) != 1:
             return None
-        inner = node_state(recipe, row, children[0], unknown)
+        inner = node_state(recipe, row, children[0], unknown, changed_signals)
         return _decided(node, None if inner is None else not inner)
     if operator in ("AND", "OR"):
         children = node.get("conditions") or []
         if not children:
             return None
-        states = [node_state(recipe, row, child, unknown) for child in children]
+        states = [
+            node_state(recipe, row, child, unknown, changed_signals)
+            for child in children
+        ]
         if operator == "AND":
             if any(state is False for state in states):
                 return False
@@ -170,7 +195,7 @@ def node_state(recipe, row, node, unknown):
         return _decided(node, None if any(state is None for state in states) else False)
     if operator is not None:
         return None
-    state = _decided(node, leaf_state(recipe, row, node))
+    state = _decided(node, leaf_state(recipe, row, node, changed_signals))
     if state is None:
         unknown[f"{node.get('type')}:{node.get('name')}"] = (
             unknown.get(f"{node.get('type')}:{node.get('name')}", 0) + 1
@@ -178,7 +203,7 @@ def node_state(recipe, row, node, unknown):
     return state
 
 
-def select_status(recipe, row, unknown=None):
+def select_status(recipe, row, unknown=None, changed_signals=()):
     """Return the chosen decision and whether a higher-priority rule was undecided."""
     decisions = recipe.get("decisions") or []
     unknown = {} if unknown is None else unknown
@@ -190,7 +215,7 @@ def select_status(recipe, row, unknown=None):
         rules = decision.get("rules")
         if not rules:
             return decision, undecided
-        state = node_state(recipe, row, rules, unknown)
+        state = node_state(recipe, row, rules, unknown, changed_signals)
         if state is True:
             return decision, undecided
         if state is None:
@@ -198,9 +223,9 @@ def select_status(recipe, row, unknown=None):
     return None, undecided
 
 
-def select(recipe, row, unknown=None):
+def select(recipe, row, unknown=None, changed_signals=()):
     """Return the first matching decision in priority order, or None."""
-    return select_status(recipe, row, unknown)[0]
+    return select_status(recipe, row, unknown, changed_signals)[0]
 
 
 def _model(decision):

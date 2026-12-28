@@ -3,7 +3,9 @@ package extproc
 import (
 	"cmp"
 	"math"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -20,8 +22,26 @@ func semanticAssistantContent(response *llmprotocol.Response) string {
 	return response.AssistantText(nil)
 }
 
+// semanticAlternativeContents returns each alternative rendered like the
+// primary answer, in order: the choices after the first that a Chat client
+// receives.
+func semanticAlternativeContents(response *llmprotocol.Response) []string {
+	if response == nil {
+		return nil
+	}
+	contents := make([]string, 0, len(response.Alternatives))
+	for _, alternative := range response.Alternatives {
+		contents = append(contents, (&llmprotocol.Response{Output: alternative}).AssistantText(nil))
+	}
+	return contents
+}
+
+// prependSemanticOutputText writes prefix and a blank line at the head of one
+// choice: in front of its first assistant text or refusal block, and nowhere
+// else. That block's citations move by the inserted code points, so each
+// still covers the text it covered before.
 func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) bool {
-	changed := false
+	head := prefix + "\n\n"
 	for itemIndex := range output {
 		if output[itemIndex].Role != llmprotocol.RoleAssistant {
 			continue
@@ -31,11 +51,19 @@ func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) b
 			if content.Kind != llmprotocol.ContentText && content.Kind != llmprotocol.ContentRefusal {
 				continue
 			}
-			content.Text = prefix + "\n\n" + content.Text
-			changed = true
+			content.Text = head + content.Text
+			if len(content.Citations) > 0 {
+				shift := int64(utf8.RuneCountInString(head))
+				content.Citations = slices.Clone(content.Citations)
+				for index := range content.Citations {
+					content.Citations[index].StartIndex += shift
+					content.Citations[index].EndIndex += shift
+				}
+			}
+			return true
 		}
 	}
-	return changed
+	return false
 }
 
 // extractSemanticRequestSignals derives routing facts from the neutral request

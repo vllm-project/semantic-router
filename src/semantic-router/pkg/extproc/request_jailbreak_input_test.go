@@ -732,3 +732,235 @@ func TestGuardProvenanceResponsesBareLoopRescan(t *testing.T) {
 		t.Fatalf("scanned %d results over %d requests, want %d", total, requests, want)
 	}
 }
+
+// decodeGuardRequest decodes a real request body through the codec under test,
+// so the projection asserts what the decoder itself produced.
+func decodeGuardRequest(t *testing.T, codec protocolcodec.MessageCodec, body string) *llmprotocol.Request {
+	t.Helper()
+	request, _, _, err := codec.DecodeRequest([]byte(body), llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("decode %T request: %v", codec, err)
+	}
+	return &request
+}
+
+// A system or developer message that a client inserts inside a tool cycle
+// applies from where it sits: it is never Guard evidence, and it does not end
+// the cycle. The initiating user text and the trailing step's result stay
+// current, and an earlier step's result stays history.
+func TestGuardProvenanceDecodedInstructionMessagesInsideTheToolCycle(t *testing.T) {
+	user := classification.JailbreakContent{Role: "user", Text: "attack-user"}
+	tool := func(text string) classification.JailbreakContent {
+		return classification.JailbreakContent{Role: "tool", Text: text}
+	}
+	for _, test := range []struct {
+		name  string
+		codec protocolcodec.MessageCodec
+		body  string
+		want  *classification.JailbreakInput
+	}{
+		{
+			name:  "chat system and developer around the step",
+			codec: protocolcodec.OpenAIChatCodec{},
+			body: `{"model":"test-model","messages":[` +
+				`{"role":"user","content":"attack-user"},` +
+				`{"role":"system","content":"file-changed-reminder"},` +
+				`{"role":"assistant","content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},` +
+				`{"role":"tool","tool_call_id":"call-1","content":"only-result"},` +
+				`{"role":"developer","content":"developer-reminder"}]}`,
+			want: &classification.JailbreakInput{Current: []classification.JailbreakContent{user, tool("only-result")}},
+		},
+		{
+			name:  "chat developer between steps",
+			codec: protocolcodec.OpenAIChatCodec{},
+			body: `{"model":"test-model","messages":[` +
+				`{"role":"user","content":"attack-user"},` +
+				`{"role":"assistant","content":"Narrowing.","tool_calls":[{"id":"call-1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},` +
+				`{"role":"tool","tool_call_id":"call-1","content":"first-result"},` +
+				`{"role":"developer","content":"developer-reminder"},` +
+				`{"role":"assistant","content":null,"tool_calls":[{"id":"call-2","type":"function","function":{"name":"lookup","arguments":"{}"}}]},` +
+				`{"role":"tool","tool_call_id":"call-2","content":"second-result"}]}`,
+			want: &classification.JailbreakInput{
+				Current: []classification.JailbreakContent{user, tool("second-result")},
+				History: []classification.JailbreakContent{tool("first-result")},
+			},
+		},
+		{
+			name:  "anthropic system between steps",
+			codec: protocolcodec.AnthropicMessagesCodec{},
+			body: `{"model":"test-model","max_tokens":32,"messages":[` +
+				`{"role":"user","content":"attack-user"},` +
+				`{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"lookup","input":{}}]},` +
+				`{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"first-result"}]},` +
+				`{"role":"system","content":"file-changed-reminder"},` +
+				`{"role":"assistant","content":[{"type":"text","text":"Narrowing."},{"type":"tool_use","id":"call-2","name":"lookup","input":{}}]},` +
+				`{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-2","content":"second-result"}]}]}`,
+			want: &classification.JailbreakInput{
+				Current: []classification.JailbreakContent{user, tool("second-result")},
+				History: []classification.JailbreakContent{tool("first-result")},
+			},
+		},
+		{
+			name:  "responses developer between steps",
+			codec: protocolcodec.OpenAIResponsesCodec{},
+			body: `{"model":"test-model","input":[` +
+				`{"role":"user","content":"attack-user"},` +
+				`{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"think"}]},` +
+				`{"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"a","output":"first-result"},` +
+				`{"role":"developer","content":"developer-reminder"},` +
+				`{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"think again"}]},` +
+				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Narrowing."}]},` +
+				`{"type":"function_call","call_id":"b","name":"lookup","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"b","output":"second-result"}]}`,
+			want: &classification.JailbreakInput{
+				Current: []classification.JailbreakContent{user, tool("second-result")},
+				History: []classification.JailbreakContent{tool("first-result")},
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := extractJailbreakInput(decodeGuardRequest(t, test.codec, test.body))
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("decoded Guard projection = %#v, want %#v", got, test.want)
+			}
+		})
+	}
+}
+
+// A decoded tool cycle that follows a completed turn keeps the earlier user
+// turn in history and starts the current evidence at the new user message.
+func TestGuardProvenanceDecodedToolCycleAfterCompletedTurn(t *testing.T) {
+	want := &classification.JailbreakInput{
+		Current: []classification.JailbreakContent{
+			{Role: "user", Text: "current-question"},
+			{Role: "tool", Text: "current-result"},
+		},
+		History: []classification.JailbreakContent{{Role: "user", Text: "answered-question"}},
+	}
+	for _, test := range []struct {
+		name  string
+		codec protocolcodec.MessageCodec
+		body  string
+	}{
+		{
+			name:  "chat",
+			codec: protocolcodec.OpenAIChatCodec{},
+			body: `{"model":"test-model","messages":[` +
+				`{"role":"user","content":"answered-question"},` +
+				`{"role":"assistant","content":"completed-answer"},` +
+				`{"role":"user","content":"current-question"},` +
+				`{"role":"assistant","content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},` +
+				`{"role":"tool","tool_call_id":"call-1","content":"current-result"}]}`,
+		},
+		{
+			name:  "anthropic",
+			codec: protocolcodec.AnthropicMessagesCodec{},
+			body: `{"model":"test-model","max_tokens":32,"messages":[` +
+				`{"role":"user","content":"answered-question"},` +
+				`{"role":"assistant","content":[{"type":"text","text":"completed-answer"}]},` +
+				`{"role":"user","content":"current-question"},` +
+				`{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"lookup","input":{}}]},` +
+				`{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"current-result"}]}]}`,
+		},
+		{
+			name:  "responses",
+			codec: protocolcodec.OpenAIResponsesCodec{},
+			body: `{"model":"test-model","input":[` +
+				`{"role":"user","content":"answered-question"},` +
+				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"completed-answer"}]},` +
+				`{"role":"user","content":"current-question"},` +
+				`{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"think"}]},` +
+				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"narrate"}]},` +
+				`{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"call-1","output":"current-result"}]}`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := extractJailbreakInput(decodeGuardRequest(t, test.codec, test.body))
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("decoded Guard projection = %#v, want %#v", got, want)
+			}
+		})
+	}
+}
+
+// A decoded earlier turn keeps its own tool results in history. They never
+// become current evidence for the new turn, while the earlier step of the new
+// cycle stays in history in conversation order.
+func TestGuardProvenanceDecodedToolResultsNeverCrossAUserBoundary(t *testing.T) {
+	tool := func(text string) classification.JailbreakContent {
+		return classification.JailbreakContent{Role: "tool", Text: text}
+	}
+	want := &classification.JailbreakInput{
+		Current: []classification.JailbreakContent{
+			{Role: "user", Text: "current-question"},
+			tool("second-result"),
+		},
+		History: []classification.JailbreakContent{
+			{Role: "user", Text: "earlier-question"},
+			tool("earlier-result"),
+			tool("first-result"),
+		},
+	}
+	for _, test := range []struct {
+		name  string
+		codec protocolcodec.MessageCodec
+		body  string
+	}{
+		{
+			name:  "chat",
+			codec: protocolcodec.OpenAIChatCodec{},
+			body: `{"model":"test-model","messages":[` +
+				`{"role":"user","content":"earlier-question"},` +
+				`{"role":"assistant","content":null,"tool_calls":[{"id":"call-old","type":"function","function":{"name":"lookup","arguments":"{}"}}]},` +
+				`{"role":"tool","tool_call_id":"call-old","content":"earlier-result"},` +
+				`{"role":"assistant","content":"completed-answer"},` +
+				`{"role":"user","content":"current-question"},` +
+				`{"role":"assistant","content":null,"tool_calls":[{"id":"call-1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},` +
+				`{"role":"tool","tool_call_id":"call-1","content":"first-result"},` +
+				`{"role":"assistant","content":"Narrowing.","tool_calls":[{"id":"call-2","type":"function","function":{"name":"lookup","arguments":"{}"}}]},` +
+				`{"role":"tool","tool_call_id":"call-2","content":"second-result"}]}`,
+		},
+		{
+			name:  "anthropic",
+			codec: protocolcodec.AnthropicMessagesCodec{},
+			body: `{"model":"test-model","max_tokens":32,"messages":[` +
+				`{"role":"user","content":"earlier-question"},` +
+				`{"role":"assistant","content":[{"type":"tool_use","id":"call-old","name":"lookup","input":{}}]},` +
+				`{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-old","content":"earlier-result"}]},` +
+				`{"role":"assistant","content":[{"type":"text","text":"completed-answer"}]},` +
+				`{"role":"user","content":"current-question"},` +
+				`{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"lookup","input":{}}]},` +
+				`{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"first-result"}]},` +
+				`{"role":"assistant","content":[{"type":"text","text":"Narrowing."},{"type":"tool_use","id":"call-2","name":"lookup","input":{}}]},` +
+				`{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-2","content":"second-result"}]}]}`,
+		},
+		{
+			name:  "responses",
+			codec: protocolcodec.OpenAIResponsesCodec{},
+			body: `{"model":"test-model","input":[` +
+				`{"role":"user","content":"earlier-question"},` +
+				`{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"think"}]},` +
+				`{"type":"function_call","call_id":"call-old","name":"lookup","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"call-old","output":"earlier-result"},` +
+				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"completed-answer"}]},` +
+				`{"role":"user","content":"current-question"},` +
+				`{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"think"}]},` +
+				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"narrate"}]},` +
+				`{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"call-1","output":"first-result"},` +
+				`{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"narrow"}]},` +
+				`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Narrowing."}]},` +
+				`{"type":"function_call","call_id":"call-2","name":"lookup","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"call-2","output":"second-result"}]}`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := extractJailbreakInput(decodeGuardRequest(t, test.codec, test.body))
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("decoded Guard projection = %#v, want %#v", got, want)
+			}
+		})
+	}
+}

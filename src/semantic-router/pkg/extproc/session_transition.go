@@ -62,6 +62,7 @@ func populateSessionTransitionFields(ctx *RequestContext) {
 	}
 	// Protection may key on it later, after routing has edited the request.
 	ctx.conversationStart()
+	pinHarnessSession(ctx)
 
 	if ctx.SessionID == "" {
 		if sid := deriveSessionIDFromAnthropicSignals(ctx); sid != "" {
@@ -103,10 +104,27 @@ func populatePinnedSessionFromHeaders(ctx *RequestContext) {
 		ctx.SessionID = sid
 		ctx.SessionProvenance, ctx.SessionIDHeader = SessionProvenanceHeader, header
 	}
+	pinHarnessSession(ctx)
 	if ctx.SessionID == "" {
 		return
 	}
 	populateLastSessionObservation(ctx)
+}
+
+// pinHarnessSession takes the session a harness declares when no header pinned
+// one: in the request body (harnessDeclaredSession), or in the header Copilot
+// CLI or Cursor CLI names it in.
+func pinHarnessSession(ctx *RequestContext) {
+	if ctx.SessionID != "" && ctx.SessionProvenance != SessionProvenanceHarness {
+		return
+	}
+	if session := harnessDeclaredSession(ctx); session != "" {
+		ctx.SessionID, ctx.SessionProvenance, ctx.SessionIDHeader = session, SessionProvenanceHarness, ""
+		return
+	}
+	if session, header := harnessHeaderSession(ctx); session != "" {
+		ctx.SessionID, ctx.SessionProvenance, ctx.SessionIDHeader = session, SessionProvenanceHeader, header
+	}
 }
 
 // pinnedSessionID is the session id a request pins and the header that

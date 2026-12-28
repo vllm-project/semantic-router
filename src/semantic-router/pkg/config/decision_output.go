@@ -108,11 +108,21 @@ func (o *DecisionOutput) GeneratesImages() bool {
 	return o.Includes(OutputKindImage) && o.EffectiveAction() == OutputActionGenerate
 }
 
-// ImageOnly reports whether the contract's answers are a generated image and
-// nothing else.
+// EditsImages reports whether the contract's answers include an edited image.
+func (o *DecisionOutput) EditsImages() bool {
+	return o.Includes(OutputKindImage) && o.EffectiveAction() == OutputActionEdit
+}
+
+// ProducesImages reports whether the contract's answers include a generated or
+// edited image.
+func (o *DecisionOutput) ProducesImages() bool {
+	return o.GeneratesImages() || o.EditsImages()
+}
+
+// ImageOnly reports whether the contract's answers are an image and nothing else.
 func (o *DecisionOutput) ImageOnly() bool {
 	kinds := o.Kinds()
-	return len(kinds) == 1 && kinds[0] == OutputKindImage && o.EffectiveAction() == OutputActionGenerate
+	return len(kinds) == 1 && kinds[0] == OutputKindImage && (o.EffectiveAction() == OutputActionGenerate || o.EffectiveAction() == OutputActionEdit)
 }
 
 // String writes the contract's kinds as the configuration names them: one
@@ -150,15 +160,12 @@ func (o *DecisionOutput) requiredCapabilities() []string {
 }
 
 // missingCodec names the codec a contract needs that this release does not
-// have, or "" when the Router executes it: text, image generation, and text
-// with a generated image from one model.
+// have, or "" when the Router executes it: text, image generation, image
+// editing, and text with a generated image from one model.
 func (o *DecisionOutput) missingCodec() string {
-	edit := o.EffectiveAction() == OutputActionEdit
 	for _, kind := range o.Kinds() {
 		switch {
-		case kind == OutputKindImage && edit:
-			return "the image edit codec"
-		case kind == OutputKindAudio:
+		case kind == OutputKindAudio && o.Includes(OutputKindText):
 			return "the audio output codec"
 		case kind == OutputKindVideo:
 			return "the video codec"

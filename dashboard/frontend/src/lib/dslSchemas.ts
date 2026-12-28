@@ -220,6 +220,8 @@ function getCuratedSignalFieldSchema(signalType: string): FieldSchema[] {
                     'interrupted_turn',
                     'last_tool_call',
                     'repeated_instruction',
+                    'turn_image',
+                    'session_idle_seconds',
                   ],
                   required: true,
                 },

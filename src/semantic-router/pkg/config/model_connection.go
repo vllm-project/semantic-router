@@ -149,14 +149,14 @@ type DeploymentBreaker struct {
 const maxBreakerOpenMs = 600000
 
 func (d ModelDeployment) validateCallResilience() error {
-	if d.HedgeAfterMs == 0 && d.MaxInFlight == 0 && d.Breaker == nil {
+	if d.HedgeAfterMs == 0 && d.MaxInFlight == 0 && d.MaxInFlightPerKey == 0 && d.Breaker == nil {
 		return nil
 	}
 	if !d.IsSystemOne() {
-		return fmt.Errorf("hedge_after_ms, max_in_flight and breaker apply to systemone deployments")
+		return fmt.Errorf("hedge_after_ms, max_in_flight, max_in_flight_per_key and breaker apply to systemone deployments")
 	}
-	if d.HedgeAfterMs < 0 || d.MaxInFlight < 0 {
-		return fmt.Errorf("hedge_after_ms and max_in_flight must not be negative")
+	if d.HedgeAfterMs < 0 || d.MaxInFlight < 0 || d.MaxInFlightPerKey < 0 {
+		return fmt.Errorf("hedge_after_ms, max_in_flight and max_in_flight_per_key must not be negative")
 	}
 	if timeout := d.TimeoutOr(time.Duration(DefaultSystemOneTimeoutMs) * time.Millisecond); d.HedgeAfterMs > 0 && time.Duration(d.HedgeAfterMs)*time.Millisecond >= timeout {
 		return fmt.Errorf("hedge_after_ms (%d) must be below the call's timeout (%s): a hedge sent after it never answers in time", d.HedgeAfterMs, timeout)
@@ -208,8 +208,9 @@ func SplitEndpoint(endpoint string) (base string, query string, err error) {
 	}
 	query = parsed.RawQuery
 	parsed.RawQuery, parsed.ForceQuery = "", false
-	parsed.Path = strings.TrimRight(parsed.Path, "/")
-	parsed.RawPath = ""
+	parsed.RawPath = strings.TrimRight(parsed.EscapedPath(), "/")
+	// EscapedPath returns a valid encoding, and trimming slashes keeps it valid.
+	parsed.Path, _ = url.PathUnescape(parsed.RawPath)
 	return parsed.String(), query, nil
 }
 

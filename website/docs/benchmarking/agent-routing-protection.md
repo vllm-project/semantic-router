@@ -1,5 +1,6 @@
 ---
 title: Agent Routing Protection Baseline
+description: A runnable baseline that tests session protection and progress-gate behavior with versioned single-request and multi-turn fixtures.
 sidebar_position: 8
 ---
 

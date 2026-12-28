@@ -130,10 +130,11 @@ class PlannerTest(unittest.TestCase):
         self.assertFalse((self.run_fixture.workspace / "ledger.jsonl").exists())
 
     def test_provider_free_reference_and_mixed_library(self):
+        # The retired MoM bundle: a provider-free template, frozen as a fixture.
         entry = "vllm-sr/mom-v1-blend"
         source = (
             Path(__file__).resolve().parents[3]
-            / "config/recipes/built-in/latest/mom-v1/config.yaml"
+            / "src/semantic-router/pkg/config/testdata/recipes/mom-v1/config.yaml"
         )
         reference = self.inventory("--reference-entry", entry, source)["candidates"][-1]
         self.assertEqual(reference["reason"], "bind_reference_template_models")

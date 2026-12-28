@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from recipe_lab.search import search_tree
+
 SCHEMA = "recipe-lab-search-state-v1"
 WINDOW = 6
 # Design F4 counts measurement failures, not every deferred study.
@@ -46,10 +48,7 @@ def _classes(tree):
 
 
 def _studies(tree):
-    rows = [study for item in _classes(tree) for study in item["trials"]]
-    rows.extend(tree["root"]["unmatched_studies"])
-    for entry in tree["root"].get("ancestry") or []:
-        rows.extend(entry.get("studies") or [])
+    rows = search_tree.local_studies(tree)
     return sorted(rows, key=lambda item: item["order"])
 
 

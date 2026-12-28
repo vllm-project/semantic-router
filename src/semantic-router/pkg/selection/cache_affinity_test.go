@@ -2,6 +2,7 @@ package selection
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -188,4 +189,30 @@ func TestComputeGap12(t *testing.T) {
 		single := []config.ModelRef{{Model: "a"}}
 		assert.Equal(t, 0.0, computeGap12(map[string]float64{"a": 0.8}, single))
 	})
+}
+
+// An agent's side call to a small model makes it the previous model, while the
+// large model's prefix is still warm. The warm model must keep the same-model
+// signal; without WarmModels it is treated as a switch away from the cache.
+func TestCacheAffinity_WarmModelKeepsSameModelSignalAfterSideCall(t *testing.T) {
+	candidates := makeCandidates("opus", "sonnet")
+	base := equalBase("opus", "sonnet")
+
+	lastOnly := makeAffCtx(3, 3000, 3500, "haiku", "", nil)
+	lastOnly.PromptCacheKey = "agent-1"
+	before := ComputeCacheAffinityAdjustments(lastOnly, candidates, base)
+	assert.InDelta(t, before.Adjustments["opus"], before.Adjustments["sonnet"], 1e-12)
+
+	warm := makeAffCtx(3, 3000, 3500, "haiku", "", nil)
+	warm.PromptCacheKey = "agent-1"
+	warm.WarmModels = map[string]time.Duration{"opus": 40 * time.Second, "haiku": 5 * time.Second}
+	after := ComputeCacheAffinityAdjustments(warm, candidates, base)
+	assert.Greater(t, after.Adjustments["opus"], 0.0)
+	assert.Less(t, after.Adjustments["sonnet"], 0.0)
+
+	// The warm model is credited exactly as if it had served the latest call.
+	asLatest := makeAffCtx(3, 3000, 3500, "opus", "", nil)
+	asLatest.PromptCacheKey = "agent-1"
+	latest := ComputeCacheAffinityAdjustments(asLatest, candidates, base)
+	assert.InDelta(t, latest.Adjustments["opus"], after.Adjustments["opus"], 1e-12)
 }

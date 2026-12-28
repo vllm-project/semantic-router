@@ -326,6 +326,50 @@ describe('routing-memory API', () => {
     )
   })
 
+  it('names the window as the Router caches it, on the list, a session and the fleet', () => {
+    expect(sessionsUrl({ since: '7d' })).toBe(
+      '/api/router/api/v1/observability/routing-memory/sessions?since=7d&sort=last_at&limit=50',
+    )
+    expect(sessionUrl('a/b', '30d')).toBe(
+      '/api/router/api/v1/observability/routing-memory/sessions/a%2Fb?since=30d',
+    )
+    expect(fleetUrl('recipe', '24h')).toBe(
+      '/api/router/api/v1/observability/routing-memory/fleet?group_by=recipe&since=24h',
+    )
+  })
+
+  it('asks again while the Router reads a window for the first time', async () => {
+    vi.useFakeTimers()
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('warming', { status: 503 }))
+      .mockResolvedValueOnce(new Response('warming', { status: 503 }))
+      .mockResolvedValueOnce(new Response('{"sessions":[]}', { status: 200 }))
+    vi.stubGlobal('fetch', fetcher)
+    const read = fetchRoutingMemory('/x', 'sessions')
+    await vi.advanceTimersByTimeAsync(6_000)
+    await expect(read).resolves.toEqual({ sessions: [] })
+    expect(fetcher).toHaveBeenCalledTimes(3)
+
+    fetcher.mockReset().mockResolvedValue(new Response('warming', { status: 503 }))
+    const aborted = new AbortController()
+    const stopped = fetchRoutingMemory('/x', 'sessions', aborted.signal).catch(
+      (error: unknown) => error,
+    )
+    await vi.advanceTimersByTimeAsync(1_000)
+    aborted.abort()
+    expect(await stopped).toBeInstanceOf(DOMException)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    fetcher.mockReset().mockImplementation(async () => new Response('warming', { status: 503 }))
+    const gaveUp = fetchRoutingMemory('/x', 'sessions').catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(((await gaveUp) as RoutingMemoryError).status).toBe(503)
+    expect(fetcher).toHaveBeenCalledTimes(11)
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
   it('reads JSON and tells a missing API from a failure', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response('{"sessions":[]}', { status: 200 }))
     vi.stubGlobal('fetch', fetcher)

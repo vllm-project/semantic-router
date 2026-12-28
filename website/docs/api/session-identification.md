@@ -1,3 +1,8 @@
+---
+title: Session identification
+description: How the Router identifies sessions, conversations and agents from request headers, and which identity session protection needs.
+---
+
 # Session identification
 
 Router Learning protection requires a stable, explicit session identity for
@@ -56,12 +61,15 @@ configured, because protection reads what they send:
 | --- | --- | --- |
 | Claude Code | `x-claude-code-session-id`, a `session_id_headers` default | `x-claude-code-agent-id`, sent on subagent requests only |
 | Codex CLI | `session-id` | `thread-id`; on a root thread it equals `session-id` |
-| OpenCode | `x-session-id`, a `session_id_headers` default; on a subagent's calls `x-parent-session-id` | on a subagent's calls, its own session in `x-session-id` |
+| OpenCode | `x-session-id`, a `session_id_headers` default; on a subagent's calls `x-parent-session-id` | on a subagent's calls, its own session: `x-opencode-session-id` from OpenCode 2.x, `x-session-id` from 1.x |
 | Pi, with the provider `vllm-sr connect pi` writes, and the VS Code extension | `x-session-id`, a `session_id_headers` default | none |
 | LiteLLM session convention (for example, OpenHands SDK) | `x-litellm-session-id`, a `session_id_headers` default | none |
-| DeepSeek Harness | none | none |
+| DeepSeek Harness, with the provider compat `vllm-sr connect deepseek-harness` writes | none: its session in `prompt_cache_key` | on a subagent's calls, its own session, in the same field |
 | Cursor, with a custom OpenAI base URL | none | none |
-| OpenClaw | none | none |
+| Cursor CLI, as `cursor-agent-local` | `x-agent-id`, read for Cursor CLI | none: its subagents send the same `x-agent-id` |
+| OpenClaw, with `compat.supportsPromptCacheKey: true` on its model entry | none: its session in `prompt_cache_key`, which its subagents share | on a subagent's calls, its own session, from the internal context that opens its task |
+| Antigravity (`agy`), in enterprise gateway mode | none: `Conversation ID: <id>` in its system prompt; on a subagent's calls, the caller's conversation | on a subagent's calls, its own conversation |
+| Copilot CLI, on its bring-your-own-key provider | `x-client-session-id`, read for Copilot CLI | on a subagent's calls (`x-interaction-type: conversation-subagent`), one agent its subagents share |
 
 LiteLLM-compatible clients can send `x-litellm-session-id` with the caller's
 conversation ID on each request. The Router accepts it through its existing
@@ -75,25 +83,54 @@ does not supply a separate Router agent identity.
   a child session of its own and sends the session that spawned it in
   `x-parent-session-id`; unless the request pins a session in
   `x-vsr-session-id`, protection keys the call by that parent session.
+  Without a pinned session, an Antigravity call's session is
+  `antigravity-<id>`, from the `Conversation ID` line of the
+  `<user_information>` block that ends its system prompt; a subagent's
+  `<subagent_reminder>` block names the agent that invoked it,
+  `invoked by a caller agent (name: "…", id: "<id>")`, and that conversation is
+  its session. Only the last such blocks are read, which Antigravity writes
+  after the rules and skills a user adds. Without a pinned session, an
+  OpenClaw call's session is the `prompt_cache_key` it sends, `openclaw-<hash>`
+  (from versions before 2026.12.16, the part before `:` as
+  `openclaw-<session>`), and a DeepSeek Harness call's is
+  `deepseek-harness-<prompt_cache_key>`. The Router takes this session before
+  the decision, as it takes a session header, and reports it with the identity
+  source `harness`.
 - **Conversation.** Under `scope: conversation`, for a request without a
   conversation header (`x-conversation-id`, or the one
   `identity.headers.conversation` names), protection reads Codex's
-  `thread-id`, or the `thread_id` of its turn metadata, as the conversation,
-  and without one the conversation's start. Codex's compaction, a tool-less
-  call whose last user message is its checkpoint prompt, and its title thread
+  `thread-id`, or the `thread_id` of its turn metadata, or the conversation an
+  Antigravity call names as the conversation, and without one the
+  conversation's start. Codex's compaction, a tool-less call whose last user
+  message is its checkpoint prompt, its title thread, and Antigravity's
+  `/compact` summary, whose last user message asks for a continuation summary,
   are held under a key of their own class beside the thread they serve.
 - **Agent.** With `identity.headers.agent` unset, protection reads
   `x-claude-code-agent-id`, then `thread-id`. A `thread-id` equal to the
   request's `session-id` marks Codex's root thread, the main agent, and names no
   agent, also when the request pins another session, as
-  `vllm-sr connect codex --launch` does. An OpenCode subagent's own session,
-  its `x-session-id`, is its agent. OpenCode is known by its User-Agent,
-  `opencode/<version>`, and DeepSeek Harness by its User-Agent,
-  `deepseek-harness/<version>`; DeepSeek Harness sends no session or agent
-  header, so its calls keep the session the Router derives unless the request
+  `vllm-sr connect codex --launch` does. An OpenCode subagent's own session is
+  its agent: its `x-opencode-session-id` from OpenCode 2.x, its `x-session-id`
+  from 1.x. OpenCode is known by its User-Agent, `opencode/<version>`, and
+  DeepSeek Harness by its User-Agent, `deepseek-harness/<version>`; DeepSeek
+  Harness sends no session or agent header, so its calls keep the session the
+  Router derives unless its session is in `prompt_cache_key` or the request
   pins one in `x-vsr-session-id`. Cursor is known by a User-Agent that starts
-  with `Cursor/`, and OpenClaw by the `<!-- openclaw:` comment its system
-  prompt opens with; neither sends a session or agent header.
+  with `Cursor/` or, for its CLI, `Cursor-CLI/`, and OpenClaw by the
+  `<!-- openclaw:` comment its system prompt opens with. Cursor's servers and
+  OpenClaw send no session or agent header. Cursor CLI names its chat in
+  `x-agent-id`, which is the session while `identity.headers.session` is unset
+  and the request pins none. Antigravity is
+  known by a User-Agent that starts with `antigravity/`; a subagent's own
+  conversation is its agent. An OpenClaw subagent's own session, named in the
+  internal context that opens its task, is its agent, and so is a DeepSeek
+  Harness subagent's, whose conversation opens with `Agent <parent> sent a
+  message:`. Pi is known by a User-Agent that starts with `pi/` and names no
+  agent. Copilot CLI is known by a User-Agent that starts with
+  `copilot-agent-runtime/`; with `identity.headers.session` unset and no
+  pinned session, its `x-client-session-id` is the session, and a call whose
+  `x-interaction-type` is `conversation-subagent` belongs to the one agent its
+  subagents share, since they name no id of their own.
 - **Replay's conversation id for Cursor and OpenClaw.** The conversation-start
   fingerprint reads only the first 512 characters of the first user message,
   and Cursor opens that message with the same workspace preamble in every
@@ -101,8 +138,11 @@ does not supply a separate Router agent identity.
   therefore files a Cursor or OpenClaw call that pins no session under
   `cursor-start-<hash>` or `openclaw-start-<hash>`. OpenClaw names its session
   in `prompt_cache_key` when its model entry sets
-  `compat.supportsPromptCacheKey: true`; the part before `:` is then the
-  session, `openclaw-<session>`, kept across its compactions. The hash covers
+  `compat.supportsPromptCacheKey: true`, and protection then keys on it:
+  `openclaw-<hash>` as OpenClaw 2026.12.16 sends it, or from earlier versions
+  the part before `:` as `openclaw-<session>`, kept across its compactions. A
+  DeepSeek Harness call without its session in `prompt_cache_key` is filed the
+  same way, under `deepseek_harness-start-<hash>`. The hash covers
   the whole first user message, the first 512 characters of the system instructions, the
   request's `user` field and the authenticated tenant, keyed with
   `USER_SCOPE_NAMESPACE_SECRET` as the fingerprint is. Every call of one
@@ -142,6 +182,32 @@ the router generates an internal tracking identity. These telemetry identities
 do not replace the session header Router Learning protection requires; under
 `scope: conversation` protection names the chain's conversation by its root,
 as above.
+
+## Model selection by Responses thread
+
+For stateless `/v1/responses` calls, set `identity.headers.agent` to let the
+selector read each thread's previous model and idle time. If a Codex root
+thread uses model A and a child uses B, the root still sees A when it
+resumes. Replay keeps both threads in one run.
+
+```yaml
+global:
+  router:
+    learning:
+      protection:
+        identity:
+          headers: {session: session-id, agent: thread-id}
+```
+
+This works even with learning or protection disabled and needs no change to
+`session_id_headers`. The example overrides the session and agent defaults
+for all clients. To keep the default session lookup, omit `session`. An
+explicit `session: x-session-id` misses Codex's `session-id`.
+
+The request must carry the whole conversation (`store: false` or omitted,
+no `previous_response_id`). Without a resolved session or a value in the
+explicitly configured agent header, selection uses its usual session history.
+A shared `prompt_cache_key` can still give a new thread cache affinity.
 
 ## Chat and Messages API priority
 

@@ -1,7 +1,9 @@
 package connector
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -55,6 +57,42 @@ func TestHedgeAnswersForASlowAttempt(t *testing.T) {
 	}
 }
 
+// A 400 stands for both copies of a request: the hedge's later 503 neither
+// replaces it nor brings a retry.
+func TestHedgeKeepsTheDeploymentsRefusal(t *testing.T) {
+	var calls atomic.Int32
+	hedged, refused := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			<-hedged
+			w.WriteHeader(http.StatusBadRequest)
+			close(refused)
+		case 2:
+			close(hedged)
+			<-refused
+			time.Sleep(100 * time.Millisecond)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer server.Close()
+	options := testOptions()
+	options.AttemptTimeout = 2 * time.Second
+	options.HedgeAfter = 10 * time.Millisecond
+	options.MaxRetries = 1
+	client := newTestClient(t, server, options)
+
+	_, err := client.Do(t.Context(), testOperation, []byte(`{}`))
+	if got := assertConnectorError(t, err, KindStatus, 1, false); got.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d; want the 400", got.StatusCode)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("made %d attempts; want the call and its hedge", got)
+	}
+}
+
 // A call beyond MaxInFlight fails at once as overloaded.
 func TestMaxInFlightShedsTheCallBeyondIt(t *testing.T) {
 	release := make(chan struct{})
@@ -93,7 +131,7 @@ func TestMaxInFlightShedsTheCallBeyondIt(t *testing.T) {
 }
 
 // After consecutive failures the breaker refuses calls without sending them,
-// lets one probe through after its open time, and closes on the probe's
+// lets one probe through after its open time plus jitter, and closes on the probe's
 // success. A 4xx answer is not the deployment failing.
 func TestBreakerOpensFailsFastAndRecovers(t *testing.T) {
 	var status atomic.Int32
@@ -108,19 +146,24 @@ func TestBreakerOpensFailsFastAndRecovers(t *testing.T) {
 	options := testOptions()
 	options.Breaker = BreakerOptions{Failures: 2, Open: 150 * time.Millisecond}
 	client := newTestClient(t, server, options)
+	now := time.Unix(1000, 0)
+	client.breaker.now = func() time.Time { return now }
+	client.breaker.jitter = func(max time.Duration) time.Duration { return max }
 
 	for range 2 {
 		if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); err == nil {
 			t.Fatal("a 503 answered")
 		}
 	}
+	// The base interval has elapsed, but the jitter still blocks the probe.
+	now = now.Add(options.Breaker.Open)
 	sent := calls.Load()
 	_, err := client.Do(t.Context(), testOperation, []byte(`{}`))
 	if !errors.Is(err, ErrBreakerOpen) || calls.Load() != sent {
 		t.Fatalf("open breaker = %v with %d calls sent; want it refused unsent", err, calls.Load()-sent)
 	}
 
-	time.Sleep(200 * time.Millisecond)
+	now = now.Add(options.Breaker.Open / 2)
 	status.Store(http.StatusOK)
 	if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); err != nil {
 		t.Fatalf("probe = %v", err)
@@ -149,11 +192,69 @@ func TestBreakerReopensOnAFailedProbe(t *testing.T) {
 	options.Breaker = BreakerOptions{Failures: 1, Open: 100 * time.Millisecond}
 	client := newTestClient(t, server, options)
 	_, _ = client.Do(t.Context(), testOperation, []byte(`{}`))
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 	if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); errors.Is(err, ErrBreakerOpen) {
 		t.Fatal("no probe was let through after the open time")
 	}
 	if _, err := client.Do(t.Context(), testOperation, []byte(`{}`)); !errors.Is(err, ErrBreakerOpen) {
 		t.Fatalf("after a failed probe = %v; want the breaker open again", err)
+	}
+}
+
+// A call its caller gives up on says nothing about the deployment. It neither
+// makes the breaker forget the failures before it, nor closes an open one when
+// it was the probe.
+func TestBreakerIgnoresACallItsCallerCancelled(t *testing.T) {
+	var hangs atomic.Bool
+	arrived := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if hangs.Load() {
+			arrived <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	options := testOptions()
+	options.AttemptTimeout = 5 * time.Second
+	options.Breaker = BreakerOptions{Failures: 2, Open: time.Minute}
+	client := newTestClient(t, server, options)
+	now := time.Unix(1000, 0)
+	client.breaker.now = func() time.Time { return now }
+	client.breaker.jitter = func(time.Duration) time.Duration { return 0 }
+	fail := func() error {
+		_, err := client.Do(t.Context(), testOperation, []byte(`{}`))
+		return err
+	}
+	giveUp := func() {
+		t.Helper()
+		hangs.Store(true)
+		defer hangs.Store(false)
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			<-arrived
+			cancel()
+		}()
+		if _, err := client.Do(ctx, testOperation, []byte(`{}`)); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled call = %v", err)
+		}
+	}
+
+	_ = fail()
+	giveUp()
+	_ = fail()
+	if err := fail(); !errors.Is(err, ErrBreakerOpen) {
+		t.Fatalf("after two failures with a cancelled call between them = %v; want the breaker open", err)
+	}
+
+	now = now.Add(options.Breaker.Open)
+	giveUp()
+	if err := fail(); errors.Is(err, ErrBreakerOpen) {
+		t.Fatal("after a cancelled probe the next call was not let through as one")
+	}
+	if err := fail(); !errors.Is(err, ErrBreakerOpen) {
+		t.Fatalf("after a cancelled and a failed probe = %v; want the breaker open", err)
 	}
 }

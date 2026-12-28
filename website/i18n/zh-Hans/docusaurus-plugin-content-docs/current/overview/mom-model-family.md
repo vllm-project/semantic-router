@@ -2,7 +2,7 @@
 is_mtpe: false
 sidebar_position: 5
 title: 多模型混合
-description: 一个虚拟模型名如何把每个请求路由到独立服务的多个模型，以及 Router 自带的五个 MoM V1 配方。
+description: 一个虚拟模型名如何把每个请求路由到独立服务的多个模型，以及 v0.5 及之前随 Router 提供的五个 MoM V1 配方。
 translation:
   source_commit: "f041b8ee78de8680ab63e3c4d135b75c63514e63"
   source_file: "docs/overview/mom-model-family.md"
@@ -13,6 +13,10 @@ import Tabs from '@theme/Tabs'
 import TabItem from '@theme/TabItem'
 
 # 多模型混合 {#mixture-of-models}
+
+:::warning MoM V1 已退役
+五个 MoM V1 模型（`vllm-sr/mom-v1-blend`、`-lite`、`-flash`、`-ultra` 和 `-vault`）随 v0.5 及之前的版本提供。现在的内置模型是[路由配方](https://recipes.vllm-sr.ai)，即 `vllm-sr/<配方>`，例如 `vllm-sr/software-engineering`。指名 MoM V1 模型的配置或请求会被拒绝，并给出这个指引；迁移方法见[升级与回滚](../installation/upgrade-rollback#built-in-recipes)。本页介绍它们共同的 MoM 设计。
+:::
 
 **Mixture of Models（MoM，多模型混合）** 是一个代表一组独立服务模型的模型名。Harness 调用这个稳定的名字；名字背后的配方为每个请求选出模型、逐级升级，或协调多个模型。
 
@@ -200,23 +204,24 @@ Vault 失败时关闭。若某项判断未得到回答，或输入超出决策�
 </TabItem>
 </Tabs>
 
-### 试用 MoM V1 {#try-mom-v1}
+### 试用路由配方 {#try-a-routing-recipe}
 
-1. 启动或恢复服务：
+MoM V1 已退役；它的后继者路由配方沿用同样的设计。
+
+1. 启动一个路由配方：
 
    ```bash
-   vllm-sr serve
+   vllm-sr serve --recipe software-engineering
    ```
 
-2. 在 Dashboard 中打开 **Models → Backend models**，连接你的推理端点。
-3. 打开 **Routing → Recipes**，选择 **Recipes** 标签页，在内置配方上选择 **Create model**。
-4. 为它的入口命名，并为每个决策分配模型。Vault 的 `guard` 不需要分配。
-5. 打开 **Routing → Topology**，用 **Test a prompt** 查看信号、决策和选中的候选；再发送真实请求，检查执行情况和延迟。
+2. Dashboard 会打开该配方的设置。连接你的推理端点，为它的每个等级绑定一个模型。
+3. 测试已绑定的模型，然后激活配方。
+4. 打开 **Routing → Topology**，用 **Test a prompt** 查看信号、决策和选中的候选；再发送真实请求，检查执行情况和延迟。
 
 每个模型都需要声明能力、上下文窗口和输出上限。`multi_factor` 决策还会比较模型在所分配推理强度下的质量指标。
 
 :::note
-[MoM V1 Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/built-in/latest/mom-v1/README.md) 列出了每个问题、阈值和要求、数据处理策略，以及策略 4.0 的变化。
+[MoM V1 Model Card](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/built-in/latest/mom-v1/README.md) 列出了每个问题、阈值和要求、数据处理策略，以及策略 4.0 的变化。
 :::
 
 ## 何时 MoM 不是合适的抽象 {#when-mom-is-the-wrong-abstraction}

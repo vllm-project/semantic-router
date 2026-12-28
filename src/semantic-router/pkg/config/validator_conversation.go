@@ -30,6 +30,8 @@ var validConversationSourceTypes = map[string]bool{
 	"interrupted_turn":       true,
 	"last_tool_call":         true,
 	"repeated_instruction":   true,
+	"turn_image":             true,
+	"session_idle_seconds":   true,
 }
 
 var validConversationSourceRoles = map[string]bool{

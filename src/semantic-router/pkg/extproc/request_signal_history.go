@@ -41,6 +41,7 @@ type signalConversationHistory struct {
 	currentUserImages         []string
 	turns                     []classification.ConversationTurn
 	images                    []string
+	turnImages                int
 	userVideos                []string
 	lastMessageRole           string
 	lastMessageToolResult     bool
@@ -125,6 +126,7 @@ func signalConversationHistoryFromRequest(req *llmprotocol.Request, snapshot *re
 		extraction := extractToolResultTexts(req)
 		history.toolResultTexts = extraction.texts
 		history.toolResultScanIncomplete = extraction.incomplete
+		history.turnImages, _ = requestImageCounts(req)
 	}
 	return history
 }

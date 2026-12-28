@@ -15,7 +15,6 @@ import {
   pipelineLayout,
   pointAlong,
   segmentTrack,
-  stripLanes,
   stripWindowStart,
 } from './insightsSessionReplayVisuals'
 import { buildRequests } from './insightsSessionReplayModel'
@@ -106,18 +105,19 @@ describe('replay layout', () => {
       { segment: 2, move: 'opened' },
       { segment: 2 },
       { segment: 1, move: 'returned' },
+      // the session's title is a conversation of its own, with no memory
+      {},
     ])
     expect(segmentTrack(requests, new Map())).toEqual(requests.map(() => ({})))
   })
 
-  it('colours models in first use, lanes agents with the main one first, and windows a long session', () => {
+  it('colours models in first use and windows a long session', () => {
     const requests = buildRequests([
       call('1', '2026-12-13T10:00:01Z', { agent: 'subagent 1', model: 'b' }),
       call('2', '2026-12-13T10:00:02Z', { model: 'a' }),
       call('3', '2026-12-13T10:00:03Z', { model: 'b' }),
     ])
     expect([...modelPalette(requests).keys()]).toEqual(['b', 'a'])
-    expect(stripLanes(requests).labels).toEqual(['Main agent', 'Subagent 1'])
     expect(stripWindowStart(5, 100)).toBe(0)
     expect(stripWindowStart(900, 1000)).toBe(1000 - STRIP_WINDOW)
     expect(stripWindowStart(500, 1000)).toBe(500 - STRIP_WINDOW / 2)

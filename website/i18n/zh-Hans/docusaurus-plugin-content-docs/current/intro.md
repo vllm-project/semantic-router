@@ -1,50 +1,47 @@
 ---
+title: 什么是 vLLM Semantic Router？
 is_mtpe: false
 sidebar_position: 1
-sidebar_label: 简介
-description: 面向模型与算力的开放、可编程决策层。
+sidebar_label: 什么是 vLLM-SR？
+description: vLLM Semantic Router 是一个开放、可编程的决策层：在多个模型前提供一个稳定的模型 API，并按策略为每次调用选择模型。
 translation:
-  source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
+  source_commit: "0638639a4a6eeb7241d2d0ebfffe9a221aef169c"
   source_file: "docs/intro.md"
   outdated: false
 ---
 
 import ThemedImage from '@theme/ThemedImage';
 
-# 智能，超越单一模型。
+# 什么是 vLLM Semantic Router？ {#what-is-vllm-semantic-router}
 
 <div className="docs-intro-brand">
- <ThemedImage
- className="docs-intro-brand__logo"
- alt="vLLM Semantic Router"
- sources={{
- light: '/img/vllm-sr-logo.light.png',
- dark: '/img/vllm-sr-logo.white.png',
- }}
- />
- <p className="docs-intro-brand__tagline">面向模型与算力的开放、可编程<strong>决策层</strong>。</p>
+  <ThemedImage
+    className="docs-intro-brand__logo"
+    alt="vLLM Semantic Router"
+    sources={{
+      light: '/img/vllm-sr-logo.light.png',
+      dark: '/img/vllm-sr-logo.white.png',
+    }}
+  />
+  <p className="docs-intro-brand__tagline">面向模型与算力的开放、可编程<strong>决策层</strong>。</p>
 </div>
 
-为 agent harness 提供稳定的模型 API。vLLM Semantic Router 在 OpenAI 或 Anthropic 兼容端点背后，通过显式策略选择或组合模型，因此你可以更换模型和策略，而无需重写 harness 集成。
+vLLM Semantic Router（vLLM-SR）为你的 agent 和应用提供一个稳定的模型 API，兼容 OpenAI 或 Anthropic 协议，并决定每次调用由哪个模型来回答。模型和路由策略都在一处修改，不必逐个改写 harness 或应用。
 
-- **为每次调用路由：** 这次用快速的本地模型，下次用专项模型、更长的上下文或第二意见。
-- **用一个模型做判断：** 决策模型回答策略针对每个请求提出的问题。
-- **直接提供判断：** 应用也可以通过 [System One](./system-one/get-started/overview.md) API 直接向决策模型提问。
+- **为每次调用选模型：** 这次用快速的本地模型，下次换成专项模型、更长上下文的模型或更强的模型。
+- **用模型来做决策：** 一个小型决策模型回答策略针对每个请求提出的问题，比如它有多难、讲的是什么。
+- **直接提供决策：** 应用也可以通过 [System One](./system-one/get-started/overview.md) API 直接向决策模型提问。
 
-## 为什么需要路由？ {#why-route}
+## 两种运行方式 {#two-ways-to-run-it}
 
-能力、延迟、成本和信任边界会随请求、用户、会话和可用基础设施而变化。共享的路由策略让每个 harness 不必在自己的代码里重复做这些选择。
+| 模式 | 作用 | 启动方式 |
+| --- | --- | --- |
+| **Router 模式** | 提供模型 API，把每个请求路由到你接入的模型，并运行 Dashboard。 | `vllm-sr serve --recipe <recipe>` |
+| **Engine 模式** | 单独运行一个决策模型，供应用向它提出类型化的问题。 | `vllm-sr serve <model> --engine` |
 
-## 你可以编程什么 {#what-you-can-program}
+## 请求如何被路由 {#how-a-request-is-routed}
 
-入口选择一个隔离的配方。配方的信号捕获意图、难度、上下文、模态、身份、风险和运行时观测，用于：
-
-- **选择或组合模型：** 选择本地模型或专项模型，从小模型逐级升级到更强的模型，或运行有界的多模型工作流。
-- **添加路由行为：** 提示词、检索、记忆、工具过滤、缓存、安全检查和校验。
-- **选择执行路径：** 跨异构硬件的云、数据中心或边缘后端。
-- **检查并改进决策：** 路由元数据、反馈、回放和评估。
-
-## 各司其职 {#who-does-what}
+**入口**（例如 `vllm-sr/auto`）选择一个**配方**。配方中的**信号**读取请求的意图、难度、上下文、模态、身份和风险；**决策**根据这些信号匹配并选出候选模型；**算法**在候选中挑选一个，或运行有界的多模型工作流；**插件**为这条路由加上提示词、检索、缓存或安全检查。各部分的说明见[概念](./overview/semantic-router-overview.md)。
 
 | 部分 | 负责 |
 | --- | --- |
@@ -53,17 +50,12 @@ import ThemedImage from '@theme/ThemedImage';
 | **模型运行时** | Router 自己的决策模型和嵌入模型 |
 | **推理平台** | 对话后端，以及它们的放置、批处理和容量 |
 
-Router 默认直接提供自己的 listener；基于 Envoy 的网关是可选的。模块边界见[组件架构](./overview/component-architecture.md)。
+## 开始使用 {#get-started}
 
-## 从这里开始 {#start-here}
+1. [安装](./installation/installation.md) `vllm-sr` CLI。
+2. [快速开始：Router 模式](./installation/quickstart.md)：从路由配方启动，发出第一个经过路由的请求。
+3. [接入你的 agent](./installation/agent-harness.md)：Claude Code、Codex 以及另外五个 harness，各一条命令。
+4. [快速开始：Engine 模式](./model-runtime/get-started/quickstart.md)：运行一个决策模型并向它提问。
+5. [下一步](./installation/next-steps.md)：配置、部署与运维。
 
-- 完成[快速开始](./installation/installation.md)。
-- [连接 agent harness](./installation/agent-harness.md)。
-- 浏览[使用场景](./overview/use-cases.md)。
-- 阅读[系统概览](./overview/semantic-router-overview.md)和[路由流水线](./overview/signal-driven-decisions.md)。
-- 用[入口与配方](./tutorials/global/entrypoints-and-recipes.md)构建虚拟模型。
-- 比较[部署选项](./installation/deployment-options.md)。
-
-## 项目 {#project}
-
-vLLM Semantic Router 以 Apache 2.0 许可开源。要提出变更或加入社区，请参阅[贡献指南](https://github.com/vllm-project/semantic-router/blob/main/CONTRIBUTING.md)。
+vLLM Semantic Router 以 Apache 2.0 许可证开源。参与贡献或加入社区，请阅读[贡献指南](https://github.com/vllm-project/semantic-router/blob/main/CONTRIBUTING.md)。

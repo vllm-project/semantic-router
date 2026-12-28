@@ -49,6 +49,7 @@ type Event struct {
 	Content             *Content
 	GeneratedImage      *GeneratedImage
 	StopReason          StopReason
+	SourceStopReason    string
 	MatchedStopSequence string
 	Usage               *Usage
 	Error               *ProtocolError
@@ -57,6 +58,10 @@ type Event struct {
 	// CreatedAt is the response's creation time, on the first event of a
 	// stream whose source reports one.
 	CreatedAt time.Time
+	// Reported is what a decoded stream has said so far about who answered
+	// it, as Response.Reported. Model is the name the client reads, which can
+	// be the public model instead.
+	Reported ReportedIdentity
 }
 
 type StreamContext struct {

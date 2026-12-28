@@ -156,7 +156,8 @@ export interface ReplaySessionPolicyMap {
     memory_key_hash?: string
     headers?: { session?: string; conversation?: string; agent?: string }
     session?: { source?: string; status?: string }
-    conversation?: { source?: string; status?: string }
+    /** source is header:<name> for an id the client sent, else how the Router derived it; hash is the key's short hash. */
+    conversation?: { source?: string; status?: string; hash?: string }
     agent?: { source?: string; status?: string }
   }
   mode?: string

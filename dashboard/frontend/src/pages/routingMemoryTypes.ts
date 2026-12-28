@@ -40,6 +40,8 @@ export interface SessionSummary {
 export interface SessionListResponse {
   sessions: SessionSummary[]
   next_cursor?: string | null
+  /** When the scan this answer comes from finished, RFC 3339; absent from Routers that scan per request. */
+  refreshed_at?: string
 }
 
 export interface Segment {
@@ -92,6 +94,8 @@ export interface TurnTrace {
   source: 'system_one' | 'fallback' | 'unrecorded' | string
   /** Why a fallback turn fell back: `unavailable`, `unanswered` or `cue`. */
   fallback_cause?: string
+  /** Why the session policy did not score the turn, when the Router names it; absent from today's Routers. */
+  unscored_reason?: string
   deterministic: {
     tool_results: number
     tool_failures: number
@@ -172,4 +176,6 @@ export interface FleetView {
   unrecorded_turns?: number
   /** The share of recorded turns whose decision call failed. */
   unavailable_rate?: number
+  /** When the scan this answer comes from finished, RFC 3339; absent from Routers that scan per request. */
+  refreshed_at?: string
 }
