@@ -919,6 +919,8 @@ def test_layers_go_to_devices_in_contiguous_ranges_by_room():
     assert assign_layers([1, 1, 1, 1], [30, 10]) == (0, 0, 0, 1)
     assert assign_layers([1, 1, 1, 1], [float("inf"), float("inf")]) == (0, 0, 1, 1)
     assert assign_layers([1, 1, 1, 9], [10, 10]) == (0, 0, 0, 1)
+    assert assign_layers([10, 10, 10, 10], [19, 30]) == (0, 1, 1, 1)
+    assert assign_layers([1, 1, 9, 1], [2, 1, 20]) == (0, 1, 2, 2)
     assert assign_layers([1, 1, 1, 1], [3, 0.5]) is None
     assert assign_layers([1], [10, 10]) is None
     assert assign_layers([4, 4], [3, 10]) is None

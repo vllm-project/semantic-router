@@ -409,40 +409,36 @@ def assign_layers(
     """Each layer's device: contiguous ranges, each device's share of the bytes in proportion to its room.
 
     Rooms that are not all known share the layers evenly. Every device keeps
-    at least one layer. None when a share is over its device's room or there
-    are fewer layers than devices.
+    at least one layer, and a range moves off its share where the rooms need
+    it. None when no contiguous ranges fit the rooms or there are fewer layers
+    than devices.
     """
     count = len(room)
-    if len(layer_bytes) < count or any(r <= 0 for r in room):
+    last = len(layer_bytes)
+    if last < count or any(r <= 0 for r in room):
+        return None
+    ends = [0, *itertools.accumulate(layer_bytes)]
+
+    def fitting(device: int, start: int) -> list[int]:
+        return [
+            end
+            for end in starts[device + 1]
+            if end > start and ends[end] - ends[start] <= room[device]
+        ]
+
+    # The layers each device can start at with the rest fitting it and the devices after it.
+    starts: list[list[int]] = [[] for _ in room] + [[last]]
+    for device in reversed(range(count)):
+        starts[device] = [start for start in range(last) if fitting(device, start)]
+    if 0 not in starts[0]:
         return None
     shares = room if all(math.isfinite(r) for r in room) else [1.0] * count
-    total = sum(layer_bytes)
-    bounds = list(itertools.accumulate(total * share / sum(shares) for share in shares))
     layers: list[int] = []
-    done = 0.0
-    for position, size in enumerate(layer_bytes):
-        middle = done + size / 2
-        wanted = next(
-            (device for device, bound in enumerate(bounds) if middle <= bound),
-            count - 1,
-        )
-        if not layers:
-            layers.append(0)
-        else:
-            device = layers[-1]
-            left = len(layer_bytes) - position
-            must_move = left == count - 1 - device
-            layers.append(
-                device + 1
-                if device < count - 1 and (must_move or wanted > device)
-                else device
-            )
-        done += size
-    held = [0] * count
-    for device, size in zip(layers, layer_bytes, strict=True):
-        held[device] += size
-    if any(used > limit for used, limit in zip(held, room, strict=True)):
-        return None
+    for device, share in enumerate(itertools.accumulate(shares)):
+        bound = ends[last] * share / sum(shares)
+        start = len(layers)
+        end = min(fitting(device, start), key=lambda at: (abs(ends[at] - bound), -at))
+        layers += [device] * (end - start)
     return tuple(layers)
 
 
