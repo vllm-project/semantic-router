@@ -182,6 +182,10 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request, x *exchan
 	// path, so the listing is not sent to the listener's API gate as an
 	// unknown path.
 	listing := isModelsListing(r.Method, r.URL.Path)
+	if listing {
+		// Both the routing core and System One must see the canonical listing path.
+		r = withAPIPath(r, func(string) string { return "/v1/models" })
+	}
 	models := serving.Models
 	if serving.Gate != nil && !listing {
 		allowed, detail, served := serving.Gate(r.URL.Path)
