@@ -10,6 +10,7 @@ Media go into `assets`, each under a reference of your choice. Where the referen
 
 ```json
 {
+  "model": "vllm-sr/mobius-1-flash",
   "state": {"picture": "<shelf>"},
   "assets": {"<shelf>": {"type": "image", "data_base64": "iVBORw0KGgo..."}},
   "questions": {"empty": {"type": "noul", "instructions": "Is any shelf in the picture empty?"}}
@@ -43,6 +44,7 @@ It takes 3,136 to 1,638,400 pixels; below 65,536 this model reads a picture at 6
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {"chart": "<chart>"},
  "questions": {
   "most": {
@@ -82,6 +84,7 @@ Pages are read as pictures, and their text layer stands in the state. Extract, s
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {"invoice": "<invoice>"},
  "questions": {
   "total": {"type": "extract", "instructions": "The total amount due", "value": "number"},
@@ -122,6 +125,7 @@ Core questions see a clip as up to 32 frames, two a second or spread over a long
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {"clip": "<clip>"},
  "questions": {
   "walks": {"type": "noul", "instructions": "Does an elk with antlers walk through the picture?"},
