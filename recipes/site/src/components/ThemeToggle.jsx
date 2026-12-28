@@ -46,9 +46,9 @@ export function ThemeToggle() {
       onClick={toggle}
       aria-label={`Theme: ${NAMES[choice]}. Switch to ${NAMES[NEXT[choice]]}`}
       title={`Theme: ${NAMES[choice]}`}
-      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+      className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
     >
-      <Icon size={16} aria-hidden />
+      <Icon size={18} aria-hidden />
     </button>
   );
 }

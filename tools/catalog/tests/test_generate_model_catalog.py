@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,19 @@ def _evaluation_benchmarks_by_bucket(
 
 
 class ModelCatalogCompilerTests(unittest.TestCase):
+    _validated = None
+
+    @classmethod
+    def _repository_catalog(
+        cls,
+    ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
+        # Compile only for repository assertions. Render and negative tests use
+        # the real compiler directly, and every reader gets its own nested data.
+        if cls._validated is None:
+            cls._validated = catalog.load_and_validate()
+            cls.addClassCleanup(setattr, cls, "_validated", None)
+        return deepcopy(cls._validated)
+
     def test_dashboard_image_context_includes_the_shared_public_snapshot(self) -> None:
         dockerignore = (catalog.REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
         self.assertIn(
@@ -78,7 +92,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_default_intelligence_index_is_public_and_complete_case(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         indices = {item["id"]: item for item in resources["indices"]}
         index = indices[DEFAULT_INDEX_ID]
         self.assertEqual(index["missing"], {"policy": "require_all"})
@@ -172,7 +186,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_benchmark_display_contract_is_percentage_ready_and_core_is_curated(
         self,
     ) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         benchmarks = {item["id"]: item for item in resources["benchmarks"]}
         self.assertEqual(
             {
@@ -215,7 +229,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             )
 
     def test_physical_inventory_is_the_curated_mainstream_creator_set(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         physical_models = {
             item["id"]: item
             for item in resources["models"]
@@ -255,7 +269,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertIn("openai/gpt-6-astra", physical_models)
 
     def test_gpt_6_astra_day_zero_contract_is_complete(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         models = {model["id"]: model for model in resources["models"]}
         astra = models["openai/gpt-6-astra"]
         self.assertEqual(
@@ -430,7 +444,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_baidu_creator_has_exact_evidence_buckets_and_real_bindings(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         representatives = {
             "baidu/ernie-5.5-flash-preview",
             "baidu/ernie-5.1",
@@ -607,7 +621,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             )
 
     def test_tencent_hy4_cards_keep_published_harness_evidence(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         hy4_models = {"tencent/hy4", "tencent/hy4-flash"}
         published_benchmarks = {
             "datacurve/deep-swe@1.1.0",
@@ -655,7 +669,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_nemotron_3_5_bf16_cards_bind_exact_checkpoint_evidence(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         checkpoints = {
             "nvidia/nemotron-3.5-super-vl": (
                 "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
@@ -715,7 +729,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             self.assertEqual(binding["relationship"], "self_hosted")
 
     def test_meta_muse_evidence_matches_the_api_variants(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         cases = [
             (
                 "meta/muse-wonder-1.0",
@@ -761,7 +775,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                     self.assertEqual(record["metrics"][metric], score)
 
     def test_reflection_holds_a_reviewed_one_representative_exception(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         creators = {
             creator["publisher"]: creator
             for creator in manifest["inventory"]["physical"]["creators"]
@@ -802,7 +816,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_inclusionai_creator_lands_three_self_hosted_representatives(
         self,
     ) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         ling_models = {
             "inclusionai/ling-3.1-flash",
             "inclusionai/ling-3.0-flash",
@@ -870,7 +884,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_mistral_large_4_binding_distribution_and_high_evidence(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         models = {item["id"]: item for item in resources["models"]}
         providers = {item["id"]: item for item in resources["providers"]}
 
@@ -912,7 +926,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             self.assertEqual(record["metrics"][metric], score)
 
     def test_stepfun_creator_has_exact_efforts_and_real_bindings(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         stepfun_models = {
             "stepfun/step-3.7-flash",
             "stepfun/step-3.5-flash",
@@ -1011,7 +1025,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_catalog_inventory_is_bound_and_includes_provider_baseline(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         physical_models = {
             item["id"]: item
             for item in resources["models"]
@@ -1049,7 +1063,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertFalse((resources_root / "offerings").exists())
         self.assertFalse((resources_root / "provider-models").exists())
 
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         physical_model_ids = {
             model["id"] for model in resources["models"] if model["kind"] == "physical"
         }
@@ -1118,7 +1132,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             )
 
     def test_cloudflare_workers_ai_provider_contract_is_complete(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         providers = {provider["id"]: provider for provider in resources["providers"]}
         provider = providers["cloudflare-workers-ai"]
 
@@ -1152,7 +1166,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertNotIn("models", provider)
 
     def test_core_reasoning_families_match_native_control_surfaces(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         families = {item["id"]: item for item in resources["reasoning_families"]}
         self.assertEqual(
             families["grok-4.6"]["levels"], ["low", "medium", "high", "xhigh"]
@@ -1238,7 +1252,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_core_reasoning_model_and_provider_bindings(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         models = {item["id"]: item for item in resources["models"]}
         providers = {item["id"]: item for item in resources["providers"]}
 
@@ -1351,7 +1365,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertIn("openai/responses@1", dashscope_qwen["protocols"])
 
     def test_frontier_context_limits_keep_exact_published_units(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         models = {item["id"]: item for item in resources["models"]}
 
         openai_1050k = {
@@ -1413,7 +1427,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_every_model_reasoning_mode_materializes_default_slots_including_missing(
         self,
     ) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         coverage = evaluation_coverage(
             resources, manifest["defaults"]["intelligence_index"]
         )
@@ -1457,7 +1471,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_frontier_evaluation_coverage_keeps_unspecified_values_and_gaps(
         self,
     ) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         coverage = evaluation_coverage(
             resources, manifest["defaults"]["intelligence_index"]
         )
@@ -1494,7 +1508,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             )
 
     def test_glm_5_2_independent_max_runs_keep_their_exact_effort(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         max_runs = [
             record
             for record in resources["evaluations"]
@@ -1523,7 +1537,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_third_party_measurements_have_an_auditable_run_identity(
         self,
     ) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         third_party = [
             record
             for record in resources["evaluations"]
@@ -1545,7 +1559,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             self.assertRegex(subject.get("source_model_slug", ""), catalog.SLUG)
 
     def test_fireworks_serverless_model_ids_are_not_stale(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         providers = {provider["id"]: provider for provider in resources["providers"]}
         fireworks = providers["fireworks"]
         expected_mappings = {
@@ -1560,7 +1574,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertEqual(actual_mappings, expected_mappings)
 
     def test_fireworks_serverless_mappings_have_no_duplicates(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         providers = {provider["id"]: provider for provider in resources["providers"]}
         fireworks = providers["fireworks"]
         bindings = fireworks["models"]
@@ -1574,7 +1588,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertEqual(len(model_protocol_pairs), len(set(model_protocol_pairs)))
 
     def test_fireworks_models_use_supported_protocols(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         providers = {provider["id"]: provider for provider in resources["providers"]}
         fireworks = providers["fireworks"]
         expected_protocols = {"openai/chat-completions@1"}
@@ -1583,7 +1597,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             self.assertEqual(set(binding["protocols"]), expected_protocols)
 
     def test_together_serverless_mappings_match_the_dated_catalog(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         together = next(
             provider
             for provider in resources["providers"]
@@ -1650,7 +1664,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                 )
 
     def test_together_mappings_claim_only_supported_chat_operations(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         together = next(
             provider
             for provider in resources["providers"]

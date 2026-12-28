@@ -200,6 +200,10 @@ jobs:
             --base "$BASE_SHA" --head "$GITHUB_SHA" "${flags[@]}" \
             --output .agent-harness/ci/plan.json --github-output "$GITHUB_OUTPUT"
           printf 'plan_run=%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Summarize Python dependency compatibility
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python3 -I tools/ci/check_dependency_contracts.py .agent-harness/ci/plan.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           overwrite: true

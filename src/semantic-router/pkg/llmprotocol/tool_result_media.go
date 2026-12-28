@@ -3,11 +3,12 @@ package llmprotocol
 import "strings"
 
 // toolResultMediaLabels are the texts clients put before the media they move
-// out of a tool result, compared case-insensitively. opencode sends
-// "Attached media from tool result:" with the images and PDFs of the tool
-// results before it when the provider API takes only text in a tool result,
-// as OpenAI-compatible Chat Completions does.
-var toolResultMediaLabels = []string{"attached media from tool result:"}
+// out of a tool result, compared case-insensitively. When the provider API
+// takes only text in a tool result, as OpenAI-compatible Chat Completions
+// does, opencode sends "Attached media from tool result:" with the images and
+// PDFs of the tool results before it, and Pi, and the agents built on it,
+// "Attached image(s) from tool result:" with their images.
+var toolResultMediaLabels = []string{"attached media from tool result:", "attached image(s) from tool result:"}
 
 // MarkToolResultMedia marks the user messages that only carry the media of
 // the tool results right before them: at least one image, audio, video or
