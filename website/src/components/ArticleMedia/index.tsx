@@ -50,25 +50,55 @@ type FigureProps = {
   width: number
   height: number
   diagram?: boolean
+  /* The dark-mode image, at the same size as src. */
+  darkSrc?: string
+  /* The same figure in a taller shape for phones, where a wide one gets too small to read. */
+  phone?: { src: string, darkSrc?: string, width: number, height: number }
   children?: React.ReactNode
 }
 
-export function ArticleFigure({ src, alt, width, height, diagram = false, children }: FigureProps) {
+export function ArticleFigure({ src, alt, width, height, diagram = false, darkSrc, phone, children }: FigureProps) {
   const imageUrl = useBaseUrl(src)
+  const darkUrl = useBaseUrl(darkSrc ?? src)
+  const phoneUrl = useBaseUrl(phone?.src ?? src)
+  const phoneDarkUrl = useBaseUrl(phone?.darkSrc ?? phone?.src ?? src)
+  const image = (url: string, className: string, phoneImage: string) => {
+    const picture = (
+      <img
+        className={className}
+        src={url}
+        alt={alt}
+        width={width}
+        height={height}
+        loading="lazy"
+        decoding="async"
+      />
+    )
+    return phone
+      ? (
+          <picture>
+            <source media="(max-width: 640px)" srcSet={phoneImage} width={phone.width} height={phone.height} />
+            {picture}
+          </picture>
+        )
+      : picture
+  }
+  const figureClass = [styles.figure, diagram && styles.diagramFigure, darkSrc && styles.themedFigure].filter(Boolean).join(' ')
 
   return (
-    <figure className={diagram ? `${styles.figure} ${styles.diagramFigure}` : styles.figure}>
-      {/* A frame, not a link: the site's image zoom (docusaurus-plugin-image-zoom) opens the image larger in place. */}
+    <figure className={figureClass}>
+      {/* A frame, not a link: the site's image zoom (docusaurus-plugin-image-zoom) opens the image larger in place. A
+        * themed figure keeps both images in the page and the theme hides one, so the zoom binds to each from the first
+        * load and a theme switch never swaps an element. */}
       <div className={styles.imageLink}>
-        <img
-          className={styles.image}
-          src={imageUrl}
-          alt={alt}
-          width={width}
-          height={height}
-          loading="lazy"
-          decoding="async"
-        />
+        {darkSrc
+          ? (
+              <>
+                {image(imageUrl, `${styles.image} ${styles.lightOnly}`, phoneUrl)}
+                {image(darkUrl, `${styles.image} ${styles.darkOnly}`, phoneDarkUrl)}
+              </>
+            )
+          : image(imageUrl, styles.image, phoneUrl)}
       </div>
       {children && <figcaption className={styles.caption}>{children}</figcaption>}
     </figure>

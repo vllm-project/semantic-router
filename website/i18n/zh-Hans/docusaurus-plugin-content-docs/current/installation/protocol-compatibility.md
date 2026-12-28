@@ -490,6 +490,7 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 - **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名。
 - **会被报告。** `x-vsr-warnings` 为 `reasoning.signature` 报告一条 `approximated` 诊断。
 - **Anthropic 后端不受影响。** `anthropic` 后端（无论作为决策的选择还是回退候选）仍会收到签名。
+- **Looper 决策连文本一起丢弃。** Fusion 或 ReMoM 等 Looper 决策发给其模型的对话不含 thinking 块。它为 `reasoning.signature` 报告一条 `dropped` 诊断。
 
 签名为空的 thinking 块（`"signature": ""`）不携带签名，因此无需该设置即可到达每种后端。
 
@@ -662,7 +663,7 @@ Responses 推理的重放会针对每个所选后端分别投影，包括回退�
 
 在 Responses 输出中，`usage.input_tokens_details.cached_tokens` 始终是整数，这是 Responses schema 的要求：不报告缓存读取计数的后端（例如未启用 `--enable-prompt-tokens-details` 的 vLLM Chat 服务器）给出 `0`，这也是 vLLM 自己的 Responses 服务器发送的值。后端不报告缓存写入计数时，`cache_write_tokens` 会被省略。报告的零值和正值会被保留。Codex CLI 遇到 `null` 计数（0.163.0 起针对 `cache_write_tokens`，0.166.0 起针对 `cached_tokens`）以及不含 `cached_tokens` 的 details 对象时，会使该轮次失败。
 
-Codex 把其历史的每一步作为单独的条目发送：推理、助手消息和每个调用。发往 Chat 和 Messages 后端时，Router 会按这个顺序把相邻的条目合并为一个助手轮次，这正是那些格式表示一步的方式。
+Codex 把其历史的每一步作为单独的条目发送：推理、助手消息和每个调用。发往 Chat 和 Messages 后端时，Router 会按这个顺序把相邻的条目合并为一个助手轮次，这正是那些格式表示一步的方式。这些消息不带条目 id：两种格式都没有存放它的字段，而 Fireworks、Groq 和 Mistral 等 Chat 提供方会拒绝带有未定义字段的消息。
 
 如果每个条目发送一条消息，vLLM 等后端会把每个条目渲染为单独的轮次。模型看到以文本结尾、却没有调用的轮次，就可能以同样的方式结束自己的轮次，从而结束 Codex 的运行。
 

@@ -1028,8 +1028,10 @@ html[data-route-kind='blog'] body,
 
 /* ------------------------------------------------------------------
  * The launch layout (front matter `layout: launch`, BlogPostItem): one
- * centred composition for model releases. The text keeps a reading
- * column; figures, the metrics and the image grids break out wider.
+ * centred composition for model releases. Every block is centred in the
+ * article: text at the reading measure, figures and the LaunchMedia
+ * blocks (class `launch-wide`) at one wide measure, so all of them share
+ * the page's centre at every width.
  * ------------------------------------------------------------------ */
 .site-launch {
   --launch-read: 44rem;
@@ -1057,13 +1059,19 @@ html[data-route-kind='blog'] body,
 }
 
 .site-launch__header h1 {
-  max-width: 18ch;
+  max-width: none;
   margin: 0;
   color: var(--site-text-strong);
   font-size: clamp(2.6rem, 6.2vw, 4.75rem);
   font-weight: var(--site-font-weight-semibold);
-  line-height: 1.03;
+  line-height: 1.04;
   letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+/* A title with a colon sets the name on its own line and the rest under it. */
+.site-launch__title-line {
+  display: block;
   text-wrap: balance;
 }
 
@@ -1080,147 +1088,178 @@ html[data-route-kind='blog'] body,
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
+  gap: 0.75rem;
+  margin-top: var(--space-3);
 }
 
+/* One size for every action, in the homepage's ink and paper, so a logo keeps its own colours beside the label. */
 .site-launch__btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 9.5rem;
   height: 44px;
   padding: 0 1.25rem;
   border-radius: var(--radius-full);
   background: var(--site-surface);
-  box-shadow: inset 0 0 0 1px var(--site-border-strong);
-  color: var(--site-text);
+  box-shadow: inset 0 0 0 1px var(--site-border-strong), 0 1px 2px rgba(16, 24, 40, 0.05);
+  color: var(--site-text-strong);
   font-size: 0.9375rem;
-  font-weight: var(--site-font-weight-semibold);
+  font-weight: var(--site-font-weight-medium);
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
   text-decoration: none;
-  transition: box-shadow var(--site-transition-fast), background-color var(--site-transition-fast), color var(--site-transition-fast);
+  transition: transform var(--site-transition-fast), box-shadow var(--site-transition-fast), background-color var(--site-transition-fast);
+}
+
+.site-launch__btn .site-launch__btn-icon {
+  display: block;
+  flex: none;
+  width: auto;
+  height: 18px;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
 }
 
 .site-launch__btn:hover {
-  box-shadow: inset 0 0 0 1px var(--site-text);
+  box-shadow: inset 0 0 0 1px var(--site-border-strong), 0 6px 16px rgba(16, 24, 40, 0.1);
   color: var(--site-text-strong);
   text-decoration: none;
+  transform: translateY(-1px);
 }
 
-.site-launch__btn--primary,
-.site-launch__btn--primary:hover {
-  box-shadow: none;
-  color: #ffffff;
+.site-launch__btn:focus-visible {
+  outline: 2px solid var(--site-accent);
+  outline-offset: 3px;
 }
 
 .site-launch__btn--primary {
-  background: var(--ember);
+  background: var(--site-cta-bg);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.16);
+  color: var(--site-cta-text);
 }
 
 .site-launch__btn--primary:hover {
-  background: var(--ember-hi);
+  background: var(--site-cta-bg-hover);
+  box-shadow: 0 6px 16px rgba(16, 24, 40, 0.2);
+  color: var(--site-cta-text);
 }
 
-[data-theme='dark'] .site-launch__btn--primary,
-[data-theme='dark'] .site-launch__btn--primary:hover {
-  color: #0a0c10;
+@media (prefers-reduced-motion: reduce) {
+  .site-launch__btn,
+  .site-launch__btn:hover {
+    transform: none;
+    transition: none;
+  }
 }
 
 .site-launch .site-launch__content {
   font-size: 1.25rem;
-  line-height: 1.8;
+  line-height: 1.75;
 }
 
-/* The site sets p at --text-base; here every paragraph takes the column's size, as the lists do. */
-.site-launch .site-launch__content p,
-.site-launch .site-launch__content > p:first-of-type {
+/* The site sets p at --text-base; here the post's own paragraphs take the column's size, as the lists do. Blocks
+ * inside (LaunchMedia, figures) size their own text. */
+.site-launch .site-launch__content > p,
+.site-launch .site-launch__content > :is(ul, ol) li > p {
   font-size: inherit;
 }
 
-.site-blog-layout--post .site-launch .markdown > :is(p, ul, ol, blockquote, h2, h3, h4, h5, h6, pre, table, details, .theme-code-block, .tabs-container),
-.site-blog-layout--post .site-launch .markdown > div:has(> pre),
-.site-blog-layout--post .site-launch .markdown > div:has(> table) {
+.site-blog-layout--post .site-launch .markdown > * {
   width: 100%;
   max-width: var(--launch-read);
   margin-inline: auto;
 }
 
-.site-blog-layout--post .site-launch .markdown > h2 {
-  margin-top: clamp(3.5rem, 7vw, 5.5rem);
+.site-blog-layout--post .site-launch .markdown > :is(figure, .launch-wide) {
+  max-width: var(--launch-wide);
 }
 
-.site-blog-layout--post .site-launch .markdown > :is(figure, dl),
-.site-blog-layout--post .site-launch .markdown > div:not(:has(> pre)):not(:has(> table)) {
-  width: 100%;
-  max-width: var(--launch-wide);
-  margin-inline: auto;
+.site-launch .markdown > :is(p, ul, ol),
+.site-launch .markdown > :is(ul, ol) li,
+.site-launch .markdown > figure figcaption {
+  text-wrap: pretty;
+}
+
+.site-blog-layout--post .site-launch .markdown > h2 {
+  margin-top: clamp(4rem, 8vw, 6rem);
+  margin-bottom: 0.75rem;
+  font-size: clamp(1.75rem, 3vw, 2.375rem);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.site-blog-layout--post .site-launch .markdown > h3 {
+  text-wrap: balance;
+}
+
+/* An id such as a repository's pull request stays on one line instead of breaking at its hyphens. */
+.site-launch .launch-nowrap {
+  white-space: nowrap;
+}
+
+/* The post's own figures: framed white cards, uncapped, captions centred under them. */
+.site-launch .markdown > figure [class*='imageLink_'] {
+  border-radius: 24px;
 }
 
 .site-launch .markdown > figure [class*='image_'] {
   max-height: none;
+  padding: clamp(0.75rem, 2vw, 1.5rem);
 }
 
-.site-blog-layout--post .site-launch .markdown > dl[class*='metrics_'] {
-  grid-template-columns: repeat(auto-fit, minmax(0, 20rem));
-  justify-content: center;
+.site-launch .markdown > figure figcaption {
+  max-width: var(--launch-read);
+  margin-inline: auto;
+  text-align: center;
 }
 
-/* The post's image grids set their columns inline; in the wide band they run three across. */
-.site-blog-layout--post .site-launch .markdown > div[style*='grid'] {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-  gap: 1.75rem 1.5rem !important;
-  margin-inline: auto !important;
-}
-
-/* The hero: the first figure, wide, with rounded corners and no frame. */
-.site-launch .markdown > figure:first-child [class*='imageLink_'] {
-  border: 0;
-  border-radius: 28px;
-  background: transparent;
-}
-
-.site-launch .markdown > figure:first-child [class*='image_'] {
-  padding: 0;
-  background: transparent;
-}
-
-/* Get started closes on a row of link cards. */
-.site-blog-layout--post .site-launch .markdown > h2#get-started ~ ul {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-  gap: var(--space-4);
-  max-width: var(--launch-wide);
-  padding: 0;
-  list-style: none;
-}
-
-.site-launch .markdown > h2#get-started ~ ul > li {
+/* MDX wraps a caption's text in a paragraph, which takes the caption's own size and spacing. */
+.site-launch .markdown > figure figcaption > p {
   margin: 0;
-  padding: var(--space-5);
-  border-radius: var(--radius-lg);
-  background: var(--site-surface);
-  box-shadow: inset 0 0 0 1px var(--site-border), var(--shadow);
-  font-size: 1rem;
-  line-height: 1.55;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
 
+/* The byline and tags: one quiet line at the end, on the reading column. */
 .site-launch__end {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
   max-width: var(--launch-read);
-  margin: clamp(3rem, 6vw, 4.5rem) auto 0;
+  margin: clamp(3.5rem, 7vw, 5rem) auto 0;
   padding-top: var(--space-5);
   border-top: 1px solid var(--site-border);
   color: var(--site-muted);
   font-size: var(--text-sm);
+  line-height: 1.6;
 }
 
 .site-launch__end a {
   color: inherit;
+  text-decoration: none;
 }
 
+.site-launch__end a:hover {
+  color: var(--site-text-strong);
+}
+
+.site-launch__end > time::before {
+  content: '·';
+  margin-right: var(--space-3);
+  color: var(--site-border-strong);
+}
+
+/* The tags take their own line under the byline, so no separator is ever left at a line's start. */
 .site-launch__tags {
   display: flex;
+  flex-basis: 100%;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
   margin: 0;
@@ -1228,27 +1267,12 @@ html[data-route-kind='blog'] body,
   list-style: none;
 }
 
-@media (max-width: 960px) {
-  .site-blog-layout--post .site-launch .markdown > div[style*='grid'] {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  }
+.site-launch__tags li {
+  margin: 0;
 }
 
 @media (max-width: 700px) {
   .site-launch .site-launch__content {
     font-size: 1.0625rem;
-  }
-
-  .site-blog-layout--post .site-launch .markdown > div[style*='grid'] {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-
-  .site-launch__btn {
-    flex: 1 1 100%;
-    justify-content: center;
-  }
-
-  .site-launch .markdown > figure:first-child [class*='imageLink_'] {
-    border-radius: 18px;
   }
 }

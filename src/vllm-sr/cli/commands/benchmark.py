@@ -29,6 +29,7 @@ from cli.sr_bench.contracts import (
     plan,
     plan_digest,
     planned_cells,
+    run_request_body,
 )
 from cli.sr_bench.service import DEFAULT_STORE, DEFAULT_URL, serve
 from cli.sr_bench.store import TERMINAL
@@ -108,7 +109,7 @@ def benchmark(ctx, url, store, no_autostart):
 
 @benchmark.command("catalog")
 def catalog_command():
-    """Show the nine benchmark adapters and evaluation profiles."""
+    """Show benchmark adapters, diagnostics, and evaluation profiles."""
     output(catalog())
 
 
@@ -372,9 +373,7 @@ def _run(client, manifest, detach, idempotency_key, preview=False):
         document = compact_manifest(document)
     if preview:
         document["mode"] = "preview"
-    run = client.request(
-        "POST", "/runs", {"manifest": document, "idempotency_key": idempotency_key}
-    )
+    run = client.request("POST", "/runs", run_request_body(document, idempotency_key))
     if detach:
         output(run)
         return

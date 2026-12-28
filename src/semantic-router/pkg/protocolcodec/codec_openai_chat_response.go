@@ -26,6 +26,7 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
 	}
 	response := decodeChatResponseEnvelope(wire)
+	response.Reported.Provider = reportedProvider(wire.Provider, policy.Limits)
 	var diagnostics llmprotocol.Diagnostics
 	appendUnknownFieldDiagnostics(&diagnostics, policy, llmprotocol.OpenAIChatV1, unknownFields)
 	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, map[string]bool{
@@ -213,7 +214,8 @@ func chatUsageFieldOmissions(wire chatUsageWire, prefix string) map[string]bool 
 func decodeChatResponseEnvelope(wire chatResponseWire) llmprotocol.Response {
 	response := llmprotocol.Response{
 		Generation: 1, ID: wire.ID, Model: wire.Model,
-		Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Usage:    llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Reported: llmprotocol.ReportedIdentity{Model: wire.Model},
 	}
 	if wire.Created > 0 {
 		response.CreatedAt = time.Unix(wire.Created, 0).UTC()

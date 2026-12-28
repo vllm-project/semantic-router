@@ -20853,6 +20853,9 @@
                                     "currency": {
                                       "type": "string"
                                     },
+                                    "deployment": {
+                                      "type": "string"
+                                    },
                                     "kind": {
                                       "type": "string"
                                     },
@@ -23420,6 +23423,13 @@
                                   "type": "string"
                                 }
                               },
+                              "signal_error_deployments": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
                               "signal_errors": {
                                 "nullable": true,
                                 "type": "object",
@@ -23580,6 +23590,35 @@
                                     ]
                                   }
                                 }
+                              },
+                              "upstream": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "backend": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "provider": {
+                                    "type": "string"
+                                  },
+                                  "reported": {
+                                    "type": "object",
+                                    "properties": {
+                                      "model": {
+                                        "type": "string"
+                                      },
+                                      "provider": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "reported"
+                                ]
                               },
                               "upstream_error": {
                                 "nullable": true,
@@ -27337,6 +27376,9 @@
                                 "currency": {
                                   "type": "string"
                                 },
+                                "deployment": {
+                                  "type": "string"
+                                },
                                 "kind": {
                                   "type": "string"
                                 },
@@ -29612,6 +29654,9 @@
                                 "type": "number"
                               },
                               "currency": {
+                                "type": "string"
+                              },
+                              "deployment": {
                                 "type": "string"
                               },
                               "kind": {
@@ -32181,6 +32226,13 @@
                             "type": "string"
                           }
                         },
+                        "signal_error_deployments": {
+                          "nullable": true,
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
                         "signal_errors": {
                           "nullable": true,
                           "type": "object",
@@ -32341,6 +32393,35 @@
                               ]
                             }
                           }
+                        },
+                        "upstream": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "backend": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "reported": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "provider": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "required": [
+                            "reported"
+                          ]
                         },
                         "upstream_error": {
                           "nullable": true,
