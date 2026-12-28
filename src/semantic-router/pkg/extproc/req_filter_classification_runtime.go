@@ -390,18 +390,9 @@ func (r *OpenAIRouter) applyDecisionResultToContext(result *decision.DecisionRes
 	applyDecisionRetention(result.Decision, ctx)
 	observeDecisionRetention(ctx)
 
-	categoryName := extractDecisionCategory(result.MatchedRules)
+	categoryName := decision.MatchedDomainName(result.MatchedRules)
 	ctx.VSRSelectedCategory = categoryName
 	return categoryName
-}
-
-func extractDecisionCategory(matchedRules []string) string {
-	for _, rule := range matchedRules {
-		if strings.HasPrefix(rule, "domain:") {
-			return strings.TrimPrefix(rule, "domain:")
-		}
-	}
-	return ""
 }
 
 func (r *OpenAIRouter) selectDecisionRuntimeModel(
@@ -444,7 +435,10 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 	}
 	eligibleForFailover := eligibleModelRefs
 	move, moving := ctx.retentionMoves[decisionName]
-	if hold := ctx.toolTurnHold; hold != nil && !moving {
+	if hold := ctx.toolTurnHold; hold != nil {
+		// The step the session holds, even under a decision that moves from it
+		// when it matches: an instruction the decision model gave no reading
+		// can be held on the decision that moved the session there.
 		move, moving = hold.rung, true
 	}
 	if moving {

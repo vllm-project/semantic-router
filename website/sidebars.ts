@@ -318,6 +318,7 @@ const sidebars: SidebarsConfig = {
                 'installation/ollama',
               ],
             },
+            'installation/litellm-gateway',
             {
               type: 'category',
               label: 'Kubernetes',
