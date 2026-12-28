@@ -92,11 +92,12 @@ def candidate(record: dict, source: str) -> dict | None:
         receipt = json.loads((INPUTS / f"{name}.json").read_text())
         evidence = receipt["evidence"]
         origin = evidence["test_origin"]
+        current_attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
         if (
             digest(receipt) != expected
             or receipt["result"] != "success"
             or origin["run"] != os.environ["GITHUB_RUN_ID"]
-            or origin["attempt"] != str(int(os.environ["GITHUB_RUN_ATTEMPT"]) - 1)
+            or origin["attempt"] != str(current_attempt - 1)
             or not origin["environment"]
             or origin["inventory"] != digest(evidence["expected_cases"])
             or {c["id"] for c in evidence["cases"]} != set(evidence["expected_cases"])
