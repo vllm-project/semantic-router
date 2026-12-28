@@ -63,6 +63,9 @@ type Decision struct {
 	// OnRefusal replaces its recipe's on_refusal for the decision: pass or
 	// switch_vendor (OnRefusalOf).
 	OnRefusal string `yaml:"on_refusal,omitempty" json:"on_refusal,omitempty" jsonschema:"enum=pass,enum=switch_vendor"`
+	// Handoff gives the rest of an instruction's tool loop to another of the
+	// decision's models once the work is under way.
+	Handoff *DecisionHandoff `yaml:"handoff,omitempty" json:"handoff,omitempty"`
 	// Plugins are the decision's effective plugins: its own layered over its
 	// recipe's and global.plugins (DeclaredPlugins are its own).
 	Plugins             []DecisionPlugin           `yaml:"plugins,omitempty"`

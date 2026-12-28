@@ -22,7 +22,8 @@ Decision 3.0 for your own questions about images and video.
 
 | Family | What it is for | Spans | Runs on |
 | --- | --- | --- | --- |
-| [Decision 3.0](./decision-3/overview.md) | Your own questions about text, images and video, zero-shot, from 0.6B to 27B | No | GPU |
+| [MOBIUS](./mobius/overview.md) | MOBIUS-1 (30B): your own questions about text, images, PDFs and video, read once; extension packages verify, extract, relate, find spans and locate things on the System One API | No (labelled spans on the API only) | GPU |
+| [Decision 3.0](./decision-3/overview.md) | Your own questions about text, images and video, zero-shot, from 0.6B to 27B | No | CPU (every size, from the CPU image) or GPU |
 | [Decision 2.0](./decision-2/overview.md) | Your own questions about text, zero-shot, from 0.6B to 27B | No | CPU (Kai-0.6B) or GPU |
 | [Decision 1.0](./decision-1/overview.md) | The first decision models, encoders and decoders from 0.6B to 9B | No | CPU (0.6B) or GPU |
 | [Vela 3.0](./vela-3/overview.md) | The Router's own models: trained for the built-in questions, with spans; the default | Yes | CPU (vela3-fast) or GPU |
@@ -36,6 +37,12 @@ rest. A model without spans can still be the decision model: bind `pii` and
 ## All models
 
 <!-- BEGIN GENERATED MODEL TABLE -->
+
+### MOBIUS
+
+| Model | Parameters | Answers | Spans | Reads | Device memory |
+| --- | --- | --- | --- | --- | --- |
+| [MOBIUS-1 (30B)](./mobius/mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
 
 ### Decision 3.0
 

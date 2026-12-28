@@ -124,6 +124,7 @@ type routerSessionState struct {
 	userID    string
 
 	currentModel     string
+	modelAt          time.Time // Local ownership time. Usage and reservations can advance lastSeen independently.
 	currentCandidate *config.ModelRef
 	lastSeen         time.Time
 	lastSwitchAt     time.Time
@@ -197,9 +198,7 @@ func RecordSessionDecision(p SessionDecisionParams) {
 	RecordLastModel(p.SessionID, p.SelectedModel)
 
 	s := globalRouterSessionMemory
-	defer persistRouterSessionState(p.SessionID)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	now := p.Timestamp
 	if now.IsZero() {
@@ -207,6 +206,7 @@ func RecordSessionDecision(p SessionDecisionParams) {
 	}
 	s.evictExpiredLocked(now)
 	st := s.sessionLocked(p.SessionID, now)
+	firstDecision := st.turnCount == 0
 	if p.UserID != "" {
 		st.userID = p.UserID
 	}
@@ -221,6 +221,7 @@ func RecordSessionDecision(p SessionDecisionParams) {
 		st.switchTimestamps = pruneSwitchTimestamps(append(st.switchTimestamps, now.UnixMilli()), windowTTL, now)
 	}
 	st.currentModel = p.SelectedModel
+	st.modelAt = now
 	st.currentCandidate = cloneSessionCandidate(p.SelectedCandidate)
 	st.lastSeen = now
 	if p.TurnIndex+1 > st.turnCount {
@@ -242,6 +243,23 @@ func RecordSessionDecision(p SessionDecisionParams) {
 		st.lastPolicy = clonePolicyMap(p.Policy)
 		st.lastDecisionReason = policyDecisionReason(p.Policy)
 	}
+
+	if !firstDecision {
+		s.mu.Unlock()
+		persistRouterSessionState(p.SessionID)
+		return
+	}
+	// Capture the first decision before eviction can remove it. Acquire
+	// only the operation lease here; all shared I/O runs after unlocking.
+	store, release, acquired := acquireCurrentRouterSessionStateStore()
+	if !acquired {
+		s.mu.Unlock()
+		return
+	}
+	snapshot := st.snapshotLocked(0)
+	s.mu.Unlock()
+	defer release()
+	persistFirstDecision(store, st, snapshot)
 }
 
 // RecordSessionUsage attaches response usage and cost to router-owned session
@@ -269,6 +287,7 @@ func RecordSessionUsage(p SessionUsageParams) {
 	st := s.sessionLocked(p.SessionID, now)
 	if st.turnCount == 0 && !p.Apart {
 		st.currentModel = p.Model
+		st.modelAt = now
 	}
 	st.lastSeen = now
 	st.closeReservation(p.Reservation)
@@ -354,7 +373,17 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		s.mu.Unlock()
 		return RouterSessionSnapshot{}, false
 	}
-	snapshot := RouterSessionSnapshot{
+	snapshot := st.snapshotLocked(idleFor)
+	s.mu.Unlock()
+	if shared, ok := newerSharedRouterSessionSnapshot(snapshot, now, mutate); ok {
+		return shared, true
+	}
+	return snapshot, true
+}
+
+// snapshotLocked clones the live state without consulting shared storage.
+func (st *routerSessionState) snapshotLocked(idleFor time.Duration) RouterSessionSnapshot {
+	return RouterSessionSnapshot{
 		SessionID:                       st.sessionID,
 		UserID:                          st.userID,
 		CurrentModel:                    st.currentModel,
@@ -386,11 +415,6 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		RecentOutcomes:                  cloneTurnOutcomes(st.recentOutcomes),
 		LastCacheReceipt:                cloneCacheReceipt(st.lastCacheReceipt),
 	}
-	s.mu.Unlock()
-	if shared, ok := newerSharedRouterSessionSnapshot(snapshot, now, mutate); ok {
-		return shared, true
-	}
-	return snapshot, true
 }
 
 // sessionLocked returns the live session or a fresh one. An entry idle past
