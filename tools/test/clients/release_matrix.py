@@ -270,7 +270,9 @@ def change(
     """A candidate row beside the same row of the last stable release.
 
     The two compare only when the same client version ran the same backend and
-    operation. A row the candidate's run did not record did not hold.
+    operation, so a run that recorded no client version, as when the client
+    could not start, compares with nothing. A row the candidate's run did not
+    record did not hold.
     """
     entry: dict[str, Any] = {
         "row": row.name,
@@ -307,6 +309,14 @@ def change(
             "reason": "the baseline recorded no result for it",
         }
     entry["baseline"] = previous["result"]
+    unversioned = [
+        side
+        for side, run in (("the candidate", record), ("the baseline", previous))
+        if run["client_version"] is None
+    ]
+    if unversioned:
+        reason = " and ".join(unversioned) + " recorded no client version"
+        return {**entry, "change": "not_compared", "reason": reason}
     if previous["client_version"] != record["client_version"]:
         reason = f"the baseline ran {previous['client_package']} {previous['client_version']}"
         return {**entry, "change": "not_compared", "reason": reason}

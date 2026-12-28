@@ -125,7 +125,8 @@ wheel starts: the highest stable `vllm-sr` on PyPI below the candidate, unless
 pinned clients on the same captures, so a row compares only with the same row
 run by the same client version. The comparison marks each row and control
 `unchanged`, `regressed`, `fixed` or `not_compared`, with a reason when the
-baseline did not run it or ran another client version.
+baseline did not run it, either run recorded no client version, as when the
+client could not start, or the baseline ran another client version.
 
 `CLIENT_MATRIX_RELEASE_DIR` receives both reports with their Router and pytest
 logs, `client-matrix-release.json` and `client-matrix-release.md`. The job

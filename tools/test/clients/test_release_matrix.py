@@ -49,12 +49,24 @@ def relayed(row: matrix.Row) -> dict[str, Any]:
 
 
 def ran(
-    version: str, changed: dict[str, dict[str, Any]], dropped: tuple[str, ...] = ()
+    version: str,
+    changed: dict[str, dict[str, Any]],
+    dropped: tuple[str, ...] = (),
+    unstarted: tuple[str, ...] = (),
 ) -> release.Release:
-    """A release whose run recorded every row but the dropped ones, as relayed or changed."""
+    """A release whose run recorded every row but the dropped ones, as relayed or changed.
+
+    An unstarted row's client could not start, and the run records it as the matrix does.
+    """
     results = []
     for each in (*matrix.ROWS, *matrix.CONTROLS):
         if each.name in dropped:
+            continue
+        if each.name in unstarted:
+            client = replace(each.client, command=("/nonexistent/node",))
+            results.append(
+                matrix.run(replace(each, client=client), "http://127.0.0.1:9")
+            )
             continue
         observation = {**relayed(each), **changed.get(each.name, {})}
         problems = tuple(matrix.problems(each, observation))
@@ -72,6 +84,14 @@ def changes(comparison: dict[str, Any]) -> dict[str, str]:
         entry["row"]: entry["change"]
         for entry in comparison["rows"] + comparison["controls"]
         if entry["change"] != "unchanged"
+    }
+
+
+def reasons(comparison: dict[str, Any]) -> dict[str, str]:
+    return {
+        entry["row"]: entry["reason"]
+        for entry in comparison["rows"] + comparison["controls"]
+        if "reason" in entry
     }
 
 
@@ -116,6 +136,36 @@ def test_rows_change_only_between_like_client_versions() -> None:
         f"CLIENT_MATRIX_ROUTER_IMAGE={release.ROUTER_IMAGE}:v0.6.0 "
         "CLIENT_MATRIX_ROW='openai-python/openrouter/streamed-tool-call'"
     ) in summary
+
+
+def test_a_row_without_a_client_version_compares_with_nothing() -> None:
+    node = tuple(
+        each.name
+        for each in (*matrix.ROWS, *matrix.CONTROLS)
+        if each.client.name == "openai-node"
+    )
+    chat = "openai-node/ollama/buffered-chat"
+
+    neither = release.compare(
+        ran("0.6.0", {}, unstarted=node), ran("0.5.0", {}, unstarted=node)
+    )
+    candidate_only = release.compare(
+        ran("0.6.0", {}, unstarted=(chat,)), ran("0.5.0", {})
+    )
+    baseline_only = release.compare(
+        ran("0.6.0", {}), ran("0.5.0", {}, unstarted=(chat,))
+    )
+
+    assert changes(neither) == dict.fromkeys(node, "not_compared")
+    assert reasons(neither) == dict.fromkeys(
+        node, "the candidate and the baseline recorded no client version"
+    )
+    assert "0 regressed, 0 fixed, 6 unchanged, 6 not compared" in (
+        release.markdown(neither)
+    )
+    assert reasons(candidate_only) == {chat: "the candidate recorded no client version"}
+    assert reasons(baseline_only) == {chat: "the baseline recorded no client version"}
+    assert release.candidate_passed(baseline_only)
 
 
 def test_a_row_the_run_did_not_record_fails_the_candidate() -> None:
