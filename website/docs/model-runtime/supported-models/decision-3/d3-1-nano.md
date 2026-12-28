@@ -59,6 +59,7 @@ answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
 - AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
+- AMD Instinct MI350 series (gfx950) (`rocm:gfx950`)
 
 On an NVIDIA GPU no reference is recorded, so the model serves
 there with its self-check reported as `unverified`.
@@ -147,4 +148,5 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/d3.1-nano) on Hugging Face
 - [rocm-d3.1-nano](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-d3.1-nano.md) record
+- [rocm-mi350x-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mi350x-golden-answers.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ

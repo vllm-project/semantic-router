@@ -14,7 +14,7 @@ meta:
     answers every question from that reading with calibrated probabilities, and its extension packages verify answers,
     extract values, name relations, find spans and locate things in images and videos on the System One API.
   date_added: '2026-12-23'
-  date_updated: '2026-12-25'
+  date_updated: '2026-12-27'
   tasks:
   - decision
   hardware:
@@ -43,6 +43,7 @@ serving:
     validated_on:
     - mi300x
     - mi325x
+    - mi350x
 variants:
   default:
     precision: bf16
@@ -64,3 +65,8 @@ records:
   hardware:
   - mi300x
   - mi325x
+- source: src/model-runtime/docs/records/rocm-mi350x-golden-answers.md
+  platforms:
+  - amd
+  hardware:
+  - mi350x

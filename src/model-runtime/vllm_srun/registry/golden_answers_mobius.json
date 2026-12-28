@@ -31,11 +31,43 @@
      "noul": 0.5819838279808784,
      "type": "noul"
     }
+   },
+   "rocm:gfx950": {
+    "difficulty": {
+     "confidence": 0.6224097013473511,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.163667693734169,
+      "1": 0.7482731342315674,
+      "2": 0.08805917203426361
+     },
+     "score": 0.9243914783000946,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9903618904673874,
+     "probabilities": {
+      "code": 0.9935745936449251,
+      "math": 0.0036834571223641637,
+      "other": 0.002741949232710785
+     },
+     "type": "choice"
+    },
+    "reasoning": {
+     "noul": 0.5791629403781684,
+     "type": "noul"
+    }
    }
   },
   "revision": "e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
   "torch": {
-   "rocm:gfx942": "2.13.0+git733fca1"
+   "rocm:gfx942": "2.13.0+git733fca1",
+   "rocm:gfx950": "2.12.0+git6bbd260"
   }
  }
 }

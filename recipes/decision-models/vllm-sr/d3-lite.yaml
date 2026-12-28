@@ -13,7 +13,7 @@ meta:
   description: A small Decision 3.0 model for questions about text, images and video, and the base that vela3-lite's adapters
     were trained on.
   date_added: '2026-10-10'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-27'
   tasks:
   - decision
   hardware:
@@ -41,6 +41,7 @@ serving:
     replicas: true
     validated_on:
     - mi325x
+    - mi350x
   nvidia:
     args:
     - --platform
@@ -58,3 +59,8 @@ records:
   hardware:
   - cpu
   - mi325x
+- source: src/model-runtime/docs/records/rocm-mi350x-golden-answers.md
+  platforms:
+  - amd
+  hardware:
+  - mi350x

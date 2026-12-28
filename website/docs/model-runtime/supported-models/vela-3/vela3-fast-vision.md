@@ -60,6 +60,7 @@ answers recorded for its revision. They are recorded for:
 - CPU (`cpu`)
 - NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
+- AMD Instinct MI350 series (gfx950) (`rocm:gfx950`)
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
 validated hardware.
@@ -140,4 +141,5 @@ Then set `endpoint: http://<host>:8100` and
 - [vela3v-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3v-parity.md) record
 - [vela3v-preprocessing](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3v-preprocessing.md) record
 - [rocm-vela3-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-vela3-golden-answers.md) record
+- [rocm-mi350x-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mi350x-golden-answers.md) record
 - [Vela 3.0](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ

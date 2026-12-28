@@ -172,4 +172,5 @@ Then set `endpoint: http://<host>:8100` and
 - [Model card](https://huggingface.co/vllm-sr/d3-ultra) on Hugging Face
 - [d3-ultra](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3-ultra.md) record
 - [state-once](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/state-once.md) record
+- [rocm-mi350x-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mi350x-golden-answers.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ
