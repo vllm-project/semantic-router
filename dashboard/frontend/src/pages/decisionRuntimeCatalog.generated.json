@@ -613,6 +613,54 @@
       "summary": "MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and answers every question from that reading, with calibrated probabilities, and its six extension packages verify answers, extract values, name relations, find spans and locate things in images and videos."
     },
     {
+      "id": "vllm-sr/mobius-1-FP8",
+      "name": "mobius-1-FP8",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "ef854a44a5bbc36c1e3159bb91271616991dd805",
+      "backbone": "muse_glimmer_text",
+      "minMemoryGiB": 48,
+      "parameters": 28433492480,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 (30B) in FP8: 27.9 GB of weights for the language model instead of 53.0. It takes the same requests, gives the BF16 package's answer in 99 of 100 cases and answers faster."
+    },
+    {
+      "id": "vllm-sr/mobius-1-INT4",
+      "name": "mobius-1-INT4",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "29f113073eb92b5894312f5a044946994edd5ed9",
+      "backbone": "muse_glimmer_text",
+      "minMemoryGiB": 32,
+      "parameters": 28433492480,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 (30B) in INT4: 15.7 GB of weights for the language model, for a card of 32 GB. It takes the same requests and gives the BF16 package's answer in 98 of 100 cases. It saves memory, not time."
+    },
+    {
       "id": "vllm-sr/mobius-1-flash",
       "name": "mobius-1-flash",
       "provider": "vllm-sr",
