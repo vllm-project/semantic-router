@@ -128,23 +128,34 @@ def recipe_cases(evaluation: dict, prefix: str) -> list[dict]:
     return cases
 
 
-def recipe_evidence(directory: Path) -> dict:
+def planned_recipe_inventories(bundles: Path | None = None) -> list:
+    """The CPU recipes recipe conformance plans, by source: the recipes tree's
+    bundles, as make recipes-bundles composes them."""
     sys.path.insert(0, str(ROOT / "tools/calibration/recipe"))
     from recipe_conformance import (  # noqa: PLC0415 - only Preview needs calibration tooling
         cpu_inventory,
         discover_inventory,
-        load_probe_manifest,
     )
     from recipe_conformance_sources import (  # noqa: PLC0415
-        CI_SHARDS_PER_SOURCE,
+        RECIPE_BUNDLES_SUBDIR,
         discover_source_inventories,
+    )
+
+    return discover_source_inventories(
+        bundles or ROOT / RECIPE_BUNDLES_SUBDIR,
+        lambda root: cpu_inventory(discover_inventory(root)),
+    )
+
+
+def recipe_evidence(directory: Path, bundles: Path | None = None) -> dict:
+    sys.path.insert(0, str(ROOT / "tools/calibration/recipe"))
+    from recipe_conformance import load_probe_manifest  # noqa: PLC0415
+    from recipe_conformance_sources import (  # noqa: PLC0415
+        CI_SHARDS_PER_SOURCE,
         source_matrix_payload,
     )
 
-    inventories = discover_source_inventories(
-        ROOT / "config/recipes",
-        lambda root: cpu_inventory(discover_inventory(root)),
-    )
+    inventories = planned_recipe_inventories(bundles)
     cases, expected, identities = [], [], []
     for job in source_matrix_payload(inventories, CI_SHARDS_PER_SOURCE, ROOT)[
         "include"

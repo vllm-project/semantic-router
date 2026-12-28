@@ -11,7 +11,6 @@ import struct
 from collections.abc import Mapping
 from pathlib import Path
 
-_LOGIT_RANK = 2
 _MINIMUM_LABELS = 2
 
 
@@ -19,49 +18,15 @@ def masked_teacher_kl(
     logits, teacher_logits, eligible, *, examples_per_step, temperature=2.0
 ):
     """Return detached T² KL(teacher || student), summed over a logical batch."""
-    import torch
-    from torch.nn import functional
+    from ..teacher_kl import teacher_kl
 
-    if type(examples_per_step) is not int or examples_per_step <= 0:
-        raise ValueError("Logical example count must be a positive integer")
-    if (
-        isinstance(temperature, bool)
-        or not isinstance(temperature, (int, float))
-        or not math.isfinite(temperature)
-        or temperature <= 0
-    ):
-        raise ValueError("Retention temperature must be finite and positive")
-    if (
-        logits.ndim != _LOGIT_RANK
-        or logits.shape[1] < _MINIMUM_LABELS
-        or logits.shape[0] > examples_per_step
-        or teacher_logits.shape != logits.shape
-        or eligible.shape != logits.shape[:1]
-        or eligible.dtype != torch.bool
-        or not logits.is_floating_point()
-        or not teacher_logits.is_floating_point()
-        or teacher_logits.device != logits.device
-        or eligible.device != logits.device
-        or not torch.isfinite(logits).all()
-    ):
-        raise ValueError(
-            "Retention logits and mask must have compatible finite geometry"
-        )
-    if not eligible.any():
-        # Connected zero without summing possibly huge finite masked logits.
-        return logits.float()[:0].sum()
-    student = logits[eligible].float() / temperature
-    teacher = teacher_logits.detach()[eligible].float() / temperature
-    if not torch.isfinite(teacher).all():
-        raise ValueError("Eligible teacher logits must be finite")
-    student_logp = functional.log_softmax(student, dim=-1)
-    teacher_logp = functional.log_softmax(teacher, dim=-1)
-    loss = functional.kl_div(
-        student_logp, teacher_logp, log_target=True, reduction="sum"
-    ) * (temperature**2 / examples_per_step)
-    if not torch.isfinite(loss):
-        raise ValueError("Retention loss must be finite")
-    return loss
+    return teacher_kl(
+        logits,
+        teacher_logits,
+        temperature=temperature,
+        normalizer=examples_per_step,
+        eligible=eligible,
+    )
 
 
 def file_digest(stream, digest="sha256"):

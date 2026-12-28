@@ -80,11 +80,20 @@ type responsesNamespaceEncodeWire struct {
 
 // encodeResponsesToolList is the tools array of a Responses request: each
 // tool as it is, or, where the request keeps namespaces, a tool flattened
-// from one back under its namespace with its own name and description.
+// from one back under its namespace with its own name and description. A tool
+// an additional_tools item declared stays in the item when the item reaches
+// the backend, leaving the top-level definition it replaced, if any.
 func encodeResponsesToolList(request llmprotocol.Request) []any {
 	tools := make([]any, 0, len(request.Tools)+1)
 	namespaces := make(map[string]int)
+	keepItems := keepsInputToolItems(request)
 	for _, tool := range request.Tools {
+		if keepItems && tool.InputItem > 0 {
+			if tool.Replaced == nil {
+				continue
+			}
+			tool = *tool.Replaced
+		}
 		if tool.Kind == llmprotocol.ToolKindServer {
 			tools = append(tools, tool.Raw)
 			continue

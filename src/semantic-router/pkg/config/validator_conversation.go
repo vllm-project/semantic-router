@@ -28,6 +28,8 @@ var validConversationSourceTypes = map[string]bool{
 	"failed_test_result":     true,
 	"interrupted_turn":       true,
 	"repeated_instruction":   true,
+	"turn_image":             true,
+	"session_idle_seconds":   true,
 }
 
 var validConversationSourceRoles = map[string]bool{

@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
+import yaml
 from recipe_lab.core.contract import OraclePolicy
+
+# The retired MoM built-in recipes, frozen as the Router's test fixture.
+MOM_V1_CONFIG = (
+    Path(__file__).resolve().parents[3]
+    / "src/semantic-router/pkg/config/testdata/recipes/mom-v1/config.yaml"
+)
 
 POLICY = OraclePolicy.from_dict(
     {
@@ -305,6 +313,13 @@ SIGNAL_CASES: list[dict] = [
 
 
 # ---- sub-issue 7: Speed depth cutoff fixture ----
+
+
+def mom_speed_recipe() -> dict:
+    """The retired MoM bundle's Speed recipe, a graded parent's realistic shape."""
+    config = yaml.safe_load(MOM_V1_CONFIG.read_text(encoding="utf-8"))
+    return next(recipe for recipe in config["recipes"] if recipe["name"] == "speed")
+
 
 DEPTH_STRONG = "A"
 DEPTH_FAST = "B"
