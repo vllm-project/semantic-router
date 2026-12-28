@@ -7,10 +7,12 @@ provider:
   logo: website/static/img/vllm-sr-mark.svg
   homepage: https://vllm-sr.ai
 meta:
-  title: MOBIUS-1 (30B)
+  title: MOBIUS-1
   slug: mobius-1
   provider: vLLM Semantic Router
-  description: MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and
+  tagline: One read. Every decision.
+  size: 30B
+  description: MOBIUS-1, one decision model for text, images, PDFs and video. It reads a request's input once and
     answers every question from that reading with calibrated probabilities, and its extension packages verify answers,
     extract values, name relations, find spans and locate things in images and videos on the System One API.
   date_added: '2026-12-23'
@@ -47,6 +49,12 @@ serving:
 variants:
   default:
     precision: bf16
+  fp8:
+    precision: fp8
+    model_id: vllm-sr/mobius-1-FP8
+  int4:
+    precision: int4
+    model_id: vllm-sr/mobius-1-INT4
 records:
 - source: src/model-runtime/docs/records/rocm-mobius-1-parity.md
   platforms:
@@ -70,3 +78,12 @@ records:
   - amd
   hardware:
   - mi350x
+- source: src/model-runtime/docs/records/rocm-mobius-1-formats.md
+  platforms:
+  - amd
+  hardware:
+  - mi325x
+  variants:
+  - default
+  - fp8
+  - int4

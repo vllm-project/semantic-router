@@ -1,6 +1,6 @@
 # Decision models on AMD Instinct MI350X
 
-All 19 decision models match their reference answers on one MI350X
+The 19 decision models below match their reference answers on one MI350X
 (`mi350x`, gfx950) under the runtime's rule (GPU tolerance 0.02), with no
 errors, NaNs, OOMs or missing answers.
 

@@ -115,16 +115,19 @@ def test_the_pico_models_have_cpu_and_gpu_golden_answers():
             assert compare_answers(gpu, cpu, GPU_TOLERANCE) == (len(cpu), len(cpu))
 
 
-def test_mobius_has_its_rocm_golden_answers():
+def test_mobius_has_its_mi300x_golden_answers():
     from vllm_srun.plugins.decisions import well_formed
 
     for model in builtin.all_models("mobius"):
-        mi300x = model.golden_answers["rocm:gfx942"]
-        mi350x = model.golden_answers["rocm:gfx950"]
-        for answers in (mi300x, mi350x):
-            assert set(answers) == {"domain", "reasoning", "difficulty"}, model.repo_id
-            assert all(well_formed(answer) for answer in answers.values())
-        assert compare_answers(mi350x, mi300x, GPU_TOLERANCE) == (3, 3), model.repo_id
+        answers = model.golden_answers["rocm:gfx942"]
+        assert set(answers) == {"domain", "reasoning", "difficulty"}, model.repo_id
+        assert all(well_formed(answer) for answer in answers.values())
+
+
+def test_mobius_1_answers_on_the_mi350x_as_on_the_mi300x():
+    answers = builtin.lookup("vllm-sr/mobius-1").golden_answers
+    mi350x, mi300x = answers["rocm:gfx950"], answers["rocm:gfx942"]
+    assert compare_answers(mi350x, mi300x, GPU_TOLERANCE) == (3, 3)
 
 
 def test_a_later_revision_with_the_same_identity_gets_the_table_references(tmp_path):
@@ -170,6 +173,11 @@ def test_every_family_has_a_table_and_lookups_cover_them():
     assert all(model.family == "decision2" for model in builtin.all_models("decision2"))
     assert {model.repo_id for model in builtin.all_models("mobius")} == {
         "vllm-sr/mobius-1",
+        "vllm-sr/mobius-1-FP8",
+        "vllm-sr/mobius-1-INT4",
+        "vllm-sr/mobius-1-flash",
+        "vllm-sr/mobius-1-flash-FP8",
+        "vllm-sr/mobius-1-flash-INT4",
     }
     assert {model.repo_id for model in builtin.all_models("vela3_pico")} == {
         "vllm-sr/vela3.1-pico-380m",

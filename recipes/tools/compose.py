@@ -50,6 +50,25 @@ FREE_NEEDS = {"context_window": 16384}
 POOL_NEEDS = {"vision": {"vision": True}}
 
 
+def variant_ids(doc: dict[str, Any]) -> dict[str, str]:
+    """A decision model's formats by variant, each with the model id that serves it; the default is the model's own."""
+    return {
+        name: variant.get("model_id") or doc["model"]["model_id"]
+        for name, variant in doc["variants"].items()
+    }
+
+
+def question_types(recipe: dict[str, Any]) -> list[str]:
+    """The question types a routing recipe asks its decision model, from its signals: its System One questions, and the
+    turn relation and user feedback readings, which are choices. A decision model that answers them can run the recipe.
+    """
+    signals = recipe["recipe"].get("signals") or {}
+    asked = {s["question"]["type"] for s in signals.get("systemone") or []}
+    if signals.get("turn_relation") or signals.get("user_feedbacks"):
+        asked.add("choice")
+    return sorted(asked)
+
+
 class RecipeError(ValueError):
     """A recipe, style, decision model, platform or harness that doesn't exist or doesn't fit."""
 
