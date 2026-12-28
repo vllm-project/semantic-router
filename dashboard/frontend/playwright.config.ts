@@ -15,6 +15,7 @@ export default defineConfig({
   reporter: 'html',
   use: {
     baseURL: 'http://localhost:3001',
+    timezoneId: 'UTC',
     trace: 'on-first-retry',
   },
   projects: [
