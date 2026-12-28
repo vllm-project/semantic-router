@@ -36,7 +36,7 @@ def parse_device(value: str) -> tuple[str, int | None]:
     match = DEVICE.fullmatch(value.strip().lower())
     names = registry.names("accelerators")
     if not match or (match["kind"] != "auto" and match["kind"] not in names):
-        raise PlacementError(
+        raise UnsupportedDeviceError(
             f"--device must be auto or one of {', '.join(names)}, optionally with :N; got {value!r}"
         )
     index = match["index"]
@@ -64,19 +64,38 @@ def device_kind(device: str) -> str:
     return "cpu"
 
 
+def names_cpu(device: str) -> bool:
+    """Whether a ``--device`` value lands on the CPU; a wrong value, which serves nothing, does not."""
+    try:
+        return device_kind(device) == "cpu"
+    except UnsupportedDeviceError:
+        return False
+
+
 def check_device(model: str, device: str) -> None:
-    """Refuse a ``--device`` this host has no such device for, before the model is resolved."""
+    """Refuse a ``--device`` this host has no such device for, before the model is resolved.
+
+    A name or an index that does not exist is final (``UnsupportedDeviceError``).
+    An accelerator that is not available, or lists no device yet, may still be
+    starting, so it is retried.
+    """
     kind, index = parse_device(device)
     if kind == "auto":
         return
     accelerator = registry.instantiate("accelerators", kind)
+    error = PlacementError
     if not accelerator.available():
         reason = f"{kind}: not available on this host"
-    elif index is not None and all(d.index != index for d in accelerator.devices()):
-        reason = f"{kind}: no device {index}"
-    else:
+    elif index is None:
         return
-    raise PlacementError(f"no device can serve {model}: {reason}")
+    else:
+        devices = accelerator.devices()
+        if any(device.index == index for device in devices):
+            return
+        reason = f"{kind}: no device {index}"
+        if devices:
+            error = UnsupportedDeviceError
+    raise error(f"no device can serve {model}: {reason}")
 
 
 def resident_dtype(spec: ModelSpec, accelerator: str) -> str:

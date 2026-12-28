@@ -273,7 +273,10 @@ class PlacementError(RuntimeError):
 
 
 class UnsupportedDeviceError(PlacementError):
-    """Every device the model may use lacks a capability it requires; loading again changes nothing."""
+    """The named device does not exist, or every device the model may use lacks a capability it requires.
+
+    Loading again changes nothing.
+    """
 
 
 class UnsupportedArgumentError(RuntimeError):

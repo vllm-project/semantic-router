@@ -42,7 +42,14 @@ from .errors import (
     with_reason,
 )
 from .heads.task import answers_alike
-from .placement import Placement, check_device, device_kind, lm_head_parameters, place
+from .placement import (
+    Placement,
+    check_device,
+    device_kind,
+    lm_head_parameters,
+    names_cpu,
+    place,
+)
 from .plugins import registry
 from .plugins.base import (
     DEADLINE,
@@ -561,7 +568,7 @@ class ServedModel:
         neighbors = frozenset(
             planned_engine(served)
             for served in process.served_models()
-            if served is not config and device_kind(served.device) == "cpu"
+            if served is not config and names_cpu(served.device)
         )
         if (
             self.engine == "onnxruntime"
@@ -1252,11 +1259,12 @@ class Runtime:
         """Load every model in order, then reload the ones that failed with back-off.
 
         A model whose package or golden answers are wrong, whose package
-        cannot honour its arguments (``UnsupportedArgumentError``), or that no
-        device it may use can serve (``UnsupportedDeviceError``), stays failed
-        at once. Any other failure (no device with enough free memory, a
-        download, a busy device) is retried ``load_attempts`` times in all,
-        waiting ``load_retry_seconds`` and doubling up to 300 s, while the
+        cannot honour its arguments (``UnsupportedArgumentError``), whose
+        ``--device`` does not exist, or that no device it may use can serve
+        (both ``UnsupportedDeviceError``), stays failed at once. Any other
+        failure (an accelerator that is not available, no device with enough
+        free memory, a download, a busy device) is retried ``load_attempts``
+        times in all, waiting ``load_retry_seconds`` and doubling up to 300 s, while the
         model reports ``loading``. The other models of its device keep serving
         while an attempt reads the weights (``Engine.read``) and wait for its
         device work: the copy to the device, the family's load and the golden

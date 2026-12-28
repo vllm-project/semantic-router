@@ -115,8 +115,8 @@ The model is probably not ready yet, or its answers arrive too late.
   or an interrupted download. The runtime tries again up to five times, 5
   seconds apart at first and doubling, while the other models in its process
   keep serving (`--load-attempts`, `--load-retry-seconds`). A damaged package,
-  a failed self-check or a `--max-model-len` above the model's limit is
-  reported as `failed` at once.
+  a failed self-check, a `--device` name or index that does not exist or a
+  `--max-model-len` above the model's limit is reported as `failed` at once.
 
 ## The runtime reports `failed`
 
@@ -139,7 +139,8 @@ reasons:
 | a revision is required | A repository that is not built in needs `revision` with a 40-character commit. |
 | access denied, gated or private | Log in with `hf auth login` or set `HF_TOKEN` for the account that has access. |
 | needs about X GiB, Y GiB free; out of memory | The GPU has less free memory than the model needs: its weights in the dtype the GPU holds them in (BF16 for Decision 3.0, plus 10%) and 2 GiB. Free memory on that GPU, choose another with `--device-ids`, use a smaller model, or place replicas on separate GPUs. |
-| device not available | The named GPU does not exist or the installed PyTorch has no support for it. Use `device: auto`, or install the right PyTorch build. |
+| `not available on this host` | PyTorch sees no such GPU, or the installed build has no support for it. Use `device: auto`, or install the right PyTorch build. |
+| `--device must be auto or one of`, or `no device N` | The device name or its index does not exist. Correct `device`. |
 | built without LAPACK | The model needs LAPACK on the CPU, and this PyTorch (the ROCm image's) has none. Put the model on a GPU (`device: rocm:0`), or serve CPU models from the CPU image. The runtime does not retry it. |
 | FP8 weights need an NVIDIA GPU of compute capability 8.9 or later or an AMD Instinct MI300 or MI350 series GPU | The package holds FP8 weights and the device has no FP8 matrix units. Serve it on such a GPU, or serve the BF16 or int4 package of the model instead. The runtime does not retry it. |
 | NVFP4 packages need FP4 tensor cores; serve NVFP4 packages on a Blackwell GPU | The package holds NVFP4 weights and the device cannot multiply them: it is a CPU, a ROCm GPU or an NVIDIA GPU without FP4 tensor cores (compute capability other than 10.x or 12.x), or its PyTorch has no FP4 tensors or Triton is missing (the reason names which). Serve it on a Blackwell GPU with a recent PyTorch and Triton, or serve the BF16, FP8 or int4 package of the model instead. The runtime does not retry it. |

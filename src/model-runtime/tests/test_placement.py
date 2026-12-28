@@ -1,3 +1,4 @@
+import re
 from dataclasses import replace
 
 import pytest
@@ -49,7 +50,7 @@ def test_parse_device():
     assert parse_device("rocm:3") == ("rocm", 3)
     assert parse_device("CPU") == ("cpu", None)
     for bad in ("gpu", "cuda:x", "rocm:-1", ""):
-        with pytest.raises(PlacementError):
+        with pytest.raises(UnsupportedDeviceError, match="--device must be"):
             parse_device(bad)
 
 
@@ -140,6 +141,72 @@ def test_an_unusable_device_fails_before_the_model_is_resolved(
     model = ModelConfig(model="vllm-sr/Decision-2.0-Kai-0.6B", device=device)
     with pytest.raises(PlacementError, match=reason):
         Runtime(ServeConfig(models=(model,))).load()
+
+
+@pytest.mark.parametrize(
+    ("device", "listed", "attempts", "reason"),
+    [
+        ("gpu", None, 1, "UnsupportedDeviceError: --device must be auto or one of"),
+        ("cpu:7", None, 1, "UnsupportedDeviceError: .*cpu: no device 7"),
+        ("cuda:5", [0], 1, "UnsupportedDeviceError: .*cuda: no device 5"),
+        # A driver may still be starting, and memory may be freed.
+        ("cuda", None, 3, "PlacementError: .*cuda: not available on this host"),
+        ("cuda:5", None, 3, "PlacementError: .*cuda: not available on this host"),
+        ("cuda:5", [], 3, "PlacementError: .*cuda: no device 5"),
+        ("cuda:0", [0], 3, "PlacementError: .*0.0 GiB free"),
+    ],
+)
+def test_only_a_device_that_can_never_serve_is_not_retried(
+    tmp_path, monkeypatch, device, listed, attempts, reason
+):
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.runtime import Runtime, ServedModel
+    from vllm_srun.testing.fixtures import write_fixture
+
+    devices = [
+        DeviceInfo("cuda", index, "fake", free_memory=0, bf16=True)
+        for index in listed or []
+    ]
+    monkeypatch.setattr(CUDAAccelerator, "available", lambda self: listed is not None)
+    monkeypatch.setattr(CUDAAccelerator, "devices", lambda self: devices)
+    loads = []
+    load = ServedModel.load
+    monkeypatch.setattr(
+        ServedModel, "load", lambda self: (loads.append(self.label), load(self))[1]
+    )
+    package = write_fixture(tmp_path / "package", family="decision2")
+    model = ModelConfig(model=str(package), device=device)
+    runtime = Runtime(
+        ServeConfig(models=(model,), load_attempts=3, load_retry_seconds=0.01)
+    )
+    runtime.start(background=True)
+    try:
+        assert not runtime.wait(30)
+        assert runtime.health.state == "failed"
+        assert len(loads) == attempts
+        assert re.match(reason, runtime.served[0].health.reason)
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize("bad_first", [False, True])
+def test_a_wrong_device_name_fails_only_its_own_model(tmp_path, bad_first):
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.runtime import Runtime
+    from vllm_srun.testing.fixtures import write_fixture
+
+    package = str(write_fixture(tmp_path / "package", family="decision2"))
+    good = ModelConfig(model=package, name="good", device="cpu")
+    bad = ModelConfig(model=package, name="bad", device="gpu")
+    models = (bad, good) if bad_first else (good, bad)
+    runtime = Runtime(ServeConfig(models=models, load_retry_seconds=0.01))
+    runtime.start(background=True)
+    try:
+        assert not runtime.wait(30)
+        assert runtime.lookup("good").health.state == "ready"
+        assert runtime.lookup("bad").health.state == "failed"
+    finally:
+        runtime.stop()
 
 
 def test_cuda_and_rocm_are_validated():
