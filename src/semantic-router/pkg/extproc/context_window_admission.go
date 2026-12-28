@@ -157,6 +157,47 @@ func (r *OpenAIRouter) addedPromptVerdict(
 	return contextFits, 0, "", false
 }
 
+// moveOutputLimit is the output limit a move to another model has to leave room
+// for: the client's, after decision's request_params. It is zero for a request
+// without one, and for an automatic one, which is fitted to each model.
+func moveOutputLimit(ctx *RequestContext, decision *config.Decision) int {
+	if ctx == nil || decisionUsesAutomaticOutput(ctx.SemanticRequest, decision) {
+		return 0
+	}
+	return decisionOutputBudget(ctx.SemanticRequest, decision)
+}
+
+// outputLimitOverruns reports that final admission would refuse the request on
+// model, because its window cannot hold output tokens beside the prompt. A
+// limit that admission would only lower does not overrun, nor does one it
+// cannot judge: an unknown window, media, or a prompt that the decision's
+// compression or the backend itself may still shorten.
+func (r *OpenAIRouter) outputLimitOverruns(ctx *RequestContext, decision *config.Decision, model string, output int) bool {
+	window := r.contextWindowSize(model)
+	if window <= 0 || output <= 0 {
+		return false
+	}
+	room := window - output
+	if room < 0 || room == 0 && requestCarriesMedia(ctx.SemanticRequest) {
+		return true
+	}
+	if decision != nil && contextCompression(decision.Plugins) != nil ||
+		ctx.SemanticRequest.Truncation == llmprotocol.TruncationAuto && r.Config.GetModelAPIFormat(model) == config.APIFormatResponses {
+		return false
+	}
+	bound := requestContextByteBound(ctx, decision)
+	if bound < room {
+		return false
+	}
+	verdict, _, _, decided := r.addedPromptVerdict(ctx, decision, model, room, bound)
+	if !decided {
+		if tokens, kind, counted := r.contextTokens(ctx, decision, model); counted {
+			verdict = r.bandVerdict(room, tokens, kind)
+		}
+	}
+	return verdict == contextExceeds
+}
+
 // contextMargin is the band around a window for a count of kind: margin
 // for the model's own tokenizer, proxy_margin for the proxy tokenizer.
 func (r *OpenAIRouter) contextMargin(kind contextCountKind) float64 {
