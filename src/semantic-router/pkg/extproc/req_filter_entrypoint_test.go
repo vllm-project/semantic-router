@@ -739,6 +739,35 @@ func TestResolveEntrypointWeightedSticky(t *testing.T) {
 		}
 	}
 
+	// Responses API turn 1 (standalone) and follow-up turns (lineage) share one
+	// sticky key so a previous_response_id chain never changes recipe after turn 1.
+	seenRecipes := map[config.RecipeName]int{}
+	for i := 0; i < 200; i++ {
+		respID := fmt.Sprintf("resp-chain-%d", i)
+		turn1 := &RequestContext{
+			SessionID:         sessionTrackingStandalonePrefix + respID,
+			SessionProvenance: SessionProvenanceResponseAPI,
+		}
+		router.resolveEntrypointForRequest("vllm-sr/auto", turn1)
+		if turn1.Routing.SelectedRecipe() == nil {
+			t.Fatalf("chain %d turn 1 selected nil recipe", i)
+		}
+		first := turn1.Routing.SelectedRecipe().Name
+		seenRecipes[first]++
+
+		turn2 := &RequestContext{
+			SessionID:         sessionTrackingLineagePrefix + respID,
+			SessionProvenance: SessionProvenanceResponseAPI,
+		}
+		router.resolveEntrypointForRequest("vllm-sr/auto", turn2)
+		if got := turn2.Routing.SelectedRecipe().Name; got != first {
+			t.Fatalf("chain %d drifted between turn 1 (%q) and turn 2 (%q)", i, first, got)
+		}
+	}
+	if seenRecipes["default"] == 0 || seenRecipes["canary"] == 0 {
+		t.Fatalf("expected standalone response chains to split across both recipes, got %v", seenRecipes)
+	}
+
 	// Preserves allow_lossy_translation and client_auth on weighted entrypoint.
 	ingressCtx := &RequestContext{Headers: map[string]string{}}
 	router.resolveIngressEntrypoint([]byte(`{"model":"vllm-sr/auto"}`), ingressCtx)
@@ -761,23 +790,23 @@ func TestResolveEntrypointWeightedRandomAndLooperHopNoReroll(t *testing.T) {
 	router := newWeightedEntrypointTestRouter(t, 80, 20)
 
 	// Stateless and untrusted derived fingerprints (request_id, identical message_hash,
-	// anthropic_prompt_cache, and standalone response_api) split randomly ~80/20 instead
-	// of collapsing into a single sticky bucket.
+	// and anthropic_prompt_cache) split randomly ~80/20 instead of collapsing into a
+	// single sticky bucket; distinct standalone Responses API requests also split ~80/20.
 	for _, tc := range []struct {
 		name       string
-		sessionID  string
+		sessionID  func(int) string
 		provenance SessionProvenance
 	}{
-		{"request_id", "req-same", SessionProvenanceRequestID},
-		{"message_hash", "msghash:identical-prompt", SessionProvenanceMessageHash},
-		{"anthropic_prompt_cache", "anth:identical-cache", SessionProvenanceAnthropicPromptCache},
-		{"response_api_standalone", sessionTrackingStandalonePrefix + "resp-1", SessionProvenanceResponseAPI},
+		{"request_id", func(int) string { return "req-same" }, SessionProvenanceRequestID},
+		{"message_hash", func(int) string { return "msghash:identical-prompt" }, SessionProvenanceMessageHash},
+		{"anthropic_prompt_cache", func(int) string { return "anth:identical-cache" }, SessionProvenanceAnthropicPromptCache},
+		{"response_api_standalone", func(i int) string { return fmt.Sprintf("%sresp-%d", sessionTrackingStandalonePrefix, i) }, SessionProvenanceResponseAPI},
 	} {
 		counts := map[config.RecipeName]int{}
 		const trials = 1000
 		for i := 0; i < trials; i++ {
 			ctx := &RequestContext{
-				SessionID:         tc.sessionID,
+				SessionID:         tc.sessionID(i),
 				SessionProvenance: tc.provenance,
 			}
 			router.resolveEntrypointForRequest("vllm-sr/auto", ctx)

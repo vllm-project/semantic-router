@@ -20,9 +20,13 @@ func entrypointStickySessionKey(ctx *RequestContext) string {
 		if !isTrustedStickySessionProvenance(ctx.SessionProvenance) {
 			return ""
 		}
-		if ctx.SessionProvenance == SessionProvenanceResponseAPI &&
-			strings.HasPrefix(ctx.SessionID, sessionTrackingStandalonePrefix) {
-			return ""
+		if ctx.SessionProvenance == SessionProvenanceResponseAPI {
+			if responseID, ok := strings.CutPrefix(ctx.SessionID, sessionTrackingStandalonePrefix); ok {
+				if responseID == "" {
+					return ""
+				}
+				return sessionTrackingLineagePrefix + responseID
+			}
 		}
 		return ctx.SessionID
 	}

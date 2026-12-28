@@ -341,6 +341,7 @@ entrypoints:
 | --- | --- |
 | `entrypoints[].model_names` | The public model aliases. |
 | `entrypoints[].recipe` | The recipe those aliases enter. |
+| `entrypoints[].targets` | Weighted `{recipe, weight}` splits for a chat entrypoint, mutually exclusive with `recipe`; each target names a distinct recipe with a positive integer `weight`, and traffic splits in proportion to the weights. Sessions identified by an accepted session header, an agent harness session, or a Responses API conversation or `previous_response_id` chain stay on one recipe; other requests draw per request. |
 | `entrypoints[].default` | Marks the default chat entrypoint. |
 | `entrypoints[].review_model` | Optional model name of another entrypoint in the same API namespace for agent approval reviews. The target cannot have its own `review_model` or `memory_model`. See [Approve for me](agent-harness-features#approve-for-me-reviews). |
 | `entrypoints[].memory_model` | Optional model name of another entrypoint in the same API namespace for agent memory extraction and consolidation. The target cannot have its own `review_model` or `memory_model`. See [Codex memories](agent-harness-features#codex-memories). |
