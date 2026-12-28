@@ -40,6 +40,7 @@
   "vllm-sr/d3-turbo": "689b3af198baaf6f11110be38a9daa7188dfd8ad",
   "vllm-sr/d3-ultra": "52ba9e7a00402f9560c7fba8c039608e7ddee7fb",
   "vllm-sr/d3.1-nano": "2235850e24a41221d669e87578e87f845dd3388b",
+  "vllm-sr/d3.1-nano-FP8": "5e373ac01581241ae64b5adb8ebe16c611f71217",
   "vllm-sr/mobius-1": "e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
   "vllm-sr/mobius-1-FP8": "ef854a44a5bbc36c1e3159bb91271616991dd805",
   "vllm-sr/mobius-1-INT4": "29f113073eb92b5894312f5a044946994edd5ed9",

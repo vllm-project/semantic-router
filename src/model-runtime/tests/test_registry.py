@@ -194,6 +194,7 @@ def test_every_family_has_a_table_and_lookups_cover_them():
             "d3-mini",
             "d3-nano",
             "d3.1-nano",
+            "d3.1-nano-FP8",
             "d3-lite",
             "d3-edge",
         )
