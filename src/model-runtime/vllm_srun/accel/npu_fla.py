@@ -61,8 +61,10 @@ to 0.063, while 64 stays within 0.018 with zero flips). Measured on Ascend
 910_9362 at the served 16/32 heads: the L2 normalize differs from
 ``F.normalize`` at the BF16 rounding floor (max 0.001953, mean 9.8e-5), and
 the direct chain is ~3-5% faster per state segment than the wrapper path at
-16k and ~5% at 32k. An install with only the wrapper keeps the wrapper path;
-non-bf16, unaligned or unsupported shapes run the reference.
+16k and ~5% at 32k. The direct path is limited to the measured
+``ascend910_93`` SoC; other measured SoCs keep the wrapper path until their
+direct parity is recorded. An install with only the wrapper keeps the wrapper
+path; non-bf16, unaligned or unsupported shapes run the reference.
 """
 
 from __future__ import annotations
@@ -74,6 +76,7 @@ from typing import Any
 
 import torch
 
+from . import npu_soc
 from .kernels import causal_conv1d_ref, chunk_gated_delta_rule_ref
 
 # SoCs the slot was measured on: registered (approximate) only there -- the
@@ -113,11 +116,29 @@ _DIRECT_K_DIM = 128
 _DIRECT_V_DIMS = (128, 256)
 _DIRECT_MAX_GROUP = 4
 _DIRECT_ALIGN = 16
+# The direct path's parity record covers ascend910_93 only; the other measured
+# SoCs keep the previous wrapper until their direct-path parity is recorded.
+_DIRECT_MEASURED = frozenset({"ascend910_93"})
 
 
 def measured(soc: str) -> bool:
     """Whether the slot was measured on ``soc`` (the gate's whitelist)."""
     return soc in MEASURED
+
+
+def _device_soc(device: torch.device) -> str | None:
+    """The CANN soc_version of ``device``, or ``None`` when unknown or unrecorded."""
+    npu = getattr(torch, "npu", None)
+    if npu is None:
+        return None
+    try:
+        index = getattr(device, "index", None)
+        if index is None:
+            index = npu.current_device()
+        properties = npu.get_device_properties(index)
+    except Exception:
+        return None
+    return npu_soc.of(getattr(properties, "name", None))
 
 
 def opted_in() -> bool:
@@ -300,8 +321,10 @@ def _direct_chunk(
     op returns ``[B, T, H, V]`` with the state in ``[B, H, K, V]``.
     """
     direct = available_direct()
-    if direct is None or not _direct_eligible(
-        query, key, value, g, beta, initial_state
+    if (
+        direct is None
+        or _device_soc(query.device) not in _DIRECT_MEASURED
+        or not _direct_eligible(query, key, value, g, beta, initial_state)
     ):
         return None
     query_b = _l2_normalize(query.transpose(1, 2))

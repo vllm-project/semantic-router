@@ -308,6 +308,7 @@ class GatedAttention(nn.Module):
         rotary: tuple[torch.Tensor, torch.Tensor],
         branches: Branches | StaticBranches,
         memory: Memory,
+        kernels: KernelSet,
     ) -> torch.Tensor:
         """``forward`` over a branched layout's block rows alone, their states' keys and values from ``memory``."""
         input_shape = hidden_states.shape[:-1]
@@ -326,6 +327,7 @@ class GatedAttention(nn.Module):
             memory,
             groups=self.groups,
             scaling=self.scaling,
+            allow_approximate=kernels.allows("sdpa"),
         )
         output = output.reshape(*input_shape, -1).contiguous()
         output = output * torch.sigmoid(gate.reshape(*input_shape, -1))
@@ -431,7 +433,9 @@ class Qwen3_5Layer(nn.Module):
                 self.linear_attn, normed, branches, memory, kernels
             )
         else:
-            mixed = self.self_attn.forward_questions(normed, rotary, branches, memory)
+            mixed = self.self_attn.forward_questions(
+                normed, rotary, branches, memory, kernels
+            )
         hidden_states = hidden_states + mixed
         out: torch.Tensor = hidden_states + self.mlp(
             self.post_attention_layernorm(hidden_states)

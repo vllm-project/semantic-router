@@ -66,11 +66,14 @@ Status: **measured on Ascend 910_9362 (199), CANN 9.1.0, torch_npu 2.10.0.post4*
   `F.normalize` chain becomes one fused op), the op takes head-major strided
   views with `layout="BNSD"` and `chunk_size=64`, and `use_qk_l2norm_in_kernel`
   is left false because the CANN 9.1.0 workspace check rejects the in-kernel
-  l2norm flag with `161002` on this SoC. `npu.py` accepts a direct-op-only
-  install, `_probe` exercises the direct path with the l2norm flag the callers
-  request, and any ineligible input or missing op keeps the wrapper/reference
-  path. `chunk_size=128` was measured and rejected: it moved the 60-request
-  label-diff noul/score leaves by up to 0.063 and flipped one score leaf.
+  l2norm flag with `161002` on this SoC. The direct path is measured on
+  `ascend910_93` alone: other measured SoCs (`ascend950dt`, `ascend910b`) keep
+  the previous wrapper until their direct-path parity is recorded. `npu.py`
+  accepts a direct-op-only install, `_probe` exercises the direct path with the
+  l2norm flag the callers request, and any ineligible input or missing op keeps
+  the wrapper/reference path. `chunk_size=128` was measured and rejected: it
+  moved the 60-request label-diff noul/score leaves by up to 0.063 and flipped
+  one score leaf.
 - **P5 — tokenize long state prompts in exact parallel chunks.**
   The host gap is almost entirely `tokenize` (Server-Timing: 43.5 / 86.5 /
   169.3 ms at 16k/32k/64k; forward minus profiled ops is only +10 / -4 / -11
@@ -226,11 +229,17 @@ Every approximate slot stays off by default: `rms_norm_weighted`,
 path) and `causal_conv1d` register only on the measured SoC behind
 `FLA_NPU_APPROXIMATE=1` and their self-tests; all require the family's
 `DtypePolicy.approximate_kernels` consent (`KernelSet.select`). Without them
-the reference kernels and the repeated q/k run unchanged. P4a's L2 normalize
-is part of the direct-op path inside the `chunk_gated_delta_rule` slot, so it
-inherits the same fla opt-in/consent gate; installs with only the wrapper,
-non-bf16 inputs, other head dims or shapes outside the op's guards keep the
-wrapper or reference path.
+the reference kernels and the repeated q/k run unchanged. Approximate kernels
+bound to norms and MLPs re-check `KernelSet.allows(slot)` at dispatch, so
+`generate()`'s temporary `allow_approximate=False` keeps greedy label text on
+the reference path even after load-time binding. Branched attention also passes
+`KernelSet.allows("sdpa")` through `common.attention` into its per-segment
+dispatch, so exact-only/batch-invariant or unconsenting models keep SDPA even
+with the opt-in set. P4a's L2 normalize is part of the direct-op path inside
+the `chunk_gated_delta_rule` slot, so it inherits the same fla opt-in/consent
+gate and the `ascend910_93` direct-path restriction; installs with only the
+wrapper, non-bf16 inputs, other head dims or shapes outside the op's guards
+keep the wrapper or reference path.
 
 ## Tests
 
@@ -241,8 +250,11 @@ heads (expanded for ungrouped rules, unexpanded for the fla wrapper, expanded
 in the reference fallback), the NLC convolution wrapper's layout/fallbacks
 and registration, the channels-last whole-run path, the direct chunk op
 (loader, fused L2 normalize gamma/eps, head-major views, chunk 64, the
-l2norm-flag guard and wrapper fallback), and exact parallel chunked
-tokenization (ids/offsets, state split, no-space fallback, over-limit None).
+l2norm-flag guard, wrapper fallback on other measured SoCs, and the
+ascend910_93 device guard), bound approximate-norm dispatch and `generate()`
+fallback, branch attention's `allow_approximate` propagation, and exact
+parallel chunked tokenization (ids/offsets, state split, no-space fallback,
+over-limit None).
 On CPU in the vllm-ascend image: `test_npu_fla.py + test_state_once.py +
 test_npu_accelerator.py + test_npu_fused.py + test_rms_norm.py +
 test_npu_attention.py + test_packed_forwards.py` give **194 passed, 18

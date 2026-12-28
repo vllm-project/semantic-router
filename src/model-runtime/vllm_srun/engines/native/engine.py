@@ -16,7 +16,7 @@ import torch
 from torch import nn
 
 from ...accel import onednn, zentorch
-from ...accel.kernels import CONTIGUOUS
+from ...accel.kernels import CONTIGUOUS, KernelSet
 from ...accel.transposed_linear import TransposedLinear
 from ...plugins.base import (
     Accelerator,
@@ -198,6 +198,26 @@ def language_model_head(backbone: nn.Module, spec: ModelSpec) -> torch.Tensor | 
     return grafted
 
 
+def _bound_kernel(kernels: KernelSet, name: str) -> Callable[..., Any] | None:
+    """The kernel ``name``, re-checking permission when an approximate one runs.
+
+    Exact kernels stay direct; an approximate selection returns ``None`` when
+    ``kernels.allows(name)`` turns false at dispatch (``generate`` clears it for
+    its greedy label text), so the module's reference fallback runs.
+    """
+    try:
+        kernel = kernels.select(name)
+    except KeyError:
+        return None
+    if kernel.exact:
+        return kernel.fn
+
+    def dispatch(*args: Any, **kwargs: Any) -> Any:
+        return kernel.fn(*args, **kwargs) if kernels.allows(name) else None
+
+    return dispatch
+
+
 class NativeEngineModel(EngineModel):
     spec: ModelSpec
 
@@ -324,16 +344,12 @@ class NativeEngineModel(EngineModel):
             and self.kernels.select("geglu").variant == CONTIGUOUS
             and self._packed_invariant()
         )
-        normalize = self.kernels("rms_norm")
-        weighted = (
-            self.kernels("rms_norm_weighted")
-            if self.kernels.has("rms_norm_weighted")
-            else None
-        )
-        add_normalize = (
-            self.kernels("add_rms_norm") if self.kernels.has("add_rms_norm") else None
-        )
-        swiglu = self.kernels("swiglu") if self.kernels.has("swiglu") else None
+        normalize = _bound_kernel(self.kernels, "rms_norm")
+        if normalize is None:
+            raise KeyError("no kernel registered for 'rms_norm' on this device")
+        weighted = _bound_kernel(self.kernels, "rms_norm_weighted")
+        add_normalize = _bound_kernel(self.kernels, "add_rms_norm")
+        swiglu = _bound_kernel(self.kernels, "swiglu")
         if swiglu is not None and not self.gated:
             for module in self.stacks().values():
                 for mlp in module.modules():

@@ -747,7 +747,14 @@ def _gated_attention(
     if memory is not None:
         assert is_branches(mask)
         out = question_attention(
-            q, k, v, mask, memory, groups=m.groups, scaling=m.scaling
+            q,
+            k,
+            v,
+            mask,
+            memory,
+            groups=m.groups,
+            scaling=m.scaling,
+            allow_approximate=kernels.allows("sdpa"),
         )
     else:
         out = attention(kernels, q, k, v, mask, groups=m.groups, scaling=m.scaling)

@@ -226,3 +226,119 @@ def test_the_invariant_variant_answers_each_row_the_same_in_any_batch(columns, s
     assert normalize(x[:0], EPS).shape == (0, columns)
     padded = normalize(x[: 4 * 64].view(4, 64, columns), EPS)
     assert torch.equal(padded[0, :16], alone)
+
+
+def test_bound_approximate_norm_rechecks_permission_at_dispatch():
+    """An approximate norm selected at load stops when ``allows`` turns false."""
+    from vllm_srun.accel.kernels import Kernel, reference_kernels
+    from vllm_srun.engines.native.engine import _bound_kernel
+
+    kernels = reference_kernels("npu:0")
+    calls = []
+
+    def approximate(value, gamma, eps):
+        calls.append(1)
+        return torch.zeros_like(value)
+
+    kernels.register(
+        Kernel("rms_norm_weighted", approximate, "torch-npu-fused", exact=False)
+    )
+    kernels.consent(True)
+    generator = torch.Generator().manual_seed(1)
+    x = torch.randn(3, 5, 16, generator=generator).to(torch.bfloat16)
+    module = RMSNorm(16, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    module.normalize_weighted = _bound_kernel(kernels, "rms_norm_weighted")
+    with torch.no_grad():
+        got = module(x)
+    assert calls == [1]
+    assert torch.equal(got, torch.zeros_like(x))
+    kernels.allow_approximate = False
+    with torch.no_grad():
+        fallback = module(x)
+    assert calls == [1]
+    assert torch.equal(fallback, transformers_norm("rms", x, module.weight, None))
+
+
+def test_approximate_normalize_falls_back_when_permission_cleared():
+    """A bound approximate ``rms_norm`` (not weighted) also falls back to the reference."""
+    from vllm_srun.accel.kernels import Kernel, reference_kernels
+    from vllm_srun.engines.native.engine import _bound_kernel
+
+    kernels = reference_kernels("npu:0")
+    calls = []
+
+    def approximate(x, eps):
+        calls.append(1)
+        return torch.zeros_like(x)
+
+    kernels.register(Kernel("rms_norm", approximate, "torch-npu-fused", exact=False))
+    kernels.consent(True)
+    generator = torch.Generator().manual_seed(2)
+    x = torch.randn(3, 5, 16, generator=generator).to(torch.bfloat16)
+    module = RMSNorm(16, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    module.normalize = _bound_kernel(kernels, "rms_norm")
+    kernels.allow_approximate = False
+    with torch.no_grad():
+        fallback = module(x)
+    assert calls == []
+    assert torch.equal(fallback, transformers_norm("rms", x, module.weight, None))
+
+
+def test_generate_clears_a_bound_approximate_norm(monkeypatch):
+    """``generate()`` disables a load-time bound approximate norm for greedy label text."""
+    import threading
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from vllm_srun.accel.kernels import Kernel, reference_kernels
+    from vllm_srun.engines.native import engine
+    from vllm_srun.engines.native.models.qwen3_5 import Qwen3_5Backbone
+
+    kernels = reference_kernels("npu:0")
+    calls = []
+
+    def approximate(value, gamma, eps):
+        calls.append(1)
+        return torch.zeros_like(value)
+
+    kernels.register(
+        Kernel("rms_norm_weighted", approximate, "torch-npu-fused", exact=False)
+    )
+    kernels.consent(True)
+    module = RMSNorm(16, EPS)
+    module.normalize_weighted = engine._bound_kernel(kernels, "rms_norm_weighted")
+    x = torch.zeros(1, 16, dtype=torch.bfloat16)
+    backbone = Qwen3_5Backbone.__new__(Qwen3_5Backbone)
+    object.__setattr__(backbone, "split", None)
+    model = engine.NativeEngineModel.__new__(engine.NativeEngineModel)
+    model.gate = SimpleNamespace(on=lambda _a: nullcontext())
+    model.lm_head = torch.zeros(4, 4)
+    model.device = torch.device("cpu")
+    model.backbone = backbone
+    model._backbone_lock = threading.Lock()
+    model.threads_resolver = None
+    model._cpu_threads = torch.get_num_threads()
+    model.autocast = nullcontext
+    model.kernels = kernels
+    seen = []
+
+    def fake_greedy(*_a, **_kw):
+        with torch.no_grad():
+            module(x)
+        seen.append(kernels.allow_approximate)
+        return [[1, 2]]
+
+    monkeypatch.setattr("vllm_srun.engines.native.engine.greedy", fake_greedy)
+    assert model.generate([[1]], max_new_tokens=2, eos_token_id=2, pad_token_id=0) == [
+        [1, 2]
+    ]
+    assert seen == [False]
+    assert calls == []
+    assert kernels.allow_approximate is True
+    with torch.no_grad():
+        module(x)
+    assert len(calls) == 1

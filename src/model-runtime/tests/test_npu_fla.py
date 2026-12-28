@@ -563,6 +563,7 @@ def test_direct_chunk_runs_the_composite_op_with_fused_l2norm(monkeypatch):
 
     monkeypatch.setattr(npu_fla, "_CACHE", {"direct": fake_direct})
     monkeypatch.setattr(npu_fla, "_direct_eligible", lambda *args: True)
+    monkeypatch.setattr(npu_fla, "_device_soc", lambda _device: "ascend910_93")
     monkeypatch.setattr(
         npu_fla, "_l2_module", lambda: SimpleNamespace(npu_rms_norm=fake_rms_norm)
     )
@@ -638,7 +639,44 @@ def test_direct_path_falls_back_when_l2norm_is_unavailable(fake_wrapper, monkeyp
         npu_fla, "_CACHE", {"direct": fake_direct, "wrapper": recording_wrapper}
     )
     monkeypatch.setattr(npu_fla, "_direct_eligible", lambda *args: True)
+    monkeypatch.setattr(npu_fla, "_device_soc", lambda _device: "ascend910_93")
     monkeypatch.setattr(npu_fla, "_l2_module", lambda: None)
+    torch.manual_seed(0)
+    batch, time, heads, dim = 1, 8, 32, 128
+    query = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    key = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    value = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)
+    g = torch.randn(batch, time, heads)
+    beta = torch.randn(batch, time, heads)
+    output, _ = npu_fla.chunk_gated_delta_rule(
+        query, key, value, g, beta, use_qk_l2norm_in_kernel=True
+    )
+    assert output.shape == (batch, time, heads, dim)
+    assert direct_calls == []
+    assert len(wrapper_calls) == 1
+
+
+@pytest.mark.parametrize("soc", ["ascend950dt", "ascend910b"])
+def test_direct_path_stays_on_the_wrapper_on_other_measured_socs(
+    fake_wrapper, monkeypatch, soc
+):
+    """The direct path is only measured on ascend910_93; other SoCs keep the wrapper."""
+    direct_calls: list[tuple] = []
+    wrapper_calls: list[tuple] = []
+
+    def fake_direct(*args, **kwargs):
+        direct_calls.append(args)
+        raise AssertionError("direct path must not run on an unmeasured direct SoC")
+
+    def recording_wrapper(q, k, v, g=None, beta=None, scale=None, **kw):
+        wrapper_calls.append((q, k, v))
+        return fake_flash_gated_delta_rule(q, k, v, g=g, beta=beta, scale=scale, **kw)
+
+    monkeypatch.setattr(
+        npu_fla, "_CACHE", {"direct": fake_direct, "wrapper": recording_wrapper}
+    )
+    monkeypatch.setattr(npu_fla, "_direct_eligible", lambda *args: True)
+    monkeypatch.setattr(npu_fla, "_device_soc", lambda _device: soc)
     torch.manual_seed(0)
     batch, time, heads, dim = 1, 8, 32, 128
     query = torch.randn(batch, time, heads, dim, dtype=torch.bfloat16)

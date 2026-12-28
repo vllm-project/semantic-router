@@ -38,7 +38,9 @@ class RMSNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
-        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor | None] = (
+            rms_norm_ref
+        )
         self.normalize_weighted: (
             Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
         ) = None
@@ -58,8 +60,10 @@ class RMSNorm(nn.Module):
             if out is not None:
                 return out
         input_dtype = hidden_states.dtype
-        hidden_states = self.normalize(hidden_states, self.variance_epsilon)
-        return self.weight * hidden_states.to(input_dtype)
+        normalized = self.normalize(hidden_states, self.variance_epsilon)
+        if normalized is None:
+            normalized = rms_norm_ref(hidden_states, self.variance_epsilon)
+        return self.weight * normalized.to(input_dtype)
 
 
 class ZeroCenteredRMSNorm(nn.Module):
@@ -69,7 +73,9 @@ class ZeroCenteredRMSNorm(nn.Module):
         super().__init__()
         self.eps = eps
         self.weight = nn.Parameter(torch.zeros(dim))
-        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor | None] = (
+            rms_norm_ref
+        )
         self.normalize_weighted: (
             Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
         ) = None
@@ -91,6 +97,8 @@ class ZeroCenteredRMSNorm(nn.Module):
             if out is not None:
                 return out
         output = self.normalize(x, self.eps)
+        if output is None:
+            output = rms_norm_ref(x, self.eps)
         output = output * (1.0 + self.weight.float())
         return output.type_as(x)
 
@@ -113,7 +121,9 @@ class GatedRMSNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
-        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor | None] = (
+            rms_norm_ref
+        )
         self.normalize_weighted: (
             Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor | None] | None
         ) = None
@@ -145,8 +155,10 @@ class GatedRMSNorm(nn.Module):
                     return fused
             hidden_states = weighted
         else:
-            hidden_states = self.normalize(hidden_states, self.variance_epsilon)
-            hidden_states = self.weight * hidden_states.to(input_dtype)
+            normalized = self.normalize(hidden_states, self.variance_epsilon)
+            if normalized is None:
+                normalized = rms_norm_ref(hidden_states, self.variance_epsilon)
+            hidden_states = self.weight * normalized.to(input_dtype)
         hidden_states = hidden_states * F.silu(gate.to(torch.float32))
         return hidden_states.to(input_dtype)
 
@@ -317,7 +329,15 @@ def attention(
     if is_tree(mask):
         return tree_attention(query, key, value, mask, groups=groups, scaling=scaling)
     if is_branches(mask):
-        return branch_attention(query, key, value, mask, groups=groups, scaling=scaling)
+        return branch_attention(
+            query,
+            key,
+            value,
+            mask,
+            groups=groups,
+            scaling=scaling,
+            allow_approximate=kernels.allows("sdpa"),
+        )
     if is_packed(mask):
         return packed_attention(
             kernels, query, key, value, mask, groups=groups, scaling=scaling
