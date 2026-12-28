@@ -214,18 +214,52 @@ def test_reused_native_requests_cannot_charge_two_holdout_assignments():
         check_distinct_request_usage({"baseline": [shared], "method": [shared]})
 
 
-def test_ambiguous_usage_cannot_pass_a_strong_request_objective():
+def _strong_usage_status(parent, candidate):
     goal = objectives.objective(
         "preserve_quality_reduce_strong_usage", objectives.BUILTINS
     )
+    return objectives.assess(
+        goal, [episode(usage=parent)], [episode(usage=candidate)], "large"
+    )["status"]
 
+
+def test_dispatch_only_checks_supplied_replay_against_the_selected_model():
+    parent = receipt(native=native("large"))
+    replay = lines({"id": "r", "selected_model": "large"})
+
+    def dispatch(model, pinned=replay):
+        start, response = map(json.loads, dsh(model).splitlines())
+        return receipt(dsh=lines(start, {**response, "replay_id": "r"}), replay=pinned)
+
+    matching = dispatch("large")
+    assert matching["requests_complete"]
+    assert _strong_usage_status(parent, matching) == "not_met"
+    for conflict in (
+        dispatch("small"),
+        dispatch("small", b"broken"),
+        dispatch("small", b""),
+    ):
+        assert not conflict["requests_complete"]
+        assert _strong_usage_status(parent, conflict) == "insufficient_evidence"
+
+
+def test_native_only_replay_ids_must_be_unique_on_the_parent():
+    first = json.loads(native("large"))
+    second = {**first, "request_id": "other"}
+    candidate = receipt(native=native("large"))
+    duplicate = receipt(native=lines(first, second))
+    assert not duplicate["requests_complete"]
+    assert _strong_usage_status(duplicate, candidate) == "insufficient_evidence"
+
+    second["response_headers"] = {**first["response_headers"], "x-vsr-replay-id": "r2"}
+    distinct = receipt(native=lines(first, second))
+    assert distinct["requests_complete"]
+    assert _strong_usage_status(distinct, candidate) == "met"
+
+
+def test_ambiguous_usage_cannot_pass_a_strong_request_objective():
     def assess(log):
-        return objectives.assess(
-            goal,
-            [episode(usage=receipt(native=native("large")))],
-            [episode(usage=log)],
-            "large",
-        )["status"]
+        return _strong_usage_status(receipt(native=native("large")), log)
 
     assert assess(receipt(dsh=dsh("large"), native=native("large"))) == "not_met"
     assert (

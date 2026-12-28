@@ -107,26 +107,26 @@ def _dispatches(rows):
                     cache_read_tokens=_count(usage.get("cache_read_input_tokens")),
                     cache_write_tokens=_count(usage.get("cache_creation_input_tokens")),
                 )
+    return _unique_calls(list(calls.values()))
+
+
+def _unique_calls(calls):
+    """Each supplied request or replay ID can identify only one call per attempt."""
     for name in ("request_id", "replay_id"):
-        ids = [c[name] for c in calls.values() if c.get(name)]
-        if not all(isinstance(k, str) for k in ids) or len(set(ids)) != len(ids):
+        ids = [c[name] for c in calls if c.get(name) not in (None, "")]
+        if not all(isinstance(k, str) and k.strip() for k in ids):
             return None
-    return list(calls.values())
+        if len(set(ids)) != len(ids):
+            return None
+    return calls
 
 
 def _native_requests(rows):
     calls = []
-    seen = set()
     for row in rows:
         identity = row.get("request_id")
-        if (
-            not isinstance(identity, str)
-            or not identity
-            or identity in seen
-            or "event" in row
-        ):
+        if not isinstance(identity, str) or not identity or "event" in row:
             return None
-        seen.add(identity)
         headers = row.get("response_headers") or {}
         if not isinstance(headers, dict):
             return None
@@ -144,7 +144,7 @@ def _native_requests(rows):
             cache_write_tokens=_count(row.get("cache_creation_tokens")),
         )
         calls.append(call)
-    return calls
+    return _unique_calls(calls)
 
 
 def _provider_calls(calls, native, provider, config):
@@ -281,14 +281,13 @@ def _join_replay(calls, rows, version):
     index = {}
     for row in rows:
         key = row.get("id")
-        if key:
+        if isinstance(key, str) and key:
             index[key] = row if key not in index else None
-    ids = Counter(c.get("replay_id") for c in calls)
     verified = True
     for call in calls:
         key = call.get("replay_id")
         row = index.get(key)
-        if not row or ids[key] != 1 or row.get("selected_model") != call["model"]:
+        if not row or row.get("selected_model") != call["model"]:
             verified = False
             continue
         cache = row.get("provider_cache") or {}
@@ -551,12 +550,13 @@ def receipt(
                 status = "native_dispatch_mismatch"
             else:
                 calls, status = merged, "native_receipts"
-                if replay is not None:
-                    replay_rows = _rows(replay)
-                    if replay_rows is None:
-                        status = "unreadable_router_replay"
-                    elif not _join_replay(calls, replay_rows, config):
-                        status = "unverified_router_replay"
+    # A pinned replay must agree with the final calls, even without a native log.
+    if replay is not None and status in ("dispatch_receipts", "native_receipts"):
+        replay_rows = _rows(replay)
+        if replay_rows is None:
+            status = "unreadable_router_replay"
+        elif not _join_replay(calls, replay_rows, config):
+            status = "unverified_router_replay"
     for call in calls or []:
         call["role"] = (roles or {}).get(call["model"])
         if (

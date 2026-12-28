@@ -112,8 +112,8 @@ class RunnerEnv:
     """Process-level environment for one candidate evaluation.
 
     Gateway and management ports are allocated per trial and patched into a
-    copy of the candidate config (see _patch_ports), so they can never collide
-    with an unrelated process or a stale router on the defaults. The mock
+    copy of the candidate config (see _patch_ports) to avoid stale listeners
+    on the default ports and collisions within the trial. The mock
     backend keeps an explicit port: configs that point at it must reference
     the same one.
     """
@@ -140,14 +140,26 @@ def _http_json(url: str, timeout: float = 10.0) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
+def _free_ports(count: int, backend_port: int | None = None) -> list[int]:
+    """Keep sockets bound together so the kernel cannot recycle a port within a boot."""
+    ports = []
+    with contextlib.ExitStack() as held:
+        while len(ports) < count:
+            sock = held.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            if port != backend_port:
+                ports.append(port)
+    return ports
+
+
 def _free_port() -> int:
-    """Reserve an ephemeral TCP port (bind-and-release race is negligible)."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+    return _free_ports(1)[0]
 
 
-def _patch_ports(candidate_config: Path, work_dir: Path) -> tuple[Path, int, int]:
+def _patch_ports(
+    candidate_config: Path, work_dir: Path, *, backend_port: int | None = None
+) -> tuple[Path, int, int]:
     """Copy the candidate config into work_dir with per-trial ports patched in.
 
     The router binds its gateway listener(s) from the config, so the fixed
@@ -160,19 +172,17 @@ def _patch_ports(candidate_config: Path, work_dir: Path) -> tuple[Path, int, int
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     config = yaml.safe_load(candidate_config.read_text(encoding="utf-8"))
-    router_port = 0
-    for listener in config.get("listeners") or []:
-        listener["port"] = _free_port()
-        if not router_port:
-            router_port = listener["port"]
-    if not router_port:
+    listeners = config.get("listeners")
+    if not listeners:
         raise RunnerError(
             f"candidate config has no gateway listeners: {candidate_config}"
         )
-    management_port = _free_port()
+    *gateway_ports, management_port = _free_ports(len(listeners) + 1, backend_port)
+    for listener, port in zip(listeners, gateway_ports, strict=True):
+        listener["port"] = port
     patched = work_dir / f"{candidate_config.name}.patched.yaml"
     patched.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    return patched, router_port, management_port
+    return patched, gateway_ports[0], management_port
 
 
 def _apply_session_ports(yaml_text: str, listener_ports: list[int]) -> str:
@@ -349,7 +359,7 @@ def probe_records(
     """
     env.work_dir.mkdir(parents=True, exist_ok=True)
     patched_config, router_port, management_port = _patch_ports(
-        Path(config), env.work_dir
+        Path(config), env.work_dir, backend_port=env.backend_port
     )
     management_url = f"http://127.0.0.1:{management_port}"
     router_url = f"http://127.0.0.1:{router_port}"
@@ -765,7 +775,7 @@ def probe_route_replay(
     """
     env.work_dir.mkdir(parents=True, exist_ok=True)
     patched_config, router_port, management_port = _patch_ports(
-        Path(config), env.work_dir
+        Path(config), env.work_dir, backend_port=env.backend_port
     )
     management_url = f"http://127.0.0.1:{management_port}"
     router_url = f"http://127.0.0.1:{router_port}"
@@ -1374,7 +1384,7 @@ class HotReloadSession:
         env = self.env
         env.work_dir.mkdir(parents=True, exist_ok=True)
         self.boot_config, router_port, management_port = _patch_ports(
-            self.boot_source, env.work_dir
+            self.boot_source, env.work_dir, backend_port=env.backend_port
         )
         boot_text = self.boot_config.read_text(encoding="utf-8")
         boot_yaml = yaml.safe_load(boot_text)
