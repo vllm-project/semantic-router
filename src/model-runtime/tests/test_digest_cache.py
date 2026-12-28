@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import stat
+import time
 from functools import partial
 from pathlib import Path
 
@@ -121,6 +122,18 @@ def test_every_change_to_a_file_is_hashed_again(cache, tmp_path, change):
     path = tmp_path / "weights.bin"
     path.write_bytes(os.urandom(1 << 20))
     sha256_file(path)
+    # The fixture disables the recent-write guard. Wait for a distinguishable
+    # ctime on this filesystem before applying the one mutation under test.
+    previous = path.stat().st_ctime_ns
+    probe = tmp_path / "clock"
+    deadline = time.monotonic() + 3
+    while True:
+        probe.touch()
+        if probe.stat().st_ctime_ns > previous:
+            break
+        if time.monotonic() >= deadline:
+            pytest.fail("temporary filesystem ctime did not advance within 3 seconds")
+        time.sleep(0.001)
     change(path)
     assert counted(lambda: sha256_file(path)) == (digest(path), 1, 0)
     assert counted(lambda: sha256_file(path)) == (digest(path), 0, 1)

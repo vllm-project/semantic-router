@@ -1,0 +1,66 @@
+# The mobius-1 decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
+# build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
+meta:
+  title: MOBIUS-1 (30B)
+  slug: mobius-1
+  provider: vLLM Semantic Router
+  description: MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and
+    answers every question from that reading with calibrated probabilities, and its extension packages verify answers,
+    extract values, name relations, find spans and locate things in images and videos on the System One API.
+  date_added: '2026-12-23'
+  date_updated: '2026-12-25'
+  tasks:
+  - decision
+  hardware:
+    cpu: unverified
+    amd: verified
+    nvidia: unverified
+model:
+  model_id: vllm-sr/mobius-1
+  family: mobius
+  install:
+    docker:
+      image: ghcr.io/vllm-project/semantic-router/vllm-sr
+    pip:
+      command: pip install vllm-sr
+serving:
+  amd:
+    args:
+    - --platform
+    - rocm
+    - --max-num-batched-tokens
+    - '16384'
+    - --max-num-seqs
+    - '1024'
+    device: rocm:0
+    replicas: true
+    validated_on:
+    - mi300x
+    - mi325x
+variants:
+  default:
+    precision: bf16
+records:
+- source: src/model-runtime/docs/records/rocm-mobius-1-parity.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x
+  - mi325x
+- source: src/model-runtime/docs/records/rocm-mobius-1-throughput.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x
+- source: src/model-runtime/docs/records/rocm-mobius-1-many-questions.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x
+  - mi325x

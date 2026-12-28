@@ -38,7 +38,6 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
   useCopy,
 } from '../ui'
 import type { ModelHealth } from '../utils/modelHealthApi'
@@ -544,8 +543,7 @@ export default function ConfigPageModelSheet(props: ConfigPageModelSheetProps) {
               <DropdownMenuContent align="end" className="w-52">
                 <DropdownMenuItem
                   onSelect={() => {
-                    copy(model.name)
-                    toast.success('Model name copied')
+                    void copy(model.name, { success: 'Model name copied' })
                   }}
                 >
                   <Copy />

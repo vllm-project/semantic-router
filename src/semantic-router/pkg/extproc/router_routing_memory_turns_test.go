@@ -214,3 +214,37 @@ func TestAReplayRunLinksItsRoutingMemory(t *testing.T) {
 		require.Equal(t, routingMemorySessionRef(summary.SessionID), summary.RoutingMemoryRef)
 	}
 }
+
+// A response-cache hit made no provider call: its turn costs nothing, reads
+// and saves nothing from a provider's prompt cache and is no counterfactual
+// regret, though it stays one of the turn's requests. The turn after it is
+// priced as before.
+func TestTheRoutingMemoryCountsNoSpendForAResponseCacheHit(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
+		"sonnet": {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: 1, CachedInputPer1M: 0.1, CompletionPer1M: 1000}},
+	}}}}
+	tokens := func(n int) *int { return &n }
+	free, start := 0.0, time.Now().Add(-time.Minute).UTC()
+	records := []routerreplay.RoutingRecord{
+		{
+			ID: "hit", SessionID: "s", TurnIndex: 0, Timestamp: start, Recipe: "agent", Decision: "work", SelectedModel: "sonnet",
+			FromCache: true, ActualCost: &free, PromptTokens: tokens(1000), CachedPromptTokens: tokens(500), CompletionTokens: tokens(1000),
+		},
+		{
+			ID: "paid", SessionID: "s", TurnIndex: 1, Timestamp: start.Add(time.Second), Recipe: "agent", Decision: "work", SelectedModel: "sonnet",
+			PromptTokens: tokens(1000), CompletionTokens: tokens(1),
+		},
+	}
+
+	view := router.buildRoutingMemoryView("s", records)
+
+	require.Len(t, view.Turns, 2)
+	hit := view.Turns[0]
+	require.Zero(t, hit.Cost.Total)
+	require.Zero(t, hit.Counterfactual.AlwaysKeep.Cost)
+	require.Equal(t, 1, hit.Requests)
+	require.InDelta(t, 0.002, view.Turns[1].Cost.Total, 1e-12)
+	require.InDelta(t, 0.002, view.Summary.CostUSD.Actual, 1e-12)
+	require.Zero(t, view.Summary.Cache.ReadTokens)
+	require.Zero(t, view.Summary.Cache.SavingsUSD)
+}

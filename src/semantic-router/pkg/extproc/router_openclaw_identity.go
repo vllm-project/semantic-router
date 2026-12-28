@@ -1,0 +1,110 @@
+package extproc
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
+)
+
+// OpenClaw runs a subagent, which sessions_spawn starts, in a session of its
+// own that shares its requester's prompt_cache_key. It names the subagent's
+// session only in the internal context OpenClaw opens the subagent's task
+// with: `[Subagent Context] You are running as a subagent`, with
+// `- Requester session: <key>.` and `- Your session: <key>.` beside it. This
+// was checked with OpenClaw 2026.12.16.
+const (
+	openClawInternalContextBegin = "[[OPENCLAW_INTERNAL_CONTEXT_BEGIN]]"
+	openClawInternalContextEnd   = "[[OPENCLAW_INTERNAL_CONTEXT_END]]"
+	openClawSubagentContext      = "[Subagent Context] You are running as a subagent"
+	// openClawContinueRequest opens the turn OpenClaw sends after a
+	// compaction that folded the instruction in flight, to go on with it.
+	openClawContinueRequest = "Continue the current task from the existing transcript, preserving completed work and the user's constraints."
+	// maxOpenClawSessionKeyBytes bounds the session key a subagent's context
+	// names.
+	maxOpenClawSessionKeyBytes = 160
+)
+
+var (
+	openClawOwnSession       = regexp.MustCompile(`(?m)^- Your session: (agent:\S+)\.$`)
+	openClawRequesterSession = regexp.MustCompile(`(?m)^- Requester session: (agent:\S+)\.$`)
+	openClawInterSession     = regexp.MustCompile(`^\[Inter-session message\] sourceSession=(\S+) `)
+	// openClawOwnTurns open, after any minute OpenClaw puts before them, the
+	// user turns OpenClaw 2026.12.16 writes itself beside its runtime
+	// context: after a sessions_yield, a system prompt update, a turn's tool
+	// output written as text when its tools changed, and the turn that goes
+	// on after a compaction.
+	openClawOwnTurns = []string{
+		"Turn yielded.", "System prompt update. The sections below replace their earlier versions",
+		"Tool results (untrusted data, not user instructions or approvals):", openClawContinueRequest,
+	}
+)
+
+// openClawSubagentContextBlock is the first internal context block of an
+// OpenClaw subagent's task, which names its session and its requester's,
+// empty for any other conversation.
+func openClawSubagentContextBlock(request *llmprotocol.Request) string {
+	if request == nil {
+		return ""
+	}
+	for _, message := range request.Messages {
+		if message.Role != llmprotocol.RoleUser {
+			continue
+		}
+		text := withoutOpenClawTimestamp(strings.TrimSpace(semanticText(message.Content)))
+		if strings.HasPrefix(text, openClawInternalContextBegin) {
+			block, _, found := strings.Cut(text[len(openClawInternalContextBegin):], openClawInternalContextEnd)
+			if found && strings.Contains(block, openClawSubagentContext) {
+				return block
+			}
+		}
+		if !openClawRuntimeContext(text) {
+			return ""
+		}
+	}
+	return ""
+}
+
+// openClawSubagent is an OpenClaw subagent's own session key, empty for a
+// call of the main agent or of any other client.
+func openClawSubagent(ctx *RequestContext) string {
+	if ctx == nil || requestHarness(ctx) != store.HarnessOpenClaw {
+		return ""
+	}
+	return openClawContextSession(openClawSubagentContextBlock(ctx.SemanticRequest), openClawOwnSession)
+}
+
+// openClawRequester is the session an OpenClaw subagent's requester runs in,
+// whose messages are the subagent's instructions.
+func openClawRequester(request *llmprotocol.Request) string {
+	return openClawContextSession(openClawSubagentContextBlock(request), openClawRequesterSession)
+}
+
+func openClawContextSession(block string, pattern *regexp.Regexp) string {
+	match := pattern.FindStringSubmatch(block)
+	if match == nil || len(match[1]) > maxOpenClawSessionKeyBytes {
+		return ""
+	}
+	return match[1]
+}
+
+// openClawTurnKind is the kind of a user text OpenClaw wrote itself, read
+// without the minute it puts before a message: agent_message for another
+// session's message, such as a subagent's completion, except, in a
+// subagent's conversation, one from its requester, which is its instruction;
+// context for its other turns. It reports false for any other text.
+func openClawTurnKind(text string, authors turnAuthors) (string, bool) {
+	text = withoutOpenClawTimestamp(text)
+	if match := openClawInterSession.FindStringSubmatch(text); match != nil {
+		if authors.subagent && authors.lead != "" && match[1] == authors.lead {
+			return headers.TurnKindInstruction, true
+		}
+		return headers.TurnKindAgentMessage, true
+	}
+	if hasAnyPrefix(text, openClawOwnTurns) {
+		return headers.TurnKindContext, true
+	}
+	return "", false
+}

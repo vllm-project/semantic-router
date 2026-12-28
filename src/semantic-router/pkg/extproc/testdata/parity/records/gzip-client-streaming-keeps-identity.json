@@ -81,6 +81,7 @@
             "x-vsr-debug",
             "x-vsr-delegated-credential",
             "x-vsr-early-hints",
+            "x-vsr-finish-reason",
             "x-vsr-internal-auth",
             "x-vsr-kv-cache-id",
             "x-vsr-kv-mapper-id",

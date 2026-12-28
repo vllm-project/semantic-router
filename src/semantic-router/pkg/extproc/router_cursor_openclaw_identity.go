@@ -12,8 +12,15 @@ import (
 // Cursor sends the calls of a custom OpenAI base URL from its servers with
 // User-Agent Cursor/<version>. Its desktop's built-in browser carries
 // Cursor/<version> inside a browser agent, which is not the harness, so only
-// an agent that starts with it counts.
-const cursorUserAgentPrefix = "cursor/"
+// an agent that starts with it counts. Cursor's CLI, run as agent-cli-local
+// against a provider of your own, calls it itself with User-Agent
+// Cursor-CLI/<version> and names its chat in x-agent-id on every call, a
+// subagent's calls included (checked with Cursor CLI 2026.12.15).
+const (
+	cursorUserAgentPrefix    = "cursor/"
+	cursorCLIUserAgentPrefix = "cursor-cli/"
+	cursorCLISessionHeader   = headers.XAgentID
+)
 
 // OpenClaw sends the generic agent of the OpenAI SDK it calls through and
 // opens its system prompt with an HTML comment that names it, such as
@@ -46,7 +53,22 @@ func openClawRuntimeContext(text string) bool {
 }
 
 func isCursor(ctx *RequestContext) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent))), cursorUserAgentPrefix)
+	agent := strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent)))
+	return strings.HasPrefix(agent, cursorUserAgentPrefix) || strings.HasPrefix(agent, cursorCLIUserAgentPrefix)
+}
+
+// cursorCLISession is the chat a Cursor CLI call names in x-agent-id, empty
+// for any other client, Cursor's servers included, or a value too long to be one.
+func cursorCLISession(ctx *RequestContext) string {
+	agent := strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent)))
+	if !strings.HasPrefix(agent, cursorCLIUserAgentPrefix) {
+		return ""
+	}
+	session := strings.TrimSpace(headerValueCI(ctx, cursorCLISessionHeader))
+	if len(session) > maxHeaderSessionBytes {
+		return ""
+	}
+	return session
 }
 
 func isOpenClaw(ctx *RequestContext) bool {
@@ -58,7 +80,7 @@ func isOpenClaw(ctx *RequestContext) bool {
 	if strings.HasPrefix(strings.ToLower(instructions), openClawInstructionPrefix) {
 		return true
 	}
-	return len(request.Tools) == 0 && strings.HasPrefix(instructions, openClawCompactionPrompt) && openClawSession(ctx) != "" &&
+	return len(request.Tools) == 0 && strings.HasPrefix(instructions, contextSummarizationPrompt) && openClawSession(ctx) != "" &&
 		strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerValueCI(ctx, headers.UserAgent))), openClawUserAgentPrefix)
 }
 
@@ -67,9 +89,11 @@ func isOpenClaw(ctx *RequestContext) bool {
 const maxOpenClawSessionBytes = 128
 
 // openClawSession is the session OpenClaw names in prompt_cache_key when its
-// model entry turns prompt cache keys on: <session>:<compaction generation>
-// on an agent turn, the bare session on a compaction. Empty for any other
-// request, or a key too long to be a session id.
+// model entry turns prompt cache keys on: openclaw-<session hash> since
+// OpenClaw 2026.12.16, which its subagents share, and before it
+// <session>:<compaction generation> on an agent turn and the bare session on
+// a compaction. Empty for any other request, or a key too long to be a
+// session id.
 func openClawSession(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil {
 		return ""
@@ -77,6 +101,9 @@ func openClawSession(ctx *RequestContext) string {
 	session, _, _ := strings.Cut(strings.TrimSpace(ctx.SemanticRequest.PromptCacheKey), ":")
 	if session == "" || len(session) > maxOpenClawSessionBytes {
 		return ""
+	}
+	if strings.HasPrefix(session, "openclaw-") {
+		return session
 	}
 	return "openclaw-" + session
 }

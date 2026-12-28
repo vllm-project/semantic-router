@@ -49,7 +49,7 @@ func (r *OpenAIRouter) applyProtectionPreflight(input routerLearningInput) route
 		if input.ctx != nil {
 			input.ctx.VSRLearningSessionID = identity.memoryKey
 			input.ctx.VSRLearningConversationID = identity.declaredConversationID()
-			input.ctx.protectionKeyApart = identity.agentID != "" || identity.sideClass != ""
+			input.ctx.protectionKeyApart = identity.sideClass != ""
 		}
 	}
 	if mode == config.DecisionAdaptationModeBypass {
@@ -693,8 +693,9 @@ func (r *OpenAIRouter) protectionIdentity(
 		// or conversation key has, so the two can never collide.
 		components = append(components, "agent", agentID)
 	}
-	sideClass := protectionSideRequestClass(ctx)
+	sideClass, agentKey := protectionSideRequestClass(ctx), ""
 	if sideClass != "" {
+		agentKey = sessionKey(ctx, config.DefaultRecipeName, components...)
 		components = append(components, "class", sideClass)
 	}
 	identity := routerLearningIdentity{
@@ -710,6 +711,7 @@ func (r *OpenAIRouter) protectionIdentity(
 		agentID:             agentID,
 		agentHeader:         agentHeader,
 		sideClass:           sideClass,
+		agentKey:            agentKey,
 	}
 	r.continueCompactedConversation(ctx, &identity)
 	return identity, true

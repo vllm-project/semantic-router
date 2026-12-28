@@ -54,6 +54,9 @@ const (
 	// (/v1/images/generations), used to sink responses hosted image_generation
 	// requests to diffusion backends.
 	APIFormatImages = string(apiregistry.Images)
+	// APIFormatImageEdits selects the OpenAI Image Edits API dialect
+	// (POST /v1/images/edits) served by diffusion edit backends such as vLLM-Omni.
+	APIFormatImageEdits = string(apiregistry.ImageEdits)
 	// APIFormatSpeech selects the OpenAI Speech API dialect
 	// (POST /v1/audio/speech) served by TTS backends such as vLLM-Omni.
 	APIFormatSpeech = string(apiregistry.Speech)

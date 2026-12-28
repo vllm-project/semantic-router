@@ -1,3 +1,8 @@
+---
+title: Decisions
+description: "Decisions turn matched signals into a route: which models a request may use, in what order, and with which plugins."
+---
+
 # Decisions
 
 ## Overview
@@ -85,11 +90,52 @@ that:
 | `on_error` on a `systemone` condition | Resolves that one condition to `match` or `no_match`. It can't be combined with `rules.on_unknown`. |
 
 - The Router warns at startup about a `systemone` condition that sets neither.
+- It also warns about a `domain`, `complexity`, `safety` or other application
+  signal condition that a remote deployment answers. Such a condition can't set
+  `on_error`, so only `rules.on_unknown` covers it. `jailbreak` and `pii` rules
+  are left out: their own `on_unknown` decides them.
 - Applied policies appear in the `on_unknown` member of `x-vsr-trace` and in
   the `llm_decision_unknown_total{decision, policy}` metric.
 - `fail_request` returns a 503 with the code
   [`decision_unresolved`](../../api/router.md#routing-errors), and the
   Router's log line names the fix.
+
+### An instruction with no reading
+
+When the decision model's call fails or times out, or it answers nothing at
+or above a rule's threshold, a recipe's conditions on its `systemone` rules
+are left unmatched and the request matches only the catch-all decision, which
+routes it as that decision's kind of work. A recipe's `no_reading` holds such
+an instruction instead:
+
+```yaml
+recipes:
+  - name: agents
+    no_reading:
+      action: hold             # route (the default) or hold
+      rules: [role]            # optional; unset, every systemone rule the request asked
+      start: {decision: implement, model: claude-sonnet, reasoning_effort: medium}
+```
+
+- **When it applies.** A user instruction, not a tool turn, asked at least one
+  of `rules`, none of them gave a reading (an answer that matched, which a
+  fail-closed policy match is not), and the decision that matched is a
+  catch-all (`rules` omitted, or a root `AND` with no conditions). A decision
+  that matched on anything else, such as a keyword or a fail-closed guard,
+  routes as usual.
+- **Hold.** The instruction keeps the model and reasoning effort protection
+  holds for its session, on the decision it was held under, with no switch;
+  its tool turns hold it after. Replay records `session_action: stay` with the
+  reason `decision_unavailable`, the ladder move is `keep`, and
+  `signal_errors` names why the rules gave no reading.
+- **Start.** A session that holds no model, such as a new one, starts on
+  `start`: that decision, at the step its `model` and `reasoning_effort` name
+  among its `modelRefs`, else as the decision selects. Without `start` it
+  routes the catch-all decision as it matched. Replay records the reason
+  `decision_unavailable`.
+- **Requirements.** The hold reads protection's key
+  (`global.router.learning.protection`), so protection must be enabled and the
+  request must carry the identity protection keys on.
 
 Decision matching stays separate from:
 

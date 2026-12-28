@@ -3995,8 +3995,8 @@
     "/api/recipes/builtin": {
       "get": {
         "operationId": "listBuiltinRecipes",
-        "summary": "List the Recipes installed with vllm-sr",
-        "description": "Reads the bundles packaged with the Dashboard. Each decision states the distinct models it needs; a decision that responds without calling a backend has a null algorithm and needs none.",
+        "summary": "List the routing recipes installed with vllm-sr",
+        "description": "Reads the bundles packaged with the Dashboard. Each decision states the distinct models it needs; a decision that responds without calling a backend has a null algorithm and needs none. A recipe is set up with `vllm-sr serve --recipe \u003cid\u003e` and the Dashboard's recipe setup.",
         "tags": [
           "recipes"
         ],
@@ -4166,181 +4166,6 @@
         "x-vllm-sr-resource-owner": "config",
         "x-vllm-sr-audit-mode": "none",
         "x-vllm-sr-csrf": false,
-        "x-vllm-sr-schema-status": "typed"
-      }
-    },
-    "/api/recipes/builtin/compose": {
-      "post": {
-        "operationId": "composeBuiltinRecipe",
-        "summary": "Compose a built-in Recipe into the current config",
-        "description": "Returns the current config with the recipe added, each decision that calls a backend bound to its models, and an entrypoint for model_names. Nothing is written: save the result with POST /api/router/config/update. The installed vllm-sr CLI applies the binding rules and validates the result.",
-        "tags": [
-          "recipes"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          },
-          {
-            "sessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "description": "Installed recipe, model refs for each decision that calls a backend, and public model names",
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "bindings": {
-                    "nullable": true,
-                    "type": "object",
-                    "additionalProperties": {
-                      "nullable": true,
-                      "type": "array",
-                      "items": {
-                        "nullable": true,
-                        "type": "object",
-                        "additionalProperties": true
-                      }
-                    }
-                  },
-                  "bundle": {
-                    "type": "string"
-                  },
-                  "model_names": {
-                    "nullable": true,
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "recipe": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "bundle",
-                  "recipe",
-                  "bindings",
-                  "model_names"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Composed canonical config",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "nullable": true,
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "error invalid_request for a malformed body, or recipe_rejected with the CLI's reason, such as an unknown model, too few candidates, a recipe the config already contains, or a public name in use",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error",
-                    "message"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "JSON when the Dashboard is read-only (error readonly_mode); text when the caller lacks the permission or the origin or CSRF check failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error",
-                    "message"
-                  ]
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request exceeds 64 KiB",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "The installed vllm-sr package could not run the composition",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error",
-                    "message"
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "x-vllm-sr-permission": "config.write",
-        "x-vllm-sr-sensitivity": "sensitive",
-        "x-vllm-sr-resource-owner": "config",
-        "x-vllm-sr-audit-mode": "none",
-        "x-vllm-sr-csrf": true,
-        "x-vllm-sr-max-body-bytes": 65536,
         "x-vllm-sr-schema-status": "typed"
       }
     },
@@ -7439,6 +7264,196 @@
         "x-vllm-sr-schema-status": "typed"
       }
     },
+    "/api/setup/harnesses": {
+      "get": {
+        "operationId": "listSetupHarnesses",
+        "summary": "The agent harnesses vllm-sr connect sets up",
+        "description": "Every harness the installed vllm-sr package connects, as a recipe's setup lists them, with its support level, connect command and a note on what it writes; with or without a recipe being set up.",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The harnesses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "harnesses": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "command": {
+                            "type": "string"
+                          },
+                          "docs": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "launch": {
+                            "type": "string"
+                          },
+                          "level": {
+                            "type": "string"
+                          },
+                          "note": {
+                            "type": "string"
+                          },
+                          "router_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "undo": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "command"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "harnesses"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
     "/api/setup/import-remote": {
       "post": {
         "operationId": "importRemoteSetupConfig",
@@ -7817,6 +7832,3859 @@
         "x-vllm-sr-schema-status": "typed"
       }
     },
+    "/api/setup/recipe": {
+      "get": {
+        "operationId": "getRecipeSetup",
+        "summary": "The recipe being set up",
+        "description": "The recipe's decisions and model slots with the style's recommendations, the connections (never their keys), the bindings, the test results, and the readiness of every decision.",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The recipe's document, the user's connections and bindings, and the activation rule applied to them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bindings": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "api_format": {
+                            "type": "string"
+                          },
+                          "catalog": {
+                            "type": "string"
+                          },
+                          "connection": {
+                            "type": "string"
+                          },
+                          "facts": {
+                            "type": "object",
+                            "properties": {
+                              "capabilities": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "context_window_size": {
+                                "type": "integer"
+                              },
+                              "display_name": {
+                                "type": "string"
+                              },
+                              "max_output_tokens": {
+                                "type": "integer"
+                              },
+                              "modalities": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "input": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "output": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "facts_from": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "connection",
+                          "model",
+                          "facts"
+                        ]
+                      }
+                    },
+                    "connections": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "base_url": {
+                            "type": "string"
+                          },
+                          "decision_models": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "has_credential": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "list_error": {
+                            "type": "string"
+                          },
+                          "listed_at": {
+                            "type": "string"
+                          },
+                          "model_context": {
+                            "nullable": true,
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "integer"
+                            }
+                          },
+                          "models": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "not_listed": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "provider_name": {
+                            "type": "string"
+                          },
+                          "recommended": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "slots": {
+                                  "nullable": true,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "model",
+                                "slots"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "provider",
+                          "provider_name",
+                          "base_url",
+                          "has_credential"
+                        ]
+                      }
+                    },
+                    "document": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "decisions": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "description": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string"
+                              },
+                              "minimum": {
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "steps": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "effort": {
+                                      "type": "string"
+                                    },
+                                    "group": {
+                                      "type": "string"
+                                    },
+                                    "needs": {
+                                      "type": "object",
+                                      "properties": {
+                                        "context_window": {
+                                          "type": "integer"
+                                        },
+                                        "image_input": {
+                                          "type": "boolean"
+                                        },
+                                        "tools": {
+                                          "type": "boolean"
+                                        }
+                                      }
+                                    },
+                                    "slots": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "group",
+                                    "slots",
+                                    "needs"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "kind",
+                              "steps"
+                            ]
+                          }
+                        },
+                        "groups": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string"
+                              },
+                              "needs": {
+                                "type": "object",
+                                "properties": {
+                                  "context_window": {
+                                    "type": "integer"
+                                  },
+                                  "image_input": {
+                                    "type": "boolean"
+                                  },
+                                  "tools": {
+                                    "type": "boolean"
+                                  }
+                                }
+                              },
+                              "positions": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "display_name": {
+                                      "type": "string"
+                                    },
+                                    "facts": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "capabilities": {
+                                          "nullable": true,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "context_window_size": {
+                                          "type": "integer"
+                                        },
+                                        "display_name": {
+                                          "type": "string"
+                                        },
+                                        "max_output_tokens": {
+                                          "type": "integer"
+                                        },
+                                        "modalities": {
+                                          "nullable": true,
+                                          "type": "object",
+                                          "properties": {
+                                            "input": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "output": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "protocol": {
+                                      "type": "string"
+                                    },
+                                    "provider": {
+                                      "type": "string"
+                                    },
+                                    "serve": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "command": {
+                                          "type": "string"
+                                        },
+                                        "hf_id": {
+                                          "type": "string"
+                                        },
+                                        "link": {
+                                          "type": "string"
+                                        },
+                                        "port": {
+                                          "type": "integer"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "kind",
+                              "title",
+                              "positions",
+                              "needs"
+                            ]
+                          }
+                        },
+                        "harnesses": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "command": {
+                                "type": "string"
+                              },
+                              "docs": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "launch": {
+                                "type": "string"
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "note": {
+                                "type": "string"
+                              },
+                              "router_id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "undo": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title",
+                              "command"
+                            ]
+                          }
+                        },
+                        "recipe": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "entrypoint": {
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "model_names": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title",
+                            "version",
+                            "entrypoint"
+                          ]
+                        },
+                        "schema": {
+                          "type": "string"
+                        },
+                        "selection": {
+                          "type": "object",
+                          "properties": {
+                            "created_at": {
+                              "type": "string"
+                            },
+                            "decision_model": {
+                              "type": "string"
+                            },
+                            "hardware": {
+                              "type": "string"
+                            },
+                            "harness": {
+                              "type": "string"
+                            },
+                            "link": {
+                              "type": "string"
+                            },
+                            "platform": {
+                              "type": "string"
+                            },
+                            "recipe": {
+                              "type": "string"
+                            },
+                            "style": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "recipe",
+                            "version",
+                            "style",
+                            "decision_model"
+                          ]
+                        },
+                        "styles": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "deployment": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "schema",
+                        "recipe",
+                        "selection",
+                        "styles",
+                        "groups",
+                        "decisions"
+                      ]
+                    },
+                    "readiness": {
+                      "type": "object",
+                      "properties": {
+                        "blocker": {
+                          "type": "string"
+                        },
+                        "can_activate": {
+                          "type": "boolean"
+                        },
+                        "decisions": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "live": {
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "needed": {
+                                "type": "integer"
+                              },
+                              "reason": {
+                                "type": "string"
+                              },
+                              "single_model": {
+                                "type": "boolean"
+                              },
+                              "state": {
+                                "type": "string"
+                              },
+                              "steps": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "effort": {
+                                      "type": "string"
+                                    },
+                                    "group": {
+                                      "type": "string"
+                                    },
+                                    "models": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "skipped": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "group"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "state",
+                              "live",
+                              "needed"
+                            ]
+                          }
+                        },
+                        "exempt": {
+                          "type": "integer"
+                        },
+                        "groups": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "live": {
+                                "type": "integer"
+                              },
+                              "positions": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "answered_by": {
+                                      "type": "string"
+                                    },
+                                    "binding": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "api_format": {
+                                          "type": "string"
+                                        },
+                                        "catalog": {
+                                          "type": "string"
+                                        },
+                                        "connection": {
+                                          "type": "string"
+                                        },
+                                        "facts": {
+                                          "type": "object",
+                                          "properties": {
+                                            "capabilities": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "context_window_size": {
+                                              "type": "integer"
+                                            },
+                                            "display_name": {
+                                              "type": "string"
+                                            },
+                                            "max_output_tokens": {
+                                              "type": "integer"
+                                            },
+                                            "modalities": {
+                                              "nullable": true,
+                                              "type": "object",
+                                              "properties": {
+                                                "input": {
+                                                  "nullable": true,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "output": {
+                                                  "nullable": true,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "facts_from": {
+                                          "type": "string"
+                                        },
+                                        "model": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "connection",
+                                        "model",
+                                        "facts"
+                                      ]
+                                    },
+                                    "detail": {
+                                      "type": "string"
+                                    },
+                                    "listing": {
+                                      "type": "string"
+                                    },
+                                    "missing": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "slot": {
+                                      "type": "string"
+                                    },
+                                    "state": {
+                                      "type": "string"
+                                    },
+                                    "warnings": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "slot",
+                                    "state"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "positions",
+                              "live"
+                            ]
+                          }
+                        },
+                        "name_clashes": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "connection": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "connection",
+                              "model"
+                            ]
+                          }
+                        },
+                        "published": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "ready": {
+                          "type": "integer"
+                        },
+                        "single_model": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "ready",
+                        "total",
+                        "exempt",
+                        "can_activate",
+                        "single_model",
+                        "groups",
+                        "decisions"
+                      ]
+                    },
+                    "recommendations": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "listing": {
+                            "type": "string"
+                          },
+                          "on": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "connection": {
+                                  "type": "string"
+                                },
+                                "model": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "connection",
+                                "model"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "listing"
+                        ]
+                      }
+                    },
+                    "selection": {
+                      "type": "object",
+                      "properties": {
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "decision_model": {
+                          "type": "string"
+                        },
+                        "hardware": {
+                          "type": "string"
+                        },
+                        "harness": {
+                          "type": "string"
+                        },
+                        "link": {
+                          "type": "string"
+                        },
+                        "platform": {
+                          "type": "string"
+                        },
+                        "recipe": {
+                          "type": "string"
+                        },
+                        "style": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "recipe",
+                        "version",
+                        "style",
+                        "decision_model"
+                      ]
+                    },
+                    "style": {
+                      "type": "string"
+                    },
+                    "suggestions": {
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "catalog": {
+                              "type": "string"
+                            },
+                            "connection": {
+                              "type": "string"
+                            },
+                            "facts": {
+                              "nullable": true,
+                              "type": "object",
+                              "properties": {
+                                "capabilities": {
+                                  "nullable": true,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "context_window_size": {
+                                  "type": "integer"
+                                },
+                                "display_name": {
+                                  "type": "string"
+                                },
+                                "max_output_tokens": {
+                                  "type": "integer"
+                                },
+                                "modalities": {
+                                  "nullable": true,
+                                  "type": "object",
+                                  "properties": {
+                                    "input": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "output": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "fit": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "type": "string"
+                            },
+                            "recommended": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "connection",
+                            "model",
+                            "fit"
+                          ]
+                        }
+                      }
+                    },
+                    "tests": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "api_format": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "connection": {
+                            "type": "string"
+                          },
+                          "image": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "code": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "ok": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "ok"
+                            ]
+                          },
+                          "latency_ms": {
+                            "type": "integer"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "reply": {
+                            "type": "object",
+                            "properties": {
+                              "code": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "ok": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "ok"
+                            ]
+                          },
+                          "reply_model": {
+                            "type": "string"
+                          },
+                          "selected_model": {
+                            "type": "string"
+                          },
+                          "tools": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "code": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "ok": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "ok"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "connection",
+                          "model",
+                          "api_format",
+                          "ok",
+                          "at",
+                          "latency_ms",
+                          "reply"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "selection",
+                    "style",
+                    "document",
+                    "connections",
+                    "bindings",
+                    "tests",
+                    "readiness",
+                    "recommendations",
+                    "suggestions"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/activate": {
+      "post": {
+        "operationId": "activateRecipeSetup",
+        "summary": "Activate the recipe and end its setup",
+        "description": "Retests every bound model, then refuses with 409 and the readiness unless every decision that calls a model has a live one. Otherwise composes the recipe with its live models, saves it as a config save does and hot-reloads the Router.",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The recipe is active, or saved and waiting for the Router",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "connect": {
+                      "type": "object",
+                      "properties": {
+                        "harnesses": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "command": {
+                                "type": "string"
+                              },
+                              "docs": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "launch": {
+                                "type": "string"
+                              },
+                              "level": {
+                                "type": "string"
+                              },
+                              "note": {
+                                "type": "string"
+                              },
+                              "router_id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "undo": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title",
+                              "command"
+                            ]
+                          }
+                        },
+                        "listener_port": {
+                          "type": "integer"
+                        },
+                        "model_names": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "public_base_url": {
+                          "type": "string"
+                        },
+                        "public_requires_key": {
+                          "type": "boolean"
+                        },
+                        "recipe": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "recipe",
+                        "title",
+                        "model_names",
+                        "harnesses"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "readiness": {
+                      "type": "object",
+                      "properties": {
+                        "blocker": {
+                          "type": "string"
+                        },
+                        "can_activate": {
+                          "type": "boolean"
+                        },
+                        "decisions": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "live": {
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "needed": {
+                                "type": "integer"
+                              },
+                              "reason": {
+                                "type": "string"
+                              },
+                              "single_model": {
+                                "type": "boolean"
+                              },
+                              "state": {
+                                "type": "string"
+                              },
+                              "steps": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "effort": {
+                                      "type": "string"
+                                    },
+                                    "group": {
+                                      "type": "string"
+                                    },
+                                    "models": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "skipped": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "group"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "state",
+                              "live",
+                              "needed"
+                            ]
+                          }
+                        },
+                        "exempt": {
+                          "type": "integer"
+                        },
+                        "groups": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "live": {
+                                "type": "integer"
+                              },
+                              "positions": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "answered_by": {
+                                      "type": "string"
+                                    },
+                                    "binding": {
+                                      "nullable": true,
+                                      "type": "object",
+                                      "properties": {
+                                        "api_format": {
+                                          "type": "string"
+                                        },
+                                        "catalog": {
+                                          "type": "string"
+                                        },
+                                        "connection": {
+                                          "type": "string"
+                                        },
+                                        "facts": {
+                                          "type": "object",
+                                          "properties": {
+                                            "capabilities": {
+                                              "nullable": true,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "context_window_size": {
+                                              "type": "integer"
+                                            },
+                                            "display_name": {
+                                              "type": "string"
+                                            },
+                                            "max_output_tokens": {
+                                              "type": "integer"
+                                            },
+                                            "modalities": {
+                                              "nullable": true,
+                                              "type": "object",
+                                              "properties": {
+                                                "input": {
+                                                  "nullable": true,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "output": {
+                                                  "nullable": true,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "facts_from": {
+                                          "type": "string"
+                                        },
+                                        "model": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "connection",
+                                        "model",
+                                        "facts"
+                                      ]
+                                    },
+                                    "detail": {
+                                      "type": "string"
+                                    },
+                                    "listing": {
+                                      "type": "string"
+                                    },
+                                    "missing": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "slot": {
+                                      "type": "string"
+                                    },
+                                    "state": {
+                                      "type": "string"
+                                    },
+                                    "warnings": {
+                                      "nullable": true,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "slot",
+                                    "state"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "positions",
+                              "live"
+                            ]
+                          }
+                        },
+                        "name_clashes": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "connection": {
+                                "type": "string"
+                              },
+                              "model": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "connection",
+                              "model"
+                            ]
+                          }
+                        },
+                        "published": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "ready": {
+                          "type": "integer"
+                        },
+                        "single_model": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "ready",
+                        "total",
+                        "exempt",
+                        "can_activate",
+                        "single_model",
+                        "groups",
+                        "decisions"
+                      ]
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "warnings": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "field",
+                          "message"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "readiness",
+                    "connect"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Read-only mode, or the caller may not save the keys' references",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up, or a decision has no live model (readiness says which)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "error",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "readiness": {
+                          "type": "object",
+                          "properties": {
+                            "blocker": {
+                              "type": "string"
+                            },
+                            "can_activate": {
+                              "type": "boolean"
+                            },
+                            "decisions": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "live": {
+                                    "type": "integer"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "needed": {
+                                    "type": "integer"
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  },
+                                  "single_model": {
+                                    "type": "boolean"
+                                  },
+                                  "state": {
+                                    "type": "string"
+                                  },
+                                  "steps": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "effort": {
+                                          "type": "string"
+                                        },
+                                        "group": {
+                                          "type": "string"
+                                        },
+                                        "models": {
+                                          "nullable": true,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "skipped": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "group"
+                                      ]
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "state",
+                                  "live",
+                                  "needed"
+                                ]
+                              }
+                            },
+                            "exempt": {
+                              "type": "integer"
+                            },
+                            "groups": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "live": {
+                                    "type": "integer"
+                                  },
+                                  "positions": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "answered_by": {
+                                          "type": "string"
+                                        },
+                                        "binding": {
+                                          "nullable": true,
+                                          "type": "object",
+                                          "properties": {
+                                            "api_format": {
+                                              "type": "string"
+                                            },
+                                            "catalog": {
+                                              "type": "string"
+                                            },
+                                            "connection": {
+                                              "type": "string"
+                                            },
+                                            "facts": {
+                                              "type": "object",
+                                              "properties": {
+                                                "capabilities": {
+                                                  "nullable": true,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "context_window_size": {
+                                                  "type": "integer"
+                                                },
+                                                "display_name": {
+                                                  "type": "string"
+                                                },
+                                                "max_output_tokens": {
+                                                  "type": "integer"
+                                                },
+                                                "modalities": {
+                                                  "nullable": true,
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "input": {
+                                                      "nullable": true,
+                                                      "type": "array",
+                                                      "items": {
+                                                        "type": "string"
+                                                      }
+                                                    },
+                                                    "output": {
+                                                      "nullable": true,
+                                                      "type": "array",
+                                                      "items": {
+                                                        "type": "string"
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            },
+                                            "facts_from": {
+                                              "type": "string"
+                                            },
+                                            "model": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "connection",
+                                            "model",
+                                            "facts"
+                                          ]
+                                        },
+                                        "detail": {
+                                          "type": "string"
+                                        },
+                                        "listing": {
+                                          "type": "string"
+                                        },
+                                        "missing": {
+                                          "nullable": true,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        },
+                                        "slot": {
+                                          "type": "string"
+                                        },
+                                        "state": {
+                                          "type": "string"
+                                        },
+                                        "warnings": {
+                                          "nullable": true,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "slot",
+                                        "state"
+                                      ]
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "positions",
+                                  "live"
+                                ]
+                              }
+                            },
+                            "name_clashes": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "connection": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "connection",
+                                  "model"
+                                ]
+                              }
+                            },
+                            "published": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "ready": {
+                              "type": "integer"
+                            },
+                            "single_model": {
+                              "type": "integer"
+                            },
+                            "total": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "ready",
+                            "total",
+                            "exempt",
+                            "can_activate",
+                            "single_model",
+                            "groups",
+                            "decisions"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error",
+                        "message",
+                        "readiness"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.deploy",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.activate",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/bind": {
+      "post": {
+        "operationId": "bindRecipeSetupSlot",
+        "summary": "Put a connection's model in a slot",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "The slot, the connection, the model's id there, and facts for a model the catalog doesn't know",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "api_format": {
+                    "type": "string"
+                  },
+                  "connection": {
+                    "type": "string"
+                  },
+                  "facts": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "capabilities": {
+                        "nullable": true,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "context_window_size": {
+                        "type": "integer"
+                      },
+                      "display_name": {
+                        "type": "string"
+                      },
+                      "max_output_tokens": {
+                        "type": "integer"
+                      },
+                      "modalities": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "input": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "output": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "slot": {
+                    "type": "string"
+                  },
+                  "slots": {
+                    "nullable": true,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "connection",
+                  "model"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setup's view after the change, as getRecipeSetup returns it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body getRecipeSetup returns."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The connection does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.bind",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/connect": {
+      "get": {
+        "operationId": "getRecipeSetupConnect",
+        "summary": "How clients connect to the recipe",
+        "description": "The endpoint, the model names and each harness's connect command or manual settings; after activation, for the recipe it activated.",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "harnesses": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "command": {
+                            "type": "string"
+                          },
+                          "docs": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "launch": {
+                            "type": "string"
+                          },
+                          "level": {
+                            "type": "string"
+                          },
+                          "note": {
+                            "type": "string"
+                          },
+                          "router_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "undo": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "command"
+                        ]
+                      }
+                    },
+                    "listener_port": {
+                      "type": "integer"
+                    },
+                    "model_names": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "public_base_url": {
+                      "type": "string"
+                    },
+                    "public_requires_key": {
+                      "type": "boolean"
+                    },
+                    "recipe": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "recipe",
+                    "title",
+                    "model_names",
+                    "harnesses"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.read",
+        "x-vllm-sr-sensitivity": "operational",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/connections": {
+      "post": {
+        "operationId": "saveRecipeSetupConnection",
+        "summary": "Add or edit a connection",
+        "description": "The key goes into the instance's key store at once and is never returned. Unbound slots whose recommended model the source serves are bound to it. The view adds connection, the saved connection's id, and auto_bound, the slots it bound.",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "A provider of the catalog, its base URL and its key",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "api_key": {
+                    "type": "string"
+                  },
+                  "base_url": {
+                    "type": "string"
+                  },
+                  "clear_key": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "provider"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setup's view after the change, as getRecipeSetup returns it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body getRecipeSetup returns."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Read-only mode, or a stored key would be sent to a new address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The connection to edit does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "secret",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.connection_save",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/connections/models": {
+      "post": {
+        "operationId": "refreshRecipeSetupConnectionModels",
+        "summary": "List a connection's models again",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "The connection's id",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setup's view after the change, as getRecipeSetup returns it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body getRecipeSetup returns."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The connection does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.connection_models",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/connections/remove": {
+      "post": {
+        "operationId": "removeRecipeSetupConnection",
+        "summary": "Remove a connection and its bindings",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "The connection's id",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setup's view after the change, as getRecipeSetup returns it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body getRecipeSetup returns."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The connection does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.connection_remove",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/preview": {
+      "post": {
+        "operationId": "previewRecipeSetupRouting",
+        "summary": "Route a prompt without calling a model",
+        "description": "The Router's routing preview of the recipe as it runs during setup: the decision, its steps and the matched signals.",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "A prompt or a conversation",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "messages": {
+                    "nullable": true,
+                    "type": "array",
+                    "items": {}
+                  },
+                  "prompt": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Where the Router would send the prompt, and why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "decision": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "fallback": {
+                      "type": "boolean"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "latency_ms": {
+                      "type": "integer"
+                    },
+                    "recommended_models": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "signals": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "confidence": {
+                            "type": "number"
+                          },
+                          "confidenceAvailable": {
+                            "nullable": true,
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "nullable": true,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "confidence"
+                        ]
+                      }
+                    },
+                    "state": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "live": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "needed": {
+                          "type": "integer"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "single_model": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "steps": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "effort": {
+                                "type": "string"
+                              },
+                              "group": {
+                                "type": "string"
+                              },
+                              "models": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "skipped": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "group"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "state",
+                        "live",
+                        "needed"
+                      ]
+                    },
+                    "steps": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "effort": {
+                            "type": "string"
+                          },
+                          "group": {
+                            "type": "string"
+                          },
+                          "needs": {
+                            "type": "object",
+                            "properties": {
+                              "context_window": {
+                                "type": "integer"
+                              },
+                              "image_input": {
+                                "type": "boolean"
+                              },
+                              "tools": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "slots": {
+                            "nullable": true,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "group",
+                          "slots",
+                          "needs"
+                        ]
+                      }
+                    },
+                    "why": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "signals"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.preview",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/style": {
+      "post": {
+        "operationId": "setRecipeSetupStyle",
+        "summary": "Switch the recommendation style",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "A style the recipe supports",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "style": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "style"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setup's view after the change, as getRecipeSetup returns it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body getRecipeSetup returns."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.style",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/test": {
+      "post": {
+        "operationId": "testRecipeSetupModels",
+        "summary": "Make the test calls of bound models",
+        "description": "A real inference at each source: a reply, then a tool call where the slot's decisions need tools and an image input where they need images.",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "The slots to test; none tests every bound slot",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "slots": {
+                    "nullable": true,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setup's view after the change, as getRecipeSetup returns it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body getRecipeSetup returns."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.test",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
+    "/api/setup/recipe/unbind": {
+      "post": {
+        "operationId": "unbindRecipeSetupSlot",
+        "summary": "Return a slot to its recommendation, unbound",
+        "tags": [
+          "setup"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "description": "The slot",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "slot": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "slot"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setup's view after the change, as getRecipeSetup returns it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "The body getRecipeSetup returns."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid, or the recipe or catalog refused it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks the permission, or the origin or CSRF check failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No recipe is being set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The setup's draft or key store failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installed vllm-sr package or the provider catalog is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "x-vllm-sr-permission": "config.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "config",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "setup.recipe.unbind",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 65536,
+        "x-vllm-sr-schema-status": "typed"
+      }
+    },
     "/api/setup/state": {
       "get": {
         "operationId": "getSetupState",
@@ -7860,6 +11728,48 @@
                     },
                     "reason": {
                       "type": "string"
+                    },
+                    "recipe": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "decision_model": {
+                          "type": "string"
+                        },
+                        "hardware": {
+                          "type": "string"
+                        },
+                        "harness": {
+                          "type": "string"
+                        },
+                        "link": {
+                          "type": "string"
+                        },
+                        "platform": {
+                          "type": "string"
+                        },
+                        "recipe": {
+                          "type": "string"
+                        },
+                        "style": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "recipe",
+                        "version",
+                        "style",
+                        "decision_model"
+                      ]
                     },
                     "setupMode": {
                       "type": "boolean"
@@ -9331,6 +13241,170 @@
       "get": {
         "operationId": "getApiSrBenchV1Targets",
         "summary": "GET /api/sr-bench/v1/targets",
+        "tags": [
+          "sr-bench"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsProjects",
+        "summary": "GET /api/sr-bench/v1/workloads/projects",
+        "tags": [
+          "sr-bench"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.read",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "none",
+        "x-vllm-sr-csrf": false,
+        "x-vllm-sr-schema-status": "undocumented"
+      },
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjects",
+        "summary": "POST /api/sr-bench/v1/workloads/projects",
+        "tags": [
+          "sr-bench"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.project.create",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/delete": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdDelete",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/delete",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.project.delete",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/projects/{id}/retention": {
+      "post": {
+        "operationId": "postApiSrBenchV1WorkloadsProjectsIdRetention",
+        "summary": "POST /api/sr-bench/v1/workloads/projects/{id}/retention",
+        "tags": [
+          "sr-bench"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Response body is not yet described by the Dashboard contract."
+          }
+        },
+        "x-vllm-sr-permission": "evaluation.write",
+        "x-vllm-sr-sensitivity": "sensitive",
+        "x-vllm-sr-resource-owner": "evaluation",
+        "x-vllm-sr-audit-mode": "required",
+        "x-vllm-sr-audit-action": "srbench.workload.retention.set",
+        "x-vllm-sr-csrf": true,
+        "x-vllm-sr-max-body-bytes": 8388608,
+        "x-vllm-sr-schema-status": "undocumented"
+      }
+    },
+    "/api/sr-bench/v1/workloads/status": {
+      "get": {
+        "operationId": "getApiSrBenchV1WorkloadsStatus",
+        "summary": "GET /api/sr-bench/v1/workloads/status",
         "tags": [
           "sr-bench"
         ],

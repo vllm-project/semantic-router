@@ -208,11 +208,13 @@ export function validateEntrypointForm(
       }
     }
   }
+  const original = originalIndex === null ? undefined : config.entrypoints?.[originalIndex]
   const result: EntrypointConfig = {
-    ...(originalIndex === null ? {} : config.entrypoints?.[originalIndex]),
+    ...original,
     model_names: modelNames,
     recipe,
   }
+  if (original?.recipe !== recipe) delete result.default
   for (const { key, name } of delegates) {
     delete result[key]
     if (name) result[key] = name

@@ -200,10 +200,10 @@ func (r *OpenAIRouter) encodeUnstreamedRequest(dispatch *providerDispatch, ctx *
 	request := *ctx.SemanticRequest
 	request.Stream, request.StreamOptions = false, llmprotocol.StreamOptions{}
 	request.Generation++
-	if policyErr := r.applyPromptCachePolicy(&request, ctx, format); policyErr != nil {
+	model := dispatch.effectiveBackendModel()
+	if policyErr := r.applyPromptCachePolicy(&request, ctx, format, model); policyErr != nil {
 		return nil, policyErr
 	}
-	model := dispatch.effectiveBackendModel()
 	request, _, err = r.projectRequestForBackendWithDiagnostics(ctx, request, model, format)
 	if err != nil {
 		return nil, err
@@ -212,6 +212,7 @@ func (r *OpenAIRouter) encodeUnstreamedRequest(dispatch *providerDispatch, ctx *
 		return nil, err
 	}
 	r.requestClientStore(ctx, format, &request)
+	r.applyAutomaticPromptCache(&request, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, request, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err

@@ -6,6 +6,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -36,6 +37,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	signalInput.requestFacts.Context = selectionRequestContext(ctx)
 	signalInput.requestFacts.Agent = agentFacts(ctx, r.Config.RouterLearning.Protection)
 	r.openRoutingMemory(ctx, history, &signalInput.requestFacts)
+	signalInput.conversationFacts.SessionIdleSeconds = sessionIdleSeconds(ctx.routingMemory, time.Now())
 	ctx.VSRConversationFacts = signalInput.conversationFacts
 	ctx.VSRContextHasNonText = ctx.VSRContextHasNonText ||
 		signalInput.requestFacts.ContextHasNonText
@@ -74,6 +76,13 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	if result == nil {
 		return "", 0.0, entropy.ReasoningDecision{}, defaultModel, nil
 	}
+	if hold, ok := r.noReadingHold(originalModel, ctx, result, signals, signalInput.conversationFacts, candidates); ok {
+		decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.applyNoReadingHold(hold, originalModel, history.currentUserMessage, ctx)
+		return decisionName, evaluationConfidence, reasoningDecision, selectedModel, err
+	}
+	if start := noReadingStartDecision(ctx, candidates); start != nil {
+		result = &decision.DecisionResult{Decision: start}
+	}
 
 	decisionName, evaluationConfidence, reasoningDecision, selectedModel, err = r.finalizeDecisionEvaluation(
 		result,
@@ -81,6 +90,9 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		history.currentUserMessage,
 		ctx,
 	)
+	if err == nil && ctx.noReadingCause != "" {
+		noteDecisionUnavailable(ctx)
+	}
 	return decisionName, evaluationConfidence, reasoningDecision, selectedModel, err
 }
 
@@ -225,7 +237,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ExpectedOutputTokens: expectedOutputTokens,
 		UserID:               userID,
 		SessionID:            sessionID,
-		SessionStateKey:      sessionKey(reqCtx, recipeName, sessionID),
+		SessionStateKey:      sessionKey(reqCtx, recipeName, routingSessionComponents(reqCtx, sessionID)...),
 		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
@@ -266,7 +278,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 		return nil
 	}
 	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), sessionID))
+		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), routingSessionComponents(reqCtx, sessionID)...))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(
@@ -313,12 +325,18 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	if activeToolLoop {
 		phase = selection.AgenticPhaseToolLoop
 	}
+	previousCandidate := snapshot.CurrentCandidate
+	if hold := reqCtx.toolTurnHold; hold != nil && hold.handoff != "" {
+		// The decision's handoff gave the loop to this model, which protection
+		// locks it to from here on.
+		previousModel, previousCandidate = hold.candidate.Model, &hold.candidate
+	}
 	return &selection.AgenticSessionContext{
 		ID:                          sessionID,
 		UserID:                      userID,
 		TurnIndex:                   reqCtx.TurnIndex,
 		PreviousModel:               previousModel,
-		PreviousCandidate:           snapshot.CurrentCandidate,
+		PreviousCandidate:           previousCandidate,
 		PreviousResponseID:          reqCtx.PreviousResponseID,
 		MemoryPresent:               hasMemory,
 		MemoryTurnCount:             snapshot.TurnCount,

@@ -6,10 +6,18 @@ description: Run the Router with a local Ollama model on an AMD AI PC CPU, and s
 # Deploy on an AMD AI PC
 
 This guide runs the standard `vllm-sr serve` flow on an AMD AI PC with a small
-local model on the CPU. It uses the maintained
-[`amd-ai-pc` recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/amd-ai-pc/README.md),
-which answers locally by default and uses an external model only when a request
-allows it.
+local model on the CPU. It uses the
+[`amd-ai-pc` recipe](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/amd-ai-pc/README.md)
+of v0.5, which answers locally by default and uses an external model only when
+a request allows it.
+
+:::note
+The `amd-ai-pc` recipe was retired with the other standalone recipes when the
+[routing recipes](https://recipes.vllm-sr.ai) replaced them; this guide uses its
+v0.5.0 configuration. The routing recipes' levels need models with tool calling
+and a 128K-token window, which a small local model does not meet, and none of
+them is qualified on an AI PC yet.
+:::
 
 ## What is qualified
 
@@ -57,7 +65,7 @@ directory; the stack keeps its state in a `.vllm-sr` folder beside the file:
 mkdir amd-ai-pc && cd amd-ai-pc
 curl --fail --location \
   --output config.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/amd-ai-pc/config.yaml
+  https://raw.githubusercontent.com/vllm-project/semantic-router/v0.5.0/config/recipes/amd-ai-pc/config.yaml
 
 vllm-sr config validate --config config.yaml
 vllm-sr serve --config config.yaml --platform cpu
@@ -124,7 +132,7 @@ curl -s http://localhost:8899/v1/chat/completions \
 ## Qualify your machine
 
 Routing can be checked without hardware, but a tested status needs a real AI PC.
-With the stack running, evaluate the recipe's probes:
+With the stack running, evaluate the recipe's probes from a v0.5.0 checkout:
 
 ```bash
 make recipe-conformance-eval \
@@ -135,5 +143,5 @@ make recipe-conformance-eval \
 When you report a result on [#4932](https://github.com/vllm-project/semantic-router/issues/4932),
 include the OS, container runtime, CPU model, memory, Ollama version, model tag
 and digest, Router image tag, and the probe report. Leave out hostnames, paths,
-and secrets. See [Recipe authoring and conformance](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/CONFORMANCE.md)
+and secrets. See [Recipe authoring and conformance](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/CONFORMANCE.md)
 for how probes are evaluated.

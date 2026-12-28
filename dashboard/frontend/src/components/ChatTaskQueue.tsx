@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { CornerDownRight, Ellipsis, GripVertical, Pencil, Trash2 } from 'lucide-react'
 
 import { cn } from '../ui'
 import type { PlaygroundTask } from './ChatComponentTypes'
+import { keyboardReorderTargetId } from './chatTaskQueueSupport'
 
 interface ChatTaskQueueProps {
   queuedTasks: PlaygroundTask[]
@@ -31,7 +32,21 @@ export default function ChatTaskQueue({
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null)
   const [dropTargetTaskId, setDropTargetTaskId] = useState<string | null>(null)
   const [openMenuTaskId, setOpenMenuTaskId] = useState<string | null>(null)
+  const [reorderAnnouncement, setReorderAnnouncement] = useState('')
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const reorderButtonsRef = useRef(new Map<string, HTMLButtonElement>())
+  const focusAfterReorderRef = useRef<string | null>(null)
+  const reorderInstructionsId = useId()
+
+  useEffect(() => {
+    const taskId = focusAfterReorderRef.current
+    if (!taskId) return
+
+    const button = reorderButtonsRef.current.get(taskId)
+    if (!button) return
+    focusAfterReorderRef.current = null
+    button.focus()
+  }, [queuedTasks])
 
   useEffect(() => {
     if (!openMenuTaskId) {
@@ -64,6 +79,22 @@ export default function ChatTaskQueue({
     return null
   }
 
+  const handleReorderKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    task: PlaygroundTask,
+  ) => {
+    const targetTaskId = keyboardReorderTargetId(queuedTasks, task.id, event.key)
+    if (!targetTaskId) return
+
+    event.preventDefault()
+    const targetIndex = queuedTasks.findIndex((candidate) => candidate.id === targetTaskId)
+    focusAfterReorderRef.current = task.id
+    setReorderAnnouncement(
+      `${formatPrompt(task.prompt)} moved to position ${targetIndex + 1} of ${queuedTasks.length}.`,
+    )
+    onReorderTasks(task.id, targetTaskId)
+  }
+
   return (
     <section
       className="mx-auto w-full max-w-3xl shrink-0 px-3 pt-1 sm:px-4"
@@ -71,18 +102,25 @@ export default function ChatTaskQueue({
       data-testid="playground-task-queue"
     >
       <div className="rounded-xl border border-border bg-surface-subtle/70 p-1.5">
+        <span id={reorderInstructionsId} className="sr-only">
+          Use Arrow Up or Arrow Down to move this queued prompt.
+        </span>
+        <span className="sr-only" aria-live="polite" aria-atomic="true">
+          {reorderAnnouncement}
+        </span>
         <div className="flex items-center gap-2 px-2 pb-1 pt-0.5 text-[11px] font-medium text-subtle-foreground">
           <CornerDownRight className="size-3" />
           <span className="tabular">{queuedTasks.length} queued</span>
           <span className="font-normal">· sent in order after the current answer</span>
         </div>
-        <div className="flex flex-col gap-1">
-          {queuedTasks.map((task) => {
+        <div className="flex flex-col gap-1" role="list" aria-label="Queued prompt order">
+          {queuedTasks.map((task, index) => {
             const promptLabel = formatPrompt(task.prompt)
             const isDragSource = draggedTaskId === task.id
             const isDropTarget = dropTargetTaskId === task.id
 
             return (
+              // The row remains the pointer drop target; its focusable grip exposes the same operation.
               <div
                 key={task.id}
                 className={cn(
@@ -91,6 +129,9 @@ export default function ChatTaskQueue({
                   isDropTarget ? 'border-primary shadow-[0_0_0_2px_var(--ring)]' : 'border-border',
                 )}
                 draggable
+                role="listitem"
+                aria-posinset={index + 1}
+                aria-setsize={queuedTasks.length}
                 data-testid={`playground-task-queue-item-${task.id}`}
                 onDragStart={(event) => {
                   setDraggedTaskId(task.id)
@@ -120,10 +161,23 @@ export default function ChatTaskQueue({
                 }}
               >
                 <button
+                  ref={(element) => {
+                    if (element) reorderButtonsRef.current.set(task.id, element)
+                    else reorderButtonsRef.current.delete(task.id)
+                  }}
                   type="button"
                   className={cn(smallButton, 'cursor-grab active:cursor-grabbing')}
-                  aria-label={`Reorder queued task: ${promptLabel}`}
-                  title="Drag to reorder"
+                  aria-label={`Reorder queued task: ${promptLabel}, position ${index + 1} of ${queuedTasks.length}`}
+                  aria-describedby={reorderInstructionsId}
+                  aria-keyshortcuts="ArrowUp ArrowDown"
+                  data-testid={`playground-task-reorder-${task.id}`}
+                  onClick={() =>
+                    setReorderAnnouncement(
+                      `Use Arrow Up or Arrow Down to reorder ${promptLabel}. Position ${index + 1} of ${queuedTasks.length}.`,
+                    )
+                  }
+                  onKeyDown={(event) => handleReorderKeyDown(event, task)}
+                  title="Reorder with Arrow Up or Arrow Down, or drag"
                 >
                   <GripVertical />
                 </button>

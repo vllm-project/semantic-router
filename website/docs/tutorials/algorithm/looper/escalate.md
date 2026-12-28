@@ -1,3 +1,8 @@
+---
+title: Escalate
+description: escalate calls a decision's candidates one at a time, in order, and returns the first answer it accepts.
+---
+
 # Escalate
 
 ## Overview
@@ -85,7 +90,7 @@ prices it is placed by that price.
 | Check | Accepts an answer when |
 | --- | --- |
 | `confidence: {method, gte}` | The answer's confidence is at least `gte` |
-| `systemone: {gte}` | The decision model's `answer_check` question finds the answer acceptable with probability at least `gte` |
+| `systemone: {gte}` | The decision model's, or a named System One deployment's, `answer_check` question finds the answer acceptable with probability at least `gte` |
 | `refusal: false` | The decision model's `refusal` question does not flag the answer as a refusal |
 
 The confidence methods read token log probabilities from the candidate's
@@ -193,6 +198,89 @@ from the traffic it will judge:
 
 Derive `gte` again when the first candidate, its prompts, the confidence
 method or `token_filter` change.
+
+#### Check answers with your own verifier
+
+When a request carries something an answer can be checked against, such as
+example tests, a JSON schema or a reference value, a deterministic check is a
+stronger accept rule than confidence. Put the check behind a
+[remote System One deployment](../../../system-one/deploy/deployments.md#remote-system-one-apis)
+and name it in `accept.systemone`:
+
+```yaml
+global:
+  model_catalog:
+    deployments:
+      tests-verifier:
+        provider: systemone
+        schema: vllm-sr/5.0
+        endpoint: http://tests-verifier.internal:8006/v1/systemone
+        model: tests-verifier
+        capabilities: {question_types: [noul]}
+recipes:
+  - name: default
+    decisions:
+      - name: code-with-tests
+        priority: 200
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen3-8b
+          - model: qwen3-32b
+        algorithm:
+          type: escalate
+          budget: {deadline: 120s, max_calls: 2}
+          on_error: last_attempt
+          escalate:
+            accept:
+              systemone: {gte: 0.5, deployment: tests-verifier, timeout_ms: 30000}
+```
+
+For each judged answer the Router sends one `answer_check` question. The state
+holds two parts, `request` (the user's words, chosen as described above) and
+`answer` (the candidate's text, then its tool calls), with
+`roles: {request: user, answer: answer}`. The question is a `noul` with
+`require_full_input: true`. The deployment replies like any
+[System One answer](../../../system-one/use/api.md#the-response), with one
+addition:
+
+```json
+{"answers": {"answer_check": {"type": "noul", "noul": 1.0, "input_coverage": "complete"}}}
+```
+
+- `noul` is the probability that the answer is acceptable. A deterministic
+  check returns `1.0` or `0.0`, so any `gte` in `(0, 1]` gives the same
+  decisions. For a model-based checker, choose `gte` from its scores as in
+  [Choose `gte`](#choose-gte).
+- A request with nothing to check should get `1.0`, so its first answer is
+  served, or be kept off the decision by its `rules`.
+- `input_coverage: "complete"` is required. The preset asks for the whole input
+  to be read, so a reply without it, or with `partial`, is not trusted.
+- A reply that is missing, carries an error, lacks `input_coverage`, or
+  arrives after `timeout_ms` means the check could not run. The answer is
+  then unusable, not rejected: the escalation moves on, and `last_attempt`
+  never serves it. When no check runs, the request fails under either
+  `on_error`, so a verifier that is down fails requests rather than letting
+  unchecked answers through.
+- In Replay, a checked attempt has `verifier_type: answer_check` with its
+  `score` and `threshold`. An attempt whose check could not run has reason
+  `unusable_response` and no score.
+
+A verifier that runs model-written code must isolate it: no network, bounded
+memory, CPU and time, a read-only filesystem, and an unprivileged user. Keep
+`timeout_ms` above the slowest check, and the `deadline` above both candidate
+calls plus their checks.
+
+In the measurement reported in
+[#9165](https://github.com/vllm-project/semantic-router/issues/9165)
+(Qwen3-4B escalating to Qwen3-14B-AWQ on MBPP, whose prompts show one of the
+grading asserts), a verifier that ran the 4B answer against that assert
+escalated 12 to 14% of the code requests. Over 400 dev and 400 held-out items
+it gained +0.045 over a random choice of the same share. Escalating the same
+number of lowest-`avg_logprob` answers gained +0.008 and +0.025.
+Requests without a check to run should keep a confidence or decision-model
+rule, or none.
 
 ### On System One
 

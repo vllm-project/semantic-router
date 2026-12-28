@@ -222,6 +222,31 @@ const builtInCatalogJSON = `{
       "source": "https://github.com/harbor-framework/terminal-bench/releases/tag/v4.0.0"
     },
     {
+      "default_profile": "independent-agent",
+      "display_name": "Terminal-Bench 4.1",
+      "domain": "agentic_systems",
+      "id": "harbor/terminal-bench@4.1.0",
+      "metrics": [
+        {
+          "direction": "higher_is_better",
+          "id": "resolved",
+          "range": [
+            0,
+            1
+          ],
+          "unit": "proportion"
+        }
+      ],
+      "profiles": [
+        {
+          "description": "Independently measured full 66-task Terminal-Bench 4.1 pass@1, with the agent, repeat count, and constraints retained on the evaluation record.",
+          "display_name": "Independent agent run",
+          "id": "independent-agent"
+        }
+      ],
+      "source": "https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0"
+    },
+    {
       "default_profile": "published-agent",
       "display_name": "CyberGym",
       "domain": "cybersecurity",
@@ -3401,9 +3426,9 @@ const builtInCatalogJSON = `{
       "catalog_version": "latest",
       "channel": "latest",
       "default_intelligence_index": "vllm-sr/intelligence@1.0.0",
-      "default_model": "vllm-sr/mom-v1-blend",
+      "default_model": "vllm-sr/software-engineering",
       "enabled_models": [
-        "vllm-sr/mom-v1-blend"
+        "vllm-sr/software-engineering"
       ]
     }
   ],
@@ -48277,6 +48302,187 @@ const builtInCatalogJSON = `{
       }
     },
     {
+      "benchmark": "artificial-analysis/gdp-pdf@1.0.0",
+      "benchmark_profile": "published-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-gdp-pdf@1.0.0",
+      "metrics": {
+        "all_pass": 0.216
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "document_preparation": "LiteParse 2.5.0 with English OCR; complete extracted text and page images when context and payload limits permit",
+        "grading": "Each rubric criterion judged independently; all criteria must pass",
+        "implementation": "Artificial Analysis",
+        "judge": "GPT-5.6 Luna (medium)",
+        "max_turns": 1,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "repeats": 5,
+        "run_kind": "independent",
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "task_count": 100,
+        "tool_policy": "no_tools"
+      }
+    },
+    {
+      "benchmark": "harbor/terminal-bench@4.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-terminal-bench@4.1.0",
+      "metrics": {
+        "resolved": 0.464646464646465
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_config": "Interactive mini config and prompts; native bash tool",
+        "agent_harness": "mini-swe-agent",
+        "context_compaction": false,
+        "harness_version": "not disclosed",
+        "max_steps": 500,
+        "methodology_source": "https://artificialanalysis.ai/evaluations/terminalbench-4-1",
+        "repeats": 3,
+        "run_kind": "independent",
+        "scoring": "pass@1",
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "task_count": 66,
+        "task_resources": "Upstream task timeouts and sandbox resources"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/briefcase@1.1.0",
+      "benchmark_profile": "independent-agent",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-briefcase@1.1.0",
+      "metrics": {
+        "elo": 1653.01,
+        "elo_lower": 1642.77,
+        "elo_upper": 1664.34
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "agent_harness": "Stirrup",
+        "confidence_interval": 0.95,
+        "grading": "Rubric, analytical quality, and presentation; Crowd-BT Elo fitting",
+        "harness_version": "not disclosed",
+        "internet_access": false,
+        "judge_selection": "One judge sampled per verdict from the respective panel, balanced across checks and matches",
+        "max_turns": 500,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "pairwise_judge_panel": [
+          "Claude Opus 5 (high)",
+          "GPT-5.6 Sol (medium)",
+          "Gemini 3.8 Flash (high)"
+        ],
+        "rubric_judge_panel": [
+          "Claude Opus 4.8 (max)",
+          "GPT-5.5 (high)",
+          "Gemini 3.1 Pro Preview (high)"
+        ],
+        "run_kind": "independent",
+        "sandbox": "E2B",
+        "scenario_count": 4,
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "task_count": 91,
+        "task_execution": "Independent run per task"
+      }
+    },
+    {
+      "benchmark": "artificial-analysis/omniscience@1.1.0",
+      "benchmark_profile": "independent-standard",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-omniscience@1.1.0",
+      "metrics": {
+        "accuracy": 0.26033333333333336,
+        "hallucination_rate": 0.11942316358720144,
+        "net_score": 17.2
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "grading": "CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED",
+        "implementation": "Artificial Analysis",
+        "judge": "GPT-5.6 Luna (medium)",
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "run_kind": "independent",
+        "sample_count": 3000,
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "topic_count": 42
+      }
+    },
+    {
+      "benchmark": "cais/hle-diamond@1.0.0",
+      "benchmark_profile": "independent-full-1000-no-tools",
+      "evidence": {
+        "provenance": "third_party",
+        "redistributable": true,
+        "source": "https://artificialanalysis.ai/models/glm-5-4",
+        "verification": "imported"
+      },
+      "id": "independent/glm-5-4-max-hle-diamond@1.0.0",
+      "metrics": {
+        "accuracy": 0.369
+      },
+      "model": "zai/glm-5.4",
+      "observed_at": "2026-12-14",
+      "reasoning_effort": "max",
+      "status": "available",
+      "subject": {
+        "image_questions": 272,
+        "implementation": "Artificial Analysis",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "judge": "GPT-5.6 Luna (medium)",
+        "knowledge_questions": 500,
+        "methodology_source": "https://artificialanalysis.ai/methodology/intelligence-benchmarking",
+        "prompts": "Official HLE system prompt and judge prompt/response format",
+        "reasoning_questions": 500,
+        "repeats": 1,
+        "run_kind": "independent",
+        "sample_count": 1000,
+        "scoring": "pass@1",
+        "source_model": "GLM-5.4 (Max)",
+        "source_model_slug": "glm-5-4",
+        "tool_policy": "no_tools"
+      }
+    },
+    {
       "benchmark": "artificial-analysis/briefcase@1.0.0",
       "benchmark_profile": "independent-agent",
       "evidence": {
@@ -54512,7 +54718,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/general@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -54547,7 +54753,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/reasoning@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -54582,7 +54788,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/coding@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -54605,7 +54811,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/agentic@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -54644,7 +54850,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/intelligence@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -54677,7 +54883,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/t2i@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -54699,7 +54905,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/image-edit@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -54721,7 +54927,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/omni-chat@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -54754,7 +54960,802 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/tts@1.0.0",
       "model": "anthropic/claude-fable-5.2",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-fable-5.2",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
       "score": null,
       "status": "missing"
     },
@@ -55042,7 +56043,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/general@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55077,7 +56078,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/reasoning@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55112,7 +56113,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/coding@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55135,7 +56136,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/agentic@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55174,7 +56175,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/intelligence@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55207,7 +56208,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/t2i@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55229,7 +56230,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/image-edit@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55251,7 +56252,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/omni-chat@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55284,7 +56285,802 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/tts@1.0.0",
       "model": "anthropic/claude-sonnet-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-sonnet-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
       "score": null,
       "status": "missing"
     },
@@ -55572,7 +57368,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/general@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55607,7 +57403,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/reasoning@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55642,7 +57438,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/coding@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55665,7 +57461,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/agentic@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55704,7 +57500,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/intelligence@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55737,7 +57533,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/t2i@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55759,7 +57555,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/image-edit@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55781,7 +57577,7 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/omni-chat@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
       "score": null,
       "status": "missing"
     },
@@ -55814,7 +57610,802 @@ const builtInCatalogJSON = `{
       "index": "vllm-sr/tts@1.0.0",
       "model": "anthropic/claude-opus-5.5",
       "provenance": [],
-      "reasoning_effort": "default",
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "medium",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "anthropic/claude-opus-5.5",
+      "provenance": [],
+      "reasoning_effort": "xhigh",
       "score": null,
       "status": "missing"
     },
@@ -174361,6 +176952,801 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "low",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "high",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "zai/glm-5.4",
+      "provenance": [],
+      "reasoning_effort": "max",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
       "model": "zai/glm-5.3",
       "provenance": [],
       "reasoning_effort": "low",
@@ -177989,7 +181375,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178024,7 +181410,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/reasoning@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178059,7 +181445,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/coding@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178082,7 +181468,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/agentic@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178121,7 +181507,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/intelligence@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178154,7 +181540,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/t2i@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178176,7 +181562,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/image-edit@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178198,7 +181584,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/omni-chat@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178231,7 +181617,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/tts@1.0.0",
-      "model": "vllm-sr/mom-v1-blend",
+      "model": "vllm-sr/business",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178254,7 +181640,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178289,7 +181675,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/reasoning@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178324,7 +181710,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/coding@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178347,7 +181733,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/agentic@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178386,7 +181772,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/intelligence@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178419,7 +181805,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/t2i@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178441,7 +181827,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/image-edit@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178463,7 +181849,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/omni-chat@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178496,7 +181882,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/tts@1.0.0",
-      "model": "vllm-sr/mom-v1-lite",
+      "model": "vllm-sr/hardware-engineering",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178519,7 +181905,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178554,7 +181940,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/reasoning@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178589,7 +181975,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/coding@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178612,7 +181998,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/agentic@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178651,7 +182037,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/intelligence@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178684,7 +182070,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/t2i@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178706,7 +182092,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/image-edit@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178728,7 +182114,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/omni-chat@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178761,7 +182147,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/tts@1.0.0",
-      "model": "vllm-sr/mom-v1-flash",
+      "model": "vllm-sr/information-technology",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178784,7 +182170,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178819,7 +182205,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/reasoning@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178854,7 +182240,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/coding@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178877,7 +182263,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/agentic@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178916,7 +182302,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/intelligence@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178949,7 +182335,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/t2i@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178971,7 +182357,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/image-edit@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -178993,7 +182379,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/omni-chat@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179026,7 +182412,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/tts@1.0.0",
-      "model": "vllm-sr/mom-v1-ultra",
+      "model": "vllm-sr/operations",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179049,7 +182435,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/general@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179084,7 +182470,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/reasoning@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179119,7 +182505,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/coding@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179142,7 +182528,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/agentic@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179181,7 +182567,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/intelligence@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179214,7 +182600,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/t2i@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179236,7 +182622,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/image-edit@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179258,7 +182644,7 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/omni-chat@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -179291,7 +182677,1067 @@ const builtInCatalogJSON = `{
       ],
       "coverage": 0.0,
       "index": "vllm-sr/tts@1.0.0",
-      "model": "vllm-sr/mom-v1-vault",
+      "model": "vllm-sr/private-assistant",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "vllm-sr/research",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "vllm-sr/sales-marketing",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "vllm-sr/software-engineering",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "tiger-ai-lab/mmlu-pro@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/general@1.0.0",
+      "model": "vllm-sr/solutions",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "idavidrein/gpqa-diamond@1.0.0",
+          "benchmark_profiles": [
+            "independent-standard",
+            "published-standard"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "cais/humanitys-last-exam@1.0.0",
+          "benchmark_profiles": [
+            "independent-text-only",
+            "text-only"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/reasoning@1.0.0",
+      "model": "vllm-sr/solutions",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "livecodebench/livecodebench@6.0.0",
+          "benchmark_profiles": [
+            "independent-code-generation",
+            "published-code-generation"
+          ],
+          "metric": "pass_at_1",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "scicode-bench/scicode@1.0.0",
+          "benchmark_profiles": [
+            "independent-test-288",
+            "published-standard"
+          ],
+          "metric": "score",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/coding@1.0.0",
+      "model": "vllm-sr/solutions",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "harbor/terminal-bench@2.1.0",
+          "benchmark_profiles": [
+            "independent-agent",
+            "published-agent"
+          ],
+          "metric": "resolved",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/agentic@1.0.0",
+      "model": "vllm-sr/solutions",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "index": "vllm-sr/general@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/reasoning@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.4
+        },
+        {
+          "index": "vllm-sr/coding@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        },
+        {
+          "index": "vllm-sr/agentic@1.0.0",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.2
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/intelligence@1.0.0",
+      "model": "vllm-sr/solutions",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "djghosh/geneval@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "hu-nlp/dpg-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-standard"
+          ],
+          "metric": "overall",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/t2i@1.0.0",
+      "model": "vllm-sr/solutions",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "stepfun/gedit-bench@1.0.0",
+          "benchmark_profiles": [
+            "published-en"
+          ],
+          "metric": "g_o",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/image-edit@1.0.0",
+      "model": "vllm-sr/solutions",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "llair/daily-omni@1.0.0",
+          "benchmark_profiles": [
+            "published-av"
+          ],
+          "metric": "accuracy",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 1.0
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/omni-chat@1.0.0",
+      "model": "vllm-sr/solutions",
+      "provenance": [],
+      "reasoning_effort": "default",
+      "score": null,
+      "status": "missing"
+    },
+    {
+      "components": [
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "wer_en",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        },
+        {
+          "benchmark": "bytedance/seed-tts-eval@1.0.0",
+          "benchmark_profiles": [
+            "published-zero-shot"
+          ],
+          "metric": "cer_zh",
+          "normalized": null,
+          "status": "missing",
+          "value": null,
+          "weight": 0.5
+        }
+      ],
+      "coverage": 0.0,
+      "index": "vllm-sr/tts@1.0.0",
+      "model": "vllm-sr/solutions",
       "provenance": [],
       "reasoning_effort": "default",
       "score": null,
@@ -180198,6 +184644,7 @@ const builtInCatalogJSON = `{
         "monogram": "A"
       },
       "publisher": "Anthropic",
+      "reasoning_family": "claude-effort-always-on",
       "released_at": "2026-11-09",
       "tags": [
         "frontier",
@@ -180248,6 +184695,7 @@ const builtInCatalogJSON = `{
         "monogram": "A"
       },
       "publisher": "Anthropic",
+      "reasoning_family": "claude-effort-always-on",
       "released_at": "2026-09-28",
       "tags": [
         "frontier",
@@ -180298,6 +184746,7 @@ const builtInCatalogJSON = `{
         "monogram": "A"
       },
       "publisher": "Anthropic",
+      "reasoning_family": "claude-effort-always-on-medium",
       "released_at": "2026-09-22",
       "tags": [
         "frontier",
@@ -188401,6 +192850,63 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "structured_output",
+        "vision",
+        "video",
+        "long_context"
+      ],
+      "description": "Z.ai flagship Loop Transformer multimodal model for generalized coding, reasoning, and long-horizon agents.",
+      "display_name": "GLM-5.4",
+      "distribution": {
+        "source": "https://docs.z.ai/guides/llm/glm-5.4",
+        "type": "proprietary_api"
+      },
+      "family": "glm-5",
+      "id": "zai/glm-5.4",
+      "kind": "physical",
+      "lifecycle": "active",
+      "limits": {
+        "context_window_size": 1048576,
+        "max_output_tokens": 131072
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image",
+          "video",
+          "document"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "parameter_size": "750B",
+      "presentation": {
+        "logo": "package:zai",
+        "monochrome": true,
+        "monogram": "Z"
+      },
+      "publisher": "Z.ai / GLM",
+      "reasoning_family": "glm-5.3",
+      "released_at": "2026-12-02",
+      "tags": [
+        "proprietary",
+        "multimodal",
+        "frontier",
+        "agentic"
+      ],
+      "verification": {
+        "authority": "Z.ai",
+        "source": "https://docs.z.ai/guides/llm/glm-5.4",
+        "status": "claimed",
+        "verified_at": "2026-12-14"
+      }
+    },
+    {
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "structured_output",
         "long_context"
       ],
       "description": "Open-weight GLM frontier model for reasoning, coding, and long-horizon agents.",
@@ -188610,23 +193116,23 @@ const builtInCatalogJSON = `{
       }
     },
     {
-      "asset": "mom-v1",
+      "asset": "business",
       "capabilities": [
         "chat",
         "reasoning",
         "tools",
         "multimodal"
       ],
-      "description": "Spends reasoning only where a request needs it; one decision-model call per request selects one of ten lanes, from thinking off to maximum effort.",
-      "display_name": "MoM V1 Blend",
+      "description": "Finance, legal, HR and administration, cost first: closes, contracts and policies reasoned out, letters kept cheap.",
+      "display_name": "Business",
       "distribution": {
-        "source": "https://github.com/vllm-project/semantic-router/tree/main/config/recipes/built-in/latest/mom-v1",
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/business",
         "type": "router_recipe"
       },
-      "entrypoint": "vllm-sr/mom-v1-blend",
-      "family": "mom",
+      "entrypoint": "vllm-sr/business",
+      "family": "routing-recipe",
       "generation": 1,
-      "id": "vllm-sr/mom-v1-blend",
+      "id": "vllm-sr/business",
       "kind": "virtual",
       "lifecycle": "active",
       "modalities": {
@@ -188638,27 +193144,121 @@ const builtInCatalogJSON = `{
           "text"
         ]
       },
-      "policy_version": "4.0.0",
+      "policy_version": "1.0.0",
       "presentation": {
         "logo": "package:vllm",
         "monochrome": false,
         "monogram": "v"
       },
       "publisher": "vllm-sr.ai",
-      "recipe": "balance",
+      "recipe": "business",
       "roles": [
         {
           "minimum_candidates": 1,
-          "name": "long_context",
+          "name": "free",
           "recommended_pool": [
-            "zai/glm-5.3-flash",
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
             "chat",
-            "long_context"
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast",
+          "recommended_pool": [
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast.1",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "zai/glm-5.3-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat"
           ]
         },
         {
@@ -188666,251 +193266,45 @@ const builtInCatalogJSON = `{
           "name": "vision",
           "recommended_pool": [
             "zai/glm-5.3-flash",
-            "qwen/qwen3-omni-30b-a3b-instruct"
+            "qwen/qwen3.8-27b"
           ],
           "required": true,
           "traits": [
             "chat",
             "vision"
           ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "recovery",
-          "recommended_pool": [
-            "zai/glm-5.3-flash",
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "reasoning"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "agentic",
-          "recommended_pool": [
-            "zai/glm-5.3-flash",
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "reasoning",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "facts",
-          "recommended_pool": [
-            "zai/glm-5.3-flash",
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat"
-          ]
-        },
-        {
-          "minimum_candidates": 2,
-          "name": "frontier",
-          "recommended_pool": [
-            "zai/glm-5.3-flash",
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "reasoning"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "code",
-          "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "reasoning"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "hard",
-          "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "reasoning"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "standard",
-          "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "reasoning"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "fast",
-          "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat"
-          ]
         }
       ],
       "traits": [
-        "balanced",
-        "chat",
-        "reasoning",
-        "tools",
-        "multimodal"
+        "agent-native",
+        "finance",
+        "legal",
+        "hr"
       ],
       "verification": {
-        "asset_sha256": "sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902",
+        "asset_sha256": "sha256:4dbfea233d2f9bb6fe53c11f120d3665354882d0e7ab34fef7420c267c544ea1",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
     },
     {
-      "asset": "mom-v1",
-      "capabilities": [
-        "chat",
-        "reasoning",
-        "tools"
-      ],
-      "description": "Prioritizes known cost within task-specific quality bands for tools, reasoning, and economy routing.",
-      "display_name": "MoM V1 Lite",
-      "distribution": {
-        "source": "https://github.com/vllm-project/semantic-router/tree/main/config/recipes/built-in/latest/mom-v1",
-        "type": "router_recipe"
-      },
-      "entrypoint": "vllm-sr/mom-v1-lite",
-      "family": "mom",
-      "generation": 1,
-      "id": "vllm-sr/mom-v1-lite",
-      "kind": "virtual",
-      "lifecycle": "active",
-      "modalities": {
-        "input": [
-          "text"
-        ],
-        "output": [
-          "text"
-        ]
-      },
-      "policy_version": "4.0.0",
-      "presentation": {
-        "logo": "package:vllm",
-        "monochrome": false,
-        "monogram": "v"
-      },
-      "publisher": "vllm-sr.ai",
-      "recipe": "cost",
-      "roles": [
-        {
-          "minimum_candidates": 1,
-          "name": "tools",
-          "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "tools"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "reasoning",
-          "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "reasoning"
-          ]
-        },
-        {
-          "minimum_candidates": 1,
-          "name": "economy",
-          "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat"
-          ]
-        }
-      ],
-      "traits": [
-        "cost_optimized",
-        "chat",
-        "reasoning",
-        "tools"
-      ],
-      "verification": {
-        "asset_sha256": "sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902",
-        "authority": "vllm-sr-maintainers",
-        "status": "claimed"
-      }
-    },
-    {
-      "asset": "mom-v1",
+      "asset": "hardware-engineering",
       "capabilities": [
         "chat",
         "reasoning",
         "tools",
         "multimodal"
       ],
-      "description": "Prioritizes measured first-token or output-token latency within task-specific quality bands.",
-      "display_name": "MoM V1 Flash",
+      "description": "Chip design and verification: plans and design reviews on a strong model, RTL edits and log triage kept cheap.",
+      "display_name": "Hardware Engineering",
       "distribution": {
-        "source": "https://github.com/vllm-project/semantic-router/tree/main/config/recipes/built-in/latest/mom-v1",
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/hardware-engineering",
         "type": "router_recipe"
       },
-      "entrypoint": "vllm-sr/mom-v1-flash",
-      "family": "mom",
+      "entrypoint": "vllm-sr/hardware-engineering",
+      "family": "routing-recipe",
       "generation": 1,
-      "id": "vllm-sr/mom-v1-flash",
+      "id": "vllm-sr/hardware-engineering",
       "kind": "virtual",
       "lifecycle": "active",
       "modalities": {
@@ -188922,22 +193316,20 @@ const builtInCatalogJSON = `{
           "text"
         ]
       },
-      "policy_version": "4.0.0",
+      "policy_version": "1.0.0",
       "presentation": {
         "logo": "package:vllm",
         "monochrome": false,
         "monogram": "v"
       },
       "publisher": "vllm-sr.ai",
-      "recipe": "speed",
+      "recipe": "hardware-engineering",
       "roles": [
         {
           "minimum_candidates": 1,
-          "name": "tools",
+          "name": "free",
           "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
@@ -188947,64 +193339,156 @@ const builtInCatalogJSON = `{
         },
         {
           "minimum_candidates": 1,
-          "name": "reasoning",
+          "name": "fast",
           "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
             "chat",
-            "reasoning"
+            "tools"
           ]
         },
         {
           "minimum_candidates": 1,
-          "name": "fast",
+          "name": "fast.1",
           "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "zai/glm-5.3-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max.1",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
             "chat"
           ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
+          ]
         }
       ],
       "traits": [
-        "latency_optimized",
-        "chat",
-        "reasoning",
-        "tools",
-        "multimodal"
+        "agent-native",
+        "hardware-design",
+        "verification",
+        "rtl"
       ],
       "verification": {
-        "asset_sha256": "sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902",
+        "asset_sha256": "sha256:c348f8be4bfc35e1044a79324abd9390c28e9f7e54402b0ac90cb1000146a29b",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
     },
     {
-      "asset": "mom-v1",
+      "asset": "information-technology",
       "capabilities": [
         "chat",
         "reasoning",
         "tools",
-        "multimodal",
-        "orchestration"
+        "multimodal"
       ],
-      "description": "Combines strict quality selection with bounded review and agent workflows.",
-      "display_name": "MoM V1 Ultra",
+      "description": "Infrastructure and service desk: rollouts and root causes on a strong model, scripts and tickets kept cheap.",
+      "display_name": "IT",
       "distribution": {
-        "source": "https://github.com/vllm-project/semantic-router/tree/main/config/recipes/built-in/latest/mom-v1",
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/information-technology",
         "type": "router_recipe"
       },
-      "entrypoint": "vllm-sr/mom-v1-ultra",
-      "family": "mom",
+      "entrypoint": "vllm-sr/information-technology",
+      "family": "routing-recipe",
       "generation": 1,
-      "id": "vllm-sr/mom-v1-ultra",
+      "id": "vllm-sr/information-technology",
       "kind": "virtual",
       "lifecycle": "active",
       "modalities": {
@@ -189016,154 +193500,1213 @@ const builtInCatalogJSON = `{
           "text"
         ]
       },
-      "policy_version": "4.0.0",
+      "policy_version": "1.0.0",
       "presentation": {
         "logo": "package:vllm",
         "monochrome": false,
         "monogram": "v"
       },
       "publisher": "vllm-sr.ai",
-      "recipe": "accuracy",
+      "recipe": "information-technology",
       "roles": [
         {
-          "minimum_candidates": 2,
-          "name": "agent",
+          "minimum_candidates": 1,
+          "name": "free",
           "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
+            "google/gemma-4-e4b-it"
           ],
           "required": true,
           "traits": [
             "chat",
-            "reasoning",
-            "tools",
-            "structured_output"
-          ]
-        },
-        {
-          "minimum_candidates": 2,
-          "name": "review",
-          "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
-          ],
-          "required": true,
-          "traits": [
-            "chat",
-            "reasoning",
-            "structured_output"
+            "tools"
           ]
         },
         {
           "minimum_candidates": 1,
-          "name": "reasoning",
+          "name": "fast",
           "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
             "chat",
-            "reasoning"
+            "tools"
           ]
         },
         {
           "minimum_candidates": 1,
-          "name": "simple",
+          "name": "fast.1",
           "recommended_pool": [
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-v4-pro",
-            "zai/glm-5.1"
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "zai/glm-5.3-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
           ],
           "required": true,
           "traits": [
             "chat"
           ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
+          ]
         }
       ],
       "traits": [
-        "accuracy_optimized",
-        "chat",
-        "reasoning",
-        "tools",
-        "multimodal",
-        "orchestration"
+        "agent-native",
+        "it",
+        "scripting",
+        "operations"
       ],
       "verification": {
-        "asset_sha256": "sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902",
+        "asset_sha256": "sha256:d942de6956b9cda9ddc516b0a09512bd26f0926a61fadeb84472cfecb53132f1",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
     },
     {
-      "asset": "mom-v1",
+      "asset": "operations",
       "capabilities": [
         "chat",
         "reasoning",
-        "tool_isolation"
+        "tools",
+        "multimodal"
       ],
-      "description": "Contains prompt attacks and routes private or sensitive work to the operator-assigned model pools.",
-      "display_name": "MoM V1 Vault",
+      "description": "Manufacturing and supply chain: plans and spreadsheet models on a strong model, requests and reports kept cheap.",
+      "display_name": "Operations",
       "distribution": {
-        "source": "https://github.com/vllm-project/semantic-router/tree/main/config/recipes/built-in/latest/mom-v1",
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/operations",
         "type": "router_recipe"
       },
-      "entrypoint": "vllm-sr/mom-v1-vault",
-      "family": "mom",
+      "entrypoint": "vllm-sr/operations",
+      "family": "routing-recipe",
       "generation": 1,
-      "id": "vllm-sr/mom-v1-vault",
+      "id": "vllm-sr/operations",
       "kind": "virtual",
       "lifecycle": "active",
       "modalities": {
         "input": [
-          "text"
+          "text",
+          "image"
         ],
         "output": [
           "text"
         ]
       },
-      "policy_version": "4.0.0",
+      "policy_version": "1.0.0",
       "presentation": {
         "logo": "package:vllm",
         "monochrome": false,
         "monogram": "v"
       },
       "publisher": "vllm-sr.ai",
-      "recipe": "vault",
+      "recipe": "operations",
       "roles": [
         {
           "minimum_candidates": 1,
-          "name": "sensitive",
-          "recommended_pool": [],
+          "name": "free",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it"
+          ],
           "required": true,
           "traits": [
             "chat",
-            "private_deployment"
+            "tools"
           ]
         },
         {
           "minimum_candidates": 1,
-          "name": "private",
-          "recommended_pool": [],
+          "name": "fast",
+          "recommended_pool": [
+            "qwen/qwen3.6-35b-a3b"
+          ],
           "required": true,
           "traits": [
             "chat",
-            "private_deployment"
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast.1",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "zai/glm-5.3-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max.1",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
           ]
         }
       ],
       "traits": [
+        "agent-native",
+        "operations",
+        "supply-chain",
+        "spreadsheets"
+      ],
+      "verification": {
+        "asset_sha256": "sha256:cc3fb9c2a3fc02ec3e1fffd47da73a7dde36caea9f87cac707deb5f121ace592",
+        "authority": "vllm-sr-maintainers",
+        "status": "claimed"
+      }
+    },
+    {
+      "asset": "private-assistant",
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "multimodal"
+      ],
+      "description": "Personal AI and on-prem teams: everyday and private work stays on the local levels, and only hard or failed work climbs to the strong ones, local or in the cloud.",
+      "display_name": "Private Assistant",
+      "distribution": {
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/private-assistant",
+        "type": "router_recipe"
+      },
+      "entrypoint": "vllm-sr/private-assistant",
+      "family": "routing-recipe",
+      "generation": 1,
+      "id": "vllm-sr/private-assistant",
+      "kind": "virtual",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "policy_version": "1.0.0",
+      "presentation": {
+        "logo": "package:vllm",
+        "monochrome": false,
+        "monogram": "v"
+      },
+      "publisher": "vllm-sr.ai",
+      "recipe": "private-assistant",
+      "roles": [
+        {
+          "minimum_candidates": 1,
+          "name": "free",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast",
+          "recommended_pool": [
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast.1",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "zai/glm-5.3-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max.1",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
+          ]
+        }
+      ],
+      "traits": [
+        "agent-native",
+        "hybrid",
+        "local-first",
         "privacy",
-        "chat",
-        "reasoning",
-        "tool_isolation",
-        "private_deployment"
+        "sovereign"
       ],
       "verification": {
-        "asset_sha256": "sha256:b0e09cdfbe40e212d68009485c50b90ca955dcb1a37b5d89fb7f31c105ab7902",
+        "asset_sha256": "sha256:717c43b810082f7107723cbf82c347eaa91b9137de9fed43c52838804d99b027",
+        "authority": "vllm-sr-maintainers",
+        "status": "claimed"
+      }
+    },
+    {
+      "asset": "research",
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "multimodal"
+      ],
+      "description": "Papers, experiments and ML engineering: a strong model designs experiments and judges results, a general model writes the code.",
+      "display_name": "Research",
+      "distribution": {
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/research",
+        "type": "router_recipe"
+      },
+      "entrypoint": "vllm-sr/research",
+      "family": "routing-recipe",
+      "generation": 1,
+      "id": "vllm-sr/research",
+      "kind": "virtual",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "policy_version": "1.0.0",
+      "presentation": {
+        "logo": "package:vllm",
+        "monochrome": false,
+        "monogram": "v"
+      },
+      "publisher": "vllm-sr.ai",
+      "recipe": "research",
+      "roles": [
+        {
+          "minimum_candidates": 1,
+          "name": "free",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast",
+          "recommended_pool": [
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast.1",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "zai/glm-5.3-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max.1",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
+          ]
+        }
+      ],
+      "traits": [
+        "agent-native",
+        "research",
+        "machine-learning",
+        "experiments"
+      ],
+      "verification": {
+        "asset_sha256": "sha256:044e1cc1ad42984cc09044e1dbcb4364a695badf9c8488fcb190f6bd9e90d3dd",
+        "authority": "vllm-sr-maintainers",
+        "status": "claimed"
+      }
+    },
+    {
+      "asset": "sales-marketing",
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "multimodal"
+      ],
+      "description": "Proposals, campaigns, copy and customer email, cost first: drafts stay cheap, a rejected draft moves up.",
+      "display_name": "Sales & Marketing",
+      "distribution": {
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/sales-marketing",
+        "type": "router_recipe"
+      },
+      "entrypoint": "vllm-sr/sales-marketing",
+      "family": "routing-recipe",
+      "generation": 1,
+      "id": "vllm-sr/sales-marketing",
+      "kind": "virtual",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "policy_version": "1.0.0",
+      "presentation": {
+        "logo": "package:vllm",
+        "monochrome": false,
+        "monogram": "v"
+      },
+      "publisher": "vllm-sr.ai",
+      "recipe": "sales-marketing",
+      "roles": [
+        {
+          "minimum_candidates": 1,
+          "name": "free",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast",
+          "recommended_pool": [
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast.1",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max.1",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
+          ]
+        }
+      ],
+      "traits": [
+        "agent-native",
+        "writing",
+        "sales",
+        "marketing"
+      ],
+      "verification": {
+        "asset_sha256": "sha256:b525506fad7cfe43c27b147817763679611f6740b12a7150ad9e18caf84b1562",
+        "authority": "vllm-sr-maintainers",
+        "status": "claimed"
+      }
+    },
+    {
+      "asset": "software-engineering",
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "multimodal"
+      ],
+      "description": "Coding agents and developer chat: strong models plan and review, a general model implements, quick questions stay cheap.",
+      "display_name": "Software Engineering",
+      "distribution": {
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/software-engineering",
+        "type": "router_recipe"
+      },
+      "entrypoint": "vllm-sr/software-engineering",
+      "family": "routing-recipe",
+      "generation": 1,
+      "id": "vllm-sr/software-engineering",
+      "kind": "virtual",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "policy_version": "1.0.0",
+      "presentation": {
+        "logo": "package:vllm",
+        "monochrome": false,
+        "monogram": "v"
+      },
+      "publisher": "vllm-sr.ai",
+      "recipe": "software-engineering",
+      "roles": [
+        {
+          "minimum_candidates": 1,
+          "name": "free",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast",
+          "recommended_pool": [
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast.1",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "zai/glm-5.3-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max.1",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
+          ]
+        }
+      ],
+      "traits": [
+        "agent-native",
+        "coding",
+        "code-review",
+        "debugging"
+      ],
+      "verification": {
+        "asset_sha256": "sha256:8960fd4bcf10703787a8e08511b16202efd996b9be5b4ae1af6b61477127db7a",
+        "authority": "vllm-sr-maintainers",
+        "status": "claimed"
+      }
+    },
+    {
+      "asset": "solutions",
+      "capabilities": [
+        "chat",
+        "reasoning",
+        "tools",
+        "multimodal"
+      ],
+      "description": "Solution architects and field engineers: reference designs on a strong model, customer answers and deployment steps kept cheap.",
+      "display_name": "Solutions & Field",
+      "distribution": {
+        "source": "https://github.com/vllm-project/semantic-router/tree/main/recipes/routing/solutions",
+        "type": "router_recipe"
+      },
+      "entrypoint": "vllm-sr/solutions",
+      "family": "routing-recipe",
+      "generation": 1,
+      "id": "vllm-sr/solutions",
+      "kind": "virtual",
+      "lifecycle": "active",
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "policy_version": "1.0.0",
+      "presentation": {
+        "logo": "package:vllm",
+        "monochrome": false,
+        "monogram": "v"
+      },
+      "publisher": "vllm-sr.ai",
+      "recipe": "solutions",
+      "roles": [
+        {
+          "minimum_candidates": 1,
+          "name": "free",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast",
+          "recommended_pool": [
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "fast.1",
+          "recommended_pool": [
+            "google/gemma-4-26b-a4b-it"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general",
+          "recommended_pool": [
+            "zai/glm-5.3-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "general.1",
+          "recommended_pool": [
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong",
+          "recommended_pool": [
+            "deepseek/deepseek-v4.1-flash"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "strong.1",
+          "recommended_pool": [
+            "moonshot/kimi-k2.6"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "max",
+          "recommended_pool": [
+            "moonshot/kimi-k3"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "tools"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "free-tier",
+          "recommended_pool": [
+            "google/gemma-4-e4b-it",
+            "qwen/qwen3.6-35b-a3b"
+          ],
+          "required": true,
+          "traits": [
+            "chat"
+          ]
+        },
+        {
+          "minimum_candidates": 1,
+          "name": "vision",
+          "recommended_pool": [
+            "zai/glm-5.3-flash",
+            "qwen/qwen3.8-27b"
+          ],
+          "required": true,
+          "traits": [
+            "chat",
+            "vision"
+          ]
+        }
+      ],
+      "traits": [
+        "agent-native",
+        "solutions",
+        "customer-engineering"
+      ],
+      "verification": {
+        "asset_sha256": "sha256:3ef9dcfe34104e7a8e500cb24d737a325ba8401b5ba97659787f163d4ec6c5ca",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -189322,8 +194865,8 @@ const builtInCatalogJSON = `{
       "id": "agnes",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": false,
+        "logo": "package:agnesai",
+        "monochrome": true,
         "monogram": "A"
       },
       "protocols": [
@@ -189353,7 +194896,7 @@ const builtInCatalogJSON = `{
       "id": "aion",
       "models": [],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:aionlabs",
         "monochrome": true,
         "monogram": "Ai"
       },
@@ -189692,7 +195235,7 @@ const builtInCatalogJSON = `{
       "id": "apodex",
       "models": [],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:apodex",
         "monochrome": false,
         "monogram": "A"
       },
@@ -189798,8 +195341,8 @@ const builtInCatalogJSON = `{
       },
       "presentation": {
         "featured": true,
-        "logo": "package:openai",
-        "monochrome": true,
+        "logo": "package:azure",
+        "monochrome": false,
         "monogram": "Az"
       },
       "protocols": [
@@ -190310,7 +195853,7 @@ const builtInCatalogJSON = `{
         }
       ],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:baseten",
         "monochrome": true,
         "monogram": "B"
       },
@@ -190346,7 +195889,7 @@ const builtInCatalogJSON = `{
       },
       "presentation": {
         "featured": false,
-        "logo": "monogram",
+        "logo": "package:bedrock",
         "monochrome": false,
         "monogram": "AWS"
       },
@@ -190375,8 +195918,8 @@ const builtInCatalogJSON = `{
       "id": "celeris",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": false,
+        "logo": "package:celeris",
+        "monochrome": true,
         "monogram": "C"
       },
       "protocols": [
@@ -190437,7 +195980,7 @@ const builtInCatalogJSON = `{
       "display_name": "Cloudflare Workers AI",
       "id": "cloudflare-workers-ai",
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:cloudflare",
         "monochrome": false,
         "monogram": "Cf"
       },
@@ -190679,7 +196222,7 @@ const builtInCatalogJSON = `{
         }
       ],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:compactifai",
         "monochrome": false,
         "monogram": "MV"
       },
@@ -190948,7 +196491,7 @@ const builtInCatalogJSON = `{
       "id": "docker-model-runner",
       "presentation": {
         "featured": true,
-        "logo": "url:https://www.docker.com/wp-content/uploads/2022/03/Moby-logo.png",
+        "logo": "package:docker",
         "monochrome": false,
         "monogram": "D"
       },
@@ -191461,8 +197004,8 @@ const builtInCatalogJSON = `{
       "id": "inception",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": false,
+        "logo": "package:inception",
+        "monochrome": true,
         "monogram": "I"
       },
       "protocols": [
@@ -191490,8 +197033,8 @@ const builtInCatalogJSON = `{
       "display_name": "Lemonade",
       "id": "lemonade",
       "presentation": {
-        "logo": "public:/img/amd-logo.svg",
-        "monochrome": true,
+        "logo": "package:lemonade",
+        "monochrome": false,
         "monogram": "L"
       },
       "protocols": [
@@ -191568,7 +197111,7 @@ const builtInCatalogJSON = `{
         }
       ],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:longcat",
         "monochrome": true,
         "monogram": "LC"
       },
@@ -193665,8 +199208,8 @@ const builtInCatalogJSON = `{
         }
       ],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": true,
+        "logo": "package:reflection",
+        "monochrome": false,
         "monogram": "R"
       },
       "protocols": [
@@ -193695,8 +199238,8 @@ const builtInCatalogJSON = `{
       "id": "reka",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": true,
+        "logo": "package:reka",
+        "monochrome": false,
         "monogram": "R"
       },
       "protocols": [
@@ -193725,8 +199268,8 @@ const builtInCatalogJSON = `{
       "id": "sakana",
       "models": [],
       "presentation": {
-        "logo": "monogram",
-        "monochrome": true,
+        "logo": "package:sakana",
+        "monochrome": false,
         "monogram": "S"
       },
       "protocols": [
@@ -193791,7 +199334,7 @@ const builtInCatalogJSON = `{
       "id": "sarvam",
       "models": [],
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:sarvam",
         "monochrome": false,
         "monogram": "S"
       },
@@ -194050,7 +199593,7 @@ const builtInCatalogJSON = `{
       ],
       "presentation": {
         "featured": true,
-        "logo": "url:https://raw.githubusercontent.com/sgl-project/sgl-docs/main/favicon.png",
+        "logo": "package:sglang",
         "monochrome": false,
         "monogram": "S"
       },
@@ -194085,8 +199628,8 @@ const builtInCatalogJSON = `{
       "display_name": "Snowflake Cortex AI",
       "id": "snowflake-cortex",
       "presentation": {
-        "logo": "monogram",
-        "monochrome": true,
+        "logo": "package:snowflake",
+        "monochrome": false,
         "monogram": "SF"
       },
       "protocols": [
@@ -194416,7 +199959,7 @@ const builtInCatalogJSON = `{
       },
       "presentation": {
         "featured": true,
-        "logo": "package:gemini",
+        "logo": "package:vertexai",
         "monochrome": false,
         "monogram": "V"
       },
@@ -196128,8 +201671,8 @@ const builtInCatalogJSON = `{
       ],
       "presentation": {
         "featured": true,
-        "logo": "package:bytedance",
-        "monochrome": true,
+        "logo": "package:volcengine",
+        "monochrome": false,
         "monogram": "S"
       },
       "protocols": [
@@ -196202,7 +201745,7 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1#create": "/v1/chat"
       },
       "presentation": {
-        "logo": "monogram",
+        "logo": "package:writer",
         "monochrome": true,
         "monogram": "W"
       },
@@ -196435,6 +201978,27 @@ const builtInCatalogJSON = `{
       "display_name": "Z.ai",
       "id": "zai",
       "models": [
+        {
+          "catalog": "zai/glm-5.4",
+          "id": "glm-5.4",
+          "lifecycle": "active",
+          "pricing": {
+            "cached_input_per_1m": 0.26,
+            "completion_per_1m": 4.4,
+            "currency": "USD",
+            "prompt_per_1m": 1.4
+          },
+          "protocols": [
+            "openai/chat-completions@1"
+          ],
+          "reasoning_transport": "thinking_object_effort",
+          "relationship": "first_party",
+          "verification": {
+            "source": "https://docs.z.ai/api-reference/llm/chat-completion",
+            "status": "claimed",
+            "verified_at": "2026-12-14"
+          }
+        },
         {
           "catalog": "zai/glm-5.1",
           "id": "glm-5.1",
@@ -196921,6 +202485,23 @@ const builtInCatalogJSON = `{
       "modes": [
         "adaptive",
         "disabled"
+      ],
+      "parameter": "effort",
+      "type": "reasoning_effort"
+    },
+    {
+      "default": "medium",
+      "default_mode": "adaptive",
+      "id": "claude-effort-always-on-medium",
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "modes": [
+        "adaptive"
       ],
       "parameter": "effort",
       "type": "reasoning_effort"

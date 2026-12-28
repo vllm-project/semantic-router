@@ -30,7 +30,8 @@ PACKAGE = (
     f"@{COMMIT}#subdirectory=src/model-runtime"
 )
 # That commit's lock of every runtime dependency but torch, compiled for Python 3.12; its
-# numpy needs 3.11 or later, so an older Python resolves the dependencies itself.
+# numpy needs 3.11 or later, so an older Python resolves the dependencies itself, with
+# tokenizers held below 1.0, whose encodings have no offsets for the runtime to read.
 LOCK = (
     "https://raw.githubusercontent.com/vllm-project/semantic-router/"
     f"{COMMIT}/src/model-runtime/requirements-lock.txt"
@@ -150,8 +151,10 @@ def install_steps(venv: Path, device: str, python: str) -> list[list[str]]:
         built_with = (
             str(venv / "bin/python") if (venv / "bin/python").exists() else python
         )
-        locked = ["-c", LOCK] if _at_least(built_with, LOCKED_PYTHON) else []
-        steps.append([*pip, *locked, PACKAGE])
+        pins = (
+            ["-c", LOCK] if _at_least(built_with, LOCKED_PYTHON) else ["tokenizers<1"]
+        )
+        steps.append([*pip, *pins, PACKAGE])
     return steps
 
 

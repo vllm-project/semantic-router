@@ -1,9 +1,10 @@
 # Hallucination Detection Benchmark
 
 This benchmark measures hallucination detection through the router or directly
-against a detector. It records accuracy metrics when labels are available,
-latency, and per-sample decisions. Run artifacts are written under
-`bench/hallucination/results/` and are not treated as repository baselines.
+against a detector. The detector comparison records accuracy metrics when labels
+are available; both paths record latency and per-sample decisions. Run artifacts
+are written under `bench/hallucination/results/` and are not treated as
+repository baselines.
 
 ## Router evaluation
 
@@ -223,9 +224,15 @@ samples are single-step, so they are a source for more multi-step trajectories.
 
 The router evaluator reports:
 
-- precision, recall, F1, and accuracy when the dataset provides labels;
+- how many generated answers the router flagged;
 - average, median, and tail latency;
 - the detector decision and available trace data for each sample.
+
+The router judges the answer the model generates for each request. A dataset
+label such as HaluEval's `hallucination` describes the dataset's stored answer,
+which the router never sees, so the router evaluator does not score its
+decisions against those labels. Use `evaluate_detectors.py`, which runs the
+detector on the stored answer, for precision, recall, F1, and accuracy.
 
 Treat results as run-specific. Compare runs only when their dataset, models,
 configuration, hardware, and service topology are equivalent.

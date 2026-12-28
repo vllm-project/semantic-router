@@ -1,3 +1,8 @@
+---
+title: Fusion
+description: fusion asks several models to answer a request and a judge model to synthesize one final answer.
+---
+
 # Fusion
 
 ## Overview

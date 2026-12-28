@@ -278,3 +278,7 @@ class UnsupportedDeviceError(PlacementError):
 
 class UnsupportedArgumentError(RuntimeError):
     """A serve argument the model's package cannot honour; loading again changes nothing."""
+
+
+class DependencyError(RuntimeError):
+    """An installed library lacks an API the runtime reads; loading again changes nothing."""

@@ -436,7 +436,7 @@ export default function ConfigPageSignalsSection({
     startCreate(signal.type, { ...draft, name: copyName(existing, signal.name) })
   }
   const copyYaml = (targets: SignalRow[]) => {
-    copy(
+    void copy(
       targets
         .map((row) =>
           configCollectionItemYaml(
@@ -446,11 +446,12 @@ export default function ConfigPageSignalsSection({
           ),
         )
         .join('\n'),
-    )
-    toast.success(
-      targets.length === 1
-        ? `${targets[0].name} YAML copied`
-        : `${targets.length} signals copied as YAML`,
+      {
+        success:
+          targets.length === 1
+            ? `${targets[0].name} YAML copied`
+            : `${targets.length} signals copied as YAML`,
+      },
     )
   }
   const saveSignal = async (draft: SignalDraft, original?: SignalRef) => {

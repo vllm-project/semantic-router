@@ -25,7 +25,7 @@ Router 服务健康，并不代表它的 provider 端点已安装、正在运行
 
 ## 启动服务 {#start-the-stack}
 
-完成[快速开始](installation.md)以安装 CLI 并创建配置，或从现有的 canonical YAML 文件开始：
+完成[快速开始](quickstart.md)以安装 CLI 并创建配置，或从现有的 canonical YAML 文件开始：
 
 ```bash
 vllm-sr config validate --config config.yaml

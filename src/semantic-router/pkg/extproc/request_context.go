@@ -188,6 +188,9 @@ type RequestContext struct {
 	// reply's Content-Encoding. The response-body phase decodes a gzip reply
 	// before any phase reads it.
 	UpstreamResponseGzip bool
+	// UpstreamContentType is that reply's Content-Type, which describes an
+	// error reply the Router cannot read.
+	UpstreamContentType string
 
 	// ToolResultFailed is a request-scoped fact: the live semantic request
 	// carries a structured tool-result failure (ToolResult.IsError=true).
@@ -205,16 +208,12 @@ type RequestContext struct {
 	TTFTRecorded bool
 	TTFTSeconds  float64
 
-	// InflightToken is the handle returned by inflight.Begin when this request
-	// was admitted to the in-flight tracker after model selection. Zero means
-	// the request was never admitted (rejected pre-selection, cache hit, etc.)
-	// and inflight.End on it is a no-op.
+	// InflightToken identifies the current admission. Zero means there is
+	// no active admission to release.
 	InflightToken uint64
 
-	// InflightModel is the model key whose bucket InflightToken was taken
-	// from. It travels with the token so every End site releases the exact
-	// bucket Begin admitted, even if the routing model is later rewritten
-	// (fallback candidates) or the request errors out before dispatch.
+	// InflightModel follows the token across fallback attempts, even before
+	// the candidate's response updates the selected model.
 	InflightModel string
 
 	// Session-aware transition metadata
@@ -242,9 +241,19 @@ type RequestContext struct {
 	// turnKindValue is read through turnKind, which takes it once per request.
 	turnKindValue string
 	turnKindTaken bool
+	// noReadingCause is why the decision model gave the instruction no
+	// reading when its recipe's no_reading policy routed it (noReadingHold),
+	// such as systemone_timeout or below_threshold.
+	noReadingCause string
+	// providerRefusal is the provider's refusal of the request's answer and
+	// what the Router did with it, nil when no provider refused.
+	providerRefusal *providerRefusal
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
+	// protection is global.router.learning.protection, which names the
+	// headers the request's session and agent are read from.
+	protection config.RouterLearningProtectionConfig
 	// AuthenticatedPrincipal is the trusted gateway-authenticated user ID
 	// (from the configured authz header, via authHeaderUserID) — never a
 	// client-supplied or derived value. Empty when the request carries no
@@ -339,6 +348,9 @@ type RequestContext struct {
 	// dispatch. It is separate from VSRSelectedModel, which preserves the
 	// client-facing logical model or LoRA identity for telemetry and headers.
 	primaryBackendName string
+	// replayUpstream is the backend whose reply the request reads, as Replay
+	// names it: the primary dispatch's until a fallback candidate answers.
+	replayUpstream routerreplay.UpstreamAttribution
 
 	// FallbackRecord tracks bounded cross-candidate execution attempts and token accounting.
 	FallbackRecord        *fallback.ExecutionRecord
@@ -398,7 +410,8 @@ type RequestContext struct {
 	// not its decision finished first.
 	refusedBeforeRouting bool
 	// protectionKeyApart marks a request protection holds under a key of its
-	// own in the session: a subagent's or a side request's.
+	// own in its routing session: a side request's. A subagent routes in a
+	// session of its own (routingSessionComponents).
 	protectionKeyApart bool
 	// routingMemory is the request's view of its session's routing memory,
 	// nil when the session policy keeps none for it.
@@ -468,6 +481,7 @@ type RequestContext struct {
 	VSRSignalConfidences      map[string]float64
 	VSRSignalValues           map[string]float64
 	VSRSignalDeployments      map[string]string
+	VSRSignalErrorDeployments map[string]string
 	VSRSignalErrors           map[string]string
 	VSRSignalErrorMatches     map[string]bool
 	// VSRGuardOverload are the rules ("type:name") unread on an overloaded
@@ -500,6 +514,10 @@ type RequestContext struct {
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
+	// sentPrompt is the request as the provider of a model that keeps its
+	// prompts warm was last sent it, until the answer settles.
+	sentPrompt *sentPrompt
+
 	// contentHold is what a stream sends its client before the model's first
 	// answer; nil until the stream's first part.
 	contentHold *contentHold
@@ -554,9 +572,12 @@ type RequestContext struct {
 	// preparedDispatchReceipt identifies the final primary payload returned to
 	// Envoy without retaining its bytes beyond the existing body mutation.
 	preparedDispatchReceipt *routerreplay.PreparedDispatchReceipt
-	projectionObservations  *[]func()
-	finalAdmission          *dispatchAdmission
-	admissionProposalModel  string
+	// upstreamError is the first upstream error reply the request got, as
+	// Replay keeps it.
+	upstreamError          *routerreplay.UpstreamError
+	projectionObservations *[]func()
+	finalAdmission         *dispatchAdmission
+	admissionProposalModel string
 
 	// Router replay context
 	RouterReplayID           string                           // ID of the router replay session, if applicable
@@ -724,6 +745,7 @@ type RequestContext struct {
 	// Protocol codecs never read or mutate admission state.
 	RateLimitCtx         *ratelimit.Context
 	rateLimitReservation *ratelimit.Reservation
+	immediateCharges     ratelimit.LocalCharges
 
 	// Retention is a deep-clone snapshot of the matched Decision's retention
 	// attribute. The clone owns its own pointer fields so that any later

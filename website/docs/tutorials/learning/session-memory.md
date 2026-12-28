@@ -1,3 +1,8 @@
+---
+title: Session Routing Memory
+description: "Protection's session policy keeps a routing memory of each agent session: the tasks the session has worked on, a record of each instruction and how its answer went, and the models whose prompt cache is still warm."
+---
+
 # Session Routing Memory
 
 ## Overview
@@ -9,10 +14,11 @@ model reads a summary of it through a `systemone` rule's
 `input.session_memory`, so a question such as `continuity` can see the tasks
 before the previous instruction and how the last one went.
 
-In `mode: observe`, the only mode so far, the policy changes no routing. It
-records what each instruction's questions answered, scores what it could do
-from the step the session holds, and records that choice in Replay, for the
-rules that read the memory and for later analysis.
+In `mode: observe`, the default, the policy changes no routing. It records
+what each instruction's questions answered, scores what it could do from the
+step the session holds, and records that choice in Replay, for the rules that
+read the memory and for later analysis. In `mode: apply` it also routes each
+instruction to the step it chooses; see [Apply Mode](#apply-mode).
 
 The memory holds labels, counts and hashes. It never holds what a user wrote.
 
@@ -184,7 +190,7 @@ harness compacted it, gets a line with its labels only.
 | A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns:1` to `returns:3` reopen the earlier task of that number in the summary's list, a bare `returns` the most recent one, `new` opens one, and no answer keeps the open task. |
 | A turn of its tool loop | The turn's tool results and failures so far, and its last test run (see [Read how the turn is going](../signal/heuristic/conversation#read-how-the-turn-is-going)). It asks nothing. |
 | A server error from a vendor's upstream, with `failover` on | The vendor, kept off until its cool-down ends. |
-| Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share read from cache. |
+| Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share of it the next request can read, which is what the answer read and what it wrote. A session whose answers read nothing while the last prompt was still there shares no prompt, and its share is 0. |
 
 - **Bounds.** At most 16 records, 8 tasks and 8 warm models, or the
   `max_instructions`, `max_segments` and `max_warm_models` set. When the
@@ -203,7 +209,14 @@ harness compacted it, gets a line with its labels only.
   `global.router.learning.state_store.backend: redis`, or `global.stores.redis`,
   every Router reads the memory another one wrote, under a key that is a hash
   of the session's.
-- **Store traffic.** One read per request, and one write per instruction and
+  - A request reads the store's memory, or the Router's own copy when that one
+    is later: it holds more instructions, or as many and more responses to the
+    last, as when the Router's last write to the store failed.
+  - A write that finds a later memory in the store, such as the usage of a slow
+    response after another Router served the next request, is dropped
+    (`newer_kept` in Replay), and the Router keeps the store's memory.
+- **Store traffic.** A request reads the memory once when it arrives, and each
+  update reads it again before its write: one update per instruction and one
   per response.
 
 ## The Policy in Observe Mode
@@ -235,11 +248,31 @@ matched decision's `session_policy.value_usd` when it sets one:
   failed test run, an interrupt and a repeat. The continuity answer's weight
   on `continues` and `related` mixes that rate with the base rate.
 - `tokens` is the instruction's expected requests at the step's prices, with
-  the session's prompt read from cache.
+  the session's prompt read from cache and what each request adds written to
+  it. The session's own tool loops say how many requests to expect: the mean of
+  its last eight instructions, drawn towards five, what an agent's later
+  instructions averaged in recorded sessions, as if it had seen four of those
+  before. An agent that works alone for thirty requests at a time pays a dearer
+  step's prices thirty times over, and its cache write once.
 - `cache` is the one-time cost of writing the prompt on a model whose cache is
-  cold, relative to `keep`. The harness's static prefix, its system prompt and
-  tools, counts as warm: about 21,800 tokens for Claude Code and 10,000 for
-  OpenClaw.
+  cold, relative to `keep`. Once the held model's cache has gone cold too,
+  `keep` writes the prompt again as well, so a step that writes it for less has
+  a negative cost: that is when a move is cheapest. The harness's static
+  prefix, its system prompt and tools, counts as warm: about 21,800 tokens for
+  Claude Code and 10,000 for OpenClaw.
+  - A model's cache is warm for as long after its last answer as its provider
+    keeps it: 5 minutes over Anthropic Messages, or an hour with
+    `prompt_cache.ttl: 1h`, and 30 minutes over the OpenAI APIs.
+  - A step of the held model at another effort is cold after the static
+    prefix when the model is reached over Anthropic Messages
+    (`api_format: messages`) and the Router sets the effort. Anthropic renders
+    the thinking configuration and the effort into the prompt, so a change
+    misses the cached conversation. On Claude Opus 5, Sonnet 5, Fable 5,
+    Mythos 5 and earlier models it can miss the system prompt and tools too,
+    which this cost leaves out.
+  - On any other API, or when the Router leaves the client's reasoning and
+    effort as sent, the policy counts another effort on the held model as
+    warm.
 - `latency` is the first-byte cost of the cold part.
 - `friction` is $0.02 for another model of the same API format and $0.05 for
   another format.
@@ -305,11 +338,11 @@ records:
 ```json
 {"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "value_usd": 1, "instr": 2,
  "held": {"model": "fast", "rung": 0},
- "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200},
- "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.02256, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.417769},
-             "model_up": {"p": 0.88, "quality": 0.88, "tokens": 0.06768, "cache": 0.06946, "latency": 0.00302, "friction": 0.02, "hysteresis": 0, "u": 0.71984}},
+ "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200, "requests": 4.2},
+ "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.033159, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.40717},
+             "model_up": {"p": 0.88, "quality": 0.88, "tokens": 0.099477, "cache": 0.06946, "latency": 0.00302, "friction": 0.02, "hysteresis": 0, "u": 0.688043}},
  "steps": {"keep": {"model": "fast", "rung": 0}, "model_up": {"model": "sonnet", "rung": 1}},
- "chosen": "model_up", "runner_up": "keep", "margin": 0.302071}
+ "chosen": "model_up", "runner_up": "keep", "margin": 0.280873}
 ```
 
 The memory's record of the instruction keeps the chosen action as `chosen`.

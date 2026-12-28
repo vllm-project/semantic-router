@@ -140,14 +140,14 @@ workspace instead of relying on a repository-relative path:
 ```bash
 curl --fail --location \
   --output balance.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml
+  https://raw.githubusercontent.com/vllm-project/semantic-router/v0.4.0/config/recipes/balance/config.yaml
 
 vllm-sr config validate --config balance.yaml
 vllm-sr serve --config balance.yaml
 ```
 
 The balance recipe expects the five aliases exposed by the example backend.
-Read its [Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/README.md)
+Read its [Model Card](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/balance/README.md)
 for intended use, routing behavior, data handling, and limitations. Fork the
 configuration before replacing aliases, thresholds, prices, or provider roles.
 
@@ -172,7 +172,7 @@ answer quality and operating behavior on the actual deployment.
 
 ## Run Vela routing models on AMD
 
-The [Vela AMD Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)
+The [Vela AMD Model Card](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)
 and complete config select GPU execution explicitly for all ten task models.
 Embedding and Reranker use their pinned CK FlashAttention graphs through ROCm,
 with native precision and no CPU fallback. Guard uses its fixed 8K ROCm graph;
@@ -193,7 +193,7 @@ The deployment's device index `0` refers to its visible GPU.
 
 ```bash
 curl --fail --location --output vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
+  https://raw.githubusercontent.com/vllm-project/semantic-router/v0.4.0/config/recipes/vela-amd/config.yaml
 vllm-sr config validate --config vela-amd.yaml
 vllm-sr serve --platform amd --config vela-amd.yaml
 ```
@@ -313,7 +313,7 @@ Changing Guard's budget does not change other enabled classifiers' limits.
 
 The [98x routing paper](https://arxiv.org/abs/2603.12646) benchmarks one
 classifier and prompt-compression setup on an AMD Instinct MI300X. The
-maintained [Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)
+maintained [Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)
 and the reference [`config/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/config.yaml)
 use different settings, so the paper's latency and memory figures describe that
 benchmark rather than these configurations.

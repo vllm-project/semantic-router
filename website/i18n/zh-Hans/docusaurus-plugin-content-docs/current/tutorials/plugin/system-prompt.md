@@ -1,4 +1,6 @@
 ---
+title: 系统提示词
+description: system_prompt 是一个路由局部插件，用于在匹配的流量中插入或修改系统提示词。
 is_mtpe: false
 translation:
   source_commit: "7c874be2"

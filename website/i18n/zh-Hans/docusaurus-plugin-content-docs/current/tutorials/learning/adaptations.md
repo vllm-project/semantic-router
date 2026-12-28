@@ -1,4 +1,6 @@
 ---
+title: 自适应
+description: 自适应是一种在线模型选择学习机制。
 is_mtpe: false
 translation:
   source_commit: "ad233487"
