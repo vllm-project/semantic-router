@@ -198,7 +198,9 @@ not keep a move from its step. The `retention` member reports
 `move=up|down|keep|next_model`. Every response under protection names what the
 request did in `x-vsr-ladder-move`: `effort_up`, `effort_down`, `model_up`,
 `model_down`, `keep`, `end` (a move that could go no further), `hold` (a held
-tool turn, or a held turn the agent's harness wrote) or `fresh`;
+tool turn, or a held turn the agent's harness wrote), `handoff` and `return` (a
+[planned handoff](../learning/protection.md#hand-the-rest-of-a-tool-loop-over) and its way back)
+or `fresh`;
 `x-vsr-selected-reasoning-effort` names the effort it was sent with, and Router
 Replay records both as `ladder_move` and `reasoning_effort`.
 

@@ -144,6 +144,8 @@ def greedy(
     """
     if max_new_tokens < 1:
         return [[] for _ in range(input_ids.shape[0])]
+    if backbone.recurrence is not None:
+        raise ValueError("generation runs no recurrent depth")
     positions = rotary_positions(attention_mask)[0]
     hidden, past = prefill(backbone, input_ids, attention_mask)
     # The next position is one past the last one, per row. A right-padded row's last
