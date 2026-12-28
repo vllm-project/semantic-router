@@ -19,10 +19,11 @@ Questions about the same input share its reading. So put all questions about the
 
 ## How to ask
 
-Every question has a name of your choice. Its answer comes back under that name.
+`model` is the model you serve, for example `vllm-sr/mobius-1-flash-FP8`. Every question has a name of your choice, and its answer comes back under that name.
 
 ```bash
 curl -s localhost:8899/v1/decisions -H 'content-type: application/json' -d '{
+  "model": "vllm-sr/mobius-1-flash",
   "state": "The city will close the harbor bridge for eleven days in March. Ferries will run every ten minutes.",
   "questions": {
     "topic":  {"type": "choice", "instructions": "What is the text about?",
@@ -40,6 +41,7 @@ import json, urllib.request
 
 topics = ["travel", "food", "health", "sport", "music", "money", "law", "school"]
 body = {
+    "model": "vllm-sr/mobius-1-flash",
     "state": open("article.txt").read(),
     "questions": {t: {"type": "noul", "instructions": f"Is the text about {t}?"} for t in topics},
 }
@@ -53,6 +55,7 @@ If you only want to know which labels fit, a `set` question is shorter. It asks 
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": "The city will close the harbor bridge for eleven days in March. Ferries will run every ten minutes and are free with a bus ticket. Shops on the south bank fear for their Easter trade.",
  "questions": {
   "topics": {
@@ -159,6 +162,7 @@ A request over a limit is refused with the reason. Nothing is cut off silently. 
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": "The tunnel opened in 1911.",
  "questions": {
   "old": {"type": "noul", "instructions": "Is the tunnel more than a hundred years old?"},
