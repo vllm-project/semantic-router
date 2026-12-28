@@ -32,10 +32,10 @@ invariance was not measured.
 | --- | --- |
 | [Kai-0.6B](../supported-models/decision-2/kai-0-6b.md) | Qwen3 |
 | [Eos-0.8B](../supported-models/decision-2/eos-0-8b.md), [Sol-2B](../supported-models/decision-2/sol-2b.md), [Nox-4B](../supported-models/decision-2/nox-4b.md), [Lux-9B](../supported-models/decision-2/lux-9b.md) | Qwen3.5 |
+| [Vega-27B](../supported-models/decision-2/vega-27b.md) | Qwen3.5 with LoRA |
 
-[Vega-27B](../supported-models/decision-2/vega-27b.md) has the same backbone
-type but no record yet. The engine refuses every other model at load: encoders,
-image towers, adapters, LoRA and quantized checkpoints.
+The engine refuses every other model at load: encoders, image towers, gated
+adapters and quantized checkpoints.
 
 It runs on one CUDA GPU or one ROCm gfx942 GPU (AMD Instinct MI300X, MI325X) and
 refuses other devices. On ROCm, Kai-0.6B and Eos-0.8B were checked on one MI300X,
