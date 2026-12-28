@@ -141,7 +141,7 @@ type NumbersProps = {
   bars: Bar[]
   ticks: { value: number, label: string }[]
   note: string
-  source: string
+  source?: string
 }
 
 /* The highlights' numbers beside a latency chart drawn from the same figures: the bars share one linear scale, from 0
@@ -211,8 +211,12 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
         </div>
         <p className={styles.chartNote}>
           {note}
-          {' '}
-          <a href={source}>Model card</a>
+          {source && (
+            <>
+              {' '}
+              <a href={source}>Model card</a>
+            </>
+          )}
         </p>
       </div>
     </section>

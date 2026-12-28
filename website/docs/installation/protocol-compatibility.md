@@ -962,6 +962,9 @@ The same setting lets these requests through:
   `reasoning.signature`.
 - **Anthropic backends are unaffected.** An `anthropic` backend, as the
   decision's choice or as a fallback candidate, still receives the signature.
+- **Looper decisions drop the text too.** A Looper decision such as Fusion or
+  ReMoM sends its models the conversation without the thinking blocks. It
+  reports a `dropped` diagnostic for `reasoning.signature` instead.
 
 A thinking block whose signature is empty, `"signature": ""`, carries none, so
 it reaches Chat Completions and Responses backends without the setting.
@@ -1578,7 +1581,9 @@ can go on with a model on the ChatGPT backend.
 Codex sends each step of its history as separate items: reasoning, the
 assistant message and every call. Toward Chat and Messages backends, the
 Router joins adjacent items in that order into one assistant turn, as those
-formats represent a step.
+formats represent a step. The messages carry no item ids: neither format has a
+field for one, and Chat providers such as Fireworks, Groq and Mistral refuse a
+message with a field they don't define.
 
 Sent one message per item, a backend such as vLLM would render each item as its
 own turn. The model, seeing turns that end in text with no call, could then end

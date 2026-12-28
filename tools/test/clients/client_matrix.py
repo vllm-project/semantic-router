@@ -1,0 +1,595 @@
+"""Pinned OpenAI clients reach the Router, which replays the codec's provider captures.
+
+A row is one client, backend and operation. The replay server answers each
+backend under its own API base path with the codec's captures, byte for byte,
+so the Router's provider adapter and stream filters see what the provider sent
+and the client sees what the Router made of it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.error import URLError
+from urllib.request import ProxyHandler, build_opener
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+CODEC_TESTDATA = ROOT / "src/semantic-router/pkg/protocolcodec/testdata"
+
+BUFFERED_CHAT = "buffered-chat"
+STREAMED_TOOL_CALL = "streamed-tool-call"
+OPERATIONS = (BUFFERED_CHAT, STREAMED_TOOL_CALL)
+
+ROUTER_READY_SECONDS = 60
+CLIENT_SECONDS = 60
+LOG_TAIL_CHARACTERS = 2000
+
+# The questions the Ollama captures answer; OpenRouter's recorded tool turn
+# answers the same weather question.
+WEATHER_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_weather",
+        "description": "Get the current weather in a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+        },
+    },
+}
+REQUESTS: dict[str, dict[str, Any]] = {
+    BUFFERED_CHAT: {
+        "messages": [{"role": "user", "content": "Say hello in one word."}],
+    },
+    STREAMED_TOOL_CALL: {
+        "messages": [
+            {"role": "user", "content": "What is the weather in Paris? Use the tool."}
+        ],
+        "tools": [WEATHER_TOOL],
+        "stream_options": {"include_usage": True},
+    },
+}
+
+
+@dataclass(frozen=True)
+class Capture:
+    """One provider reply in the codec testdata, or one named stream case of a golden file."""
+
+    path: str
+    case: str | None = None
+
+    def body(self) -> bytes:
+        data = (CODEC_TESTDATA / self.path).read_bytes()
+        if self.case is None:
+            return data
+        for case in json.loads(data)["cases"]:
+            if case["name"] == self.case:
+                return "".join(case["stream"]["chunks"]).encode()
+        raise KeyError(f"{self.path} has no stream case {self.case}")
+
+    @property
+    def source(self) -> str:
+        location = (CODEC_TESTDATA / self.path).relative_to(ROOT).as_posix()
+        return f"{location}#{self.case}" if self.case else location
+
+
+@dataclass(frozen=True)
+class Expected:
+    finish_reason: str | None
+    content: str | None = None
+    tool_name: str | None = None
+    tool_arguments: str | None = None
+
+
+def stream_chunks(body: bytes) -> Iterator[dict[str, Any]]:
+    """The JSON chunks of a Chat Completions stream, without comments or [DONE]."""
+    for line in body.decode().splitlines():
+        if line.startswith("data:"):
+            data = line.removeprefix("data:").strip()
+            if data != "[DONE]":
+                yield json.loads(data)
+
+
+def expected_chat(body: bytes) -> Expected:
+    choice = json.loads(body)["choices"][0]
+    return Expected(choice["finish_reason"], content=choice["message"]["content"])
+
+
+def expected_tool_call(body: bytes) -> Expected:
+    """The one tool call a client assembles from the stream's fragments."""
+    names: dict[int, str] = {}
+    arguments: dict[int, str] = {}
+    finish_reason = None
+    for chunk in stream_chunks(body):
+        for choice in chunk.get("choices", []):
+            for call in choice.get("delta", {}).get("tool_calls") or []:
+                function = call.get("function") or {}
+                if function.get("name"):
+                    names.setdefault(call["index"], function["name"])
+                arguments[call["index"]] = arguments.get(call["index"], "") + (
+                    function.get("arguments") or ""
+                )
+            finish_reason = choice.get("finish_reason") or finish_reason
+    if len(names) != 1:
+        raise ValueError(f"the capture streams {len(names)} tool calls, not one")
+    [(index, name)] = names.items()
+    return Expected(finish_reason, tool_name=name, tool_arguments=arguments[index])
+
+
+def with_tool_arguments(body: bytes, arguments: str) -> bytes:
+    """Replace the one stream fragment that carries tool arguments."""
+    lines = body.decode().split("\n")
+    replaced = 0
+    for number, line in enumerate(lines):
+        data = line.removeprefix("data:").strip()
+        if not line.startswith("data:") or data == "[DONE]":
+            continue
+        chunk = json.loads(data)
+        fragments = [
+            call["function"]
+            for choice in chunk.get("choices", [])
+            for call in choice.get("delta", {}).get("tool_calls") or []
+            if (call.get("function") or {}).get("arguments")
+        ]
+        for function in fragments:
+            function["arguments"] = arguments
+        if fragments:
+            replaced += len(fragments)
+            lines[number] = "data: " + json.dumps(chunk, separators=(",", ":"))
+    if replaced != 1:
+        raise ValueError(f"the capture has {replaced} tool-argument fragments, not one")
+    return "\n".join(lines).encode()
+
+
+@dataclass(frozen=True)
+class Backend:
+    """A provider the Router reaches through its own adapter, answered from captures.
+
+    ``provider`` is the catalog provider ID that selects the Router's adapter,
+    ``base_path`` the provider's API base path and ``model`` the model the
+    captures were recorded with.
+    """
+
+    name: str
+    provider: str
+    base_path: str
+    model: str
+    chat: Capture
+    tool_call: Capture
+    malformed_arguments: str | None = None
+
+    @property
+    def route(self) -> str:
+        return f"/{self.name}{self.base_path}/chat/completions"
+
+    def capture(self, operation: str) -> Capture:
+        return self.tool_call if operation == STREAMED_TOOL_CALL else self.chat
+
+    def reply(self, operation: str) -> bytes:
+        body = self.capture(operation).body()
+        if operation == STREAMED_TOOL_CALL and self.malformed_arguments is not None:
+            return with_tool_arguments(body, self.malformed_arguments)
+        return body
+
+    def expected(self, operation: str) -> Expected:
+        if operation == STREAMED_TOOL_CALL:
+            return expected_tool_call(self.reply(operation))
+        return expected_chat(self.reply(operation))
+
+    def request_problem(self, request: dict[str, Any]) -> str | None:
+        if request.get("model") != self.model:
+            return f"the {self.name} captures answer {self.model}, not {request.get('model')!r}"
+        if request.get("stream") is not True:
+            return None
+        declared = [
+            (tool.get("function") or {}).get("name")
+            for tool in request.get("tools") or []
+        ]
+        wanted = self.expected(STREAMED_TOOL_CALL).tool_name
+        if wanted not in declared:
+            return f"the {self.name} capture calls {wanted}, which the request does not declare"
+        return None
+
+
+OLLAMA = Backend(
+    name="ollama",
+    provider="ollama",
+    base_path="/v1",
+    model="qwen3:0.6b",
+    chat=Capture("providers/ollama-0.40.17-chat-text-out.json"),
+    tool_call=Capture("providers/ollama-0.40.17-chat-tool-call-stream.sse"),
+)
+OPENROUTER = Backend(
+    name="openrouter",
+    provider="openrouter",
+    base_path="/api/v1",
+    model="google/gemma-4-31b-it",
+    chat=Capture("contracts/openrouter-chat-response-in.json"),
+    tool_call=Capture(
+        "golden/capability/061-chat-openrouter-reasoning-details-stream-in.json",
+        case="openrouter_gemini_recorded_tool_turn",
+    ),
+)
+BACKENDS = (OLLAMA, OPENROUTER)
+# The OpenRouter captures with an arguments fragment no JSON decoder reads: its
+# streamed row must fail while its buffered row still passes.
+MALFORMED_TOOL_ARGUMENTS = replace(
+    OPENROUTER,
+    name="openrouter-malformed-tool-arguments",
+    malformed_arguments='{"city":Paris}',
+)
+
+
+def python_pin() -> str:
+    for line in (HERE / "requirements.in").read_text().splitlines():
+        name, separator, version = line.partition("==")
+        if separator and name.strip() == "openai":
+            return version.strip()
+    raise ValueError("requirements.in does not pin openai")
+
+
+def node_pin() -> str:
+    return json.loads((HERE / "package.json").read_text())["dependencies"]["openai"]
+
+
+@dataclass(frozen=True)
+class Client:
+    name: str
+    package: str
+    pinned_version: str
+    command: tuple[str, ...]
+
+
+CLIENTS = (
+    Client(
+        "openai-python",
+        "openai",
+        python_pin(),
+        (sys.executable, str(HERE / "openai_python.py")),
+    ),
+    Client(
+        "openai-node",
+        "openai",
+        node_pin(),
+        (os.environ.get("CLIENT_MATRIX_NODE", "node"), str(HERE / "openai_node.mjs")),
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Row:
+    client: Client
+    backend: Backend
+    operation: str
+
+    @property
+    def name(self) -> str:
+        return f"{self.client.name}/{self.backend.name}/{self.operation}"
+
+
+ROWS = tuple(
+    Row(client, backend, operation)
+    for client in CLIENTS
+    for backend in BACKENDS
+    for operation in OPERATIONS
+)
+
+
+@dataclass(frozen=True)
+class Result:
+    row: Row
+    observation: dict[str, Any]
+    problems: tuple[str, ...]
+
+    @property
+    def passed(self) -> bool:
+        return not self.problems
+
+    @property
+    def error_code(self) -> str | None:
+        return (self.observation.get("error") or {}).get("code")
+
+    def summary(self) -> str:
+        return f"{self.row.name}: " + (
+            "passed" if self.passed else "; ".join(self.problems)
+        )
+
+    def record(self, router_sha256: str) -> dict[str, Any]:
+        """The row as release evidence: what ran, against which Router, and how."""
+        return {
+            "row": self.row.name,
+            "client": self.row.client.name,
+            "client_package": self.row.client.package,
+            "client_version": self.observation.get("client_version"),
+            "client_runtime": self.observation.get("runtime"),
+            "backend": self.row.backend.name,
+            "backend_provider": self.row.backend.provider,
+            "operation": self.row.operation,
+            "router_sha256": router_sha256,
+            "obtained": "replayed",
+            "capture": self.row.backend.capture(self.row.operation).source,
+            "result": "passed" if self.passed else "failed",
+            "problems": list(self.problems),
+        }
+
+
+def parsed_object(arguments: str | None) -> dict[str, Any] | None:
+    try:
+        value = json.loads(arguments or "")
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def problems(row: Row, observation: dict[str, Any]) -> Iterator[str]:
+    version = observation.get("client_version")
+    if version != row.client.pinned_version:
+        yield f"ran {row.client.package} {version}, not the pinned {row.client.pinned_version}"
+    error = observation.get("error")
+    if error:
+        yield f"the client raised {error['class']} ({error.get('code')}): {error.get('message')}"
+        return
+    expected = row.backend.expected(row.operation)
+    if observation.get("finish_reason") != expected.finish_reason:
+        yield f"finish_reason {observation.get('finish_reason')!r}, want {expected.finish_reason!r}"
+    if row.operation == BUFFERED_CHAT:
+        if observation.get("content") != expected.content:
+            yield f"content {observation.get('content')!r}, want {expected.content!r}"
+        return
+    calls = observation.get("tool_calls") or []
+    if len(calls) != 1:
+        yield f"{len(calls)} tool calls, want 1"
+        return
+    call = calls[0]
+    if not call.get("id"):
+        yield "the tool call has no ID to answer it with"
+    if call.get("name") != expected.tool_name:
+        yield f"tool {call.get('name')!r}, want {expected.tool_name!r}"
+    arguments = parsed_object(call.get("arguments"))
+    if arguments is None:
+        yield f"arguments {call.get('arguments')!r} are not a JSON object"
+    elif arguments != parsed_object(expected.tool_arguments):
+        yield f"arguments {call.get('arguments')!r}, want {expected.tool_arguments!r}"
+
+
+def run(row: Row, router_url: str) -> Result:
+    """Run one row's client in its own process, then check what it received."""
+    case = {
+        "base_url": f"{router_url}/v1",
+        "model": row.backend.name,
+        "operation": row.operation,
+        "request": REQUESTS[row.operation],
+    }
+    try:
+        completed = subprocess.run(
+            row.client.command,
+            input=json.dumps(case),
+            capture_output=True,
+            text=True,
+            timeout=CLIENT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return Result(
+            row, {}, (f"{row.client.name} did not finish within {CLIENT_SECONDS}s",)
+        )
+    if completed.returncode:
+        stderr = completed.stderr[-LOG_TAIL_CHARACTERS:]
+        return Result(
+            row, {}, (f"{row.client.name} exited {completed.returncode}: {stderr}",)
+        )
+    observation = json.loads(completed.stdout)
+    return Result(row, observation, tuple(problems(row, observation)))
+
+
+class ReplayServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, backends: Sequence[Backend]) -> None:
+        super().__init__(("127.0.0.1", 0), ReplayHandler)
+        self.routes = {backend.route: backend for backend in backends}
+
+    @property
+    def address(self) -> str:
+        host, port = self.server_address[:2]
+        return f"{host}:{port}"
+
+
+class ReplayHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: ReplayServer
+
+    def do_POST(self) -> None:
+        backend = self.server.routes.get(self.path)
+        if backend is None:
+            self.send_error_body(
+                HTTPStatus.NOT_FOUND, f"no captures are served at {self.path}"
+            )
+            return
+        request = json.loads(
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        )
+        problem = backend.request_problem(request)
+        if problem:
+            self.send_error_body(HTTPStatus.BAD_REQUEST, problem)
+            return
+        streamed = request.get("stream") is True
+        body = backend.reply(STREAMED_TOOL_CALL if streamed else BUFFERED_CHAT)
+        self.send_body(
+            HTTPStatus.OK, "text/event-stream" if streamed else "application/json", body
+        )
+
+    def send_error_body(self, status: HTTPStatus, message: str) -> None:
+        error = {"error": {"message": message, "type": "invalid_request_error"}}
+        self.send_body(status, "application/json", json.dumps(error).encode())
+
+    def send_body(self, status: HTTPStatus, content_type: str, body: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """The Router's log records each provider call; keep the test output to rows."""
+
+
+@contextmanager
+def replay(backends: Sequence[Backend]) -> Iterator[ReplayServer]:
+    server = ReplayServer(backends)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def router_config(port: int, replay_address: str, backends: Sequence[Backend]) -> dict:
+    """One standalone listener, and one model per backend that names its provider."""
+    return {
+        "version": "v0.5",
+        "listeners": [
+            {
+                "name": "client-matrix",
+                "address": "127.0.0.1",
+                "port": port,
+                "timeout": "30s",
+            }
+        ],
+        "providers": {
+            "models": [
+                {
+                    "name": backend.name,
+                    "provider_model_id": backend.model,
+                    "backend_refs": [
+                        {
+                            "name": backend.name,
+                            "provider": backend.provider,
+                            "endpoint": f"{replay_address}/{backend.name}{backend.base_path}",
+                            "protocol": "http",
+                        }
+                    ],
+                }
+                for backend in backends
+            ]
+        },
+        "recipes": [],
+        "global": {
+            "services": {
+                "response_api": {"enabled": False},
+                "observability": {"tracing": {"enabled": False}},
+            }
+        },
+    }
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def wait_ready(url: str, process: subprocess.Popen[bytes], log: Path) -> None:
+    direct = build_opener(ProxyHandler({}))
+    deadline = time.monotonic() + ROUTER_READY_SECONDS
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                f"the Router exited {process.returncode}:\n{log.read_text()[-LOG_TAIL_CHARACTERS:]}"
+            )
+        try:
+            with direct.open(url, timeout=2) as response:
+                if response.status == HTTPStatus.OK:
+                    return
+        except (OSError, URLError):
+            pass
+        time.sleep(0.2)
+    raise RuntimeError(f"the Router was not ready within {ROUTER_READY_SECONDS}s")
+
+
+@contextmanager
+def standalone_router(
+    binary: Path, replay_address: str, backends: Sequence[Backend], log: Path
+) -> Iterator[str]:
+    """Run the Router binary in standalone mode in a scratch directory; yield its URL."""
+    with tempfile.TemporaryDirectory(prefix="client-matrix-") as workdir:
+        port = free_port()
+        config = Path(workdir) / "config.yaml"
+        config.write_text(
+            json.dumps(router_config(port, replay_address, backends), indent=2)
+        )
+        with log.open("w") as output:
+            process = subprocess.Popen(
+                [
+                    str(binary),
+                    f"-config={config}",
+                    "-gateway=standalone",
+                    "-enable-api=false",
+                    "-metrics-port=0",
+                ],
+                cwd=workdir,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                url = f"http://127.0.0.1:{port}"
+                wait_ready(f"{url}/ready", process, log)
+                yield url
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def report(
+    results: Sequence[Result], router: Path, router_sha256: str
+) -> dict[str, Any]:
+    """The matrix rows, then the control rows with the result each must have."""
+    controls = []
+    for result in results:
+        if result.row.backend.malformed_arguments is not None:
+            expected = (
+                "failed" if result.row.operation == STREAMED_TOOL_CALL else "passed"
+            )
+            controls.append(
+                {**result.record(router_sha256), "expected_result": expected}
+            )
+    return {
+        "router": {"artifact": router.name, "sha256": router_sha256},
+        "rows": [
+            result.record(router_sha256)
+            for result in results
+            if result.row.backend.malformed_arguments is None
+        ],
+        "controls": controls,
+    }

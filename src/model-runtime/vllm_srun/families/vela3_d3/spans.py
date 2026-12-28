@@ -152,6 +152,7 @@ class Spans:
         question: dict[str, Any],
         state: Any,
         length_error: Callable[[int], QuestionError | None],
+        cache: dict[Any, Any] | None = None,
     ) -> SpanItem:
         """One span question's item, as the released ``span_answer`` prepares it; ``QuestionError`` if invalid.
 
@@ -190,6 +191,7 @@ class Spans:
             routed.question,
             routed.labels,
             SPAN_TARGET_TOKENS,
+            cache=cache,
         )
         if planned is None:
             raise over_budget()
