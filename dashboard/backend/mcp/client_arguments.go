@@ -51,14 +51,15 @@ func coerceNumberArgument(value interface{}) interface{} {
 }
 
 // coerceIntegerArgument is coerceNumberArgument for integer parameters. It also
-// writes 5.0 and 5e0 as 5, because some servers decode only plain digits.
+// writes 5.0 and 5e0 as 5, because some servers decode only plain digits. Past
+// 2^53 a float64 cannot hold every integer, so the caller's digits stay as sent.
 func coerceIntegerArgument(value interface{}) interface{} {
 	value = coerceNumberArgument(value)
 	number, ok := value.(json.Number)
 	if !ok || !strings.ContainsAny(number.String(), ".eE") {
 		return value
 	}
-	if float, err := number.Float64(); err == nil {
+	if float, err := number.Float64(); err == nil && math.Abs(float) < 1<<53 {
 		return float
 	}
 	return value
