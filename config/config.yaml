@@ -3388,6 +3388,7 @@ global:
         dtype: auto
         enable_shared_context: true
         max_model_len: 4096
+        batch_invariant: false
       # An attached model runtime: endpoint connects to a runtime started
       # elsewhere (`vllm-srun serve <hf-model>`) instead of starting one, and
       # model selects its served model. An attached runtime takes the

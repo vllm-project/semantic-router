@@ -20,6 +20,7 @@ is_mtpe: true
 | `--batch-window-ms` | `batch_window_ms` | `2.0` | 第一个请求到达后，调度器再等多久收集更多请求。 |
 | `--dtype` | `dtype` | `auto` | 模型计算用的精度：`auto`、`float32`、`bfloat16` 或 `float16`。 |
 | `--enable-shared-context`、`--no-enable-shared-context` | `enable_shared_context` | 由模型家族决定 | 多问题决策请求的共享状态只算一次。 |
+| `--batch-invariant`、`--no-batch-invariant` | `batch_invariant` | 关闭 | 每行单独跑和在任意批次里跑答案都一样：设备有内核的 invariant 变体就用它，否则每行单独跑。需要 `--dtype auto` 并关闭共享上下文。 |
 
 ## 批处理 {#batching}
 

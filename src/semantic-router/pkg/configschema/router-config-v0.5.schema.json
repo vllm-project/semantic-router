@@ -4558,6 +4558,9 @@
         "max_model_len": {
           "type": "integer"
         },
+        "batch_invariant": {
+          "type": "boolean"
+        },
         "endpoint": {
           "type": "string"
         },
