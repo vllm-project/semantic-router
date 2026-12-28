@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -280,23 +283,41 @@ func TestExhaustedFallbackReplayKeepsTheClientsStatus(t *testing.T) {
 			session.Close(nil)
 
 			requireReplayEnd(t, session.router, session.ctx, routerreplay.LifecycleFailed, tc.reason, tc.status)
+			record, _ := session.router.ReplayRecorder.GetRecord(session.ctx.RouterReplayID)
+			outcomes := fallbackOutcomes(record)
+			require.Len(t, outcomes, 1)
+			require.Equal(t, "2", outcomes[0].Metadata["attempts"])
 		})
 	}
 
-	t.Run("response phase, no candidate backend answers", func(t *testing.T) {
-		router, _ := setupFallbackTestRouter(t, fallback.DefaultEnabledPolicy())
-		ctx := testFallbackRequestContext("model-primary", eligible)
-		openReplay(t, router, ctx, "model-primary", "")
-		ctx.UpstreamStatusCode = http.StatusServiceUnavailable
-		router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-			return nil, 0, errors.New("dial tcp 127.0.0.1:8002: connect: connection refused")
-		}
-		resp := router.handleUpstreamTransportError([]byte(`{"error":{"message":"unavailable","type":"server_error"}}`), ctx)
-		require.NotNil(t, resp.GetImmediateResponse())
-		require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
+	// Behind Envoy the Router calls a candidate itself, and names its failure
+	// as the native gateway does.
+	transport := func(cause error) error {
+		return &connector.Error{Kind: connector.KindTransport, Operation: "fallback_dispatch", Cause: cause}
+	}
+	for name, tc := range map[string]struct {
+		err    error
+		reason string
+	}{
+		"no connection": {transport(&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}), "upstream_connect_failure"},
+		"reset":         {transport(&net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}), "upstream_reset"},
+		"unclassified":  {errors.New("no transport"), "upstream_unavailable"},
+	} {
+		t.Run("response phase, no candidate backend answers, "+name, func(t *testing.T) {
+			router, _ := setupFallbackTestRouter(t, fallback.DefaultEnabledPolicy())
+			ctx := testFallbackRequestContext("model-primary", eligible)
+			openReplay(t, router, ctx, "model-primary", "")
+			ctx.UpstreamStatusCode = http.StatusServiceUnavailable
+			router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
+				return nil, 0, tc.err
+			}
+			resp := router.handleUpstreamTransportError([]byte(`{"error":{"message":"unavailable","type":"server_error"}}`), ctx)
+			require.NotNil(t, resp.GetImmediateResponse())
+			require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
 
-		requireReplayEnd(t, router, ctx, routerreplay.LifecycleFailed, "upstream_unavailable", http.StatusServiceUnavailable)
-	})
+			requireReplayEnd(t, router, ctx, routerreplay.LifecycleFailed, tc.reason, http.StatusServiceUnavailable)
+		})
+	}
 }
 
 // A chain that ends at a candidate refused for want of the request's
@@ -386,17 +407,28 @@ var answeredUpstream = map[string]func(t *testing.T, prepare func(*OpenAIRouter,
 }
 
 // An upstream answer the Router cannot read reaches the client as a 502, not
-// the 200 the upstream sent, and the record is that failure, not an abort.
+// the 200 the upstream sent, and the record is that failure, not an abort. A
+// Responses client that asked for a stream gets the same for one body the
+// provider did not stream, since none of it has reached the client.
 func TestInvalidUpstreamAnswerReplayKeepsTheClientsStatus(t *testing.T) {
-	for name, body := range map[string]string{
-		"cut body":  `{"id":"msg_bad","type":"message","content":[`,
-		"no output": `{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":0}}`,
+	messages := func(ctx *RequestContext) { ctx.TargetFormat = llmprotocol.AnthropicMessagesV1 }
+	responsesStream := func(ctx *RequestContext) {
+		streamingClient(ctx, llmprotocol.OpenAIResponsesV1)
+		ctx.TargetFormat = llmprotocol.OpenAIChatV1
+	}
+	for name, tc := range map[string]struct {
+		prepare func(*RequestContext)
+		body    string
+	}{
+		"cut body":                  {messages, `{"id":"msg_bad","type":"message","content":[`},
+		"Responses stream, no JSON": {responsesStream, "this is not json"},
+		"Responses stream, cut":     {responsesStream, `{"id":"x","object":"chat.completion","choices":[{"index":0,"message":{"role":"assi`},
 	} {
 		for gateway, deliver := range answeredUpstream {
 			t.Run(name+", "+gateway, func(t *testing.T) {
 				router, ctx := deliver(t, func(_ *OpenAIRouter, ctx *RequestContext) {
-					ctx.TargetFormat = llmprotocol.AnthropicMessagesV1
-				}, "200", "application/json", body)
+					tc.prepare(ctx)
+				}, "200", "application/json", tc.body)
 
 				requireReplayEnd(t, router, ctx, routerreplay.LifecycleFailed, "upstream_invalid_response", http.StatusBadGateway)
 				record, _ := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
@@ -496,9 +528,11 @@ func TestBlockedAnswerReplayKeepsTheClientsStatus(t *testing.T) {
 	}
 }
 
-// A blocking fast_response refuses the request with its message as a 400
-// invalid-request error in the client's protocol, streamed or not, and the
-// record ends failed with request_rejected.
+// A blocking fast_response refuses the request with its message. A request
+// that does not stream gets a 400 invalid-request error in its protocol. A
+// stream gets the message as a finished answer: an agent harness sends a
+// refused stream again, and Claude Code keeps the next prompt in the refused
+// turn. The record ends failed with request_rejected under the client's status.
 func TestBlockingFastResponseRefusesTheRequest(t *testing.T) {
 	const message = "Subagents may not send personal data."
 	engine := protocolcodec.NewBuiltinEngine()
@@ -520,21 +554,40 @@ func TestBlockingFastResponseRefusesTheRequest(t *testing.T) {
 				enableReplay(router, ctx)
 
 				_, response := router.runRequestPreRoutingStages("vllm-sr/auto", request, extractSemanticRequestSignals(request), ctx)
-				require.EqualValues(t, http.StatusBadRequest, response.GetImmediateResponse().GetStatus().GetCode())
 				require.Equal(t, headers.ResponsePathBlocked, immediateHeaderValue(response, headers.VSRResponsePath))
-				refusal, _, err := engine.DecodeTransportError(format, response.GetImmediateResponse().GetBody())
-				require.NoError(t, err)
-				require.Equal(t, message, refusal.Error.Message)
-				require.Equal(t, llmprotocol.ErrorInvalidRequest, refusal.Error.Category)
-				if format != llmprotocol.AnthropicMessagesV1 { // a Messages error carries its type, not a code
-					require.Equal(t, "request_blocked", refusal.Error.Code)
-				}
+				status := requireBlockReply(t, engine, format, streaming, response, message)
 				_, err = router.requestBodyReply(response, nil, ctx)
 				require.NoError(t, err)
 				require.NoError(t, router.handleProcessReceiveError(ctx, io.EOF))
 
-				requireReplayEnd(t, router, ctx, routerreplay.LifecycleFailed, "request_rejected", http.StatusBadRequest)
+				requireReplayEnd(t, router, ctx, routerreplay.LifecycleFailed, "request_rejected", status)
 			})
 		}
 	}
+}
+
+// requireBlockReply checks the reply to a request a fast_response blocked:
+// the message as a streamed answer, else as a 400 invalid-request error. It
+// returns the reply's status.
+func requireBlockReply(t *testing.T, engine *protocolcodec.Engine, format llmprotocol.WireFormat, streaming bool, response *ext_proc.ProcessingResponse, message string) int {
+	t.Helper()
+	immediate := response.GetImmediateResponse()
+	if streaming {
+		require.EqualValues(t, http.StatusOK, immediate.GetStatus().GetCode())
+		require.Equal(t, "text/event-stream", immediateHeaderValue(response, "content-type"))
+		answer := assertBlockedStream(t, format, string(immediate.GetBody()), message, "ada@example.com")
+		if input := answer.Usage.InputTotal.Value; input != nil && *input != 0 {
+			t.Fatalf("usage = %+v, want none: no model was called", answer.Usage)
+		}
+		return http.StatusOK
+	}
+	require.EqualValues(t, http.StatusBadRequest, immediate.GetStatus().GetCode())
+	refusal, _, err := engine.DecodeTransportError(format, immediate.GetBody())
+	require.NoError(t, err)
+	require.Equal(t, message, refusal.Error.Message)
+	require.Equal(t, llmprotocol.ErrorInvalidRequest, refusal.Error.Category)
+	if format != llmprotocol.AnthropicMessagesV1 { // a Messages error carries its type, not a code
+		require.Equal(t, "request_blocked", refusal.Error.Code)
+	}
+	return http.StatusBadRequest
 }

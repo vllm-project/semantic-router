@@ -8,6 +8,7 @@ import {
 import {
   isSystemOneRoutes,
   systemOneTargets,
+  systemOneTargetNeedsCredential,
   systemOneTargetRequest,
   systemOneTargetClientTimeout,
   type SystemOneDeployment,
@@ -19,6 +20,8 @@ interface Capabilities {
   serving_mode: 'router' | 'engine'
   timeout_ms: number
   deployments: SystemOneDeployment[]
+  /** Fields of a newer Router's config this Dashboard does not know, which it read the deployments without. */
+  unknown_fields?: string[]
 }
 export interface SystemOneRun {
   request: SystemOneRequest
@@ -97,6 +100,9 @@ export function useSystemOnePlayground() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [result, setResult] = useState<SystemOneRun | null>(null)
+  // A delegated credential for an external decision API lives only here, for
+  // the selected target, and is never stored.
+  const [credential, setCredential] = useState('')
   const active = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -186,6 +192,11 @@ export function useSystemOnePlayground() {
   useEffect(() => {
     if (selected) setSelectedId(selected.key)
   }, [selected])
+  const selectedKey = selected?.key
+  useEffect(() => {
+    setCredential('')
+  }, [selectedKey])
+  const needsCredential = systemOneTargetNeedsCredential(selected)
 
   useEffect(
     () => () => {
@@ -198,7 +209,7 @@ export function useSystemOnePlayground() {
   const run = useCallback(
     async (request: SystemOneRequest) => {
       if (active.current || !selected) return
-      const submission = systemOneTargetRequest(selected, request)
+      const submission = systemOneTargetRequest(selected, request, credential)
       const controller = new AbortController()
       active.current = controller
       const started = performance.now()
@@ -259,7 +270,7 @@ export function useSystemOnePlayground() {
         }
       }
     },
-    [selected],
+    [selected, credential],
   )
 
   return {
@@ -281,5 +292,8 @@ export function useSystemOnePlayground() {
     result,
     run,
     cancel: () => active.current?.abort(),
+    credential,
+    setCredential,
+    needsCredential,
   }
 }

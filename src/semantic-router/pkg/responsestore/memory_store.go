@@ -13,7 +13,13 @@ import (
 
 // MemoryStore is an in-memory implementation of CombinedStore.
 type MemoryStore struct {
+	*memoryRecords
+	closeOnce sync.Once
+}
+
+type memoryRecords struct {
 	mu            sync.RWMutex
+	owners        int
 	responses     map[string]*responseapi.StoredResponse
 	conversations map[string]*responseapi.StoredConversation
 	enabled       bool
@@ -22,7 +28,6 @@ type MemoryStore struct {
 	maxConvs      int
 	stopCleanup   chan struct{}
 	cleanupDone   chan struct{}
-	closeOnce     sync.Once
 }
 
 // NewMemoryStore creates a new in-memory store.
@@ -39,7 +44,8 @@ func NewMemoryStore(config StoreConfig) (*MemoryStore, error) {
 	if maxConvs <= 0 {
 		maxConvs = 1000
 	}
-	store := &MemoryStore{
+	store := &MemoryStore{memoryRecords: &memoryRecords{
+		owners:        1,
 		responses:     make(map[string]*responseapi.StoredResponse),
 		conversations: make(map[string]*responseapi.StoredConversation),
 		enabled:       config.Enabled,
@@ -48,22 +54,50 @@ func NewMemoryStore(config StoreConfig) (*MemoryStore, error) {
 		maxConvs:      maxConvs,
 		stopCleanup:   make(chan struct{}),
 		cleanupDone:   make(chan struct{}),
-	}
+	}}
 	go store.cleanupExpired()
 	return store, nil
 }
 
-func (m *MemoryStore) IsEnabled() bool { return m.enabled }
+func (m *MemoryStore) IsEnabled() bool { return m != nil && m.memoryRecords != nil && m.enabled }
+
+// ShareIfCompatible gives a new generation its own handle on retained records
+// when its memory store settings match. Each handle closes independently.
+func (m *MemoryStore) ShareIfCompatible(candidate *MemoryStore) (*MemoryStore, bool) {
+	if !m.IsEnabled() || !candidate.IsEnabled() {
+		return nil, false
+	}
+	if m.ttl != candidate.ttl || m.maxResponses != candidate.maxResponses || m.maxConvs != candidate.maxConvs {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.owners == 0 {
+		return nil, false
+	}
+	m.owners++
+	return &MemoryStore{memoryRecords: m.memoryRecords}, true
+}
 
 func (m *MemoryStore) CheckConnection(ctx context.Context) error {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return ErrStoreDisabled
 	}
 	return nil
 }
 
 func (m *MemoryStore) Close() error {
+	if m == nil || m.memoryRecords == nil {
+		return nil
+	}
 	m.closeOnce.Do(func() {
+		m.mu.Lock()
+		m.owners--
+		last := m.owners == 0
+		m.mu.Unlock()
+		if !last {
+			return
+		}
 		if m.stopCleanup != nil {
 			close(m.stopCleanup)
 		}
@@ -80,7 +114,7 @@ func (m *MemoryStore) Close() error {
 }
 
 func (m *MemoryStore) StoreResponse(ctx context.Context, response *responseapi.StoredResponse) error {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return ErrStoreDisabled
 	}
 	if response == nil || response.ID == "" {
@@ -112,7 +146,7 @@ func (m *MemoryStore) StoreResponse(ctx context.Context, response *responseapi.S
 }
 
 func (m *MemoryStore) GetResponse(ctx context.Context, responseID string) (*responseapi.StoredResponse, error) {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return nil, ErrStoreDisabled
 	}
 	if responseID == "" {
@@ -132,7 +166,7 @@ func (m *MemoryStore) GetResponse(ctx context.Context, responseID string) (*resp
 }
 
 func (m *MemoryStore) UpdateResponse(ctx context.Context, response *responseapi.StoredResponse) error {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return ErrStoreDisabled
 	}
 	if response == nil || response.ID == "" {
@@ -140,37 +174,69 @@ func (m *MemoryStore) UpdateResponse(ctx context.Context, response *responseapi.
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, exists := m.responses[response.ID]; !exists {
+	current, exists := m.responses[response.ID]
+	if !exists || (!current.TTL.IsZero() && !time.Now().Before(current.TTL)) {
 		return ErrNotFound
 	}
 	stored := *response
+	stored.Origin = current.Origin
+	stored.TTL = current.TTL
 	m.responses[response.ID] = &stored
 	return nil
 }
 
 func (m *MemoryStore) DeleteResponse(ctx context.Context, responseID string) error {
-	if !m.enabled {
+	return m.DeleteResponseIf(ctx, responseID, func(responseapi.ResponseOrigin) error { return nil })
+}
+
+func (m *MemoryStore) DeleteResponseIf(_ context.Context, responseID string, authorize func(responseapi.ResponseOrigin) error) error {
+	if !m.IsEnabled() {
 		return ErrStoreDisabled
+	}
+	if authorize == nil {
+		return ErrInvalidInput
 	}
 	if responseID == "" {
 		return ErrInvalidID
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, exists := m.responses[responseID]; !exists {
+	current, exists := m.responses[responseID]
+	if !exists || (!current.TTL.IsZero() && !time.Now().Before(current.TTL)) {
 		return ErrNotFound
+	}
+	if err := authorize(current.Origin); err != nil {
+		return err
 	}
 	delete(m.responses, responseID)
 	return nil
 }
 
 func (m *MemoryStore) GetConversationChain(ctx context.Context, responseID string) ([]*responseapi.StoredResponse, error) {
-	if !m.enabled {
+	return m.ReadAuthorizedChain(ctx, responseID, func(responseapi.ResponseOrigin) error { return nil })
+}
+
+func (m *MemoryStore) ReadAuthorizedChain(_ context.Context, responseID string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, error) {
+	if !m.IsEnabled() {
 		return nil, ErrStoreDisabled
+	}
+	if authorize == nil {
+		return nil, ErrInvalidInput
 	}
 	if responseID == "" {
 		return nil, ErrInvalidID
 	}
+	chain, cycleAt, err := m.walkConversationChain(responseID, authorize)
+	if cycleAt != "" {
+		logging.Warnf("MemoryStore: circular reference detected at %s", cycleAt)
+	}
+	return chain, err
+}
+
+// walkConversationChain reads the chain under the read lock. A cycle comes back
+// as the ID where it closed, so GetConversationChain can log it once the lock is
+// released: a blocked log sink would otherwise stall every writer.
+func (m *MemoryStore) walkConversationChain(responseID string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var chain []*responseapi.StoredResponse
@@ -185,8 +251,7 @@ func (m *MemoryStore) GetConversationChain(ctx context.Context, responseID strin
 		// A cycle is corrupt data: the conversation it describes cannot be
 		// reconstructed, so it fails instead of serving a prefix of it.
 		if visited[currentID] {
-			logging.Warnf("MemoryStore: circular reference detected at %s", currentID)
-			return nil, fmt.Errorf("response chain loops back to %s", currentID)
+			return nil, currentID, fmt.Errorf("response chain loops back to %s", currentID)
 		}
 		visited[currentID] = true
 
@@ -195,7 +260,10 @@ func (m *MemoryStore) GetConversationChain(ctx context.Context, responseID strin
 			// A gap anywhere in the chain leaves the history incomplete. The
 			// caller answers previous_response_not_found instead of continuing
 			// with the remainder as if it were the whole conversation.
-			return nil, ErrNotFound
+			return nil, "", ErrNotFound
+		}
+		if err := authorize(response.Origin); err != nil {
+			return nil, "", err
 		}
 		result := *response
 		chain = append([]*responseapi.StoredResponse{&result}, chain...)
@@ -203,16 +271,16 @@ func (m *MemoryStore) GetConversationChain(ctx context.Context, responseID strin
 	}
 	if currentID != "" {
 		// The walk stopped at the cap with history still ahead of it.
-		return nil, fmt.Errorf("response chain is longer than %d entries", maxChainLength)
+		return nil, "", fmt.Errorf("response chain is longer than %d entries", maxChainLength)
 	}
 	if len(chain) == 0 {
-		return nil, ErrNotFound
+		return nil, "", ErrNotFound
 	}
-	return chain, nil
+	return chain, "", nil
 }
 
 func (m *MemoryStore) ListResponsesByConversation(ctx context.Context, conversationID string, opts ListOptions) ([]*responseapi.StoredResponse, error) {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return nil, ErrStoreDisabled
 	}
 	if conversationID == "" {
@@ -238,7 +306,7 @@ func (m *MemoryStore) ListResponsesByConversation(ctx context.Context, conversat
 }
 
 func (m *MemoryStore) CreateConversation(ctx context.Context, conversation *responseapi.StoredConversation) error {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return ErrStoreDisabled
 	}
 	if conversation == nil || conversation.ID == "" {
@@ -261,7 +329,7 @@ func (m *MemoryStore) CreateConversation(ctx context.Context, conversation *resp
 }
 
 func (m *MemoryStore) GetConversation(ctx context.Context, conversationID string) (*responseapi.StoredConversation, error) {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return nil, ErrStoreDisabled
 	}
 	if conversationID == "" {
@@ -281,7 +349,7 @@ func (m *MemoryStore) GetConversation(ctx context.Context, conversationID string
 }
 
 func (m *MemoryStore) UpdateConversation(ctx context.Context, conversation *responseapi.StoredConversation) error {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return ErrStoreDisabled
 	}
 	if conversation == nil || conversation.ID == "" {
@@ -298,7 +366,7 @@ func (m *MemoryStore) UpdateConversation(ctx context.Context, conversation *resp
 }
 
 func (m *MemoryStore) DeleteConversation(ctx context.Context, conversationID string, deleteResponses bool) error {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return ErrStoreDisabled
 	}
 	if conversationID == "" {
@@ -320,7 +388,7 @@ func (m *MemoryStore) DeleteConversation(ctx context.Context, conversationID str
 }
 
 func (m *MemoryStore) ListConversations(ctx context.Context, opts ListOptions) ([]*responseapi.StoredConversation, error) {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return nil, ErrStoreDisabled
 	}
 	m.mu.RLock()
@@ -343,7 +411,7 @@ func (m *MemoryStore) ListConversations(ctx context.Context, opts ListOptions) (
 }
 
 func (m *MemoryStore) AddResponseToConversation(ctx context.Context, conversationID, responseID string) error {
-	if !m.enabled {
+	if !m.IsEnabled() {
 		return ErrStoreDisabled
 	}
 	if conversationID == "" || responseID == "" {

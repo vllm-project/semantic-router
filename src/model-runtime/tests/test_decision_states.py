@@ -284,6 +284,20 @@ def test_a_batch_takes_no_unknown_field(runtimes):
     assert response.json()["error"]["message"] == "unknown request fields: ['colour']"
 
 
+def test_a_model_refuses_an_option_only_another_family_reads(runtimes):
+    client = TestClient(create_app(runtimes["vela2"]))
+    body = {
+        "state": "Translate hello to French.",
+        "questions": vela2_questions("domain"),
+        "options": {"max_image_pixels": 3136},
+    }
+    response = client.post("/v1/decisions", json=body)
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["message"] == (
+        "options accepts only ['deadline_ms', 'long_context', 'max_tokens', 'return_meta']"
+    )
+
+
 def test_questions_of_both_read_budgets_tokenize_a_shared_text_once(
     runtimes, monkeypatch
 ):

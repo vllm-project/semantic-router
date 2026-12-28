@@ -81,3 +81,17 @@ func mergeEncodedFields(value interface{}, fields map[string]Value) {
 		fields[key] = field
 	}
 }
+
+// encodedListValue converts a typed slice into a DSL array through its YAML
+// encoding, the list counterpart of mergeEncodedFields.
+func encodedListValue(value interface{}) (Value, bool) {
+	encoded, err := yaml.Marshal(value)
+	if err != nil {
+		return nil, false
+	}
+	var raw []interface{}
+	if yaml.Unmarshal(encoded, &raw) != nil {
+		return nil, false
+	}
+	return interfaceValueToDSLValue(raw), true
+}

@@ -7,8 +7,8 @@ or start from a maintained routing recipe.
 | --- | --- |
 | See every supported field | `config/config.yaml`, the exhaustive canonical reference config |
 | Add one routing capability | `config/fragments/` |
-| Run a complete use case | `config/recipes/` |
-| Serve a packaged virtual model | `config/recipes/built-in/` |
+| Run a complete use case | the routing recipes in `recipes/` |
+| Serve a packaged virtual model | `vllm-sr serve --recipe <id>` (`config/recipes/built-in/` keeps release snapshots) |
 | Configure a storage or service backend | `config/runtime/` |
 | Validate a managed asset | `config/schemas/` |
 | Discover the compact machine-readable contract index | `vllm-sr config schema` or `GET /api/v1/config/schema` |
@@ -96,14 +96,16 @@ The corresponding website sections are
 
 ### Recipes and built-in models
 
-`config/recipes/` contains complete, runnable examples. Read a recipe's Model
-Card before using it; the card explains its intended use, backend roles, data
-handling, evaluation scope, and limitations.
+The routing recipes in [`recipes/`](../recipes/README.md) are complete,
+agent-native routing policies, one per scenario, with their models as levels
+that a recommendation style fills. Read a recipe's Model Card before using it;
+the card explains its intended use, levels, evaluation scope and limitations.
+Start one with `vllm-sr serve --recipe <id>` and set up its models in the
+Dashboard, or write its config with `vllm-sr recipe export <id>`.
 
-`config/recipes/built-in/` is the versioned source for virtual models bundled
-with the distribution. Dashboard presents these under **Build →
-Mixture-of-Models → Recipes** and lets operators assign connected Models
-without editing provider credentials into a Recipe.
+The CLI bundles one virtual model per recipe, such as
+`vllm-sr/software-engineering`. `config/recipes/built-in/` keeps the release
+snapshots of that catalog.
 
 ### Runtime examples
 
@@ -149,6 +151,14 @@ runtime dependency; they do not define routing behavior by themselves.
   tool results, and `input.request: false` leaves the current turn out.
   A tool result the Router cannot read as text, such as an image or an
   unsupported block, counts as unread input, which `on_unscanned` decides.
+- A keyword rule reads the same parts: `include_history: true` adds the
+  earlier user turns, `input.tool_results: true` the request's textual tool
+  results, each matched on its own with literal or regex keywords, and
+  `input.request: false` leaves the current turn out. A keyword found in a
+  tool result the Router read counts whatever `on_unscanned` says; when none
+  was found and a tool result could not be read as text, `on_unscanned`
+  decides: `best_effort` (the default) decides on the text read, `match`
+  matches, `no_match` does not.
 - The decision model answers the application signals (domain, PII, jailbreak,
   complexity and the others) as System One questions. A rule's `deployment`, a
   recipe's `model_bindings` or `global.model_catalog.bindings` names another
@@ -189,6 +199,6 @@ go test ./pkg/config/...
 make check
 ```
 
-Complete routing scenarios belong in `config/recipes/`; backend support files
+Complete routing scenarios belong in `recipes/`; backend support files
 belong in `config/runtime/`; local Envoy and test-only manifests belong under
 `deploy/` and `e2e/`, respectively.

@@ -15,8 +15,7 @@ func (h *Handler) InFlight() int {
 
 // Drain waits until the handler serves no request, or ctx ends, and returns
 // how many requests were still in flight then. It follows the server's
-// Shutdown, which stops new requests but does not wait for h2c streams: the
-// h2c handler hijacks their connections from the server.
+// Shutdown, which stops new requests and sends GOAWAY on HTTP/2 connections.
 func (h *Handler) Drain(ctx context.Context) int {
 	ticker := time.NewTicker(drainPoll)
 	defer ticker.Stop()

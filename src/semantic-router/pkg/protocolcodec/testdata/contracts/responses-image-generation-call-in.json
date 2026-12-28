@@ -1,0 +1,15 @@
+{
+  "description": "An image_generation_call as OpenAI's Responses API returns it through a gateway in front of OpenAI's models (December 2026): the operation it ran and the settings it chose beside the result.",
+  "item": {
+    "id": "ig_gateway_1",
+    "type": "image_generation_call",
+    "status": "completed",
+    "action": "generate",
+    "background": "opaque",
+    "output_format": "png",
+    "quality": "high",
+    "result": "ZmluYWw=",
+    "revised_prompt": "A plain red square.",
+    "size": "1024x1024"
+  }
+}

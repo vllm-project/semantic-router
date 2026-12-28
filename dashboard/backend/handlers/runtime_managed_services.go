@@ -70,6 +70,32 @@ func managedStackRunsEnvoy() bool {
 	return strings.TrimSpace(os.Getenv("VLLM_SR_GATEWAY")) != "standalone"
 }
 
+// rolloutInstruction tells a Kubernetes operator what to roll out after a
+// change saved to the ConfigMap.
+func rolloutInstruction() string {
+	if managedStackRunsEnvoy() {
+		return "Roll out the Router and Envoy deployments to activate it."
+	}
+	return "Roll out the Router deployment to activate it."
+}
+
+// hasBeenUpdated is "Router and Envoy have been" or "Router has been".
+func hasBeenUpdated() string {
+	if managedStackRunsEnvoy() {
+		return "Router and Envoy have been"
+	}
+	return "Router has been"
+}
+
+// gatewayMode is "standalone" when the Router serves the listeners itself,
+// else "envoy".
+func gatewayMode() string {
+	if managedStackRunsEnvoy() {
+		return "envoy"
+	}
+	return "standalone"
+}
+
 func managedRuntimeUsesSplitContainers() bool {
 	dashboardContainer := managedDashboardContainerName()
 	return ManagedContainerName("router") != dashboardContainer ||

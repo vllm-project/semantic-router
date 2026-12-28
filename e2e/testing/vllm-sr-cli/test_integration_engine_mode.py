@@ -4,7 +4,9 @@
 The tiny Decision fixtures run offline in the built Router image. The tests
 check public auth/discovery and native inference after starting both Engine
 and Router modes with the supported serve flags, that images and videos
-reach a Decision 3.0 model through the public System One API, that the API
+reach a Decision 3.0 model through the public System One API, that a
+vela3-fast-vision package answers Choice and Noul about at most three images
+and refuses what it does not read, that the API
 reads the System One SDKs' forms (compressed and multipart bodies, assets,
 long context) and answers a failed question for the whole request on
 /v1/systemone, that the Router refuses options that API does not define, and
@@ -576,7 +578,7 @@ class TestEngineModeImages(EngineStack):
         self.assertNotEqual(both["answers"], seen["answers"])
         status, failure = self.ask("/v1/systemone", ["data:image/png;base64,AAAA"])
         self.assertEqual(status, 400, failure)
-        self.assertEqual(failure["error"]["code"], "invalid_request", failure)
+        self.assertEqual(failure["error"]["code"], "invalid_media", failure)
         self.assertEqual(failure["error"]["message"], "malformed image", failure)
         status, clip = self.ask("/v1/systemone", videos=[TINY_MP4])
         self.assertEqual(status, 200, clip)
@@ -586,7 +588,7 @@ class TestEngineModeImages(EngineStack):
             "/v1/systemone", videos=["data:video/mp4;base64,AAAA"]
         )
         self.assertEqual(status, 400, failure)
-        self.assertEqual(failure["error"]["code"], "invalid_request", failure)
+        self.assertEqual(failure["error"]["code"], "invalid_media", failure)
         self.assertEqual(failure["error"]["message"], "malformed video", failure)
         body = copy.deepcopy(page_requests(QUICKSTART)["/v1/systemone"])
         body["model"] = PUBLIC_MODEL
@@ -594,6 +596,155 @@ class TestEngineModeImages(EngineStack):
         status, failure = self.public("/v1/systemone", body)
         self.assertEqual(status, 413, failure)
         self.assertEqual(failure["error"]["code"], "request_too_large", failure)
+
+
+class TestEngineModeVela3Vision(EngineStack):
+    """vela3-fast-vision through the public System One API: Choice and Noul about a state and at most three
+    images, the state's assets included, and no video."""
+
+    fixture = ("vela3", "vision")
+
+    def ask(self, path, **fields):
+        body = copy.deepcopy(page_requests(QUICKSTART)["/v1/systemone"])
+        body["model"] = PUBLIC_MODEL
+        body.update(fields)
+        return self.public(path, body)
+
+    def refused(self, status, reply):
+        """The refusal's status, code, reason and message."""
+        error = reply.get("error", {})
+        return status, error.get("code"), error.get("reason"), error.get("message")
+
+    def test_choice_and_noul_read_up_to_three_images_and_nothing_else(self):
+        status, listing = self.public("/v1/systemone/models")
+        self.assertEqual(status, 200, listing)
+        self.assertIn(PUBLIC_MODEL, [m["id"] for m in listing["data"]], listing)
+        status, text = self.ask("/v1/systemone")
+        self.assertEqual(status, 200, text)
+        kind, reasoning = text["answers"]["kind"], text["answers"]["reasoning"]
+        self.assertIn(kind["choice"], ("code", "math", "chat"), text)
+        self.assertTrue(
+            math.isclose(sum(kind["probabilities"].values()), 1.0, abs_tol=1e-6)
+        )
+        self.assertTrue(0.0 <= reasoning["noul"] <= 1.0, text)
+
+        # Every question reads the request's images in front of the state.
+        small = png_data_url(64, 48, seed=1)
+        status, seen = self.ask("/v1/systemone", images=[small])
+        self.assertEqual(status, 200, seen)
+        self.assertNotEqual(seen["answers"], text["answers"])
+        self.assertGreater(seen["usage"]["input_tokens"], text["usage"]["input_tokens"])
+        status, alias = self.ask("/v1/decisions", images=[small])
+        self.assertEqual(status, 200, alias)
+        self.assertEqual(alias["answers"], seen["answers"])
+        large = png_data_url(1024, 1024, seed=2)
+        self.assertGreater(len(large), FORMER_REQUEST_LIMIT)
+        three = [small, large, png_data_url(48, 64, seed=3)]
+        status, full = self.ask("/v1/systemone", images=three)
+        self.assertEqual(status, 200, full)
+        self.assertNotEqual(full["answers"], seen["answers"])
+        self.assertGreater(full["usage"]["input_tokens"], seen["usage"]["input_tokens"])
+
+        # Requests sent together keep their own images and answer as they do alone.
+        alone = {small: seen["answers"]}
+        for url in three[1:]:
+            status, reply = self.ask("/v1/systemone", images=[url])
+            self.assertEqual(status, 200, reply)
+            alone[url] = reply["answers"]
+        answers = list(alone.values())
+        for index, one in enumerate(answers):
+            for other in answers[index + 1 :]:
+                self.assertNotEqual(one, other, answers)
+        with ThreadPoolExecutor(7) as pool:
+            sent = [(pool.submit(self.ask, "/v1/systemone"), text["answers"])]
+            sent += [
+                (pool.submit(self.ask, "/v1/systemone", images=[url]), alone[url])
+                for url in three * 2
+            ]
+            for future, expected in sent:
+                status, reply = future.result()
+                self.assertEqual(status, 200, reply)
+                self.assertEqual(reply["answers"], expected)
+
+        # The state's assets count toward the three.
+        photo = {"<photo>": {"type": "image", "data_base64": small.split(",", 1)[1]}}
+        state = "<photo> Write a Python function that merges two sorted lists."
+        status, asset = self.ask(
+            "/v1/systemone", state=state, assets=photo, images=three[1:]
+        )
+        self.assertEqual(status, 200, asset)
+        too_many = "more than 3 images"
+        for fields in (
+            {"images": [*three, small]},
+            {"state": state, "assets": photo, "images": three},
+        ):
+            for path in ("/v1/systemone", "/v1/decisions"):
+                status, over = self.ask(path, **fields)
+                self.assertEqual(
+                    self.refused(status, over),
+                    (400, "invalid_request", "image_count", too_many),
+                    (path, over),
+                )
+
+        status, failure = self.ask(
+            "/v1/systemone", images=["data:image/png;base64,AAAA"]
+        )
+        self.assertEqual(
+            self.refused(status, failure),
+            (400, "invalid_media", "image_malformed", "malformed image"),
+            failure,
+        )
+        status, failure = self.ask("/v1/systemone", videos=[TINY_MP4])
+        self.assertEqual(
+            self.refused(status, failure),
+            (400, "invalid_request", "video_unsupported", "model does not read videos"),
+            failure,
+        )
+
+        # A Span question, or an image in a question, fails that question
+        # alone on /v1/decisions and the whole request on /v1/systemone.
+        questions = {
+            **text_questions(),
+            "names": {
+                "type": "span",
+                "instructions": "Find the names.",
+                "labels": {"name": None},
+            },
+            "same": {"type": "noul", "instructions": "Is <photo> a chart?"},
+        }
+        status, decisions = self.ask(
+            "/v1/decisions", state=state, assets=photo, questions=questions
+        )
+        self.assertEqual(status, 200, decisions)
+        answers = decisions["answers"]
+        self.assertEqual(answers["names"]["reason"], "type_unsupported", decisions)
+        self.assertEqual(
+            answers["same"]["reason"], "question_images_unsupported", decisions
+        )
+        self.assertIn(answers["kind"]["choice"], ("code", "math", "chat"), decisions)
+        self.assertTrue(0.0 <= answers["reasoning"]["noul"] <= 1.0, decisions)
+        status, systemone = self.ask(
+            "/v1/systemone", questions={**text_questions(), "names": questions["names"]}
+        )
+        self.assertEqual(status, 422, systemone)
+        self.assertEqual(
+            {
+                k: systemone["error"][k]
+                for k in ("code", "question_error", "reason", "question")
+            },
+            {
+                "code": "question_failed",
+                "question_error": "invalid_question",
+                "reason": "type_unsupported",
+                "question": "names",
+            },
+            systemone,
+        )
+
+
+def text_questions():
+    """The Quickstart request's questions."""
+    return copy.deepcopy(page_requests(QUICKSTART)["/v1/systemone"]["questions"])
 
 
 class TestEngineModeStateOnce(EngineStack):

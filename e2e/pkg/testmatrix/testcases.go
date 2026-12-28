@@ -52,6 +52,14 @@ var BaselineRouterContract = []string{
 	// byte-replay-eligible requests, and the client only sees usage it asked
 	// for (issue #3182)
 	"streaming-usage-settlement",
+	// One request through Chat, Messages, and Responses selects the same
+	// recipe, decision, and backend, lands identical plugin effects at the
+	// provider, and short-circuits identically on a guardrail (issue #3182)
+	"protocol-translation-routing-parity",
+	// An upstream error keeps the keystone pair and the recorded routing
+	// facts on every protocol; a request refused before routing carries the
+	// error keystones, no routing fact, and no dispatch (issue #3182)
+	"non-success-response-headers",
 	// Session observability
 	"session-pricing-chat-completions",
 	// Keyword routing of event payloads (issue #3178)
@@ -111,6 +119,9 @@ var ProviderProtocolsContract = []string{
 	"anthropic-messages-cache-cycle",
 	"anthropic-chat-cache-control",
 	"anthropic-prompt-cache-policy",
+	// A model's automatic breakpoints cover the conversation, not only the
+	// system prompt, for clients that send none.
+	"anthropic-automatic-prompt-cache",
 	"anthropic-messages-stop-sequence",
 	// A stop_sequence terminal must project to the generic Chat stop for
 	// clients that cannot carry the matched string (issue #4892)
@@ -130,6 +141,8 @@ var ProviderProtocolsContract = []string{
 	"protocol-codec-prompt-cache-key-anthropic",
 	"protocol-codec-anthropic-per-message-effort-backend",
 	"protocol-codec-zero-penalty-anthropic",
+	// Seed and nonzero penalties are left out toward a Messages model, not refused
+	"protocol-codec-optional-sampling-anthropic",
 	"protocol-codec-anthropic-backend-tool-lifecycle",
 	"protocol-codec-anthropic-backend-structured-output",
 	"protocol-codec-anthropic-backend-error-matrix",

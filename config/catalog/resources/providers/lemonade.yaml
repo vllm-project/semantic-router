@@ -14,8 +14,8 @@ auth:
   header: ''
   prefix: ''
 presentation:
-  logo: public:/img/amd-logo.svg
+  logo: package:lemonade
   monogram: L
-  monochrome: true
+  monochrome: false
 conformance:
   status: unverified

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -100,6 +103,77 @@ class ReusableWorkflowPermissionTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+class InactivitySweepTests(unittest.TestCase):
+    def test_reconcile_successful_removals_even_after_partial_failure(self) -> None:
+        path = REPO_ROOT / ".github" / "workflows" / "unassign-inactive-assignees.yml"
+        job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"][
+            "unassign-inactive"
+        ]
+        steps = job["steps"]
+        sweep = next(step for step in steps if step.get("id") == "sweep")
+        script = sweep["with"]["script"]
+        self.assertLess(
+            script.index("core.setOutput('released'"), script.index("core.setFailed")
+        )
+        sync = next(
+            step for step in steps if "sync-released-issues" in step.get("run", "")
+        )
+        self.assertLess(steps.index(sweep), steps.index(sync))
+        self.assertIn("!cancelled()", sync["if"])
+        self.assertIn("steps.sweep.outputs.released != ''", sync["if"])
+        self.assertIn("steps.sweep.outputs.released", sync["env"]["RELEASED_ISSUES"])
+        self.assertIn("GH_TOKEN", sync["env"])
+        self.assertEqual(job["permissions"]["issues"], "write")
+
+
+class CommunityCheckoutTests(unittest.TestCase):
+    SCRIPTS = (
+        "tools/ci/community_lifecycle.py",
+        "tools/ci/community_lifecycle_github.py",
+        "tools/ci/community_lifecycle_policy.py",
+        "tools/ci/community_reviewers.py",
+    )
+
+    def test_lifecycle_checkouts_keep_their_ref_and_limit_the_file_set(self) -> None:
+        for filename, ref in (
+            ("community.yml", None),
+            ("community-labels.yml", "main"),
+        ):
+            path = REPO_ROOT / ".github" / "workflows" / filename
+            jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+            for name, job in jobs.items():
+                with self.subTest(workflow=filename, job=name):
+                    checkouts = [
+                        step
+                        for step in job["steps"]
+                        if step.get("uses", "").startswith("actions/checkout@")
+                    ]
+                    self.assertEqual(len(checkouts), 1)
+                    inputs = checkouts[0].get("with", {})
+                    self.assertEqual(inputs.get("ref"), ref)
+                    self.assertIs(inputs.get("sparse-checkout-cone-mode"), False)
+                    self.assertCountEqual(
+                        inputs["sparse-checkout"].splitlines(), self.SCRIPTS
+                    )
+
+    def test_lifecycle_cli_runs_with_only_the_checked_out_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools/ci").mkdir(parents=True)
+            for script in self.SCRIPTS:
+                shutil.copyfile(REPO_ROOT / script, root / script)
+            (root / "event.json").write_text(
+                '{"issue": {"title": "[Bug] Check a title"}}', encoding="utf-8"
+            )
+            # Keep PYTHONPATH and installed packages from masking a missing module.
+            command = ["tools/ci/community_lifecycle.py", "validate-title"]
+            subprocess.run(
+                [sys.executable, "-E", "-S", "-B", *command, "--event", "event.json"],
+                cwd=root,
+                check=True,
+            )
+
+
 class CommunityLabelSyncConcurrencyTests(unittest.TestCase):
     def setUp(self) -> None:
         path = REPO_ROOT / ".github" / "workflows" / "community-labels.yml"
@@ -179,7 +253,7 @@ class CommunityValidationTests(unittest.TestCase):
         jobs = self.data["jobs"]
         self.assertEqual(
             {name for name, job in jobs.items() if "concurrency" in job},
-            {"title-format", "linked-issue"},
+            {"title-format", "linked-issue", "issue-manager", "issue-lifecycle"},
         )
         for name in ("title-format", "linked-issue"):
             with self.subTest(job=name):
@@ -194,6 +268,11 @@ class CommunityValidationTests(unittest.TestCase):
                 self.assertTrue(
                     all(value == "read" for value in job["permissions"].values())
                 )
+        for name in ("issue-manager", "issue-lifecycle"):
+            with self.subTest(job=name):
+                concurrency = jobs[name]["concurrency"]
+                self.assertFalse(concurrency["cancel-in-progress"])
+                self.assertEqual(concurrency["queue"], "max")
         self.assertIn(
             "github.event.issue.number", jobs["title-format"]["concurrency"]["group"]
         )
@@ -209,6 +288,80 @@ class CommunityValidationTests(unittest.TestCase):
         self.assertIn("github.event.comment.body == '/accept'", job["if"])
         self.assertIn("community_lifecycle.py accept-issue ", commands)
         self.assertNotIn("accept-issues", commands)
+
+    def test_assignment_commands_reconcile_after_the_prow_action(self) -> None:
+        steps = self.data["jobs"]["issue-manager"]["steps"]
+        action = next(
+            index
+            for index, step in enumerate(steps)
+            if "prow-github-actions" in str(step.get("uses", ""))
+        )
+        following = steps[action + 1 :]
+        sync = next(
+            step for step in following if "sync-issue-assignment" in step.get("run", "")
+        )
+        condition = " ".join(sync["if"].split())
+
+        self.assertIn("!cancelled()", condition)
+        self.assertIn("github.event.issue.pull_request == null", condition)
+        self.assertIn("contains(github.event.comment.body, '/assign')", condition)
+        self.assertIn("contains(github.event.comment.body, '/unassign')", condition)
+        self.assertIn("GH_TOKEN", sync["env"])
+        checkout = next(
+            step for step in following if step.get("uses") == "actions/checkout@v4"
+        )
+        self.assertLess(following.index(checkout), following.index(sync))
+        self.assertEqual(" ".join(checkout["if"].split()), condition)
+
+    def test_three_assignment_jobs_queue_without_replacing_pending_work(self) -> None:
+        concurrency = self.data["jobs"]["issue-manager"]["concurrency"]
+        group = " ".join(concurrency["group"].split())
+
+        self.assertEqual(concurrency["queue"], "max")
+        self.assertFalse(concurrency["cancel-in-progress"])
+        self.assertIn("github.event.issue.pull_request == null", group)
+        self.assertIn("contains(github.event.comment.body, '/assign')", group)
+        self.assertIn("contains(github.event.comment.body, '/unassign')", group)
+        # /assign and /unassign select the shared state group, while /cc falls
+        # through to the run-unique group and cannot replace a pending command.
+        self.assertIn(
+            "format('community-issue-state-{0}', github.event.issue.number)", group
+        )
+        self.assertIn("format('community-issue-command-{0}', github.run_id)", group)
+
+    def test_pr_commands_keep_their_own_scheduling(self) -> None:
+        group = " ".join(
+            self.data["jobs"]["issue-manager"]["concurrency"]["group"].split()
+        )
+
+        self.assertIn("github.event.issue.pull_request == null", group)
+        self.assertIn("format('community-issue-command-{0}', github.run_id)", group)
+
+    def test_manual_assignment_joins_the_issue_command_queue(self) -> None:
+        lifecycle = self.data["jobs"]["issue-lifecycle"]["concurrency"]
+        manager = self.data["jobs"]["issue-manager"]["concurrency"]
+
+        self.assertEqual(
+            lifecycle,
+            {
+                "group": "community-issue-state-${{ github.event.issue.number }}",
+                "cancel-in-progress": False,
+                "queue": "max",
+            },
+        )
+        self.assertIn(
+            "format('community-issue-state-{0}', github.event.issue.number)",
+            " ".join(manager["group"].split()),
+        )
+
+    def test_manual_assignment_events_keep_their_lifecycle_sync(self) -> None:
+        events = self.data.get("on", self.data.get(True))
+        self.assertIn("assigned", events["issues"]["types"])
+        self.assertIn("unassigned", events["issues"]["types"])
+        job = self.data["jobs"]["issue-lifecycle"]
+        self.assertIn("github.event_name == 'issues'", job["if"])
+        commands = " ".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("community_lifecycle.py sync-issue ", commands)
 
     def test_review_events_keep_the_trusted_label_sync_bridge(self) -> None:
         events = self.data.get("on", self.data.get(True))

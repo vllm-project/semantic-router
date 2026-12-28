@@ -24,10 +24,33 @@ Usage:
 
 from __future__ import annotations
 
+import math
+
+DEFAULT_HYBRID_WEIGHT = 0.5
+
 
 def normalize_logprob(avg_logprob: float) -> float:
     """Mirror Go router's normalizeLogprob: (avgLogprob + 3.0) / 3.0, clamped [0, 1]."""
     return min(1.0, max(0.0, (avg_logprob + 3.0) / 3.0))
+
+
+def normalize_margin(avg_margin: float) -> float:
+    """Mirror Go router's normalizeMargin: 1 - exp(-margin / 3.0), 0 for margin <= 0."""
+    if avg_margin <= 0:
+        return 0.0
+    return min(1.0, 1.0 - math.exp(-avg_margin / 3.0))
+
+
+def hybrid_confidence(
+    avg_logprob: float,
+    avg_margin: float,
+    logprob_weight: float = DEFAULT_HYBRID_WEIGHT,
+    margin_weight: float = DEFAULT_HYBRID_WEIGHT,
+) -> float:
+    """Mirror the Go router's hybrid confidence: a weighted sum of both normalized scores."""
+    return logprob_weight * normalize_logprob(
+        avg_logprob
+    ) + margin_weight * normalize_margin(avg_margin)
 
 
 def question_severity(q) -> int:

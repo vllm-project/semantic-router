@@ -135,7 +135,8 @@ func assertIncompleteStreamFailure(
 		t.Fatal(err)
 	}
 	if len(events) != 1 || events[0].Type != llmprotocol.EventResponseFailed ||
-		events[0].Error == nil || events[0].Error.Code != "stream_incomplete" {
+		events[0].Error == nil || events[0].Error.Code != "stream_incomplete" ||
+		events[0].Error.ProviderFramed {
 		t.Fatalf("incomplete stream terminal = %+v", events)
 	}
 	wireCode := "stream_incomplete"
@@ -230,7 +231,7 @@ func TestResponsesStreamOutputItemUnionIsDiscriminatedBeforeVariantDecode(t *tes
 	}{
 		{
 			name:     "unsupported official item keeps typed capability error",
-			item:     `{"type":"web_search_call","id":"search_1","variant_specific_field":true}`,
+			item:     `{"type":"file_search_call","id":"search_1","variant_specific_field":true}`,
 			category: llmprotocol.ErrorUnsupportedFeature,
 			code:     "unsupported_output_item",
 		},
@@ -263,6 +264,7 @@ func assertAuthenticationFailureEvent(
 	t.Helper()
 	if len(events) != 1 || events[0].Type != llmprotocol.EventResponseFailed || events[0].Error == nil ||
 		events[0].Failure != failure ||
+		!events[0].Error.ProviderFramed ||
 		events[0].Error.Category != llmprotocol.ErrorAuthentication ||
 		events[0].Error.Code != "authentication_error" ||
 		events[0].Error.Message != "API key is invalid." || events[0].Error.Parameter != parameter {

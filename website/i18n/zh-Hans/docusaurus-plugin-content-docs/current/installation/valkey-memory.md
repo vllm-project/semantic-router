@@ -1,4 +1,6 @@
 ---
+title: Valkey 智能体记忆
+description: 部署 Valkey 作为 Router 的智能体记忆后端，它是一个轻量、兼容 Redis、内置向量搜索的存储。
 is_mtpe: false
 sidebar_position: 6
 translation:

@@ -113,13 +113,18 @@ const extractEventStreamDataLines = (buffer: string, flush: boolean) => {
   return { lines, remainder }
 }
 
+export interface EventStreamConsumption {
+  sawDone: boolean
+}
+
 export const consumeEventStream = async (
   stream: ReadableStream<Uint8Array>,
   onData: (data: string) => void,
-) => {
+): Promise<EventStreamConsumption> => {
   const reader = stream.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let sawDone = false
 
   while (true) {
     const { done, value } = await reader.read()
@@ -135,7 +140,11 @@ export const consumeEventStream = async (
       }
 
       const data = line.slice(6).trim()
-      if (!data || data === '[DONE]') {
+      if (!data) {
+        continue
+      }
+      if (data === '[DONE]') {
+        sawDone = true
         continue
       }
 
@@ -146,6 +155,8 @@ export const consumeEventStream = async (
       break
     }
   }
+
+  return { sawDone }
 }
 
 export const mergeParsedChoices = (

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
@@ -24,9 +26,14 @@ import (
 // deadline. Each state is answered as soon as its call is: a call that fails,
 // or that the deadline cuts short, leaves only its own states' questions
 // unknown.
-func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask) {
+func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask, finish func(error), probe bool) {
 	states := task.decision.states
 	batch := systemoneprotocol.Batch{Model: d.model, Items: make([]systemoneprotocol.NamedRequest, len(states))}
+	// The task's deadline goes as options.deadline_ms, as the native request
+	// sends it, so the runtime drops queued work it cannot start in time.
+	if deadline, ok := ctx.Deadline(); ok {
+		batch.Options.DeadlineMs = systemoneprotocol.Int(max(1, time.Until(deadline).Milliseconds()))
+	}
 	planErrs := make([]error, len(states))
 	for index, state := range states {
 		request, err := stateRequest(state)
@@ -36,8 +43,34 @@ func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask) {
 	responses := make([]Response, len(states))
 	errs := make([]error, len(states))
 	exchange := d.exchanger()
+	if probe {
+		exchange.MaxConcurrency = 1
+	}
+	var dispatched atomic.Bool
+	send := exchange.Send
+	exchange.Send = func(callCtx context.Context, call systemonecodec.WireCall, body []byte) (systemonecodec.WireReply, error) {
+		reply, sendErr := send(callCtx, call, body)
+		if !isPreDispatchDeadline(sendErr) {
+			dispatched.Store(true)
+		}
+		return reply, sendErr
+	}
+	var outcomes sync.Mutex
+	left := len(states)
 	exchange.Answered = func(index int, result systemonecodec.ItemResult) {
 		responses[index], errs[index] = d.decided(result, states[index].request.Questions)
+		if finish != nil {
+			outcomes.Lock()
+			left--
+			if left == 0 {
+				outcome := codecHealthOutcome(errs)
+				if !dispatched.Load() && errors.Is(outcome, context.DeadlineExceeded) {
+					outcome = preDispatchDeadline(outcome)
+				}
+				finish(outcome)
+			}
+			outcomes.Unlock()
+		}
 		task.deliverState(index, responses[index], errs[index])
 	}
 	exchange.Ask(ctx, batch, planErrs)
@@ -57,6 +90,28 @@ func (d *systemOneDeployment) sendCodec(ctx context.Context, task *bundleTask) {
 			}
 		}
 	}
+}
+
+// A fused codec exchange contributes one health outcome. One useful reply
+// is evidence of health even if another state was rejected or timed out.
+func codecHealthOutcome(errs []error) error {
+	if len(errs) == 0 {
+		return context.Canceled
+	}
+	result := errs[0]
+	for _, err := range errs {
+		if err == nil {
+			return nil
+		}
+		if isPreDispatchDeadline(err) {
+			continue
+		}
+		if isPreDispatchDeadline(result) ||
+			(CanFailOverDecision(err) && (!errors.Is(err, context.DeadlineExceeded) || !CanFailOverDecision(result))) {
+			result = err
+		}
+	}
+	return result
 }
 
 // decided is the response an item's result gives a state's questions, or the
@@ -111,12 +166,19 @@ func (d *systemOneDeployment) exchanger() systemonecodec.Exchange {
 		Policy:         systemonecodec.Policy{StripUnsupported: true, Presets: CanonicalPreset},
 		MaxConcurrency: d.maxConcurrency,
 		Send:           d.exchangeCall,
+		BatchDisabled:  &d.batchDisabled,
 		Observer: systemonecodec.Observer{
 			Diagnostics: d.recordDiagnostics,
 			Retried: func(question, questionError string) {
 				systemOneRetries.WithLabelValues(d.name).Inc()
 				logging.ComponentDebugEvent("model_runtime", "systemone_question_retried", map[string]interface{}{
 					"deployment": d.name, "question": question, "question_error": questionError,
+				})
+			},
+			BatchUnavailable: func() {
+				logging.ComponentWarnEvent("model_runtime", "systemone_batch_unavailable", map[string]interface{}{
+					"deployment": d.name, "schema": string(d.schemaID()),
+					"reason": "batch endpoint missing; asking one request per state",
 				})
 			},
 			Replied: func(reply systemonecodec.WireReply, err error, elapsed time.Duration) {
@@ -171,8 +233,11 @@ func CanonicalPreset(name string) (systemoneprotocol.Question, bool) {
 // exchangeCall posts one call and returns the API's reply, an error status's
 // included with its Retry-After; err is set when there is none.
 func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemonecodec.WireCall, body []byte) (systemonecodec.WireReply, error) {
-	var meteredBody []byte
-	defer func() { reportRemoteCall(ctx, d.name, d.model, meteredBody) }()
+	var (
+		meteredStatus int
+		meteredBody   []byte
+	)
+	defer func() { reportRemoteCall(ctx, d.name, d.model, meteredStatus, meteredBody) }()
 	headers := map[string]string{}
 	for name, values := range call.Header {
 		if len(values) > 0 && http.CanonicalHeaderKey(name) != "Content-Type" {
@@ -181,9 +246,16 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 	}
 	operation := systemOneOperation
 	operation.Method, operation.Path = http.MethodPost, call.Path
-	result, err := d.client.DoRequest(ctx, operation, connector.Request{Body: body, Headers: headers})
-	meteredBody = result.Body
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		return systemonecodec.WireReply{}, preDispatchDeadline(ctxErr)
+	}
+	result, err := d.client.DoRequest(ctx, operation, connector.Request{Body: body, Headers: headers})
+	meteredStatus, meteredBody = result.StatusCode, result.Body
+	dispatched := connectorDispatched(err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if !dispatched {
+			return systemonecodec.WireReply{}, preDispatchDeadline(ctxErr)
+		}
 		return systemonecodec.WireReply{}, ctxErr
 	}
 	if err == nil {
@@ -192,12 +264,15 @@ func (d *systemOneDeployment) exchangeCall(ctx context.Context, call systemoneco
 	var remote *connector.Error
 	if errors.As(err, &remote) && remote.Kind == connector.KindStatus {
 		data, _ := remote.ResponseBody()
-		meteredBody = data
+		meteredStatus, meteredBody = remote.StatusCode, data
 		header := http.Header{}
 		if remote.RetryAfter != "" {
 			header.Set("Retry-After", remote.RetryAfter)
 		}
 		return systemonecodec.WireReply{Status: remote.StatusCode, Body: data, Header: header}, nil
+	}
+	if !dispatched && errors.Is(err, context.DeadlineExceeded) {
+		return systemonecodec.WireReply{}, preDispatchDeadline(err)
 	}
 	_, _, err = d.exchangeFailure(err)
 	return systemonecodec.WireReply{}, fmt.Errorf("%w: systemone deployment %q: %w", ErrFailed, d.name, err)
@@ -216,6 +291,9 @@ func (d *systemOneDeployment) exchangeFailure(err error) (int, []byte, error) {
 			cause = remote
 		}
 		d.reportFailure(remote.StatusCode, "transport", cause)
+		if remote.Retryable {
+			cause = retryableDecisionError{cause}
+		}
 		return 0, nil, cause
 	}
 	return 0, nil, err
@@ -235,7 +313,7 @@ func (d *systemOneDeployment) decideError(err error) error {
 	case systemoneprotocol.ProblemRejected, systemoneprotocol.ProblemCredential:
 		return fmt.Errorf("%w: systemone deployment %q: %s", ErrRejected, d.name, problem.Error())
 	}
-	return fmt.Errorf("%w: systemone deployment %q: %s", ErrFailed, d.name, problem.Error())
+	return decisionHTTPError(problem.Status, fmt.Errorf("%w: systemone deployment %q: %s", ErrFailed, d.name, problem.Error()))
 }
 
 // recordDiagnostics logs what a codec or deviation changed, once per kind of

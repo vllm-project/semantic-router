@@ -17,7 +17,6 @@ func TestOfficialNestedUnsupportedFieldsFailWithTypedErrors(t *testing.T) {
 		{"Chat cache breakpoint", llmprotocol.OpenAIChatV1, `{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hello","prompt_cache_breakpoint":{"mode":"explicit"}}]}]}`},
 		{"Responses deferred tool", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hello","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"},"defer_loading":true}]}`},
 		{"Responses reasoning mode", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hello","reasoning":{"mode":"pro"}}`},
-		{"Responses reasoning context", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hello","reasoning":{"context":"all_turns"}}`},
 		{"Responses deprecated reasoning summary", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hello","reasoning":{"generate_summary":"auto"}}`},
 		{"Responses input breakpoint", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello","prompt_cache_breakpoint":{"mode":"explicit"}}]}]}`},
 		{"Responses input message phase", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":[{"type":"message","role":"user","phase":"commentary","content":[{"type":"input_text","text":"hello"}]}]}`},
@@ -235,13 +234,23 @@ func decodeAnthropicToolsFixture(t *testing.T, body json.RawMessage) []anthropic
 	return tools
 }
 
-func TestCacheDirectiveOnUnsupportedChatBlockFailsExplicitly(t *testing.T) {
+func TestCacheDirectiveOnUnsupportedChatBlockDropsExplicitly(t *testing.T) {
 	engine := NewBuiltinEngine()
 	body := []byte(`{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"lookup","input":{},"cache_control":{"type":"ephemeral"}}]}]}`)
-	_, err := engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, body, nil)
-	var protocolError *llmprotocol.ProtocolError
-	if !errors.As(err, &protocolError) || protocolError.Category != llmprotocol.ErrorUnsupportedFeature {
-		t.Fatalf("unsupported Chat cache directive returned %T %v, want typed unsupported_feature", err, err)
+	result, err := engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, body, nil)
+	if err != nil {
+		t.Fatalf("Chat dispatch rejected a tool_use cache directive: %v", err)
+	}
+	if len(result.Diagnostics) != 1 || result.Diagnostics[0].Field != "cache_control" ||
+		result.Diagnostics[0].Action != llmprotocol.DiagnosticDropped {
+		t.Fatalf("unsupported Chat cache directive was not dropped explicitly: %+v", result.Diagnostics)
+	}
+	var wire chatRequestWire
+	if err := json.Unmarshal(result.Body, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.Messages) != 2 || len(wire.Messages[1].ToolCalls) != 1 {
+		t.Fatalf("Chat lost the tool call: %s", result.Body)
 	}
 }
 
@@ -462,14 +471,14 @@ func assertAnthropicToolBlock(t *testing.T, content anthropicContentWire, body [
 }
 
 func TestOfficialUnsupportedResponsesItemDiscriminatorsAreTyped(t *testing.T) {
-	supported := fields("function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "image_generation_call", "item_reference", "message", "reasoning")
+	supported := fields("additional_tools", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "image_generation_call", "item_reference", "message", "reasoning", "web_search_call")
 	unsupported := fields(
-		"additional_tools", "apply_patch_call", "apply_patch_call_output", "code_interpreter_call",
+		"apply_patch_call", "apply_patch_call_output", "code_interpreter_call",
 		"compaction", "compaction_trigger", "computer_call", "computer_call_output",
 		"file_search_call", "function_shell_call",
 		"function_shell_call_output", "local_shell_call", "local_shell_call_output",
 		"mcp_approval_request", "mcp_approval_response", "mcp_call", "mcp_list_tools", "program",
-		"program_output", "tool_search_call", "tool_search_output", "web_search_call",
+		"program_output", "tool_search_call", "tool_search_output",
 	)
 	assertClosedDiscriminatorInventory(t, "OpenAI Responses input item", 30, supported, unsupported)
 	engine := NewBuiltinEngine()
@@ -500,13 +509,13 @@ func TestOfficialUnsupportedResponsesOutputItemDiscriminatorsAreTyped(t *testing
 		"file_search_call", "function_call_output", "function_shell_call",
 		"function_shell_call_output", "local_shell_call", "local_shell_call_output",
 		"mcp_approval_request", "mcp_approval_response", "mcp_call", "mcp_list_tools", "program",
-		"program_output", "tool_search_call", "tool_search_output", "web_search_call",
+		"program_output", "tool_search_call", "tool_search_output",
 	)
 	assertClosedDiscriminatorInventory(
 		t,
 		"OpenAI Responses output item",
 		28,
-		fields("function_call", "custom_tool_call", "image_generation_call", "message", "reasoning"),
+		fields("function_call", "custom_tool_call", "image_generation_call", "message", "reasoning", "web_search_call"),
 		unsupported,
 	)
 	engine := NewBuiltinEngine()
@@ -558,9 +567,10 @@ func TestOfficialUnsupportedResponsesToolDiscriminatorsAreTyped(t *testing.T) {
 	unsupported := fields(
 		"apply_patch", "code_interpreter", "computer", "computer_use_preview",
 		"file_search", "local_shell", "mcp",
-		"programmatic_tool_calling", "shell", "tool_search", "web_search", "web_search_preview",
+		"programmatic_tool_calling", "shell", "tool_search",
 	)
-	assertClosedDiscriminatorInventory(t, "OpenAI Responses tool", 16, fields("function", "custom", "image_generation", "namespace"), unsupported)
+	assertClosedDiscriminatorInventory(t, "OpenAI Responses tool", 16,
+		fields("function", "custom", "image_generation", "namespace", "web_search", "web_search_preview"), unsupported)
 	engine := NewBuiltinEngine()
 	for _, toolType := range unsupported {
 		t.Run(toolType, func(t *testing.T) {

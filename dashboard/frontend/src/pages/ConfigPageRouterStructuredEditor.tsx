@@ -38,9 +38,15 @@ function scalarValue(value: unknown): string | number {
 }
 
 function isCompound(schema: RouterStructuredSchema): boolean {
-  return ['object', 'object-list', 'string-list', 'number-list', 'string-map', 'json'].includes(
-    schema.kind,
-  )
+  return [
+    'object',
+    'object-list',
+    'object-map',
+    'string-list',
+    'number-list',
+    'string-map',
+    'json',
+  ].includes(schema.kind)
 }
 
 function ReadOnlyScalar({ schema, value }: { schema: RouterStructuredSchema; value: unknown }) {
@@ -284,7 +290,7 @@ export default function ConfigPageRouterStructuredEditor({
       />
     )
   }
-  if (schema.kind === 'json') {
+  if (schema.kind === 'json' || schema.kind === 'object-map') {
     if (readOnly) {
       return <pre className={styles.readonlyJson}>{JSON.stringify(value, null, 2)}</pre>
     }
@@ -305,15 +311,19 @@ export default function ConfigPageRouterStructuredEditor({
   }
   if (readOnly) return <ReadOnlyScalar schema={schema} value={value} />
   if (schema.kind === 'boolean') {
+    // An unset field shows what the Router does without it, and stays unset
+    // until changed.
+    const checked = (value ?? schema.defaultValue) === true
     return (
       <label className={styles.checkField}>
         <input
           type="checkbox"
           aria-label={schema.label}
-          checked={value === true}
+          checked={checked}
           onChange={(event) => onChange(event.target.checked)}
         />
-        {value === true ? 'Enabled' : 'Disabled'}
+        {checked ? 'Enabled' : 'Disabled'}
+        {value === undefined && schema.defaultValue !== undefined ? ' (default)' : null}
       </label>
     )
   }
@@ -345,6 +355,7 @@ export default function ConfigPageRouterStructuredEditor({
       className={styles.input}
       aria-label={schema.label}
       type={schema.kind === 'number' ? 'number' : schema.kind === 'password' ? 'password' : 'text'}
+      autoComplete={schema.kind === 'password' ? 'new-password' : 'off'}
       value={scalarValue(value)}
       min={schema.min}
       max={schema.max}

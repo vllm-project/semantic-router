@@ -7,6 +7,7 @@ import asyncio
 import pytest
 
 from .conftest import start_runtime
+from .test_composed import PRIVATE_USE_NOTES
 
 
 def call(runtime, body):
@@ -14,10 +15,10 @@ def call(runtime, body):
 
 
 @pytest.fixture(scope="module")
-def turbo(fixture_root):
-    from vllm_srun.testing.decision3 import TURBO_VALIDATED_LENGTH, write_fixture
+def turbo(d3_turbo_package):
+    from vllm_srun.testing.decision3 import TURBO_VALIDATED_LENGTH
 
-    runtime = start_runtime(write_fixture(fixture_root / "d3-turbo", "turbo", seed=21))
+    runtime = start_runtime(d3_turbo_package)
     yield runtime, TURBO_VALIDATED_LENGTH
     runtime.stop()
 
@@ -76,6 +77,42 @@ def test_box_and_question_images_are_answered(turbo, png_url):
     assert box["confidence"] is None or 0 <= box["confidence"] <= 1
     assert answers["match"]["choice"] in {"warm", "cool"}, answers["match"]
     assert answers["pick"]["choice"] in {"a", "b"}, answers["pick"]
+
+
+@pytest.mark.parametrize("note", PRIVATE_USE_NOTES)
+def test_private_use_characters_beside_a_question_image_are_text(turbo, png_url, note):
+    """Structured instructions that name an asset keep U+E000 to U+E002 as text, and the other question answers."""
+    runtime, _ = turbo
+    swatch = png_url(32, 32, 4).split(",", 1)[1]
+
+    def ask(reference, text):
+        return call(
+            runtime,
+            {
+                "state": "A product photo shoot.",
+                "assets": {reference: {"data_base64": swatch}},
+                "questions": {
+                    "plain": {"type": "noul", "instructions": "Is the text short?"},
+                    "marked": {
+                        "type": "noul",
+                        "instructions": {"task": f"Is {reference} red?", "note": text},
+                    },
+                },
+            },
+        )
+
+    status, body = ask("<swatch>", note)
+    assert status == 200, body
+    assert all("error" not in answer for answer in body["answers"].values()), body
+    # The prompt is as long as with private-use characters that never marked an image: none is inserted again.
+    _, other = ask(
+        "<swatch>", note.translate({0xE000: 0xE003, 0xE001: 0xE004, 0xE002: 0xE005})
+    )
+    assert body["usage"] == other["usage"]
+    # A reference may hold these characters too.
+    status, body = ask("\ue000swatch\ue001", note)
+    assert status == 200, body
+    assert all("error" not in answer for answer in body["answers"].values()), body
 
 
 def test_usage_counts_the_state_once(turbo):

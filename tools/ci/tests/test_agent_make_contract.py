@@ -66,9 +66,12 @@ class HarnessMakeContractTests(unittest.TestCase):
         self,
     ):
         source = (REPO_ROOT / "tools/make/docker.mk").read_text()
-        unit = source.split("vllm-sr-test: vllm-sr-install-cli", 1)[1].split(
-            "vllm-sr-test-integration:", 1
+        unit = source.split("\nvllm-sr-test: ", 2)[-1].split(
+            "\nvllm-sr-test-integration:", 1
         )[0]
+        self.assertEqual(unit.splitlines()[0], "harness-venv-install")
+        self.assertEqual(unit.count("-m pip install -e "), 1)
+        self.assertIn('-m pip install -e "src/vllm-sr[bench]"', unit)
         # The whole directory runs, so no CLI test file can be left out of CI.
         self.assertIn("-m pytest -q -n auto --dist loadfile src/vllm-sr/tests\n", unit)
         self.assertIn("run_cli_tests.py --verbose", unit)
@@ -252,7 +255,7 @@ class HarnessMakeContractTests(unittest.TestCase):
         self.assertNotIn("docs_only", job.get("if", ""))
         commands = [step.get("run", "") for step in job["steps"]]
         self.assertIn(
-            "make docs-generated-check docs-cli-test docs-community-test docs-check-translation-coverage",
+            "make docs-generated-check docs-cli-test docs-community-test docs-i18n-shell-test docs-check-translation-coverage",
             commands,
         )
         self.assertFalse(any("pip install -e" in command for command in commands))

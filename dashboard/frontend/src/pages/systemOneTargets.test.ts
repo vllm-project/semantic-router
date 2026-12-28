@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   isSystemOneRoutes,
+  systemOneTargetNeedsCredential,
   systemOneTargetOptions,
   systemOneTargetRequest,
   systemOneTargets,
@@ -69,5 +70,45 @@ describe('System One target contract', () => {
         routes: [{ ...routes.routes[0], execution_timeout_ms: Infinity }],
       }),
     ).toBe(false)
+  })
+})
+
+describe('external decision API targets', () => {
+  const external = {
+    id: 'remote-decider',
+    model: 'synthetic-decider',
+    ready: true,
+    question_types: ['choice', 'score'],
+    surfaces: ['decisions'],
+    external: true,
+    endpoint: 'https://decisions.example.test/v1/systemone',
+    auth: 'delegated' as const,
+  }
+
+  it('lists an external decision API as its own group, by host', () => {
+    const options = systemOneTargetOptions(systemOneTargets([deployment, external], null))
+    expect(options.map((option) => option.group)).toEqual([
+      'Direct models',
+      'External decision APIs',
+    ])
+    expect(options[1].description).toContain('External API at decisions.example.test')
+    expect(options[1].description).toContain('your credential')
+  })
+
+  it('sends a credential only with a test of an external decision API', () => {
+    const [direct, remote] = systemOneTargets([deployment, external], null)
+    expect(systemOneTargetNeedsCredential(remote)).toBe(true)
+    expect(systemOneTargetNeedsCredential(direct)).toBe(false)
+    expect(systemOneTargetRequest(remote, { state: 'synthetic' }, '  given  ')).toEqual({
+      path: '/api/decision-model/test',
+      body: { deployment: 'remote-decider', request: { state: 'synthetic' }, credential: 'given' },
+    })
+    expect(systemOneTargetRequest(remote, { state: 'synthetic' })).toEqual({
+      path: '/api/decision-model/test',
+      body: { deployment: 'remote-decider', request: { state: 'synthetic' } },
+    })
+    expect(systemOneTargetRequest(direct, { state: 'synthetic' }, 'given').body).not.toHaveProperty(
+      'credential',
+    )
   })
 })

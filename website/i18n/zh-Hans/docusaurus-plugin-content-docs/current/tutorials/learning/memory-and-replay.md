@@ -1,4 +1,6 @@
 ---
+title: 记忆与回放
+description: 路由学习把在线状态保存在哪里，以及路由回放如何记录路由数据并在重载和重启后保留。
 is_mtpe: false
 translation:
   source_commit: "aa7b7e7bc1de4d193342e869a952552a4c15552c"
@@ -55,6 +57,8 @@ global:
 ```
 
 此示例使用 Postgres 做持久化。默认 `memory` 后端会在配置重载或重启时丢失记录，即使重载没有重启路由器进程也一样。调优配方时，使用持久化存储可让会话轨迹继续在 API 和 Dashboard 中查看。
+
+Postgres Replay 以 UTC 写入时间，也只与 UTC 时间比较，因此即使数据库会话默认使用其他时区，它的时间窗口和 `ttl_seconds` 保留期保留的记录也不变。
 
 启用回放时，学习诊断会写入回放记录：
 

@@ -2,12 +2,14 @@ package config
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/apiregistry"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 )
 
 // CodeDuplicateAPI is the load error of an apis map that names one API twice,
@@ -24,10 +26,17 @@ type ListenerAPI struct {
 	// speaks to its clients; omitted, the API's listener default. Naming one
 	// on an API without versions is a load error.
 	Schema string `yaml:"schema,omitempty" json:"schema,omitempty" jsonschema:"enum=vllm-sr/5.0,enum=vllm-sr/4.0"`
+	// Prefix, when set, mounts the API under that path root as well: a
+	// listener with prefix /anthropic on messages answers
+	// /anthropic/v1/messages as it answers /v1/messages, the way a gateway
+	// registers a provider's endpoints under a root. The upstream request
+	// never carries it. Omitted, the API is served at its own paths only.
+	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty"`
 	// Models, when set, are the only request models the API accepts, by
-	// exact `model` value; others get 403 model_not_allowed. Omitted, the API
-	// accepts every model of its kind: the LLM models for the LLM APIs, the
-	// public System One models for systemone.
+	// exact `model` value; others get 403 model_not_allowed, or, on an LLM
+	// API, 404 model_not_found when the Router serves them on no listener.
+	// Omitted, the API accepts every model of its kind: the LLM models for
+	// the LLM APIs, the public System One models for systemone.
 	Models []string `yaml:"models,omitempty" json:"models,omitempty"`
 	// MaxDeadlineMs (systemone) bounds how long the listener waits for a
 	// model it calls directly, however long a request's options.deadline_ms
@@ -37,6 +46,33 @@ type ListenerAPI struct {
 	// do: the listener's System One listing hands it to them, and each field
 	// set here wins over the plugin's own option of the same name.
 	VSR *VSRProfile `yaml:"vsr,omitempty" json:"vsr,omitempty"`
+	// UnservedModels (chat_completions, responses, messages) is what the API
+	// does with a request whose model it does not accept or the Router does
+	// not serve: refuse it, the default, or route it as if it named RouteTo.
+	UnservedModels *UnservedModels `yaml:"unserved_models,omitempty" json:"unserved_models,omitempty"`
+}
+
+// The policies an API's unserved_models may name.
+const (
+	UnservedModelsReject = "reject"
+	UnservedModelsRoute  = "route"
+)
+
+// UnservedModels routes the models a client names but the API does not
+// serve, for clients that send every model of a provider family to one base
+// URL. RouteTo is one of the API's models and names an entrypoint of it.
+type UnservedModels struct {
+	Policy  string `yaml:"policy,omitempty" json:"policy,omitempty" jsonschema:"enum=reject,enum=route"`
+	RouteTo string `yaml:"route_to,omitempty" json:"route_to,omitempty"`
+}
+
+// UnservedRoute is the model a request naming a model the API does not
+// serve is routed as, empty when the API refuses such requests.
+func (a ListenerAPI) UnservedRoute() string {
+	if a.UnservedModels == nil || a.UnservedModels.Policy != UnservedModelsRoute {
+		return ""
+	}
+	return a.UnservedModels.RouteTo
 }
 
 // VSRProfile turns the vSR plugins' applications on or off and sets the
@@ -68,6 +104,65 @@ type VSRProfile struct {
 // VSRRouterGoals are the router goals a vsr profile can name.
 var VSRRouterGoals = []string{"quality", "balanced", "save"}
 
+// listenerAPIPrefix is what a prefix must look like: one or more path
+// segments, each of unreserved characters, with no trailing slash.
+var listenerAPIPrefix = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
+// APIPath is the path a request to the listener asks for, as the API it
+// belongs to answers it: a path under one of the listener's API prefixes
+// without the prefix, the model listing under any of them, any other path
+// unchanged.
+func (l Listener) APIPath(path string) string {
+	for name, entry := range l.APIs {
+		api, ok := apiregistry.Lookup(name)
+		if !ok {
+			continue
+		}
+		if apiregistry.ServesListing(entry.Prefix, path) {
+			return apiregistry.ModelsPath
+		}
+		if rest, ok := api.Unprefixed(entry.Prefix, path); ok {
+			return rest
+		}
+	}
+	return path
+}
+
+// APIPath is the path a request asks for, as the API it belongs to answers
+// it, under the API prefix of whichever listener mounts it.
+func (c *RouterConfig) APIPath(path string) string {
+	if c == nil {
+		return path
+	}
+	for _, listener := range c.Listeners {
+		if rest := listener.APIPath(path); rest != path {
+			return rest
+		}
+	}
+	return path
+}
+
+// APIRequestTarget is APIPath of a request target, a path with its query: the
+// query is kept as the client sent it.
+func (c *RouterConfig) APIRequestTarget(target string) string {
+	return PrefixedRequestTarget(target, c.APIPath)
+}
+
+// PrefixedRequestTarget is target read under apiPath: a path apiPath mounts
+// under a prefix becomes the path the API answers there, and the query is kept
+// as the client sent it.
+func PrefixedRequestTarget(target string, apiPath func(path string) string) string {
+	path, query, hasQuery := strings.Cut(target, "?")
+	canonical := apiPath(path)
+	if canonical == path {
+		return target
+	}
+	if hasQuery {
+		return canonical + "?" + query
+	}
+	return canonical
+}
+
 // settingValues are the settings an entry sets, by name, for the registry's
 // check of which settings the API takes.
 func (a ListenerAPI) settingValues() []string {
@@ -78,11 +173,14 @@ func (a ListenerAPI) settingValues() []string {
 	if a.VSR != nil {
 		set = append(set, "vsr")
 	}
+	if a.UnservedModels != nil {
+		set = append(set, "unserved_models")
+	}
 	return set
 }
 
 // EffectiveAPIs are the APIs the listener serves: its apis, or without them
-// the APIs on by default (chat_completions, responses, messages and images),
+// the APIs on by default (chat_completions, responses, messages, images and speech),
 // each with no settings.
 func (l Listener) EffectiveAPIs() ListenerAPIs {
 	if l.APIs != nil {
@@ -120,6 +218,60 @@ func (l Listener) ServedAPIs() []string {
 		}
 	}
 	return names
+}
+
+// PathGrant answers which models the listener accepts on a request path, as
+// the listener's API answers it (APIPath). With apis, a path of an API it
+// does not serve, or of no API, is not served, and detail names the listener
+// and the APIs it serves. Both gateways apply it to the client's path.
+func (l Listener) PathGrant(path string) (models []string, detail string, served bool) {
+	refuse := func() ([]string, string, bool) {
+		return nil, fmt.Sprintf("listener %q does not serve %s; it serves %s", l.Name, path,
+			strings.Join(l.ServedAPIs(), ", ")), false
+	}
+	api, isAPI := apiregistry.ForPath(path)
+	if !isAPI {
+		if l.APIs == nil {
+			return nil, "", true
+		}
+		return refuse()
+	}
+	entry, ok := l.API(api.Name)
+	if !ok {
+		if l.APIs == nil && api.Name == apiregistry.SystemOne {
+			// The System One API answers its own 404 there, as before.
+			return nil, "", true
+		}
+		return refuse()
+	}
+	return entry.Models, "", true
+}
+
+// ListenerByName is the listener named name, and whether there is one.
+func (c *RouterConfig) ListenerByName(name string) (Listener, bool) {
+	if c == nil {
+		return Listener{}, false
+	}
+	for _, listener := range c.Listeners {
+		if listener.Name == name {
+			return listener, true
+		}
+	}
+	return Listener{}, false
+}
+
+// listenerHeaderReserved refuses name, the header that setting names, when
+// it is x-vsr-listener. The gateway names the listener there, for the Router
+// alone. The generated Envoy listener removes a client's copy of a configured
+// header after it sets that one, which would take the listener's apis off
+// every request, and a setting the Router reads would read the listener's
+// name.
+func listenerHeaderReserved(setting, name string) error {
+	name = strings.TrimSpace(name)
+	if !strings.EqualFold(name, headers.VSRListener) {
+		return nil
+	}
+	return fmt.Errorf("%s %q is reserved: an Envoy gateway names its listener to the Router in that header; name a header the authenticator sets", setting, name)
 }
 
 // LLMModels are the request models the listener's LLM APIs accept, and
@@ -275,7 +427,7 @@ func listenerPath(listener Listener, rest string) string {
 func validateListenerAPIs(cfg *RouterConfig, listener Listener) error {
 	if listener.APIs != nil && len(listener.APIs) == 0 {
 		return CheckError(listenerPath(listener, "apis"), CodeInvalidValue,
-			"names no API; name the APIs the listener serves, or omit apis to serve chat_completions, responses, messages and images")
+			"names no API; name the APIs the listener serves, or omit apis to serve chat_completions, responses, messages, images and speech")
 	}
 	names := make([]string, 0, len(listener.APIs))
 	for name := range listener.APIs {
@@ -298,6 +450,10 @@ func validateListenerAPIs(cfg *RouterConfig, listener Listener) error {
 					fmt.Sprintf("the %s API takes no %s setting", api.Name, setting))
 			}
 		}
+		if entry.Prefix != "" && !listenerAPIPrefix.MatchString(entry.Prefix) {
+			return CheckError(path+".prefix", CodeInvalidValue,
+				fmt.Sprintf("%q is not a path prefix; write path segments with a leading slash and no trailing slash, as /anthropic", entry.Prefix))
+		}
 		if limit := entry.MaxDeadlineMs; limit != nil && *limit <= 0 {
 			return CheckError(path+".max_deadline_ms", CodeInvalidValue,
 				fmt.Sprintf("must be greater than zero, got %d", *limit))
@@ -314,11 +470,48 @@ func validateListenerAPIs(cfg *RouterConfig, listener Listener) error {
 		if err := validateListenerAPIModels(path, entry.Models); err != nil {
 			return err
 		}
+		if err := validateUnservedModels(cfg, path+".unserved_models", entry); err != nil {
+			return err
+		}
 		if api.Name == apiregistry.SystemOne {
 			if err := validatePublishedSystemOneModels(cfg, path, entry.Models); err != nil {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// validateUnservedModels checks that a route policy names the model it routes
+// to, that the API accepts that model and that it resolves to an entrypoint,
+// so the recipe a routed request takes is known when the config loads.
+func validateUnservedModels(cfg *RouterConfig, path string, entry ListenerAPI) error {
+	unserved := entry.UnservedModels
+	if unserved == nil {
+		return nil
+	}
+	switch unserved.Policy {
+	case "", UnservedModelsReject:
+		if unserved.RouteTo != "" {
+			return CheckError(path+".route_to", CodeInvalidValue, "goes with policy route only")
+		}
+		return nil
+	case UnservedModelsRoute:
+	default:
+		return CheckError(path+".policy", CodeInvalidValue,
+			fmt.Sprintf("%q is not a policy; use reject or route", unserved.Policy))
+	}
+	routeTo := unserved.RouteTo
+	if routeTo == "" {
+		return CheckError(path+".route_to", CodeInvalidValue, "is required with policy route")
+	}
+	if entry.Models != nil && !slices.Contains(entry.Models, routeTo) {
+		return CheckError(path+".route_to", CodeInvalidValue,
+			fmt.Sprintf("%q is not one of the API's models", routeTo))
+	}
+	if _, ok := cfg.ResolveEntrypoint(ChatAPI, routeTo); !ok {
+		return CheckError(path+".route_to", CodeInvalidValue,
+			fmt.Sprintf("%q names no entrypoint", routeTo))
 	}
 	return nil
 }

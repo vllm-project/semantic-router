@@ -6,6 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
+from math import isfinite
 
 import click
 
@@ -22,6 +23,7 @@ AGGREGATE_PATH = f"{OBSERVABILITY_REPLAYS_PATH}/aggregate"
 # Models and entrypoints shown, those with the most requests.
 TOP = 3
 LIFECYCLE = ("completed", "failed", "aborted", "in_progress", "unknown")
+CACHE_WRITE_TIERS = ("5m", "1h")
 
 
 @click.command("usage")
@@ -46,6 +48,11 @@ def usage(since: str | None, endpoint: str | None, as_json: bool) -> None:
     selected model and by the model the client asked for; each row adds its
     requests' own priced costs, the Router's calls for them included, as the
     window's spend does.
+
+    Cache-write tiers show recorded 5-minute and 1-hour token counts and
+    spend by currency for completed requests. Usage reported only as an
+    aggregate is omitted from the tier rows. Tier tokens without a recorded
+    price are counted separately from priced spend.
     """
 
     start = _window_start(since)
@@ -119,10 +126,19 @@ def _summary(client: RouterManagementClient, start: datetime) -> dict:
             "total": len(records),
             **{state: states.count(state) for state in LIFECYCLE},
         },
-        "sessions": len({r["session_id"] for r in records if r.get("session_id")}),
+        # as Runs counts them: a session of only side requests, such as a title
+        # or a quota check, is no run
+        "sessions": len(
+            {
+                r["session_id"]
+                for r in records
+                if r.get("session_id") and not r.get("request_kind")
+            }
+        ),
         "cost": summary.get("by_currency") or [],
         "prompt_cache": (aggregate.get("provider_cache") or {}).get("by_currency")
         or [],
+        "prompt_cache_write_tiers": _cache_write_tiers(records),
         "reviews": aggregate.get("reviews"),
         "models": _top(records, "selected_model"),
         "entrypoints": _top(records, "original_model"),
@@ -136,20 +152,64 @@ def _older_router(client: RouterManagementClient, why: str) -> click.ClickExcept
     )
 
 
+def _cache_write_tiers(records: list[dict]) -> dict[str, dict]:
+    """Sum recorded tier components without redistributing aggregate writes."""
+    totals = {}
+    for record in records:
+        if record.get("lifecycle_state") != "completed" or record.get("from_cache"):
+            continue
+        accounting = record.get("provider_cache") or {}
+        if accounting.get("state") not in ("complete", "partial"):
+            continue
+        currency = (record.get("currency") or "").strip().upper()
+        for tier in CACHE_WRITE_TIERS:
+            component = accounting.get(f"cache_write_{tier}") or {}
+            tokens = component.get("tokens")
+            if (
+                type(tokens) is not int
+                or tokens < 0
+                or component.get("provenance") not in ("authoritative", "derived")
+            ):
+                continue
+            total = totals.setdefault(
+                tier, {"tokens": 0, "spend": {}, "unpriced_tokens": 0}
+            )
+            total["tokens"] += tokens
+            cost = component.get("cost")
+            if currency and isinstance(cost, (int, float)) and isfinite(cost):
+                total["spend"][currency] = total["spend"].get(currency, 0) + cost
+            else:
+                total["unpriced_tokens"] += tokens
+    return {tier: totals[tier] for tier in CACHE_WRITE_TIERS if tier in totals}
+
+
 def _top(records: list[dict], key: str) -> list[dict]:
     """The TOP names under key with the most requests, each with its requests'
-    priced costs by currency and how many have none."""
+    priced costs by currency, how many have none, and how many were refused
+    before any model answered or reached no provider, which cost nothing."""
     rows: dict[str, dict] = {}
     for record in records:
         if not record.get(key):
             continue
         row = rows.setdefault(
             record[key],
-            {"name": record[key], "requests": 0, "spend": {}, "unpriced": 0},
+            {
+                "name": record[key],
+                "requests": 0,
+                "spend": {},
+                "unpriced": 0,
+                "refused": 0,
+                "unanswered": 0,
+            },
         )
         row["requests"] += 1
         costs = _costs(record)
-        row["unpriced"] += costs == {}
+        # who answered, as the Router reads it for its aggregate
+        refused = record.get("disposition") == "refused"
+        unanswered = record.get("disposition") == "unanswered"
+        row["refused"] += refused
+        row["unanswered"] += unanswered
+        row["unpriced"] += costs == {} and not refused and not unanswered
         for currency, amount in costs.items():
             row["spend"][currency] = row["spend"].get(currency, 0) + amount
     ranked = sorted(rows.values(), key=lambda row: (-row["requests"], row["name"]))
@@ -218,6 +278,15 @@ def _show(summary: dict) -> None:
                 f" {_requests(cache['priced_records'])}",
             )
         )
+    for tier, total in summary["prompt_cache_write_tiers"].items():
+        parts = [f"{total['tokens']:,} tokens"]
+        parts.extend(
+            _money(amount, currency)
+            for currency, amount in sorted(total["spend"].items())
+        )
+        if total["unpriced_tokens"]:
+            parts.append(f"{total['unpriced_tokens']:,} tokens without a price")
+        rows.append((f"{tier} cache write", ", ".join(parts)))
     reviews = summary["reviews"]
     if reviews and reviews.get("reviews"):
         verdicts = "no verdict"
@@ -236,9 +305,13 @@ def _show(summary: dict) -> None:
 
 
 def _row_text(row: dict) -> str:
-    priced = [_money(amount, currency) for currency, amount in row["spend"].items()]
-    if not priced:
-        return f"{_requests(row['requests'])}, no price"
-    if row["unpriced"]:
-        priced.append(f"{row['unpriced']} with no price")
-    return f"{_requests(row['requests'])}, " + ", ".join(priced)
+    parts = [_money(amount, currency) for currency, amount in row["spend"].items()]
+    if row["unpriced"] == row["requests"]:
+        parts.append("no price")
+    elif row["unpriced"]:
+        parts.append(f"{row['unpriced']} with no price")
+    if row["refused"]:
+        parts.append(f"{row['refused']} refused before any model answered")
+    if row["unanswered"]:
+        parts.append(f"{row['unanswered']} no provider answered")
+    return ", ".join([_requests(row["requests"]), *parts])

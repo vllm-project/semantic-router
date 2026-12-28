@@ -40,11 +40,13 @@ const defaultUser: SessionUser = {
     'evaluation.run',
     'evaluation.write',
     'feedback.submit',
+    'inference.run',
     'logs.read',
     'mcp.manage',
     'mcp.read',
     'mlpipeline.manage',
     'replay.read',
+    'routing.preview',
     'tools.use',
     'topology.read',
     'users.manage',
@@ -71,6 +73,7 @@ const defaultSettings = {
   platform: '',
   envoyUrl: '',
   routerEvalEndpoint: '',
+  hostMemoryBytes: 0,
 }
 
 export const dashboardSettingsResponse = (

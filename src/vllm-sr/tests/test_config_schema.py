@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from cli import recipe_link
 from cli.config_schema import routing_surface_catalog, schema_document, surface_types
 from cli.config_schema.validation import validate_config_structure
 from cli.config_schema.views import schema_view
@@ -192,16 +193,38 @@ def test_protection_cache_economics_matches_generated_structure() -> None:
     assert validate_config_structure(config)
 
 
+RECIPES_ROOT = Path(__file__).resolve().parents[3] / "recipes"
+
+
+def _routing_recipes() -> list[str]:
+    if not (RECIPES_ROOT / "routing").is_dir():
+        return []
+    return sorted(recipe_link.RecipeCatalog(RECIPES_ROOT).recipes)
+
+
+@pytest.mark.parametrize("recipe", _routing_recipes())
+def test_routing_recipes_match_generated_structure(recipe: str) -> None:
+    catalog = recipe_link.RecipeCatalog(RECIPES_ROOT)
+    config = recipe_link.resolve(recipe, catalog=catalog).config
+
+    assert validate_config_structure(config) == []
+
+
+# The Router loads these deploy configs in its maintained asset contract test.
 @pytest.mark.parametrize(
-    "config_path",
-    sorted(
-        (Path(__file__).resolve().parents[3] / "config" / "recipes").glob(
-            "*/config.yaml"
-        )
-    ),
-    ids=lambda path: path.parent.name,
+    "relative_path",
+    [
+        "deploy/kubernetes/istio/config.yaml",
+        "deploy/kubernetes/llmd-base/llmd+public-llm/config.yaml.local",
+        "deploy/kubernetes/llmd-base/llmd+public-llm/config.yaml.openai",
+        "deploy/kubernetes/observability/dashboard/config.yaml",
+        "deploy/openshift/config-openshift.yaml",
+    ],
 )
-def test_maintained_recipes_match_generated_structure(config_path: Path) -> None:
+def test_maintained_deploy_configs_match_generated_structure(
+    relative_path: str,
+) -> None:
+    config_path = Path(__file__).resolve().parents[3] / relative_path
     with config_path.open(encoding="utf-8") as stream:
         config = safe_load_router_config(stream)
 

@@ -99,4 +99,4 @@ Do not use partitions when:
 Partitions make no additional model calls; they coordinate results produced by
 their member signals. A configured default is a routing fallback, not evidence
 that the default actually matched. See a complete example in the
-[`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml).
+[`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/balance/config.yaml).

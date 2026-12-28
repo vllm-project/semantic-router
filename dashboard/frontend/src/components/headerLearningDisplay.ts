@@ -25,6 +25,9 @@ const LEARNING_ACTION_LABELS: Record<string, string> = {
   allow_switch: 'switch allowed',
   rescue_switch: 'rescue switch',
   release_switch: 'explicit release',
+  hold_decision: 'held decision',
+  move_up: 'moved up a rung',
+  move_down: 'moved down a rung',
 }
 
 const LEARNING_REASON_LABELS: Record<string, string> = {
@@ -46,6 +49,9 @@ const LEARNING_REASON_LABELS: Record<string, string> = {
   switch_allowed: 'switch allowed',
   rescue_evidence: 'rescue evidence',
   explicit_release: 'explicit release',
+  tool_loop_continuation: 'tool loop continuation',
+  retention_keep_current_model: 'retention keeps current model',
+  retention_move: 'retention move',
 }
 
 const HUMANIZED_VALUE_BY_HEADER: Record<string, Record<string, string>> = {

@@ -21,6 +21,16 @@ func TestACardReportsTheLengthItsModelWasValidatedAt(t *testing.T) {
 	}
 }
 
+func TestACardReportsTheImagesARequestMayCarry(t *testing.T) {
+	maxImages := 3
+	if card := decodeCard(api.ModelCard{Id: "vela3-fast-vision", Surfaces: []string{"decisions"}, Limits: &api.ModelLimits{MaxImages: &maxImages}}); card.MaxImages != maxImages {
+		t.Fatalf("a card with max_images reads %d images, got %d", maxImages, card.MaxImages)
+	}
+	if card := decodeCard(api.ModelCard{Id: "d3", Surfaces: []string{"decisions"}, Limits: &api.ModelLimits{}}); card.MaxImages != 0 {
+		t.Fatalf("a card without max_images has no image count, got %d", card.MaxImages)
+	}
+}
+
 func TestAListedCardGivesItsInputLimits(t *testing.T) {
 	const listing = `{"models":[{"name":"vllm-sr/d3-ultra","description":"","release_date":"","version":"5.0","card":{"question_types":["choice","noul"],"limits":%s}}]}`
 	for name, tc := range map[string]struct {

@@ -30,6 +30,7 @@ from ...plugins.base import (
 )
 from ...registry import builtin
 from ...registry.resolve import download
+from ...supervision.readiness import recorded_at
 from ..decision3.family import Decision3Family
 from ..decision3.package import is_state_once
 from ..vela3_shared import PRESETS
@@ -216,6 +217,27 @@ class Vela3D3Family(ModelFamily):
             spec,
             name=package.model_name,
             backbone=replace(spec.backbone, gated=gated, lm_head=lm_head),
+            # The package is validated as its own model (its own registry pin,
+            # tests and surfaces), so it consents to the measured approximate
+            # kernels for itself -- the fla-npu chunk on the SoCs its records
+            # cover (npu-fla-chunk-ascend950dt.md, npu-fla-chunk-ascend910b1.md,
+            # npu-fla-chunk-ascend910_93.md), behind the FLA_NPU_APPROXIMATE
+            # opt-in. The consent is scoped to the npu: the CUDA and ROCm
+            # approximate kernels keep the base's consent, which is off -- on
+            # CUDA they change span answers of vela3-lite and a decision of
+            # vela3-mini (cuda-fused-approximate.md). The
+            # decision3 base's own dtype is otherwise unchanged.
+            # BF16 on a CPU class rests on this model's own BF16 references, not the base's.
+            dtype=replace(
+                spec.dtype,
+                approximate_kernels=True,
+                approximate_accelerators=frozenset({"npu"}),
+                cpu_bf16_references=(
+                    recorded_at(self.golden(package), "bfloat16")
+                    if spec.dtype.cpu_bf16_references
+                    else frozenset()
+                ),
+            ),
         )
 
     def load(
@@ -241,8 +263,8 @@ class Vela3D3Family(ModelFamily):
                 policy=Policy(
                     details.span, _names_only if definer is None else definer.define
                 ),
-                renderer=Renderer(model.tokenizer, model.codes),
-                reader=SpanReader(engine_model, heads),
+                renderer=Renderer(model.prompts, model.codes),
+                reader=SpanReader(engine_model, heads, pad_id=model.pad_id),
             ),
         )
         model.info = replace(
@@ -292,7 +314,7 @@ def _definer(
             else "names"
         ),
         model.engine_model,
-        model.tokenizer,
+        model.prompts,
         model.pad_id,
         details.root / cache if isinstance(cache, str) else None,
         eos_token_id=(

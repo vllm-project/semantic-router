@@ -1,39 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
-import ConfigPageMixtureDialog from './ConfigPageMixtureDialog'
-import type { BuiltInRecipeCatalog } from './configPageBuiltInRecipes'
+import { MixtureEditorBody } from './ConfigPageMixtureDialog'
+import { useMixtureEditor, type ConfigPageMixtureDialogProps } from './useMixtureEditor'
 import type { ConfigData, EntrypointConfig } from './configPageSupport'
 
-const catalog: BuiltInRecipeCatalog = {
-  catalog_version: 'latest',
-  bundles: [
-    {
-      name: 'mom-v1',
-      sha256: 'sha256:aaaa',
-      recipes: [
-        {
-          name: 'vault',
-          description: 'Keep private traffic inside the deployment boundary.',
-          decisions: [
-            {
-              name: 'guard',
-              description: 'Contain prompt attacks.',
-              algorithm: null,
-              minimum_candidates: 0,
-            },
-            {
-              name: 'private',
-              description: 'Serve private requests.',
-              algorithm: 'multi_factor',
-              minimum_candidates: 1,
-            },
-          ],
-        },
-      ],
-    },
-  ],
-}
 const entrypoint: EntrypointConfig = { model_names: ['my/blend'], recipe: 'blend' }
 const config: ConfigData = {
   providers: { models: [{ name: 'model-a' }] },
@@ -56,29 +27,30 @@ const config: ConfigData = {
   ],
 }
 
-const render = (props: Partial<Parameters<typeof ConfigPageMixtureDialog>[0]>) =>
+function Harness(props: ConfigPageMixtureDialogProps) {
+  const editor = useMixtureEditor(props)
+  return <MixtureEditorBody editor={editor} />
+}
+
+const render = (props: Partial<ConfigPageMixtureDialogProps>) =>
   renderToStaticMarkup(
-    <ConfigPageMixtureDialog
+    <Harness
       config={config}
       models={[{ name: 'model-a', endpoints: [] }]}
-      builtInRecipes={catalog}
       onClose={vi.fn()}
       onSave={vi.fn()}
       {...props}
     />,
   )
 
-describe('ConfigPageMixtureDialog', () => {
-  it('groups built-in recipes and asks for models only where a decision calls one', () => {
-    const markup = render({ initialRecipe: { bundle: 'mom-v1', name: 'vault' } })
+describe('public model editor', () => {
+  it('offers the config recipes, with their delegates', () => {
+    const markup = render({})
 
-    expect(markup).toContain('<optgroup label="Configured recipes">')
-    expect(markup).toContain('<optgroup label="Built-in · mom-v1">')
-    expect(markup).toMatch(/<option value="[^"]*mom-v1[^"]*vault[^"]*" selected="">vault<\/option>/)
-    expect(markup).toContain('Keep private traffic inside the deployment boundary.')
-    expect(markup).toContain('1 of 2 ready')
-    expect(markup).toContain('No model needed')
-    expect(markup).toContain('This decision responds without calling a model.')
+    expect(markup).not.toContain('optgroup')
+    expect(markup).toMatch(/<option value="[^"]*blend[^"]*" selected="">blend<\/option>/)
+    expect(markup).toContain('Reviews go to')
+    expect(markup).toContain('Adds to config.yaml')
   })
 
   it('edits an entrypoint with config recipes only', () => {
@@ -87,6 +59,19 @@ describe('ConfigPageMixtureDialog', () => {
     expect(markup).not.toContain('Built-in')
     expect(markup).toMatch(/<option value="[^"]*blend[^"]*" selected="">blend<\/option>/)
     expect(markup).toContain('1 selected · minimum 1')
+    expect(markup).toContain('value="my/blend"')
+  })
+
+  it('reports a name that another public model already claims', () => {
+    const markup = render({
+      entrypoint: { model_names: ['my/blend'], recipe: 'blend' },
+      config: {
+        ...config,
+        entrypoints: [entrypoint, { model_names: ['taken'], recipe: 'blend' }],
+      },
+      entrypointIndex: undefined,
+    })
+    expect(markup).toContain('Entrypoint model &quot;my/blend&quot; is already mapped.')
   })
 })
 

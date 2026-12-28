@@ -31,11 +31,19 @@ type ProgramJSON struct {
 
 // EntrypointDeclJSON is the JSON form of a request-facing recipe binding.
 type EntrypointDeclJSON struct {
-	ReviewModel string   `json:"reviewModel,omitempty"`
-	MemoryModel string   `json:"memoryModel,omitempty"`
-	ModelNames  []string `json:"modelNames"`
-	Recipe      string   `json:"recipe"`
-	Pos         Position `json:"pos"`
+	ClientAuth  *config.EntrypointClientAuth `json:"clientAuth,omitempty"`
+	ReviewModel string                       `json:"reviewModel,omitempty"`
+	MemoryModel string                       `json:"memoryModel,omitempty"`
+	ModelNames  []string                     `json:"modelNames"`
+	Recipe      string                       `json:"recipe"`
+	Pos         Position                     `json:"pos"`
+
+	// AllowLossyTranslation is absent when the entrypoint takes the global
+	// accepted losses.
+	AllowLossyTranslation *[]string `json:"allowLossyTranslation,omitempty"`
+	// ReasoningEffortPolicy is absent when the entrypoint takes the global
+	// policy.
+	ReasoningEffortPolicy string `json:"reasoningEffortPolicy,omitempty"`
 }
 
 // RecipeDeclJSON is the JSON form of one isolated recipe program.
@@ -150,6 +158,7 @@ type RetentionJSON struct {
 	TTLTurns              *int     `json:"ttl_turns,omitempty"`
 	KeepCurrentModel      *bool    `json:"keep_current_model,omitempty"`
 	PreferPrefixRetention *bool    `json:"prefer_prefix_retention,omitempty"`
+	Move                  string   `json:"move,omitempty"`
 	Pos                   Position `json:"pos"`
 }
 
@@ -162,14 +171,16 @@ type ModelDeclJSON struct {
 
 // ModelRefJSON is the JSON form of ModelRef.
 type ModelRefJSON struct {
-	Model     string   `json:"model"`
-	Reasoning *bool    `json:"reasoning,omitempty"`
-	Mode      string   `json:"mode,omitempty"`
-	Effort    string   `json:"effort,omitempty"`
-	LoRA      string   `json:"lora,omitempty"`
-	ParamSize string   `json:"paramSize,omitempty"`
-	Weight    float64  `json:"weight,omitempty"`
-	Pos       Position `json:"pos"`
+	Model                string   `json:"model"`
+	Reasoning            *bool    `json:"reasoning,omitempty"`
+	Mode                 string   `json:"mode,omitempty"`
+	Effort               string   `json:"effort,omitempty"`
+	ReasoningDescription string   `json:"reasoningDescription,omitempty"`
+	LoRA                 string   `json:"lora,omitempty"`
+	ParamSize            string   `json:"paramSize,omitempty"`
+	Weight               float64  `json:"weight,omitempty"`
+	Rung                 int      `json:"rung,omitempty"`
+	Pos                  Position `json:"pos"`
 }
 
 // AlgoSpecJSON is the JSON form of AlgoSpec.
@@ -260,9 +271,13 @@ func ProgramToJSON(prog *Program) *ProgramJSON {
 		result.Entrypoints = append(result.Entrypoints, &EntrypointDeclJSON{
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
 			Recipe:      entrypoint.Recipe,
+			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
 			Pos:         entrypoint.Pos,
+
+			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	for _, recipe := range prog.Recipes {
@@ -420,14 +435,16 @@ func routeDeclToJSON(r *RouteDecl) *RouteDeclJSON {
 	}
 	for _, m := range r.Models {
 		rj.Models = append(rj.Models, &ModelRefJSON{
-			Model:     m.Model,
-			Reasoning: m.Reasoning,
-			Mode:      m.Mode,
-			Effort:    m.Effort,
-			LoRA:      m.LoRA,
-			ParamSize: m.ParamSize,
-			Weight:    m.Weight,
-			Pos:       m.Pos,
+			Model:                m.Model,
+			Reasoning:            m.Reasoning,
+			Mode:                 m.Mode,
+			Effort:               m.Effort,
+			ReasoningDescription: m.ReasoningDescription,
+			LoRA:                 m.LoRA,
+			ParamSize:            m.ParamSize,
+			Weight:               m.Weight,
+			Rung:                 m.Rung,
+			Pos:                  m.Pos,
 		})
 	}
 	if r.Algorithm != nil {
@@ -454,6 +471,7 @@ func routeDeclToJSON(r *RouteDecl) *RouteDeclJSON {
 			TTLTurns:              clonePtrInt(retention.TTLTurns),
 			KeepCurrentModel:      clonePtrBool(retention.KeepCurrentModel),
 			PreferPrefixRetention: clonePtrBool(retention.PreferPrefixRetention),
+			Move:                  retention.Move,
 			Pos:                   retention.Pos,
 		}
 	}

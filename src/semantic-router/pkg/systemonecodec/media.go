@@ -10,12 +10,36 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemoneprotocol"
 )
 
-// mediaProblem refuses an image or video a codec cannot carry as a runtime
-// refuses it: invalid_request with reason image_format or video_format.
+// mediaCodes are the public codes of the image and video refusals that the
+// public API names apart from invalid_request: media that is not a data URL of
+// a format the model reads is unsupported_media_type, and media whose data does
+// not decode is invalid_media. Every other media reason (a size, pixel,
+// aspect-ratio, duration or video-token limit, or a model that reads no images)
+// stays invalid_request.
+var mediaCodes = map[string]string{
+	"image_format":    "unsupported_media_type",
+	"video_format":    "unsupported_media_type",
+	"image_malformed": "invalid_media",
+	"video_malformed": "invalid_media",
+}
+
+// PublicCode is the public code of a request-level refusal with code and
+// reason: the mediaCodes code of an invalid_request refusal for one of those
+// reasons, else code. The refusal keeps its status (400) and its reason.
+func PublicCode(code, reason string) string {
+	if media, ok := mediaCodes[reason]; ok && code == "invalid_request" {
+		return media
+	}
+	return code
+}
+
+// mediaProblem refuses an image or video a codec cannot carry as a runtime's
+// refusal reads: unsupported_media_type with reason image_format or
+// video_format.
 func mediaProblem(kind, detail string) *systemoneprotocol.Problem {
 	return &systemoneprotocol.Problem{
 		Status: http.StatusBadRequest, Kind: systemoneprotocol.ProblemRejected,
-		Code: "invalid_request", Reason: kind + "_format", Detail: detail,
+		Code: PublicCode("invalid_request", kind+"_format"), Reason: kind + "_format", Detail: detail,
 	}
 }
 
@@ -91,8 +115,8 @@ func placeMedia(state systemoneprotocol.Value, images, videos []string, existing
 // server reads a request: a state that is an array of the placeholders of
 // image assets, then of video assets, then exactly one other item has that
 // item as its state, and the images and videos (as data URLs) in front of
-// it. The other assets stay where their placeholders are. ok is false for
-// any other state, which keeps every asset.
+// it. The other assets, a PDF among them, stay where their placeholders are.
+// ok is false for any other state, which keeps every asset.
 func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Member) (systemoneprotocol.Value, []string, []string, []systemoneprotocol.Member, bool, error) {
 	items := state.Items()
 	if state.Kind() != systemoneprotocol.KindArray || len(items) < 2 {
@@ -115,7 +139,7 @@ func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Memb
 		if kind == "" {
 			kind = "image"
 		}
-		if kind == "image" && len(videos) > 0 {
+		if (kind != "image" && kind != "video") || (kind == "image" && len(videos) > 0) {
 			break
 		}
 		url, err := assetDataURL(kind, asset)
@@ -162,7 +186,11 @@ func imageAsset(url string) (systemoneprotocol.Value, error) {
 }
 
 var videoFormats = []struct{ mime, format string }{
-	{"video/mp4", "mp4"}, {"video/webm", "webm"}, {"video/quicktime", "mov"}, {"video/x-matroska", "mkv"},
+	{"video/mp4", "mp4"},
+	{"video/webm", "webm"},
+	{"video/quicktime", "mov"},
+	{"video/x-matroska", "mkv"},
+	{"video/mp2t", "ts"},
 }
 
 // videoAsset is a base64 video data URL as a vllm-sr/5.0 video asset.
@@ -180,11 +208,23 @@ func videoAsset(url string) (systemoneprotocol.Value, error) {
 			), nil
 		}
 	}
-	return systemoneprotocol.Value{}, fmt.Errorf("a video must be an MP4, WebM, QuickTime or Matroska data URL")
+	return systemoneprotocol.Value{}, fmt.Errorf("a video must be an MP4, WebM, QuickTime, Matroska or MPEG-TS data URL")
+}
+
+// DecodesImage reports whether the codec reads this data URL as an image.
+func DecodesImage(url string) bool {
+	_, err := imageAsset(url)
+	return err == nil
+}
+
+// DecodesVideo reports whether the codec reads this data URL as a video.
+func DecodesVideo(url string) bool {
+	_, err := videoAsset(url)
+	return err == nil
 }
 
 // assetDataURL is an image or video asset as the data URL vllm-sr/4.0 and the
-// internal form carry.
+// internal form carry. An asset without a format has the one its bytes give.
 func assetDataURL(kind string, asset systemoneprotocol.Value) (string, error) {
 	data := textOf(mustGet(asset, "data_base64"))
 	if data == "" {
@@ -192,22 +232,27 @@ func assetDataURL(kind string, asset systemoneprotocol.Value) (string, error) {
 	}
 	format := strings.ToLower(textOf(mustGet(asset, "format")))
 	if kind == "video" {
+		if format == "" {
+			format = sniffVideo(data)
+		}
 		for _, known := range videoFormats {
 			if known.format == format {
 				return "data:" + known.mime + ";base64," + data, nil
 			}
 		}
-		return "", fmt.Errorf("a video asset needs its format: mp4, webm, mov or mkv")
+		return "", fmt.Errorf("a video asset's format is mp4, webm, mov, mkv or ts")
 	}
 	switch format {
 	case "png":
 		return "data:image/png;base64," + data, nil
 	case "jpg", "jpeg":
 		return "data:image/jpeg;base64," + data, nil
+	case "webp":
+		return "data:image/webp;base64," + data, nil
 	case "":
 		return "data:" + sniffImage(data) + ";base64," + data, nil
 	}
-	return "", fmt.Errorf("an image asset's format is png, jpg or jpeg")
+	return "", fmt.Errorf("an image asset's format is png, jpg, jpeg or webp")
 }
 
 // sniffImage is the MIME type the leading bytes of a base64 image give.
@@ -226,6 +271,37 @@ func sniffImage(data string) string {
 		return "image/webp"
 	}
 	return "image/png"
+}
+
+// quickTimeAtoms are the atoms a QuickTime file without an ftyp atom starts with.
+var quickTimeAtoms = map[string]bool{"moov": true, "mdat": true, "wide": true, "free": true, "skip": true, "pnot": true}
+
+// sniffVideo is the format the leading bytes of a base64 video give, or ""
+// for bytes no videoFormats container starts with. An MPEG transport stream
+// is known by the sync byte that starts each 188-byte packet.
+func sniffVideo(data string) string {
+	head := data
+	if len(head) > 256 {
+		head = head[:256]
+	}
+	raw, _ := base64.StdEncoding.DecodeString(head[:len(head)/4*4])
+	switch {
+	case len(raw) >= 12 && string(raw[4:8]) == "ftyp":
+		if string(raw[8:12]) == "qt  " {
+			return "mov"
+		}
+		return "mp4"
+	case len(raw) >= 8 && quickTimeAtoms[string(raw[4:8])]:
+		return "mov"
+	case len(raw) >= 4 && string(raw[:4]) == "\x1a\x45\xdf\xa3":
+		if strings.Contains(string(raw), "webm") {
+			return "webm"
+		}
+		return "mkv"
+	case len(raw) > 188 && raw[0] == 0x47 && raw[188] == 0x47:
+		return "ts"
+	}
+	return ""
 }
 
 func splitDataURL(url string) (string, string, error) {

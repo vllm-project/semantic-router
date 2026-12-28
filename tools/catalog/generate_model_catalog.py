@@ -65,9 +65,6 @@ SOURCE_MANIFEST = SOURCE_ROOT / "manifest.yaml"
 SOURCE_SCHEMA_PATH = SOURCE_ROOT / "schemas" / "catalog-source-v1.schema.json"
 RESOURCE_SCHEMA_PATH = SOURCE_ROOT / "schemas" / "catalog-resources-v1.schema.json"
 SNAPSHOT_SCHEMA_PATH = SOURCE_ROOT / "schemas" / "catalog-snapshot-v2.schema.json"
-RECIPE_MANIFEST = (
-    REPO_ROOT / "config" / "recipes" / "built-in" / "latest" / "catalog.yaml"
-)
 GO_OUTPUT = (
     REPO_ROOT
     / "src"
@@ -83,6 +80,13 @@ if str(CLI_ROOT) not in sys.path:
     sys.path.insert(0, str(CLI_ROOT))
 
 from cli.model_bundle import model_bundle_digest  # noqa: E402
+
+RECIPE_TOOLS = REPO_ROOT / "recipes" / "tools"
+if str(RECIPE_TOOLS) not in sys.path:
+    sys.path.insert(0, str(RECIPE_TOOLS))
+
+import build as recipe_build  # noqa: E402
+import compose as recipe_compose  # noqa: E402
 
 SOURCE_SCHEMA = "vllm-sr/catalog-source/v1"
 OUTPUT_SCHEMA = "vllm-sr/model-catalog/v2"
@@ -474,6 +478,26 @@ def _validate_physical_model(item: dict[str, Any], path: str) -> None:
         )
 
 
+def _recipes(manifest: dict[str, Any]) -> recipe_compose.Recipes:
+    """The recipes tree the manifest names, whose routing recipes are the catalog's virtual models."""
+    root = (
+        SOURCE_ROOT / _nonempty_string(manifest.get("recipe_tree"), "recipe_tree")
+    ).resolve()
+    if not (root / "taxonomy.yaml").is_file():
+        raise CatalogBuildError("recipe_tree must name the recipes tree")
+    return recipe_compose.Recipes(root)
+
+
+def _recipe_assets(tree: recipe_compose.Recipes) -> list[dict[str, str]]:
+    """Each routing recipe's bundle as the CLI ships it, with its digest."""
+    with tempfile.TemporaryDirectory() as staging:
+        entries = recipe_build.catalog_bundles(tree, Path(staging))
+        return [
+            {**entry, "sha256": model_bundle_digest(Path(staging) / entry["bundle"])}
+            for entry in entries
+        ]
+
+
 def load_and_validate() -> (
     tuple[dict[str, Any], dict[str, list[dict[str, Any]]], list[dict[str, str]]]
 ):
@@ -488,7 +512,7 @@ def load_and_validate() -> (
             "release",
             "compatibility",
             "defaults",
-            "assets",
+            "recipe_tree",
             "inventory",
             "resources",
         },
@@ -499,6 +523,8 @@ def load_and_validate() -> (
     _validate_model_resource_layout_impl(manifest, SOURCE_ROOT, REPO_ROOT)
     _validate_evaluation_resource_layout_impl(manifest, SOURCE_ROOT, REPO_ROOT)
     resources = _resource_documents(manifest)
+    tree = _recipes(manifest)
+    resources["models"] = [*resources["models"], *recipe_build.virtual_models(tree)]
     resource_schema = _load_json(RESOURCE_SCHEMA_PATH)
     for kind, items in resources.items():
         schema = {
@@ -510,33 +536,8 @@ def load_and_validate() -> (
     _validate_security({"manifest": manifest, "resources": resources})
     _validate_unique_ids(resources)
 
-    assets: list[dict[str, str]] = []
-    asset_ids: set[str] = set()
-    for index, raw_asset in enumerate(_sequence(manifest.get("assets"), "assets")):
-        asset = _mapping(raw_asset, f"assets[{index}]")
-        _reject_unknown(asset, {"id", "bundle"}, f"assets[{index}]")
-        identity = _nonempty_string(asset.get("id"), f"assets[{index}].id")
-        if identity in asset_ids or not SLUG.fullmatch(identity):
-            raise CatalogBuildError(f"assets[{index}].id is invalid or duplicated")
-        bundle_path = (
-            SOURCE_ROOT
-            / _nonempty_string(asset.get("bundle"), f"assets[{index}].bundle")
-        ).resolve()
-        expected_root = (
-            REPO_ROOT / "config" / "recipes" / "built-in" / "latest"
-        ).resolve()
-        if bundle_path.parent != expected_root or not bundle_path.is_dir():
-            raise CatalogBuildError(
-                f"assets[{index}].bundle must name a latest built-in recipe bundle"
-            )
-        assets.append(
-            {
-                "id": identity,
-                "bundle": bundle_path.name,
-                "sha256": model_bundle_digest(bundle_path),
-            }
-        )
-        asset_ids.add(identity)
+    assets = _recipe_assets(tree)
+    asset_ids = {asset["id"] for asset in assets}
 
     _validate_protocols(resources["protocols"])
     protocol_ids = {item["id"] for item in resources["protocols"]}
@@ -589,7 +590,8 @@ def _generated_models(
     return generated
 
 
-def render_outputs() -> dict[Path, bytes]:
+def _render() -> tuple[dict[Path, bytes], bytes]:
+    """The committed projections, and the CLI's built-in catalog, which ships with its bundles and isn't committed."""
     manifest, resources, assets = load_and_validate()
     models = _generated_models(resources, assets)
     results = _index_results(resources)
@@ -646,10 +648,30 @@ def render_outputs() -> dict[Path, bytes]:
         generated_manifest, sort_keys=False, width=120, allow_unicode=True
     ).encode("utf-8")
     return {
-        RECIPE_MANIFEST: manifest_bytes,
         GO_OUTPUT: go_source.encode("utf-8"),
         WEBSITE_OUTPUT: public_json.encode("utf-8"),
+    }, manifest_bytes
+
+
+def render_outputs() -> dict[Path, bytes]:
+    return _render()[0]
+
+
+def write_cli_catalog(out: Path) -> int:
+    """The CLI's built-in catalog: catalog.yaml and each routing recipe's bundle, composed from recipes/."""
+    _, manifest_bytes = _render()
+    out.mkdir(parents=True, exist_ok=True)
+    tree = _recipes(_mapping(_load_yaml(SOURCE_MANIFEST), "catalog"))
+    recipe_build.catalog_bundles(tree, out)
+    digests = {
+        asset["id"]: asset["sha256"]
+        for asset in yaml.safe_load(manifest_bytes)["assets"]
     }
+    for asset, digest in digests.items():
+        if model_bundle_digest(out / asset) != digest:
+            raise CatalogBuildError(f"bundle {asset} differs from the catalog's digest")
+    (out / "catalog.yaml").write_bytes(manifest_bytes)
+    return 0
 
 
 def _relative(path: Path) -> str:
@@ -687,10 +709,18 @@ def main() -> int:
     parser.add_argument(
         "--check", action="store_true", help="reject stale generated projections"
     )
+    parser.add_argument(
+        "--cli-catalog",
+        type=Path,
+        metavar="DIR",
+        help="write the CLI's built-in catalog and its bundles into DIR instead",
+    )
     args = parser.parse_args()
     try:
+        if args.cli_catalog:
+            return write_cli_catalog(args.cli_catalog)
         outputs = render_outputs()
-    except CatalogBuildError as error:
+    except (CatalogBuildError, recipe_compose.RecipeError) as error:
         print(f"model catalog invalid: {error}", file=sys.stderr)
         return 1
     return check(outputs) if args.check else write(outputs)

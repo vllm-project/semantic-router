@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,19 @@ def _evaluation_benchmarks_by_bucket(
 
 
 class ModelCatalogCompilerTests(unittest.TestCase):
+    _validated = None
+
+    @classmethod
+    def _repository_catalog(
+        cls,
+    ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]], list[dict[str, str]]]:
+        # Compile only for repository assertions. Render and negative tests use
+        # the real compiler directly, and every reader gets its own nested data.
+        if cls._validated is None:
+            cls._validated = catalog.load_and_validate()
+            cls.addClassCleanup(setattr, cls, "_validated", None)
+        return deepcopy(cls._validated)
+
     def test_dashboard_image_context_includes_the_shared_public_snapshot(self) -> None:
         dockerignore = (catalog.REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
         self.assertIn(
@@ -49,15 +63,8 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_repository_catalog_validates_and_renders_every_projection(self) -> None:
-        outputs = catalog.render_outputs()
-        self.assertEqual(
-            set(outputs),
-            {
-                catalog.RECIPE_MANIFEST,
-                catalog.GO_OUTPUT,
-                catalog.WEBSITE_OUTPUT,
-            },
-        )
+        outputs, cli_manifest = catalog._render()
+        self.assertEqual(set(outputs), {catalog.GO_OUTPUT, catalog.WEBSITE_OUTPUT})
         self.assertEqual(catalog.check(outputs), 0)
         public_snapshot = json.loads(outputs[catalog.WEBSITE_OUTPUT])
         self.assertNotIn("inventory", public_snapshot)
@@ -70,7 +77,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                 for result in public_snapshot["index_results"]
             )
         )
-        runtime_manifest = yaml.safe_load(outputs[catalog.RECIPE_MANIFEST])
+        runtime_manifest = yaml.safe_load(cli_manifest)
         self.assertNotIn("inventory", runtime_manifest)
         self.assertNotIn("evaluation_coverage", runtime_manifest)
         self.assertTrue(
@@ -85,7 +92,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_default_intelligence_index_is_public_and_complete_case(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         indices = {item["id"]: item for item in resources["indices"]}
         index = indices[DEFAULT_INDEX_ID]
         self.assertEqual(index["missing"], {"policy": "require_all"})
@@ -179,7 +186,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_benchmark_display_contract_is_percentage_ready_and_core_is_curated(
         self,
     ) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         benchmarks = {item["id"]: item for item in resources["benchmarks"]}
         self.assertEqual(
             {
@@ -209,6 +216,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         for benchmark_id in (
             "artificial-analysis/gdpval-aa@2.0.0",
             "artificial-analysis/briefcase@1.0.0",
+            "artificial-analysis/briefcase@1.1.0",
         ):
             elo = next(
                 metric
@@ -221,7 +229,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             )
 
     def test_physical_inventory_is_the_curated_mainstream_creator_set(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         physical_models = {
             item["id"]: item
             for item in resources["models"]
@@ -261,7 +269,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertIn("openai/gpt-6-astra", physical_models)
 
     def test_gpt_6_astra_day_zero_contract_is_complete(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         models = {model["id"]: model for model in resources["models"]}
         astra = models["openai/gpt-6-astra"]
         self.assertEqual(
@@ -432,11 +440,11 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
         self.assertEqual(
             openai_inventory["representative_models"],
-            ["openai/gpt-6-astra", "openai/gpt-5.6-sol", "openai/gpt-5.5"],
+            ["openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6.1-terra"],
         )
 
     def test_baidu_creator_has_exact_evidence_buckets_and_real_bindings(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         baidu_models = {
             "baidu/ernie-5.1",
             "baidu/ernie-5.0",
@@ -525,8 +533,313 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             {"score": 0},
         )
 
+    def test_tencent_hy4_cards_keep_published_harness_evidence(self) -> None:
+        _, resources, _ = self._repository_catalog()
+        hy4_models = {"tencent/hy4", "tencent/hy4-flash"}
+        published_benchmarks = {
+            "datacurve/deep-swe@1.1.0",
+            "harbor/terminal-bench@4.0.0",
+            "mercor/apex-agents@1.1.0",
+            "zapier/automation-bench@1.0.6",
+            "cais/humanitys-last-exam@1.0.0",
+        }
+
+        buckets = _evaluation_benchmarks_by_bucket(resources, hy4_models)
+        self.assertEqual(
+            buckets,
+            {
+                ("tencent/hy4", "high", "vendor_claimed"): published_benchmarks,
+                ("tencent/hy4-flash", "enabled", "vendor_claimed"): (
+                    published_benchmarks
+                ),
+            },
+        )
+        apex_records = [
+            evaluation
+            for evaluation in resources["evaluations"]
+            if evaluation["model"] in hy4_models
+            and evaluation["benchmark"] == "mercor/apex-agents@1.1.0"
+        ]
+        self.assertEqual(len(apex_records), 2)
+        for evaluation in apex_records:
+            self.assertEqual(
+                evaluation["benchmark_profile"], "published-loop-250-steps"
+            )
+            self.assertEqual(evaluation["subject"]["max_steps"], 250)
+            self.assertEqual(
+                evaluation["subject"]["benchmark_revision"], "unspecified_by_source"
+            )
+
+        providers = {provider["id"]: provider for provider in resources["providers"]}
+        openrouter_ids = {
+            binding["catalog"]: binding["id"]
+            for binding in providers["openrouter"]["models"]
+            if binding.get("catalog") in hy4_models
+        }
+        self.assertEqual(
+            openrouter_ids,
+            {"tencent/hy4": "tencent/hy4", "tencent/hy4-flash": "tencent/hy4-flash"},
+        )
+
+    def test_nemotron_3_5_bf16_cards_bind_exact_checkpoint_evidence(self) -> None:
+        _, resources, _ = self._repository_catalog()
+        checkpoints = {
+            "nvidia/nemotron-3.5-super-vl": (
+                "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
+            ),
+            "nvidia/nemotron-3.5-bolt": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16",
+        }
+        expected_benchmarks = {
+            "nvidia/nemotron-3.5-super-vl": {
+                "idavidrein/gpqa-diamond@1.0.0",
+                "livecodebench/livecodebench@6.0.0",
+                "swe-bench/verified@1.0.0",
+                "swe-bench/pro@1.0.0",
+                "harbor/terminal-bench@2.1.0",
+            },
+            "nvidia/nemotron-3.5-bolt": {
+                "idavidrein/gpqa-diamond@1.0.0",
+                "cais/humanitys-last-exam@1.0.0",
+                "scicode-bench/scicode@1.0.0",
+                "harbor/terminal-bench@2.1.0",
+                "scale/mcp-atlas@1.0.0",
+            },
+        }
+
+        buckets = _evaluation_benchmarks_by_bucket(resources, set(checkpoints))
+        self.assertEqual(
+            buckets,
+            {
+                ("nvidia/nemotron-3.5-super-vl", "high", "vendor_claimed"): (
+                    expected_benchmarks["nvidia/nemotron-3.5-super-vl"]
+                ),
+                ("nvidia/nemotron-3.5-bolt", "unspecified", "vendor_claimed"): (
+                    expected_benchmarks["nvidia/nemotron-3.5-bolt"]
+                ),
+            },
+        )
+        for evaluation in resources["evaluations"]:
+            if evaluation["model"] in checkpoints:
+                self.assertEqual(
+                    evaluation["subject"]["variant"], checkpoints[evaluation["model"]]
+                )
+                self.assertEqual(evaluation["subject"]["precision"], "BF16")
+
+        providers = {provider["id"]: provider for provider in resources["providers"]}
+        vllm_bindings = {
+            binding["catalog"]: binding
+            for binding in providers["vllm"]["models"]
+            if binding.get("catalog") in checkpoints
+        }
+        self.assertEqual(
+            {model_id: binding["id"] for model_id, binding in vllm_bindings.items()},
+            {
+                model_id: f"nvidia/{checkpoint}"
+                for model_id, checkpoint in checkpoints.items()
+            },
+        )
+        for binding in vllm_bindings.values():
+            self.assertEqual(binding["relationship"], "self_hosted")
+
+    def test_meta_muse_evidence_matches_the_api_variants(self) -> None:
+        _, resources, _ = self._repository_catalog()
+        cases = [
+            (
+                "meta/muse-wonder-1.0",
+                "muse-wonder",
+                "max",
+                {
+                    "scicode-bench/scicode@1.0.0": ("score", 0.603009259259259),
+                    "cais/humanitys-last-exam@1.0.0": ("accuracy", 0.500926784059314),
+                    "artificial-analysis/gdp-pdf@1.0.0": ("all_pass", 0.306),
+                    "artificial-analysis/critpt@1.0.0": ("score", 0.282857142857143),
+                    "artificial-analysis/lcr@1.1.0": ("score", 0.806666666666667),
+                },
+            ),
+            (
+                "meta/muse-ember-1.0",
+                "muse-ember-xhigh",
+                "xhigh",
+                {
+                    "artificial-analysis/gdp-pdf@1.0.0": ("all_pass", 0.224),
+                    "harbor/terminal-bench@4.0.0": ("resolved", 0.353535353535354),
+                    "artificial-analysis/briefcase@1.1.0": ("elo", 1524.47),
+                    "artificial-analysis/omniscience@1.1.0": (
+                        "accuracy",
+                        0.21366666666666667,
+                    ),
+                    "cais/hle-diamond@1.0.0": ("accuracy", 0.236),
+                },
+            ),
+        ]
+        for model, slug, effort, expected in cases:
+            with self.subTest(model=model):
+                records = [
+                    r
+                    for r in resources["evaluations"]
+                    if r["model"] == model
+                    and r["subject"].get("source_model_slug") == slug
+                ]
+                self.assertEqual({r["benchmark"] for r in records}, set(expected))
+                for record in records:
+                    self.assertEqual(record["reasoning_effort"], effort)
+                    self.assertEqual(record["evidence"]["provenance"], "third_party")
+                    metric, score = expected[record["benchmark"]]
+                    self.assertEqual(record["metrics"][metric], score)
+
+    def test_reflection_holds_a_reviewed_one_representative_exception(self) -> None:
+        manifest, resources, _ = self._repository_catalog()
+        creators = {
+            creator["publisher"]: creator
+            for creator in manifest["inventory"]["physical"]["creators"]
+        }
+        self.assertEqual(creators["Reflection"]["min_representatives"], 1)
+        self.assertEqual(
+            creators["Reflection"]["representative_models"], ["reflection/beam-1.0"]
+        )
+
+        buckets = _evaluation_benchmarks_by_bucket(resources, {"reflection/beam-1.0"})
+        self.assertEqual(
+            buckets,
+            {
+                ("reflection/beam-1.0", "max", "vendor_claimed"): {
+                    "datacurve/deep-swe@1.1.0",
+                    "swe-bench/pro@1.0.0",
+                    "harbor/terminal-bench@2.1.0",
+                    "swe-bench/verified@1.0.0",
+                    "idavidrein/gpqa-diamond@1.0.0",
+                }
+            },
+        )
+
+        providers = {provider["id"]: provider for provider in resources["providers"]}
+        reflection = providers["reflection"]
+        self.assertEqual(
+            reflection["default_base_url"], "https://api.reflection.ai/openai/v1"
+        )
+        self.assertEqual(reflection["reasoning_transport"], "top_level_effort")
+        self.assertEqual(
+            [
+                (binding["catalog"], binding["id"], binding["relationship"])
+                for binding in reflection["models"]
+            ],
+            [("reflection/beam-1.0", "Beam-1.0-501B-A23B", "first_party")],
+        )
+
+    def test_inclusionai_creator_lands_three_self_hosted_representatives(
+        self,
+    ) -> None:
+        manifest, resources, _ = self._repository_catalog()
+        ling_models = {
+            "inclusionai/ling-3.1-flash",
+            "inclusionai/ling-3.0-flash",
+            "inclusionai/ling-3.0-flash-vl",
+        }
+        creators = {
+            creator["publisher"]: creator
+            for creator in manifest["inventory"]["physical"]["creators"]
+        }
+        self.assertEqual(
+            set(creators["InclusionAI"]["representative_models"]), ling_models
+        )
+        self.assertNotIn("min_representatives", creators["InclusionAI"])
+
+        buckets = _evaluation_benchmarks_by_bucket(resources, ling_models)
+        self.assertEqual(
+            buckets,
+            {
+                ("inclusionai/ling-3.1-flash", "unspecified", "vendor_claimed"): {
+                    "harbor/terminal-bench@2.1.0",
+                    "harbor/terminal-bench@4.0.0",
+                    "swe-bench/pro@1.0.0",
+                    "cais/humanitys-last-exam@1.0.0",
+                    "scale/mcp-atlas@1.0.0",
+                },
+                ("inclusionai/ling-3.0-flash", "enabled", "vendor_claimed"): {
+                    "swe-bench/pro@1.0.0",
+                    "harbor/terminal-bench@2.1.0",
+                    "scale/mcp-atlas@1.0.0",
+                    "livecodebench/livecodebench@6.0.0",
+                    "cais/humanitys-last-exam@1.0.0",
+                },
+                ("inclusionai/ling-3.0-flash-vl", "enabled", "vendor_claimed"): {
+                    "mmmu-benchmark/mmmu-pro@1.0.0",
+                    "mathllm/math-vision@1.0.0",
+                    "google/countbench@1.0.0",
+                    "moonshotai/worldvqa@1.0.0",
+                    "minorjerry/webvoyager@1.0.0",
+                },
+            },
+        )
+
+        providers = {provider["id"]: provider for provider in resources["providers"]}
+        bindings = {
+            (provider_id, binding["catalog"]): binding
+            for provider_id in ("sglang", "vllm", "openrouter")
+            for binding in providers[provider_id]["models"]
+            if binding.get("catalog") in ling_models
+        }
+        self.assertEqual(
+            set(bindings),
+            {
+                ("sglang", "inclusionai/ling-3.1-flash"),
+                ("sglang", "inclusionai/ling-3.0-flash"),
+                ("sglang", "inclusionai/ling-3.0-flash-vl"),
+                ("vllm", "inclusionai/ling-3.0-flash"),
+                ("vllm", "inclusionai/ling-3.0-flash-vl"),
+            },
+        )
+        for binding in bindings.values():
+            self.assertEqual(binding["relationship"], "self_hosted")
+        self.assertEqual(
+            bindings[("sglang", "inclusionai/ling-3.1-flash")]["id"],
+            "inclusionAI/Ling-3.1-flash",
+        )
+
+    def test_mistral_large_4_binding_distribution_and_high_evidence(self) -> None:
+        _, resources, _ = self._repository_catalog()
+        models = {item["id"]: item for item in resources["models"]}
+        providers = {item["id"]: item for item in resources["providers"]}
+
+        card = models["mistral/mistral-large-4"]
+        self.assertEqual(
+            card["distribution"],
+            {
+                "type": "open_weights",
+                "source": "https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B",
+                "license": "Mistral Ecosystem Open-Weight License",
+            },
+        )
+        mistral_bindings = {
+            binding["catalog"]: binding for binding in providers["mistral"]["models"]
+        }
+        binding = mistral_bindings["mistral/mistral-large-4"]
+        self.assertEqual(binding["id"], "mistral-large-4-0")
+        self.assertEqual(binding["relationship"], "first_party")
+        self.assertEqual(binding["reasoning_transport"], "top_level_effort")
+
+        expected = {
+            "artificial-analysis/gdp-pdf@1.0.0": ("all_pass", 0.176),
+            "harbor/terminal-bench@4.0.0": ("resolved", 0.247474747474747),
+            "artificial-analysis/briefcase@1.1.0": ("elo", 1347.08),
+            "artificial-analysis/omniscience@1.1.0": ("accuracy", 0.26),
+            "cais/hle-diamond@1.0.0": ("accuracy", 0.173),
+        }
+        records = [
+            r
+            for r in resources["evaluations"]
+            if r["model"] == "mistral/mistral-large-4"
+            and r["subject"].get("source_model_slug") == "mistral-large-4"
+        ]
+        self.assertEqual({r["benchmark"] for r in records}, set(expected))
+        for record in records:
+            self.assertEqual(record["reasoning_effort"], "high")
+            self.assertEqual(record["evidence"]["provenance"], "third_party")
+            metric, score = expected[record["benchmark"]]
+            self.assertEqual(record["metrics"][metric], score)
+
     def test_stepfun_creator_has_exact_efforts_and_real_bindings(self) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         stepfun_models = {
             "stepfun/step-3.7-flash",
             "stepfun/step-3.5-flash",
@@ -625,7 +938,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
 
     def test_catalog_inventory_is_bound_and_includes_provider_baseline(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         physical_models = {
             item["id"]: item
             for item in resources["models"]
@@ -663,7 +976,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertFalse((resources_root / "offerings").exists())
         self.assertFalse((resources_root / "provider-models").exists())
 
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         physical_model_ids = {
             model["id"] for model in resources["models"] if model["kind"] == "physical"
         }
@@ -732,7 +1045,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             )
 
     def test_cloudflare_workers_ai_provider_contract_is_complete(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         providers = {provider["id"]: provider for provider in resources["providers"]}
         provider = providers["cloudflare-workers-ai"]
 
@@ -757,7 +1070,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
         self.assertEqual(
             provider["presentation"],
-            {"logo": "monogram", "monogram": "Cf", "monochrome": False},
+            {"logo": "package:cloudflare", "monogram": "Cf", "monochrome": False},
         )
         self.assertEqual(
             provider["conformance"],
@@ -766,7 +1079,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertNotIn("models", provider)
 
     def test_core_reasoning_families_match_native_control_surfaces(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         families = {item["id"]: item for item in resources["reasoning_families"]}
         self.assertEqual(
             families["grok-4.6"]["levels"], ["low", "medium", "high", "xhigh"]
@@ -779,6 +1092,19 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             ["adaptive", "disabled"],
         )
         self.assertEqual(families["claude-effort-opt-in"]["default_mode"], "disabled")
+        self.assertEqual(families["claude-effort-adaptive-medium"]["default"], "medium")
+        self.assertEqual(
+            families["claude-effort-adaptive-medium"]["modes"],
+            ["adaptive", "disabled"],
+        )
+        for family, default_mode in (
+            ("longcat-2.0", "enabled"),
+            ("longcat-2.5", "disabled"),
+        ):
+            self.assertEqual(families[family]["type"], "chat_template_kwargs")
+            self.assertEqual(families[family]["parameter"], "enable_thinking")
+            self.assertEqual(families[family]["modes"], ["enabled", "disabled"])
+            self.assertEqual(families[family]["default_mode"], default_mode)
         self.assertEqual(families["kimi-k3"]["levels"], ["low", "high", "max"])
         self.assertEqual(families["kimi-k3"]["default"], "max")
         self.assertEqual(families["hunyuan-hy4"]["levels"], ["high"])
@@ -825,9 +1151,21 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         )
         self.assertEqual(families["mistral-none-high"]["levels"], ["high"])
         self.assertEqual(families["mistral-none-high"]["disabled"], "none")
+        self.assertEqual(
+            families["mistral-large-4"]["levels"], ["low", "medium", "high"]
+        )
+        self.assertEqual(families["mistral-large-4"]["default"], "high")
+        self.assertEqual(families["mistral-large-4"]["modes"], ["enabled"])
+        self.assertEqual(
+            families["gemini-flash-four-level-minimal"]["levels"],
+            ["minimal", "low", "medium", "high"],
+        )
+        self.assertEqual(
+            families["gemini-flash-four-level-minimal"]["default"], "minimal"
+        )
 
     def test_core_reasoning_model_and_provider_bindings(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         models = {item["id"]: item for item in resources["models"]}
         providers = {item["id"]: item for item in resources["providers"]}
 
@@ -835,10 +1173,16 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             "xai/grok-4.6": "grok-4.6",
             "xai/grok-4.7": "grok-4.6",
             "tencent/hy4-preview": "hunyuan-hy4",
+            "tencent/hy4": "hunyuan-hy4",
+            "tencent/hy4-flash": "hunyuan",
             "moonshot/kimi-k3": "kimi-k3",
+            "moonshot/kimi-k3.1-pro": "kimi-k3",
             "moonshot/kimi-k2.7-code": "kimi-k2-always-on",
             "minimax/minimax-m3": "minimax-m3",
+            "meituan/longcat-2.5": "longcat-2.5",
+            "meituan/longcat-2.0": "longcat-2.0",
             "meta/muse-glimmer-30b": "muse-glimmer",
+            "mistral/mistral-large-4": "mistral-large-4",
             "mistral/mistral-medium-3.5": "mistral-none-high",
             "mistral/mistral-small-4": "mistral-none-high",
             "qwen/qwen3.8-27b": "qwen3.8",
@@ -849,12 +1193,20 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             "anthropic/claude-sonnet-5": "claude-effort-adaptive",
             "anthropic/claude-opus-4.8": "claude-effort-opt-in",
             "anthropic/claude-opus-5": "claude-effort-adaptive",
+            "anthropic/claude-haiku-5.5": "claude-effort-adaptive-medium",
             "nvidia/nemotron-3.5-lightning": "nemotron-thinking-toggle",
             "nvidia/nemotron-3-super": "nemotron-super",
             "nvidia/nemotron-3-ultra": "nemotron-ultra",
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": "nemotron-thinking-toggle",
             "nvidia/nemotron-cascade-2-30b-a3b": "nemotron-thinking-toggle",
             "nvidia/nemotron-cascade-8b": "nemotron-thinking-toggle",
+            "nvidia/nemotron-3.5-super-vl": "nemotron-ultra",
+            "nvidia/nemotron-3.5-bolt": "nemotron-ultra",
+            "google/gemini-3.5-flash-lite": "gemini-flash-four-level-minimal",
+            "inclusionai/ling-3.1-flash": "ling",
+            "inclusionai/ling-3.0-flash": "ling",
+            "inclusionai/ling-3.0-flash-vl": "ling",
+            "reflection/beam-1.0": "reflection-beam",
         }
         self.assertEqual(
             {
@@ -867,10 +1219,24 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             providers["anthropic"]["reasoning_transport"], "output_config_effort"
         )
         self.assertEqual(providers["xai"]["reasoning_transport"], "top_level_effort")
+        self.assertEqual(providers["longcat"]["reasoning_transport"], "thinking_object")
+        self.assertEqual(providers["gemini"]["reasoning_transport"], "top_level_effort")
+        gemini_bindings = {
+            binding["catalog"]: binding for binding in providers["gemini"]["models"]
+        }
+        self.assertEqual(
+            gemini_bindings["google/gemini-3.5-flash-lite"]["id"],
+            "gemini-3.5-flash-lite",
+        )
         zai_bindings = {
             binding["catalog"]: binding for binding in providers["zai"]["models"]
         }
-        for model_id in ("zai/glm-5.2", "zai/glm-5.3", "zai/glm-5.3-flash"):
+        for model_id in (
+            "zai/glm-5.2",
+            "zai/glm-5.3",
+            "zai/glm-5.3-flash",
+            "zai/glm-5.4",
+        ):
             self.assertEqual(
                 zai_bindings[model_id]["reasoning_transport"],
                 "thinking_object_effort",
@@ -912,7 +1278,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertIn("openai/responses@1", dashscope_qwen["protocols"])
 
     def test_frontier_context_limits_keep_exact_published_units(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         models = {item["id"]: item for item in resources["models"]}
 
         openai_1050k = {
@@ -927,6 +1293,9 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                 "openai/gpt-5.4",
                 "openai/gpt-5.5",
                 "openai/gpt-6-astra",
+                "openai/gpt-6.2-astra",
+                "openai/gpt-6.2-sol",
+                "openai/gpt-6.1-terra",
                 "openai/gpt-5.6-luna",
                 "openai/gpt-5.6-sol",
                 "openai/gpt-5.6-terra",
@@ -944,7 +1313,12 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             models["nvidia/nemotron-3-ultra"]["limits"]["context_window_size"],
             1_048_576,
         )
-        for model_id in ("zai/glm-5.2", "zai/glm-5.3", "zai/glm-5.3-flash"):
+        for model_id in (
+            "zai/glm-5.2",
+            "zai/glm-5.3",
+            "zai/glm-5.3-flash",
+            "zai/glm-5.4",
+        ):
             self.assertEqual(
                 models[model_id]["limits"]["context_window_size"],
                 1_048_576,
@@ -966,7 +1340,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_every_model_reasoning_mode_materializes_default_slots_including_missing(
         self,
     ) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         coverage = evaluation_coverage(
             resources, manifest["defaults"]["intelligence_index"]
         )
@@ -1010,7 +1384,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_frontier_evaluation_coverage_keeps_unspecified_values_and_gaps(
         self,
     ) -> None:
-        manifest, resources, _ = catalog.load_and_validate()
+        manifest, resources, _ = self._repository_catalog()
         coverage = evaluation_coverage(
             resources, manifest["defaults"]["intelligence_index"]
         )
@@ -1047,7 +1421,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             )
 
     def test_glm_5_2_independent_max_runs_keep_their_exact_effort(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         max_runs = [
             record
             for record in resources["evaluations"]
@@ -1076,7 +1450,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
     def test_third_party_measurements_have_an_auditable_run_identity(
         self,
     ) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         third_party = [
             record
             for record in resources["evaluations"]
@@ -1098,11 +1472,12 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             self.assertRegex(subject.get("source_model_slug", ""), catalog.SLUG)
 
     def test_fireworks_serverless_model_ids_are_not_stale(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         providers = {provider["id"]: provider for provider in resources["providers"]}
         fireworks = providers["fireworks"]
         expected_mappings = {
             "meta/muse-glimmer-30b": "accounts/fireworks/models/muse-glimmer-30b",
+            "meta/muse-spark-open": "accounts/fireworks/models/muse-spark-open",
             "moonshot/kimi-k3": "accounts/fireworks/models/kimi-k3",
             "thinking-machines/inkling": "accounts/fireworks/models/inkling",
         }
@@ -1112,7 +1487,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertEqual(actual_mappings, expected_mappings)
 
     def test_fireworks_serverless_mappings_have_no_duplicates(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         providers = {provider["id"]: provider for provider in resources["providers"]}
         fireworks = providers["fireworks"]
         bindings = fireworks["models"]
@@ -1126,7 +1501,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
         self.assertEqual(len(model_protocol_pairs), len(set(model_protocol_pairs)))
 
     def test_fireworks_models_use_supported_protocols(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         providers = {provider["id"]: provider for provider in resources["providers"]}
         fireworks = providers["fireworks"]
         expected_protocols = {"openai/chat-completions@1"}
@@ -1135,7 +1510,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
             self.assertEqual(set(binding["protocols"]), expected_protocols)
 
     def test_together_serverless_mappings_match_the_dated_catalog(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         together = next(
             provider
             for provider in resources["providers"]
@@ -1202,7 +1577,7 @@ class ModelCatalogCompilerTests(unittest.TestCase):
                 )
 
     def test_together_mappings_claim_only_supported_chat_operations(self) -> None:
-        _, resources, _ = catalog.load_and_validate()
+        _, resources, _ = self._repository_catalog()
         together = next(
             provider
             for provider in resources["providers"]

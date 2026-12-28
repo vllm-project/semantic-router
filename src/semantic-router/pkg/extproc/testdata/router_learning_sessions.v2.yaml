@@ -517,7 +517,7 @@ scenarios:
           preflight_reason: no_tool_or_protocol_state
         coverage:
           - conversation-isolation
-  # Missing identity preserves the current documented policy.
+  # Missing identity (neither a session nor a conversation id) preserves the current documented policy.
   - id: missing-identity
     scope: conversation
     mode: apply

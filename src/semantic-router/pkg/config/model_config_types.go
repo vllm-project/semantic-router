@@ -107,6 +107,9 @@ type ModelParams struct {
 	Pricing            ModelPricing        `yaml:"pricing,omitempty"`
 	Reliability        ProviderReliability `yaml:"reliability,omitempty"`
 	ReasoningFamily    string              `yaml:"reasoning_family,omitempty"`
+	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
+	// empty when the card names none.
+	Publisher string `yaml:"-" json:"-"`
 	// AuthoredModel preserves the typed user declaration across materialization.
 	// Effective catalog defaults must not leak into exported user YAML, and an
 	// api_key_env reference must not be replaced by its expanded secret value.
@@ -128,12 +131,19 @@ type ModelParams struct {
 	ExternalModelIDs     map[string]string                              `yaml:"external_model_ids,omitempty"`
 	Modalities           modelcatalog.Modalities                        `yaml:"modalities,omitempty"`
 	// UnsupportedCapabilities are the request capabilities the model's
-	// backends reject; the Router leaves their fields out for this model.
+	// backends lack; the Router leaves their fields out for this model, or
+	// sends its developer messages as system messages.
 	UnsupportedCapabilities []string `yaml:"unsupported_capabilities,omitempty"`
+	// MaxTools is the most tools the model's backends accept in one request;
+	// zero sets no limit beyond the Router's.
+	MaxTools int `yaml:"max_tools,omitempty"`
 	// Tokenizer counts the model's prompts for the context window check;
 	// empty counts them with the tokenizer of HubRepo, else with the proxy
 	// tokenizer.
 	Tokenizer string `yaml:"tokenizer,omitempty"`
+	// PromptCache is how the Router marks prompt-cache breakpoints in the
+	// requests it sends the model.
+	PromptCache ModelPromptCache `yaml:"prompt_cache,omitempty"`
 	// HubRepo is the Hugging Face repo the model comes from: the
 	// open-weights source of its catalog card, else the id a self-hosted
 	// engine serves it under. Empty when it has neither.

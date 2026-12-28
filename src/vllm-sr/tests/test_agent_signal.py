@@ -91,12 +91,12 @@ def test_a_decision_routes_and_blocks_by_agent_rule():
             "set at least one of role, harness, types or request_classes",
         ),
         ({"name": "x", "request_classes": ["title"]}, "request_classes"),
-        (
-            {"name": "x", "harness": "codex", "request_classes": ["compaction"]},
-            "only Claude Code sends a request class",
-        ),
         ({"name": "x", "role": "child"}, "role"),
-        ({"name": "x", "harness": "cursor"}, "harness"),
+        (
+            {"name": "x", "harness": "cursor", "request_classes": ["main"]},
+            "request_classes cannot go with harness cursor",
+        ),
+        ({"name": "x", "harness": "gemini_cli"}, "harness"),
         (
             {"name": "x", "role": "main", "types": ["Explore"]},
             "types name a subagent's type",
@@ -110,11 +110,39 @@ def test_agent_rule_refuses_what_the_router_refuses(rule, message):
         AgentRule.model_validate(rule)
 
 
+@pytest.mark.parametrize(
+    "harness",
+    [
+        "claude_code",
+        "codex",
+        "opencode",
+        "deepseek_harness",
+        "cursor",
+        "openclaw",
+        "antigravity",
+        "pi",
+        "copilot_cli",
+    ],
+)
+def test_agent_rule_accepts_every_harness_the_router_names(harness):
+    assert (
+        AgentRule.model_validate({"name": "x", "harness": harness}).harness == harness
+    )
+
+
 def test_agent_rule_matches_request_classes():
     rule = AgentRule.model_validate(
         {"name": "housekeeping", "request_classes": ["compaction", "auxiliary"]}
     )
     assert rule.request_classes == ["compaction", "auxiliary"]
+
+
+@pytest.mark.parametrize("harness", ["deepseek_harness", "pi"])
+def test_agent_rule_matches_the_classes_of_harnesses_that_send_none(harness):
+    rule = AgentRule.model_validate(
+        {"name": "titles", "harness": harness, "request_classes": ["auxiliary"]}
+    )
+    assert rule.request_classes == ["auxiliary"]
 
 
 def test_agent_rule_names_are_unique_ignoring_case():
@@ -140,3 +168,11 @@ def test_agent_rule_names_are_unique_ignoring_case():
 def test_fast_response_block_defaults_to_answering():
     assert FastResponsePluginConfig(message="busy").block is False
     assert FastResponsePluginConfig(message="no", block=True).block is True
+
+
+@pytest.mark.parametrize("harness", ["codex", "openclaw", "opencode", "claude_code"])
+def test_agent_rule_takes_request_classes_for_harnesses_that_have_them(harness):
+    rule = AgentRule.model_validate(
+        {"name": "x", "harness": harness, "request_classes": ["compaction"]}
+    )
+    assert rule.request_classes == ["compaction"]

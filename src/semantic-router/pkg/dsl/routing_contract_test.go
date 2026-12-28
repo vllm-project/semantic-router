@@ -158,6 +158,69 @@ ROUTE math_route {
 	}
 }
 
+func TestDecompileDigitLeadingModelCard(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+providers:
+  models:
+    - name: 01-ai/yi-34b
+      param_size: 34b
+recipes:
+  - name: default
+    decisions:
+      - name: serve
+        modelRefs: [{model: 01-ai/yi-34b}]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, `MODEL "01-ai/yi-34b" {`) {
+		t.Errorf("expected a quoted MODEL declaration:\n%s", text)
+	}
+	compiled, errs := Compile(text)
+	if len(errs) > 0 {
+		t.Fatalf("compile errors: %v", errs)
+	}
+	card, ok := compiled.ModelConfig["01-ai/yi-34b"]
+	if !ok {
+		t.Fatalf("model card missing after round trip: %v", compiled.ModelConfig)
+	}
+	assertStringField(t, "param_size", "34b", card.ParamSize)
+}
+
+func TestDecompileDigitLeadingDecisionName(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`version: v0.5
+providers:
+  models:
+    - name: small
+recipes:
+  - name: default
+    decisions:
+      - name: 2fa_route
+        modelRefs: [{model: small}]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, `ROUTE "2fa_route" {`) {
+		t.Errorf("expected a quoted ROUTE declaration:\n%s", text)
+	}
+	compiled, errs := Compile(text)
+	if len(errs) > 0 {
+		t.Fatalf("compile errors: %v", errs)
+	}
+	if len(compiled.Decisions) != 1 || compiled.Decisions[0].Name != "2fa_route" {
+		t.Fatalf("unexpected decisions after round trip: %#v", compiled.Decisions)
+	}
+}
+
 func TestDecompileRoutingIgnoresStaticCanonicalSections(t *testing.T) {
 	configYAML := `
 version: v0.5

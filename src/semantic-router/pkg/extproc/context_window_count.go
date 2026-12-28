@@ -214,6 +214,9 @@ func (r *OpenAIRouter) cachedContextTokens(ctx *RequestContext, decision *config
 }
 
 func logContextCount(ctx *RequestContext, key contextCountKey, count contextCount, err error, elapsed time.Duration) {
+	if ctx.contextPreview {
+		return
+	}
 	fields := map[string]interface{}{
 		"request_id": ctx.RequestID,
 		"tokenizer":  key.tokenizer,

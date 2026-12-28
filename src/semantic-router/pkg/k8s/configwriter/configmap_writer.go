@@ -24,8 +24,27 @@ const (
 	ConfigMapNamespaceEnv = "VLLM_SR_K8S_CONFIGMAP_NAMESPACE"
 	ConfigMapKeyEnv       = "VLLM_SR_K8S_CONFIGMAP_KEY"
 
+	// ConfigLiveReloadEnv marks a deployment whose ConfigMap is mounted as a
+	// directory the kubelet refreshes in place, instead of the subPath mount
+	// that keeps its old revision until the pod restarts. A save then
+	// activates after the kubelet sync, without a rollout.
+	ConfigLiveReloadEnv = "VLLM_SR_K8S_CONFIG_LIVE_RELOAD"
+
 	defaultConfigMapKey = "config.yaml"
 )
+
+// ConfigLiveReloadEnabled reports whether this deployment mounts the config
+// ConfigMap as a directory that the kubelet refreshes in place. It is false
+// on every deployment that has not declared a ConfigMap target or the chart's
+// opt-in value, where a save still waits for a rollout.
+func ConfigLiveReloadEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(ConfigLiveReloadEnv))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
 
 // ConfigMapTarget identifies the ConfigMap key a canonical document should be
 // written to.
