@@ -33,6 +33,22 @@ type ApplicationRule struct {
 	// MinCoverage is the share of a long input's windows a guard rule that
 	// read only some of them must have read to decide on them (0: any).
 	MinCoverage float64
+	// FailsOver marks a rule asked of its deployment's fallbacks too, as a
+	// custom question is (applicationFailsOver).
+	FailsOver bool
+}
+
+// applicationFailsOver reports an application signal that routes a
+// conversation by the option its answer picks: how the turn relates to the
+// ones before it, what it says of the last answer and how hard it is. A guard
+// answers from the one deployment it is bound to, and so does a signal the
+// router acts on beyond routing.
+func applicationFailsOver(signalType string) bool {
+	switch signalType {
+	case SignalTypeTurnRelation, SignalTypeUserFeedback, SignalTypeComplexity:
+		return true
+	}
+	return false
 }
 
 // ApplicationCollections are the collections a configuration writes each
@@ -231,12 +247,18 @@ func (c *RouterConfig) compileApplicationRule(spec applicationRuleSpec) Applicat
 	if preset.Full {
 		rule.Coverage, rule.OnUnscanned = SystemOneCoverageFull, spec.onUnscanned
 	}
-	compiled := ApplicationRule{Type: spec.signalType, Preset: spec.preset, Rule: rule, FailClosed: spec.failsClosed(), MinCoverage: spec.minCoverage}
+	compiled := ApplicationRule{
+		Type: spec.signalType, Preset: spec.preset, Rule: rule, FailClosed: spec.failsClosed(), MinCoverage: spec.minCoverage,
+		FailsOver: applicationFailsOver(spec.signalType),
+	}
 	if rule.Predicate == nil && calibratedPredicateApplies(preset, rule.Labels) {
 		threshold, calibrated := c.calibratedThreshold(c.SystemOneRuleDeployment(rule), spec.preset, preset.Stage)
 		if !calibrated {
 			threshold, compiled.Uncalibrated = presets.NeutralThreshold, true
 		}
+		// A threshold calibrated on the deployment's model says nothing about
+		// another model's probabilities.
+		compiled.FailsOver = compiled.FailsOver && !calibrated
 		compiled.Rule.Predicate = &NumericPredicate{GTE: &threshold}
 	}
 	return compiled

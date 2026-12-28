@@ -189,9 +189,19 @@ class Recipes:
         )
 
     def decision_model(self, name: str) -> dict[str, Any]:
-        slug = name.split("/", 1)[1] if "/" in name else name
-        doc = self.decision_models.get(slug)
-        if doc is None or ("/" in name and doc["model"]["model_id"] != name):
+        """A decision model by its slug, or by its model id, whose name may differ from the slug in case."""
+        if "/" in name:
+            doc = next(
+                (
+                    d
+                    for d in self.decision_models.values()
+                    if d["model"]["model_id"] == name
+                ),
+                None,
+            )
+        else:
+            doc = self.decision_models.get(name)
+        if doc is None:
             raise _unknown("decision model", name, list(self.decision_models))
         return doc
 

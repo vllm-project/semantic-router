@@ -1,13 +1,13 @@
-"""Parity of the native engine with the released packages' runtime on the four scored panels (GPU records).
+"""Parity of an engine (native by default) with the released packages' runtime on the four scored panels (GPU records).
 
     python3 tools/gpu_parity.py --package DIR --released ANSWERS.jsonl --panel NAME:PROMPTS:COUNT ...
-        --output OUT.json [--answers NATIVE.jsonl] [--device rocm:0] [--base-path DIR]
+        --output OUT.json [--answers NATIVE.jsonl] [--device rocm:0] [--base-path DIR] [--engine native]
         [--shared-context] [--no-graphs] [--no-fused]
 
 ``--panel NAME:REQUESTS.jsonl:COUNT`` takes any JSONL of ``{"id", "state", "questions"}`` requests; with
 ``--shared-context`` the released answers are the released runtime's with ``share_context=True``.
 
-The package is verified and loaded through the decision2 family and the native engine; no package code runs.
+The package is verified and loaded through the decision2 family and the ``--engine`` plugin; no package code runs.
 Every prompt is answered as one request in the released forwards (the golden check's reference: the request's
 questions in one padded batch, split only by the forward token budget), or as one shared-context tree where the
 shared-context policy shares it, and compared with the released runtime's answers for the
@@ -34,8 +34,8 @@ from vllm_srun.accel.cpu import CPUAccelerator  # noqa: E402
 from vllm_srun.accel.cuda import CUDAAccelerator  # noqa: E402
 from vllm_srun.accel.npu import NPUAccelerator  # noqa: E402
 from vllm_srun.accel.rocm import ROCmAccelerator  # noqa: E402
-from vllm_srun.engines.native.engine import NativeEngine  # noqa: E402
 from vllm_srun.families.decision2.family import Decision2Family  # noqa: E402
+from vllm_srun.plugins import registry  # noqa: E402
 from vllm_srun.plugins.base import (  # noqa: E402
     Batch,
     EngineOptions,
@@ -91,7 +91,7 @@ def numbers(answer: Any) -> dict[str, float]:
     return out
 
 
-def load(args: argparse.Namespace):
+def load(args: argparse.Namespace, engine: str = "native"):
     family = Decision2Family(RegistryOptions(base_path=args.base_path, offline=True))
     package = family.verify(PackageRef(root=Path(args.package)))
     spec = family.describe(package)
@@ -107,7 +107,8 @@ def load(args: argparse.Namespace):
         if choices.install() is None:
             choices.pin_thread()
     options = EngineOptions(graphs=not args.no_graphs, fused_kernels=not args.no_fused)
-    engine_model = NativeEngine().load(spec, accelerator, device, options)
+    plugin = registry.plugin("engines", engine).load()
+    engine_model = plugin().load(spec, accelerator, device, options)
     return family.load(package, spec, engine_model)
 
 
@@ -155,6 +156,7 @@ def main() -> int:
     parser.add_argument("--answers", type=Path)
     parser.add_argument("--device", default="rocm:0")
     parser.add_argument("--base-path")
+    parser.add_argument("--engine", default="native")
     parser.add_argument("--shared-context", action="store_true")
     parser.add_argument(
         "--share-policy",
@@ -170,7 +172,7 @@ def main() -> int:
             row = json.loads(line)
             released[(row["panel"], row["id"])] = row["answers"]
     started = time.perf_counter()
-    model = load(args)
+    model = load(args, args.engine)
     sharing = None
     if args.shared_context:
         sharing = SharedContext(SharePolicy(**json.loads(args.share_policy)))
@@ -234,7 +236,8 @@ def main() -> int:
         "model": model.info.id,
         "model_sha256": model.info.model_sha256,
         "device": engine.device_info.name,
-        "kernels": engine.kernels.describe(),
+        "engine": args.engine,
+        "kernels": engine.kernels.describe() if hasattr(engine, "kernels") else None,
         "fast_path": engine.receipt() if hasattr(engine, "receipt") else None,
         "options": {"graphs": not args.no_graphs, "fused_kernels": not args.no_fused},
         "load_seconds": load_seconds,

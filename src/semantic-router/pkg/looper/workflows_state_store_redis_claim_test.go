@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -330,5 +331,24 @@ func TestRedisStateStore_ConcurrentResumesKeepSingleGeneration(t *testing.T) {
 		default:
 			t.Fatalf("generation %d durable=%+v wins=[%v %v]", i, got, wins[0].Load(), wins[1].Load())
 		}
+	}
+}
+
+func TestRedisStateStore_ReleaseRejectsEmptyClaimTokenOnUnclaimedState(t *testing.T) {
+	s, _ := redisClaimPair(t, time.Hour)
+	const id = "redis-unclaimed-empty-token"
+	putNamedWorkflowState(t, s, id, "S0", 1, time.Time{})
+
+	ctx := context.Background()
+	if releaseErr := s.Release(ctx, config.DefaultRecipeName, id, ""); releaseErr == nil || !strings.Contains(releaseErr.Error(), "claim is not held") {
+		t.Fatalf("Release with empty token: got %v, want claim-not-held error", releaseErr)
+	}
+
+	claim, ok, claimErr := s.Claim(ctx, config.DefaultRecipeName, id)
+	if claimErr != nil || !ok || claim == nil || claim.State == nil {
+		t.Fatalf("Claim after rejected empty-token Release: ok=%v err=%v", ok, claimErr)
+	}
+	if claim.State.DecisionName != "S0" || claim.State.Iteration != 1 {
+		t.Fatalf("unexpected state after rejected Release: %+v", claim.State)
 	}
 }

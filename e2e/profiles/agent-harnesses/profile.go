@@ -31,7 +31,7 @@ func NewProfile() *Profile {
 func (p *Profile) Name() string { return "agent-harnesses" }
 
 func (p *Profile) Description() string {
-	return "Replays recorded OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi sessions and checks harness identity, sessions, subagents, housekeeping, harness-written turns and compaction continuity"
+	return "Replays recorded Claude Code, Codex CLI, OpenCode, OpenClaw, Antigravity, DeepSeek Harness, Pi and Copilot CLI sessions and checks harness identity, sessions, subagents, housekeeping, harness-written turns and compaction continuity"
 }
 
 func (p *Profile) Setup(ctx context.Context, opts *framework.SetupOptions) error {
