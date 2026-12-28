@@ -145,11 +145,31 @@ func requestToolNamespaces(ctx *RequestContext) llmprotocol.ToolNamespaces {
 	return llmprotocol.RequestToolNamespaces(ctx.SemanticRequest.Tools)
 }
 
+// requestCustomTools reads the custom tools this request sent a Messages
+// backend as functions (projectCustomToolsForBackend), whose calls go back to
+// the client as custom calls. They are keyed on flat names, so they are
+// restored before namespaces are.
+func requestCustomTools(ctx *RequestContext, backend llmprotocol.WireFormat) llmprotocol.CustomTools {
+	if ctx == nil || ctx.SemanticRequest == nil || backend != llmprotocol.AnthropicMessagesV1 {
+		return nil
+	}
+	return llmprotocol.RequestCustomTools(ctx.SemanticRequest.Tools)
+}
+
 func clientResponseMutation(ctx *RequestContext, backend llmprotocol.WireFormat) protocolcodec.ResponseMutation {
+	return clientResponseMutationWithIDs(ctx, backend, nil)
+}
+
+// clientResponseMutationWithIDs also gives the reply's tool calls the ids
+// shorten returns (toolCallIDShortener). A reply it leaves as decoded reports
+// ErrResponseUnchanged, so a same-format client keeps the provider's bytes.
+func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string) protocolcodec.ResponseMutation {
 	responseID := responseObjectPublicID(ctx)
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
-	if responseID == "" && !omitReasoning && len(namespaces) == 0 {
+	customs := requestCustomTools(ctx, backend)
+	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0 || len(customs) > 0
+	if !rewrites && shorten == nil {
 		return nil
 	}
 	return func(response *llmprotocol.Response) error {
@@ -161,19 +181,31 @@ func clientResponseMutation(ctx *RequestContext, backend llmprotocol.WireFormat)
 				response.CreatedAt = time.Now().UTC()
 			}
 		}
+		customs.RestoreResponse(response)
 		namespaces.RestoreResponse(response)
 		if omitReasoning {
 			omitResponseReasoning(response)
+		}
+		shortened := shortenResponseToolCallIDs(response, shorten)
+		if !rewrites && !shortened {
+			return protocolcodec.ErrResponseUnchanged
 		}
 		return nil
 	}
 }
 
 func clientStreamMutation(ctx *RequestContext, backend llmprotocol.WireFormat) protocolcodec.StreamEventMutation {
+	return clientStreamMutationWithIDs(ctx, backend, nil)
+}
+
+// clientStreamMutationWithIDs also gives each streamed tool call the id
+// shorten returns (toolCallIDShortener).
+func clientStreamMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string) protocolcodec.StreamEventMutation {
 	responseID := responseObjectPublicID(ctx)
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
-	if responseID == "" && !omitReasoning && len(namespaces) == 0 {
+	customs := requestCustomTools(ctx, backend).Stream()
+	if responseID == "" && !omitReasoning && len(namespaces) == 0 && customs == nil && shorten == nil {
 		return nil
 	}
 	hiddenItems := make(map[int]struct{})
@@ -184,7 +216,13 @@ func clientStreamMutation(ctx *RequestContext, backend llmprotocol.WireFormat) p
 				event.CreatedAt = time.Now().UTC()
 			}
 		}
-		event.ToolCall = namespaces.RestoreCall(event.ToolCall)
+		customs.Restore(event)
+		event.ToolCall = shortenToolCallID(namespaces.RestoreCall(event.ToolCall), shorten)
+		if event.Content != nil && event.Content.ToolCall != nil && shorten != nil {
+			content := *event.Content
+			content.ToolCall = shortenToolCallID(content.ToolCall, shorten)
+			event.Content = &content
+		}
 		if !omitReasoning {
 			return nil
 		}
@@ -237,4 +275,19 @@ func withoutReasoningContent(content []llmprotocol.Content) []llmprotocol.Conten
 		}
 	}
 	return kept
+}
+
+// shortenToolCallID returns call with the id shorten gives it, as a copy when
+// the id changes.
+func shortenToolCallID(call *llmprotocol.ToolCall, shorten func(string) string) *llmprotocol.ToolCall {
+	if call == nil || call.ID == "" || shorten == nil {
+		return call
+	}
+	short := shorten(call.ID)
+	if short == call.ID {
+		return call
+	}
+	renamed := *call
+	renamed.ID = short
+	return &renamed
 }

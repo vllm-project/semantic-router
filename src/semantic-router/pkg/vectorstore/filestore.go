@@ -19,6 +19,7 @@ package vectorstore
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,11 +29,15 @@ import (
 	"time"
 )
 
+// ErrFileNotFound reports an unknown uploaded file.
+var ErrFileNotFound = errors.New("file not found")
+
 // FileStore manages uploaded files on the local filesystem and tracks
 // their metadata in memory, backed by a FileRegistry for durability.
 type FileStore struct {
 	baseDir  string
 	registry FileRegistry
+	writeMu  sync.Mutex
 	mu       sync.RWMutex
 	files    map[string]*FileRecord // file_id -> metadata
 }
@@ -59,6 +64,8 @@ func NewFileStore(baseDir string, registry FileRegistry) (*FileStore, error) {
 // LoadFromRegistry populates the in-memory file index from the durable
 // FileRegistry. Call once during startup.
 func (fs *FileStore) LoadFromRegistry(ctx context.Context) error {
+	fs.writeMu.Lock()
+	defer fs.writeMu.Unlock()
 	records, err := fs.registry.ListFiles(ctx)
 	if err != nil {
 		return fmt.Errorf("load file registry: %w", err)
@@ -81,6 +88,11 @@ func (fs *FileStore) Save(filename string, content []byte, purpose string) (*Fil
 // SaveFromReader streams file content to disk and records its metadata.
 // It generates a unique file ID and returns the created FileRecord.
 func (fs *FileStore) SaveFromReader(filename string, content io.Reader, purpose string) (*FileRecord, error) {
+	return fs.SaveFromReaderContext(context.Background(), filename, content, purpose)
+}
+
+// SaveFromReaderContext publishes an upload after its metadata is persisted.
+func (fs *FileStore) SaveFromReaderContext(ctx context.Context, filename string, content io.Reader, purpose string) (*FileRecord, error) {
 	if content == nil {
 		return nil, fmt.Errorf("file content reader is required")
 	}
@@ -140,13 +152,15 @@ func (fs *FileStore) SaveFromReader(filename string, content io.Reader, purpose 
 		Status:    "uploaded",
 	}
 
-	fs.mu.Lock()
-	fs.files[fileID] = cloneFileRecord(record)
-	fs.mu.Unlock()
-
-	if err := fs.registry.SaveFile(context.Background(), record); err != nil {
-		return cloneFileRecord(record), fmt.Errorf("persist file metadata: %w", err)
+	fs.writeMu.Lock()
+	defer fs.writeMu.Unlock()
+	if err := fs.registry.SaveFile(ctx, cloneFileRecord(record)); err != nil {
+		_ = os.RemoveAll(fileDir)
+		return nil, fmt.Errorf("persist file metadata: %w", err)
 	}
+	fs.mu.Lock()
+	fs.files[fileID] = record
+	fs.mu.Unlock()
 	return cloneFileRecord(record), nil
 }
 
@@ -157,11 +171,14 @@ func (fs *FileStore) Read(fileID string) ([]byte, error) {
 	fs.mu.RUnlock()
 
 	if !ok {
-		return nil, fmt.Errorf("file not found: %s", fileID)
+		return nil, fmt.Errorf("%w: %s", ErrFileNotFound, fileID)
 	}
 
 	filePath := filepath.Join(fs.baseDir, "files", fileID, record.Filename)
 	data, err := os.ReadFile(filePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s: %w", ErrFileNotFound, fileID, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file: %w", err)
 	}
@@ -171,23 +188,30 @@ func (fs *FileStore) Read(fileID string) ([]byte, error) {
 
 // Delete removes a file from disk and from the in-memory registry.
 func (fs *FileStore) Delete(fileID string) error {
-	fs.mu.Lock()
-	_, ok := fs.files[fileID]
-	if !ok {
-		fs.mu.Unlock()
-		return fmt.Errorf("file not found: %s", fileID)
-	}
-	delete(fs.files, fileID)
-	fs.mu.Unlock()
+	return fs.DeleteContext(context.Background(), fileID)
+}
 
-	if err := fs.registry.DeleteFile(context.Background(), fileID); err != nil {
-		return fmt.Errorf("delete file metadata: %w", err)
+// DeleteContext keeps the file indexed until both disk and registry cleanup succeed.
+func (fs *FileStore) DeleteContext(ctx context.Context, fileID string) error {
+	fs.writeMu.Lock()
+	defer fs.writeMu.Unlock()
+	fs.mu.RLock()
+	_, ok := fs.files[fileID]
+	fs.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrFileNotFound, fileID)
 	}
 
 	fileDir := filepath.Join(fs.baseDir, "files", fileID)
 	if err := os.RemoveAll(fileDir); err != nil {
 		return fmt.Errorf("failed to delete file directory: %w", err)
 	}
+	if err := fs.registry.DeleteFile(ctx, fileID); err != nil {
+		return fmt.Errorf("delete file metadata: %w", err)
+	}
+	fs.mu.Lock()
+	delete(fs.files, fileID)
+	fs.mu.Unlock()
 	return nil
 }
 
@@ -210,7 +234,7 @@ func (fs *FileStore) Get(fileID string) (*FileRecord, error) {
 
 	record, ok := fs.files[fileID]
 	if !ok {
-		return nil, fmt.Errorf("file not found: %s", fileID)
+		return nil, fmt.Errorf("%w: %s", ErrFileNotFound, fileID)
 	}
 	return cloneFileRecord(record), nil
 }

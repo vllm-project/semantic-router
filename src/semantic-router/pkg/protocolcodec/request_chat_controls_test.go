@@ -66,14 +66,40 @@ func TestChatInferenceControlsValidateBeforeMutation(t *testing.T) {
 	}
 }
 
-func TestChatInferenceControlsCannotDisappearAcrossProtocols(t *testing.T) {
+// Toward an API without them, the cache salt and chat template arguments fail
+// the request, while an optional sampling control is left out and reported as
+// dropped; none disappears silently.
+func TestChatInferenceControlsNeverSilentlyDisappearAcrossProtocols(t *testing.T) {
 	engine := NewBuiltinEngine()
 	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1} {
-		for _, fields := range []string{`"min_p":0`, `"logit_bias":{"42":-100}`, `"repetition_penalty":1`, `"cache_salt":"phase"`, `"chat_template_kwargs":{"enable_thinking":false}`, `"top_k":-1`} {
+		for _, fields := range []string{`"cache_salt":"phase"`, `"chat_template_kwargs":{"enable_thinking":false}`} {
 			body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],` + fields + `}`)
 			if _, err := engine.TranslateRequest(llmprotocol.OpenAIChatV1, target, body, nil); err == nil {
 				t.Fatalf("%s silently dropped %s", target, fields)
 			}
 		}
+		for field, value := range map[string]string{"min_p": "0", "logit_bias": `{"42":-100}`, "repetition_penalty": "1", "top_k": "-1"} {
+			body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"` + field + `":` + value + `}`)
+			result, err := engine.TranslateRequest(llmprotocol.OpenAIChatV1, target, body, nil)
+			if err != nil {
+				t.Fatalf("%s refused %s: %v", target, field, err)
+			}
+			var sent map[string]json.RawMessage
+			if err = json.Unmarshal(result.Body, &sent); err != nil {
+				t.Fatal(err)
+			}
+			if _, kept := sent[field]; kept || !droppedField(result.Diagnostics, field) {
+				t.Fatalf("%s: %s kept or not reported dropped: %s, %+v", target, field, result.Body, result.Diagnostics)
+			}
+		}
 	}
+}
+
+func droppedField(diagnostics llmprotocol.Diagnostics, field string) bool {
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Field == field && diagnostic.Action == llmprotocol.DiagnosticDropped {
+			return true
+		}
+	}
+	return false
 }

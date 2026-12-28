@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -60,7 +61,9 @@ func applyReplayRunParent(record *store.Record, parent *replayRunParent) {
 // no session header, the session OpenClaw names in prompt_cache_key or the
 // conversation id the Router derives. A run keeps it whichever
 // identity headers protection is configured with and whether protection can
-// key the call.
+// key the call. A DeepSeek Harness call that names no session, without the
+// provider compat `vllm-sr connect` writes, is filed under the conversation
+// id the Router derives too.
 func harnessRunSession(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) string {
 	if sessionID, _ := protectionSessionID(ctx, cfg); sessionID != "" {
 		return sessionID
@@ -73,6 +76,8 @@ func harnessRunSession(ctx *RequestContext, cfg config.RouterLearningProtectionC
 		if session := openClawSession(ctx); session != "" {
 			return session
 		}
+		return derivedConversationID(ctx, harness)
+	case store.HarnessDeepSeekHarness:
 		return derivedConversationID(ctx, harness)
 	case store.HarnessCursor:
 		return derivedConversationID(ctx, harness)
@@ -104,7 +109,10 @@ func harnessRunAgent(ctx *RequestContext, cfg config.RouterLearningProtectionCon
 		identity.Type = facts.Type
 	}
 	if identity.ID != "" {
-		identity.Kind = boundedIdentityValue(headerValueCI(ctx, headers.XOpenAISubagent), maxAgentKindLength)
+		// Codex names a child's kind, such as collab_spawn or review, and
+		// Claude Code a subagent's type, such as Explore.
+		kind := cmp.Or(headerValueCI(ctx, headers.XOpenAISubagent), headerValueCI(ctx, headers.XClaudeCodeAgentType))
+		identity.Kind = boundedIdentityValue(kind, maxAgentKindLength)
 	}
 	if identity == (store.AgentIdentity{}) {
 		return nil
@@ -148,12 +156,18 @@ func requestHarness(ctx *RequestContext) string {
 		return store.HarnessCodex
 	case isOpenCode(ctx):
 		return store.HarnessOpenCode
+	case isAntigravity(ctx):
+		return store.HarnessAntigravity
+	case isCopilotCLI(ctx):
+		return store.HarnessCopilotCLI
 	case isDeepSeekHarness(ctx):
 		return store.HarnessDeepSeekHarness
 	case isCursor(ctx):
 		return store.HarnessCursor
 	case isOpenClaw(ctx):
 		return store.HarnessOpenClaw
+	case isPi(ctx):
+		return store.HarnessPi
 	default:
 		return ""
 	}

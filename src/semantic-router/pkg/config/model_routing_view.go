@@ -8,10 +8,11 @@ import (
 // Defaults and bounds of a decision deployment's routing view and scan
 // window. A remote System One API takes longer the more it reads and its
 // calls run under a short timeout, so a systemone deployment reads less per
-// call by default.
+// call by default: a decision model answers a routing view of 1024 tokens in
+// about two seconds, and one of 1700 already takes nearly four.
 const (
 	DefaultRoutingViewTokens          = 8192
-	DefaultSystemOneRoutingViewTokens = 4096
+	DefaultSystemOneRoutingViewTokens = 1024
 	DefaultRoutingViewHeadShare       = 0.25
 	DefaultScanWindowTokens           = 8192
 	DefaultScanWindowOverlap          = 512
@@ -30,12 +31,14 @@ const (
 // read its whole input (coverage truncate, every application preset but the
 // guards). An input longer than the view is read as its head and its tail
 // around a marker that says how much was left out; an input within it goes
-// as it is. The view is sized in bytes: four a token of MaxTokens, about
-// what prose takes, and never more than the model's validated length less
-// the question, a byte a token, so dense text cannot overrun the model.
+// as it is. The view is sized in bytes: as many as MaxTokens tokens of the
+// input take by the Router's estimate, at most four a token, about what prose
+// takes, so a view of logs, code or JSON holds MaxTokens tokens too; and
+// never more than the model's validated length less the question, a byte a
+// token, so dense text cannot overrun the model.
 type DeploymentRoutingView struct {
-	// MaxTokens is the tokens of prose a routing question reads at most, as
-	// four bytes each (default 8192; 4096 for a systemone deployment).
+	// MaxTokens is the tokens a routing question reads at most (default 8192;
+	// 1024 for a systemone deployment).
 	MaxTokens int `yaml:"max_tokens,omitempty" json:"max_tokens,omitempty" jsonschema:"minimum=256,maximum=1048576"`
 	// HeadShare is the part of the view the head takes; the tail takes the
 	// rest (default 0.25).

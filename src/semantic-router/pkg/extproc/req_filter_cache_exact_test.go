@@ -36,7 +36,7 @@ func exactCacheHitResponse(t *testing.T, router *OpenAIRouter, ctx *RequestConte
 		Age:          time.Second,
 	}
 
-	response, hit := router.finishExactCacheLookup(ctx, "math", result, nil, time.Millisecond, 1)
+	response, hit := router.finishExactCacheLookup(ctx, "math", result, nil, 1)
 	if !hit {
 		t.Fatalf("expected the exact lookup to report a hit")
 	}

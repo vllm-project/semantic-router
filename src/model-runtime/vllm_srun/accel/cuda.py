@@ -6,6 +6,9 @@ so exact-only/non-consenting models use the torch reference even when it is
 installed. This can differ from their released package runtime; see the
 convolution record below. Packed rows run PyTorch's variable-length flash
 attention: ``varlen_attn`` from 2.10, the ATen op it calls before that.
+With Triton on Ampere or newer, ``sdpa`` and ``varlen_attention`` also have
+an ``invariant`` variant (``triton_invariant_attention``) that a model runs
+only when it names it.
 
 Evidence under ``docs/records/``: ``cuda-fused-approximate.md``,
 ``cuda-causal-conv1d-exactness.md`` and ``cuda-gdn-prep-without-causal-conv1d.md``.
@@ -20,7 +23,7 @@ import torch
 
 from ..plugins.base import DeviceInfo
 from .gpu import GPUAccelerator, _flash_varlen, _optional, _wrap_varlen
-from .kernels import Kernel, KernelSet
+from .kernels import INVARIANT, Kernel, KernelSet
 
 # BF16 Triton kernels and PyTorch's flash attention need Ampere (compute capability 8.0) or newer.
 MIN_FUSED_CAPABILITY = 80
@@ -68,8 +71,26 @@ class CUDAAccelerator(GPUAccelerator):
         if not ampere or _optional("triton", "__version__") is None:
             return kernels
         from . import triton_gfx942 as fused
+        from . import triton_invariant_attention as invariant
         from .rocm import FUSED, FUSED_GATED_DELTA
+        from .triton_rms_norm import rms_norm
 
+        # A variant is the reference of the models that name it, so it counts as
+        # exact although it does not match rms_norm_ref bit for bit.
+        kernels.register(
+            Kernel("rms_norm", rms_norm, "triton", exact=True, variant=INVARIANT)
+        )
+
+        for name in ("sdpa", "varlen_attention"):
+            kernels.register(
+                Kernel(
+                    name,
+                    getattr(invariant, name),
+                    "triton-invariant",
+                    exact=True,
+                    variant=INVARIANT,
+                )
+            )
         names = list(FUSED)
         if kernels.select("chunk_gated_delta_rule").source == "fla":
             names += FUSED_GATED_DELTA

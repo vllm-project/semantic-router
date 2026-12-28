@@ -36,7 +36,7 @@ export default function ProductLoadingState({
         <span className="relative grid size-12 place-items-center rounded-2xl border border-border bg-surface shadow-sm">
           <span
             aria-hidden="true"
-            className="absolute inset-0 rounded-2xl text-primary/50 animate-pulse-ring"
+            className="absolute inset-0 rounded-2xl border-2 border-primary/50 opacity-0 animate-pulse-halo"
           />
           <LogoMark size={24} />
         </span>

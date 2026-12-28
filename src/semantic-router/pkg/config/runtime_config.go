@@ -107,45 +107,8 @@ type RedisConfig struct {
 }
 
 // ValkeyConfig defines the complete configuration structure for Valkey cache backend.
-type ValkeyConfig struct {
-	Connection struct {
-		Host     string `json:"host" yaml:"host"`
-		Port     int    `json:"port" yaml:"port"`
-		Database int    `json:"database" yaml:"database"`
-		Password string `json:"password" yaml:"password"`
-		Timeout  int    `json:"timeout" yaml:"timeout"`
-		TLS      struct {
-			Enabled  bool   `json:"enabled" yaml:"enabled"`
-			CertFile string `json:"cert_file" yaml:"cert_file"`
-			KeyFile  string `json:"key_file" yaml:"key_file"`
-			CAFile   string `json:"ca_file" yaml:"ca_file"`
-		} `json:"tls" yaml:"tls"`
-	} `json:"connection" yaml:"connection"`
-	Index struct {
-		Name        string `json:"name" yaml:"name"`
-		Prefix      string `json:"prefix" yaml:"prefix"`
-		VectorField struct {
-			Name       string `json:"name" yaml:"name"`
-			Dimension  int    `json:"dimension" yaml:"dimension"`
-			MetricType string `json:"metric_type" yaml:"metric_type"`
-		} `json:"vector_field" yaml:"vector_field"`
-		IndexType string `json:"index_type" yaml:"index_type"`
-		Params    struct {
-			M              int `json:"M" yaml:"M"`
-			EfConstruction int `json:"efConstruction" yaml:"efConstruction"`
-		} `json:"params" yaml:"params"`
-	} `json:"index" yaml:"index"`
-	Search struct {
-		TopK int `json:"topk" yaml:"topk"`
-	} `json:"search" yaml:"search"`
-	Development struct {
-		DropIndexOnStartup bool `json:"drop_index_on_startup" yaml:"drop_index_on_startup"`
-		AutoCreateIndex    bool `json:"auto_create_index" yaml:"auto_create_index"`
-	} `json:"development" yaml:"development"`
-	Logging struct {
-		Level string `json:"level" yaml:"level"`
-	} `json:"logging" yaml:"logging"`
-}
+// It shares the exact field layout and tags of RedisConfig while remaining a distinct named Go type.
+type ValkeyConfig RedisConfig
 
 // MilvusConfig defines the complete configuration structure for Milvus cache backend.
 type MilvusConfig struct {
@@ -362,6 +325,8 @@ type ResponseAPIConfig struct {
 	TTLSeconds   int                    `yaml:"ttl_seconds"`
 	MaxResponses int                    `yaml:"max_responses"`
 	Redis        ResponseAPIRedisConfig `yaml:"redis,omitempty"`
+	// Encryption seals what the Redis store keeps.
+	Encryption *ResponseAPIEncryptionConfig `yaml:"encryption,omitempty" json:"encryption,omitempty"`
 }
 
 // withDefaultStoreBackend resolves an omitted StoreBackend.
@@ -389,11 +354,14 @@ type ResponseAPIRedisConfig struct {
 	DialTimeout      int      `yaml:"dial_timeout,omitempty" json:"dial_timeout,omitempty"`
 	ReadTimeout      int      `yaml:"read_timeout,omitempty" json:"read_timeout,omitempty"`
 	WriteTimeout     int      `yaml:"write_timeout,omitempty" json:"write_timeout,omitempty"`
-	TLSEnabled       bool     `yaml:"tls_enabled,omitempty" json:"tls_enabled,omitempty"`
-	TLSCertPath      string   `yaml:"tls_cert_path,omitempty" json:"tls_cert_path,omitempty"`
-	TLSKeyPath       string   `yaml:"tls_key_path,omitempty" json:"tls_key_path,omitempty"`
-	TLSCAPath        string   `yaml:"tls_ca_path,omitempty" json:"tls_ca_path,omitempty"`
-	ConfigPath       string   `yaml:"config_path,omitempty" json:"config_path,omitempty"`
+	// FailoverBudget bounds, in seconds, how long one store operation waits
+	// out a failover (a Sentinel promotion, NOREPLICAS); 0 keeps 10 s.
+	FailoverBudget int    `yaml:"failover_budget,omitempty" json:"failover_budget,omitempty"`
+	TLSEnabled     bool   `yaml:"tls_enabled,omitempty" json:"tls_enabled,omitempty"`
+	TLSCertPath    string `yaml:"tls_cert_path,omitempty" json:"tls_cert_path,omitempty"`
+	TLSKeyPath     string `yaml:"tls_key_path,omitempty" json:"tls_key_path,omitempty"`
+	TLSCAPath      string `yaml:"tls_ca_path,omitempty" json:"tls_ca_path,omitempty"`
+	ConfigPath     string `yaml:"config_path,omitempty" json:"config_path,omitempty"`
 }
 
 // RouterReplayConfig says where routing-decision replay records are stored.
@@ -413,6 +381,12 @@ type RouterReplayConfig struct {
 	Postgres     *RouterReplayPostgresConfig `json:"postgres,omitempty" yaml:"postgres,omitempty"`
 	Milvus       *RouterReplayMilvusConfig   `json:"milvus,omitempty" yaml:"milvus,omitempty"`
 	Qdrant       *RouterReplayQdrantConfig   `json:"qdrant,omitempty" yaml:"qdrant,omitempty"`
+}
+
+// RouterReplayStoreBackends are the store_backend values Router Replay can
+// create; an empty one picks the default.
+func RouterReplayStoreBackends() []string {
+	return []string{"file", "memory", "redis", "postgres", "milvus", "qdrant"}
 }
 
 type RouterReplayRedisConfig struct {

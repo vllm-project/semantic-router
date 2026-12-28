@@ -49,3 +49,36 @@ describe('Topology Preview failure state', () => {
     expect(result.matchedModels).toEqual([])
   })
 })
+
+it('forwards the full request context and preserves scope and algorithm metadata', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    Response.json({
+      query: '',
+      mode: 'dry-run',
+      isAccurate: true,
+      requestedModel: 'public/balanced',
+      recipe: 'balanced',
+      algorithm: 'static',
+    }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const options = {
+    recipe: 'balanced',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    metadata: { tenant: 'example' },
+    tools: [{ type: 'function', function: { name: 'lookup' } }],
+  }
+  const result = await runTestQueryPreview('', 'public/balanced', options)
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+    ...options,
+    query: '',
+    mode: 'dry-run',
+    model: 'public/balanced',
+  })
+  expect(result).toMatchObject({
+    requestedModel: 'public/balanced',
+    recipe: 'balanced',
+    algorithm: 'static',
+    isAccurate: true,
+  })
+})

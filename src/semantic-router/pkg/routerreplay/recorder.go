@@ -40,6 +40,8 @@ const (
 	LifecycleCompleted  = store.LifecycleCompleted
 	LifecycleAborted    = store.LifecycleAborted
 	LifecycleFailed     = store.LifecycleFailed
+
+	OutcomeSourceFallback = store.OutcomeSourceFallback
 )
 
 type (
@@ -61,12 +63,15 @@ type (
 	Outcome                       = store.Outcome
 	PreparedDispatchReceipt       = store.PreparedDispatchReceipt
 	RequestDemandSnapshot         = store.RequestDemandSnapshot
+	FinalAdmissionDiagnostics     = store.FinalAdmissionDiagnostics
 	FusionPanelAttemptDiagnostics = store.FusionPanelAttemptDiagnostics
 	FusionQuorumDiagnostics       = store.FusionQuorumDiagnostics
 	LooperUsage                   = store.LooperUsage
 	LooperAttempt                 = store.LooperAttempt
 	LooperDiagnostics             = store.LooperDiagnostics
 	RouteDiagnostics              = store.RouteDiagnostics
+	PassedOverCandidate           = store.PassedOverCandidate
+	HostedToolExecution           = store.HostedToolExecution
 	DecisionRanking               = store.DecisionRanking
 	RoutingRecord                 = store.Record
 	ToolTrace                     = store.ToolTrace
@@ -242,7 +247,7 @@ func capToolTrace(trace *ToolTrace, policy recorderPolicy) {
 }
 
 func (r *Recorder) SetMaxRecords(max int) {
-	if memStore, ok := r.storage.(*store.MemoryStore); ok {
+	if memStore, ok := r.storage.(interface{ SetMaxRecords(int) }); ok {
 		memStore.SetMaxRecords(max)
 	}
 }

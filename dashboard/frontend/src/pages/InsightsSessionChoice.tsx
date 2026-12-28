@@ -9,7 +9,7 @@ import {
 } from '../ui'
 import { formatDateTime } from '../utils/dateTime'
 
-import { HarnessLogo } from './InsightsHarness'
+import { HarnessLogo } from './InsightsHarness.tsx'
 import { runHeadline } from './insightsRunSupport'
 import type { SessionScope } from './insightsSessionScope'
 

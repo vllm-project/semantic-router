@@ -1,9 +1,8 @@
 """Decision 3.0 image inputs: decoding and the Qwen2-VL image processor, as the released runtime reads them.
 
-A request's images are base64 PNG, JPEG or WebP data URLs of at most 16 MiB
-(System One's limit) and 16,000,000 pixels (the released server's strict loading); PIL
-decodes each and converts it to RGB, nothing else. The processor is the
-Transformers 5.17 ``Qwen2VLImageProcessor`` torchvision backend with the
+A request's images decode through ``families.image_decode``: base64 PNG, JPEG
+or WebP data URLs of at most 16 MiB and 16,000,000 pixels, converted to RGB,
+nothing else. The processor is the Transformers 5.17 ``Qwen2VLImageProcessor`` torchvision backend with the
 released runtime's pixel budget: ``smart_resize`` to a multiple of
 ``patch_size * merge_size`` with 65,536 to 1,638,400 pixels, torchvision's
 uint8 bicubic antialiased resize, rescale and normalize fused into one FP32
@@ -13,10 +12,6 @@ the temporal patch. Each ``merge_size**2`` patches become one input token.
 
 from __future__ import annotations
 
-import base64
-import binascii
-import hashlib
-import io
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -26,6 +21,9 @@ import torch.nn.functional as F
 
 from ...accel.cpu import on_device_thread
 from ...errors import MediaError
+from ..image_decode import (
+    decode as decode,  # noqa: PLC0414 - re-exported: the family calls img.decode
+)
 
 # Preprocessing runs on the CPU device thread, where CPU forwards run: PyTorch's
 # OpenMP backend keeps a thread team per calling thread, and once the teams
@@ -34,10 +32,6 @@ from ...errors import MediaError
 
 MIN_PIXELS = 65_536
 MAX_PIXELS = 1_638_400
-MAX_IMAGE_BYTES = 16 << 20
-MAX_SOURCE_PIXELS = 16_000_000
-IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
-DATA_URL_FORMATS = ("png", "jpeg", "jpg", "webp")
 MAX_ASPECT_RATIO = 200
 
 
@@ -76,73 +70,6 @@ class ProcessedImage:
     grid: tuple[int, int, int]
     tokens: int
     digest: str
-
-
-def _too_large() -> MediaError:
-    return MediaError(
-        "image_too_large",
-        f"each image must be at most {MAX_IMAGE_BYTES:,} bytes",
-        MAX_IMAGE_BYTES,
-    )
-
-
-def _payload(value: Any) -> bytes:
-    if not isinstance(value, str) or not value.startswith("data:"):
-        raise MediaError(
-            "image_format", "images must be base64 PNG, JPEG or WebP data URLs"
-        )
-    header, separator, encoded = value.partition(",")
-    kind = header.strip().lower()
-    if (
-        not separator
-        or not kind.startswith("data:image/")
-        or not kind.endswith(";base64")
-    ):
-        raise MediaError(
-            "image_format", "a data URL image is data:image/<format>;base64,<data>"
-        )
-    if kind[len("data:image/") : -len(";base64")] not in DATA_URL_FORMATS:
-        raise MediaError(
-            "image_format", "images must be base64 PNG, JPEG or WebP data URLs"
-        )
-    if len(encoded) > 4 * -(-MAX_IMAGE_BYTES // 3):
-        raise _too_large()
-    try:
-        payload = base64.b64decode(encoded, validate=True)
-    except binascii.Error as exc:
-        raise MediaError("image_malformed", "invalid base64 image data") from exc
-    if len(payload) > MAX_IMAGE_BYTES:
-        raise _too_large()
-    return payload
-
-
-def decode(value: Any) -> tuple[Any, str]:
-    """An image data URL as an RGB PIL image and the SHA-256 of its encoded bytes; ValueError when invalid."""
-    from PIL import Image, UnidentifiedImageError
-
-    payload = _payload(value)
-    try:
-        with Image.open(io.BytesIO(payload)) as image:
-            if image.format not in IMAGE_FORMATS:
-                raise MediaError("image_format", "images must be PNG, JPEG or WebP")
-            if image.width * image.height > MAX_SOURCE_PIXELS:
-                raise MediaError(
-                    "image_pixels",
-                    f"each image must have at most {MAX_SOURCE_PIXELS:,} pixels",
-                    MAX_SOURCE_PIXELS,
-                )
-            image.verify()
-        with Image.open(io.BytesIO(payload)) as image:
-            return image.convert("RGB"), hashlib.sha256(payload).hexdigest()
-    except (
-        OSError,
-        SyntaxError,
-        UnidentifiedImageError,
-        Image.DecompressionBombError,
-    ) as exc:
-        raise MediaError(
-            "image_malformed", f"invalid image data ({type(exc).__name__})"
-        ) from exc
 
 
 def smart_resize(

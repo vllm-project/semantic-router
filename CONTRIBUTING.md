@@ -218,11 +218,11 @@ behavior was verified.
 
 Affected source and component checks start automatically. Expensive image,
 model, service, and deployment checks need a committer's authorization. When
-only that authorization is missing, **PR Gate** stays pending with
+only that authorization is missing, the qualification check stays pending with
 **Waiting for committer approval**. A single bot comment on the PR lists the
 remaining checks and the command to authorize them; it is updated as the PR
 changes. Waiting does not occupy a runner. Actual test or evidence failures
-remain failures, and the Gate succeeds only when all required evidence passes.
+remain failures. **PR Qualification** succeeds once all required evidence passes.
 
 Contributors without repository write permission do not need to authorize CI
 and cannot do so. A committer with current `write`, `maintain`, or `admin`
@@ -253,8 +253,8 @@ with **CI source evidence unavailable**. Diagnostics identify this boundary as
 an unavailable object does not prove that qualification succeeded.
 
 The command handler reacts with 👀 when it receives a request and 🚀 after it
-successfully triggers the PR workflow. The rocket means CI was started, not that
-tests passed; **PR Gate** reports the final result. Rejected requests receive 😕
+successfully triggers the PR workflow. **PR Qualification** reports the final
+result. Rejected requests receive 😕
 and a short bot reply explaining the reason and next step, including when the
 requester lacks permission. Feedback appears when the command handler starts.
 
@@ -280,6 +280,33 @@ rosters are maintained in `tools/ci/community_reviewers.py`; update them when
 a Lead joins or leaves a group or their repository access changes.
 Cross-Workgroup changes may need additional specialist reviewers. Working
 Group membership alone does not grant repository review or merge authority.
+
+### Troubleshoot a PR workflow with no jobs
+
+When **PR Gate** is missing, open the PR's **Pull Request** Actions run before
+diagnosing Mergify. A run that remains **Queued** with zero jobs has not reached
+the CI planner or a runner; `/ci run` and queue retries cannot qualify that
+revision while its workflow has not started.
+
+For a fork PR, **Action required** on the Actions run can indicate an approval
+hold. Check **Files changed** for GitHub's **Awaiting approval** control. A
+maintainer may need to inspect the diff and approve the workflow run separately
+from approving the code review. If there is no approval hold,
+compare other workflow runs created at the same time, including unrelated
+issues or PRs, and check [GitHub Status][github-status]. A cluster of unstarted
+runs across event types points to Actions admission rather than this PR's CI
+plan or Mergify configuration.
+
+If runs remain queued with zero jobs after GitHub reports recovery, record the
+run URLs, creation times, head SHA, and zero-job result, then escalate through
+[GitHub Support][github-actions-troubleshooting]. Do not push a no-op commit or
+update a queued branch merely to provoke CI: a new head can dismiss reviews
+and restart qualification. Before treating a replacement run as recovery,
+verify that **PR Gate** is present on the current PR head and reports the
+result of the required work.
+
+[github-status]: https://www.githubstatus.com/
+[github-actions-troubleshooting]: https://docs.github.com/en/actions/how-tos/troubleshoot-workflows
 
 ### Troubleshoot the merge queue
 
@@ -394,8 +421,9 @@ to update your fork's `main` before retrying the push. GitHub permits workflow
 files without that scope when the same paths and contents already exist on
 another branch in the fork. See [GitHub's scope documentation][oauth-scopes].
 
-Once PR Gate passes on the new head, the required approvals still hold, and
-all review conversations are resolved, the rule requeues the PR automatically.
+Once the checks required by the queue pass on the new head, the required
+approvals still hold, and all review conversations are resolved, the rule
+requeues the PR automatically.
 The `@mergifyio queue` command and
 **Requeue** checkbox require write permission by default; contributors do not
 need them for this recovery.

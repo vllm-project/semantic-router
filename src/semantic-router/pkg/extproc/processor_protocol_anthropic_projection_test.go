@@ -53,7 +53,7 @@ func TestAnthropicAdaptiveRequestDispatchesToChatAndResponses(t *testing.T) {
 			if dispatch.targetFormat != target {
 				t.Fatalf("target = %q, want %q", dispatch.targetFormat, target)
 			}
-			if err = router.candidateCapabilityMismatch(config.ModelRef{Model: "chat"}, &request, nil, nil, nil, true); err != nil {
+			if err = router.candidateCapabilityMismatch(nil, config.ModelRef{Model: "chat"}, &request, nil, nil, nil, true); err != nil {
 				t.Fatalf("selection disagrees with dispatch: %v", err)
 			}
 			body, err := router.encodeDispatchRequest(ctx)
@@ -513,7 +513,7 @@ func TestSystemMessageProjectionKeepsTheCountOutOfTheMetricLabel(t *testing.T) {
 		}
 		for _, metric := range family.GetMetric() {
 			for _, pair := range metric.GetLabel() {
-				if pair.GetName() == "reason" && strings.Contains(pair.GetValue(), "system messages") && pair.GetValue() != label {
+				if pair.GetName() == "reason" && strings.Contains(pair.GetValue(), "system messages") && strings.ContainsAny(pair.GetValue(), "0123456789") {
 					t.Errorf("llm_translation_lossy_total has a per-request series reason=%q", pair.GetValue())
 				}
 			}

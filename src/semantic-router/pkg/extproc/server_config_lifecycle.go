@@ -279,7 +279,7 @@ func (w *warmedRouter) Activate(context.Context) error {
 	candidate := snapshot.Config()
 	source := snapshot.Origin().Source
 	w.candidate.Step("publication")
-	if source == configsnapshot.SourceFile {
+	if source == configsnapshot.SourceFile || w.candidate.HasCurrentCheck() {
 		release := s.runtime.LockConfigPublication()
 		if err := w.candidate.Current(); err != nil {
 			release()

@@ -19,6 +19,15 @@ LOCAL_WORKFLOW_PREFIX = "./.github/workflows/"
 REQUIRED_APPROVAL_CONDITION = "#approved-reviews-by >= 2"
 RELEASE_IMAGES = set(PRODUCTION_RELEASE_IMAGES)
 STATUS_PUBLISHER_TIMEOUT_MINUTES = 5
+STATUS_PUBLISHER_SCRIPTS = (
+    "tools/ci/manual_ci.py",
+    "tools/ci/manual_ci_feedback.py",
+    "tools/ci/pr_ci_events.py",
+    "tools/ci/pr_ci_pending.py",
+    "tools/ci/pr_ci_shared.py",
+    "tools/ci/pr_ci_status.py",
+    "tools/ci/pr_ci_status_suites.py",
+)
 PR_EXECUTION_NAME = (
     "${{ needs.ci.outputs.publisher_ready == 'true' "
     "&& 'CI Execution' || 'PR Gate' }}"
@@ -177,8 +186,13 @@ def validate_status_publisher(
         ) != {
             "ref": "${{ github.sha }}",
             "persist-credentials": False,
+            "sparse-checkout-cone-mode": False,
+            "sparse-checkout": "\n".join(STATUS_PUBLISHER_SCRIPTS),
         }:
-            errors.append("ci-status.yml must never check out or execute PR contents")
+            errors.append(
+                f"ci-status.yml {name} must use a sparse checkout of the trusted "
+                "publisher scripts and must never check out or execute PR contents"
+            )
         if [step.get("run") for step in steps[1:]] != commands[name]:
             errors.append(
                 "ci-status.yml must use only the trusted publisher entrypoint"
@@ -732,10 +746,20 @@ def validate_mergify_contract(errors: list[str]) -> None:
     queue_rules = data.get("queue_rules", [])
     default_rule = queue_rules[0] if queue_rules else {}
     for section in sections:
-        serialized = json.dumps(default_rule.get(section, []))
-        if "check-success = PR Gate" not in serialized:
-            errors.append(f".mergify.yml: {section} must require PR Gate")
+        conditions = default_rule.get(section, [])
+        for context in ("PR Qualification", "CI Execution"):
+            qualified_context = f"@github-actions/{context}"
+            if (
+                not isinstance(conditions, list)
+                or f"check-success = {qualified_context}" not in conditions
+            ):
+                errors.append(
+                    f".mergify.yml: {section} must require {qualified_context}"
+                )
+        serialized = json.dumps(conditions)
         obsolete = (
+            "PR Gate",
+            "@github-actions/PR Gate",
             "test-and-build",
             "Lint",
             "Unit Tests",

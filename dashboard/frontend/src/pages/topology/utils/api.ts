@@ -1,5 +1,6 @@
 // topology/utils/api.ts - API calls for topology
 
+import type { PreviewOptions } from '../previewRequest'
 import {
   TestQueryResult,
   MatchedSignal,
@@ -15,6 +16,9 @@ import { withRoutingView } from '../../configPageCanonicalLayout'
  */
 interface TestQueryResponse {
   query: string
+  requestedModel?: string
+  recipe?: string
+  algorithm?: string
   mode: 'simulate' | 'dry-run'
   matchedSignals?: Array<{
     type: string
@@ -58,9 +62,25 @@ interface TestQueryResponse {
   fallbackReason?: string // Reason for fallback
 }
 
+export const ROUTE_PREVIEW_FORBIDDEN = 'Your account can’t run this.'
+const ROUTE_PREVIEW_RATE_LIMITED = 'Too many route previews. Wait a minute, then try again.'
+
+/** The Dashboard refused a preview before it reached the Router. */
+export class RoutePreviewRefused extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RoutePreviewRefused'
+  }
+}
+
 /** Call the live router; failed previews remain failed previews. */
-export async function testQueryDryRun(query: string, model?: string): Promise<TestQueryResult> {
-  return requestTestQuery(query, 'dry-run', model)
+export async function testQueryDryRun(
+  query: string,
+  model?: string,
+  options: PreviewOptions = {},
+  signal?: AbortSignal,
+): Promise<TestQueryResult> {
+  return requestTestQuery(query, 'dry-run', model, options, signal)
 }
 
 /** Explicit simulation requests never substitute for live verification. */
@@ -72,17 +92,32 @@ async function requestTestQuery(
   query: string,
   mode: TestQueryMode,
   model?: string,
+  options: PreviewOptions = {},
+  signal?: AbortSignal,
 ): Promise<TestQueryResult> {
   const response = await fetch('/api/topology/test-query', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, mode, model }),
+    body: JSON.stringify({ ...options, query, mode, model }),
+    signal,
   })
   let data: TestQueryResponse
   try {
     data = await response.json()
   } catch {
+    if (response.status === 403) throw new RoutePreviewRefused(ROUTE_PREVIEW_FORBIDDEN)
     throw new Error(`Router preview failed (HTTP ${response.status})`)
+  }
+  const refusal = data as unknown as { error?: unknown; message?: unknown } | null
+  if (response.status === 429 && refusal?.error === 'preview_rate_limited') {
+    throw new RoutePreviewRefused(
+      typeof refusal.message === 'string' && refusal.message
+        ? refusal.message
+        : ROUTE_PREVIEW_RATE_LIMITED,
+    )
+  }
+  if (response.status === 403 && (!data || typeof data.query !== 'string')) {
+    throw new RoutePreviewRefused(ROUTE_PREVIEW_FORBIDDEN)
   }
   if (!data || typeof data.query !== 'string') {
     throw new Error(`Router preview failed (HTTP ${response.status})`)
@@ -90,6 +125,9 @@ async function requestTestQuery(
 
   return {
     query: data.query,
+    requestedModel: data.requestedModel,
+    recipe: data.recipe,
+    algorithm: data.algorithm,
     mode: data.mode,
     isAccurate: response.ok && data.isAccurate === true,
     matchedSignals: convertSignals(data.matchedSignals),
@@ -171,7 +209,18 @@ export async function fetchTopologyConfig() {
     throw new Error(`Failed to fetch config: ${configResponse.statusText}`)
   }
 
-  const config = withRoutingView((await configResponse.json()) as ConfigData)
+  const authored = (await configResponse.json()) as ConfigData
+  const config = withRoutingView(authored)
+  // The editor aliases the configured default recipe to "default". Topology
+  // must keep authored identities, including a separate recipe named default.
+  config.entrypoints = authored.entrypoints
+  const defaultRecipe = config.default_recipe
+  if (defaultRecipe && defaultRecipe.name !== 'default') {
+    config.recipes = [
+      ...(config.recipes ?? []),
+      { ...defaultRecipe, routing: config.routing ?? {} },
+    ]
+  }
 
   if (!globalResponse.ok) {
     return config

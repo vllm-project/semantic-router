@@ -98,12 +98,12 @@ func TestMaterializeResponseObjectContextRemovesRouterControls(t *testing.T) {
 }
 
 func TestPrepareObjectStateCreatesUniquePublicResponseIdentity(t *testing.T) {
-	filter := &ResponseAPIFilter{}
-	first, err := filter.PrepareObjectState(t.Context(), llmprotocol.Request{}, nil)
+	router := &OpenAIRouter{}
+	first, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := filter.PrepareObjectState(t.Context(), llmprotocol.Request{}, nil)
+	second, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,13 +121,13 @@ func TestPrepareObjectStateCreatesUniquePublicResponseIdentity(t *testing.T) {
 
 func TestPrepareObjectStateRejectsUnavailableAndMissingPreviousResponse(t *testing.T) {
 	request := llmprotocol.Request{PreviousResponseID: "resp_missing"}
-	_, err := (&ResponseAPIFilter{}).PrepareObjectState(t.Context(), request, nil)
+	_, err := (&OpenAIRouter{}).prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, request, nil)
 	assertResponseObjectStateError(
 		t, err, llmprotocol.ErrorUpstreamUnavailable, "response_history_unavailable",
 	)
 
-	filter := NewResponseAPIFilter(NewMockResponseStore())
-	_, err = filter.PrepareObjectState(t.Context(), request, nil)
+	router := &OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(NewMockResponseStore())}
+	_, err = router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, request, nil)
 	assertResponseObjectStateError(t, err, llmprotocol.ErrorNotFound, "previous_response_not_found")
 }
 
@@ -142,8 +142,8 @@ func TestPrepareObjectStateRejectsUnavailableAndMissingPreviousResponse(t *testi
 // why chain-only forks must not silently join a Conversation's history).
 func TestPrepareObjectStateConversationMembershipIsStrictlyExplicit(t *testing.T) {
 	t.Run("a conversation is refused with or without a store", func(t *testing.T) {
-		for _, filter := range []*ResponseAPIFilter{nil, NewResponseAPIFilter(NewMockResponseStore())} {
-			state, err := filter.PrepareObjectState(t.Context(), llmprotocol.Request{ConversationID: "conv_y"}, nil)
+		for _, router := range []*OpenAIRouter{{}, {ResponseAPIFilter: NewResponseAPIFilter(NewMockResponseStore())}} {
+			state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{ConversationID: "conv_y"}, nil)
 			assertResponseObjectStateError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_conversation")
 			var protocolError *llmprotocol.ProtocolError
 			if !errors.As(err, &protocolError) || protocolError.Parameter != "conversation" || state != nil {
@@ -158,10 +158,10 @@ func TestPrepareObjectStateConversationMembershipIsStrictlyExplicit(t *testing.T
 		if err := store.StoreResponse(t.Context(), parent); err != nil {
 			t.Fatal(err)
 		}
-		filter := NewResponseAPIFilter(store)
+		router := &OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(store)}
 
-		state, err := filter.PrepareObjectState(
-			t.Context(), llmprotocol.Request{PreviousResponseID: "resp_parent"}, nil,
+		state, err := router.prepareResponseObjectState(
+			&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{PreviousResponseID: "resp_parent"}, nil,
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -175,8 +175,8 @@ func TestPrepareObjectStateConversationMembershipIsStrictlyExplicit(t *testing.T
 	})
 
 	t.Run("neither field is a standalone turn with no membership but a fresh tracking id", func(t *testing.T) {
-		filter := NewResponseAPIFilter(NewMockResponseStore())
-		state, err := filter.PrepareObjectState(t.Context(), llmprotocol.Request{}, nil)
+		router := &OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(NewMockResponseStore())}
+		state, err := router.prepareResponseObjectState(&RequestContext{TraceContext: t.Context()}, llmprotocol.Request{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

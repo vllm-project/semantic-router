@@ -92,7 +92,8 @@ def test_package_stager_discovers_every_declared_catalog_asset(
 
     source = tmp_path / "source"
     destination = tmp_path / "destination"
-    version = source / "latest"
+    # A released snapshot; latest is composed from recipes/ beside it.
+    version = source / "v9.9"
     version.mkdir(parents=True)
     destination.mkdir()
     (destination / "__init__.py").write_text("", encoding="utf-8")
@@ -129,8 +130,14 @@ def test_package_stager_discovers_every_declared_catalog_asset(
     monkeypatch.setattr(stager, "DESTINATION", destination)
 
     assert stager.stage() == 0
-    assert (destination / "latest/mom-v1/config.yaml").is_file()
-    assert (destination / "latest/mom-v2/metadata.yaml").is_file()
+    assert (destination / "v9.9/mom-v1/config.yaml").is_file()
+    assert (destination / "v9.9/mom-v2/metadata.yaml").is_file()
+    assert (destination / "latest/software-engineering/config.yaml").is_file()
+
+    (source / "latest").mkdir()
+    with pytest.raises(ValueError, match="latest is composed from recipes/"):
+        stager.check()
+    (source / "latest").rmdir()
 
     (version / "undeclared.yaml").write_text("version: v0.5\n", encoding="utf-8")
     with pytest.raises(ValueError, match="contents differ from the declared assets"):

@@ -94,6 +94,12 @@ describe('session tree', () => {
     expect(isDerivedSession('key_3fa9:openclaw-3e87f001-0e05-4131-be78-0eb121f53ba4')).toBe(false)
     expect(isDerivedSession('key_3fa9:49b948ac-48b9-4fd5-b4e8-ccb8f6fba483')).toBe(false)
   })
+
+  it('knows a session the router keyed from a Responses API call without a conversation', () => {
+    expect(isDerivedSession('respapi:standalone:resp_0199a1b2c3d4')).toBe(true)
+    expect(isDerivedSession('key_3fa9:respapi:lineage:resp_0199a1b2c3d4')).toBe(true)
+    expect(isDerivedSession('respapi:conversation:conv_0199a1b2c3d4')).toBe(false)
+  })
 })
 
 describe('agent events', () => {
@@ -176,7 +182,7 @@ describe('signals by harness', () => {
     expect(Object.keys(cursor.cells)).not.toContain('tool_loops')
   })
 
-  it('names Cursor and OpenClaw among the identified harnesses', () => {
+  it('names Cursor, OpenClaw and Antigravity among the identified harnesses', () => {
     expect(PRIMARY_HARNESSES).toEqual([
       'claude_code',
       'codex',
@@ -184,8 +190,18 @@ describe('signals by harness', () => {
       'cursor',
       'openclaw',
       'deepseek_harness',
+      'antigravity',
+      'pi',
+      'copilot_cli',
     ])
+    expect(harnessInfo('pi')).toMatchObject({ label: 'Pi', known: true })
     expect(harnessInfo('openclaw')).toMatchObject({ label: 'OpenClaw', known: true })
     expect(harnessInfo('cursor')).toMatchObject({ label: 'Cursor', known: true })
+    expect(harnessInfo('agy')).toMatchObject({
+      id: 'antigravity',
+      label: 'Antigravity',
+      known: true,
+    })
+    expect(harnessInfo('copilot_cli')).toMatchObject({ label: 'Copilot CLI', known: true })
   })
 })

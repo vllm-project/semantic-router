@@ -38,7 +38,6 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
   useCopy,
 } from '../ui'
 import type { ModelHealth } from '../utils/modelHealthApi'
@@ -544,8 +543,7 @@ export default function ConfigPageModelSheet(props: ConfigPageModelSheetProps) {
               <DropdownMenuContent align="end" className="w-52">
                 <DropdownMenuItem
                   onSelect={() => {
-                    copy(model.name)
-                    toast.success('Model name copied')
+                    void copy(model.name, { success: 'Model name copied' })
                   }}
                 >
                   <Copy />
@@ -705,7 +703,7 @@ export default function ConfigPageModelSheet(props: ConfigPageModelSheetProps) {
       <DetailSheetFooter>
         <span className="min-w-0 truncate text-xs text-muted-foreground">
           {isReadonly
-            ? 'Read-only: your account can view this configuration.'
+            ? 'View only'
             : healthPhase !== 'unavailable'
               ? `Health checks run every ${props.healthIntervalSeconds} s`
               : deleteBlocker || 'The Router validates every change when you save.'}

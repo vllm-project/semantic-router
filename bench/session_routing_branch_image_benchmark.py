@@ -518,7 +518,11 @@ def evaluate_agent_task_summary(
     failures: list[str] = []
     add_evidence_identity_failures(failures, args, data, None, "agent task")
     add_numeric_failure(
-        failures, "agent task success_rate", data.get("success_rate"), ">=", 1.0
+        failures,
+        "agent task success_rate",
+        data.get("success_rate"),
+        ">=",
+        args.min_agent_task_success_rate,
     )
     add_numeric_failure(
         failures,

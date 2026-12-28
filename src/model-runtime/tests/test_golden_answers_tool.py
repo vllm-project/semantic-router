@@ -503,12 +503,12 @@ def test_auto_keeps_zentorch_at_bf16_only_where_the_class_references_name_it(
         runtime.stop()
 
 
-def test_family_sweep_skips_the_unserved_image_package(monkeypatch):
-    served = argparse.Namespace(repo_id="vllm-sr/vela3-fast", revision="r1")
-    unserved = argparse.Namespace(repo_id="vllm-sr/vela3-fast-vision", revision="r2")
-    monkeypatch.setattr(
-        recorder.builtin, "all_models", lambda family: (served, unserved)
-    )
+def test_family_sweep_records_every_pinned_model_the_image_package_included(
+    monkeypatch,
+):
+    text = argparse.Namespace(repo_id="vllm-sr/vela3-fast", revision="r1")
+    vision = argparse.Namespace(repo_id="vllm-sr/vela3-fast-vision", revision="r2")
+    monkeypatch.setattr(recorder.builtin, "all_models", lambda family: (text, vision))
     seen: list[tuple[str, str | None]] = []
 
     def fake_answers(args, model, revision):
@@ -518,20 +518,7 @@ def test_family_sweep_skips_the_unserved_image_package(monkeypatch):
     monkeypatch.setattr(recorder, "answers", fake_answers)
     monkeypatch.setattr(sys, "argv", ["golden_answers.py", "--family", "vela3"])
     recorder.main()
-    assert seen == [("vllm-sr/vela3-fast", "r1")]
-
-
-def test_explicit_model_still_attempts_the_unserved_package(monkeypatch):
-    seen: list[tuple[str, str | None]] = []
-
-    def fake_answers(args, model, revision):
-        seen.append((model, revision))
-        return {"model": model}
-
-    monkeypatch.setattr(recorder, "answers", fake_answers)
-    monkeypatch.setattr(sys, "argv", ["golden_answers.py", "vllm-sr/vela3-fast-vision"])
-    recorder.main()
-    assert seen == [("vllm-sr/vela3-fast-vision", None)]
+    assert seen == [("vllm-sr/vela3-fast", "r1"), ("vllm-sr/vela3-fast-vision", "r2")]
 
 
 @pytest.mark.parametrize(

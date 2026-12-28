@@ -149,7 +149,7 @@ func TestHandleEvalClassification_AcceptsMessagesArray(t *testing.T) {
 	apiServer := &ClassificationAPIServer{classificationSvc: fakeSvc}
 
 	reqBody := map[string]interface{}{
-		"model": "vllm-sr/mom-v1-vault",
+		"model": "vllm-sr/private-assistant",
 		"tools": []map[string]interface{}{
 			{"type": "function", "function": map[string]interface{}{"name": "search"}},
 		},
@@ -208,7 +208,7 @@ func assertForwardedEvalRequest(t *testing.T, request services.IntentRequest) {
 	t.Helper()
 	assertForwardedEvalCollections(t, request)
 	assertForwardedEvalControls(t, request)
-	if request.Model != "vllm-sr/mom-v1-vault" || request.Metadata["cohort"] != "canary" {
+	if request.Model != "vllm-sr/private-assistant" || request.Metadata["cohort"] != "canary" {
 		t.Fatalf("expected model and metadata to be forwarded: %#v", request)
 	}
 }
@@ -424,4 +424,28 @@ func containsString(values []string, wanted string) bool {
 		}
 	}
 	return false
+}
+
+func TestHandleEvalClassification_ReportsDefaultModelForUnmatchedRequest(t *testing.T) {
+	cfg := contextEvalRouterConfig()
+	cfg.DefaultModel = "default-model"
+	apiServer := newContextEvalServer(t, cfg)
+
+	body := mustMarshalEvalRequest(t, map[string]any{"text": "hello"})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/routing/preview", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	apiServer.handleEvalClassification(rr, req)
+
+	requireEvalHTTPStatus(t, rr)
+	var payload map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := payload["selected_model"]; got != "default-model" {
+		t.Fatalf("selected_model = %v, want default-model; body=%s", got, rr.Body.String())
+	}
+	if got := payload["selection_status"]; got != "fallback" {
+		t.Fatalf("selection_status = %v, want fallback", got)
+	}
 }

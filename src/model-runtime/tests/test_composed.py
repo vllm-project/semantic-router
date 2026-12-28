@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import time
 from dataclasses import replace
 
@@ -138,6 +139,37 @@ def test_box_block_text_is_the_packages_prompt_format(model):
     assert (
         "in the video frame at 3.2 seconds" in text
         or "in the video frame at 3.3 seconds" in text
+    )
+
+
+PRIVATE_USE_NOTES = [
+    "see \ue0007\ue001",
+    "see \ue000x\ue001",
+    "open \ue000 only",
+    "whole \ue0029\ue002",
+    "dup \ue0000\ue001",
+]
+
+
+@pytest.mark.parametrize("note", PRIVATE_USE_NOTES)
+def test_private_use_characters_in_structured_text_are_text(note):
+    """U+E000 to U+E002 are characters like any other: in a value, in a key and in a reference."""
+    refs = composed.check_references(["<a>", "\ue000b\ue001"])
+    value = {"task": 'Is <a> "red"?\n', note: [note, "<a>", "\ue000b\ue001", 3]}
+    parts = composed.describe_parts(value, refs)
+    assert [item for kind, item in parts if kind == composed.IMAGE] == [
+        "<a>",
+        "<a>",
+        "\ue000b\ue001",
+    ]
+    quoted = json.dumps(note, ensure_ascii=False)
+    text = "".join(
+        "<image>" if kind == composed.IMAGE else item for kind, item in parts
+    )
+    # The text is json.dumps's own; an image that is a whole value replaces its quotes too.
+    assert text == (
+        '{"task": "Is <image> \\"red\\"?\\n", '
+        f"{quoted}: [{quoted}, <image>, <image>, 3]}}"
     )
 
 
@@ -543,3 +575,54 @@ def test_a_track_over_a_state_past_the_request_cap_reads_no_further(
 
     # The request's state block and the track windows' are the same text, each read as far as the cap.
     check_long_states(model, monkeypatch, plan, blocks=2)
+
+
+# ------------------------------------------------------------------ require_full_input in a composed request
+
+STRICT = {**QUESTIONS["plain"], "require_full_input": True}
+
+
+def with_photo_asset(questions):
+    """A decisions body whose state names the photo as an asset."""
+    return {
+        "state": "Look at <photo> now",
+        "questions": questions,
+        "assets": {
+            "<photo>": {"type": "image", "data_base64": PHOTO.partition(",")[2]}
+        },
+    }
+
+
+def test_full_input_is_proved_in_a_request_with_an_asset(model, located):
+    """A ``require_full_input`` question in a request that names an asset carries the proof, and the answer it
+    has without the flag; a question that did not ask carries none, and one that does not fit fails without it.
+    """
+    # Otherwise the asset is one more image in front of the state, and the request is not composed.
+    assert model.reads_resolved()
+    long = {**STRICT, "instructions": SENTENCE * model.question_cap()[0]}
+    answers = decide(
+        model,
+        with_photo_asset({"strict": STRICT, "plain": QUESTIONS["plain"], "long": long}),
+    )
+    assert answers["long"]["error"] == "max_length_exceeded", answers["long"]
+    assert "input_coverage" not in answers["long"]
+    assert "input_coverage" not in answers["plain"]
+    assert answers["strict"].pop("input_coverage") == "complete"
+    permissive = decide(
+        model,
+        with_photo_asset(
+            {"strict": QUESTIONS["plain"], "plain": QUESTIONS["plain"], "long": long}
+        ),
+    )
+    assert answers["strict"] == permissive["strict"]
+
+
+def test_full_input_is_proved_beside_a_box_question(model, located):
+    """The same proof in a request that is composed for its Box question and has no assets."""
+    questions = {"strict": STRICT, "box": QUESTIONS["box"]}
+    answers = decide(
+        model, {"state": "A photo.", "images": [PHOTO], "questions": questions}
+    )
+    assert answers["strict"]["input_coverage"] == "complete", answers
+    assert "error" not in answers["box"], answers
+    assert "input_coverage" not in answers["box"]

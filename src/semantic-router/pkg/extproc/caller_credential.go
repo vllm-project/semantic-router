@@ -179,20 +179,6 @@ func callerCredentialAuthorizer(ctx *RequestContext, profile *config.ProviderPro
 	}, nil
 }
 
-// requestUnstoredOnCallerLogin tells a Responses backend on a person's login
-// to keep no copy of the call: the Router keeps response state itself, and
-// ChatGPT's Codex backend refuses a request that does not say store: false.
-// Every backend of a configuration with a caller backend is one.
-func (r *OpenAIRouter) requestUnstoredOnCallerLogin(format llmprotocol.WireFormat, dispatchRequest *llmprotocol.Request) {
-	if format != llmprotocol.OpenAIResponsesV1 || r == nil || !r.Config.HasCallerBackends() {
-		return
-	}
-	unstored := false
-	dispatchRequest.Store = &unstored
-	// The source bytes no longer describe the dispatch request.
-	dispatchRequest.Generation++
-}
-
 // callerCredentialMissing answers the client 401 before a call to a caller
 // backend that the request carries no login for.
 func (r *OpenAIRouter) callerCredentialMissing(ctx *RequestContext) *ext_proc.ProcessingResponse {

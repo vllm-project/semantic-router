@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { testQueryDryRun } from './api'
+import {
+  ROUTE_PREVIEW_FORBIDDEN,
+  RoutePreviewRefused,
+  fetchTopologyConfig,
+  testQueryDryRun,
+} from './api'
+import { runTestQueryPreview } from '../hooks/useTestQuery'
+import { previewRecipeName } from '../previewRequest'
+import { listRoutingScopes } from '../../../utils/routingScopes'
 
 const mockResponse = (body: unknown, status = 200) => {
   const fetchMock = vi.fn().mockResolvedValue(
@@ -14,6 +22,47 @@ const mockResponse = (body: unknown, status = 200) => {
 
 describe('live topology preview', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('retains both canonical recipe bindings when a named default coexists with default', async () => {
+    const entrypoints = [
+      { model_names: ['public/legacy'], recipe: 'default' },
+      { model_names: ['public/balanced'], recipe: 'balanced', default: true },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        Promise.resolve(
+          Response.json(
+            url.endsWith('/all')
+              ? {
+                  version: 'v0.5',
+                  entrypoints,
+                  recipes: [
+                    { name: 'default', decisions: [] },
+                    { name: 'balanced', decisions: [] },
+                  ],
+                }
+              : {},
+          ),
+        ),
+      ),
+    )
+
+    const config = await fetchTopologyConfig()
+    expect(config.default_recipe?.name).toBe('balanced')
+    expect(config.entrypoints).toEqual(entrypoints)
+    const scopes = listRoutingScopes({ ...config })
+    for (const {
+      model_names: [model],
+      recipe,
+    } of entrypoints) {
+      const scope = scopes.find((candidate) => candidate.id === recipe)
+      expect(scope?.entrypointModelNames).toContain(model)
+      expect(
+        previewRecipeName(scope?.id, model, config.entrypoints, config.default_recipe?.name),
+      ).toBe(recipe)
+    }
+  })
 
   it('preserves unavailable results and tolerates null arrays from older dashboards', async () => {
     mockResponse({
@@ -142,6 +191,34 @@ describe('live topology preview', () => {
       vi.fn().mockResolvedValue(new Response('gateway timeout', { status: 504 })),
     )
     await expect(testQueryDryRun('hello')).rejects.toThrow('Router preview failed (HTTP 504)')
+  })
+
+  it('says plainly when the account may not preview, instead of an HTTP status', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockImplementation(() => Promise.resolve(new Response('Forbidden\n', { status: 403 }))),
+    )
+    await expect(testQueryDryRun('hello')).rejects.toThrow(RoutePreviewRefused)
+    const result = await runTestQueryPreview('hello')
+    expect(result.warning).toBe(ROUTE_PREVIEW_FORBIDDEN)
+    expect(result.warning).not.toMatch(/HTTP|403|Router preview failed|Preview unavailable/)
+    expect(result.refused).toBe(true)
+    expect(result.isAccurate).toBe(false)
+  })
+
+  it('passes on the wait when previews are limited', async () => {
+    mockResponse(
+      {
+        error: 'preview_rate_limited',
+        message: 'Too many route previews. Wait a minute, then try again.',
+      },
+      429,
+    )
+    const result = await runTestQueryPreview('hello')
+    expect(result.warning).toBe('Too many route previews. Wait a minute, then try again.')
+    expect(result.refused).toBe(true)
   })
 
   it('rejects unrelated JSON error payloads instead of treating them as preview results', async () => {

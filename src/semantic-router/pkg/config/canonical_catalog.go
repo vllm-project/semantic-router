@@ -63,7 +63,9 @@ func applyEffectiveModelRegistry(
 			params.Deployment = params.AuthoredModel.Deployment
 			params.Schema = params.AuthoredModel.Schema
 			params.UnsupportedCapabilities = append([]string(nil), params.AuthoredModel.UnsupportedCapabilities...)
+			params.MaxTools = params.AuthoredModel.MaxTools
 			params.Tokenizer = params.AuthoredModel.Tokenizer
+			params.PromptCache = params.AuthoredModel.PromptCache
 		}
 		if model.BindingDefaults.Protocol != "" {
 			apiFormat, err := apiFormatForProtocol(model.BindingDefaults.Protocol)
@@ -76,6 +78,12 @@ func applyEffectiveModelRegistry(
 			if err := appendEffectiveProviderBinding(cfg, model, bindingIndex, provider, &params); err != nil {
 				return err
 			}
+		}
+		if params.AuthoredModel != nil && CanonicalAPIFormat(strings.ToLower(strings.TrimSpace(params.AuthoredModel.APIFormat))) == APIFormatImageEdits {
+			params.APIFormat = APIFormatImageEdits
+		}
+		if params.APIFormat == APIFormatSpeech && !slices.Contains(params.Capabilities, "speech_generation") {
+			params.Capabilities = append(params.Capabilities, "speech_generation")
 		}
 		cfg.ModelConfig[model.Alias] = params
 	}
@@ -102,6 +110,7 @@ func modelParamsFromEffectiveModel(model modelcatalog.EffectiveModel, qualityInd
 		LoRAs:                loraAdaptersFromEffectiveCard(model.Card),
 		Tags:                 append([]string(nil), card.Tags...),
 		ReasoningFamily:      card.ReasoningFamily,
+		Publisher:            card.Publisher,
 		Modalities:           cloneModalities(card.Modalities),
 		IndexResults:         cloneCatalogIndexResults(indexResults),
 		IndexResultsByEffort: cloneCatalogIndexResultsByEffort(model.IndicesByEffort),
@@ -335,6 +344,9 @@ func materializedProviderProfile(
 	if effective.CatalogBinding != nil && effective.CatalogBinding.ReasoningTransport != "" {
 		reasoningTransport = effective.CatalogBinding.ReasoningTransport
 	}
+	if provider.Instance.ReasoningTransport != "" {
+		reasoningTransport = provider.Instance.ReasoningTransport
+	}
 	if effective.CatalogBinding != nil {
 		reasoningModes = append([]string(nil), effective.CatalogBinding.ReasoningModes...)
 		reasoningEfforts = append([]string(nil), effective.CatalogBinding.ReasoningEfforts...)
@@ -478,6 +490,8 @@ func apiFormatForProtocol(protocol string) (string, error) {
 		return APIFormatMessages, nil
 	case "openai/images@1":
 		return APIFormatImages, nil
+	case "openai/image-edits@1":
+		return APIFormatImageEdits, nil
 	case "openai/audio-speech@1":
 		return APIFormatSpeech, nil
 	default:

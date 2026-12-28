@@ -46,6 +46,9 @@ func TestKeyedListenerListsSystemOneModels(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(body, "llm-a") || !strings.Contains(body, "systemone/auto") {
 		t.Fatalf("listing = %d %s", response.Code, body)
 	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("merged listing has Cache-Control %q, want no-store", got)
+	}
 
 	denied := httptest.NewRecorder()
 	handler.ServeHTTP(denied, httptest.NewRequest(http.MethodGet, "/v1/models", nil))

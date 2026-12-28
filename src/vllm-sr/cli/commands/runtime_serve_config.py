@@ -30,6 +30,8 @@ from cli.commands.runtime_paths import (
     _runtime_config_output_path,
     _same_document,
     materialize_runtime_config,
+    pending_restart_path,
+    promote_pending_restart,
     recover_pending_runtime_config_projection,
     resolve_state_root_dir,
     write_journaled_runtime_config_projection,
@@ -43,6 +45,10 @@ from cli.commands.runtime_support import (
 from cli.commands.validate import ask_router, router_refusal
 from cli.container_images import pulled_this_run
 from cli.container_listener_tls import _listener_tls_mounts
+from cli.container_management_listener import (
+    reject_listener_on_management_port,
+    resolve_managed_management_listener,
+)
 from cli.container_services import container_status_strict
 from cli.decision_model import (
     decision_model_deployment,
@@ -56,6 +62,7 @@ from cli.gateway_mode import (
     resolve_gateway,
 )
 from cli.parser import parse_user_config
+from cli.pending_activation import ORIGIN_CLI, read_pending_activation
 from cli.recipe_activation_recovery import (
     active_recipe_package_config_path,
     active_recipe_package_for_stack,
@@ -89,16 +96,29 @@ def _prepare_runtime_config_replacement(
         candidate.write_bytes(effective_data)
         prepared = parse_user_config(str(candidate), log_summary=False)
         errors = validate_user_config(prepared, log_summary=False)
+        listeners = prepared.model_dump(include={"listeners"})["listeners"]
         if not errors and gateway == GATEWAY_STANDALONE:
-            tls_listeners = prepared.model_dump(include={"listeners"})["listeners"]
+            tls_listeners = listeners
             # The temporary candidate and active config can both live outside
             # the source directory against which Docker resolves TLS files.
             _listener_tls_mounts(tls_listeners, config_dir)
+        if not errors:
+            # Creating the new containers would refuse this, but only after
+            # the stop below has taken the running Router down.
+            reject_listener_on_management_port(
+                resolve_managed_management_listener(prepared, stack_layout)["port"],
+                listeners,
+                stack_layout,
+            )
         if not errors and not is_setup_mode_config(candidate):
             errors = _router_refusal(candidate, models_dir, served_image)
         if errors:
             raise ValueError("Invalid runtime config: " + "; ".join(map(str, errors)))
         validate_setup_mode_flags(is_setup_mode_config(candidate), minimal, readonly)
+    for listener in prepared.listeners:
+        stack_layout.host_port(
+            listener.port, name=f"listener {listener.name} host port"
+        )
     # The image check can take time. Confirm the files still exist before stopping.
     if tls_listeners:
         _listener_tls_mounts(tls_listeners, config_dir)
@@ -253,6 +273,20 @@ def _prepare_docker_runtime_config(
             )
         else:
             recover_runtime_tracing_projection(effective_config_path)
+            superseded = False
+            if not replace_active_config:
+                pending = read_pending_activation(effective_config_path)
+                superseded = promote_pending_restart(
+                    config_path,
+                    (
+                        pending.config_sha256
+                        if pending is not None and pending.origin == ORIGIN_CLI
+                        else None
+                    ),
+                    state_root_dir=state_root_dir,
+                    stack_name=stack_layout.stack_name,
+                    before_replace=prepare_replacement,
+                )
             effective_config_bytes = build_effective_config_bytes(
                 config_path, algorithm, source_setup_mode
             )
@@ -265,10 +299,12 @@ def _prepare_docker_runtime_config(
                 effective_config_bytes,
                 state_root_dir=state_root_dir,
                 stack_name=stack_layout.stack_name,
-                replace_active=replace_active_config,
+                replace_active=replace_active_config or superseded,
                 preserve_unchanged_source=algorithm is None,
                 before_replace=lambda: prepare_replacement(effective_config_bytes),
             )
+            # Whatever `config apply` saved for this restart is now spent.
+            pending_restart_path(effective_config_path).unlink(missing_ok=True)
             active_bytes = effective_config_path.read_bytes()
             source_candidate_selected = active_bytes == effective_config_bytes or (
                 _same_document(active_bytes, effective_config_bytes)

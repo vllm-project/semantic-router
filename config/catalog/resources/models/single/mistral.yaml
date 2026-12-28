@@ -1,3 +1,47 @@
+- id: mistral/mistral-large-4
+  display_name: Mistral Large 4
+  description: Open-weight 1T multimodal MoE model with always-on configurable reasoning for coding, agents, and long-context workflows.
+  kind: physical
+  publisher: Mistral AI
+  presentation:
+    logo: package:mistral
+    monogram: M
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B
+    license: Mistral Ecosystem Open-Weight License
+  family: mistral-large-4
+  parameter_size: 1T (52B active)
+  revision: 6c0166e17ab8a3d504ff1553804abec9fb0993dc
+  lifecycle: active
+  limits:
+    context_window_size: 1048576
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - text
+  reasoning_family: mistral-large-4
+  verification:
+    authority: Mistral AI
+    status: claimed
+    verified_at: 2026-11-28
+    source: https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/blob/6c0166e17ab8a3d504ff1553804abec9fb0993dc/README.md
+  tags:
+  - open_weights
+  - multimodal
+  - moe
+  - frontier
+  released_at: '2026-10-29'
 - id: mistral/mistral-small-4
   display_name: Mistral Small 4
   description: Open-weight multimodal MoE model with configurable reasoning.

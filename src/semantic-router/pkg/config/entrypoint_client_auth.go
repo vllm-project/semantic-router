@@ -18,8 +18,8 @@ const ClientAuthBearerAPIKey ClientAuthType = "bearer_api_key" //nolint:gosec //
 // entrypoint. It names the environment variables that hold the accepted keys;
 // the keys never appear in configuration. Several variables let a key rotate.
 type EntrypointClientAuth struct {
-	Type       ClientAuthType `yaml:"type" jsonschema:"enum=bearer_api_key"`
-	APIKeyEnvs []string       `yaml:"api_key_envs"`
+	Type       ClientAuthType `yaml:"type" json:"type" jsonschema:"enum=bearer_api_key"`
+	APIKeyEnvs []string       `yaml:"api_key_envs" json:"api_key_envs"`
 }
 
 // clientAuthAvailable admits entrypoints[].client_auth. It stays off until
@@ -43,27 +43,35 @@ func (a *EntrypointClientAuth) Clone() *EntrypointClientAuth {
 // Messages never quote an api_key_envs item: one written by mistake may be the
 // key itself.
 func normalizeEntrypointClientAuth(index int, auth *EntrypointClientAuth) (*EntrypointClientAuth, error) {
-	if auth == nil {
-		return nil, nil
+	if err := auth.Validate(fmt.Sprintf("entrypoints[%d].client_auth", index)); err != nil {
+		return nil, err
 	}
-	path := fmt.Sprintf("entrypoints[%d].client_auth", index)
-	if auth.Type != ClientAuthBearerAPIKey {
-		return nil, fmt.Errorf("%s.type must be %q, got %q", path, ClientAuthBearerAPIKey, auth.Type)
+	return auth.Clone(), nil
+}
+
+// Validate checks the written policy without resolving environment values.
+// An absent policy is public. Errors omit submitted values.
+func (a *EntrypointClientAuth) Validate(path string) error {
+	if a == nil {
+		return nil
 	}
-	if len(auth.APIKeyEnvs) == 0 {
-		return nil, fmt.Errorf("%s.api_key_envs must name at least one environment variable", path)
+	if a.Type != ClientAuthBearerAPIKey {
+		return fmt.Errorf("%s.type must be %q", path, ClientAuthBearerAPIKey)
 	}
-	first := make(map[string]int, len(auth.APIKeyEnvs))
-	for i, name := range auth.APIKeyEnvs {
+	if len(a.APIKeyEnvs) == 0 {
+		return fmt.Errorf("%s.api_key_envs must name at least one environment variable", path)
+	}
+	first := make(map[string]int, len(a.APIKeyEnvs))
+	for i, name := range a.APIKeyEnvs {
 		if !environmentVariableName.MatchString(name) {
-			return nil, fmt.Errorf("%s.api_key_envs[%d] must be an environment variable name: letters, digits and underscores, not starting with a digit", path, i)
+			return fmt.Errorf("%s.api_key_envs[%d] must be an environment variable name: letters, digits and underscores, not starting with a digit", path, i)
 		}
 		if earlier, repeated := first[name]; repeated {
-			return nil, fmt.Errorf("%s.api_key_envs[%d] repeats api_key_envs[%d]", path, i, earlier)
+			return fmt.Errorf("%s.api_key_envs[%d] repeats api_key_envs[%d]", path, i, earlier)
 		}
 		first[name] = i
 	}
-	return auth.Clone(), nil
+	return nil
 }
 
 // checkRawClientAuth runs before environment expansion, on every client_auth

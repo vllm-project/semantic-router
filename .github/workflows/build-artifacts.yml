@@ -32,26 +32,23 @@ jobs:
     name: Build Image
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(inputs.images) }}
+    env:
+      CAUSAL_WHEEL_PILOT: >-
+        ${{ inputs.mode == 'main' && matrix.image == 'vllm-sr-rocm' && inputs.tag == ''
+          && github.repository == 'vllm-project/semantic-router' && github.ref == 'refs/heads/main'
+          && github.workflow_ref == 'vllm-project/semantic-router/.github/workflows/main.yml@refs/heads/main'
+          && github.event_name == 'push' && github.run_attempt == 1 && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
-      # The accelerator images need the space the cleanup frees; the others
-      # fit in the 88 GB a hosted runner starts with.
-      - uses: ./.github/actions/free-disk-space
         with:
-          min-free-gb: ${{ contains(fromJSON('["vllm-sr-cuda", "vllm-sr-rocm"]'), matrix.image) && '0' || '40' }}
-      - uses: docker/setup-qemu-action@v3
-        if: inputs.multiarch
-        with:
-          platforms: arm64
-      - uses: docker/setup-buildx-action@v3
-        with:
-          driver-opts: |
-            image=moby/buildkit:latest
-            network=host
+          persist-credentials: false
       - name: Resolve build definition
         id: definition
         env:
@@ -63,7 +60,6 @@ jobs:
           args=()
           if [[ "$MULTIARCH" == true ]]; then args+=(--multiarch); fi
           python tools/ci/image_artifacts.py definition --image "$IMAGE" --mode "$MODE" "${args[@]}"
-          mkdir -p .agent-harness/image-output
       - name: Resolve final candidate build arguments
         id: build-args
         env:
@@ -75,10 +71,56 @@ jobs:
           IS_NIGHTLY: ${{ inputs.mode == 'nightly' }}
           NIGHTLY_DATE: ${{ steps.definition.outputs.date }}
         run: bash tools/ci/docker-build-args.sh
+      - name: Try the published Main ROCm candidate
+        id: reuse-rocm
+        if: >-
+          inputs.mode == 'nightly' && matrix.image == 'vllm-sr-rocm' && inputs.tag == ''
+          && github.repository == 'vllm-project/semantic-router'
+          && github.ref == 'refs/heads/main' && github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_IMAGE_BUILD_ARGS: ${{ steps.build-args.outputs.args }}
+          CI_RUN_DATE: ${{ steps.definition.outputs.date }}
+        run: |
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y skopeo
+          fi
+          python tools/ci/nightly_rocm_reuse.py .agent-harness/image-output
+      # The accelerator builds need the space the cleanup frees; the others
+      # fit in the 88 GB a hosted runner starts with.
+      - uses: ./.github/actions/free-disk-space
+        if: steps.reuse-rocm.outputs.reused != 'true'
+        with:
+          min-free-gb: ${{ contains(fromJSON('["vllm-sr-cuda", "vllm-sr-rocm"]'), matrix.image) && '0' || '40' }}
+      - uses: docker/setup-qemu-action@v3
+        if: inputs.multiarch && steps.reuse-rocm.outputs.reused != 'true'
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+        id: buildx
+        if: steps.reuse-rocm.outputs.reused != 'true'
+        with:
+          driver-opts: |
+            image=moby/buildkit:latest
+            network=host
+      - name: Prepare candidate directory
+        if: steps.reuse-rocm.outputs.reused != 'true'
+        run: mkdir -p .agent-harness/image-output
+      - name: Find a wheel from a successful Main run
+        if: env.CAUSAL_WHEEL_PILOT == '1'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p .agent-harness/causal-wheel-input
+          python tools/ci/causal_wheel.py fetch .agent-harness/causal-wheel-input
       # No layer cache. In sampled Main and Nightly builds the Actions cache
       # never made a build faster, while its export took 20 to 74 minutes of
       # each ROCm build.
       - name: Build immutable candidate
+        if: steps.reuse-rocm.outputs.reused != 'true'
         uses: docker/build-push-action@v6
         with:
           context: ${{ steps.definition.outputs.context }}
@@ -86,11 +128,17 @@ jobs:
           target: ${{ steps.definition.outputs.target }}
           platforms: ${{ steps.definition.outputs.platforms }}
           outputs: type=oci,dest=.agent-harness/image-output/image.tar
+          builder: ${{ steps.buildx.outputs.name }}
           tags: semantic-router-ci/${{ matrix.image }}:${{ github.sha }}
-          build-args: ${{ steps.build-args.outputs.args }}
+          build-args: |
+            ${{ steps.build-args.outputs.args }}
+            CAUSAL_WHEEL_PILOT=${{ env.CAUSAL_WHEEL_PILOT }}
+            CAUSAL_WHEEL_EXPORT_ID=${{ env.CAUSAL_WHEEL_PILOT == '1' && github.run_id || '' }}
+          build-contexts: ${{ env.CAUSAL_WHEEL_PILOT == '1' && 'causal-wheel-cache=.agent-harness/causal-wheel-input' || '' }}
           labels: ${{ steps.definition.outputs.labels }}
           provenance: false
       - name: Seal candidate identity
+        if: steps.reuse-rocm.outputs.reused != 'true'
         env:
           IMAGE: ${{ matrix.image }}
           MODE: ${{ inputs.mode }}
@@ -119,6 +167,32 @@ jobs:
           path: .agent-harness/image-output/manifest.json
           include-hidden-files: true
           if-no-files-found: error
+
+      - name: Export causal-conv1d wheel from the same builder
+        id: export-causal-wheel
+        if: env.CAUSAL_WHEEL_PILOT == '1'
+        continue-on-error: true
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.definition.outputs.context }}
+          file: ${{ steps.definition.outputs.dockerfile }}
+          target: causal-wheel-artifact
+          platforms: ${{ steps.definition.outputs.platforms }}
+          outputs: type=local,dest=.agent-harness/causal-wheel-output
+          builder: ${{ steps.buildx.outputs.name }}
+          build-args: CAUSAL_WHEEL_EXPORT_ID=${{ github.run_id }}
+          provenance: false
+      - uses: actions/upload-artifact@v4
+        if: >-
+          steps.export-causal-wheel.outcome == 'success'
+          && hashFiles('.agent-harness/causal-wheel-output/manifest.json') != ''
+        continue-on-error: true
+        with:
+          name: ci-causal-conv1d-rocm-wheel
+          path: .agent-harness/causal-wheel-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   published:
     name: Reuse Qualified Image

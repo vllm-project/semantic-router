@@ -11,6 +11,7 @@ import type {
   RunReportedOutcome,
   RunSummary,
 } from './insightsRunTypes'
+import { DEFAULT_SESSION_WINDOW, sessionWindowHolding } from './sessionWindows'
 
 // How a run ended, as a status: only state is colored.
 export const RUN_STATUS_TONES: Record<string, StatusTone> = {
@@ -99,6 +100,28 @@ export function getRunPath(sessionId: string, step?: string) {
   return `/observe/runs?${query.toString()}`
 }
 
+/** A session's page opened on its routing replay, which starts playing. */
+export function getReplayPath(sessionId: string, step?: string) {
+  const query = new URLSearchParams({ session: sessionParam(sessionId), replay: '1' })
+  if (step) query.set('step', step)
+  return `/observe/runs?${query.toString()}`
+}
+
+/**
+ * A run's session on the Memory page, in the shortest window that lists it;
+ * none for a Router that doesn't name the session there.
+ */
+export function getRoutingMemoryPath(
+  run: Pick<RunSummary, 'routing_memory_ref' | 'ended_at'>,
+  now = Date.now(),
+): string | undefined {
+  if (!run.routing_memory_ref) return undefined
+  const query = new URLSearchParams({ session: run.routing_memory_ref })
+  const window = sessionWindowHolding(run.ended_at, now)
+  if (window !== DEFAULT_SESSION_WINDOW) query.set('range', window)
+  return `/observe/routing-memory?${query.toString()}`
+}
+
 const isCurrency = (currency?: string) =>
   Boolean(currency?.trim()) && !isInsightsNoCurrency(currency)
 
@@ -141,7 +164,9 @@ export function runCostView(
   const others = (cost.by_currency ?? []).filter(
     (entry) => entry.currency !== currency && entry.total !== 0,
   )
-  const missing = cost.unpriced_records + cost.unpriced_router_calls
+  // An unpriced Router call leaves its record unpriced or partly priced, so
+  // the records count it already.
+  const missing = cost.unpriced_records
   const text = lead ? formatInsightsCost(lead.total, lead.currency) : 'no price'
   const counted = calls
     ? calls.filter((call) => call.cost !== undefined && call.currency !== currency).length
@@ -216,6 +241,26 @@ export function runHeadline(run: Pick<RunSummary, 'session_name' | 'prompt' | 's
 
 export function countText(count: number, noun: string): string {
   return `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`
+}
+
+function failedCalls(calls: RunCall[]): number {
+  return calls.reduce(
+    (total, call) =>
+      total + (call.markers?.includes('failure') ? 1 : 0) + failedCalls(call.hops ?? []),
+    0,
+  )
+}
+
+/**
+ * The Calls card's hint. The run counts no failed side request, such as
+ * Claude Code's quota probe, though its call stays marked failed in the
+ * timeline and the table, so the hint names the calls the count left out.
+ */
+export function callsHint(run: Pick<RunSummary, 'events'>, calls: RunCall[]): string {
+  const failures = (run.events?.failure ?? 0) + (run.events?.block ?? 0)
+  if (failures) return `${failures.toLocaleString()} failed or blocked`
+  const uncounted = failedCalls(calls) - (run.events?.failure ?? 0)
+  return uncounted > 0 ? `Only ${countText(uncounted, 'side request')} failed` : 'None failed'
 }
 
 export function runAgentTreeText(run: RunSummary): string {

@@ -39,6 +39,7 @@ from cli.container_log_spool import (
 )
 from cli.container_management_listener import (
     _managed_management_listener,
+    reject_listener_on_management_port,
     router_management_entrypoint,
 )
 from cli.container_run_command import (
@@ -79,6 +80,7 @@ from cli.sr_bench_runtime import (
     bench_command_identity,
     dashboard_bench_env,
     prepare_bench_runtime,
+    with_workload_database,
 )
 from cli.storage_secrets import (
     STORAGE_SECRET_ENV_NAMES,
@@ -165,7 +167,13 @@ def container_start_vllm_sr(
         dashboard=not minimal and (services is None or "dashboard" in services),
     )
     router_secret_values.update(router_credential)
-    bench_runtime = None if minimal else prepare_bench_runtime(config_dir, stack_layout)
+    bench_runtime = (
+        None
+        if minimal
+        else with_workload_database(
+            prepare_bench_runtime(config_dir, stack_layout), stack_layout
+        )
+    )
     if runs_envoy(gateway):
         _render_split_envoy_config(
             runtime_paths["effective_config_path"],
@@ -374,16 +382,9 @@ def _runtime_container_specs(
     management_listener = _managed_management_listener(
         runtime_paths["effective_config_path"], stack_layout
     )
-    listener_host_ports = {
-        stack_layout.host_port(
-            listener["port"],
-            name=f"listener {listener.get('name', 'unknown')} host port",
-        )
-        for listener in listeners
-        if listener.get("port")
-    }
-    if management_listener["host_port"] in listener_host_ports:
-        raise ValueError("management API host port conflicts with a listener host port")
+    reject_listener_on_management_port(
+        management_listener["port"], listeners, stack_layout
+    )
     setup_mode = str(common_env.get("VLLM_SR_SETUP_MODE", "")).lower() == "true"
     inherited_sensitive_env = _sensitive_runtime_env_names(common_env, runtime_paths)
     backend_tls_mounts = _backend_tls_mounts(

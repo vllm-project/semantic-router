@@ -1,7 +1,7 @@
 ---
 title: "d3-turbo"
 sidebar_label: "d3-turbo"
-sidebar_position: 8
+sidebar_position: 9
 description: "A 27B Decision 3.0 model that reads a request's input once and answers every question from that reading, so asking many questions about one input costs little more than asking one."
 custom_edit_url: null
 ---

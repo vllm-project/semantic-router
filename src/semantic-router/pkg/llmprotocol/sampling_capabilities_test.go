@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -58,6 +59,74 @@ func TestProjectUnsupportedSamplingDropsOnlyDeclaredControls(t *testing.T) {
 	}
 	if _, diagnostics := ProjectUnsupportedSampling(Request{}, Capabilities(CapabilitySamplingMinP, CapabilitySamplingLogitBias), OpenAIChatV1); diagnostics != nil {
 		t.Fatalf("a request without the controls reported %+v", diagnostics)
+	}
+}
+
+// The format projection leaves out each optional sampling control the request
+// asks for and the target API cannot carry, says which API lacks it, and
+// keeps what the API carries, explicit zero penalties (which ask for nothing)
+// and the source request.
+func TestProjectSamplingForFormatDropsWhatTheAPICannotCarry(t *testing.T) {
+	seed, topK, penalty, zero, repetition, minP := int64(7), int64(40), 0.5, 0.0, 1.1, 0.05
+	request := Request{
+		Generation: 2,
+		Trusted:    TrustedMetadata{SourceFormat: OpenAIChatV1},
+		Sampling: Sampling{
+			Seed: &seed, TopK: &topK, FrequencyPenalty: &penalty, PresencePenalty: &zero,
+			RepetitionPenalty: &repetition, MinP: &minP, LogitBias: map[string]float64{"42": -100},
+			Stop: []string{"\n\n"},
+		},
+	}
+	carries := Capabilities(CapabilitySamplingTopK, CapabilityStopSequences)
+	projected, diagnostics := ProjectSamplingForFormat(request, carries, AnthropicMessagesV1)
+	var fields []string
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Action != DiagnosticDropped || diagnostic.Source != OpenAIChatV1 || diagnostic.Target != AnthropicMessagesV1 ||
+			diagnostic.Reason != "Anthropic Messages has no "+diagnostic.Field+" control" {
+			t.Fatalf("diagnostic = %+v", diagnostic)
+		}
+		fields = append(fields, diagnostic.Field)
+	}
+	want := []string{"seed", "frequency_penalty", "presence_penalty", "repetition_penalty", "min_p", "logit_bias"}
+	if !reflect.DeepEqual(fields, want) {
+		t.Fatalf("dropped %v, want %v", fields, want)
+	}
+	kept := projected.Sampling
+	if kept.Seed != nil || kept.FrequencyPenalty != nil || kept.RepetitionPenalty != nil || kept.MinP != nil || kept.LogitBias != nil ||
+		kept.TopK == nil || len(kept.Stop) != 1 || projected.Generation != request.Generation+1 {
+		t.Fatalf("projected = %+v (generation %d)", kept, projected.Generation)
+	}
+	if !carries.Contains(RequiredCapabilities(projected)) {
+		t.Fatalf("the projected request still requires %v", RequiredCapabilities(projected).Names())
+	}
+	if request.Sampling.Seed == nil || request.Sampling.MinP == nil {
+		t.Fatalf("the source request lost its controls: %+v", request.Sampling)
+	}
+
+	quiet := Request{Sampling: Sampling{FrequencyPenalty: &zero, PresencePenalty: &zero}}
+	if _, diagnostics := ProjectSamplingForFormat(quiet, carries, AnthropicMessagesV1); diagnostics != nil {
+		t.Fatalf("zero penalties ask for nothing, yet %+v", diagnostics)
+	}
+	if _, diagnostics := ProjectSamplingForFormat(request, Capabilities(CapabilitySamplingSeed, CapabilitySamplingTopK,
+		CapabilitySamplingPenalties, CapabilityRepetitionPenalty, CapabilitySamplingMinP, CapabilitySamplingLogitBias,
+		CapabilityStopSequences), OpenAIChatV1); diagnostics != nil {
+		t.Fatalf("an API that carries every control dropped %+v", diagnostics)
+	}
+}
+
+// Messages carries top_k but not -1, the value that turns it off; without a
+// top_k Messages samples as -1 asks, so the projection leaves it out there.
+func TestProjectSamplingForFormatDropsTopKOffForMessagesOnly(t *testing.T) {
+	off := int64(-1)
+	request := Request{Trusted: TrustedMetadata{SourceFormat: OpenAIChatV1}, Sampling: Sampling{TopK: &off}}
+	topK := Capabilities(CapabilitySamplingTopK)
+	projected, diagnostics := ProjectSamplingForFormat(request, topK, AnthropicMessagesV1)
+	if projected.Sampling.TopK != nil || len(diagnostics) != 1 || diagnostics[0].Field != "top_k" ||
+		!strings.Contains(diagnostics[0].Reason, "cannot carry top_k=-1") {
+		t.Fatalf("Messages: top_k %v, diagnostics %+v", projected.Sampling.TopK, diagnostics)
+	}
+	if projected, diagnostics := ProjectSamplingForFormat(request, topK, OpenAIChatV1); projected.Sampling.TopK == nil || diagnostics != nil {
+		t.Fatalf("Chat Completions carries top_k=-1: %v, %+v", projected.Sampling.TopK, diagnostics)
 	}
 }
 

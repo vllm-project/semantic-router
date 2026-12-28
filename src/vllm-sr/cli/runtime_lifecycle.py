@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable
 
+from cli.api_registry import ALIASES
 from cli.consts import (
     DEFAULT_API_PORT,
     DEFAULT_LISTENER_PORT,
@@ -41,6 +42,17 @@ ServiceStarter = Callable[[], tuple[int, str, str]]
 
 # curl -f exits with this code when the server answered with an HTTP error.
 CURL_HTTP_ERROR = 22
+
+# Container runtimes word a host-port publish failure differently. Docker Desktop
+# on Windows reports "ports are not available" also when the port is merely inside
+# a range the OS reserves, with nothing listening on it.
+_HOST_PORT_BIND_FAILURE = re.compile(
+    r"ports are not available"
+    r"|port is already allocated"
+    r"|address already in use"
+    r"|bind: an attempt was made to access a socket",
+    re.IGNORECASE,
+)
 
 
 def log_startup_banner(
@@ -134,18 +146,21 @@ def start_observability_stack(
     _start_named_service(
         "Jaeger",
         lambda: container_start_jaeger(shared_network_name, stack_layout=stack_layout),
+        host_ports=(stack_layout.jaeger_otlp_port, stack_layout.jaeger_ui_port),
     )
     _start_named_service(
         "Prometheus",
         lambda: container_start_prometheus(
             shared_network_name, config_dir, stack_layout=stack_layout
         ),
+        host_ports=(stack_layout.prometheus_port,),
     )
     _start_named_service(
         "Grafana",
         lambda: container_start_grafana(
             shared_network_name, config_dir, stack_layout=stack_layout
         ),
+        host_ports=(stack_layout.grafana_port,),
     )
 
     env_vars.update(
@@ -548,12 +563,41 @@ def _grafana_access_hint(
     return f"{stack_layout.dashboard_url}/monitoring"
 
 
-def _start_named_service(service_name: str, starter: ServiceStarter) -> None:
+def _start_named_service(
+    service_name: str, starter: ServiceStarter, host_ports: tuple[int, ...] = ()
+) -> None:
     return_code, _stdout, stderr = starter()
     if return_code != 0:
         log.error(f"Failed to start {service_name}: {stderr}")
+        hint = _host_port_bind_hint(service_name, host_ports, stderr)
+        if hint:
+            log.error(hint)
         raise SystemExit(1)
     log.info(f"{service_name} started successfully")
+
+
+def _host_port_bind_hint(
+    service_name: str, host_ports: tuple[int, ...], stderr: str | None
+) -> str | None:
+    """Explain a host-port publish failure in terms the user can act on.
+
+    The runtime's own message names neither the cause nor a way out, and a
+    connect-based preflight cannot catch a Windows-reserved port because nothing
+    listens there, so the explanation has to come after the failure.
+    """
+    if not host_ports or not _HOST_PORT_BIND_FAILURE.search(stderr or ""):
+        return None
+    noun = "port" if len(host_ports) == 1 else "ports"
+    ports = ", ".join(str(port) for port in host_ports)
+    return (
+        f"{service_name} could not publish host {noun} {ports}. Another process "
+        f"may hold it, or on Windows (Docker Desktop or WSL) the {noun} may sit "
+        "in a range the OS reserves although nothing listens there: list those "
+        "ranges with `netsh interface ipv4 show excludedportrange protocol=tcp`; "
+        "they can change after a reboot. Set VLLM_SR_PORT_OFFSET to move every "
+        "host port of this stack, or serve with --minimal to skip Jaeger, "
+        "Prometheus and Grafana."
+    )
 
 
 def _wait_for_setup_dashboard(
@@ -661,6 +705,17 @@ def _takes_keys(listener) -> bool:
     return bool(listener.get("api_keys") or listener.get("api_key_files"))
 
 
+def _chat_listener(listeners):
+    """The first listener serving chat_completions; one without apis serves it."""
+    for listener in listeners:
+        apis = listener.get("apis")
+        if apis is None or any(
+            ALIASES.get(name, name) == "chat_completions" for name in apis
+        ):
+            return listener
+    return None
+
+
 def _published_native_model(listeners):
     """The first listener serving the systemone API, and the first model it names (None for every model)."""
     for listener in listeners:
@@ -707,16 +762,22 @@ def _print_curl_example(
     if _routing_disabled(config):
         _print_native_curl_example(listeners, stack_layout)
         return
-    if not listeners:
+    listener = _chat_listener(listeners)
+    if listener is None:
         return
-    first_port = listeners[0].get("port", DEFAULT_LISTENER_PORT)
-    if isinstance(first_port, int):
-        first_port += stack_layout.port_offset
+    port = listener.get("port", DEFAULT_LISTENER_PORT)
+    if isinstance(port, int):
+        port += stack_layout.port_offset
+    scheme = "https" if listener.get("tls") else "http"
 
     echo()
     heading("Try it")
-    echo(f"  curl -v http://localhost:{first_port}/v1/chat/completions \\")
+    if _takes_keys(listener):
+        echo("  Set VLLM_SR_API_KEY to a key permitted by this listener.")
+    echo(f"  curl -v {scheme}://localhost:{port}/v1/chat/completions \\")
     echo('    -H "Content-Type: application/json" \\')
+    if _takes_keys(listener):
+        echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '{")
     model_json = json.dumps(_example_model(config)).replace("'", "'\"'\"'")
     echo(f'      "model": {model_json},')

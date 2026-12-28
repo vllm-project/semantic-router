@@ -167,6 +167,20 @@ var _ = Describe("Manager store listing", func() {
 			Expect(storeIDs(stores)).To(Equal([]string{created[1].ID, created[0].ID}))
 		})
 
+		It("should return the page immediately before the cursor in both sort orders", func() {
+			store, err := mgr.CreateStore(ctx, CreateStoreRequest{Name: "list-test"})
+			Expect(err).NotTo(HaveOccurred())
+			created = append(created, store)
+			setStoreCreatedAt(mgr, created)
+
+			desc := mgr.ListStores(ListStoresParams{Order: "desc", Limit: 2, Before: created[1].ID})
+			asc := mgr.ListStores(ListStoresParams{Order: "asc", Limit: 2, Before: created[4].ID})
+			Expect(map[string][]string{"desc": storeIDs(desc), "asc": storeIDs(asc)}).To(Equal(map[string][]string{
+				"desc": {created[3].ID, created[2].ID},
+				"asc":  {created[2].ID, created[3].ID},
+			}))
+		})
+
 		It("should respect before cursor in sorted order", func() {
 			stores := mgr.ListStores(ListStoresParams{Before: created[2].ID})
 			Expect(storeIDs(stores)).To(Equal([]string{created[4].ID, created[3].ID}))

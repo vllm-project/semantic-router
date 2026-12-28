@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, test, routeActiveConfig } from './support/compiler'
 
 // Uses the production Go compiler through its HTTP handler; only server data is a fixture.
 // A context signal saves without a model deployment; a domain signal needs one.
@@ -34,7 +34,7 @@ recipes:
 
 const openBuilder = async (page: Page) => {
   await mockAuthenticatedAppShell(page)
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await routeActiveConfig(page, config)
   await page.goto('/builder')
 }
 
@@ -83,4 +83,33 @@ test('deletes Builder entities whose headers need quotes', async ({ page }) => {
   await signal.click()
   await page.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(signal).toHaveCount(0)
+})
+
+test('does not report successful Builder copies when clipboard access fails', async ({ page }) => {
+  await openBuilder(page)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw new DOMException('Permission denied', 'NotAllowedError')
+        },
+      },
+    })
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: () => false,
+    })
+  })
+
+  await page.getByRole('button', { name: 'More editor actions' }).click()
+  await page.getByRole('menuitem', { name: 'Copy DSL' }).click()
+  const copyErrors = page.getByText('Could not copy to clipboard.', { exact: true })
+  await expect(copyErrors).toHaveCount(1)
+  await expect(page.getByText('DSL copied', { exact: true })).toHaveCount(0)
+
+  await page.getByRole('radio', { name: 'YAML', exact: true }).click()
+  const copyYaml = page.getByRole('button', { name: 'Copy YAML', exact: true })
+  await copyYaml.click()
+  await expect(copyErrors).toHaveCount(2)
 })

@@ -1,0 +1,155 @@
+"""Keep the router's per-request signal values as offline routing evidence.
+
+The router replay record already carries what a routing signature needs: the
+matched decision, the selected model, the observed duration and the signal
+values the decision model produced. The window signature only reads the wire
+shape, so it cannot replay edits on choice, score or projection signals.
+
+This module normalizes those records into one deterministic packet. A record
+that did not carry a field is reported as excluded with a reason instead of
+being treated as an observed value.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+SCHEMA = "recipe-lab-signal-evidence-v1"
+
+SIGNAL_LISTS = (
+    "keyword",
+    "domain",
+    "fact_check",
+    "user_feedback",
+    "turn_relation",
+    "language",
+    "context",
+    "complexity",
+    "modality",
+    "authz",
+    "jailbreak",
+    "safety",
+    "pii",
+    "conversation",
+    "metadata",
+    "input_modality",
+    "agent",
+    "decision",
+)
+
+
+def load_records(path):
+    """Read replay records from a JSON array or a JSONL file."""
+    raw = Path(path).read_text(encoding="utf-8")
+    stripped = raw.strip()
+    if not stripped:
+        return []
+    if stripped.startswith("["):
+        data = json.loads(stripped)
+        if not isinstance(data, list):
+            raise ValueError("replay file must hold a JSON array or JSONL objects")
+        return [row for row in data if isinstance(row, dict)]
+    records = []
+    for raw_line in stripped.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("replay JSONL lines must be objects")
+        records.append(row)
+    return records
+
+
+def _signal_lists(record):
+    signals = record.get("signals")
+    if not isinstance(signals, dict):
+        return {}
+    kept = {}
+    for key in SIGNAL_LISTS:
+        value = signals.get(key)
+        if isinstance(value, list) and value:
+            kept[key] = [item for item in value if isinstance(item, str)]
+    return {key: kept[key] for key in sorted(kept)}
+
+
+def _float_map(record, key):
+    value = record.get(key)
+    if not isinstance(value, dict):
+        return {}
+    kept = {}
+    for name, score in value.items():
+        if (
+            isinstance(name, str)
+            and isinstance(score, (int, float))
+            and not isinstance(score, bool)
+        ):
+            kept[name] = float(score)
+    return {name: kept[name] for name in sorted(kept)}
+
+
+def _exclusion(record):
+    state = record.get("lifecycle_state")
+    if isinstance(state, str) and state and state != "completed":
+        return f"lifecycle_{state}"
+    if not record.get("decision"):
+        return "no_decision"
+    if not record.get("selected_model"):
+        return "no_selected_model"
+    duration = record.get("duration_ms")
+    if type(duration) is not int or duration < 0:
+        return "no_duration"
+    return None
+
+
+def normalize(records):
+    """Return one packet with the observed routing facts per request."""
+    rows, excluded, seen = [], {}, set()
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("replay record must be an object")
+        request_id = record.get("request_id")
+        if not isinstance(request_id, str) or not request_id:
+            raise ValueError("replay record lacks a request_id")
+        if request_id in seen:
+            raise ValueError(f"duplicate request_id {request_id!r}")
+        seen.add(request_id)
+        reason = _exclusion(record)
+        if reason is not None:
+            excluded[reason] = excluded.get(reason, 0) + 1
+            continue
+        rows.append(
+            {
+                "request_id": request_id,
+                "decision": record["decision"],
+                "decision_priority": record.get("decision_priority"),
+                "selected_model": record["selected_model"],
+                "duration_ms": record["duration_ms"],
+                "signals": _signal_lists(record),
+                "signal_values": _float_map(record, "signal_values"),
+                "projections": sorted(
+                    item
+                    for item in (record.get("projections") or [])
+                    if isinstance(item, str)
+                ),
+                "projection_scores": _float_map(record, "projection_scores"),
+            }
+        )
+    rows.sort(key=lambda row: row["request_id"])
+    return {
+        "schema": SCHEMA,
+        "requests": rows,
+        "coverage": {
+            "records": len(records),
+            "included": len(rows),
+            "excluded": {key: excluded[key] for key in sorted(excluded)},
+        },
+    }
+
+
+def write(packet, path):
+    """Write the packet with a stable key order and one trailing newline."""
+    text = json.dumps(packet, indent=2, ensure_ascii=False, sort_keys=True)
+    Path(path).write_text(text + "\n", encoding="utf-8")
+    return path

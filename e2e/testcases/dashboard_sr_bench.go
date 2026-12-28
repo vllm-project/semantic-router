@@ -17,6 +17,54 @@ import (
 
 const srBenchAPI = "/api/sr-bench/v1"
 
+func validateSrBenchCatalog(version string, benchmarks []map[string]any) error {
+	if version != "sr-bench-1.0" {
+		return fmt.Errorf(
+			"unexpected sr-bench catalog: version=%q benchmarks=%d",
+			version,
+			len(benchmarks),
+		)
+	}
+
+	requiredIDs := []string{
+		"mmlu-pro",
+		"gpqa-diamond",
+		"hle",
+		"livecodebench",
+		"scicode",
+		"terminal-bench-2.1",
+		"simpleqa-verified",
+		"arc-agi-2",
+		"tau3",
+	}
+
+	found := make(map[string]bool, len(benchmarks))
+	for _, benchmark := range benchmarks {
+		id, ok := benchmark["id"].(string)
+		if ok {
+			found[id] = true
+		}
+	}
+
+	var missing []string
+	for _, id := range requiredIDs {
+		if !found[id] {
+			missing = append(missing, id)
+		}
+	}
+
+	if len(missing) > 0 {
+		return fmt.Errorf(
+			"unexpected sr-bench catalog: missing required benchmarks %v (version=%q benchmarks=%d)",
+			missing,
+			version,
+			len(benchmarks),
+		)
+	}
+
+	return nil
+}
+
 type dashboardBenchRun struct {
 	ID       string `json:"id"`
 	Status   string `json:"status"`
@@ -60,8 +108,8 @@ func testDashboardSrBench(ctx context.Context, client *kubernetes.Clientset, opt
 	if err = srBenchJSON(ctx, httpClient, http.MethodGet, base+srBenchAPI+"/catalog", token, nil, &catalog, http.StatusOK); err != nil {
 		return err
 	}
-	if catalog.Version != "sr-bench-1.0" || len(catalog.Benchmarks) != 9 {
-		return fmt.Errorf("unexpected sr-bench catalog: version=%q benchmarks=%d", catalog.Version, len(catalog.Benchmarks))
+	if err = validateSrBenchCatalog(catalog.Version, catalog.Benchmarks); err != nil {
+		return err
 	}
 	run, evidence, err := executeVerifiedSrBench(ctx, httpClient, base, token)
 	if err != nil {

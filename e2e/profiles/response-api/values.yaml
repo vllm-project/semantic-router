@@ -67,6 +67,37 @@ config:
             provider: vllm
             endpoint: provider-mocker.default.svc.cluster.local:8000
             weight: 1
+      # A hosted model behind an OpenAI-compatible gateway that reads OpenAI's
+      # reasoning_effort (protocol-codec-reasoning-effort-policy).
+      - name: mock/effort-gateway
+        reasoning:
+          family: gpt-6-astra
+        backend_refs:
+          - name: effort-gateway
+            provider: openai-compatible
+            endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1
+            reasoning_transport: top_level_effort
+            weight: 1
+        capabilities: [chat]
+      # Two Claude-like Messages models: provider-mocker signs each one's
+      # thinking and answers an empty 500 to thinking another model signed
+      # (protocol-codec-foreign-thinking).
+      - name: mock/claude-opus
+        api_format: anthropic
+        backend_refs:
+          - name: anthropic-fixture
+            provider: anthropic
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+        capabilities: [chat]
+      - name: mock/claude-fable
+        api_format: anthropic
+        backend_refs:
+          - name: anthropic-fixture
+            provider: anthropic
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+        capabilities: [chat]
       # The hosted image_generation operation is expressible on the Responses
       # wire only, so this card names a Responses-capable backend. The chat-wire
       # cards above deliberately stay without it: the dispatch must reject the
@@ -112,9 +143,40 @@ config:
             endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1
             auth:
               api_key_env: VSR_E2E_OPENAI_API_KEY
+  entrypoints:
+    - model_names: [vllm-sr/auto]
+      recipe: default
+      default: true
+    - model_names: [vllm-sr/auto-own-effort]
+      recipe: default
+      reasoning_effort_policy: when_client_unset
   recipes:
     - name: default
       decisions:
+        - name: reasoning_budget_projection_decision
+          description: Exercise the neutral reasoning budget at the vLLM Chat provider boundary.
+          priority: 115
+          rules:
+            operator: AND
+            conditions:
+              - type: keyword
+                name: reasoning_budget_projection_probe
+          modelRefs:
+            - model: openai/gpt-oss-20b
+              use_reasoning: true
+              reasoning_effort: medium
+        - name: reasoning_effort_route_decision
+          description: Send a route's effort to a gateway that reads OpenAI's reasoning_effort, unless the client set its own.
+          priority: 114
+          rules:
+            operator: AND
+            conditions:
+              - type: keyword
+                name: reasoning_effort_route_probe
+          modelRefs:
+            - model: mock/effort-gateway
+              use_reasoning: true
+              reasoning_effort: high
         - name: reasoning_summary_template_decision
           description: Exercise Responses summary projection through a chat template provider transport.
           priority: 110
@@ -184,6 +246,14 @@ config:
               use_reasoning: false
       signals:
         keywords:
+          - name: reasoning_budget_projection_probe
+            operator: OR
+            keywords:
+              - "__mock_vllm_reasoning_budget__"
+          - name: reasoning_effort_route_probe
+            operator: OR
+            keywords:
+              - "__mock_reasoning_effort_route__"
           - name: reasoning_summary_template_probe
             operator: OR
             keywords:

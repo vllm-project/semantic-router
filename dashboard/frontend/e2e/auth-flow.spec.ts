@@ -107,7 +107,7 @@ const redactedReplayRecordWithDetailedToolTrace = {
   },
 }
 
-const SIGN_IN_HEADING = 'Sign in to Semantic Router'
+const SIGN_IN_HEADING = 'Welcome back'
 const isHome = (url: URL) => url.pathname === '/'
 
 test.describe('Dashboard auth flow', () => {
@@ -143,17 +143,17 @@ test.describe('Dashboard auth flow', () => {
     })
 
     await page.goto('/login')
-    const continueButton = page.getByRole('button', { name: 'Continue' })
+    const signInButton = page.getByRole('button', { name: 'Sign in', exact: true })
     const emailInput = page.getByLabel('Email')
     const passwordInput = page.getByLabel('Password')
-    await continueButton.scrollIntoViewIfNeeded()
+    await signInButton.scrollIntoViewIfNeeded()
     await expect(emailInput).toBeVisible()
     await expect(emailInput).toHaveAttribute('name', 'email')
     await expect(emailInput).toHaveAttribute('autocomplete', 'username')
     await expect(passwordInput).toBeVisible()
     await expect(passwordInput).toHaveAttribute('name', 'password')
     await expect(passwordInput).toHaveAttribute('autocomplete', 'current-password')
-    await expect(continueButton).toBeVisible()
+    await expect(signInButton).toBeVisible()
   })
 
   test('redirects unauthenticated protected routes to login', async ({ page }) => {
@@ -313,7 +313,7 @@ test.describe('Dashboard auth flow', () => {
     await page.goto('/login')
     await page.getByPlaceholder('you@example.com').fill('admin@example.com')
     await page.getByPlaceholder('••••••••').fill('secret-password')
-    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page).toHaveURL(isHome, { timeout: 12000 })
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible()
     await expect.poll(() => settingsSessionObserved).toBe(true)
@@ -701,7 +701,7 @@ test.describe('Dashboard auth flow', () => {
 
     await page.getByPlaceholder('you@example.com').fill('admin@example.com')
     await page.getByPlaceholder('••••••••').fill('secret-password')
-    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page).toHaveURL(/\/observe\/status$/, { timeout: 12000 })
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible()
   })
@@ -731,11 +731,13 @@ test.describe('Dashboard auth flow', () => {
       }
       await page.getByLabel('Password', { exact: true }).fill('future-password')
       const submit = page.getByRole('button', {
-        name: bootstrap ? 'Create admin and continue' : 'Continue',
+        name: bootstrap ? 'Create admin and continue' : 'Sign in',
         exact: true,
       })
       await submit.click()
-      await expect(page.getByText('Session service unavailable', { exact: true })).toBeVisible()
+      // Sign-in answers a server failure in a few words of its own; bootstrap shows the server's.
+      const failure = bootstrap ? 'Session service unavailable' : 'Couldn’t sign in. Try again.'
+      await expect(page.getByText(failure, { exact: true })).toBeVisible()
       await expect(submit).toBeEnabled()
       await submit.click()
       await expect.poll(() => attempts).toBe(2)
@@ -758,7 +760,7 @@ test.describe('Dashboard auth flow', () => {
     await page.goto('/login')
     await expect(page).toHaveURL(isHome)
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0)
   })
 
   test('setup mode keeps authenticated users on the setup wizard', async ({ page }) => {
@@ -892,10 +894,9 @@ test.describe('Dashboard auth flow', () => {
       .locator('summary')
       .filter({ hasText: /^fetch_price result$/ })
       .click()
-    await expect(trace.getByText('Arguments hidden for this role')).toBeVisible()
-    await expect(trace.getByText('Result hidden · succeeded')).toBeVisible()
-    // the user's prompt and the final answer
-    await expect(trace.getByText('Content hidden for this role')).toHaveCount(2)
+    await expect(trace.getByText('Content hidden · succeeded', { exact: true })).toBeVisible()
+    // the tool call's arguments, the user's prompt and the final answer
+    await expect(trace.getByText('Content hidden', { exact: true })).toHaveCount(3)
     await expect(page.getByText(/NVDA/)).toHaveCount(0)
     await expect(page.getByText('Confidential flow prompt 7A')).toHaveCount(0)
     await expect(page.getByText('Confidential tool result 7B')).toHaveCount(0)

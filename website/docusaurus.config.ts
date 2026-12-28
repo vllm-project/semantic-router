@@ -312,6 +312,25 @@ const movedDocs: { from: string[], to: string }[] = [
     from: ['model-runtime/reference'],
     to: 'model-runtime/reference/http-api',
   },
+  // Getting Started regrouped: the skill guide joined Install with an agent,
+  // and a third-party client's page left the docs.
+  {
+    from: ['installation/agent-skills'],
+    to: 'installation/agent',
+  },
+  {
+    from: ['installation/jev-duo-desktop-client'],
+    to: 'installation/agent-harness',
+  },
+  // Paths that shipped code still links to.
+  {
+    from: ['tutorials/observability/dashboard'],
+    to: 'tutorials/global/api-and-observability',
+  },
+  {
+    from: ['installation/k8s'],
+    to: 'installation/k8s/operator',
+  },
 ]
 
 // Pages the current docs dropped without a replacement. The v0.4 docs still
@@ -351,10 +370,15 @@ const config: Config = {
     locales: ['en', 'zh-Hans'],
     localeConfigs: {
       'en': { label: 'English', htmlLang: 'en-US' },
-      'zh-Hans': { label: '简体中文', htmlLang: 'zh-Hans' },
+      'zh-Hans': {
+        label: '简体中文',
+        htmlLang: 'zh-Hans',
+        baseUrl: '/zh-hans/',
+      },
     },
   },
 
+  onBrokenAnchors: 'throw',
   markdown: {
     mermaid: true,
     format: 'mdx',
@@ -471,7 +495,6 @@ const config: Config = {
     // Publishes every published blog post as global data so the blog list page can
     // search the whole archive instead of just the posts on the current page.
     blogSearchIndexPlugin,
-    require.resolve('./src/plugins/recipeDiscovery.cjs'),
     [
       '@docusaurus/plugin-client-redirects',
       {
@@ -483,6 +506,10 @@ const config: Config = {
           {
             from: '/blog/multi-objective-mom-on-amd-developer-cloud',
             to: '/docs/overview/mom-model-family',
+          },
+          {
+            from: '/docs',
+            to: '/docs/intro',
           },
           ...movedDocs.map(({ from, to }) => ({
             from: from.flatMap(path => [`/docs/${path}`, `/docs/next/${path}`]),
@@ -503,6 +530,8 @@ const config: Config = {
         },
       },
     ],
+    // Opens images in blog posts and docs larger on click or tap (themeConfig.zoom).
+    'docusaurus-plugin-image-zoom',
   ],
 
   themeConfig: {
@@ -593,15 +622,7 @@ const config: Config = {
           items: [
             {
               label: 'Recipes',
-              to: '/recipes',
-            },
-            {
-              label: 'Model Hub',
-              to: '/models',
-            },
-            {
-              label: 'Leaderboard',
-              to: '/community/contributors',
+              href: 'https://recipes.vllm-sr.ai',
             },
             {
               label: 'GitHub',
@@ -611,10 +632,6 @@ const config: Config = {
               label: 'Hugging Face',
               href: 'https://huggingface.co/vllm-sr',
             },
-            {
-              label: 'Discussions',
-              href: 'https://github.com/vllm-project/semantic-router/discussions',
-            },
             // The locale dropdown above gives up its place from 997px to
             // 1339px; shell.css shows these links only in that range.
             {
@@ -622,12 +639,6 @@ const config: Config = {
               className: 'nav-locale-more',
             },
           ],
-        },
-        {
-          label: 'System Duo',
-          href: 'https://app.vllm-sr.ai/',
-          className: 'nav-dashboard-cta',
-          position: 'right',
         },
       ],
     },
@@ -643,7 +654,7 @@ const config: Config = {
             },
             {
               label: 'Quick Start',
-              to: '/docs/installation',
+              to: '/docs/installation/quickstart',
             },
             {
               label: 'Contributor Guide',
@@ -721,6 +732,12 @@ const config: Config = {
       // navbar button a three-way cycle; the swizzle in
       // `src/theme/Navbar/ColorModeToggle` keeps it at two states.
       respectPrefersColorScheme: true,
+    },
+    zoom: {
+      // An image inside a link keeps the link's click.
+      selector: '.markdown img:not(a img)',
+      background: { light: 'rgba(255, 255, 255, 0.96)', dark: 'rgba(12, 14, 20, 0.96)' },
+      config: { margin: 24, scrollOffset: 40 },
     },
     mermaid: {
       theme: {

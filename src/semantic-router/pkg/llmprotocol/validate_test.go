@@ -3,6 +3,7 @@ package llmprotocol
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -231,7 +232,7 @@ func TestValidateRequestReasoningModesAreUnambiguous(t *testing.T) {
 
 func TestValidateRequestReasoningDisplayIsModeScoped(t *testing.T) {
 	limits := DefaultPolicy().Limits
-	for _, mode := range []ReasoningMode{ReasoningModeEnabled, ReasoningModeAdaptive} {
+	for _, mode := range []ReasoningMode{"", ReasoningModeEnabled, ReasoningModeAdaptive} {
 		for _, display := range []string{"summarized", "omitted", "updates"} {
 			request := validSemanticRequest()
 			request.ReasoningMode = mode
@@ -248,9 +249,6 @@ func TestValidateRequestReasoningDisplayIsModeScoped(t *testing.T) {
 		"unknown display": func(request *Request) {
 			request.ReasoningMode = ReasoningModeAdaptive
 			request.ReasoningDisplay = "verbose"
-		},
-		"display without reasoning": func(request *Request) {
-			request.ReasoningDisplay = "omitted"
 		},
 		"display with disabled reasoning": func(request *Request) {
 			request.ReasoningMode = ReasoningModeDisabled
@@ -396,6 +394,27 @@ func TestValidateRequestRejectsInvalidRoleToolAndBoundedFields(t *testing.T) {
 				t.Fatalf("invalid request was accepted: %+v", request)
 			}
 		})
+	}
+}
+
+func TestValidateRequestNamesTheToolCountAndLimit(t *testing.T) {
+	limits := DefaultPolicy().Limits
+	request := validSemanticRequest()
+	tool := request.Tools[0]
+	request.Tools = nil
+	for index := range limits.Tools + 1 {
+		tool.Name = fmt.Sprintf("tool_%d", index)
+		request.Tools = append(request.Tools, tool)
+	}
+	err := ValidateRequest(request, limits)
+	var protocolError *ProtocolError
+	if !errors.As(err, &protocolError) || protocolError.Code != "tools_limit" ||
+		protocolError.Message != fmt.Sprintf("tool limit exceeded: the request declares %d tools, and the Router accepts at most %d", MaxRequestTools+1, MaxRequestTools) {
+		t.Fatalf("refusal = %v", err)
+	}
+	request.Tools = request.Tools[:limits.Tools]
+	if err := ValidateRequest(request, limits); err != nil {
+		t.Fatalf("a request with %d tools was refused: %v", limits.Tools, err)
 	}
 }
 
@@ -626,4 +645,49 @@ func TestValidateRequestTakesAHarnessToolsLongDescription(t *testing.T) {
 	if err := ValidateRequest(request, limits); err == nil {
 		t.Fatal("a description over the limit was accepted")
 	}
+}
+
+// A gateway carries Gemini's thought signature in the tool-call id, in some
+// 440 to several thousand bytes. A call and its result with such an id must
+// pass, as a reply carrying the call must, while ids over their own limit and
+// other identifiers over the identifier limit must not.
+func TestValidateToolCallIDsHaveTheirOwnLimit(t *testing.T) {
+	limits := DefaultPolicy().Limits
+	exchange := func(id string) Request {
+		request := validSemanticRequest()
+		request.Messages = append(request.Messages,
+			Message{Role: RoleAssistant, Content: []Content{{Kind: ContentToolCall, ToolCall: &ToolCall{ID: id, Name: "lookup", Arguments: `{}`}}}},
+			Message{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{CallID: id, Content: []Content{{Kind: ContentText, Text: "result"}}}}}},
+		)
+		return request
+	}
+	reply := func(id string) Response {
+		return Response{
+			Generation: 1, ID: "response", StopReason: StopToolCall,
+			Output: []OutputItem{{ID: "item", Role: RoleAssistant, Content: []Content{
+				{Kind: ContentToolCall, ToolCall: &ToolCall{ID: id, Name: "lookup", Arguments: `{}`}},
+			}}},
+			Usage: Usage{State: UsageUnavailable},
+		}
+	}
+	signed := "call_" + strings.Repeat("CiQBjz1rX+9yT/v2", 256)
+	if len(signed) <= limits.IdentifierBytes {
+		t.Fatalf("the signed id has %d bytes, not more than the identifier limit", len(signed))
+	}
+	if err := ValidateRequest(exchange(signed), limits); err != nil {
+		t.Fatalf("a call and result with a signed id were refused: %v", err)
+	}
+	if err := ValidateResponse(reply(signed), limits); err != nil {
+		t.Fatalf("a reply with a signed id was refused: %v", err)
+	}
+
+	tooLong := strings.Repeat("s", limits.ToolCallIDBytes+1)
+	requireLLMProtocolErrorCode(t, ValidateRequest(exchange(tooLong), limits), "tool_call_limit")
+	request := exchange("call_1")
+	request.Messages[2].Content[0].ToolResult.CallID = tooLong
+	requireLLMProtocolErrorCode(t, ValidateRequest(request, limits), "tool_result_id_limit")
+	requireLLMProtocolErrorCode(t, ValidateResponse(reply(tooLong), limits), "tool_call_limit")
+	request = exchange("call_1")
+	request.PromptCacheKey = signed
+	requireLLMProtocolErrorCode(t, ValidateRequest(request, limits), "prompt_cache_key_limit")
 }

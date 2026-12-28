@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -35,6 +36,47 @@ import (
 	vllmv1alpha1 "github.com/vllm-project/semantic-router/operator/api/v1alpha1"
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
+
+// clusterDNSDomain returns the DNS domain of the cluster the Operator runs
+// in. Kubernetes renders the search list in /etc/resolv.conf as
+// "<namespace>.svc.<cluster-domain>", so the suffix after the first ".svc."
+// of any search entry is the cluster domain (e.g. "cluster.local").
+// Falls back to "cluster.local" when the file is missing or contains no
+// usable search entry.
+func clusterDNSDomain() string {
+	return clusterDNSDomainFromFile("/etc/resolv.conf")
+}
+
+// clusterDNSDomainFromFile is clusterDNSDomain with an injectable path so
+// tests can feed synthetic resolv.conf data.
+func clusterDNSDomainFromFile(path string) string {
+	const fallback = "cluster.local"
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fallback
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "search") {
+			continue
+		}
+		for _, field := range strings.Fields(strings.TrimPrefix(line, "search")) {
+			if idx := strings.Index(field, ".svc."); idx >= 0 {
+				if domain := field[idx+len(".svc."):]; domain != "" {
+					return domain
+				}
+			}
+		}
+	}
+	return fallback
+}
+
+// backendServiceFQDN returns the fully qualified DNS name of an in-cluster
+// Service: <name>.<namespace>.svc.<cluster-domain>.
+func backendServiceFQDN(name, namespace, domain string) string {
+	return fmt.Sprintf("%s.%s.svc.%s", name, namespace, domain)
+}
 
 // BackendEndpoint represents a discovered backend endpoint
 type BackendEndpoint struct {
@@ -98,7 +140,7 @@ func discoverKServeBackend(ctx context.Context, c client.Client, namespace strin
 		logger.Info("InferenceService URL", "url", statusURL)
 	}
 
-	address := fmt.Sprintf("%s.%s.svc.cluster.local", predictor.Name, predictor.Namespace)
+	address := backendServiceFQDN(predictor.Name, predictor.Namespace, clusterDNSDomain())
 
 	endpoint := &BackendEndpoint{
 		Address:  address,
@@ -158,6 +200,62 @@ func kservePortProtocol(port corev1.ServicePort, serviceName string) string {
 	}
 }
 
+// llamaStackDefaultPort is the port a Llama Stack server listens on by default.
+const llamaStackDefaultPort = 8321
+
+// llamaStackServicePort picks the Service port that serves Llama Stack
+// inference traffic. A port named for metrics is used only when no other port
+// qualifies. Among the rest the port with the strongest evidence wins, then
+// HTTPS over HTTP, then the one listed first. A non-TCP port, or a port of
+// another protocol such as gRPC, is never selected. It returns 0 when no port
+// qualifies.
+func llamaStackServicePort(service *corev1.Service) (int32, string) {
+	var bestPort int32
+	var bestRank [3]int
+	bestProtocol := "http"
+	for _, port := range service.Spec.Ports {
+		if port.Protocol != "" && port.Protocol != corev1.ProtocolTCP {
+			continue
+		}
+		protocol := kservePortProtocol(port, service.Name)
+		if protocol != "" && protocol != "http" && protocol != "https" {
+			continue
+		}
+		rank := [3]int{0, llamaStackPortEvidence(port, service.Name, protocol), 1}
+		if slices.Contains(strings.Split(port.Name, "-"), "metrics") {
+			rank[0] = 1
+		}
+		if protocol == "https" {
+			rank[2] = 0
+		} else {
+			protocol = "http"
+		}
+		if bestPort == 0 || slices.Compare(rank[:], bestRank[:]) < 0 {
+			bestPort, bestProtocol, bestRank = port.Port, protocol, rank
+		}
+	}
+	return bestPort, bestProtocol
+}
+
+// llamaStackPortEvidence ranks how strongly a port looks like the inference
+// port, strongest first: appProtocol, a protocol in the port name, the Llama
+// Stack default port, a protocol guessed from a well-known port number, none.
+func llamaStackPortEvidence(port corev1.ServicePort, serviceName, protocol string) int {
+	prefix, _, _ := strings.Cut(port.Name, "-")
+	switch {
+	case ptr.Deref(port.AppProtocol, "") != "":
+		return 0
+	case port.Name != serviceName && (prefix == "http" || prefix == "https"):
+		return 1
+	case port.Port == llamaStackDefaultPort:
+		return 2
+	case protocol != "":
+		return 3
+	default:
+		return 4
+	}
+}
+
 // discoverLlamaStackBackend discovers backend from Llama Stack services using labels
 func discoverLlamaStackBackend(ctx context.Context, c client.Client, namespace string, discoveryLabels map[string]string) (*BackendEndpoint, error) {
 	logger := log.FromContext(ctx)
@@ -190,16 +288,21 @@ func discoverLlamaStackBackend(ctx context.Context, c client.Client, namespace s
 		return nil, fmt.Errorf("service %s has no ports defined", service.Name)
 	}
 
-	port := service.Spec.Ports[0].Port
-	address := fmt.Sprintf("%s.%s.svc.cluster.local", service.Name, namespace)
+	// Prefer the port that declares HTTP(S) over Spec.Ports order, so a
+	// metrics port listed first is not used as the inference endpoint.
+	port, protocol := llamaStackServicePort(&service)
+	if port == 0 {
+		return nil, fmt.Errorf("service %s has no HTTP or HTTPS port", service.Name)
+	}
+	address := backendServiceFQDN(service.Name, namespace, clusterDNSDomain())
 
 	endpoint := &BackendEndpoint{
 		Address:  address,
 		Port:     port,
-		Protocol: "http",
+		Protocol: protocol,
 	}
 
-	logger.Info("Discovered Llama Stack backend", "address", address, "port", port, "service", service.Name)
+	logger.Info("Discovered Llama Stack backend", "address", address, "port", port, "protocol", protocol, "service", service.Name)
 	return endpoint, nil
 }
 
@@ -212,7 +315,7 @@ func discoverServiceBackend(ctx context.Context, serviceBackend *vllmv1alpha1.Se
 		namespace = defaultNamespace
 	}
 
-	address := fmt.Sprintf("%s.%s.svc.cluster.local", serviceBackend.Name, namespace)
+	address := backendServiceFQDN(serviceBackend.Name, namespace, clusterDNSDomain())
 
 	endpoint := &BackendEndpoint{
 		Address:  address,

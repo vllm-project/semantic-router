@@ -50,6 +50,22 @@ func TestCaptureRequestExtensions(t *testing.T) {
 	}
 }
 
+func TestCapturedExtensionPreservesJSONErrors(t *testing.T) {
+	engine := extensionTestEngine(extensionTestPolicy())
+	for _, test := range []struct {
+		name, body, code string
+	}{
+		{"missing closing brace", `{"vllm_xargs":1`, "invalid_json"},
+		{"wrong closing delimiter", `{"vllm_xargs":1]`, "invalid_json"},
+		{"second document", `{"vllm_xargs":1} {}`, "trailing_json"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIChatV1, []byte(test.body))
+			assertProtocolError(t, err, llmprotocol.ErrorInvalidRequest, test.code)
+		})
+	}
+}
+
 func TestDecodeRequestForMutationCarriesExtensionsAcrossRewrite(t *testing.T) {
 	engine := extensionTestEngine(extensionTestPolicy())
 	request, envelope, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIChatV1, extensionTestBody())
@@ -78,7 +94,8 @@ func TestDecodeRequestForMutationCarriesExtensionsAcrossRewrite(t *testing.T) {
 
 func TestReplayedBodyKeepsExtensionsByteIdentically(t *testing.T) {
 	engine := extensionTestEngine(extensionTestPolicy())
-	request, envelope, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIChatV1, extensionTestBody())
+	body := append(extensionTestBody(), '\n', '\t')
+	request, envelope, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIChatV1, body)
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -86,7 +103,7 @@ func TestReplayedBodyKeepsExtensionsByteIdentically(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	if !bytes.Equal(result.Body, extensionTestBody()) {
+	if !bytes.Equal(result.Body, body) {
 		t.Fatalf("replayed body drifted: %s", result.Body)
 	}
 }

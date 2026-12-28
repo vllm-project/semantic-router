@@ -42,11 +42,11 @@ translation:
 | `MODEL ...` | | Hub 仓库、内置模型名或本地包目录。多个模型共用一个进程。`MODEL@REVISION` 钉 revision。 |
 | `--models FILE` | | 用 models 文件代替 `MODEL` 参数。 |
 | `--revision SHA` | | 要加载的 40 位 commit，对一个 `MODEL` 生效。 |
-| `--device` | `auto` | `auto`，或带可选索引的加速器：`cpu`、`cuda[:N]`、`rocm[:N]`、`xpu[:N]`、`npu[:N]`、`mps`，或插件加的。 |
+| `--device` | `auto` | `auto`，或带可选索引的加速器：`cpu`、`cuda[:N]`、`rocm[:N]`、`xpu[:N]`、`npu[:N]`、`mps`，或插件加的。同一种加速器的 GPU 列表，例如 `cuda:0,cuda:1`，会把模型的层拆到这些 GPU 上（CUDA，Qwen3.5 骨干）。 |
 | `--host` | `127.0.0.1` | 监听地址。 |
 | `--port` | `8100` | 监听端口。 |
 | `--uds PATH` | | 监听 Unix socket，不走 TCP。 |
-| `--engine` | `auto` | 引擎插件：`auto`（首个能跑这个模型的，native 优先）、`native`（PyTorch）或 `onnxruntime`（`onnx` extra）。 |
+| `--engine` | `auto` | 引擎插件：`auto`（首个能跑这个模型的，native 优先）、`native`（PyTorch）、`onnxruntime`（`onnx` extra）或 `vllm`（`vllm` extra，CUDA）。 |
 | `--family` | 自动探测 | 强制指定模型家族插件。 |
 | `--served-model-name` | 模型名 | API 报告的模型 ID，对一个 `MODEL` 生效。 |
 | `--threads` | 全部核 | 进程的 CPU 线程数。ONNX Runtime 模型的每张图各跑一个至多这么多线程的池，大机器上值得设。 |
@@ -70,6 +70,8 @@ translation:
 | `--accept-licence ID` | | 接受受限许可证（可重复）。 |
 | `--log-level` | `info` | `debug`、`info`、`warning` 或 `error`。 |
 | `--autotune-cache DIR` | `$VLLM_SRUN_AUTOTUNE_CACHE` | 把编译好的 GPU kernel、以及没有记录选择的模型的 kernel 调优留在多次运行之间。内置模型在 MI300X 和 MI325X 上跑的是记录在案的选择，不调优。 |
+
+选项的值超出范围时，`serve` 在加载模型之前就拒绝，报错信息会指明是哪个选项。`--threads`、`--max-request-bytes` 和 `--max-bundle-tasks` 要大于零的整数，`--memory-budget` 要大于零的大小。`--max-queue`、`--max-queued-tokens`、`--result-cache-entries` 和以秒计的选项也接受零。`--threads`（全部核）和 `--memory-budget`（不设预算）要用默认值，就不带这个选项：`0` 会被拒绝。
 
 ## 其他命令 {#other-commands}
 

@@ -1,0 +1,41 @@
+# recipes.vllm-sr.ai, a Netlify site of its own with recipes/site as its base directory.
+# Production builds main through Netlify's Git integration, as the docs site does; PR previews
+# are requested with /netlify and uploaded by .github/workflows/recipes-site-preview.yml.
+# Automatic Deploy Previews and branch deploys stay off in the site's settings.
+#
+# Netlify builds production main only, on every commit as the docs site does: besides recipes/,
+# the build reads the logos, the model catalog, the runtime catalogs behind the decision models'
+# facts and the CLI that connect's matrix runs.
+[build]
+  command = "npm run build"
+  publish = "out"
+  ignore = 'if [ "$CONTEXT" = "production" ] && [ "$BRANCH" = "main" ]; then exit 1; else exit 0; fi'
+
+# Netlify installs requirements.txt (PyYAML, for recipes/tools/compose.py) and package.json's
+# lockfile before the command runs.
+[build.environment]
+  NODE_VERSION = "22"
+  PYTHON_VERSION = "3.12"
+  NEXT_TELEMETRY_DISABLED = "1"
+  # A static export (next.config.mjs): out/ is served as plain files, so the Next.js Runtime that
+  # Netlify would otherwise add to the build has nothing to do.
+  NETLIFY_NEXT_PLUGIN_SKIP = "true"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "SAMEORIGIN"
+
+[[headers]]
+  for = "/_next/static/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Composed configs open as text in the browser; the download button names the file.
+[[headers]]
+  for = "/configs/*"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+    Cache-Control = "public, max-age=300"

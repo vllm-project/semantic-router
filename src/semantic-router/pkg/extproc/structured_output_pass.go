@@ -48,12 +48,16 @@ func (e *structuredOutputCallError) Error() string {
 
 // planStructuredOutputPass is the pass of a primary dispatch the Router can
 // send the second call of itself: to a backend it knows the address of,
-// outside Looper, for a request that asks for one answer.
+// outside Looper, for a request that asks for one answer. OpenAI's own
+// Responses API holds only the final answer to the format, the contract the
+// pass keeps, and its ChatGPT login refuses a call that does not stream, so
+// that backend takes the tools and the format in one call.
 func planStructuredOutputPass(dispatch *providerDispatch, ctx *RequestContext) *structuredOutputPass {
 	request := ctx.SemanticRequest
 	if dispatch == nil || dispatch.backendAddress == "" || ctx.LooperRequest || request == nil ||
 		(request.CandidateCount != nil && *request.CandidateCount > 1) ||
-		!llmprotocol.StructuredOutputWithTools(*request) {
+		!llmprotocol.StructuredOutputWithTools(*request) ||
+		isOpenAIHostedResponses(dispatch.profile, dispatch.backendAddress, dispatch.targetFormat) {
 		return nil
 	}
 	return &structuredOutputPass{dispatch: dispatch}
@@ -64,21 +68,22 @@ func planStructuredOutputPass(dispatch *providerDispatch, ctx *RequestContext) *
 // format kept. What the format loses toward the backend joins the request's
 // diagnostics; the tool_choice none the call asks with is the Router's.
 func (r *OpenAIRouter) encodeStructuredOutputRequest(dispatch *providerDispatch, ctx *RequestContext) ([]byte, error) {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
-	format := dispatch.targetFormat
+	format, model := dispatch.targetFormat, dispatch.effectiveBackendModel()
 	request := llmprotocol.ConstrainedAnswerRequest(*ctx.SemanticRequest)
-	if policyErr := r.applyPromptCachePolicy(&request, ctx, format); policyErr != nil {
+	if policyErr := r.applyPromptCachePolicy(&request, ctx, format, model); policyErr != nil {
 		return nil, policyErr
 	}
 	request, _ = llmprotocol.ProjectToolChoiceNone(request, format)
-	request, diagnostics, err := r.projectRequestForBackendWithDiagnostics(request, dispatch.effectiveBackendModel(), format)
+	request, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, request, model, format)
 	if err != nil {
 		return nil, err
 	}
-	r.requestUnstoredOnCallerLogin(format, &request)
+	r.requestClientStore(ctx, format, &request)
+	r.applyAutomaticPromptCache(&request, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, request, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err

@@ -1,7 +1,11 @@
 # Repository tooling tests that do not require a running Router.
 
 test-calibration: $(HARNESS_VENV_DEPS) ## Test recipe probes and offline tuning tools
+	@if [ ! -x "$(AGENT_VENV)/bin/vllm-sr" ]; then \
+		"$(AGENT_PYTHON)" -m pip install -q -e "$(CURDIR)/src/vllm-sr"; \
+	fi
 	@PYTHONPATH="$(CURDIR)/tools/calibration:$(CURDIR)/tools/calibration/recipe$${PYTHONPATH:+:$${PYTHONPATH}}" \
+		RECIPE_LAB_VLLM_SR_BIN="$(AGENT_VENV)/bin/vllm-sr" \
 		"$(AGENT_PYTHON)" -m pytest tools/calibration/recipe tools/calibration/tuning/tests tools/calibration/systemone_auto/tests tools/recipe-lab/tests --ignore=tools/recipe-lab/tests/integration
 
 PROVIDER_MOCKER_VENV ?= $(CURDIR)/.agent-harness/provider-mocker
@@ -43,21 +47,49 @@ start-provider-mocker: provider-mocker-install ## Run the deterministic test bac
 bench-test-deps: $(HARNESS_VENV_DEPS) ## Install the bench package dependencies its reasoning and agent crew tests import
 	@"$(AGENT_PYTHON)" -m pip install --quiet -r bench/requirements.txt
 
-test-grounded-fusion-bench: $(HARNESS_VENV_DEPS) ## Test the grounded fusion DRACO loader, rubric judge and arm comparison offline
+test-grounded-fusion-bench: $(HARNESS_VENV_DEPS) vllm-sr-install-cli ## Test the grounded fusion DRACO loader, rubric judge and arm comparison offline
 	@"$(AGENT_PYTHON)" -m pytest -q bench/grounded_fusion
 
 # The real-tokenizer case downloads a Hugging Face tokenizer, so it stays a manual run.
 test-hallucination-bench: $(HARNESS_VENV_DEPS) ## Test hallucination trajectory loading and scoring without models
 	@"$(AGENT_PYTHON)" -m pytest -q bench/hallucination -k "not real_tokenizer"
 
-test-reasoning-bench: bench-test-deps ## Test reasoning-mode config patches and Router accounting offline
+test-reasoning-bench: bench-test-deps test-sr-bench-legacy-reasoning ## Test native reasoning diagnostics, config patches and Router accounting offline
 	@"$(AGENT_PYTHON)" -m pytest -q bench/reasoning
 
+LEGACY_REASONING_HOME ?= $(CURDIR)/.agent-harness/legacy-reasoning
+
+test-sr-bench-legacy-reasoning: vllm-sr-install-cli ## Test the pinned native catalog through the real subprocess bridge and local HTTP
+	@"$(AGENT_PYTHON)" -m pip install --quiet uv==0.12.5
+	@PATH="$(AGENT_VENV)/bin:$$PATH" SR_BENCH_HOME="$(LEGACY_REASONING_HOME)" "$(AGENT_PYTHON)" -c \
+		'from cli.sr_bench.setup import setup; setup(benchmark="legacy-reasoning", install=True)'
+	@SR_BENCH_HOME="$(LEGACY_REASONING_HOME)" SR_BENCH_NATIVE_REASONING_TESTS=1 \
+		"$(AGENT_PYTHON)" -m pytest -q -s src/vllm-sr/tests/sr_bench_legacy_reasoning_native_checks.py
+
 test-router-flow-bench: $(HARNESS_VENV_DEPS) ## Test the Router Flow EvalScope helpers without a remote host
-	@"$(AGENT_PYTHON)" -m pytest -q bench/router_flow
+	@"$(AGENT_PYTHON)" -m pytest -q bench/router_flow --ignore=bench/router_flow/real_eval/test_evalscope_gpqa_contracts.py
+
+ROUTER_FLOW_EVALSCOPE_ROOT := $(CURDIR)/.venv/sr-bench/harnesses/router-flow-gpqa-evalscope
+ROUTER_FLOW_EVALSCOPE_PYTHON := $(ROUTER_FLOW_EVALSCOPE_ROOT)/.venv/bin/python
+
+router-flow-evalscope-deps: $(HARNESS_VENV_DEPS)
+	@PATH="$(AGENT_VENV)/bin:$$PATH" PYTHONPATH="$(CURDIR)/src/vllm-sr" SR_BENCH_HOME="$(CURDIR)/.venv/sr-bench" \
+		"$(AGENT_PYTHON)" -c 'from cli.sr_bench.setup import setup; setup(benchmark="router-flow-gpqa-evalscope", install=True)'
+	@PATH="$(AGENT_VENV)/bin:$$PATH" uv pip install --quiet --python "$(ROUTER_FLOW_EVALSCOPE_PYTHON)" \
+		-r tools/agent/requirements.txt -r src/vllm-sr/requirements.txt
+	@PATH="$(AGENT_VENV)/bin:$$PATH" uv pip freeze --python "$(ROUTER_FLOW_EVALSCOPE_PYTHON)" \
+		> "$(ROUTER_FLOW_EVALSCOPE_ROOT)/.sr-bench-dependencies.txt"
+
+test-router-flow-evalscope: router-flow-evalscope-deps ## Exercise native GPQA through the real sr-bench bridge without models or datasets
+	@PYTHONPATH="$(CURDIR):$(CURDIR)/src/vllm-sr$${PYTHONPATH:+:$${PYTHONPATH}}" SR_BENCH_HOME="$(CURDIR)/.venv/sr-bench" \
+		SR_BENCH_TEST_BASE_PYTHON="$(AGENT_PYTHON)" \
+		"$(ROUTER_FLOW_EVALSCOPE_PYTHON)" -m pytest -q -s bench/router_flow/real_eval/test_evalscope_gpqa_contracts.py
 
 test-agent-crew: bench-test-deps ## Test the agent crew harness against its stub router
 	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_crew
+
+test-agent-task-bench: $(HARNESS_VENV_DEPS) vllm-sr-install-cli ## Test native agent tasks and their sr-bench CLI against local HTTP
+	@"$(AGENT_PYTHON)" -m pytest -q bench/test_agent_task_live_benchmark.py src/vllm-sr/tests/test_sr_bench_agent_task.py
 
 test-looper-tts: $(HARNESS_VENV_DEPS) ## Test the offline Looper experiment and evidence contracts
 	@"$(AGENT_PYTHON)" -m unittest discover -s bench/looper_tts -t . -p 'test_*.py'
@@ -65,6 +97,12 @@ test-looper-tts: $(HARNESS_VENV_DEPS) ## Test the offline Looper experiment and 
 test-agent-kv-tier-bench: $(HARNESS_VENV_DEPS) ## Test the agent KV tier placement rules and report arithmetic offline
 	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_kv_tier
 
-test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-agent-crew test-looper-tts test-agent-kv-tier-bench ## Test every registered bench/ research tool
+test-coding-agent-live: $(HARNESS_VENV_DEPS) ## Test the Claude Code lane's command, alias mapping and report without Harbor
+	@"$(AGENT_PYTHON)" -m pytest -q bench/coding_agent_live
 
-.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-agent-crew test-looper-tts test-agent-kv-tier-bench test-bench-tools
+test-agent-run-replay-bench: $(HARNESS_VENV_DEPS) ## Test the agent run replay against a stand-in Router
+	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_run_replay
+
+test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live test-agent-run-replay-bench ## Test every registered bench/ research tool
+
+.PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-sr-bench-legacy-reasoning test-router-flow-bench router-flow-evalscope-deps test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live test-bench-tools test-agent-run-replay-bench

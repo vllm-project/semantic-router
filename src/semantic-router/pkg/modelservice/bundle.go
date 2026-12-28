@@ -128,10 +128,11 @@ type remoteTarget interface {
 // the served model's result cache (nil when caching is off), the deployment
 // its cache metrics count against, and, once answered, its own answers.
 type decisionCall struct {
-	request    Request
-	cache      *resultCache
-	deployment string
-	response   Response
+	request          Request
+	cache            *resultCache
+	failoverDeadline time.Time
+	deployment       string
+	response         Response
 }
 
 // participant is how one participant's calls count in its bundle: as an
@@ -362,6 +363,20 @@ func Fan(ctx context.Context, n int, work func(i int)) {
 		bundle.fanLocked(p, -1)
 		bundle.mu.Unlock()
 	}
+}
+
+// FanStates runs work for each of n states as participants of the context's
+// bundle, so that one call carries them all; a caller without a bundle gets
+// one of its own.
+func FanStates(ctx context.Context, n int, work func(ctx context.Context, i int)) {
+	if InBundle(ctx) {
+		Fan(ctx, n, func(i int) { work(ctx, i) })
+		return
+	}
+	stage, bundle := WithBundle(ctx, 0)
+	leave := bundle.Join()
+	defer leave()
+	Fan(stage, n, func(i int) { work(stage, i) })
 }
 
 // Flushes reports how many times the bundle has sent calls (tests, metrics).
@@ -653,9 +668,12 @@ func (b *Bundle) readWindowsLocked() {
 // as long as its latest caller waits, and reads the next queued window of
 // the deployment once it ends.
 func (b *Bundle) sendWindowLocked(deployment string, window windowSend) {
-	tasks := answerCached([]*bundleTask{window.task})
-	if len(tasks) == 0 {
-		return
+	tasks := []*bundleTask{window.task}
+	if window.remote == nil {
+		tasks = answerCached(tasks)
+		if len(tasks) == 0 {
+			return
+		}
 	}
 	b.reading[deployment]++
 	ctx, cancel := b.carrier(tasks)
@@ -721,7 +739,7 @@ func (b *Bundle) sendRemoteLocked(target remoteTarget, calls []*bundleCall) {
 		b.countLocked(task)
 		tasks = append(tasks, task)
 	}
-	for _, task := range answerCached(tasks) {
+	for _, task := range tasks {
 		ctx, cancel := b.carrier([]*bundleTask{task})
 		for _, call := range task.calls {
 			call.carrier = ctx

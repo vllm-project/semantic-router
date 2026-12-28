@@ -32,6 +32,9 @@ const (
 	responsesOutputReasoning responsesOutputKind = "reasoning"
 	responsesOutputTool      responsesOutputKind = "tool"
 	responsesOutputImage     responsesOutputKind = "image_generation"
+	// responsesOutputHostedTool is a hosted tool's item, such as a web search
+	// call, which streams as written.
+	responsesOutputHostedTool responsesOutputKind = "hosted_tool"
 )
 
 type responsesOutputKey struct {
@@ -94,8 +97,10 @@ type responsesStreamEncoder struct {
 	contentCitations       map[streamContentKey][]llmprotocol.Citation
 	completedOutput        map[int]json.RawMessage
 	imageProgressCompleted map[responsesOutputKey]bool
-	responseStarted        bool
-	createdAt              int64
+	// hostedItems is each hosted tool output's item as it started.
+	hostedItems     map[responsesOutputKey]json.RawMessage
+	responseStarted bool
+	createdAt       int64
 	// outputSegments is the latest segment of an item's outputs of one kind,
 	// keyed by the first of them; contentSegments is the segment each content
 	// block last streamed into.
@@ -136,7 +141,7 @@ func (OpenAIResponsesCodec) NewDecoder(context llmprotocol.StreamContext, policy
 }
 
 func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
-	return &responsesStreamEncoder{
+	return newSearchTranslatingEncoder(&responsesStreamEncoder{
 		streamState:            streamState{context: context, policy: policy},
 		outputIndexes:          make(map[responsesOutputKey]int),
 		outputIDs:              make(map[responsesOutputKey]string),
@@ -156,7 +161,8 @@ func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy
 		contentCitations:       make(map[streamContentKey][]llmprotocol.Citation),
 		completedOutput:        make(map[int]json.RawMessage),
 		imageProgressCompleted: make(map[responsesOutputKey]bool),
-	}
+		hostedItems:            make(map[responsesOutputKey]json.RawMessage),
+	}, llmprotocol.OpenAIResponsesV1)
 }
 
 type responsesEventWire struct {
@@ -234,11 +240,11 @@ func (decoder *responsesStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		return nil, nil, err
 	}
 	frames, err := decoder.framer.Push(chunk)
-	if err != nil {
-		return nil, nil, err
-	}
 	var events []llmprotocol.Event
 	var diagnostics llmprotocol.Diagnostics
+	// The framer hands back the frames it accepted before the read hit the
+	// frame limit; decode them and deliver them with the error, like a split
+	// read would.
 	for _, frame := range frames {
 		decoded, frameDiagnostics, decodeErr := decoder.pushFrame(frame)
 		events = append(events, decoded...)
@@ -246,6 +252,9 @@ func (decoder *responsesStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		if decodeErr != nil {
 			return events, diagnostics, decodeErr
 		}
+	}
+	if err != nil {
+		return events, diagnostics, err
 	}
 	return events, diagnostics, nil
 }
@@ -451,6 +460,8 @@ func (decoder *responsesStreamDecoder) validateResponsesEventItemType(wire respo
 	case "response.image_generation_call.in_progress", "response.image_generation_call.generating",
 		"response.image_generation_call.partial_image", "response.image_generation_call.completed":
 		expected = "image_generation_call"
+	case "response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
+		expected = "web_search_call"
 	}
 	if expected != "" && decoder.itemTypes[*wire.OutputIndex] != expected {
 		return invalidProviderResponse(
@@ -566,6 +577,7 @@ func isSupportedResponsesEvent(eventType string) bool {
 		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
 		"response.image_generation_call.in_progress", "response.image_generation_call.generating",
 		"response.image_generation_call.partial_image", "response.image_generation_call.completed",
+		"response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed",
 		// Not in the published inventory: ChatGPT's Codex backend sends it.
 		"response.metadata":
 		return true

@@ -192,10 +192,25 @@ vector space, so you can keep vectors of different settings apart.
 
 ## Rerank
 
+Start a worker with the reranker under the name used by the request:
+
+```bash
+vllm-srun serve vllm-sr/Vela-1.0-Encoder-307M-Reranker \
+  --device cpu --served-model-name vela-reranker
+```
+
+Send the following request to the worker's `http://127.0.0.1:8100`.
+
 ```json title="POST /v1/rerank"
 {"model": "vela-reranker", "query": "How do I reset my password?",
  "documents": ["Open Settings, then Security.", "Our offices are closed on Sunday."], "top_n": 1}
 ```
+
+A query-document pair longer than `options.max_tokens` (default: the model's
+`max_input_tokens`; see [Long inputs](#long-inputs)) is not scored, and the
+request still succeeds: the pair comes back after the ranked results as
+`{"index": <i>, "error": "max_length_exceeded"}`, so `results` can hold more
+than `top_n` entries. `options.overflow` accepts only `reject`, the default.
 
 ## Bundle
 
@@ -387,11 +402,16 @@ The response is `{"model", "states": {"doc_1": {"model", "answers", "usage",
 them, and a `usage` that counts every entry. It has no `answers` of its own;
 with `return_meta`, its `meta` is the one every entry carries.
 
-A model whose card lists the `image` modality (Decision 3.0) also reads
-`images`: base64 PNG, JPEG or WebP data URLs, each of at most
-`limits.image_max_bytes` bytes and `limits.image_source_max_pixels` pixels.
+A model whose card lists the `image` modality (Decision 3.0 and
+vela3-fast-vision) also reads `images`: base64 PNG, JPEG or WebP data URLs,
+each of at most `limits.image_max_bytes` bytes and
+`limits.image_source_max_pixels` pixels. An animated PNG or WebP is refused
+with reason `image_format`, as an animated asset is.
 Every question of the state sees them, in front of its text and in this order;
-the model resizes each to at most `limits.image_max_pixels` pixels. A model
+a Decision 3.0 model resizes each to at most `limits.image_max_pixels` pixels. A
+model whose card has `limits.max_images` reads at most that many images a
+request, the state's assets included; more fail the request with 400
+`invalid_request`, reason `image_count` and the count as `limit`. A model
 whose card lists the `video` modality also reads `videos`: base64 MP4, WebM,
 QuickTime, Matroska or MPEG-TS data URLs, each of at most `limits.video_max_bytes`
 bytes, `limits.video_max_seconds` seconds and `limits.video_source_max_pixels`
@@ -548,6 +568,12 @@ receives has its question's type: `{"error": {"code": "question_failed", "questi
 The first failed question decides, and the message lists them all.
 `/v1/decisions` answers each failed question in place.
 
+- On `/v1/systemone` and `/v1/systemone/batch`, a state that gives no text
+  (`""`, only white space, or an object without a part) is refused with 400
+  `invalid_request` ("the state is empty") unless the request has an image,
+  a video or an asset; a state of another JSON type is refused the same way,
+  naming the state.
+
 **Long context.** A model whose card has `limits.validated_input_tokens` caps
 each question (the state and that question) at that length, the one it was
 validated at. A request with `"options": {"long_context": true}` may have up
@@ -565,8 +591,9 @@ In summary:
 
 | Area | vLLM Semantic Router |
 | --- | --- |
-| Image formats | PNG, JPEG, WebP |
-| Image size | up to 16,000,000 pixels and an aspect ratio of 200, read at the model's `image_max_pixels` (resized) |
+| Image formats | PNG, JPEG, WebP; an animated image is refused |
+| Image size | up to 16,000,000 pixels; on Decision 3.0 an aspect ratio of up to 200, read at the model's `image_max_pixels` (resized) |
+| Images per request | at most the card's `limits.max_images` where it has one, the state's assets included; more fail with 400 `image_count` |
 | Images in questions and options | models whose `image_placements` list them; otherwise 422 `question_images_unsupported` |
 | Box and track | models whose `question_types` list them; otherwise 422 `box_unsupported` or `track_unsupported` |
 | A malformed question | 422 for the request on `/v1/systemone`; on `/v1/decisions` that question fails alone |

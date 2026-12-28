@@ -27,6 +27,7 @@ from cli.commands.recipe_learning import (
     load_replay_records,
     normalize_replay_payload,
 )
+from cli.commands.recipe_learning_artifacts import metric_delta_block
 from cli.commands.recipe_learning_metrics import (
     DecisionMetrics,
     record_switched,
@@ -253,6 +254,94 @@ def test_recipe_learning_fetch_uses_authenticated_management_endpoint(
     assert authorizations == ["Bearer management-token"]
 
 
+class _ReplayAPI:
+    """Newest-first replay list of 100-record pages that stores one new record after the first page."""
+
+    class _Response:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self.status_code = 200
+            self.ok = True
+            self.headers: dict[str, str] = {}
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self) -> dict[str, Any]:
+            return self._payload
+
+    def __init__(self, records: list[dict[str, Any]]) -> None:
+        self.records = records
+        self.calls = 0
+
+    def __call__(self, method: str, url: str, **kwargs: Any) -> _Response:
+        params = kwargs["params"]
+        offset = int(params.get("offset", 0))
+        page = self.records[offset : offset + min(int(params["limit"]), 100)]
+        payload: dict[str, Any] = {"object": "router_replay.list", "data": page}
+        if offset + len(page) < len(self.records):
+            payload["next_offset"] = offset + len(page)
+        self.calls += 1
+        if self.calls == 1:
+            self.records.insert(0, {"id": "arrived-between-pages"})
+        return self._Response(payload)
+
+
+def test_recipe_learning_fetch_keeps_a_shifted_record_once(monkeypatch) -> None:
+    api = _ReplayAPI([{"id": f"r{i}"} for i in range(300)])
+    monkeypatch.setattr("cli.router_management_client.requests.request", api)
+
+    payload = fetch_replay_payload("http://router.example:8080", 1000, 1)
+
+    ids = [record["id"] for record in payload["data"]]
+    assert len(ids) == len(set(ids)) == 300
+    assert "arrived-between-pages" not in ids
+
+
+def test_recipe_learning_value_per_success_reads_every_run(monkeypatch) -> None:
+    records = []
+    for model, successes, cost in (("cheap", 120, 0.05), ("strong", 150, 0.75)):
+        for i in range(200):
+            records.append(
+                {
+                    "id": f"{model}-{i}",
+                    "conversation_id": f"{model}-{i}",
+                    "decision": "code",
+                    "selected_model": model,
+                    "actual_cost": cost,
+                    "outcomes": [
+                        {
+                            "target": "model",
+                            "verdict": "good_fit" if i < successes else "failed",
+                        }
+                    ],
+                }
+            )
+    monkeypatch.setattr(
+        "cli.router_management_client.requests.request", _ReplayAPI(records)
+    )
+
+    result = CliRunner().invoke(
+        optimize,
+        [
+            "recipe-learning",
+            "--endpoint",
+            "http://router.example:8080",
+            "--value-per-success",
+            "1",
+            "--json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    artifact = json.loads(result.stdout)
+    runs = artifact["metrics"]["runs"]
+    assert artifact["metrics"]["records"] == 400
+    assert runs["labeled_runs"] == 400
+    (rec,) = runs["per_decision"]["code"]["recommendations"]
+    assert rec["model"] == "cheap" and rec["confident"]
+    (finding,) = [f for f in artifact["findings"] if f["type"] == "default_model"]
+    assert finding["evidence"]["recommended_model"] == "cheap"
+
+
 def test_recipe_learning_accepts_api_root_without_duplicating_it(
     monkeypatch,
 ) -> None:
@@ -353,8 +442,8 @@ def test_recipe_learning_stops_when_next_offset_does_not_advance(
 def test_recipe_learning_caps_its_limit_and_the_fetch_takes_filters(
     monkeypatch,
 ) -> None:
-    # recipe learning keeps its 500-record cap; vllm-sr usage reads a whole
-    # window through the same fetch, with its filters on every page
+    # recipe learning caps its limit at its 100,000-record bound; vllm-sr usage
+    # reads a whole window through the same fetch, with its filters on every page
     requested: list[dict[str, str]] = []
 
     class _Response:
@@ -372,10 +461,10 @@ def test_recipe_learning_caps_its_limit_and_the_fetch_takes_filters(
 
     monkeypatch.setattr("cli.router_management_client.requests.request", _fake_request)
 
-    load_replay_records(None, "http://router.example:8080", 1000, 1)
+    load_replay_records(None, "http://router.example:8080", 200_000, 1)
     fetch_replay_payload("http://router.example:8080", 1000, 1, {"since": "t"})
 
-    assert requested == [{"limit": "500"}, {"since": "t", "limit": "1000"}]
+    assert requested == [{"limit": "100000"}, {"since": "t", "limit": "1000"}]
 
 
 def test_recipe_learning_rejects_endpoint_credentials() -> None:
@@ -434,6 +523,12 @@ def test_recipe_learning_counts_releases_outside_switch_and_hold_rates() -> None
     assert data["supporting_replay_ids"]["releases"] == ["r0", "r1"]
 
 
+def test_recipe_learning_deltas_include_release_rate() -> None:
+    deltas = metric_delta_block({"release_rate": 0.1}, {"release_rate": 0.25})
+
+    assert deltas["release_rate"] == pytest.approx(0.15)
+
+
 def test_recipe_learning_artifact_contains_metrics_patch_candidates_and_seed_pack() -> (
     None
 ):
@@ -471,6 +566,10 @@ def test_recipe_learning_artifact_contains_metrics_patch_candidates_and_seed_pac
     assert candidate_decision["adaptations"]["adaptation"]["candidate_set"] == "tier"
     assert artifact["experiment_results"]["candidates"]
     assert "per_tier" in artifact["experiment_results"]["candidates"][0]["deltas"]
+    assert (
+        "release_rate"
+        in artifact["experiment_results"]["candidates"][0]["deltas"]["overall"]
+    )
     seed_record = artifact["experience_seed_pack"]["records"][0]
     assert seed_record["decision_id"] == "simple_general"
     assert seed_record["quality_seed"] == 0.5

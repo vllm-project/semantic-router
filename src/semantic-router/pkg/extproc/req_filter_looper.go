@@ -33,6 +33,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/masking"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -161,7 +162,7 @@ func (r *OpenAIRouter) shouldStreamLooperFinalStage(
 	if r == nil || r.Config == nil || !r.Config.Looper.IsStreamingEnabled() {
 		return false
 	}
-	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
+	if !supportsNativeLooperStreaming(decision) {
 		return false
 	}
 	if reqCtx == nil || !reqCtx.ExpectStreamingResponse {
@@ -214,13 +215,25 @@ func looperStreamingBufferingReason(
 	if ownership.BufferingReason != looper.BufferingReasonNone {
 		return string(ownership.BufferingReason)
 	}
-	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
+	if !supportsNativeLooperStreaming(decision) {
 		return string(looper.BufferingReasonUnsupportedAlgorithm)
 	}
 	if reqCtx != nil && reqCtx.SourceFormat != llmprotocol.OpenAIChatV1 {
 		return "unsupported_source_format"
 	}
 	return "streaming_ineligible"
+}
+
+func supportsNativeLooperStreaming(decision *config.Decision) bool {
+	if decision == nil || decision.Algorithm == nil {
+		return false
+	}
+	switch decision.Algorithm.Type {
+	case config.DecisionAlgorithmFusion, config.DecisionAlgorithmReMoM:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *OpenAIRouter) handleLooperStreamingDispatch(
@@ -253,6 +266,7 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		), nil
 	}
 
+	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
 	plan, err := streamingLooper.PrepareStreamingSynthesis(ctx, looperReq)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "looper_streaming_prepare_failed", map[string]interface{}{
@@ -290,6 +304,14 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 			"Looper intermediate execution failed", lifecycleState, reason,
 			evidence,
 		), nil
+	}
+	if plan.BufferedResponse != nil {
+		logging.ComponentWarnEvent("extproc", "looper_streaming_buffered_fallback", map[string]interface{}{
+			"request_id": reqCtx.RequestID,
+			"decision":   decision.Name,
+			"algorithm":  decision.Algorithm.Type,
+		})
+		return r.finalizeLooperBufferedResponse(plan.BufferedResponse, decision, originalModel, reqCtx)
 	}
 
 	rawSynthesisBody, err := json.Marshal(plan.SynthesisParams)
@@ -444,7 +466,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 		}()
 	}
 
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(reqCtx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -636,13 +658,19 @@ func (r *OpenAIRouter) releaseLooperAnswer(
 		return response
 	}
 	if streaming {
-		if noted = r.encodeNotedStream(reqCtx); noted == nil {
+		// The stream encoder writes one choice; Ratings streams one per model.
+		if len(reqCtx.SemanticResponse.Alternatives) > 0 {
+			noted = prependChoiceStreamText(clientBody, reqCtx.ResponseGuard.notePrefix())
+		} else {
+			noted = r.encodeNotedStream(reqCtx)
+		}
+		if noted == nil {
 			return response
 		}
 	}
 	// The first render already reported each extension it dropped.
 	diagnostics := reqCtx.ProtocolDiagnostics
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(reqCtx)
 	if err == nil {
 		noted, err = finalizeLooperResponseExtensions(engine, noted, resp.RouterExtensions(), reqCtx, streaming)
 	}
@@ -713,11 +741,33 @@ func (r *OpenAIRouter) buildLooperRequest(
 			"Looper cannot represent the request semantics", "looper_reasoning_continuity_unsupported",
 		)
 	}
-	engine, err := r.protocolEngine()
+	// The hops are Chat calls, so signed thinking is accepted or refused as a
+	// single Chat model's is: without the signature once the operator accepts
+	// that loss, and otherwise refused with the client's own field. The hops
+	// are built from openai-go parameters, which leave out the thinking text
+	// as well, so the warning reports both as dropped.
+	unsigned, signatureDiagnostics, err := r.projectReasoningSignatures(reqCtx, *request, llmprotocol.OpenAIChatV1)
+	for i := range signatureDiagnostics {
+		signatureDiagnostics[i].Action = llmprotocol.DiagnosticDropped
+		signatureDiagnostics[i].Reason = looperReasoningSignatureDropped
+	}
+	if err != nil {
+		var protocolError *llmprotocol.ProtocolError
+		if errors.As(err, &protocolError) {
+			reqCtx.ImmediateProtocolError = protocolError
+			return nil, r.recordLooperFailure(reqCtx, request.Model, decision, 400, protocolError.Message, protocolError.Code)
+		}
+		return nil, r.recordLooperFailure(
+			reqCtx, request.Model, decision, 400,
+			"Looper cannot represent the request semantics", "looper_request_unsupported",
+		)
+	}
+	engine, err := r.protocolEngine(reqCtx)
 	if err == nil {
 		var encoded protocolcodec.RequestResult
-		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, *request, llmprotocol.Envelope{})
+		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, unsigned, llmprotocol.Envelope{})
 		if err == nil {
+			appendRequestProjectionDiagnostics(reqCtx, signatureDiagnostics)
 			// Chat drops a Responses blob the client replayed; the reply says so.
 			reqCtx.ProtocolDiagnostics = append(reqCtx.ProtocolDiagnostics, encoded.Diagnostics...)
 			var openAIRequest *openai.ChatCompletionNewParams
@@ -759,6 +809,10 @@ func (r *OpenAIRouter) buildLooperRequest(
 		"Looper cannot represent the request semantics", "looper_request_unsupported",
 	)
 }
+
+// looperReasoningSignatureDropped is the reason x-vsr-warnings gives when a
+// Looper run leaves out signed thinking its hops cannot carry.
+const looperReasoningSignatureDropped = "Looper calls cannot carry reasoning; the thinking text and its signature are left out"
 
 // carriesReasoningContinuity reports whether a request history or a reply holds
 // typed reasoning continuity blocks. Internal Looper calls are built from

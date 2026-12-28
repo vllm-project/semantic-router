@@ -15,6 +15,7 @@ import {
   runTitles,
   runTitlesSince,
   serializeHomeSnapshot,
+  spendSummary,
   trafficFromWindow,
   untitledSessions,
   type HomeAggregate,
@@ -263,9 +264,14 @@ export function createHomeTraffic({
         done: (list) => {
           const records = list.data ?? []
           const total = typeof list.total === 'number' ? list.total : records.length
+          const aggregate = get(range).aggregate
+          const lead = aggregate ? spendSummary(aggregate).currency : undefined
           publish(
             range,
-            { window: trafficFromWindow(records, range, total, now()), windowError: null },
+            {
+              window: trafficFromWindow(records, range, total, now(), lead),
+              windowError: null,
+            },
             true,
           )
         },

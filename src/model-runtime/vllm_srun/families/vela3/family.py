@@ -7,11 +7,14 @@ shape of the package's own System One answers. The family reimplements the
 package's runtime (``vela3_encoder.py``, ``vela3_schema.py``); it never imports
 it. The span and router passes reuse the Vela 2.0 0.3B layout, which the
 package copies verbatim: marker sequences, truncation order, windows, word
-units and the span decoder.
+units and the span decoder. A vela3-fast-vision package (``vela3v-encoder/1``)
+answers Choice and Noul decisions over a state and up to three images; this
+module only dispatches it to ``vision_model``.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,7 +48,15 @@ from ..vela2.raw import RawRow
 from ..vela2.request import Plan as PartsPlan
 from ..vela3_answers import Answerer
 from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
-from ..vela3_shared import PRESETS, layout, text, tokens
+from ..vela3_shared import (
+    PRESETS,
+    decision_state,
+    isolate_strict,
+    layout,
+    text,
+    tokens,
+)
+from . import vision_model
 from .network import Networks
 from .package import (
     BACKBONE_FILE,
@@ -129,15 +140,12 @@ class Vela3Family(ModelFamily):
         )
 
     def verify(self, package: PackageRef) -> VerifiedPackage:
-        if member_of_vision(package.root) is not None:
-            raise PackageError(
-                f"{package.repo_id or package.root.name}: the {VELA3V_ENCODER} image"
-                " package is recognized, but the image serving path is not implemented"
-            )
         known = builtin.lookup(package.repo_id) if package.repo_id else None
         pinned = (
             known if known is not None and known.revision == package.revision else None
         )
+        if member_of_vision(package.root) is not None:
+            return vision_model.verify(self, package, pinned)
         details = verify(package.root, dict(pinned.files) if pinned else None)
         if pinned and details.model_sha256 != pinned.model_sha256:
             raise PackageError(
@@ -161,6 +169,8 @@ class Vela3Family(ModelFamily):
         )
 
     def describe(self, package: VerifiedPackage) -> ModelSpec:
+        if "vision" in package.details:
+            return vision_model.describe(package)
         details: Vela3Package = package.details["package"]
         backbone = BackboneSpec(
             model_type="ultrabert",
@@ -195,7 +205,9 @@ class Vela3Family(ModelFamily):
 
     def load(
         self, package: VerifiedPackage, spec: ModelSpec, engine_model: EngineModel
-    ) -> Vela3Model:
+    ) -> Vela3Model | vision_model.Vela3VModel:
+        if "vision" in package.details:
+            return vision_model.load(self, package, engine_model)
         details: Vela3Package = package.details["package"]
         networks = Networks(details, engine_model)
         parameters = engine_model.parameter_count() + networks.parameters()
@@ -239,6 +251,8 @@ class Vela3Family(ModelFamily):
         return Vela3Model(info, engine_model, details, networks, router, scan)
 
     def golden(self, package: VerifiedPackage) -> list[dict[str, Any]]:
+        if "vision" in package.details:
+            return vision_model.golden(package)
         return builtin.golden(
             package.model_sha256,
             "decisions",
@@ -336,12 +350,15 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         asked = [a for a in request.asked if a.path == DECISION]
         if not asked:
             return
-        state = self.tokens.ids(
-            text("" if request.raw_state is None else request.raw_state)
+        state = decision_state(
+            self.tokens,
+            text("" if request.raw_state is None else request.raw_state),
+            self.max_len,
+            any(entry.question.truncate for entry in asked),
         )
         call = Call(None, DECISION_BUDGET)
         for entry in asked:
-            sequence = self._decision(entry, state)
+            sequence = None if state is None else self._decision(entry, state)
             if sequence is None:
                 plan.errors[entry.question.id] = {
                     "type": entry.question.kind,
@@ -421,7 +438,9 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                 key = ("span", question.id)
             groups.setdefault(key, []).append(entry)
         turns: dict[tuple[str, int], int] = {}
-        for key, members in groups.items():
+        pending = deque(groups.values())
+        while pending:
+            members = pending.popleft()
             first = members[0]
             layout = self._layout_of(first)
             row = Row([entry.question for entry in members], parts)
@@ -435,7 +454,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                     )
                     for part in parts
                 ]
-            if key[0] == ROUTER:
+            if first.path == ROUTER:
                 assert first.router is not None
                 _, adapters = self.router.router_adapters(first.router.id)
                 budget_tokens = SPAN_BUDGET
@@ -448,11 +467,17 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                     row, self.tokens, in_windows=not first.question.truncate
                 )
             except SchemaTooLongError:
-                for question in row.questions:
-                    plan.errors[question.id] = {
-                        "type": question.kind,
-                        "error": MAX_LENGTH_EXCEEDED,
-                    }
+                # The released row stays while it fits. One that fails its
+                # full-input proof is planned again with each strict question
+                # alone, so the proof fails only the question that asked for it.
+                alone = isolate_strict(members)
+                pending.extend(alone)
+                if not alone:
+                    for question in row.questions:
+                        plan.errors[question.id] = {
+                            "type": question.kind,
+                            "error": MAX_LENGTH_EXCEEDED,
+                        }
                 continue
             placed = Placed(row, layout, [])
             for adapter in adapters:
@@ -480,13 +505,21 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
     def finish_surface(
         self, plan: SurfacePlan[Vela3Item], results: Any
     ) -> dict[str, Any]:
-        state: Vela3Plan = plan.state
+        """Answers in request order: each question's error, its deadline, or its readout.
+
+        The plan's ``question_ids`` and ``errors`` include the questions
+        ``plan_surface`` failed itself; a request none of whose questions
+        reached this model has a plain plan, answered by the base.
+        """
+        state = plan.state
+        if not isinstance(state, Vela3Plan):
+            return super().finish_surface(plan, results)
         request = state.request
         assert request is not None
         answers: dict[str, Any] = {}
         by_id = {asked.question.id: asked for asked in request.asked}
         if results is DEADLINE:
-            for question_id in request.question_ids:
+            for question_id in state.question_ids:
                 asked = by_id.get(question_id)
                 answers[question_id] = state.errors.get(question_id) or {
                     "type": asked.question.kind if asked else None,
@@ -498,7 +531,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
             }
         response: dict[str, Any] = {"answers": answers}
         raws: dict[int, RawRow] = {}
-        for question_id in request.question_ids:
+        for question_id in state.question_ids:
             if question_id in state.errors:
                 answers[question_id] = state.errors[question_id]
                 continue

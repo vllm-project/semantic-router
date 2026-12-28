@@ -35,14 +35,17 @@ REQUIRED = (
     WEIGHTS,
     "tokenizer.json",
     "tokenizer_config.json",
-    "special_tokens_map.json",
 )
+# Transformers 5 no longer saves it and the family never reads it. A package
+# that ships it keeps it in its identity, so released pins stay as they are.
+OPTIONAL = ("special_tokens_map.json",)
 OPERATING_POINT = "operating_point.json"
 BACKBONE_PREFIX = "model."
 IDENTITY_FORMAT = "task-heads/1"
 # What fetch() downloads for a Hub package without a built-in entry (patterns for every kind).
 FETCH_PATTERNS = (
     *REQUIRED,
+    *OPTIONAL,
     OPERATING_POINT,
     "1_Pooling/config.json",
     "modules.json",
@@ -85,14 +88,17 @@ class TaskPackage:
 
     @property
     def files(self) -> tuple[str, ...]:
-        """Every file the family loads from this package."""
+        """Every file the family loads or hashes from this package."""
+        shipped = tuple(name for name in OPTIONAL if (self.root / name).is_file())
         if isinstance(self.layout, PooledLayout):
             base = tuple(name for name in REQUIRED if (self.root / name).is_file())
-            return base + self.layout.files
+            return base + shipped + self.layout.files
         if isinstance(self.layout, RelevanceLayout):
-            return REQUIRED + self.layout.files(self.root, self.layout.exits)
-        return REQUIRED + (
-            (OPERATING_POINT,) if self.operating_point is not None else ()
+            return REQUIRED + shipped + self.layout.files(self.root, self.layout.exits)
+        return (
+            REQUIRED
+            + shipped
+            + ((OPERATING_POINT,) if self.operating_point is not None else ())
         )
 
     @property

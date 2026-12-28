@@ -1,6 +1,6 @@
 """Rule-level threshold proposer tests (C), including the BUG-3 golden case.
 
-The golden fixture (agent_recipe_min.yaml) mirrors config/recipes/agent:
+The golden fixture (agent_recipe_min.yaml) mirrors the retired agent recipe:
 four `difficulty gte 2.5` rule sites across four decisions, two of them under
 NOT branches; PR #5568 calibrated exactly those four sites to 1.75.
 """
@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 from recipe_lab.cli import main
-from recipe_lab.contract import ContractError
-from recipe_lab.layout import select_recipe
+from recipe_lab.core.contract import ContractError
+from recipe_lab.core.layout import select_recipe
 from recipe_lab.proposers import rule_threshold
 from tests.test_cli import _write_frozen_spec
 
@@ -50,6 +50,27 @@ def test_group_sites_by_signal_op_value():
     )
     assert list(groups) == [("difficulty", "gte", 2.5)]
     assert len(groups[("difficulty", "gte", 2.5)]) == 4
+
+
+def test_group_sites_separates_distinct_labels():
+    sites = [
+        rule_threshold.ThresholdSite(
+            "d1", "accuracy_mode", "gte", 0.6, False, (), "workstreams"
+        ),
+        rule_threshold.ThresholdSite(
+            "d2", "accuracy_mode", "gte", 0.6, True, (), "workstreams"
+        ),
+        rule_threshold.ThresholdSite(
+            "d2", "accuracy_mode", "gte", 0.6, False, (), "independent_review"
+        ),
+    ]
+    groups = rule_threshold.group_sites(sites)
+    assert list(groups) == [
+        ("accuracy_mode:workstreams", "gte", 0.6),
+        ("accuracy_mode:independent_review", "gte", 0.6),
+    ]
+    assert len(groups[("accuracy_mode:workstreams", "gte", 0.6)]) == 2
+    assert len(groups[("accuracy_mode:independent_review", "gte", 0.6)]) == 1
 
 
 def test_site_paths_round_trip_to_the_predicate():
@@ -211,6 +232,101 @@ def test_propose_signal_without_rule_sites_errors():
         rule_threshold.propose_rule_thresholds(_load_base(), "domain", values=[0.9])
 
 
+def test_propose_labelled_sites_rejects_mixed_labels_and_isolates_selected_label(
+    tmp_path, capsys
+):
+    cfg = {
+        "version": "v0.5",
+        "recipes": [
+            {
+                "name": "default",
+                "signals": {
+                    "systemone": [
+                        {
+                            "name": "needs",
+                            "question": {
+                                "type": "set",
+                                "labels": [{"key": "tools"}, {"key": "deliberation"}],
+                            },
+                        }
+                    ]
+                },
+                "decisions": [
+                    {
+                        "name": "agentic",
+                        "rules": {
+                            "operator": "AND",
+                            "conditions": [
+                                {
+                                    "type": "systemone",
+                                    "name": "needs",
+                                    "label": "tools",
+                                    "predicate": {"gte": 0.5},
+                                }
+                            ],
+                        },
+                        "modelRefs": [{"model": "m"}],
+                    },
+                    {
+                        "name": "deep",
+                        "rules": {
+                            "operator": "AND",
+                            "conditions": [
+                                {
+                                    "type": "systemone",
+                                    "name": "needs",
+                                    "label": "deliberation",
+                                    "predicate": {"gte": 0.5},
+                                }
+                            ],
+                        },
+                        "modelRefs": [{"model": "m"}],
+                    },
+                ],
+            }
+        ],
+    }
+    with pytest.raises(ContractError, match="mixed labels"):
+        rule_threshold.propose_rule_thresholds(cfg, "needs", values=[0.1])
+    with pytest.raises(ContractError, match="conflicting signal"):
+        rule_threshold.propose_rule_thresholds(
+            cfg, "needs:tools", label="deliberation", values=[0.1]
+        )
+
+    candidates = rule_threshold.propose_rule_thresholds(
+        cfg, "needs", label="tools", values=[0.1]
+    )
+    assert len(candidates) == 1
+    assert candidates[0].label == "tools"
+    assert candidates[0].ref == "config-rev:needs:tools=0.1"
+    assert [
+        (s.decision, s.label, s.value)
+        for s in rule_threshold.find_threshold_sites(candidates[0].config)
+    ] == [("agentic", "tools", 0.1), ("deep", "deliberation", 0.5)]
+
+    cfg_path = tmp_path / "labelled.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    assert (
+        main(
+            [
+                "propose-rule-thresholds",
+                "--base-config",
+                str(cfg_path),
+                "--signal",
+                "needs",
+                "--label",
+                "tools",
+                "--list-sites",
+            ]
+        )
+        == 0
+    )
+    listed = json.loads(capsys.readouterr().out)
+    assert [(s["decision"], s["label"], s["value"]) for s in listed["sites"]] == [
+        ("agentic", "tools", 0.5)
+    ]
+
+
 # ---- CLI: the BUG-3 golden calibration ----
 
 
@@ -316,8 +432,8 @@ def test_cli_list_sites(tmp_path, capsys):
     assert all(s["op"] == "gte" and s["value"] == 2.5 for s in parsed["sites"])
 
 
-def test_cli_requires_values_or_deltas(tmp_path):
-    with pytest.raises(SystemExit, match="--values or --deltas"):
+def test_cli_requires_values_or_deltas(tmp_path, capsys):
+    with pytest.raises(SystemExit) as excinfo:
         main(
             [
                 "propose-rule-thresholds",
@@ -329,10 +445,12 @@ def test_cli_requires_values_or_deltas(tmp_path):
                 str(tmp_path / "c"),
             ]
         )
+    assert excinfo.value.code == 2
+    assert "--values or --deltas" in capsys.readouterr().err
 
 
-def test_cli_values_and_deltas_are_exclusive(tmp_path):
-    with pytest.raises(SystemExit, match="mutually exclusive"):
+def test_cli_values_and_deltas_are_exclusive(tmp_path, capsys):
+    with pytest.raises(SystemExit) as excinfo:
         main(
             [
                 "propose-rule-thresholds",
@@ -348,6 +466,80 @@ def test_cli_values_and_deltas_are_exclusive(tmp_path):
                 str(tmp_path / "c"),
             ]
         )
+    assert excinfo.value.code == 2
+    assert "mutually exclusive" in capsys.readouterr().err
+
+
+def test_cli_usage_errors_exit_2(tmp_path):
+    # review follow-up: usage and contract errors must use the documented
+    # contract-error code, never 1, which callers read as a FAIL verdict.
+    base = ["propose-rule-thresholds", "--base-config", str(FIXTURE)]
+    out = str(tmp_path / "c")
+    cases = [
+        [*base],  # --signal missing
+        [*base, "--signal", "difficulty", "--output-dir", out],  # no values/deltas
+        [
+            *base,
+            "--signal",
+            "difficulty",
+            "--values",
+            "1.5",
+            "--deltas",
+            "-0.5",
+            "--output-dir",
+            out,
+        ],  # mutually exclusive
+        [*base, "--signal", "difficulty", "--values", "1.5"],  # --output-dir missing
+        [
+            *base,
+            "--signal",
+            "difficulty",
+            "--values",
+            "abc",
+            "--output-dir",
+            out,
+        ],  # not a number
+    ]
+    for argv in cases:
+        with pytest.raises(SystemExit) as excinfo:
+            main(argv)
+        assert excinfo.value.code == 2, argv
+
+
+def test_cli_missing_base_config_exits_2(tmp_path):
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "propose-rule-thresholds",
+                "--base-config",
+                str(tmp_path / "missing.yaml"),
+                "--signal",
+                "difficulty",
+                "--values",
+                "1.5",
+                "--output-dir",
+                str(tmp_path / "c"),
+            ]
+        )
+    assert excinfo.value.code == 2
+
+
+def test_cli_propose_thresholds_rejects_non_numeric_deltas(tmp_path):
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "propose-thresholds",
+                "--base-config",
+                str(FIXTURE),
+                "--signal",
+                "difficulty",
+                "--deltas",
+                "abc",
+                "--output-dir",
+                str(tmp_path / "c"),
+            ]
+        )
+    assert excinfo.value.code == 2
 
 
 # ---- recipe selection in a multi-recipe document ----
@@ -420,10 +612,8 @@ def test_cli_named_recipe_selects_the_recipe(tmp_path, capsys):
     assert defaults == [0.7, 0.2]
 
 
-def test_cli_several_recipes_without_a_selection_are_rejected(tmp_path):
-    with pytest.raises(
-        SystemExit, match="pass --recipe <name> or --public-model"
-    ) as caught:
+def test_cli_several_recipes_without_a_selection_are_rejected(tmp_path, capsys):
+    with pytest.raises(SystemExit) as excinfo:
         main(
             [
                 "propose-rule-thresholds",
@@ -438,7 +628,10 @@ def test_cli_several_recipes_without_a_selection_are_rejected(tmp_path):
             ]
         )
     # the error lists the recipes and the public models that serve them
-    assert "'balanced' (vllm-sr/mom-blend)" in str(caught.value)
+    err = capsys.readouterr().err
+    assert excinfo.value.code == 2
+    assert "pass --recipe <name> or --public-model" in err
+    assert "'balanced' (vllm-sr/mom-blend)" in err
     assert not (tmp_path / "c").exists()
 
 
@@ -462,7 +655,8 @@ def test_cli_recipe_and_public_model_are_exclusive(tmp_path, capsys):
             ]
         )
     assert caught.value.code == 2
-    assert "not allowed with argument" in capsys.readouterr().err
+    # usage errors are JSON receipts, never prose
+    assert "not allowed with argument" in json.loads(capsys.readouterr().out)["reason"]
 
 
 # ---- run --validate and sidecar provenance ----
@@ -570,7 +764,7 @@ def test_run_sidecar_provenance_and_partial_rejection(monkeypatch, tmp_path, cap
     (cands / "candidate-002.yaml").write_text("routing: {}\n", encoding="utf-8")
     validator = tmp_path / "validator.sh"
     validator.write_text(
-        '#!/bin/sh\ncase "$4" in *candidate-002*) exit 1;; esac\nexit 0\n',
+        '#!/bin/sh\ncase "$*" in *candidate-002*) exit 1;; esac\nexit 0\n',
         encoding="utf-8",
     )
     validator.chmod(0o755)
