@@ -220,6 +220,43 @@ class SelectionTests(unittest.TestCase):
             self.assertTrue(classify([path]).test_only)
             self.assertTrue(expected <= set(classify([path]).selected_jobs), path)
 
+    def test_replay_store_tests_check_inventory_without_storage_approval(self):
+        store = "src/semantic-router/pkg/routerreplay/store"
+        # Keep both regressions and the PostgreSQL control in sparse checkouts.
+        names = {
+            "upstream_error_test.go",
+            "upstream_attribution_test.go",
+            "postgres_query_integration_test.go",
+            # A deletion or the old side of a rename has no source left to inspect.
+            "removed_test.go",
+        }
+        names.update(path.name for path in (ROOT / store).glob("*_test.go"))
+        for name in sorted(names):
+            for profile in ("pr", "main"):
+                with self.subTest(name=name, profile=profile):
+                    plan = make_plan(
+                        [f"{store}/{name}"],
+                        source_sha=SHA,
+                        profile=profile,
+                        require_approval=profile == "pr",
+                    )
+                    self.assertIn("harness-tools", plan["expected_verification_ids"])
+                    self.assertNotIn("storage", plan["expected_verification_ids"])
+                    self.assertEqual(
+                        plan["deferred_verifications"],
+                        ["storage"] if profile == "pr" else [],
+                    )
+
+    def test_unrelated_replay_changes_do_not_select_storage_checks(self):
+        for path in (
+            "src/semantic-router/pkg/routerreplay/query_test.go",
+            "src/semantic-router/pkg/routerreplay/store/upstream_error.go",
+        ):
+            with self.subTest(path=path):
+                plan = make_plan([path], source_sha=SHA, require_approval=True)
+                self.assertNotIn("harness-tools", plan["required_verification_ids"])
+                self.assertNotIn("storage", plan["required_verification_ids"])
+
     def test_cli_lifecycle_and_envoy_sources_select_live_container_contracts(self):
         paths = [
             str(path.relative_to(ROOT))
@@ -374,6 +411,25 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("e2e.streaming", classify([path]).selected_jobs)
 
+    def test_what_a_client_receives_from_the_router_selects_the_client_matrix(self):
+        for path in (
+            "tools/test/clients/client_matrix.py",
+            "tools/make/client-matrix.mk",
+            "src/semantic-router/pkg/protocolcodec/stream_chat.go",
+            "src/semantic-router/pkg/llmprotocol/assistant_text.go",
+            "src/semantic-router/pkg/gateway/apis.go",
+            "src/semantic-router/pkg/upstream/attempt.go",
+            "src/semantic-router/cmd/native_gateway.go",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("client-matrix", classify([path]).selected_jobs)
+        self.assertNotIn(
+            "client-matrix",
+            classify(
+                ["src/semantic-router/pkg/classification/keyword_classifier.go"]
+            ).selected_jobs,
+        )
+
     def test_authoring_contracts_remain_affected_and_manual_without_full_obligation(
         self,
     ):
@@ -386,8 +442,8 @@ class SelectionTests(unittest.TestCase):
         }
         baseline = make_plan([], source_sha=SHA, full=True)
         self.assertTrue(set(cases).isdisjoint(baseline["expected_verification_ids"]))
-        self.assertEqual(len(baseline["verifications"]), 29)
-        self.assertEqual(len(baseline["component_batches"]), 6)
+        self.assertEqual(len(baseline["verifications"]), 30)
+        self.assertEqual(len(baseline["component_batches"]), 7)
         for identity, path in cases.items():
             with self.subTest(identity=identity):
                 self.assertIn(identity, classify([path]).selected_jobs)

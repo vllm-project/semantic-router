@@ -131,6 +131,10 @@ func servePlaygroundChat(w http.ResponseWriter, r *http.Request, cfg *config.Con
 		}
 		r = r.WithContext(context.WithValue(r.Context(), playgroundDispatchKey{}, playgroundDispatch{target: target, key: key}))
 	}
+	// The proxy dispatch names the Router's inference path, but the caller's
+	// request stays as it arrived: the audit entry written after this handler
+	// records the path that was requested.
+	r = r.Clone(r.Context())
 	r.URL.Path = "/v1/chat/completions"
 	r.URL.RawPath = ""
 	if key != "" {

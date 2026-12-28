@@ -753,8 +753,23 @@ func validateMultiFactorEstimateReaders(cfg *MultiFactorSelectionConfig, path st
 }
 
 func validateMultiFactorObjective(cfg *MultiFactorSelectionConfig, path string) error {
-	if cfg.SLO != nil && (cfg.SLO.MaxEstimatedCost < 0 || math.IsNaN(cfg.SLO.MaxEstimatedCost) || math.IsInf(cfg.SLO.MaxEstimatedCost, 0)) {
-		return fmt.Errorf("%s.slo.max_estimated_cost must be a finite, non-negative cost", path)
+	if cfg.SLO != nil {
+		for _, ceiling := range []struct {
+			name  string
+			value float64
+		}{
+			{"max_tpot_ms", cfg.SLO.MaxTPOTMs},
+			{"max_ttft_ms", cfg.SLO.MaxTTFTMs},
+			{"max_cost_per_1m", cfg.SLO.MaxCostPer1M},
+			{"max_estimated_cost", cfg.SLO.MaxEstimatedCost},
+		} {
+			if ceiling.value < 0 || math.IsNaN(ceiling.value) || math.IsInf(ceiling.value, 0) {
+				return fmt.Errorf("%s.slo.%s must be a finite, non-negative value", path, ceiling.name)
+			}
+		}
+		if cfg.SLO.MaxInflight < 0 {
+			return fmt.Errorf("%s.slo.max_inflight must be non-negative", path)
+		}
 	}
 	if cfg.Objective != nil && cfg.Objective.Strategy != MultiFactorObjectiveUtility && cfg.Objective.ValuePerSuccess != 0 {
 		return fmt.Errorf("%s.objective.value_per_success requires strategy=%q", path, MultiFactorObjectiveUtility)
