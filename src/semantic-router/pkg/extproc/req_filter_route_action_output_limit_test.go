@@ -36,6 +36,7 @@ var routeLimitModels = []struct{ name, fields string }{
 }
 
 const routeLimitRecipe = `global:
+  plugins: [GLOBAL]
   model_catalog:
     deployments:
       hosted-guard: {provider: systemone, schema: vllm-sr/4.0, endpoint: "GUARD/v1/systemone", model: d3, auth: {api_key_env: ROUTE_LIMIT_KEY}, timeout_ms: 5000}
@@ -43,6 +44,7 @@ entrypoints: [{model_names: [vllm-sr/auto], recipe: default, default: true}]
 recipes:
   - name: default
     candidate_requirements: {REQUIREMENTS}
+    plugins: [INHERITED]
     signals: {jailbreak: [{name: prompt_attack, deployment: hosted-guard}]}
     decisions:
       - name: attack
@@ -64,6 +66,8 @@ type routeLimitAction struct {
 	destination           string
 	refs                  []string
 	plugins, requirements string
+	// recipe and global are the plugins the decision inherits.
+	recipe, global string
 }
 
 type routeLimitGateway struct {
@@ -98,7 +102,7 @@ func newRouteLimitGateway(t *testing.T, adapter string, action routeLimitAction)
 		refs[i] = "{model: " + ref + "}"
 	}
 	document.WriteString(strings.NewReplacer("GUARD", guard.URL, "DESTINATION", action.destination, "REFS", strings.Join(refs, ", "),
-		"PLUGINS", action.plugins, "REQUIREMENTS", action.requirements).Replace(routeLimitRecipe))
+		"PLUGINS", action.plugins, "REQUIREMENTS", action.requirements, "INHERITED", action.recipe, "GLOBAL", action.global).Replace(routeLimitRecipe))
 	cfg, err := config.ParseYAMLBytes([]byte(document.String()))
 	require.NoError(t, err)
 	pools, err := upstream.Build(cfg, upstream.Options{})
@@ -111,12 +115,16 @@ func newRouteLimitGateway(t *testing.T, adapter string, action routeLimitAction)
 	return g
 }
 
-// send posts body and returns the reply and each backend call as
-// "model:output limit", in the order of routeLimitModels.
-func (g *routeLimitGateway) send(path string, body map[string]any) (*httptest.ResponseRecorder, []string) {
+// send posts body with header, listed as names and values, and returns the
+// reply and each backend call as "model:output limit", in the order of
+// routeLimitModels.
+func (g *routeLimitGateway) send(path string, body map[string]any, header ...string) (*httptest.ResponseRecorder, []string) {
 	encoded, _ := json.Marshal(body)
 	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(encoded)))
 	request.Header.Set("Content-Type", "application/json")
+	for i := 0; i+1 < len(header); i += 2 {
+		request.Header.Set(header[i], header[i+1])
+	}
 	reply := httptest.NewRecorder()
 	g.handler.ServeHTTP(reply, request)
 	calls := []string{}
@@ -302,6 +310,138 @@ func TestRouteActionOutputLimitAddsNoBackendFallback(t *testing.T) {
 			})
 			require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
 			require.Equal(t, []string{"narrow:16", "wide:16"}, calls)
+		})
+	}
+}
+
+// Plugins of a decision that compresses. The first shortens the user's message
+// to fit, the second only tool outputs.
+const (
+	routeLimitTruncates = "{type: context, configuration: {enabled: true, compress: {match: {recall: {method: bm25, top_k: 3}}, targets: {current_user: {mode: truncate}}, request_controls: {CONTROLS}}}}"
+	routeLimitExtracts  = "{type: context, configuration: {enabled: true, compress: {match: {recall: {method: bm25, top_k: 3}}, request_controls: {CONTROLS}}}}"
+)
+
+func routeLimitCompression(plugin, controls string) string {
+	return strings.Replace(plugin, "CONTROLS", controls, 1)
+}
+
+// routeLimitToolOutput is a tool loop whose length is in its tool output.
+func routeLimitToolOutput(limit int) map[string]any {
+	body := routeLimitToolLoop(limit)
+	messages := body["messages"].([]any)
+	messages[0].(map[string]any)["content"] = toolInjection
+	var output strings.Builder
+	for line := range 1_500 {
+		fmt.Fprintf(&output, "Line %d of the build log reports no problem.\n", line)
+	}
+	messages[2].(map[string]any)["content"] = output.String()
+	return body
+}
+
+// A decision that compresses keeps its destination only for a request it
+// compresses. One whose client bypasses compression, as the plugin's
+// request_controls allow, is dispatched at full length, so it needs a model
+// that holds it.
+func TestRouteActionCountsTheOutputLimitWhenCompressionIsBypassed(t *testing.T) {
+	const large, small = 128_000, 8_192
+	const control, allowed = headers.VSRCompressionControl, "enabled: true, allowed: [bypass]"
+	bypass := []string{control, "bypass"}
+	truncates, extracts := routeLimitCompression(routeLimitTruncates, allowed), routeLimitCompression(routeLimitExtracts, allowed)
+	narrow := func(plugins string, refs ...string) routeLimitAction {
+		return routeLimitAction{destination: "narrow", refs: refs, plugins: plugins}
+	}
+	for _, test := range []struct {
+		name   string
+		action routeLimitAction
+		body   map[string]any
+		header []string
+		// want is the one backend call, or empty for context_length_exceeded.
+		want string
+	}{
+		{"no compression", narrow("", "wide"), routeLimitChat(large), bypass, "wide:128000"},
+		{"compressed", narrow(truncates, "wide"), routeLimitChat(large), nil, "narrow:128000"},
+		{"compressed tool output", narrow(extracts, "wide"), routeLimitToolOutput(large), nil, "narrow:128000"},
+
+		{"bypassed", narrow(truncates, "wide"), routeLimitChat(large), bypass, "wide:128000"},
+		{"bypassed tool output", narrow(extracts, "wide"), routeLimitToolOutput(large), bypass, "wide:128000"},
+		{"bypassed, destination holds both", narrow(truncates, "wide"), routeLimitChat(small), bypass, "narrow:8192"},
+		{"bypassed, no output limit", narrow(truncates, "wide"), routeLimitChat(0), bypass, "narrow:none"},
+		{"bypassed among other directives", narrow(truncates, "wide"), routeLimitChat(large), []string{control, "target=100, BYPASS"}, "wide:128000"},
+		{"bypassed in the configured header", narrow(routeLimitCompression(routeLimitTruncates, allowed+", header: x-whole-prompt"), "wide"), routeLimitChat(large), []string{"x-whole-prompt", "bypass"}, "wide:128000"},
+
+		{"controls not configured", narrow(routeLimitCompression(routeLimitTruncates, ""), "wide"), routeLimitChat(large), bypass, "narrow:128000"},
+		{"controls disabled", narrow(routeLimitCompression(routeLimitTruncates, "enabled: false, allowed: [bypass]"), "wide"), routeLimitChat(large), bypass, "narrow:128000"},
+		{"bypass not among the allowed", narrow(routeLimitCompression(routeLimitTruncates, "enabled: true, allowed: [target]"), "wide"), routeLimitChat(large), bypass, "narrow:128000"},
+		{"bypass in another header than the configured", narrow(routeLimitCompression(routeLimitTruncates, allowed+", header: x-whole-prompt"), "wide"), routeLimitChat(large), bypass, "narrow:128000"},
+		{"another directive", narrow(truncates, "wide"), routeLimitChat(large), []string{control, "no-bypass"}, "narrow:128000"},
+
+		{"recipe's compression", routeLimitAction{destination: "narrow", refs: []string{"wide"}, recipe: truncates}, routeLimitChat(large), nil, "narrow:128000"},
+		{"recipe's compression bypassed", routeLimitAction{destination: "narrow", refs: []string{"wide"}, recipe: truncates}, routeLimitChat(large), bypass, "wide:128000"},
+		{"global compression", routeLimitAction{destination: "narrow", refs: []string{"wide"}, global: truncates}, routeLimitChat(large), nil, "narrow:128000"},
+		{"global compression bypassed", routeLimitAction{destination: "narrow", refs: []string{"wide"}, global: truncates}, routeLimitChat(large), bypass, "wide:128000"},
+		{"decision turns the global compression off", routeLimitAction{destination: "narrow", refs: []string{"wide"}, global: truncates, plugins: "{type: context, configuration: {enabled: false}}"}, routeLimitChat(large), nil, "wide:128000"},
+		{"decision forbids the bypass its recipe allows", routeLimitAction{
+			destination: "narrow", refs: []string{"wide"}, recipe: truncates,
+			plugins: "{type: context, configuration: {compress: {request_controls: {enabled: false}}}}",
+		}, routeLimitChat(large), bypass, "narrow:128000"},
+
+		{"bypassed, destination cannot hold the input", routeLimitAction{destination: "tiny", refs: []string{"wide"}, plugins: truncates}, routeLimitChat(large), bypass, "wide:128000"},
+		{"bypassed, first candidate holds only the input", routeLimitAction{destination: "tiny", refs: []string{"narrow", "wide"}, plugins: truncates}, routeLimitChat(large), bypass, "wide:128000"},
+		{"bypassed, last candidate holds only the input", routeLimitAction{destination: "tiny", refs: []string{"wide", "narrow"}, plugins: truncates}, routeLimitChat(large), bypass, "wide:128000"},
+		{"bypassed, first of two that hold both", narrow(truncates, "mid", "wider", "wide"), routeLimitChat(large), bypass, "wider:128000"},
+		{"bypassed, the two reversed", narrow(truncates, "wide", "wider", "mid"), routeLimitChat(large), bypass, "wide:128000"},
+		{"bypassed, nothing holds both", narrow(truncates, "tiny", "mid"), routeLimitChat(large), bypass, ""},
+		{"bypassed, nothing holds both, reversed", narrow(truncates, "mid", "tiny"), routeLimitChat(large), bypass, ""},
+		{"bypassed, destination without a declared window", routeLimitAction{destination: "undeclared", refs: []string{"wide"}, plugins: truncates}, routeLimitChat(large), bypass, "undeclared:128000"},
+		{"bypassed, candidate without a declared window", narrow(truncates, "undeclared", "wide"), routeLimitChat(large), bypass, "undeclared:128000"},
+		{"bypassed, candidate that reads no images", narrow(extracts, "chat-only", "wide"), routeLimitImage(140_000), bypass, "wide:140000"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reply, calls := newRouteLimitGateway(t, "sessions", test.action).send("/v1/chat/completions", test.body, test.header...)
+			if test.want == "" {
+				require.Equal(t, http.StatusBadRequest, reply.Code, reply.Body.String())
+				require.Contains(t, reply.Body.String(), "context_length_exceeded")
+				require.Empty(t, calls)
+				return
+			}
+			require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
+			require.Equal(t, []string{test.want}, calls)
+			require.Equal(t, "attack", reply.Header().Get(headers.VSRSelectedDecision))
+			require.Equal(t, strings.Split(test.want, ":")[0], reply.Header().Get(headers.VSRSelectedModel))
+			require.NotContains(t, reply.Header().Get(headers.VSRWarnings), "max_tokens")
+		})
+	}
+}
+
+// A request that bypasses compression keeps the rest of the output-limit
+// policy: a limit final admission lowers, a prompt the backend truncates, and
+// no other candidate after a backend error.
+func TestRouteActionBypassedCompressionKeepsTheOutputLimitPolicy(t *testing.T) {
+	plugins := routeLimitCompression(routeLimitTruncates, "enabled: true, allowed: [bypass]")
+	bypass := []string{headers.VSRCompressionControl, "bypass"}
+	for adapter := range looperAdapters {
+		t.Run("lowered limit/"+adapter, func(t *testing.T) {
+			reply, calls := newRouteLimitGateway(t, adapter, routeLimitAction{destination: "band", refs: []string{"wide"}, plugins: plugins}).
+				send("/v1/chat/completions", routeLimitChat(128_000), bypass...)
+			require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
+			require.Len(t, calls, 1)
+			require.Contains(t, calls[0], "band:123")
+			require.Contains(t, reply.Header().Get(headers.VSRWarnings), "max_tokens")
+		})
+		for truncation, want := range map[string]string{"auto": "responses:128000", "disabled": "wide:128000"} {
+			t.Run("truncation "+truncation+"/"+adapter, func(t *testing.T) {
+				reply, calls := newRouteLimitGateway(t, adapter, routeLimitAction{destination: "responses", refs: []string{"wide"}, plugins: plugins}).
+					send("/v1/responses", map[string]any{"model": "vllm-sr/auto", "max_output_tokens": 128_000, "truncation": truncation, "input": routeLimitPrompt}, bypass...)
+				require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
+				require.Equal(t, []string{want}, calls)
+			})
+		}
+		t.Run("backend error/"+adapter, func(t *testing.T) {
+			g := newRouteLimitGateway(t, adapter, routeLimitAction{destination: "narrow", refs: []string{"wide", "wider"}, plugins: plugins})
+			g.backends["wide"].status = http.StatusServiceUnavailable
+			reply, calls := g.send("/v1/chat/completions", routeLimitChat(128_000), bypass...)
+			require.Equal(t, http.StatusServiceUnavailable, reply.Code, reply.Body.String())
+			require.Equal(t, []string{"wide:128000"}, calls)
 		})
 	}
 }

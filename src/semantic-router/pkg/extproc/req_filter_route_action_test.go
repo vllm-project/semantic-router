@@ -318,3 +318,31 @@ func TestDecisionRouteActionCountsAnInsertedPromptOnce(t *testing.T) {
 		assert.Len(t, ctx.contextCounts, 1, "limit %d: the decision's prompt was counted again", limit)
 	}
 }
+
+// Picking a model asks whether the client bypasses compression without
+// recording an answer: compression itself reports that, once it runs. No
+// candidate is listed for fallback after a backend error.
+func TestDecisionRouteActionLeavesCompressionControlsToCompression(t *testing.T) {
+	for directive, want := range map[string]string{"": "narrow", "target=100": "narrow", "bypass": "wide", "target=100,bypass": "wide"} {
+		router := routeActionRouter(map[string]int{"narrow": 20_000, "wide": 100_000})
+		guard := guardDecision(routeAction("narrow"), config.ModelRef{Model: "wide"})
+		guard.Plugins = []config.DecisionPlugin{{
+			Type: config.DecisionPluginContext,
+			Configuration: compressPayload(map[string]any{
+				"request_controls": map[string]any{"enabled": true, "allowed": []string{"bypass", "target"}},
+			}),
+		}}
+		ctx := &RequestContext{VSRContextTokenCount: 10_000, Headers: map[string]string{"x-vsr-compression-control": directive}}
+		withCounts(router, ctx, map[string]int{"wide": 10_000})
+		ctx.VSRSelectedDecision = guard
+		ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(15_000)
+
+		destination, terminal, err := router.decisionRouteActionDestination(guard, ctx)
+		assert.NoError(t, err)
+		assert.True(t, terminal)
+		assert.Equal(t, want, destination, directive)
+		assert.Nil(t, ctx.VSREligibleModelRefs, directive)
+		assert.Empty(t, ctx.ContextCompressionSkipReason, directive)
+		assert.Nil(t, ctx.ContextCompressionTargetTokens, directive)
+	}
+}

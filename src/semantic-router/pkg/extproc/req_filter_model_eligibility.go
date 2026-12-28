@@ -306,10 +306,10 @@ func (r *OpenAIRouter) routeActionModelForInput(
 // admission would refuse model for that limit. It leaves
 // ctx.VSREligibleModelRefs unset: listing the candidates there would also
 // retry a route action on them after a backend error. Compression fits the
-// prompt to the model it is given, so a decision that compresses keeps model.
+// prompt to the model it is given, so a request it compresses keeps model.
 func (r *OpenAIRouter) routeActionModelForOutput(decision *config.Decision, model string, ctx *RequestContext) string {
 	limit := decisionOutputBudget(ctx.SemanticRequest, decision)
-	if r.windowHoldsOutputLimit(ctx, decision, model, limit) || contextCompression(decision.Plugins) != nil {
+	if r.windowHoldsOutputLimit(ctx, decision, model, limit) || decisionCompressesRequest(ctx, decision) {
 		return model
 	}
 	request, err := r.selectionCapabilityRequest(ctx)
