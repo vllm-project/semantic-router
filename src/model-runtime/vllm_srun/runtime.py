@@ -20,7 +20,7 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -42,6 +42,7 @@ from .errors import (
     with_reason,
 )
 from .execution.local import ManagedLocalExecutor
+from .execution.planned import LocalSteps
 from .heads.task import answers_alike
 from .placement import Placement, check_device, device_kind, lm_head_parameters, place
 from .plugins import registry
@@ -708,6 +709,13 @@ class ServedModel:
         execute: Callable[[Any], Any],
     ) -> ExecutionBinding[Any, Any]:
         try:
+            # Rebuild on every load attempt. Factories only borrow the loaded model.
+            factory = self.runtime._local_steps.get(self.label)
+            steps = None
+            if factory is not None:
+                steps = factory(model)
+                if not isinstance(steps, LocalSteps):
+                    raise TypeError("local step factory must return LocalSteps")
             executor = ManagedLocalExecutor(
                 model,
                 dispatch=execute,
@@ -717,6 +725,7 @@ class ServedModel:
                     else self._inline()
                 ),
                 compare=answers_alike,
+                steps=steps,
             )
         except BaseException as exc:
             _cleanup_failed_load(exc, model.close)
@@ -1324,8 +1333,17 @@ class _RuntimeStoppingError(Exception):
     """Loading was cancelled because runtime shutdown began."""
 
 
+_LocalStepFactory = Callable[[LoadedModel[Any, Any]], LocalSteps[Any, Any, Any, Any]]
+
+
 class Runtime:
-    def __init__(self, config: ServeConfig, metrics: RuntimeMetrics | None = None):
+    def __init__(
+        self,
+        config: ServeConfig,
+        metrics: RuntimeMetrics | None = None,
+        *,
+        local_steps: Mapping[str, _LocalStepFactory] | None = None,
+    ):
         self.config = config
         self.metrics = metrics or RuntimeMetrics()
         # Calls in ``_serve`` (on the event loop): a call serving alone submits jobs that need no window.
@@ -1337,6 +1355,13 @@ class Runtime:
         labels = [served.label for served in self.served]
         if len(labels) != len(set(labels)):
             raise ValueError("served model names must be unique")
+        # Internal opt-in keyed by the configured label, never by a package alias.
+        self._local_steps = dict(local_steps or {})
+        for label, factory in self._local_steps.items():
+            if label not in labels:
+                raise ValueError(f"unknown model for local steps: {label}")
+            if not callable(factory):
+                raise TypeError(f"expected a local step factory for {label}")
         self.health = ProcessHealth(self)
         self._thread: threading.Thread | None = None
         # A synchronous load can overlap shutdown just like a background load.
