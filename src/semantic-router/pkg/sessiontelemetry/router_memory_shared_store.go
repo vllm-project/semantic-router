@@ -326,19 +326,28 @@ func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string,
 // newerSharedRouterSessionSnapshot is the shared store's snapshot of the
 // session when another Router recorded a turn after this one last did, so a
 // session whose requests reach several Routers holds the step its last turn
-// was served with. With mutate it goes into this Router's entry, and the result
-// also holds what this Router recorded alone, such as a turn during the read or
-// the outcome window of its policy.
+// was served with. An answer that settles late adds usage without a later turn
+// or time, so higher token totals count as newer too. With mutate the snapshot
+// goes into this Router's entry, and the result also holds what this Router
+// recorded alone, such as a turn during the read or the outcome window of its
+// policy.
 func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
 	shared, ok := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
-	if !ok || (shared.TurnCount <= local.TurnCount && !shared.LastSeen.After(local.LastSeen)) {
+	later := shared.TurnCount > local.TurnCount || shared.LastSeen.After(local.LastSeen)
+	moreUsage := shared.CumulativePromptTokens > local.CumulativePromptTokens || shared.CumulativeCompletionTokens > local.CumulativeCompletionTokens
+	if !ok || (!later && !moreUsage) {
 		return RouterSessionSnapshot{}, false
 	}
-	if mutate {
+	switch {
+	case mutate:
 		s := globalRouterSessionMemory
 		s.mu.Lock()
 		shared, _ = s.hydrateLocked(shared, now)
 		s.mu.Unlock()
+	case !later:
+		// This Router's turn can be the later one, so only the facts are added to it.
+		shared = mergeRouterSessionSnapshots(shared, local)
+		shared.IdleFor = local.IdleFor
 	}
 	return shared, true
 }

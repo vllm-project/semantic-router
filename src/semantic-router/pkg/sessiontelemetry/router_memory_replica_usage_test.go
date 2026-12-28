@@ -179,8 +179,18 @@ func TestLocalTurnDuringTheReadIsKept(t *testing.T) {
 	}
 }
 
+// onRouter runs step with the session memory of another Router that shares the
+// store.
+func onRouter(memory *routerSessionMemoryStore, step func()) {
+	own := globalRouterSessionMemory
+	globalRouterSessionMemory = memory
+	defer func() { globalRouterSessionMemory = own }()
+	step()
+}
+
 // An answer can carry an earlier time than the turn another Router recorded,
-// when the clocks differ or the usage settles late.
+// when the clocks differ or the usage settles late. The later turn keeps its
+// time, and that Router's own usage is added to the answer's.
 func TestEarlierUsageKeepsTheLaterTurnsTime(t *testing.T) {
 	const sessionID = "earlier-usage"
 	ResetRouterSessionMemoryForTesting()
@@ -192,8 +202,11 @@ func TestEarlierUsageKeepsTheLaterTurnsTime(t *testing.T) {
 	})
 	start := time.Now().Add(-time.Minute)
 	later := start.Add(30 * time.Second)
+	other := &routerSessionMemoryStore{sessions: make(map[string]*routerSessionState), nowFn: time.Now}
 	RecordSessionDecision(SessionDecisionParams{SessionID: sessionID, SelectedModel: "model-a", Timestamp: start})
-	anotherRouterRecordsATurn(t, store, sessionID, "model-b", 300, later)
+	onRouter(other, func() {
+		RecordSessionDecision(SessionDecisionParams{SessionID: sessionID, SelectedModel: "model-b", TurnIndex: 1, Timestamp: later})
+	})
 
 	RecordSessionUsage(SessionUsageParams{SessionID: sessionID, Model: "model-a", PromptTokens: 1000, Timestamp: start.Add(20 * time.Second)})
 
@@ -202,5 +215,15 @@ func TestEarlierUsageKeepsTheLaterTurnsTime(t *testing.T) {
 	globalRouterSessionMemory.mu.Unlock()
 	if !lastSeen.Equal(store.snapshot(t, sessionID).LastSeen) || lastSeen.Before(later.Truncate(time.Millisecond)) {
 		t.Errorf("last seen %v, want the later turn's %v", lastSeen, later)
+	}
+
+	onRouter(other, func() {
+		if peek, _ := PeekRouterSessionSnapshot(sessionID, later); peek.CumulativePromptTokens != 1000 || peek.CurrentModel != "model-b" {
+			t.Errorf("a preview sees %d prompt tokens and model %q, want 1000 and model-b", peek.CumulativePromptTokens, peek.CurrentModel)
+		}
+		RecordSessionUsage(SessionUsageParams{SessionID: sessionID, Model: "model-b", PromptTokens: 300, Timestamp: later.Add(10 * time.Second)})
+	})
+	if got := store.snapshot(t, sessionID); got.CumulativePromptTokens != 1300 || got.CurrentModel != "model-b" || got.TurnCount != 2 {
+		t.Errorf("prompt %d, model %q at turn %d, want both answers' 1300 and model-b at 2", got.CumulativePromptTokens, got.CurrentModel, got.TurnCount)
 	}
 }
