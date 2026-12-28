@@ -50,6 +50,9 @@ runs none of its packages.
   rows on. There `--dtype auto` multiplies FP8 products of 256 rows or more
   unscaled into FP32 and applies the scales after; an explicit `--dtype` keeps
   the per-row product.
+- On compute capability 12.1 (GB10) the CUDA image's PyTorch has no per-row
+  kernel and later ones turn slow at long inputs, so every FP8 product there is
+  unscaled: into BF16 at `--dtype auto`, into FP32 at an explicit `--dtype`.
 - On compute capability 12.x, graph captures of up to 512 rows multiply NVFP4 in
   FlashInfer's FP4 GEMM, which needs a CUDA toolkit of 12.9 or later with Ninja
   to build its timing kernel; without one, the runtime keeps cuBLAS and says

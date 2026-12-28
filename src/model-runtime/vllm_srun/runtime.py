@@ -494,7 +494,11 @@ class ServedModel:
         spec = family.describe(package)
         # A grafted LM head loads beside the backbone at the backbone's dtype.
         parameters = (package.loaded_parameters or 0) + lm_head_parameters(spec)
-        budget = config.memory_budget_gib or process.memory_budget_gib
+        budget = (
+            process.memory_budget_gib
+            if config.memory_budget_gib is None
+            else config.memory_budget_gib
+        )
         dtype = self.requested_args.dtype
         placement = place(
             spec,
@@ -1372,7 +1376,10 @@ class Runtime:
         values give equal deadlines.
         """
         options = body.get("options") or {}
-        allowed = GENERIC_OPTIONS | SURFACE_OPTIONS[surface]
+        assert served.model is not None
+        allowed = (
+            GENERIC_OPTIONS | SURFACE_OPTIONS[surface] | served.model.request_options
+        )
         for removed, message in REMOVED_OPTIONS.items():
             if isinstance(options, dict) and removed in options:
                 raise RuntimeServiceError("invalid_request", message)
@@ -1603,6 +1610,14 @@ class Runtime:
         with self._planning_lock:
             return any(received < opened for received in self._planning.values())
 
+    def _reads_assets(self, body: dict[str, Any]) -> bool:
+        """Whether the model a decisions request names reads its assets itself (``LoadedModel.reads_assets``)."""
+        try:
+            served = self.lookup(body.get("model"))
+        except RuntimeServiceError:
+            return False
+        return served.model is not None and served.model.reads_assets
+
     def _planned(self) -> None:
         """The current call's requests are planned: batching windows stop waiting for it."""
         call = _CALL.get()
@@ -1624,7 +1639,11 @@ class Runtime:
         for surface, sent in requests:
             body = sent
             try:
-                if surface == "decisions" and isinstance(sent, dict):
+                if (
+                    surface == "decisions"
+                    and isinstance(sent, dict)
+                    and not self._reads_assets(sent)
+                ):
                     # Assets are checked once for the whole request: every one must be
                     # used somewhere in it, whichever of its states uses it.
                     body = assetlib.prepare(sent, self.config.max_request_bytes)
