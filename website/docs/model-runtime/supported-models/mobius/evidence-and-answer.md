@@ -14,6 +14,7 @@ For a verify, send the source first and the answer after it:
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {
   "context": "The old Elbe Tunnel in Hamburg opened in 1911. It is 426 metres long and lies 24 metres below the surface. Four large lifts carry people and vehicles down to it.",
   "answer": "The tunnel opened in 1911 and is 426 metres long. Cars still pay a toll to use it."
@@ -31,6 +32,7 @@ The same goes for core questions about a rule and a case: rule first, case last.
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {
   "rules": "Visitors may take photographs in the permanent collection. In special exhibitions photography is not allowed. Journalists with a press badge may take photographs everywhere. Flash is never allowed.",
   "case": "A journalist with a press badge takes a picture in the special exhibition, without flash."
@@ -69,6 +71,7 @@ Turn the case, and the answer turns with it:
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {
   "rules": "Visitors may take photographs in the permanent collection. In special exhibitions photography is not allowed. Journalists with a press badge may take photographs everywhere. Flash is never allowed.",
   "case": "A visitor takes a picture in the special exhibition, without flash."
@@ -113,6 +116,7 @@ Some libraries sort the keys of an object when they write it. In Python, `json.d
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {
   "source": "The old Elbe Tunnel in Hamburg opened in 1911. It is 426 metres long and lies 24 metres below the surface. Four large lifts carry people and vehicles down to it.",
   "reply": "The tunnel opened in 1911 and is 426 metres long. Cars still pay a toll to use it."
@@ -130,6 +134,7 @@ Extract, span and relation read an object just as well as a plain text. Places t
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {
   "note": "please check",
   "mail": "Tidewell Optics in Hamburg has sold 12 microscopes to Halden Instruments for 18,640 euros in all. They leave on 8 January and arrive by 15 January 2027. Ask Jana Voss about the papers: +49 40 66969 123, j.voss@example.org."
@@ -181,6 +186,7 @@ They can stand in one request. The core question reads the whole state, the veri
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {
   "context": "The old Elbe Tunnel in Hamburg opened in 1911. It is 426 metres long and lies 24 metres below the surface. Four large lifts carry people and vehicles down to it.",
   "answer": "The tunnel opened in 1911 and is 426 metres long. Cars still pay a toll to use it."
