@@ -202,6 +202,88 @@ func TestChatToolCallExtraContentReturnsToGemini(t *testing.T) {
 	}
 }
 
+func TestSemanticStreamRecordsFinalSignatures(t *testing.T) {
+	for _, mode := range []string{"replaced", "decoded replacement", "ordinary", "aborted"} {
+		t.Run(mode, func(t *testing.T) {
+			router := extraContentRouter()
+			ctx := extraContentContext(t, llmprotocol.OpenAIChatV1, "gemini")
+			original := &semanticStreamItem{
+				role: llmprotocol.RoleAssistant, completed: true, reasoningSig: "original-reasoning",
+			}
+			ctx.SemanticStreamState = &semanticResponseStreamState{
+				terminal: true, stop: llmprotocol.StopContentFilter,
+				items: map[int]*semanticStreamItem{0: original}, order: []int{0},
+			}
+			call := &llmprotocol.ToolCall{ID: geminiSignedCallID, Name: "weather", Arguments: `{}`, ExtraContent: json.RawMessage(geminiExtraContent)}
+			replacement := &llmprotocol.Response{StopReason: llmprotocol.StopToolCall, Output: []llmprotocol.OutputItem{{Content: []llmprotocol.Content{
+				{Kind: llmprotocol.ContentReasoning, Signature: "replacement-reasoning"},
+				{Kind: llmprotocol.ContentToolCall, ToolCall: call},
+			}}}}
+			scope := sessionMemoScope(ctx)
+			replace := func(*llmprotocol.Response) *llmprotocol.Response {
+				if mode == "decoded replacement" {
+					body := strings.Replace(string(geminiToolReply(call.ID, false)), `"content":null`,
+						`"content":null,"reasoning_details":[{"type":"reasoning.text","text":"Checking","signature":"replacement-reasoning","id":"r1","format":"anthropic-claude-v1","index":0}]`, 1)
+					decoded, err := router.decodeClientResponse([]byte(body), ctx)
+					require.NoError(t, err)
+					now := time.Now()
+					_, found := routerToolCallExtraContent.peekLocal(sessionMemoKey{scope: scope, id: issuedShortToolCallID(call.ID)}, now)
+					require.False(t, found, "decoding a replacement must defer recording until settlement")
+					_, found = routerReasoningSigners.peekLocal(sessionMemoKey{scope: scope, id: reasoningSignatureKey("replacement-reasoning")}, now)
+					require.False(t, found, "decoding a replacement must defer recording until settlement")
+					return decoded
+				}
+				ctx.SemanticResponse = replacement
+				return replacement
+			}
+			wantSignature := "replacement-reasoning"
+			if mode == "ordinary" || mode == "aborted" {
+				original.toolCall = call
+				ctx.SemanticStreamState.stop = llmprotocol.StopToolCall
+				wantSignature = "original-reasoning"
+				if mode == "ordinary" {
+					replace = nil
+				} else {
+					ctx.StreamingAborted = true
+				}
+			}
+
+			answer := router.completeSemanticStreamWith(ctx, nil, replace)
+			require.NotNil(t, answer)
+			require.Same(t, ctx.SemanticResponse, answer)
+			require.Equal(t, mode == "aborted", ctx.StreamingAborted)
+			now := time.Now()
+			callKey := sessionMemoKey{scope: scope, id: issuedShortToolCallID(call.ID)}
+			signerKey := sessionMemoKey{scope: scope, id: reasoningSignatureKey(wantSignature)}
+			extra, found := routerToolCallExtraContent.peekLocal(callKey, now)
+			require.True(t, found, "the final call must be remembered")
+			require.JSONEq(t, geminiExtraContent, extra.value)
+			require.Equal(t, "gemini", extra.model)
+			signer, found := routerReasoningSigners.peekLocal(signerKey, now)
+			require.True(t, found, "the final reasoning must be remembered")
+			require.Equal(t, "gemini", signer.model)
+			discarded := "replacement-reasoning"
+			if mode == "replaced" || mode == "decoded replacement" {
+				discarded = "original-reasoning"
+			}
+			_, found = routerReasoningSigners.peekLocal(sessionMemoKey{scope: scope, id: reasoningSignatureKey(discarded)}, now)
+			require.False(t, found, "discarded reasoning must not be remembered")
+
+			require.Nil(t, router.completeSemanticStreamWith(ctx, nil, replace))
+			again, found := routerToolCallExtraContent.peekLocal(callKey, time.Now())
+			require.True(t, found)
+			require.Equal(t, extra, again)
+			again, found = routerReasoningSigners.peekLocal(signerKey, time.Now())
+			require.True(t, found)
+			require.Equal(t, signer, again)
+
+			calls := withoutExtraContent(t, geminiToolCalls(call.ID))
+			dispatched, _ := dispatchExtraContent(t, router, llmprotocol.OpenAIChatV1, chatFollowUp(calls), "gemini")
+			requireGeminiAccepts(t, dispatched)
+		})
+	}
+}
+
 // Responses and Messages have no such field: the Router keeps it for them.
 func TestToolCallExtraContentReturnsToGeminiForOtherClients(t *testing.T) {
 	results := `{"city":"Paris"}`

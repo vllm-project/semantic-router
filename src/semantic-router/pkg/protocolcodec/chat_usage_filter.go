@@ -361,8 +361,8 @@ func (filter *ChatUsageStreamFilter) holdToolFrame(frame []byte, choices []json.
 			if call.callType == "" && toolCall.Type != "" {
 				call.callType = toolCall.Type
 			}
-			if extra := chatExtraContent(toolCall.ExtraContent); extra != nil {
-				call.extraContent = extra
+			if len(call.extraContent) == 0 && hasStreamExtraContent(toolCall.ExtraContent) {
+				call.extraContent = toolCall.ExtraContent
 			}
 			call.arguments = append(call.arguments, toolCall.Function.Arguments...)
 		}

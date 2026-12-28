@@ -81,6 +81,14 @@ func TestChatStreamSendsExtraContentOnce(t *testing.T) {
 			`{"index":0,"id":"call_a","type":"function",` + extra + `,"function":{"name":"f","arguments":"{\"x\":"}}`,
 			`{"index":0,"function":{"arguments":"1}"}}`,
 		},
+		"empty object first": {
+			`{"index":0,"id":"call_a","type":"function","extra_content":{},"function":{"name":"f","arguments":"{}"}}`,
+			`{"index":0,` + extra + `}`,
+		},
+		"later different object": {
+			`{"index":0,"id":"call_a","type":"function",` + extra + `,"function":{"name":"f","arguments":"{}"}}`,
+			`{"index":0,"extra_content":{"google":{"thought_signature":"S2"}}}`,
+		},
 		"later empty object": {
 			`{"index":0,"id":"call_a","type":"function",` + extra + `,"function":{"name":"f","arguments":"{}"}}`,
 			`{"index":0,"extra_content":{}}`,
@@ -123,7 +131,7 @@ func TestChatStreamSendsExtraContentOnce(t *testing.T) {
 				}
 			}
 		}
-		if got := strings.Count(out.String(), `"thought_signature":"S1"`); got != 1 || completed != "call_a" {
+		if got := strings.Count(out.String(), `"thought_signature":"S1"`); got != 1 || strings.Count(out.String(), `"extra_content"`) != 1 || completed != "call_a" {
 			t.Fatalf("%s: signature sent %d times, completed %q:\n%s", name, got, completed, out.String())
 		}
 	}
@@ -144,6 +152,32 @@ func TestRepairedChatToolCallKeepsExtraContent(t *testing.T) {
 	repaired := string(out) + string(end)
 	if !strings.Contains(repaired, `"finish_reason":"length"`) || strings.Count(repaired, `"thought_signature":"S1"`) != 1 {
 		t.Fatalf("repaired stream lost the signature:\n%s", repaired)
+	}
+}
+
+func TestRepairedChatToolCallKeepsFirstExtraContent(t *testing.T) {
+	const signature = `{"google":{"thought_signature":"S1"}}`
+	for _, tc := range []struct{ first, later string }{
+		{signature, `{}`},
+		{`{ }`, signature},
+		{signature, `{"google":{"thought_signature":"S2"}}`},
+	} {
+		filter := NewChatUsageStreamFilter(1 << 20)
+		first := extraContentChunk(
+			`{"index":0,"id":"call_a","type":"function","extra_content":`+tc.first+`,"function":{"name":"f","arguments":"{\"x\":1,\"y\":"}}`, "null")
+		later := extraContentChunk(`{"index":0,"extra_content":`+tc.later+`}`, "null")
+		out, err := filter.Push([]byte(first + later))
+		if err != nil {
+			t.Fatal(err)
+		}
+		end, err := filter.Finalize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		repaired := string(out) + string(end)
+		if !strings.Contains(repaired, `"finish_reason":"length"`) || strings.Count(repaired, `"thought_signature":"S1"`) != 1 {
+			t.Fatalf("repaired stream lost the first signature for %v:\n%s", tc, repaired)
+		}
 	}
 }
 
