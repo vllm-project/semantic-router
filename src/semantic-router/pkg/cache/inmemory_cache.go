@@ -24,6 +24,10 @@ type InMemoryCache struct {
 	entries             []CacheEntry
 	entryMap            map[string]int // requestID -> index for O(1) lookup
 	exactEntries        map[string]exactMemoryEntry
+	exactExpiries       exactExpiryHeap
+	exactNextSweep      time.Time   // expiry exactSweepTimer is armed for
+	exactSweepTimer     *time.Timer // fires a sweep at exactNextSweep
+	exactClosed         bool        // stops exactSweepTimer after Close
 	mu                  sync.RWMutex
 	similarityThreshold float32
 	maxEntries          int

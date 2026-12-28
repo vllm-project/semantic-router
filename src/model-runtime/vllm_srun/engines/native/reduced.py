@@ -10,7 +10,7 @@ reference batches (the golden check's) never see the copy. Kinds (``DtypePolicy.
   heads stay FP32): GPUs, and CPUs with BF16 instructions;
 - ``int8``: dynamic int8 (per-channel weight scales, per-batch activation
   scales; x86 CPUs);
-- ``float32-packed``: FP32 weights reordered once for oneDNN (x86 CPUs,
+- ``float32-packed``: FP32 weights reordered once for oneDNN (x86 and ARM64 CPUs,
   ``accel/onednn.py``), for models whose exact path keeps ``F.linear``.
 """
 
@@ -93,8 +93,8 @@ def unavailable(
         return (
             "this CPU computes BF16 without native instructions (AVX-512 BF16 or AMX)"
         )
-    if kind == "float32-packed" and not onednn.available():
-        return "oneDNN's packed linear needs an x86 CPU and a PyTorch build with oneDNN"
+    if kind == "float32-packed":
+        return onednn.unavailable_reason()
     if kind == "int8" and "fbgemm" not in torch.backends.quantized.supported_engines:
         return "this PyTorch build has no fbgemm"
     return None
@@ -117,6 +117,21 @@ def _view(module: nn.Module, make: Callable[[nn.Linear], nn.Module]) -> nn.Modul
     view._buffers = dict(module._buffers)
     view._modules = type(module._modules)(
         (name, None if child is None else _view(child, make))
+        for name, child in module._modules.items()
+    )
+    return view
+
+
+def shared_view(module: nn.Module) -> nn.Module:
+    """``module``'s containers copied around the same leaf modules, so that wrapping a leaf in the view leaves the
+    module as it is; every weight is shared."""
+    if not module._modules:
+        return module
+    view = copy.copy(module)
+    view._parameters = dict(module._parameters)
+    view._buffers = dict(module._buffers)
+    view._modules = type(module._modules)(
+        (name, None if child is None else shared_view(child))
         for name, child in module._modules.items()
     )
     return view

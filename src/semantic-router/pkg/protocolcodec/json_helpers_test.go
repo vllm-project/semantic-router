@@ -68,6 +68,30 @@ func TestWireEnvelopesRemainObjectOnly(t *testing.T) {
 	}
 }
 
+func TestIsTruncatedJSONObjectSeparatesCutsFromMalformedArguments(t *testing.T) {
+	for _, test := range []struct {
+		body string
+		want bool
+	}{
+		{body: "", want: true},
+		{body: " \n", want: true},
+		{body: `{`, want: true},
+		{body: `{"a":1`, want: true},
+		{body: `{"a": `, want: true},
+		{body: `{"a":"unterminated`, want: true},
+		{body: `{}`, want: false},
+		{body: `{"a":1} `, want: false},
+		{body: `[]`, want: false},
+		{body: `"text`, want: false},
+		{body: `{"a":1}{`, want: false},
+		{body: `{"a":1 "b":2`, want: false},
+	} {
+		if got := isTruncatedJSONObject([]byte(test.body), 32); got != test.want {
+			t.Errorf("isTruncatedJSONObject(%q) = %t, want %t", test.body, got, test.want)
+		}
+	}
+}
+
 func TestTypedWireValuesRejectCaseFoldedFieldNames(t *testing.T) {
 	type nestedWire struct {
 		Type string `json:"type"`
@@ -82,8 +106,8 @@ func TestTypedWireValuesRejectCaseFoldedFieldNames(t *testing.T) {
 		body     string
 		wantCode string
 	}{
-		{name: "client top level", body: `{"Model":"m","items":[]}`, wantCode: "invalid_json"},
-		{name: "client nested array", body: `{"model":"m","items":[{"Type":"text"}]}`, wantCode: "invalid_json"},
+		{name: "client top level", body: `{"Model":"m","items":[]}`, wantCode: "unknown_parameter"},
+		{name: "client nested array", body: `{"model":"m","items":[{"Type":"text"}]}`, wantCode: "unknown_parameter"},
 		{name: "provider top level", provider: true, body: `{"Model":"m","items":[]}`, wantCode: "invalid_upstream_json"},
 		{name: "provider nested array", provider: true, body: `{"model":"m","items":[{"Type":"text"}]}`, wantCode: "invalid_upstream_json"},
 	}

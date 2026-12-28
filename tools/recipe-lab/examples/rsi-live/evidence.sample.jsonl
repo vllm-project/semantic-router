@@ -1,0 +1,7 @@
+{"outcome": "overprovisioned", "model": "Qwen/Qwen2.5-32B-Instruct"}
+{"outcome": "overprovisioned", "model": "Qwen/Qwen2.5-32B-Instruct"}
+{"outcome": "overprovisioned", "model": "Qwen/Qwen2.5-32B-Instruct"}
+{"outcome": "overprovisioned", "model": "Qwen/Qwen2.5-32B-Instruct"}
+{"outcome": "good_fit", "model": "Qwen/Qwen2.5-7B-Instruct"}
+{"outcome": "underpowered", "model": "Qwen/Qwen2.5-3B-Instruct"}
+{"outcome": "failed", "model": "Qwen/Qwen2.5-3B-Instruct"}

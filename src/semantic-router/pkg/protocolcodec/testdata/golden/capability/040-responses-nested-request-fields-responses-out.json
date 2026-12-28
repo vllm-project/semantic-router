@@ -3,10 +3,25 @@
     {
       "name": "reasoning_context",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_reasoning_context"
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "hello",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "model": "routed-model",
+          "reasoning": {
+            "context": "all_turns",
+            "effort": "high"
+          }
         }
       }
     },
@@ -217,10 +232,18 @@
     {
       "name": "encrypted_reasoning_item",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_input_encrypted_content"
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [],
+              "encrypted_content": "encrypted",
+              "id": "reasoning_1",
+              "summary": [],
+              "type": "reasoning"
+            }
+          ],
+          "model": "routed-model"
         }
       }
     },

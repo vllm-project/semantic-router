@@ -93,6 +93,7 @@ func TestResponseTraceIsOnlyForCallersAllowedTheDebugHeaders(t *testing.T) {
 func TestResponseTraceReportsEveryRecordedFact(t *testing.T) {
 	ctx := debugRequestContext()
 	recordResponseHeaderFacts(ctx)
+	ctx.ResponsePath = headers.ResponsePathFallback
 	ctx.LooperTrace = newLooperTrace(looperResponseWithLatencyAndUsage())
 	ctx.ToolsSelection = &toolsSelection{outcome: toolsSelected, candidates: 4, kept: []string{"search"}, latency: 2 * time.Millisecond}
 	ctx.BenchmarkConfigHash, ctx.BenchmarkInferenceCalls = strings.Repeat("a", 64), 1
@@ -104,6 +105,7 @@ func TestResponseTraceReportsEveryRecordedFact(t *testing.T) {
 		headers.TraceAlgorithm:        "static",
 		headers.TraceRoutingLatencyMs: "0.412",
 		headers.TraceFallbackAttempts: "2",
+		headers.TraceFallbackFrom:     `("fast-model";status=503)`,
 		headers.TraceOnUnknown:        `("guarded";policy=no_match)`,
 		headers.TraceClientProtocol:   "anthropic",
 		headers.TraceUpstreamProtocol: "openai",

@@ -9,6 +9,8 @@ export type RouterStructuredKind =
   | 'string-map'
   | 'object'
   | 'object-list'
+  /** A mapping of user-named entries that share one object schema. */
+  | 'object-map'
   | 'json'
 
 export interface RouterStructuredSchema {
@@ -52,7 +54,10 @@ export const number = (
   options: Omit<RouterStructuredSchema, 'kind' | 'label'> = {},
 ): RouterStructuredSchema => ({ kind: 'number', label, ...options })
 
-export const boolean = (label: string): RouterStructuredSchema => ({ kind: 'boolean', label })
+export const boolean = (
+  label: string,
+  options: Omit<RouterStructuredSchema, 'kind' | 'label'> = {},
+): RouterStructuredSchema => ({ kind: 'boolean', label, ...options })
 
 export const select = (
   label: string,

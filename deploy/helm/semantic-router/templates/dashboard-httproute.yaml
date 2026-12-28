@@ -18,14 +18,16 @@ spec:
       {{- if .Values.dashboard.httpRoute.parentRef.sectionName }}
       sectionName: {{ .Values.dashboard.httpRoute.parentRef.sectionName }}
       {{- end }}
+  {{- with .Values.dashboard.httpRoute.hostname }}
   hostnames:
-    - {{ .Values.dashboard.httpRoute.hostname | quote }}
+    - {{ . | quote }}
+  {{- end }}
   rules:
     - matches:
         - path:
             type: PathPrefix
             value: /
       backendRefs:
-        - name: {{ include "semantic-router.fullname" . }}-dashboard
+        - name: {{ include "semantic-router.serviceName" (dict "root" . "suffix" "dashboard") }}
           port: {{ .Values.dashboard.service.port }}
 {{- end }}

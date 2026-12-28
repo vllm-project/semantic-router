@@ -7,6 +7,11 @@ description: Define isolated routing policies that share provider models and pla
 
 ## Overview
 
+To start from a use case, [browse the routing recipes](https://recipes.vllm-sr.ai)
+for their models, recommendation styles and supported harnesses.
+`vllm-sr serve --recipe <id>` starts one and the Dashboard sets up its models;
+`vllm-sr recipe export <id>` writes its configuration.
+
 A recipe is a complete routing-policy boundary. It owns the evidence and
 control flow used for one objective: signals, projections, decisions, routing
 strategy, selection or looper algorithms, and route-local plugins.
@@ -132,6 +137,6 @@ or move every entrypoint that refers to it. See the
   store.
 
 Browse the
-[complete recipe examples and their Model Cards](https://github.com/vllm-project/semantic-router/tree/main/config/recipes).
+[routing recipes and their Model Cards](https://github.com/vllm-project/semantic-router/tree/main/recipes/routing).
 For the catalog, CLI, backend binding, and serving workflow, start with
 [Models, Entrypoints, and Serving](models-entrypoints-serving).

@@ -1,0 +1,1 @@
+recipes[default].signals.keywords[fuzzy_sensitive_keywords].method: invalid_value: keyword rule method "fuzzy" is not supported; run `vllm-sr config migrate` (omit method and set fuzzy_match: true)

@@ -861,7 +861,7 @@ func TestEnvoyActivationVerifierPollsUntilReady(t *testing.T) {
 
 func importedActivationFixture(t *testing.T, recipeName string) (*recipe.Store, recipe.PackageSummary, string) {
 	t.Helper()
-	directory := filepath.Join("..", "..", "..", "config", "recipes", recipeName)
+	directory := filepath.Join("..", "recipe", "testdata", "recipes", recipeName)
 	archive := zipRecipeDirectory(t, directory)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(archive) }))
 	t.Cleanup(server.Close)
@@ -903,7 +903,7 @@ func withManagedPostgresReplay(config []byte) []byte {
 
 func importRecipeIntoStore(t *testing.T, store *recipe.Store, name string) recipe.PackageSummary {
 	t.Helper()
-	directory := filepath.Join("..", "..", "..", "config", "recipes", name)
+	directory := filepath.Join("..", "recipe", "testdata", "recipes", name)
 	archive := zipRecipeDirectory(t, directory)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(archive) }))
 	t.Cleanup(server.Close)

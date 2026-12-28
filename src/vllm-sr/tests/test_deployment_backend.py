@@ -74,9 +74,9 @@ class TestContainerBackend:
             "cli.container_backend.start_vllm_sr",
             lambda *a, **kw: captured.update(kw),
         )
+        acquire_lock = MagicMock(return_value=lifecycle_lock)
         monkeypatch.setattr(
-            "cli.container_backend.acquire_runtime_lifecycle_lock",
-            MagicMock(return_value=lifecycle_lock),
+            "cli.container_backend.acquire_runtime_lifecycle_lock", acquire_lock
         )
         monkeypatch.setattr(
             "cli.container_backend.get_container_runtime", lambda: "docker"
@@ -115,6 +115,7 @@ class TestContainerBackend:
         assert captured["enable_observability"] is False
         assert captured["runtime_config_lock"] is runtime_lock
         assert captured["startup_timeout"] == (startup_timeout or 1800)
+        assert acquire_lock.call_args.kwargs["take_over_waiting"] is False
         lifecycle_lock.__enter__.assert_called_once_with()
         lifecycle_lock.__exit__.assert_called_once()
 
@@ -134,7 +135,14 @@ class TestContainerBackend:
         )
         ContainerBackend().teardown()
         assert called
-        acquire_lock.assert_called_once_with(runtime="docker", stack_name="vllm-sr")
+        acquire_lock.assert_called_once_with(
+            runtime="docker",
+            stack_name="vllm-sr",
+            command="vllm-sr stop",
+            state="stopping",
+            heartbeat_path=None,
+            take_over_waiting=True,
+        )
         lifecycle_lock.__enter__.assert_called_once_with()
         lifecycle_lock.__exit__.assert_called_once()
 
@@ -289,6 +297,30 @@ class TestConfigTranslator:
             str(config), enable_observability=False
         )
         assert disabled["dependencies"]["observability"]["jaeger"]["enabled"] is False
+
+    def test_observability_defers_to_profile_when_unset(self, tmp_path):
+        config = tmp_path / "config.yaml"
+        config.write_text(yaml.safe_dump({"listeners": []}))
+        profile = {
+            "dependencies": {
+                "observability": {
+                    "jaeger": {"enabled": False},
+                    "prometheus": {"enabled": True},
+                }
+            }
+        }
+
+        deferred = translate_config_to_helm_values(
+            str(config), enable_observability=None, profile_values=profile
+        )["dependencies"]["observability"]
+        assert deferred["jaeger"]["enabled"] is False
+        assert deferred["prometheus"]["enabled"] is True
+        assert deferred["grafana"]["enabled"] is True
+
+        forced = translate_config_to_helm_values(
+            str(config), enable_observability=True, profile_values=profile
+        )["dependencies"]["observability"]
+        assert forced["jaeger"]["enabled"] is True
 
     def test_config_sections_pass_through(self, tmp_path):
         config = tmp_path / "config.yaml"

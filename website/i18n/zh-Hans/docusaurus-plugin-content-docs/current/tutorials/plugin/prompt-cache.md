@@ -1,4 +1,6 @@
 ---
+title: 提示词缓存
+description: prompt_cache 是路由本地的插件，在匹配的路由上插入 Anthropic 提示词缓存断点。
 is_mtpe: false
 translation:
   source_commit: "9649d02f2582471642196bde2e086c34ccb9c88c"
@@ -54,7 +56,7 @@ Anthropic 一个请求支持至多四个显式缓存断点。这个插件故意�
 
 ## 运行时次序 {#runtime-order}
 
-标记插入跑在路由之后、请求/上下文/工具变换之后，紧挨着请求编码上 Anthropic 线上格式之前。它只碰发出去的 Anthropic 形状请求；路由和其他插件评估的那个中性请求，它永远不改。
+标记插入跑在路由之后、请求/上下文/工具变换之后，紧挨着请求编码上 Anthropic 线上格式之前。它只碰发出去的 Anthropic 形状请求；路由和其他插件评估的那个中性请求，它永远不改。回退尝试会按候选模型的线上格式执行同样的步骤。
 
 ## 可观测性 {#observability}
 

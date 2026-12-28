@@ -36,6 +36,18 @@ global:
 ` + block)
 }
 
+func TestSessionIDHeaderNamesPreserveDefaultPriorityAndOverrides(t *testing.T) {
+	defaults := []string{"x-vsr-session-id", "x-session-id", "x-claude-code-session-id", "x-litellm-session-id"}
+	if got := (RouterHeadersConfig{}).SessionIDHeaderNames(); !reflect.DeepEqual(got, defaults) {
+		t.Fatalf("default session headers = %v, want %v", got, defaults)
+	}
+	override := RouterHeadersConfig{SessionIDHeaders: []string{"x-tenant-thread"}}
+	want := []string{"x-vsr-session-id", "x-tenant-thread"}
+	if got := override.SessionIDHeaderNames(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("configured session headers = %v, want %v", got, want)
+	}
+}
+
 func TestDebugHeadersAreOffByDefault(t *testing.T) {
 	cfg, err := ParseYAMLBytes(routerHeadersConfig("    list_backend_models: false\n"))
 	if err != nil {

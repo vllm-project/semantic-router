@@ -312,23 +312,27 @@ class ModelCatalogValidationTests(unittest.TestCase):
             source_root = repo_root / "config" / "catalog"
             model_root = source_root / "resources" / "models"
             single_root = model_root / "single"
-            virtual_root = model_root / "virtual"
             single_root.mkdir(parents=True)
-            virtual_root.mkdir(parents=True)
             (single_root / "acme-a.yaml").write_text(
                 "kind: physical\npublisher: Acme Models\n", encoding="utf-8"
             )
             (single_root / "acme-b.yaml").write_text(
                 "kind: physical\npublisher: Acme Models\n", encoding="utf-8"
             )
-            (virtual_root / "router.yaml").write_text(
-                "kind: virtual\n", encoding="utf-8"
-            )
             manifest = {"resources": {"models": "resources/models"}}
 
             with self.assertRaisesRegex(
                 catalog.CatalogBuildError,
                 r"physical model creator 'Acme Models' must use one file",
+            ):
+                catalog._validate_model_resource_layout_impl(
+                    manifest, source_root, repo_root
+                )
+
+            (single_root / "acme-b.yaml").unlink()
+            (model_root / "virtual").mkdir()
+            with self.assertRaisesRegex(
+                catalog.CatalogBuildError, "the virtual models come from recipes/"
             ):
                 catalog._validate_model_resource_layout_impl(
                     manifest, source_root, repo_root
@@ -350,17 +354,12 @@ class ModelCatalogValidationTests(unittest.TestCase):
             evaluation_root = source_root / "resources" / "evaluations"
             for root in (
                 model_root / "single",
-                model_root / "virtual",
                 evaluation_root / "single",
                 evaluation_root / "virtual",
             ):
                 root.mkdir(parents=True)
             (model_root / "single" / "acme.yaml").write_text(
                 "id: acme/one\nkind: physical\npublisher: Acme Models\n",
-                encoding="utf-8",
-            )
-            (model_root / "virtual" / "vllm-sr.yaml").write_text(
-                "id: vllm-sr/router\nkind: virtual\npublisher: vllm-sr.ai\n",
                 encoding="utf-8",
             )
             misplaced = evaluation_root / "single" / "other.yaml"
@@ -375,19 +374,6 @@ class ModelCatalogValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 catalog.CatalogBuildError,
                 r"evaluation for 'acme/one' must live in evaluations/single/acme.yaml",
-            ):
-                catalog._validate_evaluation_resource_layout_impl(
-                    manifest, source_root, repo_root
-                )
-
-            misplaced.unlink()
-            (evaluation_root / "single" / "vllm-sr.yaml").write_text(
-                "model: vllm-sr/router\n", encoding="utf-8"
-            )
-            with self.assertRaisesRegex(
-                catalog.CatalogBuildError,
-                r"evaluation for 'vllm-sr/router' must live in "
-                r"evaluations/virtual/vllm-sr.yaml",
             ):
                 catalog._validate_evaluation_resource_layout_impl(
                     manifest, source_root, repo_root
@@ -593,6 +579,63 @@ class ModelCatalogValidationTests(unittest.TestCase):
             catalog._validate_provider_bindings(
                 providers, models, {"openai/chat-completions@1"}
             )
+
+    def test_provider_price_list_prices_a_model_id_without_a_card(self) -> None:
+        protocols = {"openai/responses@1"}
+        entry = {
+            "id": "listed-only",
+            "pricing": {"currency": "USD", "prompt_per_1m": 1.0},
+            "verification": {
+                "status": "claimed",
+                "source": "https://example.com/pricing",
+            },
+        }
+        provider = {
+            "protocols": sorted(protocols),
+            "supported_operations": ["openai/responses@1#create"],
+            "models": [
+                {
+                    "catalog": "example/model",
+                    "relationship": "first_party",
+                    "id": "native-model",
+                    "protocols": sorted(protocols),
+                }
+            ],
+            "price_list": [entry],
+        }
+        providers = {"example": provider}
+        models = {"example/model": {"kind": "physical", "lifecycle": "active"}}
+        resources = catalog._load_json(catalog.RESOURCE_SCHEMA_PATH)
+        price_list_schema = {
+            **resources["$defs"]["providers"]["items"]["properties"]["price_list"],
+            "$defs": resources["$defs"],
+        }
+
+        catalog._validate_schema([entry], price_list_schema, "price_list")
+        catalog._validate_provider_bindings(providers, models, protocols)
+
+        # A price list entry has no restrictions: nothing reads them.
+        restricted = {
+            **entry,
+            "restrictions": {
+                "long_context_pricing": {
+                    "input_threshold_tokens": 272000,
+                    "prompt_multiplier": 2.0,
+                }
+            },
+        }
+        with self.assertRaisesRegex(catalog.CatalogBuildError, "restrictions"):
+            catalog._validate_schema([restricted], price_list_schema, "price_list")
+
+        for change, message in (
+            ({"id": "native-model"}, "duplicates a provider-native model identifier"),
+            ({"pricing": {}}, "pricing must declare a rate"),
+            ({"restrictions": restricted["restrictions"]}, "unknown fields"),
+        ):
+            with self.subTest(change=change):
+                provider["price_list"] = [{**entry, **change}]
+                with self.assertRaisesRegex(catalog.CatalogBuildError, message):
+                    catalog._validate_provider_bindings(providers, models, protocols)
 
     def test_provider_model_api_restrictions_are_protocol_scoped(self) -> None:
         protocols = {

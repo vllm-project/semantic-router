@@ -131,10 +131,18 @@
     {
       "name": "logit_bias",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_logit_bias"
+        "status": "ok",
+        "body": {
+          "logit_bias": {
+            "42": 1
+          },
+          "messages": [
+            {
+              "content": "hello",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model"
         }
       }
     },
@@ -220,11 +228,22 @@
     {
       "name": "modalities",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_modalities"
-        }
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "hello",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "modalities",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {
@@ -339,10 +358,16 @@
     {
       "name": "prompt_cache_retention",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_prompt_cache_retention"
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "hello",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "prompt_cache_retention": "24h"
         }
       }
     },
@@ -359,6 +384,16 @@
           ],
           "model": "routed-model",
           "reasoning_budget_tokens": 1024
+        }
+      }
+    },
+    {
+      "name": "reasoning_display",
+      "outcome": {
+        "status": "error",
+        "error": {
+          "category": "unsupported_feature",
+          "code": "unsupported_capability"
         }
       }
     },
@@ -399,11 +434,22 @@
     {
       "name": "safety_identifier",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_safety_identifier"
-        }
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "hello",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "safety_identifier",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {
@@ -425,11 +471,22 @@
     {
       "name": "service_tier",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_service_tier"
-        }
+        "status": "ok",
+        "body": {
+          "messages": [
+            {
+              "content": "hello",
+              "role": "user"
+            }
+          ],
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "service_tier",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {

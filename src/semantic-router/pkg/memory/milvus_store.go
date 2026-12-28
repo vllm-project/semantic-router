@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
@@ -22,6 +23,10 @@ const (
 
 // MilvusStore provides memory retrieval from Milvus with similarity threshold filtering
 type MilvusStore struct {
+	// Milvus upserts replace the whole row. Serialize read-modify-write and
+	// deletes through this store so updates cannot overwrite each other.
+	mutationMu sync.Mutex
+
 	client          client.Client
 	collectionName  string
 	config          config.MemoryConfig

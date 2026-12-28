@@ -17,6 +17,8 @@ from pathlib import Path
 import yaml
 
 from .contracts import digest
+from .legacy_reasoning import CONFIGURATIONS
+from .router_flow_gpqa import BENCHMARK
 
 
 def call(messages, role="subject", extra_body=None):
@@ -516,7 +518,13 @@ def main():
 
 def _main(request):
     benchmark = request["case"]["benchmark"]
-    if benchmark == "tau3":
+    if benchmark == BENCHMARK:
+        from .evalscope_gpqa_worker import (  # noqa: PLC0415
+            execute,
+        )
+
+        result = execute(request=request, bridge=call)
+    elif benchmark == "tau3":
         result = _tau3(request)
     elif benchmark == "livecodebench":
         result = _lcb(request)
@@ -524,6 +532,12 @@ def _main(request):
         result = _scicode(request)
     elif benchmark == "terminal-bench-2.1":
         result = asyncio.run(_terminal_job(request))
+    elif benchmark.removeprefix("legacy-") in CONFIGURATIONS:
+        from .legacy_reasoning_worker import (  # noqa: PLC0415 - optional harness
+            execute,
+        )
+
+        result = execute(request=request)
     else:
         raise ValueError("Unsupported harness")
     Path(sys.argv[2]).write_text(json.dumps(result, indent=2) + "\n")

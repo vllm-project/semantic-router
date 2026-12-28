@@ -223,7 +223,17 @@ type ProbeDetail struct {
 	ImageFixtures    map[string]ImageFixtureMetadata `json:"image_fixtures,omitempty"`
 	Notes            string                          `json:"notes,omitempty"`
 	RawPayloadHidden bool                            `json:"raw_payload_hidden,omitempty"`
+	Agent            *ProbeAgent                     `json:"agent,omitempty"`
 	imageFixtures    map[string]probeImageFixture
+}
+
+// ProbeAgent is the agent a probe's request belongs to, as a harness's headers
+// name it; Preview reads it from preview_context.agent.
+type ProbeAgent struct {
+	Harness      string `json:"harness,omitempty" yaml:"harness"`
+	Role         string `json:"role,omitempty" yaml:"role"`
+	Type         string `json:"type,omitempty" yaml:"type"`
+	RequestClass string `json:"request_class,omitempty" yaml:"request_class"`
 }
 
 type Facets struct {
@@ -277,11 +287,17 @@ type RunPlan struct {
 }
 
 type EvalRequest struct {
-	Text       string           `json:"text,omitempty"`
-	Messages   []map[string]any `json:"messages,omitempty"`
-	Tools      []map[string]any `json:"tools,omitempty"`
-	ToolChoice any              `json:"tool_choice,omitempty"`
-	Model      string           `json:"model,omitempty"`
+	Text           string              `json:"text,omitempty"`
+	Messages       []map[string]any    `json:"messages,omitempty"`
+	Tools          []map[string]any    `json:"tools,omitempty"`
+	ToolChoice     any                 `json:"tool_choice,omitempty"`
+	Model          string              `json:"model,omitempty"`
+	PreviewContext *EvalPreviewContext `json:"preview_context,omitempty"`
+}
+
+// EvalPreviewContext carries what Preview can't read from the request itself.
+type EvalPreviewContext struct {
+	Agent *ProbeAgent `json:"agent,omitempty"`
 }
 
 type Evaluator interface {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -22,13 +23,40 @@ type openAITransportErrorDetailWire struct {
 	Param   *string          `json:"param"`
 }
 
+// openAIFlatTransportErrorWire is the error vLLM releases sent before the
+// nested envelope: the details at the top level, beside "object": "error".
+type openAIFlatTransportErrorWire struct {
+	Object  string           `json:"object"`
+	Type    string           `json:"type"`
+	Code    *openAIErrorCode `json:"code"`
+	Message string           `json:"message"`
+	Param   *string          `json:"param"`
+}
+
+// openAIPlainTransportErrorWire is the error LM Studio sends for a request it
+// refuses before a model runs: the message alone, as the "error" string.
+type openAIPlainTransportErrorWire struct {
+	Error string `json:"error"`
+}
+
 func decodeOpenAITransportError(
 	body []byte,
 	policy llmprotocol.Policy,
 	format llmprotocol.WireFormat,
 ) (llmprotocol.TransportError, llmprotocol.Diagnostics, error) {
+	if plainOpenAITransportError(body) {
+		return decodeOpenAIPlainTransportError(body, policy, format)
+	}
 	var wire openAITransportErrorWire
-	_, unknownFields, err := decodeProviderWireTolerant(body, &wire, policy)
+	var unknownFields []string
+	var err error
+	if flatOpenAITransportError(body) {
+		var flat openAIFlatTransportErrorWire
+		_, unknownFields, err = decodeProviderWireTolerant(body, &flat, policy)
+		wire.Error = &openAITransportErrorDetailWire{Type: flat.Type, Code: flat.Code, Message: flat.Message, Param: flat.Param}
+	} else {
+		_, unknownFields, err = decodeProviderWireTolerant(body, &wire, policy)
+	}
 	if err != nil {
 		return llmprotocol.TransportError{}, nil, err
 	}
@@ -53,11 +81,56 @@ func decodeOpenAITransportError(
 		parameter = *wire.Error.Param
 	}
 	return llmprotocol.TransportError{Error: &llmprotocol.ProtocolError{
-		Category:  decodeProviderErrorCategory(wire.Error.Type, code),
-		Code:      code,
-		Message:   wire.Error.Message,
-		Parameter: parameter,
+		Category:       decodeProviderErrorCategory(wire.Error.Type, code),
+		Code:           code,
+		Message:        wire.Error.Message,
+		Parameter:      parameter,
+		ProviderFramed: true,
 	}}, diagnostics, nil
+}
+
+// decodeOpenAIPlainTransportError reads an error that is only a message. It
+// names no type and no code, so its category is the one an unnamed failure
+// gets, and the caller that knows the HTTP status sets the one that status
+// means.
+func decodeOpenAIPlainTransportError(
+	body []byte,
+	policy llmprotocol.Policy,
+	format llmprotocol.WireFormat,
+) (llmprotocol.TransportError, llmprotocol.Diagnostics, error) {
+	var wire openAIPlainTransportErrorWire
+	_, unknownFields, err := decodeProviderWireTolerant(body, &wire, policy)
+	if err != nil {
+		return llmprotocol.TransportError{}, nil, err
+	}
+	var diagnostics llmprotocol.Diagnostics
+	appendUnknownFieldDiagnostics(&diagnostics, policy, format, unknownFields)
+	if strings.TrimSpace(wire.Error) == "" {
+		return llmprotocol.TransportError{}, diagnostics, invalidProviderResponse(
+			"upstream_error_message_required",
+			"upstream transport error details require a non-empty message",
+		)
+	}
+	return llmprotocol.TransportError{Error: &llmprotocol.ProtocolError{
+		Category:       decodeProviderErrorCategory(),
+		Message:        wire.Error,
+		ProviderFramed: true,
+	}}, diagnostics, nil
+}
+
+func plainOpenAITransportError(body []byte) bool {
+	var probe struct {
+		Error *string `json:"error"`
+	}
+	return json.Unmarshal(body, &probe) == nil && probe.Error != nil
+}
+
+func flatOpenAITransportError(body []byte) bool {
+	var probe struct {
+		Object string          `json:"object"`
+		Error  json.RawMessage `json:"error"`
+	}
+	return json.Unmarshal(body, &probe) == nil && probe.Object == "error" && probe.Error == nil
 }
 
 func encodeOpenAITransportError(transportError llmprotocol.TransportError) []byte {

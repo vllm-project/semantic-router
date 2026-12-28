@@ -1,7 +1,6 @@
 import { expect, type Page } from '@playwright/test'
-import path from 'node:path'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, test, routeActiveConfig } from './support/compiler'
 
 test.use({ screenshot: 'only-on-failure' })
 
@@ -101,17 +100,10 @@ recipes:
 
 test.beforeEach(async ({ page }) => {
   await mockAuthenticatedAppShell(page)
-  // Serve the pinned editor dependency locally so the deploy diff works without a CDN.
-  await page.route('https://cdn.jsdelivr.net/npm/monaco-editor@0.55.1/min/vs/**', async (route) => {
-    const asset = new URL(route.request().url()).pathname.split('/min/vs/')[1]
-    await route.fulfill({
-      path: path.join(process.cwd(), 'node_modules/monaco-editor/min/vs', asset),
-    })
-  })
 })
 
 async function deployPreviewYaml(page: Page, config: string) {
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await routeActiveConfig(page, config)
   await page.route('**/api/router/config/deploy/preview', (route) =>
     route.fulfill({ json: { current: config, preview: config } }),
   )
@@ -120,7 +112,7 @@ async function deployPreviewYaml(page: Page, config: string) {
   await expect(page.getByRole('alert')).toHaveCount(0)
 
   const preview = page.waitForRequest('**/api/router/config/deploy/preview')
-  await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+  await page.getByRole('button', { name: 'Review & deploy' }).click()
   return ((await preview).postDataJSON() as { yaml: string }).yaml
 }
 

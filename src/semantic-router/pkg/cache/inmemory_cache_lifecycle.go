@@ -27,6 +27,11 @@ func (c *InMemoryCache) Close() error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 
+		c.exactClosed = true
+		if c.exactSweepTimer != nil {
+			c.exactSweepTimer.Stop()
+		}
+
 		// Clear all entries to free memory
 		c.entries = nil
 
@@ -45,6 +50,7 @@ func (c *InMemoryCache) backgroundCleanup() {
 		case <-c.cleanupTicker.C:
 			c.mu.Lock()
 			c.cleanupExpiredEntries()
+			c.sweepExpiredExactLocked(time.Now())
 			c.mu.Unlock()
 		case <-c.stopCleanup:
 			return
@@ -100,10 +106,6 @@ func (c *InMemoryCache) cleanupExpiredEntriesDeferred() {
 // cleanupExpiredEntriesInternal optionally postpones HNSW rebuild until the caller finishes batching updates.
 // Uses expiration heap for O(k) cleanup where k = number of expired entries.
 func (c *InMemoryCache) cleanupExpiredEntriesInternal(deferRebuild bool) {
-	if c.ttlSeconds <= 0 {
-		return
-	}
-
 	now := time.Now()
 
 	// Use expiration heap for efficient O(k) cleanup where k = expired entries

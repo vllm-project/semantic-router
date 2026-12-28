@@ -10,6 +10,7 @@ from cli.models import (
     FastResponsePluginConfig,
     PluginConfig,
     PluginType,
+    RequestParamsPluginConfig,
     RouterReplayPluginConfig,
     ContextPluginConfig,
     ContextSource,
@@ -124,6 +125,74 @@ decisions:
             model()
 
 
+class TestResponseGuardHoldStream:
+    """hold_stream is a per-guard opt-in mirrored from the Go config schema."""
+
+    def test_hold_stream_defaults_to_false(self):
+        """An annotate-only guard keeps true streaming unless it opts in."""
+        guard = ResponseGuardPluginConfig(
+            rules=[{"when": {"type": "keyword", "name": "k"}, "action": "annotate"}]
+        )
+        assert guard.hold_stream is False
+
+    def test_hold_stream_opt_in_is_accepted(self):
+        """A guard can opt into holding an annotated stream."""
+        guard = ResponseGuardPluginConfig(
+            hold_stream=True,
+            rules=[{"when": {"type": "keyword", "name": "k"}, "action": "annotate"}],
+        )
+        assert guard.hold_stream is True
+
+    def test_hold_stream_validates_in_full_config(self):
+        """A reference config with hold_stream passes end-to-end validation.
+
+        The Python CLI mirrors the Go schema with extra="forbid"; a config that
+        uses the Go-side opt-in must not be rejected by the CLI validator.
+        """
+        config_yaml = """
+listeners:
+  - name: "http-8888"
+    address: "0.0.0.0"
+    port: 8888
+signals:
+  keywords:
+    - name: "test_keywords"
+      operator: "OR"
+      keywords: ["test"]
+  domains:
+    - name: "other"
+      description: "Test domain"
+decisions:
+  - name: "test_decision"
+    description: "Decision with a held annotate-only guard"
+    priority: 100
+    rules:
+      operator: "OR"
+      conditions:
+        - type: "keyword"
+          name: "test_keywords"
+    modelRefs:
+      - model: "test_model"
+    plugins:
+      - type: "response_guard"
+        configuration:
+          hold_stream: true
+          rules:
+            - when: {type: "keyword", name: "test_keywords"}
+              action: "annotate"
+          on_unknown: "annotate"
+"""
+
+        temp_path = _write_config(config_yaml)
+
+        try:
+            config = parse_user_config(temp_path)
+            errors = validate_user_config(config)
+            assert len(errors) == 0, f"Unexpected validation errors: {errors}"
+        finally:
+            os.unlink(temp_path)
+
+
 class TestRouterReplayPluginConfig:
     """Test router_replay plugin configuration."""
 
@@ -150,21 +219,33 @@ class TestRouterReplayPluginConfig:
         assert config.capture_request_body is None
         assert config.capture_response_body is None
         assert config.max_body_bytes is None
+        assert config.prompt_capture is None
         assert config.capture_personal_data is None
         assert config.capture_tool_results is None
+        assert config.max_prompt_bytes is None
         assert config.max_tool_trace_bytes is None
+        assert config.max_tool_trace_total_bytes is None
         assert config.max_tool_trace_steps is None
+        assert config.cost_baseline_model is None
 
     @pytest.mark.parametrize(
         "overrides",
         [
             {},
             {"enabled": False},
+            {"prompt_capture": "none"},
+            {"prompt_capture": "raw", "capture_tool_results": True},
+            {"prompt_capture": "verified"},
             {"capture_personal_data": False},
             {"capture_tool_results": True},
             {"capture_request_body": False, "capture_response_body": False},
             {"max_tool_trace_bytes": 0, "max_tool_trace_steps": 0},
             {"max_records": 0, "max_body_bytes": 0},
+            {"max_prompt_bytes": 0},
+            {"prompt_capture": "raw", "max_prompt_bytes": 262144},
+            {"max_tool_trace_total_bytes": 0},
+            {"prompt_capture": "raw", "max_tool_trace_total_bytes": 1048576},
+            {"cost_baseline_model": "premium-model"},
         ],
     )
     def test_router_replay_serialization_preserves_explicit_overrides(self, overrides):
@@ -174,14 +255,20 @@ class TestRouterReplayPluginConfig:
     @pytest.mark.parametrize(
         "overrides",
         [
+            {"prompt_capture": "full"},
+            {"prompt_capture": True},
             {"capture_personal_data": "false"},
             {"capture_tool_results": "true"},
             {"capture_request_body": 0},
             {"max_tool_trace_bytes": -1},
             {"max_tool_trace_steps": -1},
+            {"max_tool_trace_total_bytes": -1},
+            {"max_prompt_bytes": -1},
             {"max_records": -1},
             {"max_body_bytes": -1},
             {"replay_personal_data": False},
+            {"cost_baseline_model": ""},
+            {"cost_baseline_model": 3},
         ],
     )
     def test_router_replay_rejects_invalid_capture_overrides(self, overrides):
@@ -279,6 +366,21 @@ class TestToolsPluginConfig:
             ToolsPluginConfig.model_validate(
                 {"enabled": True, "policy": {"mode": "future_mode"}}
             )
+
+
+class TestRequestParamsPluginConfig:
+    """Test the request_params plugin schema."""
+
+    def test_stream_cannot_be_blocked(self):
+        with pytest.raises(
+            PydanticValidationError, match="blocked_params cannot include stream"
+        ):
+            RequestParamsPluginConfig.model_validate(
+                {"blocked_params": ["logprobs", " stream "]}
+            )
+        assert RequestParamsPluginConfig.model_validate(
+            {"blocked_params": ["logprobs"]}
+        ).blocked_params == ["logprobs"]
 
 
 class TestPluginConfigurationValidation:

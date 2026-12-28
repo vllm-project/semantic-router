@@ -1,0 +1,212 @@
+{
+  "cases": [
+    {
+      "name": "codex_responses_lite",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "max_tokens": 4096,
+          "messages": [
+            {
+              "content": [
+                {
+                  "text": "List the files.",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "content": [
+                {
+                  "id": "call_1",
+                  "input": {
+                    "cmd": "ls"
+                  },
+                  "name": "functions__exec_command",
+                  "type": "tool_use"
+                }
+              ],
+              "role": "assistant"
+            },
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "README.md",
+                      "type": "text"
+                    }
+                  ],
+                  "tool_use_id": "call_1",
+                  "type": "tool_result"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "output_config": {
+            "effort": "low"
+          },
+          "system": [
+            {
+              "text": "You are a coding agent.",
+              "type": "text"
+            }
+          ],
+          "tool_choice": {
+            "type": "auto"
+          },
+          "tools": [
+            {
+              "description": "Tools in the functions namespace.\n\nRun a command in a terminal.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "cmd": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "cmd"
+                ],
+                "type": "object"
+              },
+              "name": "functions__exec_command",
+              "strict": false
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "field": "reasoning.context",
+            "action": "dropped"
+          },
+          {
+            "field": "max_tokens",
+            "action": "generated"
+          }
+        ]
+      }
+    },
+    {
+      "name": "later_definition_wins",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "max_tokens": 4096,
+          "messages": [
+            {
+              "content": [
+                {
+                  "text": "Look up apple.",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "tool_choice": {
+            "type": "auto"
+          },
+          "tools": [
+            {
+              "description": "Look a word up, newer.",
+              "input_schema": {
+                "properties": {
+                  "word": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "lookup"
+            },
+            {
+              "description": "Define a word.",
+              "input_schema": {
+                "properties": {
+                  "word": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "define"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "field": "max_tokens",
+            "action": "generated"
+          }
+        ]
+      }
+    },
+    {
+      "name": "item_in_history",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "max_tokens": 4096,
+          "messages": [
+            {
+              "content": [
+                {
+                  "text": "Hello.",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "content": [
+                {
+                  "text": "Hi.",
+                  "type": "text"
+                }
+              ],
+              "role": "assistant"
+            },
+            {
+              "content": [
+                {
+                  "text": "Look up apple.",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "tool_choice": {
+            "type": "auto"
+          },
+          "tools": [
+            {
+              "description": "Look a word up.",
+              "input_schema": {
+                "properties": {
+                  "word": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "lookup"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "field": "max_tokens",
+            "action": "generated"
+          }
+        ]
+      }
+    }
+  ]
+}

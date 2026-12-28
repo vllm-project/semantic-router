@@ -36,7 +36,11 @@ document. Do not maintain a second, hand-converted configuration.
 
 ```yaml
 configOverride:
-  version: v0.3
+  version: v0.5
+  listeners:
+    - name: http-8899
+      address: 0.0.0.0
+      port: 8899
   providers:
     defaults:
       model: my-model
@@ -46,10 +50,8 @@ configOverride:
           - name: primary
             endpoint: my-vllm.default.svc.cluster.local:8000
             provider: vllm
-  routing:
-    modelCards:
-      - name: my-model
-    decisions: []
+  recipes:
+    - name: default
 ```
 
 Replace the model and endpoint and add the signals, decisions, algorithms, and
@@ -72,6 +74,16 @@ release rather than using Helm templating to invent a second schema.
 Create a separate values file for environment-specific endpoints, images,
 resources, Secret references, storage classes, and ingress. Avoid editing
 `values.yaml` for one cluster.
+
+`global.namespace` selects the Router and Dashboard namespace. Bundled
+observability Services default to the Helm release namespace. The chart uses
+the DNS name `<service>.<namespace>` for callers in another namespace and the
+short Service name for callers in the same namespace. The Prometheus datasource
+ConfigMap is placed in Grafana's namespace.
+
+Upgrades preserve the live Router configuration. If an existing split-namespace
+release still has a short Jaeger exporter address, update that endpoint in the
+live config or set a new `configMap.applyValuesRevision` to reapply Helm values.
 
 ## Grafana Live behind an external proxy
 
@@ -141,6 +153,46 @@ make helm-uninstall
 Run `make help` for supported variables such as release, namespace, context,
 and values-file overrides. The chart's `NOTES.txt` prints endpoints for the
 rendered release.
+
+Leave `dashboard.persistence.existingClaim` unset to keep the chart-managed
+Dashboard PVC during an upgrade. The chart rejects an upgrade that sets this
+value to the PVC the same release manages. To switch to an independently
+managed PVC, migrate the Dashboard data before changing the setting.
+
+### Upgrade a Router using a single-node model PVC
+
+A model PVC that one node mounts at a time (`ReadWriteOnce` or `ReadWriteOncePod`)
+can deadlock a rolling update: Kubernetes starts the new Router Pod before it
+stops the old one, the new Pod can only run where the claim is attached, and if
+that node has no room for a second Router the rollout never progresses (a
+waiting `helm upgrade` then times out). So a `ReadWriteOncePod` claim, and a
+chart-created model PVC (`ReadWriteOnce` by default) on a single replica (one
+replica with autoscaling off, or an autoscaler capped at `maxReplicas: 1`), use
+the `Recreate` Deployment strategy. The Router is
+unavailable from the time the old Pod exits until the replacement is ready. With
+a `ReadWriteOncePod` claim, keep the Router at one replica and cap any
+autoscaler at one. Several replicas on a `ReadWriteOnce` claim already share its
+node, so they keep the rolling update instead of all stopping at once; give that
+node room for one more Router, or set `strategy`. `ReadWriteMany` and other
+access modes use Kubernetes' default rolling update, including an existing claim
+that allows both `ReadWriteOnce` and `ReadWriteMany`.
+
+Set `strategy` to choose the Deployment strategy yourself; it is rendered as
+given and wins over the detection here. A `Recreate` strategy set without
+`rollingUpdate` also clears the rolling parameters the API server defaulted on
+an existing Deployment.
+
+For an existing `ReadWriteOncePod` claim, set `persistence.accessMode` to
+`ReadWriteOncePod` to select `Recreate` without reading the PVC. An upgrade
+that only sets `persistence.existingClaim` keeps the default rolling update
+and works with a Helm identity that cannot read the claim; set
+`strategy.type: Recreate` if that claim is `ReadWriteOnce`.
+
+Set `persistence.accessMode: auto` to opt in to detection. Cluster-backed
+renders then read the PVC in the Router's namespace and require permission to
+get it; a claim found `ReadWriteOnce` or `ReadWriteOncePod` selects `Recreate`.
+For offline rendering, set the actual access mode. A chart-created model
+PVC defaults to `ReadWriteOnce`, including when the mode is set to `auto`.
 
 ## Validate chart changes
 

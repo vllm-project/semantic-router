@@ -13,12 +13,14 @@ import requests
 from cli.sr_bench import adapters
 from cli.sr_bench.contracts import SESSION_AWARE, STATELESS, catalog, digest, plan
 from cli.sr_bench.engine import Engine
+from cli.sr_bench.failures import failure_reason
 from cli.sr_bench.grading import basic_grade
 from cli.sr_bench.offline import export_training, regrade, replay
 from cli.sr_bench.report import compare, make_report
 from cli.sr_bench.service import PREFIX, Server
 from cli.sr_bench.store import TERMINAL, Store
 from cli.sr_bench.transport import (
+    RECEIPTS_WITHHELD,
     CallFailure,
     chat,
     final_content,
@@ -55,6 +57,9 @@ class Target(BaseHTTPRequestHandler):
             trace.append(f'session_phase="{phase}"')
         if self.server.ack:
             trace.append(f'config_hash="{self.server.ack}"')
+        if self.server.inference_call_count is not None:
+            trace.append(f"inference_calls={self.server.inference_call_count}")
+            self.send_header("X-VSR-Selected-Model", "model")
         if trace:
             self.send_header("X-VSR-Trace", ", ".join(trace))
         self.end_headers()
@@ -117,6 +122,7 @@ def target():
     server.truncated = False
     server.delay = 0
     server.ack = None
+    server.inference_call_count = None
     server.session_phase = None
     server.usage_events = None
     server.cache_write_field = "cache_creation_tokens"
@@ -267,6 +273,7 @@ def test_session_aware_target_sends_case_stable_session_ids(
     tmp_path, target, monkeypatch
 ):
     target.ack = "fixed"
+    target.inference_call_count = 1
     document = manifest(target)
     document["cost_policy"] = "capability_only"
     document["targets"][0].update(
@@ -327,6 +334,7 @@ def test_run_compares_session_modes_without_leaking_to_auxiliary_calls(
     tmp_path, target, monkeypatch
 ):
     target.ack = "fixed"
+    target.inference_call_count = 1
     document = manifest(target)
     document["cost_policy"] = "capability_only"
     document["targets"] = [
@@ -426,6 +434,7 @@ def test_target_rejects_unsupported_session_mode(target, session_mode):
 
 def test_session_mode_defaults_to_stateless_requests(tmp_path, target, monkeypatch):
     target.ack = "fixed"
+    target.inference_call_count = 1
     document = manifest(target)
     document["cost_policy"] = "capability_only"
     document["targets"][0].update(
@@ -649,7 +658,17 @@ def test_mom_runtime_identity_is_mandatory(tmp_path, target):
     store = Store(tmp_path)
     run = Engine(store).start(m)
     assert wait_run(store, run["id"])["status"] == "failed"
-    assert "identity" in store.results(run["id"])[0]["error"]
+    # No x-vsr-trace at all: the Router withheld its receipts from a caller
+    # its debug-header policy does not allow.
+    error = store.results(run["id"])[0]["error"]
+    assert error == RECEIPTS_WITHHELD
+    assert "global.router.headers.debug" in failure_reason(error)
+    target.ack = "other"
+    run = Engine(store).start(m)
+    assert wait_run(store, run["id"])["status"] == "failed"
+    error = store.results(run["id"])[0]["error"]
+    assert "identity" in error
+    assert failure_reason(error) == "Frozen runtime identity verification failed"
     target.ack = "fixed"
     run = Engine(store).start(m)
     assert wait_run(store, run["id"])["status"] == "completed"
@@ -1038,6 +1057,7 @@ def test_offline_replay_regrade_and_export_never_infer(tmp_path, target):
     preview_metric = make_report(store, preview["id"])["summary"]["targets"][0]
     assert preview_metric["selected_models"] == {"model": 1}
     assert preview_metric["decisions"] == {"direct": 1}
+    assert preview_metric["fault_summary"]["unfaulted_tasks"]["accuracy"] is None
     assert report["summary"]["targets"][0]["sr_bench_score"] is None
     assert regrade(store, baseline["id"])["changed_count"] == 0
     exported = export_training(store, baseline["id"])
@@ -1057,6 +1077,19 @@ def test_training_export_refuses_unknown_split(tmp_path, target):
     wait_run(store, run["id"])
     with pytest.raises(ValueError, match="holdout and unknown"):
         export_training(store, run["id"])
+
+
+def test_require_priced_rejects_unpriced_target_in_plain_words(target):
+    document = manifest(target)
+    document["targets"][0].pop("prices")
+    with pytest.raises(ValueError) as raised:
+        plan(document)
+    message = str(raised.value)
+    assert message.startswith("Target single has no prices")
+    assert "Run quality only" in message
+    assert "add prices to the target" in message
+    document["cost_policy"] = "capability_only"
+    assert plan(document)["cost_policy"] == "capability_only"
 
 
 def test_capability_only_ignores_usd_cap_but_retains_measured_cost(tmp_path, target):
@@ -1214,7 +1247,7 @@ def test_evidence_pages_are_bounded_and_call_detail_is_run_scoped(tmp_path, targ
         store.page(run["id"], "calls", limit=501)
 
 
-def usage_trace(receipt: dict) -> str:
+def usage_trace(receipt: object) -> str:
     """The x-vsr-trace of a config-bound request with a usage receipt."""
     encoded = json.dumps(receipt).replace("\\", "\\\\").replace('"', '\\"')
     return f'config_hash="{"a" * 64}", model_usage="{encoded}"'

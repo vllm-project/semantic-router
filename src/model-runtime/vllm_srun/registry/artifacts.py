@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import struct
+import tempfile
+import threading
+import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
@@ -25,14 +29,128 @@ HEADER_LENGTH_BYTES = 8
 MIN_SAFETENSORS_HEADER = 2
 MAX_HASH_THREADS = 8
 SUMS_FILE = "SHA256SUMS"
+DIGEST_ENV = "VLLM_SRUN_DIGEST_CACHE"
+# A file changed less than this long ago is not recorded: a second write in the
+# same timestamp tick would leave its stat unchanged.
+RACY_NS = 2_000_000_000
+
+log = logging.getLogger("vllm_srun")
+_DIGESTS: dict[str, Any] = {}
+_COUNTS = {"hashed": 0, "reused": 0}
+_COUNTS_LOCK = threading.Lock()
+
+
+def use_digest_cache(directory: str | None) -> Path | None:
+    """Reuse a file's verified digest from ``directory`` while its stat is unchanged; None hashes every file.
+
+    A directory that cannot be created, or that another user can write, is not
+    used: the runtime warns and hashes every file.
+    """
+    _DIGESTS.clear()
+    if not directory:
+        return None
+    path = Path(directory).expanduser().resolve()
+    try:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        unsafe = _writable_by_others(path.stat())
+    except OSError as exc:
+        unsafe = str(exc)
+    if unsafe:
+        log.warning(
+            "not using the digest cache %s: %s; every file is hashed", path, unsafe
+        )
+        return None
+    _DIGESTS["directory"] = path
+    return path
+
+
+def digest_counts() -> tuple[int, int]:
+    """Files hashed and digests reused by this process so far."""
+    with _COUNTS_LOCK:
+        return _COUNTS["hashed"], _COUNTS["reused"]
 
 
 def sha256_file(path: Path) -> str:
+    directory = _DIGESTS.get("directory")
+    if directory is None:
+        return _hash(Path(path))
+    resolved = Path(path).resolve()
+    before = _identity(resolved)
+    record = directory / f"{hashlib.sha256(os.fsencode(resolved)).hexdigest()}.json"
+    entry = _read_record(record)
+    known = entry.get("sha256") if isinstance(entry, dict) else None
+    if (
+        isinstance(known, str)
+        and entry.get("path") == str(resolved)
+        and entry.get("stat") == before
+    ):
+        _count("reused")
+        return known
+    started = time.time_ns()
+    digest = _hash(resolved)
+    # A file changed while it was read, or too recently to tell apart, is hashed again next time.
+    if _identity(resolved) == before and started - before[4] > RACY_NS:
+        _record(record, {"path": str(resolved), "stat": before, "sha256": digest})
+    return digest
+
+
+def _hash(path: Path) -> str:
     digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
+    with path.open("rb") as stream:
         for block in iter(lambda: stream.read(8 << 20), b""):
             digest.update(block)
+    _count("hashed")
     return digest.hexdigest()
+
+
+def _identity(path: Path) -> list[int]:
+    stat = path.stat()
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+def _count(name: str) -> None:
+    with _COUNTS_LOCK:
+        _COUNTS[name] += 1
+
+
+def _writable_by_others(stat: os.stat_result) -> str | None:
+    """Why another user could write a cache entry with this stat, or None; Windows is not checked."""
+    if not hasattr(os, "geteuid"):
+        return None
+    if stat.st_uid != os.geteuid():
+        return "it is owned by another user"
+    if stat.st_mode & 0o022:
+        return "other users can write it"
+    return None
+
+
+def _read_record(record: Path) -> Any:
+    """The record's JSON; None when it is missing, malformed or another user could have written it."""
+    try:
+        with record.open(encoding="utf-8") as stream:
+            unsafe = _writable_by_others(os.fstat(stream.fileno()))
+            if unsafe:
+                log.warning("ignoring the digest record %s: %s", record, unsafe)
+                return None
+            return json.load(stream)
+    except (OSError, ValueError):
+        return None
+
+
+def _record(record: Path, entry: dict[str, Any]) -> None:
+    """Write ``entry`` whole or not at all; processes verifying the same file write the same record."""
+    temp = None
+    try:
+        handle, temp = tempfile.mkstemp(dir=record.parent, suffix=".tmp")
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(entry, stream)
+        os.replace(temp, record)
+    except OSError as exc:
+        if temp is not None:
+            Path(temp).unlink(missing_ok=True)
+        if not _DIGESTS.get("warned"):
+            _DIGESTS["warned"] = True
+            log.warning("cannot record verified digests in %s: %s", record.parent, exc)
 
 
 def sha256_files(paths: dict[str, Path]) -> dict[str, str]:

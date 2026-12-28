@@ -1,3 +1,8 @@
+---
+title: ReMoM (Reasoning for Mixture of Models)
+description: remom runs several candidate models across bounded rounds and synthesizes their responses into one answer.
+---
+
 # ReMoM (Reasoning for Mixture of Models)
 
 ## Overview
@@ -27,8 +32,11 @@ ReMoM orchestrates multiple rounds of parallel model calls:
 3. **Round 2**: Launch `breadth_schedule[1]` calls, feeding compacted responses as context.
 4. **Final Synthesis**: One final call synthesizes all intermediate results into a coherent answer.
 
-ReMoM backend subrequests are non-streaming so each round receives complete
-outputs. A streaming client response is emitted only after final synthesis.
+ReMoM candidate-round subrequests are non-streaming so each later round receives
+complete outputs. When `global.integrations.looper.streaming.enabled` is `true`, an
+eligible OpenAI Chat Completions request streams the final synthesis call as it
+is generated. Requests that need a full-response transformation, including an
+`output_contract`, remain buffered deliberately.
 
 The breadth schedule controls how many calls happen per round. For example `[32, 4]` means 32 calls in round 1, 4 in round 2, then 1 final synthesis call.
 
@@ -127,7 +135,9 @@ application format requirements that should apply across ReMoM, Fusion, and
 Flow instead of hard-coding task-specific prompts into an algorithm.
 `output_contract_spec` is the typed router-executable contract for post-processing
 and normalization; keep runtime behavior there instead of encoding it as
-prompt-text heuristics. Extraction defaults to exact `content` matching; use
+prompt-text heuristics. Only Fusion, ReMoM and Flow decisions accept it.
+Dereferencing serves the selected reference's content and never its reasoning.
+Extraction defaults to exact `content` matching; use
 `extract.sources` or `extract.mode: json_object` only when the decision
 explicitly permits a wider parser.
 
@@ -160,7 +170,7 @@ algorithm:
 |-----------|------|---------|-------------|
 | `breadth_schedule` | list[int] | **required** | Parallel calls before the final synthesis call (e.g., `[3, 2]`) |
 | `model_distribution` | string | `weighted` | Strategy: `weighted`, `equal`, `round_robin`, `first_only` |
-| `temperature` | float | `1.0` | Temperature for model calls |
+| `temperature` | float | the request's | Temperature for model calls |
 | `include_reasoning` | bool | `false` | Include reasoning content in synthesis prompts |
 | `compaction_strategy` | string | `full` | Strategy: `full` or `last_n_tokens` |
 | `compaction_tokens` | int | `1000` | Tokens to keep for `last_n_tokens` compaction |
@@ -169,9 +179,13 @@ algorithm:
 | `max_completion_tokens` | int | request default | Maximum completion tokens applied to every ReMoM subrequest |
 | `round_timeout_seconds` | int | — | Maximum seconds to wait for a round before using partial responses when `algorithm.on_error: skip` |
 | `min_successful_responses` | int | — | Return from a parallel round after this many successful responses |
-| `shuffle_seed` | int | `42` | Random seed for response shuffling |
-| `include_intermediate_responses` | bool | `true` | Include intermediate responses in output |
+| `shuffle_seed` | int | `0` | Random seed for response shuffling |
+| `include_intermediate_responses` | bool | `false` | Include intermediate responses in output |
 | `max_responses_per_round` | int | — | Maximum responses to keep per round |
+
+Without a `remom` block, ReMoM runs `breadth_schedule: [4]` with
+`temperature: 1.0`, `shuffle_seed: 42` and `include_intermediate_responses:
+true`.
 
 `algorithm.on_error`, beside the type, decides what a failed call does: `skip`
 (the default) continues with the responses that succeeded, `fail` ends the run.

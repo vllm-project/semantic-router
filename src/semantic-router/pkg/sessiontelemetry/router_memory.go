@@ -61,8 +61,16 @@ type RouterSessionSnapshot struct {
 	LastDecisionReason        string
 	LastCacheAccountingSource string
 	LastPolicy                map[string]interface{}
+	// DecisionTurn is the user turn, counted from one, of the request that
+	// set LastDecisionName; tool continuations count as the turn that started
+	// them. Zero is unknown.
+	DecisionTurn int `json:"decision_turn,omitempty"`
 
 	RecentOutcomes []TurnOutcome `json:"recent_outcomes,omitempty"`
+
+	// LastCacheReceipt is the latest response's usage, which prices the
+	// prompt cache a model switch would throw away.
+	LastCacheReceipt *modelpricing.Receipt `json:"last_cache_receipt,omitempty"`
 }
 
 // SessionDecisionParams records the pre-dispatch policy result for one session
@@ -75,11 +83,13 @@ type SessionDecisionParams struct {
 	SelectedCandidate *config.ModelRef
 	DecisionName      string
 	TurnIndex         int
-	ActiveToolLoop    bool
-	UserTurn          bool
-	Released          bool
-	Policy            map[string]interface{}
-	Timestamp         time.Time
+	// DecisionTurn is RouterSessionSnapshot.DecisionTurn for this request.
+	DecisionTurn   int
+	ActiveToolLoop bool
+	UserTurn       bool
+	Released       bool
+	Policy         map[string]interface{}
+	Timestamp      time.Time
 }
 
 // SessionUsageParams records response-side usage into router-owned session
@@ -97,7 +107,21 @@ type SessionUsageParams struct {
 	Cost                        float64
 	EstimatedCacheSavings       float64
 	CacheAccountingSource       string
-	Timestamp                   time.Time
+	// CacheReported is true when the backend reported cache reads or writes.
+	CacheReported bool
+	// CacheReadsOnly is true when it reported cache reads but no cache-write
+	// count (prefix caching): the prompt it served is then cached. The receipt
+	// keeps it only once the backend has shown that it caches (see
+	// showsCacheReads).
+	CacheReadsOnly bool
+	// Apart marks the usage of a request held under a key of its own in the
+	// session, such as a side request's. It counts in the session's usage but
+	// neither sets the session's model nor replaces its receipt.
+	Apart     bool
+	Timestamp time.Time
+	// Reservation, when set, is the ReserveSessionTokens id this usage settles.
+	// It is closed under the same lock that records the usage.
+	Reservation uint64
 }
 
 type routerSessionState struct {
@@ -105,6 +129,7 @@ type routerSessionState struct {
 	userID    string
 
 	currentModel     string
+	modelAt          time.Time // Local ownership time. Usage and reservations can advance lastSeen independently.
 	currentCandidate *config.ModelRef
 	lastSeen         time.Time
 	lastSwitchAt     time.Time
@@ -132,10 +157,17 @@ type routerSessionState struct {
 	lastDecisionReason        string
 	lastCacheAccountingSource string
 	lastPolicy                map[string]interface{}
+	lastCacheReceipt          *modelpricing.Receipt
+	decisionTurn              int
 
 	recentOutcomes    []TurnOutcome
 	outcomeWindowSize int
 	outcomeWindowTTL  time.Duration
+
+	// Open token reservations by id, and their sum. Local only: never in the
+	// snapshot or the shared store.
+	reservations   map[uint64]int64
+	reservedTokens int64
 }
 
 type routerSessionMemoryStore struct {
@@ -171,9 +203,7 @@ func RecordSessionDecision(p SessionDecisionParams) {
 	RecordLastModel(p.SessionID, p.SelectedModel)
 
 	s := globalRouterSessionMemory
-	defer persistRouterSessionState(p.SessionID)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	now := p.Timestamp
 	if now.IsZero() {
@@ -181,6 +211,7 @@ func RecordSessionDecision(p SessionDecisionParams) {
 	}
 	s.evictExpiredLocked(now)
 	st := s.sessionLocked(p.SessionID, now)
+	firstDecision := st.turnCount == 0
 	if p.UserID != "" {
 		st.userID = p.UserID
 	}
@@ -195,6 +226,7 @@ func RecordSessionDecision(p SessionDecisionParams) {
 		st.switchTimestamps = pruneSwitchTimestamps(append(st.switchTimestamps, now.UnixMilli()), windowTTL, now)
 	}
 	st.currentModel = p.SelectedModel
+	st.modelAt = now
 	st.currentCandidate = cloneSessionCandidate(p.SelectedCandidate)
 	st.lastSeen = now
 	if p.TurnIndex+1 > st.turnCount {
@@ -211,10 +243,28 @@ func RecordSessionDecision(p SessionDecisionParams) {
 	}
 	st.activeToolLoop = p.ActiveToolLoop
 	st.lastDecisionName = p.DecisionName
+	st.decisionTurn = p.DecisionTurn
 	if p.Policy != nil {
 		st.lastPolicy = clonePolicyMap(p.Policy)
 		st.lastDecisionReason = policyDecisionReason(p.Policy)
 	}
+
+	if !firstDecision {
+		s.mu.Unlock()
+		persistRouterSessionState(p.SessionID)
+		return
+	}
+	// Capture the first decision before eviction can remove it. Acquire
+	// only the operation lease here; all shared I/O runs after unlocking.
+	store, release, acquired := acquireCurrentRouterSessionStateStore()
+	if !acquired {
+		s.mu.Unlock()
+		return
+	}
+	snapshot := st.snapshotLocked(0)
+	s.mu.Unlock()
+	defer release()
+	persistFirstDecision(store, st, snapshot)
 }
 
 // RecordSessionUsage attaches response usage and cost to router-owned session
@@ -222,7 +272,11 @@ func RecordSessionDecision(p SessionDecisionParams) {
 // observed response model. Once RecordSessionDecision establishes ownership,
 // responses must not change it: they can complete out of order.
 func RecordSessionUsage(p SessionUsageParams) {
-	if p.SessionID == "" || p.Model == "" {
+	if p.SessionID == "" {
+		return
+	}
+	if p.Model == "" {
+		ReleaseSessionTokens(p.SessionID, p.Reservation)
 		return
 	}
 	s := globalRouterSessionMemory
@@ -236,10 +290,12 @@ func RecordSessionUsage(p SessionUsageParams) {
 	}
 	s.evictExpiredLocked(now)
 	st := s.sessionLocked(p.SessionID, now)
-	if st.turnCount == 0 {
+	if st.turnCount == 0 && !p.Apart {
 		st.currentModel = p.Model
+		st.modelAt = now
 	}
 	st.lastSeen = now
+	st.closeReservation(p.Reservation)
 	usage := modelpricing.Normalize(modelpricing.Usage{
 		PromptTokens:       p.PromptTokens,
 		CachedInputTokens:  p.CachedPromptTokens,
@@ -260,6 +316,44 @@ func RecordSessionUsage(p SessionUsageParams) {
 	if p.CacheAccountingSource != "" {
 		st.lastCacheAccountingSource = p.CacheAccountingSource
 	}
+	// Responses can complete out of order; the latest one describes the cache.
+	if !p.Apart && (st.lastCacheReceipt == nil || !now.Before(st.lastCacheReceipt.At)) {
+		st.lastCacheReceipt = &modelpricing.Receipt{
+			Model: p.Model,
+			Usage: modelpricing.Usage{
+				PromptTokens:       p.PromptTokens,
+				CachedInputTokens:  p.CachedPromptTokens,
+				CacheWriteTokens:   p.CacheWriteTokens,
+				CacheWrite5mTokens: p.CacheWrite5mTokens,
+				CacheWrite1hTokens: p.CacheWrite1hTokens,
+				CompletionTokens:   p.CompletionTokens,
+			},
+			CacheReported:  p.CacheReported,
+			CacheReadsOnly: p.CacheReported && p.CacheReadsOnly && showsCacheReads(st.lastCacheReceipt, p),
+			At:             now,
+		}
+	}
+}
+
+// showsCacheReads reports whether the backend serving p has shown that it
+// caches: this response read from its cache, or the session's previous
+// receipt on the same model did, or was itself reads-only. A backend that
+// reports a read count with caching off (always 0) never qualifies, so its
+// receipts are not taken to have cached the prompt.
+func showsCacheReads(previous *modelpricing.Receipt, p SessionUsageParams) bool {
+	if p.CachedPromptTokens > 0 {
+		return true
+	}
+	return previous != nil && previous.Model == p.Model &&
+		(previous.CacheReadsOnly || previous.Usage.CachedInputTokens > 0)
+}
+
+func cloneCacheReceipt(receipt *modelpricing.Receipt) *modelpricing.Receipt {
+	if receipt == nil {
+		return nil
+	}
+	clone := *receipt
+	return &clone
 }
 
 // GetRouterSessionSnapshot returns a clone of the router-owned session memory.
@@ -298,7 +392,17 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		s.mu.Unlock()
 		return RouterSessionSnapshot{}, false
 	}
-	snapshot := RouterSessionSnapshot{
+	snapshot := st.snapshotLocked(idleFor)
+	s.mu.Unlock()
+	if shared, ok := newerSharedRouterSessionSnapshot(snapshot, now, mutate); ok {
+		return shared, true
+	}
+	return snapshot, true
+}
+
+// snapshotLocked clones the live state without consulting shared storage.
+func (st *routerSessionState) snapshotLocked(idleFor time.Duration) RouterSessionSnapshot {
+	return RouterSessionSnapshot{
 		SessionID:                       st.sessionID,
 		UserID:                          st.userID,
 		CurrentModel:                    st.currentModel,
@@ -326,10 +430,10 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 		LastDecisionReason:              st.lastDecisionReason,
 		LastCacheAccountingSource:       st.lastCacheAccountingSource,
 		LastPolicy:                      clonePolicyMap(st.lastPolicy),
+		DecisionTurn:                    st.decisionTurn,
 		RecentOutcomes:                  cloneTurnOutcomes(st.recentOutcomes),
+		LastCacheReceipt:                cloneCacheReceipt(st.lastCacheReceipt),
 	}
-	s.mu.Unlock()
-	return snapshot, true
 }
 
 // sessionLocked returns the live session or a fresh one. An entry idle past
@@ -367,12 +471,17 @@ func (s *routerSessionMemoryStore) evictExpiredLocked(now time.Time) {
 
 // evictOldestLocked evicts the oldest session among a bounded random sample
 // (approximate LRU — see evictionSampleSize). It is a best-effort safety valve
-// for the size cap when TTL eviction did not free room. Callers must hold s.mu.
+// for the size cap when TTL eviction did not free room. Sessions with open
+// token reservations are skipped, so the map passes the cap only by sessions
+// holding one. Callers must hold s.mu.
 func (s *routerSessionMemoryStore) evictOldestLocked() {
 	var oldestKey string
 	var oldestSeen time.Time
 	sampled := 0
 	for k, v := range s.sessions {
+		if len(v.reservations) > 0 {
+			continue
+		}
 		if sampled == 0 || v.lastSeen.Before(oldestSeen) {
 			oldestKey, oldestSeen = k, v.lastSeen
 		}

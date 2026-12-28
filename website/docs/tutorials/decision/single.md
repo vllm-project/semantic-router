@@ -1,3 +1,8 @@
+---
+title: Single Condition Decisions
+description: "A single-condition decision is the simplest route policy: one signal or projection output determines whether the route is eligible."
+---
+
 # Single Condition Decisions
 
 ## Overview

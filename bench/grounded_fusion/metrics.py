@@ -31,12 +31,15 @@ def discard_quality(
 
     discard_precision: of dropped responses, fraction that were below-median quality.
     discard_recall:    of below-median responses, fraction that were dropped.
+
+    The median itself is not below-median. ``sorted(scores)[n // 2]`` is the
+    upper median for an even count, and only strictly smaller scores count.
     """
     n = len(rubric_scores)
     if n == 0:
         return {"discard_precision": None, "discard_recall": None, "n_dropped": 0}
     median = sorted(rubric_scores)[n // 2]
-    bad = [s <= median for s in rubric_scores]
+    bad = [s < median for s in rubric_scores]
     n_dropped = sum(1 for d in dropped if d)
     tp = sum(1 for d, b in zip(dropped, bad, strict=True) if d and b)
     n_bad = sum(1 for b in bad if b)
