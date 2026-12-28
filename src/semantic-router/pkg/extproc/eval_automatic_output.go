@@ -117,6 +117,11 @@ func automaticEvalRequestLimitation(request *llmprotocol.Request, decision *conf
 	if tools.ActiveSelect() != nil && leavesToolChoiceToModel(request) {
 		return "tool selection requires execution"
 	}
+	if plugin := contextTurnSelection(decision.Plugins); plugin != nil &&
+		plugin.History.SelectTurns.EffectiveStrategy() != config.TurnSelectionStrategyFull &&
+		len(request.Messages) > 1 {
+		return "configured history turn selection is not resolved by automatic output preview"
+	}
 	if plugin := contextCompression(decision.Plugins); plugin != nil {
 		compression := plugin.Compress
 		if compression.Targets != nil && compression.EffectiveTargetMode(compression.Targets.History) != config.ContextCompressionTargetPreserve && len(request.Messages) > 1 {

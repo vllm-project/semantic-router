@@ -188,6 +188,7 @@ func overflowBudgetError(message string) error {
 
 func (ctx *RequestContext) copyDispatchCompression(view *RequestContext) {
 	ctx.ContextRequestIR = view.ContextRequestIR
+	ctx.TurnSelectionDiagnostics = view.TurnSelectionDiagnostics
 	ctx.VSRContextTokenCount, ctx.VSRContextReserveTokens = view.VSRContextTokenCount, view.VSRContextReserveTokens
 	ctx.ContextCompressionApplied = view.ContextCompressionApplied
 	ctx.ContextCompressionBefore, ctx.ContextCompressionAfter = view.ContextCompressionBefore, view.ContextCompressionAfter

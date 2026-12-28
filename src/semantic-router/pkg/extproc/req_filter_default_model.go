@@ -39,13 +39,17 @@ func (r *OpenAIRouter) selectDecisionDefaultRuntimeModel(
 	selectedModel := r.Config.DefaultModel
 	if r.modelExceedsContextWindow(ctx, selectedModel, ctx.VSRContextTokenCount) {
 		withoutReserves := contextTokensWithoutReserves(ctx, ctx.VSRContextTokenCount)
-		if refusal := r.contextLengthRefusal(ctx, []string{selectedModel}, withoutReserves, fmt.Sprintf("the default model of decision %q", decisionName)); refusal != nil {
-			return "", entropy.ReasoningDecision{}, refusal
-		}
-		if r.modelExceedsContextWindow(ctx, selectedModel, withoutReserves) {
-			r.keepUnprovenContextModels(ctx, []config.ModelRef{{Model: selectedModel}}, nil, withoutReserves, 1, decisionName)
+		if r.decisionCanTrimHistory(ctx, decisionConfig) {
+			ctx.markTurnSelectionDeferred(selectedModel)
 		} else {
-			dropContextReserves(ctx, decisionName)
+			if refusal := r.contextLengthRefusal(ctx, []string{selectedModel}, withoutReserves, fmt.Sprintf("the default model of decision %q", decisionName)); refusal != nil {
+				return "", entropy.ReasoningDecision{}, refusal
+			}
+			if r.modelExceedsContextWindow(ctx, selectedModel, withoutReserves) {
+				r.keepUnprovenContextModels(ctx, []config.ModelRef{{Model: selectedModel}}, nil, withoutReserves, 1, decisionName)
+			} else {
+				dropContextReserves(ctx, decisionName)
+			}
 		}
 	} else {
 		r.dropReservesTheCountOverrules(ctx, []string{selectedModel}, decisionName)

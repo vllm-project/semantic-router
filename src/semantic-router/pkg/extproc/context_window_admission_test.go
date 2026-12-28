@@ -449,6 +449,16 @@ func TestDecisionsThatMayShrinkThePromptDeferTheRefusal(t *testing.T) {
 				Enabled: true, Policy: &config.ToolsPolicyConfig{Mode: config.ToolsPolicyModeNone},
 			}),
 		}}}, true},
+		{"turn selection enabled", config.Decision{Name: "select-turns", Plugins: []config.DecisionPlugin{{
+			Type: config.DecisionPluginContext, Configuration: config.MustStructuredPayload(config.ContextPluginConfig{
+				Enabled: true, History: &config.ContextHistoryConfig{SelectTurns: &config.ContextTurnSelectionConfig{Enabled: true}},
+			}),
+		}}}, true},
+		{"turn selection disabled", config.Decision{Name: "select-turns-off", Plugins: []config.DecisionPlugin{{
+			Type: config.DecisionPluginContext, Configuration: config.MustStructuredPayload(config.ContextPluginConfig{
+				Enabled: true, History: &config.ContextHistoryConfig{SelectTurns: &config.ContextTurnSelectionConfig{Enabled: false}},
+			}),
+		}}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.shrinks, decisionMayShrinkPrompt(&tc.decision))
