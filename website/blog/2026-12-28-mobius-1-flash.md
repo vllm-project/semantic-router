@@ -1,7 +1,7 @@
 ---
 slug: mobius-1-flash
 title: "MOBIUS-1 Flash: the Loop Transformer that decides"
-description: "Thinks twice. Decides in 70 ms. An open 9B looped decision model for text, images, video and PDF: you get an answer, not an essay, and how sure it is."
+description: "Thinks twice. Decides in 70 ms. An open 9B looped decision model. Give it a text, an image, a video or a PDF. It gives you an answer, and how sure it is."
 authors: [Xunzhuo]
 tags: [mobius, decision-models, loop-transformer, multimodal, semantic-router]
 image: /img/blog/mobius-1-flash/social.jpg
@@ -40,7 +40,7 @@ Because most of what software asks a model does not need an essay. Is this spam?
 
 **You go first. Then it thinks twice.** Seven questions with a trap in each: your answer, its first thought, its second. [Play a round](https://huggingface.co/spaces/vllm-sr/mobius-1-flash).
 
-Show it a text, an image, a video or a PDF, and ask everything you want to know at once. 9B, 6.4 GiB in INT4, open under Apache-2.0.
+Give it a text, an image, a video or a PDF, and ask everything you want to know at once. 9B, 6.4 GiB in INT4, open under Apache-2.0.
 
 <!-- truncate -->
 
@@ -88,9 +88,9 @@ So your question goes 44 layers deep into a model that stores 32. Nothing more t
 
 ## Punches above its weights
 
-<ArticleFigure src="/img/blog/mobius-1-flash/benchmarks-wide-light.webp" darkSrc="/img/blog/mobius-1-flash/benchmarks-wide.webp" width={2000} height={1125} phone={{ src: '/img/blog/mobius-1-flash/benchmarks-light.webp', darkSrc: '/img/blog/mobius-1-flash/benchmarks.webp', width: 2000, height: 2070 }} alt="Two public boards, a selection, highest score first. Decision Bench: MOBIUS-1, the best entries of Microsoft, Google, Jev and OpenAI, then MOBIUS-1 Flash, then others: Claude Sonnet 5, GPT-5.6 Luna and GLM-5.3-Flash, and open models of its size. The Jev Decision Index: MOBIUS-1 30B, Bespoke Nimble 27B, GLiDE 27B, MOBIUS-1 Flash 9B, Strands Decider 31B, H2O Lightning 27B, Nemotron 8B, Meteor 9B, z3-flash 9B, Jina Decision 26B, Perplexity Decider 27B, Piccolo 27B, Jev 1.16, NTele-Hybrid 27B." />
+<ArticleFigure src="/img/blog/mobius-1-flash/benchmarks-wide-light.webp" darkSrc="/img/blog/mobius-1-flash/benchmarks-wide.webp" width={2000} height={1125} phone={{ src: '/img/blog/mobius-1-flash/benchmarks-light.webp', darkSrc: '/img/blog/mobius-1-flash/benchmarks.webp', width: 2000, height: 2070 }} alt="Two public boards, a selection, highest score first. The Jev Decision Index: MOBIUS-1 30B, Bespoke Nimble 27B, GLiDE 27B, MOBIUS-1 Flash 9B, Strands Decider 31B, H2O Lightning 27B, Nemotron 8B, Meteor 9B, z3-flash 9B, Jina Decision 26B, Perplexity Decider 27B, Piccolo 27B, Jev 1.16, NTele-Hybrid 27B. Decision Bench: MOBIUS-1 30B, Microsoft Decision 1.1, Gemini Decision 2, MOBIUS-1 Flash 9B, DeepSeek V4.1 Flash 552B, Claude Sonnet 5, Clef 2 57B, GPT-5.6 Luna, GLM-5.3 Flash 320B, Meteor 9B, Claude Haiku 4.5, GLiDE 9B, z3-flash 9B, Nemotron 8B." />
 
-A private test convinces nobody, so here are the two public boards of the field. On [Decision Bench](https://decisionbench.ai), 1,071 questions from everyday software, MOBIUS-1 Flash answers 93.1% right, asked with the board's own harness. On its leaderboard Claude Sonnet 5, GPT-5.6 Luna and GLM-5.3-Flash stand below that. On the Jev Decision Index, 37 public benchmarks in one number, it reaches 71.5; Jev 1.16 reaches 64.6. And on questions of that index that we kept sealed until the weights were frozen, MOBIUS-1 Flash scores 72.0 and Nemotron-3.5-Decision-8B 71.1.
+A private test convinces nobody, so here are the two public boards of the field. On the Jev Decision Index, 37 public benchmarks in one number, MOBIUS-1 Flash reaches 71.5; Jev 1.16 reaches 64.6. On questions of that index that we kept sealed until the weights were frozen, it scores 72.0 and Nemotron-3.5-Decision-8B 71.1. On [Decision Bench](https://decisionbench.ai), 1,071 questions from everyday software, it answers 93.1% right, asked with the board's own harness. On its leaderboard Claude Sonnet 5, GPT-5.6 Luna and GLM-5.3-Flash stand below that.
 
 These are the scores of the BF16 weights; FP8, the fast build, gets 92.8% on Decision Bench.
 
