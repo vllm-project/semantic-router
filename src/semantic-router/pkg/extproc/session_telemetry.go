@@ -317,11 +317,7 @@ func estimatedCacheSavings(tokens int, pricing sessiontelemetry.TurnPricing) flo
 	if tokens <= 0 || pricing.PromptPer1M <= 0 {
 		return 0
 	}
-	cachedRate := pricing.CachedInputPer1M
-	if cachedRate < 0 {
-		cachedRate = 0
-	}
-	delta := pricing.PromptPer1M - cachedRate
+	delta := pricing.PromptPer1M - pricing.EffectiveCachedInputPer1M()
 	if delta <= 0 {
 		return 0
 	}

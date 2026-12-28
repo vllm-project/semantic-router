@@ -94,7 +94,7 @@ func TestBuiltInAnthropicAndOpenAIBindingsCarryListPrices(t *testing.T) {
 				continue
 			}
 			price := binding.Pricing
-			if price.Currency != "USD" || price.PromptPer1M <= 0 || price.CompletionPer1M <= 0 || price.CachedInputPer1M <= 0 {
+			if price.Currency != "USD" || price.PromptPer1M <= 0 || price.CompletionPer1M <= 0 || price.CachedInputPer1M == nil || *price.CachedInputPer1M <= 0 {
 				t.Errorf("%s %s pricing = %+v, want USD input, output and cache-read rates", providerID, binding.ID, price)
 			}
 			if providerID == "anthropic" && (price.CacheWritePer1M == nil || price.CacheWrite1hPer1M == nil) {
@@ -102,7 +102,7 @@ func TestBuiltInAnthropicAndOpenAIBindingsCarryListPrices(t *testing.T) {
 			}
 		}
 		for _, entry := range provider.PriceList {
-			if price := entry.Pricing; price.Currency != "USD" || price.PromptPer1M <= 0 || price.CompletionPer1M <= 0 || price.CachedInputPer1M <= 0 {
+			if price := entry.Pricing; price.Currency != "USD" || price.PromptPer1M <= 0 || price.CompletionPer1M <= 0 || price.CachedInputPer1M == nil || *price.CachedInputPer1M <= 0 {
 				t.Errorf("%s price list %s = %+v, want USD input, output and cache-read rates", providerID, entry.ID, price)
 			}
 		}
