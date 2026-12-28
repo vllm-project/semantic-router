@@ -104,7 +104,7 @@ func parseEntrypointClientAuth(value *Val) (*config.EntrypointClientAuth, error)
 	if value == nil || value.Object == nil || len(value.Object.Fields) != 2 {
 		return nil, fmt.Errorf("client_auth must contain type and api_key_envs")
 	}
-	fields := entriesToMap(value.Object.Fields)
+	fields := objectEntriesToMap(value.Object.Fields)
 	policyType, typeOK := getStringField(fields, "type")
 	array, arrayOK := fields["api_key_envs"].(ArrayValue)
 	if !typeOK || !arrayOK {
