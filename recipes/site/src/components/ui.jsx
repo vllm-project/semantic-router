@@ -1,7 +1,7 @@
 "use client";
 // The site's shared parts. The copy button follows vllm-project/recipes' CommandBuilder.jsx (Apache-2.0).
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Ban, Check, ChevronDown, CircleCheck, CircleDashed, Copy, Plus } from "lucide-react";
 import { highlightShell } from "@/lib/shell-highlight";
@@ -122,10 +122,19 @@ export function Command({ code, language = "shell", label, dense = false }) {
   );
 }
 
-// A part of a page that opens on its title.
-export function Disclosure({ id, title, open = false, children }) {
+// A part of a page that opens on its title, or on a link to it (/r/<recipe>/#changelog).
+export function Disclosure({ id, title, children }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const reveal = () => {
+      if (id && window.location.hash === `#${id}`) ref.current.open = true;
+    };
+    reveal();
+    window.addEventListener("hashchange", reveal);
+    return () => window.removeEventListener("hashchange", reveal);
+  }, [id]);
   return (
-    <details id={id} open={open || undefined} className="group scroll-mt-20 border-b border-border first:border-t">
+    <details ref={ref} id={id} className="group scroll-mt-20 border-b border-border first:border-t">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-6 text-head font-semibold transition-colors hover:text-accent-text [&::-webkit-details-marker]:hidden">
         {title}
         <Plus size={20} className="shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-45" aria-hidden />
