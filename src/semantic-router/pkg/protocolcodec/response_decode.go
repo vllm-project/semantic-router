@@ -411,6 +411,9 @@ func (accumulator *responseAccumulator) completeItem(event llmprotocol.Event) er
 	if event.Role != "" {
 		item.role = event.Role
 	}
+	if event.Phase != "" {
+		item.phase = event.Phase
+	}
 	if event.ToolCall != nil {
 		call := *event.ToolCall
 		item.call = &call

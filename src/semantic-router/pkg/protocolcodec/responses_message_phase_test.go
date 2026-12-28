@@ -230,3 +230,79 @@ func TestResponsesNullPhaseIsUnset(t *testing.T) {
 	require.Len(t, request.Messages, 1)
 	require.Empty(t, request.Messages[0].Phase)
 }
+
+// phasedResponsesStreamWith is phasedResponsesStream with the added event's
+// label replaced, removed when added is empty.
+func phasedResponsesStreamWith(added string) string {
+	label := `"phase":"commentary",`
+	stream := strings.Replace(phasedResponsesStream, `"status":"in_progress",`+label, `"status":"in_progress",`+added, 1)
+	return stream
+}
+
+func pushPhasedStream(t *testing.T, target llmprotocol.WireFormat, wire string) ([][]byte, llmprotocol.Diagnostics, error) {
+	t.Helper()
+	stream, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIResponsesV1, target, llmprotocol.StreamContext{PublicModel: "gpt"})
+	require.NoError(t, err)
+	frames, _, diagnostics, err := stream.Push([]byte(wire))
+	if err != nil {
+		return nil, diagnostics, err
+	}
+	final, _, finalDiagnostics, err := stream.Finalize(nil)
+	return append(frames, final...), append(diagnostics, finalDiagnostics...), err
+}
+
+// A backend may label a message only when it completes.
+func TestResponsesStreamKeepsAPhaseSentOnlyOnDone(t *testing.T) {
+	wire := phasedResponsesStreamWith("")
+	added, _, _ := strings.Cut(wire, "response.content_part.added")
+	require.NotContains(t, added, `"phase"`)
+
+	frames, diagnostics, err := pushPhasedStream(t, llmprotocol.OpenAIResponsesV1, wire)
+	require.NoError(t, err)
+	requireNoDiagnosticField(t, diagnostics, "output.phase")
+	var done, completed []string
+	for _, frame := range frames {
+		data := frame[strings.Index(string(frame), "data: ")+len("data: "):]
+		var event struct {
+			Type string `json:"type"`
+			Item struct {
+				Phase string `json:"phase"`
+			} `json:"item"`
+			Response json.RawMessage `json:"response"`
+		}
+		require.NoError(t, json.Unmarshal(data, &event), string(frame))
+		switch event.Type {
+		case "response.output_item.done":
+			done = append(done, event.Item.Phase)
+		case "response.completed":
+			completed = outputPhases(t, event.Response)
+		}
+	}
+	require.Equal(t, []string{"commentary"}, done)
+	require.Equal(t, []string{"commentary"}, completed)
+
+	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
+		t.Run(string(target), func(t *testing.T) {
+			frames, diagnostics, err := pushPhasedStream(t, target, wire)
+			require.NoError(t, err)
+			require.NotContains(t, string(joinFrames(frames)), "phase")
+			requireDroppedField(t, diagnostics, "output.phase")
+		})
+	}
+}
+
+func TestResponsesStreamRejectsAChangedPhase(t *testing.T) {
+	_, _, err := pushPhasedStream(t, llmprotocol.OpenAIResponsesV1, phasedResponsesStreamWith(`"phase":"final_answer",`))
+	var protocolError *llmprotocol.ProtocolError
+	require.ErrorAs(t, err, &protocolError)
+	require.Equal(t, "stream_item_phase_mismatch", protocolError.Code)
+}
+
+// The response a stream accumulates, as the Router stores it, keeps a label
+// sent only on done.
+func TestResponsesAccumulatedStreamKeepsAPhaseSentOnlyOnDone(t *testing.T) {
+	response, _, err := NewBuiltinEngine().DecodeResponseStream(llmprotocol.OpenAIResponsesV1, []byte(phasedResponsesStreamWith("")), llmprotocol.StreamContext{PublicModel: "gpt"})
+	require.NoError(t, err)
+	require.Len(t, response.Output, 1)
+	require.Equal(t, llmprotocol.PhaseCommentary, response.Output[0].Phase)
+}

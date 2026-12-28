@@ -124,3 +124,22 @@ func (decoder *responsesStreamDecoder) messagePhaseDiagnostics(body json.RawMess
 	}
 	return diagnostics
 }
+
+// applyCompletedMessagePhase reads the label a message item's done event
+// carries. A backend may label a message only when it completes; a label that
+// differs from the one the item started with is refused, as a changed item type
+// is.
+func (decoder *responsesStreamDecoder) applyCompletedMessagePhase(
+	event *llmprotocol.Event, wire responsesEventWire, item responsesItemWire,
+) error {
+	phase, _, _ := decodeResponsesPhase(item.Phase)
+	index := responsesWireOutputIndex(wire)
+	if started := decoder.itemPhases[index]; phase != "" && started != "" && phase != started {
+		return invalidProviderResponse("stream_item_phase_mismatch", "Responses output item completion changed its message phase")
+	}
+	if phase != "" {
+		decoder.itemPhases[index] = phase
+	}
+	event.Phase = phase
+	return nil
+}

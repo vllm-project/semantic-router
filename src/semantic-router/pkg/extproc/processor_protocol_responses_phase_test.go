@@ -173,3 +173,46 @@ func TestResponsesPhaseIsDroppedForAChatBackend(t *testing.T) {
 	require.Contains(t, string(record.Upstream.Body), "Four.")
 	require.Contains(t, record.Response.Header.Get(headers.VSRWarnings), `field="input.phase"`)
 }
+
+// A backend may label a message only on output_item.done. The client and the
+// stored reply still get the label.
+func TestResponsesPhaseSentOnlyOnDoneIsKept(t *testing.T) {
+	chunks := append([]string(nil), phasedResponsesBackendStream...)
+	chunks[1] = strings.Replace(chunks[1], `"phase":"final_answer",`, "", 1)
+	require.NotContains(t, chunks[1], "phase")
+
+	recorder := newPhaseRecorder(t)
+	record := runPhaseCase(t, recorder, `{"model":"responses-model","stream":true,"input":"2+2?"}`,
+		&parity.Upstream{Status: http.StatusOK, Headers: [][]string{{"content-type", "text/event-stream"}}, Chunks: chunks}, true)
+	var body strings.Builder
+	for _, chunk := range record.Response.Chunks {
+		body.Write(chunk)
+	}
+	require.Contains(t, body.String(), `"type":"response.output_item.done"`)
+	var responseID string
+	for _, frame := range strings.Split(body.String(), "\n\n") {
+		_, data, found := strings.Cut(frame, "data: ")
+		if !found || !strings.Contains(data, `"type":"response.completed"`) {
+			continue
+		}
+		var event struct {
+			Response struct {
+				ID     string          `json:"id"`
+				Output json.RawMessage `json:"output"`
+			} `json:"response"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(data), &event))
+		require.Equal(t, []string{"final_answer"}, itemPhases(t, event.Response.Output), "%s", body.String())
+		responseID = event.Response.ID
+	}
+	require.NotEmpty(t, responseID)
+	require.NotContains(t, record.Response.Header.Get(headers.VSRWarnings), `field="output.phase"`)
+
+	next := runPhaseCase(t, recorder, `{"model":"responses-model","input":"Sure?","previous_response_id":"`+responseID+`"}`,
+		jsonUpstream(phasedResponsesBackendReply), false)
+	var sent struct {
+		Input json.RawMessage `json:"input"`
+	}
+	require.NoError(t, json.Unmarshal(next.Upstream.Body, &sent))
+	require.Equal(t, []string{"final_answer"}, itemPhases(t, sent.Input), "the stored stream lost its label: %s", next.Upstream.Body)
+}

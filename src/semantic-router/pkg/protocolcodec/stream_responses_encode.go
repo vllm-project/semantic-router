@@ -621,6 +621,10 @@ func (encoder *responsesStreamEncoder) responsesContentWireIndex(
 func (encoder *responsesStreamEncoder) encodeCompletedResponsesItem(
 	event llmprotocol.Event,
 ) ([][]byte, llmprotocol.Diagnostics, error) {
+	if event.Phase != "" {
+		// A backend may label a message only when it completes.
+		encoder.itemPhases[event.ItemIndex] = event.Phase
+	}
 	var frames [][]byte
 	if event.ToolCall != nil {
 		progress, err := encoder.encodeResponsesToolProgress(event, event.ToolCall.Arguments)

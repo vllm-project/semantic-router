@@ -638,6 +638,9 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 		case llmprotocol.EventOutputItemCompleted:
 			item := state.item(event.ItemIndex)
 			item.completed = true
+			if event.Phase != "" {
+				item.phase = event.Phase
+			}
 			if event.ToolCall != nil {
 				call := *event.ToolCall
 				item.toolCall = &call
