@@ -40,7 +40,8 @@ type sessionMemoEntry struct {
 	value   string // what the Router keeps for it
 	model   string // the model whose reply carried it
 	expires time.Time
-	// since is when this Router remembered the value.
+	// since is when a Router remembered the value: this one, or the one that
+	// wrote it to the shared state store.
 	since time.Time
 	// shared is when the shared state store last took the entry's copy or
 	// kept it for another ttl. A renewal counts from when it is queued, and
@@ -89,6 +90,9 @@ func newSessionMemo(name string, limit, budget int) *sessionMemo {
 type sharedSessionMemo struct {
 	Value string `json:"v"`
 	Model string `json:"m,omitempty"`
+	// Since is when the Router that wrote it remembered it, in Unix
+	// microseconds.
+	Since int64 `json:"t,omitempty"`
 }
 
 func (key sessionMemoKey) shared() string {
@@ -99,7 +103,7 @@ func (key sessionMemoKey) shared() string {
 // store fails the write, a later read of the entry has it written again.
 func (memo *sessionMemo) put(key sessionMemoKey, value, model string, ttl time.Duration, now time.Time) {
 	memo.putLocal(key, value, model, ttl, now)
-	encoded, err := json.Marshal(sharedSessionMemo{Value: value, Model: model})
+	encoded, err := json.Marshal(sharedSessionMemo{Value: value, Model: model, Since: now.UnixMicro()})
 	if err == nil && sessiontelemetry.PutSessionMemo(memo.name, key.shared(), encoded, ttl) {
 		memo.keepAgain(sessionMemoRenewal{entry: sessionMemoEntry{key: key, unwritten: true}, ttl: ttl, at: now})
 	}
@@ -180,8 +184,18 @@ func (memo *sessionMemo) lookup(key sessionMemoKey, ttl time.Duration, now time.
 	if !found || json.Unmarshal(encoded, &shared) != nil {
 		return sessionMemoEntry{}, false, answered
 	}
+	return memo.putShared(key, shared, ttl, now), true, true
+}
+
+// putShared keeps an entry of the shared state store here too, and returns it.
+func (memo *sessionMemo) putShared(key sessionMemoKey, shared sharedSessionMemo, ttl time.Duration, now time.Time) sessionMemoEntry {
 	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
-	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true, true
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	if element, ok := memo.entries[key]; ok && shared.Since > 0 {
+		element.Value.(*sessionMemoEntry).since = time.UnixMicro(shared.Since)
+	}
+	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}
 }
 
 // putAbsent remembers here that the shared state store has nothing for key,
@@ -229,7 +243,7 @@ func (memo *sessionMemo) keepDue() {
 		next := memo.due[0]
 		memo.due = memo.due[1:]
 		memo.mu.Unlock()
-		if memo.keep(next.entry, next.ttl, next.at) {
+		if memo.keep(next.entry, next.ttl) {
 			memo.keepAgain(next)
 		}
 	}
@@ -237,9 +251,9 @@ func (memo *sessionMemo) keepDue() {
 
 // keep has the shared state store keep its copy of entry for another ttl, or
 // take the entry when it has none. failed is as KeepSessionMemo reports it.
-func (memo *sessionMemo) keep(entry sessionMemoEntry, ttl time.Duration, now time.Time) (failed bool) {
-	encoded, err := json.Marshal(sharedSessionMemo{Value: entry.value, Model: entry.model})
-	return err == nil && sessiontelemetry.KeepSessionMemo(memo.name, entry.key.shared(), encoded, now.Sub(entry.since), ttl)
+func (memo *sessionMemo) keep(entry sessionMemoEntry, ttl time.Duration) (failed bool) {
+	encoded, err := json.Marshal(sharedSessionMemo{Value: entry.value, Model: entry.model, Since: entry.since.UnixMicro()})
+	return err == nil && sessiontelemetry.KeepSessionMemo(memo.name, entry.key.shared(), encoded, entry.since, ttl)
 }
 
 // keepAgain makes a write or renewal the shared state store failed due again
@@ -279,8 +293,7 @@ func (memo *sessionMemo) getLatest(key sessionMemoKey, ttl time.Duration, now ti
 	if !found {
 		return sessionMemoEntry{}, false
 	}
-	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
-	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
+	return memo.putShared(key, shared, ttl, now), true
 }
 
 // getStored returns the entry for key as the shared state store holds it, for
@@ -293,7 +306,7 @@ func (memo *sessionMemo) getStored(key sessionMemoKey, ttl time.Duration, now ti
 	encoded, found, answered := sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
 	if answered && !found {
 		if local, ok := memo.peekLocal(key, now); ok && local.unwritten {
-			if answered = !memo.keep(local, ttl, now); answered {
+			if answered = !memo.keep(local, ttl); answered {
 				encoded, found, answered = sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
 			}
 		}
@@ -306,8 +319,7 @@ func (memo *sessionMemo) getStored(key sessionMemoKey, ttl time.Duration, now ti
 		memo.dropLocal(key)
 		return sessionMemoEntry{}, false
 	}
-	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
-	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
+	return memo.putShared(key, shared, ttl, now), true
 }
 
 func (memo *sessionMemo) getLocal(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
@@ -346,17 +358,24 @@ func (memo *sessionMemo) peekLocal(key sessionMemoKey, now time.Time) (sessionMe
 
 // drop forgets the entry for key, here and in the shared state store.
 func (memo *sessionMemo) drop(key sessionMemoKey) {
-	memo.dropLocal(key)
-	sessiontelemetry.DropSessionMemo(memo.name, key.shared())
+	since, ok := memo.dropLocal(key)
+	if !ok {
+		since = time.Now()
+	}
+	sessiontelemetry.DropSessionMemo(memo.name, key.shared(), since)
 }
 
-// dropLocal forgets this Router's entry for key.
-func (memo *sessionMemo) dropLocal(key sessionMemoKey) {
+// dropLocal forgets this Router's entry for key, and returns when it was
+// remembered.
+func (memo *sessionMemo) dropLocal(key sessionMemoKey) (since time.Time, ok bool) {
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
-	if element, ok := memo.entries[key]; ok {
-		memo.remove(element)
+	element, ok := memo.entries[key]
+	if !ok {
+		return time.Time{}, false
 	}
+	memo.remove(element)
+	return element.Value.(*sessionMemoEntry).since, true
 }
 
 func (memo *sessionMemo) remove(element *list.Element) {

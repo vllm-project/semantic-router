@@ -235,7 +235,7 @@ type renewalStore struct {
 	beforeKeep   func()
 }
 
-func (store *renewalStore) KeepMemo(name, key string, value []byte, age, ttl time.Duration) error {
+func (store *renewalStore) KeepMemo(name, key string, value []byte, since time.Time, ttl time.Duration) error {
 	store.asked.Add(1)
 	if store.down.Load() {
 		return errors.New("the store is down")
@@ -244,8 +244,8 @@ func (store *renewalStore) KeepMemo(name, key string, value []byte, age, ttl tim
 		store.beforeKeep()
 	}
 	return store.RouterSessionMemoStore.(interface {
-		KeepMemo(name, key string, value []byte, age, ttl time.Duration) error
-	}).KeepMemo(name, key, value, age, ttl)
+		KeepMemo(name, key string, value []byte, since time.Time, ttl time.Duration) error
+	}).KeepMemo(name, key, value, since, ttl)
 }
 
 func (store *renewalStore) PutMemo(name, key string, value []byte, ttl time.Duration) error {
@@ -392,38 +392,48 @@ func TestANoteTheStoreFailedToTakeLeavesALaterOne(t *testing.T) {
 }
 
 // A store that does not answer a write may have taken it, and another Router
-// may have read and dropped the note since. Then it stays dropped.
+// may have read and dropped the note since. Then it stays dropped, however late
+// the second write reaches the store.
 func TestANoteWhoseWriteTheStoreDoesNotAnswerStaysDropped(t *testing.T) {
 	server, store := publishRenewalStore(t)
-	key, ttl, now := heldFailoverKey("owner-a"), 30*time.Minute, time.Now()
+	key, ttl, start := heldFailoverKey("owner-a"), 30*time.Minute, time.Now()
+	at := func(passed time.Duration) time.Time {
+		now := start.Add(passed)
+		server.SetTime(now)
+		return now
+	}
 	a := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
 	store.silent.Store(true)
-	a.put(key, "from a", "", ttl, now)
+	a.put(key, "from a", "", ttl, at(0))
 	store.silent.Store(false)
 
-	now = now.Add(time.Minute)
-	server.SetTime(now)
 	b := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
-	entry, ok := b.getStored(key, ttl, now)
-	require.True(t, ok)
-	require.Equal(t, "from a", entry.value)
+	c := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)
+	for _, memo := range []*sessionMemo{b, c} {
+		entry, ok := memo.getStored(key, ttl, at(10*time.Millisecond))
+		require.True(t, ok)
+		require.Equal(t, "from a", entry.value)
+	}
 	b.drop(key)
-	now = now.Add(time.Minute)
-	server.SetTime(now)
-	_, ok = a.getStored(key, ttl, now)
-	require.False(t, ok, "another Router dropped the note")
-	_, ok = b.getStored(key, ttl, now)
-	require.False(t, ok)
+
+	now := at(100 * time.Millisecond)
+	store.beforeKeep = func() { at(120 * time.Millisecond) }
+	copied, ok := c.peekLocal(key, now)
+	require.True(t, ok)
+	require.False(t, c.keep(copied, ttl))
+	for name, memo := range map[string]*sessionMemo{"a": a, "b": b, "c": c} {
+		_, ok = memo.getStored(key, ttl, now)
+		require.False(t, ok, "Router %s has the dropped note", name)
+	}
 }
 
 // A session's notes share one key. A drop ends the notes from before it, on
 // every Router, and none that comes after it.
 func TestADropEndsOnlyEarlierNotes(t *testing.T) {
-	server, store := publishRenewalStore(t)
+	_, store := publishRenewalStore(t)
 	key, ttl, now := heldFailoverKey("owner-a"), 30*time.Minute, time.Now()
 	later := func() time.Time {
 		now = now.Add(time.Minute)
-		server.SetTime(now)
 		return now
 	}
 	a := newSessionMemo("held-failovers", sessionMemoLimit, sessionMemoBytes)

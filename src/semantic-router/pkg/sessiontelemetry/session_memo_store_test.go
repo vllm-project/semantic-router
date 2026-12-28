@@ -18,7 +18,7 @@ func TestTheRedisStateStoreKeepsSessionMemos(t *testing.T) {
 		RedisRouterSessionStoreConfig{Timeout: time.Second, KeyPrefix: "stg:session:"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	memos := store.(RouterSessionMemoStore)
+	memos, remembered := store.(RouterSessionMemoStore), time.Now()
 
 	require.NoError(t, memos.PutMemo("tool-call-ids", "scope\x00call_short", []byte(`{"v":"call_long"}`), time.Minute))
 	keys := server.Keys()
@@ -37,7 +37,7 @@ func TestTheRedisStateStoreKeepsSessionMemos(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 
-	require.NoError(t, memos.DropMemo("tool-call-ids", "scope\x00call_short"))
+	require.NoError(t, memos.DropMemo("tool-call-ids", "scope\x00call_short", remembered))
 	_, found, err = memos.GetMemo("tool-call-ids", "scope\x00call_short", time.Minute)
 	require.NoError(t, err)
 	require.False(t, found)
@@ -45,9 +45,9 @@ func TestTheRedisStateStoreKeepsSessionMemos(t *testing.T) {
 	// A Router that still has the memo does not bring it back. A new memo
 	// takes the place, and the mark of a dropped one runs out like a memo.
 	keeper := store.(interface {
-		KeepMemo(name, key string, value []byte, age, ttl time.Duration) error
+		KeepMemo(name, key string, value []byte, since time.Time, ttl time.Duration) error
 	})
-	require.NoError(t, keeper.KeepMemo("tool-call-ids", "scope\x00call_short", value, time.Minute, time.Minute))
+	require.NoError(t, keeper.KeepMemo("tool-call-ids", "scope\x00call_short", value, remembered, time.Minute))
 	_, found, err = memos.GetMemo("tool-call-ids", "scope\x00call_short", time.Minute)
 	require.NoError(t, err)
 	require.False(t, found)
@@ -55,7 +55,7 @@ func TestTheRedisStateStoreKeepsSessionMemos(t *testing.T) {
 	_, found, err = memos.GetMemo("tool-call-ids", "scope\x00call_short", time.Minute)
 	require.NoError(t, err)
 	require.True(t, found)
-	require.NoError(t, memos.DropMemo("tool-call-ids", "scope\x00call_short"))
+	require.NoError(t, memos.DropMemo("tool-call-ids", "scope\x00call_short", remembered))
 	server.FastForward(time.Minute)
 	require.Empty(t, server.Keys())
 }
