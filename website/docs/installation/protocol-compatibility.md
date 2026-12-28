@@ -341,7 +341,7 @@ reported.
 | `prompt_cache_options` | `unsupported_prompt_cache_options` | None |
 | `safety_identifier` | `unsupported_safety_identifier` | Any string: an end-user ID for the provider's abuse monitoring, which a backend doesn't use |
 | `service_tier` | `unsupported_service_tier` | `"auto"` and `"default"` |
-| `top_logprobs` | `unsupported_top_logprobs` | None |
+| `top_logprobs` | `unsupported_top_logprobs` | `0` |
 | `web_search_options` | `unsupported_web_search_options` | None |
 | `messages[].audio`, output audio in replayed history | `unsupported_output_audio` | None |
 | `messages[].function_call`, a legacy function call in history | `unsupported_legacy_function_call` | None |
@@ -351,11 +351,11 @@ reported.
 | `tool_choice` of type `allowed_tools` | `unsupported_tool_choice` | None |
 | A `response_format` other than `text`, `json_object` or `json_schema` | `unsupported_output_format` | None |
 
-A Responses request's `service_tier` and `safety_identifier` follow the same
-rule. Its other top-level fields the Router can't carry, `background`,
-`context_management`, `conversation`, `max_tool_calls`, `moderation`,
-`prompt`, `prompt_cache_options` and `top_logprobs`, fail with
-`unsupported_<field>`.
+A Responses request's `service_tier`, `safety_identifier`, `background: false`
+and `top_logprobs: 0` follow the same rule. Any other value of those fields
+fails with `unsupported_<field>`, as do its other top-level fields the Router
+can't carry: `context_management`, `conversation`, `max_tool_calls`,
+`moderation`, `prompt` and `prompt_cache_options`.
 
 `prompt_cache_retention`, a prompt-cache retention hint (`in_memory` or
 `24h`), is carried like `prompt_cache_key` in both Chat Completions and
