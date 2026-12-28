@@ -17,7 +17,6 @@ type responsesStreamDecoder struct {
 	contentLifecycle       map[responsesWireContentKey]*responsesDecodedContentLifecycle
 	nextWireContentIndex   map[responsesWireContentScopeKey]int
 	itemTypes              map[int]string
-	itemPhases             map[int]llmprotocol.MessagePhase // each message item's label, by output index
 	toolArgumentsDone      map[int]bool
 	completedOutput        map[int]json.RawMessage
 	seenLifecycleEvents    map[string]bool
@@ -135,7 +134,6 @@ func (OpenAIResponsesCodec) NewDecoder(context llmprotocol.StreamContext, policy
 		contentLifecycle:       make(map[responsesWireContentKey]*responsesDecodedContentLifecycle),
 		nextWireContentIndex:   make(map[responsesWireContentScopeKey]int),
 		itemTypes:              make(map[int]string),
-		itemPhases:             make(map[int]llmprotocol.MessagePhase),
 		toolArgumentsDone:      make(map[int]bool),
 		completedOutput:        make(map[int]json.RawMessage),
 		seenLifecycleEvents:    make(map[string]bool),

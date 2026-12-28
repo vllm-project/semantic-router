@@ -121,7 +121,6 @@ func (decoder *responsesStreamDecoder) applyResponsesItemStart(event *llmprotoco
 	case "message":
 		// messagePhaseDiagnostics reports a label this leaves unset.
 		event.Phase, _, _ = decodeResponsesPhase(item.Phase)
-		decoder.itemPhases[responsesWireOutputIndex(wire)] = event.Phase
 	case "function_call", "custom_tool_call":
 		call := llmprotocol.ToolCall{ID: item.CallID, Name: item.Name, Arguments: item.Arguments, Namespace: item.Namespace}
 		if item.Type == "custom_tool_call" {
@@ -312,7 +311,9 @@ func (decoder *responsesStreamDecoder) applyCompletedResponseItemKind(
 		if decoder.itemKinds[responsesWireOutputIndex(wire)] == llmprotocol.ContentToolCall {
 			return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_item_kind_mismatch", "upstream completed a tool item as a message", nil)
 		}
-		return decoder.applyCompletedMessagePhase(event, wire, item)
+		// A backend may label a message only when it completes, and a label it
+		// changes there is the one the item completed with, so it wins.
+		event.Phase, _, _ = decodeResponsesPhase(item.Phase)
 	case "reasoning":
 		event.Content = &llmprotocol.Content{Kind: llmprotocol.ContentReasoning}
 		encrypted, err := decodeResponsesEncryptedReasoning(item, decoder.policy, true)
