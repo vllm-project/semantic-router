@@ -64,8 +64,8 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	}
 	var signals *classification.SignalResults
 	var authzErr error
-	if signalInput.toolResultGuards != nil {
-		signals = classifier.EvaluateToolResultGuards(input, signalInput.toolResultGuards)
+	if signalInput.toolTurnSignals != nil {
+		signals = classifier.EvaluateToolTurnSignals(input, signalInput.toolTurnSignals)
 	} else {
 		signals, authzErr = classifier.EvaluateAllSignalsWithHeaders(input)
 	}
@@ -88,7 +88,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 
 	signalLatency := time.Since(signalStart).Milliseconds()
 	r.applySignalResultsToContext(ctx, signals)
-	ctx.routingSignalsRead = signalInput.toolResultGuards == nil
+	ctx.routingSignalsRead, ctx.toolTurnSignals = signalInput.toolTurnSignals == nil, signalInput.toolTurnSignals
 	ctx.ResponseStage = responseStageInput(signalInput)
 	ensureContextTokenCount(ctx, signalInput)
 	logSignalEvaluationResults(ctx, signalLatency, signals)
