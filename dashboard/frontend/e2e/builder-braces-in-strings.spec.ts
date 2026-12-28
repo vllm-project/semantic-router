@@ -94,11 +94,6 @@ const compiledOutput = async (page: Page) => {
   return page.locator('pre').filter({ hasText: 'name: speed_route' })
 }
 
-// A compiler request can still be in flight when a test ends.
-test.afterEach(async ({ page }) => {
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
-})
-
 test('saves a Builder route whose system prompt holds a closing brace', async ({ page }) => {
   await openBuilder(page)
 
