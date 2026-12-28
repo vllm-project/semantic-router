@@ -2,12 +2,14 @@ package extproc
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 func routeActionRouter(modelWindows map[string]int) *OpenAIRouter {
@@ -216,4 +218,103 @@ func TestFinalizeDecisionEvaluationWithoutActionPreservesPinnedModel(t *testing.
 	_, _, _, selectedModel, err := router.finalizeDecisionEvaluation(result, "pinned-model", "attack text", ctx)
 	assert.NoError(t, err)
 	assert.Empty(t, selectedModel)
+}
+
+// The position of candidates that cannot hold the output limit does not
+// matter, and none is listed for fallback after a backend error.
+func TestDecisionRouteActionHoldsTheOutputLimitInEveryCandidateOrder(t *testing.T) {
+	windows := map[string]int{"tiny": 1_000, "narrow": 20_000, "narrow-too": 21_000, "wide": 100_000}
+	refs := []config.ModelRef{{Model: "tiny"}, {Model: "narrow"}, {Model: "narrow-too"}, {Model: "wide"}}
+	var permute func(order, rest []config.ModelRef)
+	permute = func(order, rest []config.ModelRef) {
+		if len(rest) == 0 {
+			for _, action := range []string{"tiny", "narrow"} {
+				router := routeActionRouter(windows)
+				ctx := &RequestContext{VSRContextTokenCount: 10_000}
+				withCounts(router, ctx, map[string]int{"wide": 10_000})
+				ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(15_000)
+
+				destination, terminal, err := router.decisionRouteActionDestination(guardDecision(routeAction(action), order...), ctx)
+				assert.NoError(t, err)
+				assert.True(t, terminal)
+				assert.Equal(t, "wide", destination, "%s, then %v", action, modelRefNames(order))
+				assert.Nil(t, ctx.VSREligibleModelRefs)
+			}
+			return
+		}
+		for i := range rest {
+			next := append(append([]config.ModelRef(nil), rest[:i]...), rest[i+1:]...)
+			permute(append(append([]config.ModelRef(nil), order...), rest[i]), next)
+		}
+	}
+	permute(nil, refs)
+}
+
+// The check before dispatch and final admission agree on every window around
+// the point where the request stops fitting.
+func TestWindowHoldsOutputLimitAgreesWithFinalAdmission(t *testing.T) {
+	image := llmprotocol.Content{Kind: llmprotocol.ContentImage, URL: "https://example.invalid/image.png"}
+	for name, test := range map[string]struct {
+		change func(*llmprotocol.Request)
+		format string
+	}{
+		"text":                   {func(*llmprotocol.Request) {}, ""},
+		"truncated":              {func(request *llmprotocol.Request) { request.Truncation = "auto" }, config.APIFormatResponses},
+		"truncation not in chat": {func(request *llmprotocol.Request) { request.Truncation = "auto" }, ""},
+		"media": {func(request *llmprotocol.Request) {
+			request.Messages[0].Content = append(request.Messages[0].Content, image)
+		}, ""},
+	} {
+		for _, tokenizer := range []string{"", "o200k_base"} {
+			t.Run(fmt.Sprintf("%s/tokenizer=%s", name, tokenizer), func(t *testing.T) {
+				router := routeActionRouter(nil)
+				router.Config.ModelConfig = map[string]config.ModelParams{}
+				const limit = 500
+				held, refused := 0, 0
+				ctx := &RequestContext{SemanticRequest: testNeutralRequest("vllm-sr/auto", englishSentence+englishSentence+englishSentence)}
+				ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(limit)
+				test.change(ctx.SemanticRequest)
+				for window := limit - 5; window <= limit+500; window++ {
+					router.Config.ModelConfig["model"] = config.ModelParams{ContextWindowSize: window, Tokenizer: tokenizer, APIFormat: test.format}
+					view := *ctx.SemanticRequest
+					if test.format != config.APIFormatResponses {
+						view.Truncation = "" // the backend's body does not carry it
+					}
+					_, err := router.admitFinalRequest(dispatchAdmission{Model: "model", ContextWindow: window}, &view, llmprotocol.OpenAIChatV1, ctx)
+					holds := router.windowHoldsOutputLimit(ctx, nil, "model", limit)
+					assert.Equal(t, err == nil, holds, "window %d: %v", window, err)
+					if holds {
+						held++
+					} else {
+						refused++
+					}
+				}
+				assert.Positive(t, held)
+				assert.Positive(t, refused)
+			})
+		}
+	}
+}
+
+// A decision that inserts a system prompt is judged from the count of the
+// prompt as sent, as the input check judges it, without a second count.
+func TestDecisionRouteActionCountsAnInsertedPromptOnce(t *testing.T) {
+	router := routeActionRouter(map[string]int{"narrow": 20_000, "wide": 100_000})
+	guard := guardDecision(routeAction("narrow"), config.ModelRef{Model: "wide"})
+	guard.Plugins = []config.DecisionPlugin{{
+		Type: config.DecisionPluginSystemPrompt,
+		Configuration: config.MustStructuredPayload(
+			config.SystemPromptPluginConfig{SystemPrompt: "Be brief.", Mode: config.SystemPromptModeInsert}),
+	}}
+	for limit, want := range map[int64]string{1_000: "narrow", 15_000: "wide"} {
+		ctx := &RequestContext{VSRContextTokenCount: 10_000}
+		withCounts(router, ctx, map[string]int{"wide": 10_000})
+		ctx.VSRSelectedDecision = guard
+		ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(limit)
+
+		destination, _, err := router.decisionRouteActionDestination(guard, ctx)
+		assert.NoError(t, err)
+		assert.Equal(t, want, destination, "limit %d", limit)
+		assert.Len(t, ctx.contextCounts, 1, "limit %d: the decision's prompt was counted again", limit)
+	}
 }
