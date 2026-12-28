@@ -171,9 +171,12 @@ def test_only_a_device_that_can_never_serve_is_not_retried(
     monkeypatch.setattr(CUDAAccelerator, "devices", lambda self: devices)
     loads = []
     load = ServedModel.load
-    monkeypatch.setattr(
-        ServedModel, "load", lambda self: (loads.append(self.label), load(self))[1]
-    )
+
+    def counted(self):
+        loads.append(self.label)
+        load(self)
+
+    monkeypatch.setattr(ServedModel, "load", counted)
     package = write_fixture(tmp_path / "package", family="decision2")
     model = ModelConfig(model=str(package), device=device)
     runtime = Runtime(

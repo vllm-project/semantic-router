@@ -273,7 +273,7 @@ class PlacementError(RuntimeError):
 
 
 class UnsupportedDeviceError(PlacementError):
-    """The named device does not exist, or every device the model may use lacks a capability it requires.
+    """The device name is wrong, its accelerator lacks the index, or every device the model may use lacks a capability it requires.
 
     Loading again changes nothing.
     """

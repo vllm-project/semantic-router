@@ -64,8 +64,8 @@ def device_kind(device: str) -> str:
     return "cpu"
 
 
-def names_cpu(device: str) -> bool:
-    """Whether a ``--device`` value lands on the CPU; a wrong value, which serves nothing, does not."""
+def lands_on_cpu(device: str) -> bool:
+    """Whether ``device_kind`` is the CPU; a wrong device name lands nowhere."""
     try:
         return device_kind(device) == "cpu"
     except UnsupportedDeviceError:
@@ -75,27 +75,24 @@ def names_cpu(device: str) -> bool:
 def check_device(model: str, device: str) -> None:
     """Refuse a ``--device`` this host has no such device for, before the model is resolved.
 
-    A name or an index that does not exist is final (``UnsupportedDeviceError``).
-    An accelerator that is not available, or lists no device yet, may still be
-    starting, so it is retried.
+    A wrong name, or an index the accelerator does not have, is final
+    (``UnsupportedDeviceError``). An accelerator that is not available, or lists
+    no device yet, may still be starting, so it is retried.
     """
     kind, index = parse_device(device)
     if kind == "auto":
         return
+    refused = f"no device can serve {model}: {kind}"
     accelerator = registry.instantiate("accelerators", kind)
-    error = PlacementError
     if not accelerator.available():
-        reason = f"{kind}: not available on this host"
-    elif index is None:
+        raise PlacementError(f"{refused}: not available on this host")
+    if index is None:
         return
-    else:
-        devices = accelerator.devices()
-        if any(device.index == index for device in devices):
-            return
-        reason = f"{kind}: no device {index}"
-        if devices:
-            error = UnsupportedDeviceError
-    raise error(f"no device can serve {model}: {reason}")
+    devices = accelerator.devices()
+    if any(d.index == index for d in devices):
+        return
+    error = UnsupportedDeviceError if devices else PlacementError
+    raise error(f"{refused}: no device {index}")
 
 
 def resident_dtype(spec: ModelSpec, accelerator: str) -> str:
