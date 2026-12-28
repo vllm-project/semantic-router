@@ -73,6 +73,9 @@ func (r *OpenAIRouter) contextPluginDependencies(plugin *config.ContextPluginCon
 	if plugin.Source(config.ContextSourceMemory) != nil {
 		add("memory_store", r.MemoryStore != nil)
 	}
+	if plugin.SelectsTurns() {
+		add("turn_selection", true)
+	}
 	if compress := plugin.Compress; compress.CompressesRequest() {
 		add("context_compression", r.ContextCompression != nil)
 		if compress.Recovery != nil && compress.Recovery.Enabled {

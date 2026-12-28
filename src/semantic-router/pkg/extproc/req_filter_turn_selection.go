@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/turnselection"
 )
 
@@ -108,12 +111,14 @@ func (r *OpenAIRouter) reconcileTurnSelectionOutcome(
 	ir *contextcompression.RequestIR,
 	action *turnselection.Action,
 	applyErr error,
+	elapsed time.Duration,
 ) error {
 	if ctx == nil || ir == nil || action == nil {
 		return applyErr
 	}
 	diag := action.Reconcile(ir.Transformations.Receipts())
 	ctx.TurnSelectionDiagnostics = &diag
+	recordTurnSelectionObservation(ctx, diag, elapsed)
 
 	if diag.Outcome == turnselection.OutcomeApplied && request != nil {
 		estimate := llmprotocol.EstimateInput(request)
@@ -137,4 +142,59 @@ func (r *OpenAIRouter) reconcileTurnSelectionOutcome(
 		}
 	}
 	return applyErr
+}
+
+// recordTurnSelectionObservation emits strictly content-minimized metrics and
+// debug logs (closed enum tags and numeric counts only; never message text,
+// tool arguments, content hashes, or raw callback error strings).
+func recordTurnSelectionObservation(
+	ctx *RequestContext,
+	diag turnselection.Diagnostics,
+	elapsed time.Duration,
+) {
+	decision := requestDecisionStateKey(ctx)
+	requestID := ""
+	if ctx != nil {
+		requestID = ctx.RequestID
+	}
+	record := func() {
+		metrics.RecordTurnSelection(
+			decision,
+			string(diag.Strategy),
+			string(diag.Outcome),
+			string(diag.BudgetStatus),
+			diag.TokenCounterSource,
+			diag.FallbackReason,
+			diag.RemovedTurns,
+			diag.RemovedHistoryTokens,
+		)
+		metrics.RecordPluginExecution("turn_selection", decision, string(diag.Outcome), elapsed.Seconds())
+		logging.ComponentDebugEvent("extproc", "turn_selection_evaluated", map[string]interface{}{
+			"request_id":               requestID,
+			"strategy":                 string(diag.Strategy),
+			"outcome":                  string(diag.Outcome),
+			"reason":                   diag.Reason,
+			"budget_status":            string(diag.BudgetStatus),
+			"scoring_source":           string(diag.ScoringSource),
+			"fallback_reason":          diag.FallbackReason,
+			"token_counter_source":     diag.TokenCounterSource,
+			"examined_turns":           diag.ExaminedTurns,
+			"eligible_turns":           diag.EligibleTurns,
+			"protected_turns":          diag.ProtectedTurns,
+			"retained_turns":           diag.RetainedTurns,
+			"removed_turns":            diag.RemovedTurns,
+			"removed_messages":         diag.RemovedMessages,
+			"continuity_boosted_turns": diag.ContinuityBoostedTurns,
+			"effective_input_budget":   diag.EffectiveInputBudget,
+			"available_history_budget": diag.AvailableHistoryBudget,
+			"retained_history_tokens":  diag.RetainedHistoryTokens,
+			"removed_history_tokens":   diag.RemovedHistoryTokens,
+			"latency_millis":           elapsed.Milliseconds(),
+		})
+	}
+	if ctx != nil {
+		ctx.observeProjection(record)
+		return
+	}
+	record()
 }

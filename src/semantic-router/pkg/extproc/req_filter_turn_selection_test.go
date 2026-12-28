@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
@@ -17,6 +19,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/pluginruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -681,9 +684,9 @@ func TestTurnSelectionAdmissionCoordinationPrefersNativeFitAndDefersOnlyWhenAllE
 		dec := &router.Config.Decisions[0]
 		req := buildLongMultiTurn()
 		ctx := &RequestContext{
-			RequestID:           "prefer-large",
-			SemanticRequest:     req,
-			VSRSelectedDecision: dec,
+			RequestID:            "prefer-large",
+			SemanticRequest:      req,
+			VSRSelectedDecision:  dec,
 			VSRContextTokenCount: llmprotocol.EstimateInput(req).Tokens,
 		}
 		eligible, err := router.contextEligibleDecisionModelRefs(dec.ModelRefs, dec.Name, ctx.VSRContextTokenCount, 1, ctx)
@@ -1407,4 +1410,113 @@ func TestAutomaticEvalRequestLimitationAwareOfTurnSelection(t *testing.T) {
 	require.Contains(t, result.Reason, "turn selection")
 	require.Empty(t, result.SelectedModel)
 	require.Zero(t, calls)
+}
+
+func TestTurnSelectionReplayReceiptMetricsAndPluginInventory(t *testing.T) {
+	minRecent := 1
+	plugin := turnSelectionContextPlugin(
+		&config.ContextTurnSelectionConfig{
+			Enabled:        true,
+			Strategy:       config.TurnSelectionStrategyRelevance,
+			MinRecentTurns: &minRecent,
+			Continuity:     config.TurnSelectionContinuityEnabled,
+		},
+		&config.ContextBudgetConfig{
+			MaxTokens:           &config.CompressionTokenLimit{Auto: true},
+			ReserveOutputTokens: &config.CompressionTokenLimit{Auto: true},
+		},
+		nil,
+	)
+	router, model := turnSelectionTestRouter(
+		llmprotocol.OpenAIChatV1, 400, 512, tokencount.Cl100kBase, []config.DecisionPlugin{plugin},
+	)
+	sentinelSecret := "SENSITIVE_SECRET_TOKEN_987654"
+	body := encodeOptionCorrectionBody(
+		t,
+		llmprotocol.OpenAIChatV1,
+		model,
+		100,
+		"Correction ("+sentinelSecret+"): reject logical replication because the standby lacks superuser privileges; switch to blue-green cutover instead for the billing cluster migration.",
+		"Understood: logical replication is ruled out due to missing superuser privileges; blue-green cutover with snapshot restore is active instead.",
+	)
+
+	ctx := &RequestContext{
+		Headers:      map[string]string{},
+		RequestID:    "replay-receipt-minimization",
+		SourceFormat: llmprotocol.OpenAIChatV1,
+	}
+	resp, err := router.HandleRequestBody(&ext_proc.ProcessingRequest_RequestBody{
+		RequestBody: &ext_proc.HttpBody{Body: body},
+	}, ctx)
+	require.NoError(t, err)
+	require.NotNil(t, resp.GetRequestBody())
+	require.NotNil(t, ctx.TurnSelectionDiagnostics)
+
+	// Build replay record and verify deep-copy isolation and strict content minimization.
+	record := buildReplayRoutingRecord(ctx, model, model, "budget-route")
+	require.NotNil(t, record.RouteDiagnostics)
+	receipt := record.RouteDiagnostics.TurnSelection
+	require.NotNil(t, receipt)
+	require.Equal(t, "relevance", receipt.Strategy)
+	require.Equal(t, "applied", receipt.Outcome)
+	require.Equal(t, "satisfied", receipt.BudgetStatus)
+	require.Equal(t, turnSelectionCounterExact, receipt.TokenCounterSource)
+	require.Equal(t, 3, receipt.RemovedTurns)
+	require.GreaterOrEqual(t, receipt.ContinuityBoostedTurns, 1)
+	require.NotEmpty(t, receipt.Decisions)
+
+	// Mutating ctx diagnostics must not mutate the replay receipt.
+	ctx.TurnSelectionDiagnostics.RemovedTurns = 99
+	ctx.TurnSelectionDiagnostics.Decisions[0].Reason = "mutated"
+	require.Equal(t, 3, receipt.RemovedTurns)
+	require.NotEqual(t, "mutated", receipt.Decisions[0].Reason)
+
+	// Strictly zero user text, assistant text, option text, or sentinels in JSON receipt.
+	receiptJSON, marshalErr := json.Marshal(receipt)
+	require.NoError(t, marshalErr)
+	serialized := string(receiptJSON)
+	for _, forbidden := range []string{
+		sentinelSecret,
+		"blue-green cutover",
+		"logical replication",
+		"Columbia River",
+		"Third Avenue",
+		"cedar planter",
+		"billing cluster",
+	} {
+		require.NotContains(t, serialized, forbidden, "content-minimized turn_selection receipt leaked conversation text %q", forbidden)
+	}
+
+	// Verify Prometheus metrics recorded turn selection outcome and removals.
+	for _, metricName := range []string{
+		"llm_turn_selection_total",
+		"llm_turn_selection_turns_removed",
+		"llm_turn_selection_tokens_removed",
+	} {
+		count, gatherErr := testutil.GatherAndCount(prometheus.DefaultGatherer, metricName)
+		require.NoError(t, gatherErr)
+		require.Greater(t, count, 0, "expected metric %s to be populated", metricName)
+	}
+
+	// Verify plugin dependency inventory reports turn_selection availability.
+	var deps []pluginruntime.Dependency
+	router.contextPluginDependencies(
+		&config.ContextPluginConfig{
+			Enabled: true,
+			History: &config.ContextHistoryConfig{
+				SelectTurns: &config.ContextTurnSelectionConfig{Enabled: true},
+			},
+		},
+		func(name string, available bool) {
+			status := "unavailable"
+			if available {
+				status = "available"
+			}
+			deps = append(deps, pluginruntime.Dependency{Name: name, Availability: status})
+		},
+		func(string) {},
+	)
+	require.Len(t, deps, 1)
+	require.Equal(t, "turn_selection", deps[0].Name)
+	require.Equal(t, "available", deps[0].Availability)
 }

@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -37,9 +38,10 @@ func (r *OpenAIRouter) applyContextTransformationPlan(ctx *RequestContext, reque
 	}
 	action, selectStep := r.prepareTurnSelectionStep(callContext, ctx, request)
 	steps := orderedHistorySteps(ctx.ContextHistorySteps, selectStep)
+	started := time.Now()
 	applyErr := ir.ApplySteps(callContext, steps)
 	if action != nil {
-		applyErr = r.reconcileTurnSelectionOutcome(ctx, request, ir, action, applyErr)
+		applyErr = r.reconcileTurnSelectionOutcome(ctx, request, ir, action, applyErr, time.Since(started))
 	}
 	if applyErr != nil {
 		return applyErr

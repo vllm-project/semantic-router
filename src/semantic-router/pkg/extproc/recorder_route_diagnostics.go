@@ -6,6 +6,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/turnselection"
 )
 
 const (
@@ -62,6 +63,7 @@ func buildReplayRouteDiagnostics(
 		ContextCompressionQuality:      ctx.ContextCompressionQuality,
 		ContextCompressionFallback:     ctx.ContextCompressionFallback,
 		ContextCompressionCostSaved:    ctx.ContextCompressionCostSaved,
+		TurnSelection:                  replayTurnSelectionDiagnostics(ctx.TurnSelectionDiagnostics),
 		RoutingInputSkippedMessages:    ctx.RoutingInput.SkippedMessages,
 		RoutingInputStrippedBlocks:     ctx.RoutingInput.StrippedBlocks,
 		RequestDemandSnapshots:         cloneRequestDemandSnapshots(ctx.RequestDemandSnapshots),
@@ -237,4 +239,60 @@ func replayDecisionRanking(trace *decision.RankingTrace) *routerreplay.DecisionR
 		RunnerUp:   trace.RunnerUp,
 		Reason:     trace.Reason,
 	}
+}
+
+func replayTurnSelectionDiagnostics(diag *turnselection.Diagnostics) *routerreplay.TurnSelectionDiagnostics {
+	if diag == nil {
+		return nil
+	}
+	out := &routerreplay.TurnSelectionDiagnostics{
+		Strategy:               string(diag.Strategy),
+		Outcome:                string(diag.Outcome),
+		Reason:                 diag.Reason,
+		BudgetStatus:           string(diag.BudgetStatus),
+		ScoringSource:          string(diag.ScoringSource),
+		FallbackReason:         diag.FallbackReason,
+		TokenCounterSource:     diag.TokenCounterSource,
+		RecoveryStatus:         string(diag.RecoveryStatus),
+		ExaminedMessages:       diag.ExaminedMessages,
+		ExaminedTurns:          diag.ExaminedTurns,
+		ProtectedMessages:      diag.ProtectedMessages,
+		ProtectedTurns:         diag.ProtectedTurns,
+		EligibleTurns:          diag.EligibleTurns,
+		ScoredTurns:            diag.ScoredTurns,
+		CandidatesTruncated:    diag.CandidatesTruncated,
+		ContinuityBoostedTurns: diag.ContinuityBoostedTurns,
+		MinRecentRequested:     diag.MinRecentRequested,
+		MinRecentRetained:      diag.MinRecentRetained,
+		RetainedMessages:       diag.RetainedMessages,
+		RetainedTurns:          diag.RetainedTurns,
+		RemovedMessages:        diag.RemovedMessages,
+		RemovedTurns:           diag.RemovedTurns,
+		EffectiveInputBudget:   diag.EffectiveInputBudget,
+		ReservedOutputTokens:   diag.ReservedOutputTokens,
+		FixedOverheadTokens:    diag.FixedOverheadTokens,
+		AvailableHistoryBudget: diag.AvailableHistoryBudget,
+		RetainedHistoryTokens:  diag.RetainedHistoryTokens,
+		RemovedHistoryTokens:   diag.RemovedHistoryTokens,
+		DecisionsTruncated:     diag.DecisionsTruncated,
+	}
+	if len(diag.Decisions) > 0 {
+		limit := min(len(diag.Decisions), turnselection.MaxReceiptTurns)
+		if len(diag.Decisions) > limit {
+			out.DecisionsTruncated = true
+		}
+		out.Decisions = make([]routerreplay.TurnSelectionDecision, limit)
+		for i := 0; i < limit; i++ {
+			entry := diag.Decisions[i]
+			out.Decisions[i] = routerreplay.TurnSelectionDecision{
+				TurnID:         entry.TurnID,
+				FirstMessageID: entry.FirstMessageID,
+				MessageCount:   entry.MessageCount,
+				Tokens:         entry.Tokens,
+				Outcome:        entry.Outcome,
+				Reason:         entry.Reason,
+			}
+		}
+	}
+	return out
 }
