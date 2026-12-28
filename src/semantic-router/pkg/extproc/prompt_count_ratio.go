@@ -14,15 +14,14 @@ const minComparedPromptTokens = 1000
 // recordPromptCountRatio compares the provider_bound count with the prompt
 // tokens the provider reported for that same request. Usage that covers
 // another prompt records nothing: a reply that is not the primary provider's,
-// the sum of several calls (a streaming Looper, a structured output pass), or
-// a prompt that dispatch changed after the count.
+// the sum of several calls, or a prompt that dispatch changed after the count.
 func recordPromptCountRatio(ctx *RequestContext, usage responseUsageMetrics) {
 	if ctx == nil || usage.promptTokens < minComparedPromptTokens || len(ctx.RequestDemandSnapshots) == 0 {
 		return
 	}
 	counted := ctx.RequestDemandSnapshots[len(ctx.RequestDemandSnapshots)-1]
-	if counted.Stage != requestDemandStageProviderBound || ctx.ResponsePath != "" || ctx.LooperStreamingActive ||
-		ctx.structuredOutputPass != nil && ctx.structuredOutputPass.answered ||
+	if counted.Stage != requestDemandStageProviderBound || ctx.ResponsePath != "" ||
+		ctx.LooperStreamingActive || ctx.usageAddsCalls ||
 		providerChangesPrompt(ctx.SemanticRequest) || dispatchChangedPrompt(ctx) {
 		return
 	}

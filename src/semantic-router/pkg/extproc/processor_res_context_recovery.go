@@ -241,6 +241,7 @@ func (r *OpenAIRouter) executeContextRecoveryFollowup(
 	if err != nil {
 		return nil, fmt.Errorf("encode context recovery followup: %w", err)
 	}
+	requestCtx.usageAddsCalls = true
 	return encoded.Body, nil
 }
 

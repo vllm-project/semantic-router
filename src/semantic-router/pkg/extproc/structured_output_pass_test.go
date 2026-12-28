@@ -54,8 +54,10 @@ type umbrellaBackend struct {
 	// billed reports a provider charge on every answer: 0.125 without an
 	// output format, 0.25 with one.
 	billed bool
-	mu     sync.Mutex
-	calls  []llmprotocol.Request
+	// promptTokens, when set, are the input tokens every answer reports.
+	promptTokens int64
+	mu           sync.Mutex
+	calls        []llmprotocol.Request
 	// providers, when set, are the providers a Chat answer names, as
 	// OpenRouter does: the first without an output format, the second with
 	// one.
@@ -110,6 +112,9 @@ func (b *umbrellaBackend) decode(body []byte) llmprotocol.Request {
 // the request asks for a stream.
 func (b *umbrellaBackend) reply(request llmprotocol.Request) ([]byte, string) {
 	answer := umbrellaAnswer(request)
+	if b.promptTokens > 0 {
+		answer.Usage = umbrellaUsage(b.promptTokens, *answer.Usage.OutputTotal.Value)
+	}
 	if b.billed {
 		cost := 0.125
 		if request.OutputFormat.Kind == llmprotocol.OutputJSONSchema || request.OutputFormat.Kind == llmprotocol.OutputJSONObject {

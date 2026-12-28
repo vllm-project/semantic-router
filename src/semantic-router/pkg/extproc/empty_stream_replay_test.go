@@ -95,8 +95,10 @@ func TestAStreamFilteredBeforeAnyContentIsAskedAgainUnstreamed(t *testing.T) {
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			h := newServedModelHarness(t, withFilteredModels)
+			compared := promptCountRatios(t, "filtered-model").GetSampleCount()
 			answer := h.send(t, tc.path, tc.question)
 			require.Equal(t, http.StatusOK, answer.status)
+			require.Equal(t, compared, promptCountRatios(t, "filtered-model").GetSampleCount(), "a prompt compared with the usage of both calls")
 			require.Equal(t, []string{"filtered-model", "filtered-model"}, answer.called, "the stream, then the same model unstreamed")
 			streamed, unstreamed := answer.bodies[0], answer.bodies[1]
 			require.Equal(t, true, streamed["stream"])

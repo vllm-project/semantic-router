@@ -114,7 +114,7 @@ func (r *OpenAIRouter) replayFilteredEmptyStream(ctx *RequestContext, streamErr 
 		// Both calls were made and paid for, so the answer reports both when
 		// each counted.
 		if usage, addErr := llmprotocol.AddUsage(state.usage, answer.Usage); addErr == nil && usage.State == llmprotocol.UsageAvailable {
-			answer.Usage = usage
+			answer.Usage, ctx.usageAddsCalls = usage, true
 		}
 		frames, err = r.encodeReplayedStream(ctx, answer)
 	}
