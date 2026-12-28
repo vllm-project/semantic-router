@@ -181,6 +181,7 @@ func (r *OpenAIRouter) respondRoutingRejected(
 		status = http.StatusBadRequest
 		terminalReason = "request_budget_exceeded"
 		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, budgetError.Code, budgetError.Message, routingErr)
+		noteEscalationOverflow(ctx, routingErr)
 		resp = r.createErrorResponse(status, routingErr.Error())
 		logRoutingFailure(ctx, terminalReason, budgetError.Code, routingErr)
 	} else {
