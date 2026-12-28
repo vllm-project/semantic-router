@@ -424,18 +424,20 @@ def test_grouped_heads_zero_state_cache_and_actual_seq_lengths(
             cu_seqlens_cpu=packed.cu_seqlens_cpu,
             actual_seq_lengths=packed.actual_seq_lengths,
         )
-    out2, _ = npu_aclnn.chunk_gated_delta_rule(
+    out2, final_state = npu_aclnn.chunk_gated_delta_rule(
         q_aclnn,
         k_aclnn,
         v,
         g=g,
         beta=beta,
+        output_final_state=True,
         use_qk_l2norm_in_kernel=True,
         cu_seqlens=packed.cu_seqlens,
         cu_seqlens_cpu=packed.cu_seqlens_cpu,
         actual_seq_lengths=packed.actual_seq_lengths,
     )
     assert torch.equal(out1, out2)
+    assert final_state is not None and final_state.shape == (2, 4, 16, 16)
     assert len(seen) == 2
     assert (
         seen[0]["q_heads"] == 2 and seen[0]["k_heads"] == 2 and seen[0]["v_heads"] == 4
@@ -443,8 +445,25 @@ def test_grouped_heads_zero_state_cache_and_actual_seq_lengths(
     assert seen[0]["init_ptr"] == seen[1]["init_ptr"]
     assert seen[0]["init_is_inference"] is False
     assert seen[0]["seq_lengths"] is packed.actual_seq_lengths
+    # Cached zero initial state stays strictly zero even after output_final_state=True.
+    assert len(npu_aclnn._ZERO_STATE_CACHE) == 1
+    cached_zero = next(iter(npu_aclnn._ZERO_STATE_CACHE.values()))
+    assert int(torch.count_nonzero(cached_zero).item()) == 0
 
-    # Fallback on FP32 expands grouped heads cleanly.
+    # Mismatched actual_seq_lengths segment count is rejected explicitly.
+    with pytest.raises(ValueError, match="actual_seq_lengths length"):
+        npu_aclnn.chunk_gated_delta_rule(
+            q_aclnn,
+            k_aclnn,
+            v,
+            g=g,
+            beta=beta,
+            cu_seqlens=packed.cu_seqlens,
+            cu_seqlens_cpu=packed.cu_seqlens_cpu,
+            actual_seq_lengths=torch.tensor([30], dtype=torch.int32),
+        )
+
+    # Fallback on FP32 expands grouped heads cleanly and rejects non-divisible head counts.
     fp32 = _inputs(1, 12, heads=4, k_heads=2, dtype=torch.float32, seed=12)
     got_fb, _ = npu_aclnn.chunk_gated_delta_rule(*fp32, use_qk_l2norm_in_kernel=True)
     ref_fb, _ = chunk_gated_delta_rule_ref(
@@ -456,6 +475,9 @@ def test_grouped_heads_zero_state_cache_and_actual_seq_lengths(
         use_qk_l2norm_in_kernel=True,
     )
     assert torch.equal(got_fb, ref_fb)
+    bad_fp32 = _inputs(1, 8, heads=4, k_heads=3, dtype=torch.float32, seed=13)
+    with pytest.raises(ValueError, match="multiple of query heads"):
+        npu_aclnn.chunk_gated_delta_rule(*bad_fp32, use_qk_l2norm_in_kernel=True)
 
 
 def test_gdn_module_grouped_heads_forward_and_packed(fake_torch_npu, monkeypatch):

@@ -163,6 +163,10 @@ def _fallback(
     chunk_size: int = _DEFAULT_CHUNK_SIZE,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     if value.shape[-2] > query.shape[-2]:
+        if value.shape[-2] % query.shape[-2] != 0:
+            raise ValueError(
+                f"value heads ({value.shape[-2]}) must be a multiple of query heads ({query.shape[-2]})"
+            )
         rep = value.shape[-2] // query.shape[-2]
         query = query.repeat_interleave(rep, dim=2)
         key = key.repeat_interleave(rep, dim=2)
@@ -265,6 +269,12 @@ def chunk_gated_delta_rule(
         if batch_size != 1:
             raise ValueError(f"cu_seqlens requires batch_size == 1, got {batch_size}")
         if actual_seq_lengths is not None:
+            # Callers (e.g. ``Packed.actual_seq_lengths``) guarantee strictly positive per-row lengths.
+            if actual_seq_lengths.numel() != cu_seqlens.numel() - 1:
+                raise ValueError(
+                    f"actual_seq_lengths length ({actual_seq_lengths.numel()}) "
+                    f"must match cu_seqlens segments ({cu_seqlens.numel() - 1})"
+                )
             seq_lengths = actual_seq_lengths
             num_seqs = int(seq_lengths.numel())
         else:
