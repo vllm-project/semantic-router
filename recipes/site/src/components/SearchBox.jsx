@@ -1,13 +1,14 @@
 "use client";
 // The header search, after vllm-project/recipes' SearchBox.jsx (Apache-2.0): ⌘K or / focuses it,
 // the arrow keys move through the results and Enter opens one. Rewritten as an ARIA combobox
-// over this site's recipes, decision models, harnesses and judgment sets.
+// over this site's recipes, decision models and harnesses.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Search, Sparkles } from "lucide-react";
+import { ArrowRight, Search } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { recipeIcon } from "@/components/icons";
+import { NewMark } from "@/components/ui";
 import { search } from "@/lib/search";
 
 function EntryIcon({ entry }) {
@@ -16,11 +17,8 @@ function EntryIcon({ entry }) {
     return <span className="w-6 h-6 rounded-md bg-vsr-blue/10 text-accent-text flex items-center justify-center shrink-0"><Icon size={13} aria-hidden /></span>;
   }
   if (entry.type === "harness") return <span className="w-6 h-6 flex items-center justify-center shrink-0"><Logo id={entry.logo} size={16} /></span>;
-  if (entry.type === "model" && entry.providerLogo) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <span className="w-6 h-6 flex items-center justify-center shrink-0"><img src={entry.providerLogo} alt="" aria-hidden width={16} height={16} /></span>;
-  }
-  return <span className="w-6 h-6 rounded-md bg-muted text-muted-foreground flex items-center justify-center shrink-0"><Sparkles size={13} aria-hidden /></span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <span className="w-6 h-6 flex items-center justify-center shrink-0">{entry.providerLogo && <img src={entry.providerLogo} alt="" aria-hidden width={16} height={16} />}</span>;
 }
 
 export function SearchBox({ index, suggestions }) {
@@ -116,7 +114,10 @@ export function SearchBox({ index, suggestions }) {
             >
               <EntryIcon entry={entry} />
               <span className="min-w-0 flex-1">
-                <span className={`block truncate text-[13px] font-medium ${entry.type === "model" ? "font-mono" : ""}`}>{entry.title}</span>
+                <span className="flex items-center gap-1.5">
+                  <span className={`truncate text-[13px] font-medium ${entry.type === "model" ? "font-mono" : ""}`}>{entry.title}</span>
+                  {entry.isNew && <NewMark />}
+                </span>
                 <span className="block truncate text-[11px] text-muted-foreground">{entry.detail}</span>
               </span>
               <ArrowRight size={13} className="text-muted-foreground shrink-0" aria-hidden />

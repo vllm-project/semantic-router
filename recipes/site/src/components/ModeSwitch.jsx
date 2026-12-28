@@ -21,7 +21,7 @@ export function ModeSwitch({ current }) {
           >
             <Icon size={14} aria-hidden className={active ? "text-accent-text" : ""} />
             {label}
-            <span className="hidden md:inline text-[11px] font-normal text-muted-foreground">· {hint}</span>
+            <span className="hidden md:inline lg:hidden xl:inline text-[11px] font-normal text-muted-foreground">· {hint}</span>
           </Link>
         );
       })}

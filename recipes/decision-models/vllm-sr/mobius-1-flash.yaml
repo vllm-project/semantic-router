@@ -10,6 +10,8 @@ meta:
   title: MOBIUS-1 Flash
   slug: mobius-1-flash
   provider: vLLM Semantic Router
+  tagline: A Loop Transformer built to decide.
+  size: 9B
   description: MOBIUS-1 Flash, a 9B decision model for text, images, PDFs and video. The questions of a request share the
     reading of its input, and its extension packages verify answers, extract values, name
     relations, find spans and locate things in images and videos on the System One API.
@@ -38,13 +40,22 @@ serving:
     replicas: true
     validated_on:
     - mi325x
-# FP8 and INT4 are models of their own there, each with a pinned entry and golden answers.
 variants:
   default:
     precision: bf16
+  fp8:
+    precision: fp8
+    model_id: vllm-sr/mobius-1-flash-FP8
+  int4:
+    precision: int4
+    model_id: vllm-sr/mobius-1-flash-INT4
 records:
 - source: src/model-runtime/docs/records/rocm-mobius-1-flash.md
   platforms:
   - amd
   hardware:
   - mi325x
+  variants:
+  - default
+  - fp8
+  - int4

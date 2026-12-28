@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Search, Sparkles, X } from "lucide-react";
-import { Badge, Chip, StateIcon } from "@/components/ui";
+import { ArrowRight, Search, X } from "lucide-react";
+import { Badge, Chip, NewMark, StateIcon } from "@/components/ui";
 import { ProviderMark } from "@/components/Logo";
+import { formatQuery, namedFormat } from "@/lib/formats";
 
 // Sizes by parameter count, smallest first.
 export const SIZES = [
@@ -13,7 +14,7 @@ export const SIZES = [
   { id: "5-10b", title: "5–10B", test: (n) => n >= 5e9 && n < 10e9 },
   { id: "10b-up", title: "10B and up", test: (n) => n >= 10e9 },
 ];
-const KEYS = ["provider", "family", "size", "modality", "platform", "judgment", "q"];
+const KEYS = ["provider", "family", "size", "modality", "platform", "q"];
 const EMPTY = Object.fromEntries(KEYS.map((k) => [k, ""]));
 
 function readQuery() {
@@ -21,12 +22,7 @@ function readQuery() {
   return Object.fromEntries(KEYS.map((k) => [k, sp.get(k) || ""]));
 }
 
-// The smallest model that answers the set and is verified where it will run: a rule a reader
-// can check against the cards.
-function recommend(models, platform) {
-  const verified = models.filter((m) => (platform ? m.platforms[platform] === "verified" : Object.values(m.platforms).includes("verified")));
-  return [...verified].sort((a, b) => (a.memoryGib || 0) - (b.memoryGib || 0))[0] || null;
-}
+const wordsOf = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
 
 const FACETS = {
   provider: (m, v) => m.provider.id === v,
@@ -34,8 +30,7 @@ const FACETS = {
   size: (m, v) => m.parameterCount != null && SIZES.find((s) => s.id === v)?.test(m.parameterCount),
   modality: (m, v) => m.modalities.includes(v),
   platform: (m, v) => m.platforms[v] === "verified",
-  judgment: (m, v) => m.judgments.includes(v),
-  q: (m, v) => v.toLowerCase().split(/\s+/).filter(Boolean).every((w) => `${m.id} ${m.description} ${m.family} ${m.provider.name}`.toLowerCase().includes(w)),
+  q: (m, v) => wordsOf(v).every((w) => `${m.title} ${m.description} ${m.family} ${m.provider.name} ${m.formats.map((f) => `${f.modelId} ${f.id}`).join(" ")}`.toLowerCase().includes(w)),
 };
 
 function FacetRow({ id, label, children }) {
@@ -44,6 +39,49 @@ function FacetRow({ id, label, children }) {
       <div id={id} className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-28 shrink-0">{label}</div>
       <div role="group" aria-labelledby={id} className="flex flex-wrap gap-2">{children}</div>
     </div>
+  );
+}
+
+// The models of taxonomy.yaml's new_models, pinned: a wide card each, in its launch picture (public/covers/).
+// The whole card opens the model's page; a format's link opens it on that format.
+function NewModels({ models }) {
+  if (!models.length) return null;
+  return (
+    <section aria-labelledby="new-models">
+      <h2 id="new-models" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest mb-3">New models</h2>
+      <ul className="grid gap-4 xl:grid-cols-2">
+        {models.map((m) => (
+          <li key={m.id} className={`group relative isolate flex min-h-[320px] flex-col overflow-hidden rounded-2xl bg-[#00011f] p-6 text-white sm:p-7 ${m.cover ? "pt-[218px]" : ""}`}>
+            {m.cover && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={m.cover} alt="" className="absolute right-0 top-0 -z-10 h-[230px] w-auto max-w-none mask-b-from-75% transition-transform duration-700 ease-out group-hover:scale-[1.02] motion-reduce:transition-none sm:h-full sm:mask-b-from-100% sm:mask-l-from-70%" />
+            )}
+            <span className="flex"><NewMark size="lg" onDark /></span>
+            <h3 className="mt-3 text-[30px] font-semibold leading-tight tracking-tight">
+              <Link prefetch={false} href={`/e/${m.slug}/`} className="after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-4 focus-visible:after:outline-white">{m.title}</Link>
+            </h3>
+            {m.tagline && <p className="mt-2 text-[16px] text-white/80">{m.tagline}</p>}
+            <p className="mt-auto pt-6 text-[14px] text-white/80">
+              {[m.size || m.parameters, ...m.modalities.map((x) => x.charAt(0).toUpperCase() + x.slice(1))].filter(Boolean).join(" · ")}
+            </p>
+            <ul aria-label={`${m.title} by format`} className="mt-3 flex flex-wrap gap-2">
+              {m.formats.map((f) => (
+                <li key={f.id}>
+                  <Link
+                    prefetch={false}
+                    href={`/e/${m.slug}/${formatQuery(m, f.id) ? `?${formatQuery(m, f.id)}` : ""}`}
+                    aria-label={`${m.title} in ${f.label}`}
+                    className="relative z-10 inline-flex rounded-lg border border-white/30 px-3 py-1.5 font-mono text-[13px] font-medium transition-colors hover:border-white hover:bg-white/10 focus-visible:outline-white"
+                  >
+                    {f.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -60,20 +98,18 @@ export function EngineHub({ catalog }) {
   const matches = (m, except) => KEYS.every((k) => k === except || !state[k] || FACETS[k](m, state[k]));
   const shown = catalog.models.filter((m) => matches(m, null));
   const count = (key, value) => catalog.models.filter((m) => matches(m, key) && FACETS[key](m, value)).length;
-  const pick = useMemo(() => (state.judgment ? recommend(shown, state.platform) : null), [shown, state]);
-  const defaultHw = { cpu: "cpu", amd: "mi300x", nvidia: "h100" };
+  // A model opens on the format searched for, and on hardware of the chosen platform it's verified on.
   const href = (m) => {
-    const sp = new URLSearchParams();
-    if (state.judgment) sp.set("judgment", state.judgment);
-    if (state.platform && defaultHw[state.platform]) sp.set("hardware", defaultHw[state.platform]);
+    const sp = new URLSearchParams(formatQuery(m, namedFormat(m.formats, wordsOf(state.q))?.id));
+    if (state.platform && m.verifiedOn[state.platform]) sp.set("hardware", m.verifiedOn[state.platform]);
     return `/e/${m.slug}/${sp.toString() ? `?${sp}` : ""}`;
   };
   const active = KEYS.filter((k) => state[k]).length;
-  const judgmentTitle = catalog.judgments.find((j) => j.id === state.judgment)?.title;
-  const platformTitle = catalog.platforms.find((p) => p.id === state.platform)?.title;
 
   return (
     <div className="space-y-10">
+      <NewModels models={catalog.models.filter((m) => m.isNew)} />
+
       <section aria-labelledby="providers">
         <div className="flex items-baseline gap-2 mb-3">
           <h2 id="providers" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">Browse by provider</h2>
@@ -102,38 +138,6 @@ export function EngineHub({ catalog }) {
           })}
         </ul>
       </section>
-
-      {catalog.judgments.length > 0 && (
-        <section aria-labelledby="judgment-sets">
-          <div className="flex items-baseline gap-2 mb-3">
-            <h2 id="judgment-sets" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">Start from a judgment set</h2>
-            <span className="text-[11px] text-muted-foreground">ready-made System One questions</span>
-          </div>
-          <ul className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
-            {catalog.judgments.map((j) => {
-              const on = state.judgment === j.id;
-              return (
-                <li key={j.id}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => toggle("judgment", j.id)}
-                    className={`w-full h-full text-left rounded-2xl border p-4 transition-all flex flex-col gap-2 ${on ? "border-vsr-blue ring-1 ring-vsr-blue/30 bg-vsr-blue/5" : "border-border bg-card hover:border-vsr-blue/40"}`}
-                  >
-                    <span className="font-semibold text-[14px]">{j.title}</span>
-                    <span className="text-[12.5px] text-muted-foreground leading-snug">{j.summary}</span>
-                    <span className="mt-auto flex flex-wrap gap-1.5 pt-1">
-                      {j.requires.questionTypes.map((t) => <Badge key={t} className="font-mono">{t}</Badge>)}
-                      {j.requires.modalities.filter((m) => m !== "text").map((m) => <Badge key={m}>{m}</Badge>)}
-                      <Badge className="text-foreground/80">{j.models} models</Badge>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
 
       <section aria-labelledby="models" className="space-y-3">
         <div className="flex items-baseline gap-2">
@@ -178,17 +182,6 @@ export function EngineHub({ catalog }) {
           </FacetRow>
         </div>
 
-        {pick && (
-          <p className="rounded-xl border border-vsr-blue/30 bg-vsr-blue/5 px-4 py-3 text-[13px] flex flex-wrap items-center gap-2">
-            <Sparkles size={14} className="text-accent-text" aria-hidden />
-            <span>
-              For {judgmentTitle}{platformTitle ? ` on ${platformTitle}` : ""}, start with{" "}
-              <Link prefetch={false} href={href(pick)} className="font-mono font-semibold text-accent-text hover:underline">{pick.id}</Link>
-              : the smallest model that answers every question in the set and is verified there.
-            </span>
-          </p>
-        )}
-
         {shown.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">No decision model matches these filters.</div>
         ) : (
@@ -199,12 +192,16 @@ export function EngineHub({ catalog }) {
                   <div className="flex items-center gap-2">
                     <ProviderMark provider={m.provider} size={18} />
                     <span className="font-mono text-[13px] font-semibold truncate group-hover:text-accent-text">{m.id}</span>
+                    {m.isNew && <NewMark />}
                     <ArrowRight size={13} className="ml-auto text-muted-foreground/60 group-hover:text-accent-text shrink-0" aria-hidden />
                   </div>
                   <p className="text-[12px] text-muted-foreground leading-snug line-clamp-2">{m.description}</p>
                   <div className="mt-auto flex flex-wrap gap-1.5">
                     {m.parameters && <Badge className="font-mono">{m.parameters}</Badge>}
-                    {m.memoryGib && <Badge className="font-mono">{m.memoryGib} GiB</Badge>}
+                    {m.memory && <Badge className="font-mono">{m.memory}</Badge>}
+                    {m.formats.map((f) => <Badge key={f.id} className="font-mono">{f.label}</Badge>)}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
                     <Badge>{m.familyTitle}</Badge>
                     {m.modalities.filter((x) => x !== "text").map((x) => <Badge key={x}>{x}</Badge>)}
                     {m.spans === true && <Badge>spans</Badge>}

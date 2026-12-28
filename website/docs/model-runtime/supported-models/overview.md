@@ -46,6 +46,8 @@ rest. A model without spans can still be the decision model: bind `pii` and
 | [MOBIUS-1 Flash FP8](./mobius/mobius-1-flash-fp8) | 8.39B | choice, noul, score, set | — | text, image, video | 16 GiB |
 | [MOBIUS-1 Flash INT4](./mobius/mobius-1-flash-int4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
 | [MOBIUS-1 (30B)](./mobius/mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
+| [MOBIUS-1 (30B) FP8](./mobius/mobius-1-fp8) | 28.4B | choice, noul, score, set | — | text, image, video | 48 GiB |
+| [MOBIUS-1 (30B) INT4](./mobius/mobius-1-int4) | 28.4B | choice, noul, score, set | — | text, image, video | 32 GiB |
 
 ### Decision 3.0
 

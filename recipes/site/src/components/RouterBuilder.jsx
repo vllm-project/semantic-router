@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, Download, ExternalLink, Link2 } from "lucide-react";
-import { CommandCard, ConfigRow, CopyButton, PillGroup, StatusBadge, Tabs } from "@/components/ui";
+import { CommandCard, ConfigRow, CopyButton, NewMark, PillGroup, StatusBadge, Tabs } from "@/components/ui";
 import { LevelBadge } from "@/components/support";
 import { HardwarePicker } from "@/components/HardwarePicker";
 import { RecipeDiagram } from "@/components/RecipeDiagram";
@@ -72,6 +72,7 @@ export function RouterBuilder({ data, initial }) {
   const dmPill = (o) => (
     <>
       <span className="font-mono font-semibold">{o.m.title}</span>
+      {o.m.isNew && <span className="ml-1.5 inline-flex"><NewMark size="sm" /></span>}
       {o.m.parameters && <span className="ml-1.5 font-mono text-muted-foreground">{o.m.parameters}</span>}
       {o.id === data.recipe.decisionModelDefaults?.cpu && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-accent-text">CPU default</span>}
       {o.id === data.recipe.decisionModelDefaults?.gpu && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-accent-text">GPU default</span>}
@@ -136,7 +137,7 @@ export function RouterBuilder({ data, initial }) {
             ))}
             {fitting.length < models.length && (
               <p className="text-[11px] text-muted-foreground">
-                {models.length - fitting.length} more need more memory than one {hw?.displayName} GPU has.
+                {models.length - fitting.length} more {models.length - fitting.length === 1 ? "doesn't" : "don't"} run on {hw?.platform === "cpu" ? "a CPU" : `one ${hw?.displayName}`}.
               </p>
             )}
           </div>

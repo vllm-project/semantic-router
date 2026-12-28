@@ -1,7 +1,7 @@
 # recipes.vllm-sr.ai
 
 The site for the recipes in this directory's parent, `recipes/`. It reads the layers at build time
-(`routing/`, `packs/`, `decision-models/`, `judgments/`, `harnesses/`, `taxonomy.yaml`; see
+(`routing/`, `packs/`, `decision-models/`, `harnesses/`, `taxonomy.yaml`; see
 [`../SCHEMA.md`](../SCHEMA.md)) and writes a static site to `out/`.
 
 - **Router mode** (`/`, `/r/<recipe>/`): featured recipes, the recipes by category, and the
@@ -13,9 +13,11 @@ The site for the recipes in this directory's parent, `recipes/`. It reads the la
   `vllm-sr serve --recipe '<link>'`, the Dashboard setup, then `vllm-sr connect <harness> --check`
   or the harness's manual settings. A page's address is the link `--recipe` takes; a recipe's old
   ids (`previous_ids`) redirect to it, and a style's old id opens the style it became.
-- **Engine mode** (`/engine/`, `/e/<model>/`): the decision models by provider, with family, size,
-  modality and hardware filters, and the judgment sets; each model page shows where it's verified,
-  `vllm-sr serve <model> -e`, its readiness check and requests in curl, Python and TypeScript.
+- **Engine mode** (`/engine/`, `/e/<model>/`): the new models pinned (`new_models` in
+  `taxonomy.yaml`), then every decision model by provider, with family, size, modality and hardware
+  filters. A model has one page: its format (BF16, FP8, INT4) is chosen there, and changes the model
+  id, the memory, where it's verified, `vllm-sr serve <model> -e` and the request in curl, Python
+  and TypeScript. The address names a format other than the model's own (`?format=fp8`).
 - **Harness support** (`/harnesses/`, `/harnesses/<harness>/`): the support contract's checks for
   every harness, each with its status and evidence, from the `support:` block of
   `harnesses/<id>.yaml` and the checks in `taxonomy.yaml`. Each harness's level is the one
@@ -74,6 +76,9 @@ uploaded as a draft deploy. It uses the repository secret `NETLIFY_AUTH_TOKEN` a
 
 `public/logos/` holds the harness, model, vendor and hardware marks, and `public/logos/SOURCES.json`
 records each one's source, license and checksum. Add a mark there with its entry; never redraw one.
+
+`public/covers/<model>.webp` is the picture on a new model's card, recorded the same way in
+`public/covers/SOURCES.json`. A new model without one gets a plain card.
 
 ## Credits
 
