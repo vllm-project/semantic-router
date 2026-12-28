@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -25,7 +26,11 @@ func coerceNumberArgument(value interface{}) interface{} {
 	if json.Valid([]byte(str)) {
 		return json.Number(str)
 	}
-	// ParseFloat also accepts forms JSON does not, such as "+5" and ".5".
+	// ParseFloat also accepts forms JSON does not, such as "+5", "05" and ".5".
+	// An integer among them is written as plain digits, exactly at any size.
+	if integer, ok := new(big.Int).SetString(str, 10); ok {
+		return json.Number(integer.String())
+	}
 	return number
 }
 
