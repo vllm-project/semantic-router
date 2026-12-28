@@ -1661,10 +1661,10 @@ def cmd_bench(args: argparse.Namespace) -> None:
             if latencies
             else None
         )
-        # The rate is the share of requests over the rule's timeout, which
+        # The rate is the share of completed requests over the rule's timeout, which
         # production_timeout_ms records with it.
         results["sequential"]["production_timeout_ms"] = PRODUCTION["timeout_ms"]
-        results["sequential"]["production_timeout_rate"] = (
+        results["sequential"]["completed_over_timeout_rate"] = (
             sum(1 for x in latencies if x > PRODUCTION["timeout_ms"]) / len(latencies)
             if latencies
             else None
