@@ -6,7 +6,7 @@ description: 监控、更新、扩缩容并排查由 Kubernetes Operator 管理�
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/installation/k8s/operator-operations.md"
-  outdated: false
+  outdated: true
 ---
 
 # 运维 Operator 部署

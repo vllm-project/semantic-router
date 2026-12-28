@@ -5,7 +5,7 @@ is_mtpe: false
 translation:
   source_commit: "eddfada667fb2fe53fba98f42c02c596d33e6590"
   source_file: "docs/tutorials/global/api-and-observability.md"
-  outdated: false
+  outdated: true
 ---
 
 # API 与可观测性

@@ -7,7 +7,7 @@ description: 安装 Semantic Router Operator，连接模型服务，并创建第
 translation:
   source_commit: "f8c1197a9ed47f7a265cbab83bf2d84eb5fa505e"
   source_file: "docs/installation/k8s/operator.md"
-  outdated: false
+  outdated: true
 ---
 
 # 使用 Kubernetes 操作符部署

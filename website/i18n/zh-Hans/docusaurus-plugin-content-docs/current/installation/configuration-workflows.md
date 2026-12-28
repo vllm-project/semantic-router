@@ -5,7 +5,7 @@ description: 选择 CLI、控制面板、Helm、Operator 和 DSL 如何编写并
 translation:
   source_commit: "f041b8ee78de8680ab63e3c4d135b75c63514e63"
   source_file: "docs/installation/configuration-workflows.md"
-  outdated: false
+  outdated: true
 ---
 
 # 配置工作流

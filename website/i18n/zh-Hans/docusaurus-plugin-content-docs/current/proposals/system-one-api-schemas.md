@@ -5,7 +5,7 @@ is_mtpe: false
 translation:
   source_commit: "6b782822edead98397acc6401112e6ec1e45af96"
   source_file: "docs/proposals/system-one-api-schemas.md"
-  outdated: false
+  outdated: true
 ---
 
 # System One API schema {#system-one-api-schemas}
