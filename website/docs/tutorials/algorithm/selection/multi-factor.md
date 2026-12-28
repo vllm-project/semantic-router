@@ -379,6 +379,11 @@ multi_factor:
   on_no_candidates: cheapest
 ```
 
+The cost ceiling is inclusive. At $0.10 per million input tokens and $0.40
+per million output tokens, a request with 32 input and 16 output tokens
+meets a $0.20 ceiling exactly. With 31 input tokens and the same output,
+the blended rate exceeds the ceiling even though it rounds to $0.20.
+
 SLO ceilings are enforced only when the corresponding observation is
 available. If every candidate is excluded, `on_no_candidates` chooses:
 

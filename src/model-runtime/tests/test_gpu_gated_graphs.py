@@ -4,8 +4,9 @@ The engine loads the vela3/3 fixture's gated text model twice, with graphs and w
 batches with every adapter off, one adapter on every row and adapters on some rows, three times
 each (first use eager, second captured, third replayed). The adapters on replay graphs of their own,
 which read the gated rows from buffers, so one shape with the same adapters on as many other rows
-replays the same graph. vela3-turbo's base branches with every adapter off, so its branched forwards replay the
-graphs of the plain base.
+replays the same graph. A span window on the noncausal base is a forward of its own layout, so it
+replays the graphs of its adapter and window shape. vela3-turbo's base branches with every adapter
+off, so its branched forwards replay the graphs of the plain base.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ GATES = [
     AdapterGate(per_row=("decision", None, "decision_df")),
     AdapterGate(per_row=("decision_df", "decision", None)),
 ]
+# token counts of single-row span windows
+WINDOWS = [64, 90]
 
 
 def load(tmp_path, variant, cases):
@@ -115,6 +118,37 @@ def test_an_adapter_changes_the_replayed_rows_only(tmp_path):
         got = graphed.forward(replace(base, adapter=some)).query
         assert torch.equal(got[0], off[0]) and torch.equal(got[2], off[2])
         assert torch.equal(got[1], every[1])
+
+
+def test_span_windows_replay_the_graphs_of_their_adapter(tmp_path):
+    graphed, eager = load(tmp_path, "text", ((True, True), (True, False)))
+    generator = torch.Generator().manual_seed(11)
+    batches = [
+        replace(rows([n], generator, AdapterGate(route)), noncausal=True)
+        for n in WINDOWS
+        for route in ("span", "ner", "relation")
+    ]
+    # windows of several routes in one right-padded batch
+    routed = rows(WINDOWS, generator, AdapterGate(per_row=("span", "ner")))
+    batches.append(
+        replace(
+            routed,
+            input_ids=routed.input_ids.flip(1),
+            attention_mask=routed.attention_mask.flip(1),
+            gather=torch.tensor([[0, n - 1] for n in WINDOWS]),
+            query=torch.tensor([n - 1 for n in WINDOWS]),
+            noncausal=True,
+        )
+    )
+    for _ in range(3):
+        for batch in batches:
+            got, want = graphed.forward(batch), eager.forward(batch)
+            assert torch.equal(got.gathered, want.gathered), batch.adapter
+            assert torch.equal(got.query, want.query), batch.adapter
+    stats = graphed.receipt()["graphs"]
+    # one graph per window shape and adapter
+    assert stats["captures"] == len(batches) and stats["failed"] == 0, stats
+    assert stats["replays"] > 0, stats
 
 
 def test_gated_branches_replay_the_base_graphs(tmp_path):
