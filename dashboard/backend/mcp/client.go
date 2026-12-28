@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"strconv"
 	"strings"
@@ -319,6 +321,8 @@ func coerceStringArgument(value interface{}) interface{} {
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	case int:
 		return fmt.Sprintf("%d", v)
+	case int64:
+		return strconv.FormatInt(v, 10)
 	case bool:
 		return fmt.Sprintf("%v", v)
 	default:
@@ -336,6 +340,22 @@ func coerceStringArrayArgument(value []interface{}) interface{} {
 		}
 	}
 	return value
+}
+
+func unmarshalJSONUseNumber(data []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("unexpected trailing JSON token")
+		}
+		return err
+	}
+	return nil
 }
 
 func coerceBooleanArgument(value interface{}) interface{} {
@@ -423,7 +443,7 @@ func (c *Client) ListTools(ctx context.Context) ([]ToolDefinition, error) {
 
 		// Parse original schema
 		var schemaMap map[string]interface{}
-		if err := json.Unmarshal(inputSchema, &schemaMap); err == nil {
+		if err := unmarshalJSONUseNumber(inputSchema, &schemaMap); err == nil {
 			if properties, ok := schemaMap["properties"]; ok {
 				if propsMap, ok := properties.(map[string]interface{}); ok {
 					log.Printf("[MCP-Client]   properties count: %d", len(propsMap))
@@ -473,10 +493,12 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments json.RawMe
 	}
 
 	// Parse arguments
-	args, err := decodeToolArguments(arguments)
-	if err != nil {
-		log.Printf("[MCP-Client] CallTool() error: failed to parse arguments: error_class=%T", err)
-		return nil, fmt.Errorf("failed to parse arguments: %w", err)
+	var args map[string]interface{}
+	if len(arguments) > 0 {
+		if err := unmarshalJSONUseNumber(arguments, &args); err != nil {
+			log.Printf("[MCP-Client] CallTool() error: failed to parse arguments: error_class=%T", err)
+			return nil, fmt.Errorf("failed to parse arguments: %w", err)
+		}
 	}
 	// Perform type conversion and fill default values based on original schema
 	if originalSchema != nil {

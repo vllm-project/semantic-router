@@ -28,7 +28,7 @@ function mountStars(cv: HTMLCanvasElement): () => void {
       const size = kind < 0.08 ? 3 : 2
       const a = (0.18 + 0.6 * depth * r()).toFixed(3)
       ctx.fillStyle = kind < 0.035
-        ? `rgba(239, 86, 48, ${a})`
+        ? `rgba(91, 140, 255, ${a})`
         : kind < 0.07 ? `rgba(147, 179, 228, ${a})` : `rgba(243, 239, 230, ${a})`
       ctx.fillRect(Math.round(x), Math.round(y), size, size)
     }

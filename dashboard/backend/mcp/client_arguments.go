@@ -1,35 +1,14 @@
 package mcp
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"io"
 	"math"
 	"strconv"
 	"strings"
 )
 
-// decodeToolArguments decodes a tool call's JSON arguments and keeps every
-// number as the digits the caller sent. Decoding into float64 would round
-// integers above 2^53.
-func decodeToolArguments(arguments json.RawMessage) (map[string]interface{}, error) {
-	if len(arguments) == 0 {
-		return nil, nil
-	}
-
-	decoder := json.NewDecoder(bytes.NewReader(arguments))
-	decoder.UseNumber()
-	var args map[string]interface{}
-	if err := decoder.Decode(&args); err != nil {
-		return nil, err
-	}
-	// Unlike json.Unmarshal, a Decoder stops after the first value.
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("unexpected data after tool arguments")
-	}
-	return args, nil
-}
+// maxSafeFloat64Int bounds the integers a float64 holds exactly.
+const maxSafeFloat64Int = 1 << 53
 
 // coerceNumberArgument converts numeric strings to numbers. Digits are kept as
 // written, because a float64 cannot hold every integer.
@@ -59,7 +38,7 @@ func coerceIntegerArgument(value interface{}) interface{} {
 	if !ok || !strings.ContainsAny(number.String(), ".eE") {
 		return value
 	}
-	if float, err := number.Float64(); err == nil && math.Abs(float) < 1<<53 {
+	if float, err := number.Float64(); err == nil && math.Abs(float) < maxSafeFloat64Int {
 		return float
 	}
 	return value

@@ -38,22 +38,23 @@ jobs:
       statuses: write
     steps:
       # Only trusted main code runs here. The pull request is read through the
-      # API and never checked out.
-      - uses: actions/checkout@v4
+      # API and never checked out. Start with the triage scripts alone so
+      # routine events, unsupported reasons, disabled reporting and duplicate
+      # edits finish without a full checkout, Go setup or Go cache restore.
+      - name: Check out triage scripts
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # Stale Base reads the Router package graph of this main checkout with
-      # go list, which compiles nothing, and uses it only when this checkout
-      # is the Gate's base or a commit after it on the target branch. That
-      # range keeps every import edge that matters; go:embed patterns main
-      # adds after this checkout are read from the target through the API.
-      # Same version and cache key as the other Go jobs.
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.25"
-          cache-dependency-path: '**/go.sum'
-      - name: Log the event and, when enabled, report it
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            tools/ci/dequeue_report.py
+            tools/ci/stale_base.py
+            tools/ci/core_test_selection.py
+            tools/ci/manual_ci.py
+            tools/ci/manual_ci_feedback.py
+      - name: Triage the event
+        id: triage
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT_ENABLED: ${{ vars.STALE_BASE_DEQUEUE_REPORT }}
@@ -65,4 +66,36 @@ jobs:
           python3 tools/ci/dequeue_report.py \
             --event "$GITHUB_EVENT_PATH" \
             --repo "$GITHUB_REPOSITORY" \
+            --triage \
+            --github-output "$GITHUB_OUTPUT" \
             "${args[@]}"
+      # Only a genuine, enabled, unreported dequeue needs the full trusted main
+      # tree and Go for Stale Base's go list package graph.
+      - name: Check out trusted main for Stale Base
+        if: steps.triage.outputs.needs_report == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Stale Base reads the Router package graph of this main checkout with
+      # go list, which compiles nothing, and uses it only when this checkout
+      # is the Gate's base or a commit after it on the target branch. That
+      # range keeps every import edge that matters; go:embed patterns main
+      # adds after this checkout are read from the target through the API.
+      # Same version and cache key as the other Go jobs.
+      - name: Set up Go for Stale Base
+        if: steps.triage.outputs.needs_report == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: '**/go.sum'
+      - name: Compute Stale Base and post the report
+        if: steps.triage.outputs.needs_report == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ci/dequeue_report.py \
+            --event "$GITHUB_EVENT_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --post \
+            --skip-duplicate-check
