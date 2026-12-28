@@ -203,6 +203,9 @@ func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) err
 		if err != nil {
 			return fmt.Errorf("%s.plugins: %w", path, err)
 		}
+		if err := validateCanonicalDomainModelScores(path, recipe.Signals, aliases, cards); err != nil {
+			return err
+		}
 		if err := validateCanonicalDecisions(path, recipe.Decisions, aliases, cards, canonicalProviderDefaults(canonical.Providers).DefaultModel, defaults); err != nil {
 			return err
 		}
