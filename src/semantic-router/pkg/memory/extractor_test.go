@@ -253,6 +253,59 @@ func TestFormatTurnChunk(t *testing.T) {
 	}
 }
 
+func TestStoredTurnBoundariesRoundTrip(t *testing.T) {
+	// Exercise every ordered pair, including a literal separator immediately
+	// before a role label, and input that already looks escaped.
+	lines := []string{"Q: question", "A: answer", "---", `\Q: question`, `\A: answer`, `\---`, `\\Q: question`, `\\A: answer`, `\\---`, `\path`, `\`, ""}
+	var pairs []string
+	for _, first := range lines {
+		for _, second := range lines {
+			pairs = append(pairs, first+"\n"+second)
+		}
+	}
+	body := strings.Join(pairs, "\n") + "\nend"
+	for _, tc := range []struct{ name, user, answer string }{
+		{"question boundary only", "Remember this example:\n---\nQ: literal question", "Noted."},
+		{"answer boundary only", "Remember this example:\nA: literal answer", "Noted."},
+		{"delimiters in both roles", "Q: first line\n" + body, "A: first line\n" + body},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestInMemoryStore()
+			history := []openai.ChatCompletionMessageParamUnion{
+				sdkUserMessage(tc.user), sdkAssistantMessage(tc.answer),
+				sdkUserMessage("Where did this example come from?"), sdkAssistantMessage("The guide."),
+			}
+			n, err := NewMemoryChunkStore(store).ProcessResponseWithHistoryCount(t.Context(), "session", "user", tc.user, tc.answer, history)
+			require.NoError(t, err)
+			require.Equal(t, 2, n)
+			records, err := store.List(t.Context(), ListOptions{UserID: "user"})
+			require.NoError(t, err)
+			require.Len(t, records.Memories, 2)
+			turn := "Q: " + tc.user + "\nA: " + tc.answer
+			for _, record := range records.Memories {
+				want, count := turn, 1
+				if isTrustedWindow(record.Source) {
+					want = strings.Join([]string{turn, "Q: Where did this example come from?\nA: The guide.", turn}, "\n---\n")
+					count = 3
+				}
+				require.Len(t, splitSessionTurns(record.Content), count, "literal content must not start a turn")
+				require.Equal(t, count, strings.Count(record.Content, "\nA: "), "only real replies have an unescaped answer label")
+				require.Equal(t, want, record.PromptContent())
+			}
+		})
+	}
+}
+
+func TestPromptContentKeepsLegacyQuestionEscapes(t *testing.T) {
+	const content = "Q: Example\n---\n\\Q: literal or escaped\n\\A: answer\n\\\\A: slash"
+	for _, source := range []string{"conversation", "session_window", "session_window_v2", "import"} {
+		assert.Equal(t, content, (&Memory{Content: content, Source: source}).PromptContent())
+	}
+	for _, source := range []string{"conversation_v2", "session_window_v3"} {
+		assert.Equal(t, "Q: Example\n---\n\\Q: literal or escaped\nA: answer\n\\A: slash", (&Memory{Content: content, Source: source}).PromptContent())
+	}
+}
+
 // =============================================================================
 // generateMemoryID Tests
 // =============================================================================
@@ -342,7 +395,7 @@ func TestProcessResponseWithHistory_SessionChunkAtStride(t *testing.T) {
 		sources = append(sources, m.Source)
 	}
 	assert.Contains(t, sources, "conversation")
-	assert.Contains(t, sources, "session_window")
+	assert.Contains(t, sources, sessionChunkSource)
 }
 
 func TestProcessResponseWithHistory_OverlappingWindows(t *testing.T) {
@@ -378,12 +431,63 @@ func TestProcessResponseWithHistory_OverlappingWindows(t *testing.T) {
 
 	sessionChunks := 0
 	for _, m := range results.Memories {
-		if m.Source == "session_window" {
+		if m.Source == sessionChunkSource {
 			sessionChunks++
 		}
 	}
 	// Stride=3: fires at turn 3 and turn 6 → 2 session chunks
 	assert.Equal(t, 2, sessionChunks, "should produce 2 overlapping session chunks for 6 turns")
+}
+
+func TestSessionWindowStoresFinalToolAnswers(t *testing.T) {
+	lookup := func(id, preamble string) openai.ChatCompletionMessageParamUnion {
+		msg := sdkAssistantMessage(preamble)
+		msg.OfAssistant.ToolCalls = []openai.ChatCompletionMessageToolCallParam{{
+			ID: id, Type: "function",
+			Function: openai.ChatCompletionMessageToolCallFunctionParam{Name: "lookup", Arguments: "{}"},
+		}}
+		return msg
+	}
+
+	// The sixth turn writes the five-turn window at the default stride.
+	history := []openai.ChatCompletionMessageParamUnion{
+		sdkUserMessage("What can I borrow?"), sdkAssistantMessage("Books and maps."),
+		sdkUserMessage("Where is the atlas?"), lookup("atlas", "I'll check the shelf."),
+		openai.ToolMessage("shelf=9", "atlas"), sdkAssistantMessage("<think>Reading the result.</think>The atlas is on shelf nine."),
+		sdkUserMessage("Is the globe available?"), sdkAssistantMessage("I'll check the catalog."),
+		lookup("globe", ""), openai.ToolMessage("pending", "globe"), lookup("desk", "I'll ask at the desk."),
+		sdkUserMessage("Where are the maps?"), lookup("maps", ""),
+		openai.ToolMessage("floor=B1", "maps"), sdkAssistantMessage("Maps are downstairs."),
+		sdkUserMessage("When do you open?"), sdkAssistantMessage("We open at nine."),
+		sdkAssistantMessage("Is there anything else you need?"),
+	}
+	ctx := t.Context()
+	store := newTestInMemoryStore()
+	extractor := NewMemoryChunkStore(store)
+	_, err := extractor.ProcessResponseWithHistoryCount(ctx, "library", "reader", "When do you close?", "We close at six.", history)
+	require.NoError(t, err)
+	records, err := store.List(ctx, ListOptions{UserID: "reader"})
+	require.NoError(t, err)
+
+	for _, record := range records.Memories {
+		if record.Source == sessionChunkSource {
+			require.Equal(t, `Q: Where is the atlas?
+A: The atlas is on shelf nine.
+---
+Q: Is the globe available?
+---
+Q: Where are the maps?
+A: Maps are downstairs.
+---
+Q: When do you open?
+A: We open at nine.
+---
+Q: When do you close?
+A: We close at six.`, record.Content)
+			return
+		}
+	}
+	t.Fatal("session window was not stored")
 }
 
 func TestProcessResponseWithHistory_NoSessionChunkBeforeStride(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("dashboard-route-bound-authorization", pkgtestcases.TestCase{
+		Priority:    pkgtestcases.P0,
 		Description: "Verify invitation, read-only route policy, WebSearch stats, unknown API denial, and immediate session revocation",
 		Tags:        []string{"dashboard", "auth", "security"},
 		Fn:          testDashboardRouteBoundAuthorization,
@@ -149,18 +150,35 @@ func testDashboardRouteBoundAuthorization(ctx context.Context, client *kubernete
 		nil, http.StatusUnauthorized, nil, "deny disabled user's existing token"); err != nil {
 		return err
 	}
+	if err := dashboardPolicyRequest(ctx, httpClient, baseURL, http.MethodPatch,
+		"/api/admin/users/"+url.PathEscape(userID), adminToken,
+		map[string]string{"status": "active"}, http.StatusOK, nil, "re-enable test user"); err != nil {
+		return err
+	}
+	if err := dashboardPolicyRequest(ctx, httpClient, baseURL, http.MethodGet, "/api/router/config/all", readToken,
+		nil, http.StatusUnauthorized, nil, "deny re-enabled user's pre-disable token"); err != nil {
+		return err
+	}
+	reEnabledToken, loginErr := dashboardPolicyLogin(ctx, httpClient, baseURL, email, password)
+	if loginErr != nil {
+		return fmt.Errorf("re-enabled user login: %w", loginErr)
+	}
+	if err := dashboardPolicyRequest(ctx, httpClient, baseURL, http.MethodGet, "/api/router/config/all", reEnabledToken,
+		nil, http.StatusOK, nil, "allow re-enabled user's fresh token"); err != nil {
+		return err
+	}
 	if err := dashboardPolicyRequest(ctx, httpClient, baseURL, http.MethodDelete,
 		"/api/admin/users/"+url.PathEscape(userID), adminToken, nil, http.StatusNoContent, nil, "delete test user"); err != nil {
 		return err
 	}
 	userDeleted = true
-	if err := dashboardPolicyRequest(ctx, httpClient, baseURL, http.MethodGet, "/api/router/config/all", readToken,
+	if err := dashboardPolicyRequest(ctx, httpClient, baseURL, http.MethodGet, "/api/router/config/all", reEnabledToken,
 		nil, http.StatusUnauthorized, nil, "deny deleted user's existing token"); err != nil {
 		return err
 	}
 
 	if opts.Verbose {
-		fmt.Println("[Dashboard] route-bound authorization OK: read=200, WebSearch stats=200, mutation=403, unknown=403, disabled/deleted token=401")
+		fmt.Println("[Dashboard] route-bound authorization OK: read=200, WebSearch stats=200, mutation=403, unknown=403, disabled/re-enabled/deleted token=401")
 	}
 	return nil
 }

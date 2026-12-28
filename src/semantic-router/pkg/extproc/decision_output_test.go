@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -60,6 +61,40 @@ func TestATextOnlyRequestEnteringAnImageDecisionGeneratesTheImage(t *testing.T) 
 	}
 	if !bytes.Contains(body, []byte(`"prompt":"draw a lighthouse at dusk"`)) {
 		t.Fatalf("images request = %s", body)
+	}
+}
+
+// A prompt written in several text parts reaches the images model whole, as
+// the text the request was routed on.
+func TestAPromptInSeveralTextPartsReachesTheImagesModelWhole(t *testing.T) {
+	router, decision, _ := outputContractTestRouter(t, config.OutputKindImage)
+	decoded, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequestForMutation(llmprotocol.OpenAIResponsesV1, []byte(
+		`{"model":"vllm-sr/auto","input":[{"role":"user","content":[{"type":"input_text","text":"Draw a lighthouse at dusk"},{"type":"input_text","text":"in watercolor"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &decoded
+	ctx := routingTestContext(llmprotocol.OpenAIResponsesV1, request)
+	ctx.VSRSelectedDecision = decision
+	if err = router.applyDecisionOutput(ctx); err != nil {
+		t.Fatalf("applyDecisionOutput: %v", err)
+	}
+	if _, err = selectCapabilityTestDispatch(router, request, decision, ctx); err != nil {
+		t.Fatalf("selection: %v", err)
+	}
+	body, err := router.encodeDispatchRequest(ctx)
+	if err != nil {
+		t.Fatalf("encode the images request: %v", err)
+	}
+	var wire struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := json.Unmarshal(body, &wire); err != nil {
+		t.Fatal(err)
+	}
+	routed := extractSemanticRequestSignals(request).UserContent
+	if wire.Prompt != "Draw a lighthouse at dusk in watercolor" || wire.Prompt != routed {
+		t.Fatalf("images prompt %q, routed on %q; want both to be the whole prompt", wire.Prompt, routed)
 	}
 }
 
@@ -307,5 +342,72 @@ func TestATextDecisionLeavesTheRequestAsItIs(t *testing.T) {
 	ctx.VSRSelectedDecision = decision
 	if err := router.applyDecisionOutput(ctx); err != nil || request.ImageGeneration != nil || request.Generation != 1 {
 		t.Fatalf("a text decision changed the request: %v %+v", err, request)
+	}
+}
+
+func TestAResponsesRequestEnteringAnImageEditDecisionDispatchesToImageEdits(t *testing.T) {
+	router, chat := routingTestRouterForFormat(llmprotocol.OpenAIChatV1)
+	editor := "editor"
+	router.Config.ModelConfig[editor] = config.ModelParams{
+		PreferredEndpoints: []string{"backend"},
+		APIFormat:          config.APIFormatImageEdits,
+		Capabilities:       []string{"image_generation", "image_input"},
+		ExternalModelIDs:   map[string]string{"vllm": "provider-image-edit"},
+	}
+	decision := &config.Decision{
+		Name: "image_edit",
+		Output: &config.DecisionOutput{
+			Kind:   config.OutputKinds{config.OutputKindImage},
+			Action: config.OutputActionEdit,
+		},
+		ModelRefs: []config.ModelRef{{Model: chat}, {Model: editor}},
+	}
+
+	raw := `{"model":"vllm-sr/auto","input":[{"role":"user","content":[` +
+		`{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="},` +
+		`{"type":"input_text","text":"change the sky to sunset"}]}]}`
+	decoded, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequestForMutation(llmprotocol.OpenAIResponsesV1, []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &decoded
+	ctx := routingTestContext(llmprotocol.OpenAIResponsesV1, request)
+	ctx.VSRSelectedDecision = decision
+
+	if err = router.applyDecisionOutput(ctx); err != nil {
+		t.Fatalf("applyDecisionOutput: %v", err)
+	}
+	if request.ImageGeneration == nil || request.ImageGeneration.Action != config.OutputActionEdit || request.ToolChoice.Mode != llmprotocol.ToolChoiceImageGeneration {
+		t.Fatalf("expected forced edit operation, got %+v", request.ImageGeneration)
+	}
+	dispatch, err := selectCapabilityTestDispatch(router, request, decision, ctx)
+	if err != nil {
+		t.Fatalf("selection: %v", err)
+	}
+	if dispatch.logicalModel != editor || dispatch.targetFormat != llmprotocol.OpenAIImageEditsV1 {
+		t.Fatalf("selected %s on %s, want %s on %s", dispatch.logicalModel, dispatch.targetFormat, editor, llmprotocol.OpenAIImageEditsV1)
+	}
+	body, err := router.encodeDispatchRequest(ctx)
+	if err != nil {
+		t.Fatalf("encode image edits request: %v", err)
+	}
+	if !bytes.Contains(body, []byte("--"+protocolcodec.ImageEditsMultipartBoundary)) ||
+		!bytes.Contains(body, []byte(`name="prompt"`)) ||
+		!bytes.Contains(body, []byte("change the sky to sunset")) ||
+		!bytes.Contains(body, []byte(`name="image"`)) {
+		t.Fatalf("unexpected multipart image edit body: %s", body)
+	}
+
+	engine, err := protocolcodec.NewEngine(protocolcodec.NewBuiltinRegistry(), llmprotocol.DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := []byte(`{"created":1,"data":[{"b64_json":"aGVsbG8="}]}`)
+	translated, err := engine.TranslateResponse(llmprotocol.OpenAIImageEditsV1, llmprotocol.OpenAIResponsesV1, answer, nil)
+	if err != nil {
+		t.Fatalf("translate image edit response: %v", err)
+	}
+	if !bytes.Contains(translated.Body, []byte(`"type":"image_generation_call"`)) || !bytes.Contains(translated.Body, []byte(`"result":"aGVsbG8="`)) {
+		t.Fatalf("unexpected translated responses body: %s", translated.Body)
 	}
 }

@@ -1,0 +1,408 @@
+"""recipe-lab rsi subcommands (canonical orchestration CLI)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import yaml
+
+from recipe_lab.rsi.adapters_builtin import MemoryEvidence, StaticInventory
+from recipe_lab.rsi.models import IntentSpec
+from recipe_lab.rsi.orchestrator import RSIOrchestrator
+
+
+def _load_intent(path: Path) -> IntentSpec:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit("intent must be a mapping")
+    return IntentSpec.from_mapping(data)
+
+
+def _orch(args: argparse.Namespace) -> RSIOrchestrator:
+    intent = _load_intent(Path(args.intent))
+    models = list(args.model or [])
+    if (intent.runtime_bindings or {}).get("replay_path") or args.cmd == "autotune":
+        from recipe_lab.rsi.live import build_orchestrator
+
+        return build_orchestrator(intent, Path(args.workdir), models=models)
+    evidence_items = []
+    if args.evidence:
+        for line in Path(args.evidence).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                evidence_items.append(json.loads(line))
+    return RSIOrchestrator(
+        intent=intent,
+        workdir=Path(args.workdir),
+        inventory=StaticInventory(models),
+        evidence=MemoryEvidence(evidence_items),
+    )
+
+
+def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
+    import itertools
+    import time
+
+    from recipe_lab.rsi.live.backend import NotEnoughReplay
+
+    _print(orch.ensure_bootstrap())
+    from recipe_lab.rsi.live.factory import LiveSettings
+
+    st = LiveSettings.from_intent(orch.intent)
+    args._meta = {
+        "every": st.meta_every,
+        "seeds": st.meta_seeds,
+        "proposals": st.meta_proposals,
+        "dir": Path(args.workdir),
+    }
+    rounds = itertools.count() if args.forever else range(args.rounds)
+    for i in rounds:
+        try:
+            res = orch.run_once().to_dict()
+        except NotEnoughReplay as e:
+            res = {"status": "waiting_for_replay", "detail": str(e)}
+        res["round"] = i
+        _print(res)
+        meta = getattr(args, "_meta", None)
+        if meta and meta["every"] and (i + 1) % meta["every"] == 0:
+            from recipe_lab.rsi.live.meta import meta_tune
+
+            try:
+                _print(
+                    {
+                        "meta": meta_tune(
+                            orch,
+                            meta["dir"],
+                            seeds=meta["seeds"],
+                            proposals=meta["proposals"],
+                            round_id=i,
+                        )
+                    }
+                )
+            except NotEnoughReplay as e:
+                _print({"meta": {"status": "waiting_for_replay", "detail": str(e)}})
+        if args.every and (args.forever or i + 1 < args.rounds):
+            time.sleep(args.every)
+    return 0
+
+
+def _print(obj: dict) -> None:
+    json.dump(obj, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="recipe-lab rsi")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add_common(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--intent", required=True, help="IntentSpec YAML path")
+        sp.add_argument("--workdir", default=".rsi", help="RSI state directory")
+        sp.add_argument(
+            "--model",
+            action="append",
+            default=[],
+            help="Inventory model name (repeatable)",
+        )
+        sp.add_argument(
+            "--evidence",
+            default=None,
+            help="JSONL evidence file (outcome/class per line)",
+        )
+
+    for name in ("plan", "status", "bootstrap", "run", "ledger"):
+        sp = sub.add_parser(name)
+        add_common(sp)
+
+    sp = sub.add_parser(
+        "autotune",
+        help="tune the router from replay: bootstrap, then run the loop (needs only the intent)",
+    )
+    add_common(sp)
+    sp.add_argument("--rounds", type=int, default=1, help="iterations to run now")
+    sp.add_argument(
+        "--every",
+        type=float,
+        default=0.0,
+        help="seconds between iterations; 0 runs them back to back",
+    )
+    sp.add_argument("--forever", action="store_true", help="keep going until stopped")
+
+    sp = sub.add_parser("set-autonomy")
+    add_common(sp)
+    sp.add_argument("mode", choices=["observe", "propose", "shadow", "canary", "auto"])
+
+    sp = sub.add_parser("approve")
+    add_common(sp)
+    sp.add_argument("candidate_id")
+
+    sp = sub.add_parser("rollback")
+    add_common(sp)
+    sp.add_argument("--to", dest="version_id", default=None)
+
+    sp = sub.add_parser("sim", help="closed-loop study on the synthetic routing world")
+    sp.add_argument("--seeds", type=int, default=20)
+    sp.add_argument("--rounds", type=int, default=12)
+    sp.add_argument("--workers", type=int, default=8)
+    sp.add_argument(
+        "--scenario", action="append", default=None, help="repeatable; default all"
+    )
+    sp.add_argument("--out", default=None, help="write full JSON results here")
+
+    sp = sub.add_parser("real", help="closed-loop study on real multi-model outcomes")
+    sp.add_argument("--data", default=None, help="routerbench_0shot.pkl path")
+    sp.add_argument(
+        "--dataset",
+        default="routerbench",
+        choices=["routerbench", "sprout", "llmrouterbench"],
+    )
+    sp.add_argument("--d3-model", default="vllm-sr/d3-flash")
+    sp.add_argument(
+        "--visibility",
+        default="full",
+        choices=["full", "served"],
+        help="served: evidence holds only the answering model plus exploration",
+    )
+    sp.add_argument("--explore", type=float, default=0.1)
+    sp.add_argument(
+        "--history", type=int, default=3, help="windows of replay to learn from"
+    )
+    sp.add_argument(
+        "--budget", type=int, default=0, help="calib evals per proposer call"
+    )
+    sp.add_argument("--d3-cache", default=None, help="disk cache for d3 answers")
+    sp.add_argument("--seeds", type=int, default=5)
+    sp.add_argument("--rounds", type=int, default=12)
+    sp.add_argument("--workers", type=int, default=8)
+    sp.add_argument("--scenario", action="append", default=None)
+    sp.add_argument("--arm", action="append", default=None)
+    sp.add_argument(
+        "--validate-router",
+        action="store_true",
+        help="check final recipes with the router image",
+    )
+    sp.add_argument("--out", default=None)
+
+    sp = sub.add_parser(
+        "feedback", help="record a result signal, or judge shadow answers pairwise"
+    )
+    fb = sp.add_subparsers(dest="fb_cmd", required=True)
+    f1 = fb.add_parser("submit")
+    f1.add_argument("--outcomes", required=True)
+    f1.add_argument("--replay-id", required=True)
+    f1.add_argument("--model", required=True)
+    f1.add_argument(
+        "--verdict",
+        required=True,
+        choices=["good_fit", "overprovisioned", "underpowered", "failed"],
+    )
+    f1.add_argument("--source", default="user")
+    f2 = fb.add_parser("judge")
+    f2.add_argument("--outcomes", required=True)
+    f2.add_argument("--mgmt-url", default="http://127.0.0.1:8080")
+    f2.add_argument("--router-url", default="http://127.0.0.1:8899")
+    f2.add_argument("--blinding-key", required=True)
+    f2.add_argument("--limit", type=int, default=None)
+
+    sp = sub.add_parser("init")
+    sp.add_argument("--output", required=True)
+    sp.add_argument("--name", default="default")
+    sp.add_argument(
+        "--preset",
+        default="balanced",
+        help="Strategy preset: cost_saver | balanced | quality_first | latency_first (or Chinese alias)",
+    )
+    sp.add_argument("--proposer", default="d3_stage_bo", choices=("d3_stage_bo",))
+    sp.add_argument(
+        "--decision-backend",
+        default="auto",
+        choices=("auto", "hosted_d3", "local_d3", "router_llm", "openai_chat", "none"),
+        help="Decision model backend for d3_stage_bo semantic layer",
+    )
+    sp.add_argument(
+        "--decision-model",
+        default=None,
+        help="Model name/alias for the decision backend",
+    )
+    sp.add_argument("--min-quality", type=float, default=None)
+    sp.add_argument("--max-cost-per-1k", type=float, default=None)
+    sp.add_argument("--max-p95-ms", type=float, default=None)
+    sp.add_argument("--max-error-rate", type=float, default=None)
+    sp.add_argument("--provider-name", default="local")
+    sp.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    sp.add_argument("--autonomy", default="shadow")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.cmd == "init":
+        intent = IntentSpec.from_preset(
+            args.preset,
+            name=args.name,
+            min_quality=args.min_quality,
+            max_cost_per_1k=args.max_cost_per_1k,
+            max_p95_ms=args.max_p95_ms,
+            max_error_rate=args.max_error_rate,
+            proposers=[args.proposer],
+            autonomy_mode=args.autonomy,
+            runtime_bindings={
+                "evidence": "replay_api",
+                "router_mgmt_url": "http://127.0.0.1:8080",
+                "prune": True,
+                "internal_llm": True,
+                "agent_plugins": 1,
+                "live_canary": True,
+                "explore_rate": 0.3,
+                "decision_backend": args.decision_backend,
+                **(
+                    {"decision_model": args.decision_model}
+                    if args.decision_model
+                    else {}
+                ),
+            },
+        )
+        doc = intent.to_dict()
+        doc["spec"]["inventory"]["providers"] = [
+            {
+                "name": args.provider_name,
+                "base_url": args.base_url,
+                "discovery": "openai_models",
+            }
+        ]
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8"
+        )
+        _print(
+            {
+                "status": "ok",
+                "path": str(out),
+                "profile": intent.profile,
+                "proposer": args.proposer,
+            }
+        )
+        return 0
+
+    if args.cmd == "feedback":
+        from recipe_lab.rsi.feedback import (
+            FeedbackIntake,
+            PairwiseJudgeGrader,
+            RouterLLM,
+        )
+
+        intake = FeedbackIntake(args.outcomes)
+        if args.fb_cmd == "submit":
+            _print(
+                {
+                    "recorded": intake.submit(
+                        args.replay_id, args.model, args.verdict, source=args.source
+                    )
+                }
+            )
+        else:
+            _print(
+                PairwiseJudgeGrader(
+                    args.mgmt_url,
+                    RouterLLM(args.router_url),
+                    intake,
+                    blinding_key=args.blinding_key,
+                ).run(limit=args.limit)
+            )
+        return 0
+
+    if args.cmd == "sim":
+        from recipe_lab.rsi.sim.experiment import (
+            SCENARIOS,
+            format_table,
+            run_experiments,
+        )
+
+        result = run_experiments(
+            seeds=args.seeds,
+            rounds=args.rounds,
+            scenarios=tuple(args.scenario or SCENARIOS),
+            workers=args.workers,
+        )
+        print(format_table(result["summary"]))
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(
+                json.dumps(result, indent=1, sort_keys=True), encoding="utf-8"
+            )
+        return 0
+
+    if args.cmd == "real":
+        from recipe_lab.rsi.realdata import experiment as rb
+
+        if args.data:
+            rb.DATA = Path(args.data)
+        result = rb.run_experiments(
+            seeds=args.seeds,
+            rounds=args.rounds,
+            scenarios=tuple(args.scenario or rb.SCENARIOS),
+            arms=tuple(args.arm) if args.arm else None,
+            workers=args.workers,
+            dataset=args.dataset,
+            opts={
+                "d3_model": args.d3_model,
+                "d3_cache": args.d3_cache,
+                "budget": args.budget,
+                "visibility": args.visibility,
+                "explore": args.explore,
+                "history": args.history,
+            },
+        )
+        print(rb.format_table(result["summary"]))
+        if args.validate_router:
+            result["router_validation"] = rb.validate_with_router(result["trials"])
+            print(
+                "\nrouter -validate-config:",
+                json.dumps(result["router_validation"], indent=1),
+            )
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(
+                json.dumps(result, indent=1, sort_keys=True, default=str),
+                encoding="utf-8",
+            )
+        return 0
+
+    orch = _orch(args)
+    if args.cmd == "plan":
+        _print(orch.plan())
+        return 0
+    if args.cmd == "status":
+        _print(orch.status())
+        return 0
+    if args.cmd == "bootstrap":
+        _print(orch.ensure_bootstrap())
+        return 0
+    if args.cmd == "run":
+        _print(orch.run_once().to_dict())
+        return 0
+    if args.cmd == "autotune":
+        return _autotune(orch, args)
+    if args.cmd == "ledger":
+        _print({"events": orch.ledger.top(limit=50)})
+        return 0
+    if args.cmd == "set-autonomy":
+        _print(orch.set_autonomy(args.mode))
+        return 0
+    if args.cmd == "approve":
+        _print(orch.approve(args.candidate_id).to_dict())
+        return 0
+    if args.cmd == "rollback":
+        _print(orch.rollback(args.version_id))
+        return 0
+    parser.error(f"unknown command {args.cmd}")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

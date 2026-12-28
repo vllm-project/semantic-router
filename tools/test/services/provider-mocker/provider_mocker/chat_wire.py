@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from .chat_request import ChatRequest
+from .mock_tools import mock_tool_name
 from .tokens import estimate_tokens
 
 
@@ -15,13 +16,17 @@ def build_chat_usage(req: ChatRequest, content: str) -> dict:
     prompt_tokens = estimate_tokens(prompt_text)
     completion_tokens = estimate_tokens(content)
 
-    return {
+    usage = {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
         "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
         "completion_tokens_details": {"reasoning_tokens": 0},
     }
+    if chat_contains(req, "__mock_gateway_fields__"):
+        # A gateway that bills per call adds its charge for the call.
+        usage["total_cost"] = 3e-05
+    return usage
 
 
 def build_chat_stream_chunk(
@@ -54,6 +59,10 @@ def build_chat_stream_chunk(
 
 def chat_requests_mock_tool(req: ChatRequest) -> bool:
     return bool(req.tools) and chat_contains(req, "__mock_tool_call__")
+
+
+def chat_mock_tool_name(req: ChatRequest) -> str:
+    return mock_tool_name([message.content for message in req.messages])
 
 
 def chat_contains(req: ChatRequest, marker: str) -> bool:
@@ -103,7 +112,7 @@ def mock_chat_tool_response(req: ChatRequest, created_ts: int) -> dict[str, Any]
                             "id": "call_mock_lookup",
                             "type": "function",
                             "function": {
-                                "name": "lookup",
+                                "name": chat_mock_tool_name(req),
                                 "arguments": '{"query":"weather"}',
                             },
                         }
@@ -117,7 +126,9 @@ def mock_chat_tool_response(req: ChatRequest, created_ts: int) -> dict[str, Any]
     }
 
 
-def generate_chat_tool_stream(req: ChatRequest, created_ts: int) -> Iterator[str]:
+def generate_chat_tool_stream(
+    req: ChatRequest, created_ts: int, complete: bool = True
+) -> Iterator[str]:
     response_id = "cmpl-mock-tool-123"
     yield build_chat_stream_chunk(
         req,
@@ -130,12 +141,17 @@ def generate_chat_tool_stream(req: ChatRequest, created_ts: int) -> Iterator[str
                     "index": 0,
                     "id": "call_mock_lookup",
                     "type": "function",
-                    "function": {"name": "lookup", "arguments": '{"query":'},
+                    "function": {
+                        "name": chat_mock_tool_name(req),
+                        "arguments": '{"query":',
+                    },
                 }
             ],
         },
         None,
     )
+    if not complete:
+        return
     yield build_chat_stream_chunk(
         req,
         response_id,
@@ -255,7 +271,7 @@ def build_chat_custom_tool_response(
 
 
 def generate_chat_custom_tool_stream(
-    req: ChatRequest, created_ts: int
+    req: ChatRequest, created_ts: int, complete: bool = True
 ) -> Iterator[str]:
     response_id = "cmpl-mock-custom-tool-123"
     # Some Chat providers announce an id before the custom kind/name.
@@ -266,6 +282,8 @@ def generate_chat_custom_tool_stream(
         {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_mock_patch"}]},
         None,
     )
+    if not complete:
+        return
     first, second = CUSTOM_TOOL_FIXTURE_INPUT[:15], CUSTOM_TOOL_FIXTURE_INPUT[15:]
     yield build_chat_stream_chunk(
         req,

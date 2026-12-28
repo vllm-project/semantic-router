@@ -1,5 +1,7 @@
 """Exercise the parser, Envoy renderer, and local container wiring together."""
 
+import re
+
 import pytest
 import yaml
 from cli import container_start
@@ -50,11 +52,24 @@ def _model_routes(rendered):
     }
 
 
-@pytest.mark.parametrize("timeout", ["0s", "300s"])
-def test_chat_duration_is_independent_of_extproc_message_timeout(tmp_path, timeout):
+# The Router reads a listener timeout as a Go duration; Envoy takes seconds.
+@pytest.mark.parametrize(
+    ("configured", "timeout"),
+    [
+        ("0s", "0s"),
+        ("300s", "300s"),
+        ("0", "0s"),
+        ("5m", "300s"),
+        ("1m30s", "90s"),
+        ("500ms", "0.5s"),
+    ],
+)
+def test_chat_duration_is_independent_of_extproc_message_timeout(
+    tmp_path, configured, timeout
+):
     path = _write_config(tmp_path, ["model-a", "model-b"])
     document = yaml.safe_load(path.read_text())
-    document["listeners"][0]["timeout"] = timeout
+    document["listeners"][0]["timeout"] = configured
     path.write_text(yaml.safe_dump(document))
     config = parse_user_config(str(path))
     assert not validate_user_config(config, log_summary=False)
@@ -242,6 +257,49 @@ def test_delegated_credential_header_must_be_a_plain_name(tmp_path):
         generate_envoy_config_from_user_config(config, str(tmp_path / "envoy.yaml"))
 
 
+@pytest.mark.parametrize(
+    ("authz", "setting"),
+    [
+        (
+            {"delegated_credential": {"header": "x-vsr-listener"}},
+            "delegated_credential.header",
+        ),
+        (
+            {"delegated_credential": {"enabled": True, "header": " X-VSR-Listener "}},
+            "delegated_credential.header",
+        ),
+        (
+            {"identity": {"user_id_header": "X-Vsr-Listener"}},
+            "identity.user_id_header",
+        ),
+        (
+            {"identity": {"user_groups_header": "x-vsr-listener"}},
+            "identity.user_groups_header",
+        ),
+    ],
+)
+def test_no_configured_header_takes_the_listener_header(tmp_path, authz, setting):
+    """Refuse to render a listener that would remove its own name.
+
+    The filter that removes a client's copy of the delegated credential runs
+    after the one that names the listener in x-vsr-listener, so a credential
+    under that name would reach the Router with no listener, and the Router
+    would apply no listener's apis.
+    """
+    path = _write_config(tmp_path, ["model-a"])
+    document = yaml.safe_load(path.read_text())
+    document["global"] = {"services": {"authz": authz}}
+    path.write_text(yaml.safe_dump(document))
+    config = parse_user_config(str(path))
+    output = tmp_path / "envoy.yaml"
+    with pytest.raises(
+        ValueError,
+        match=rf"global\.services\.authz\.{re.escape(setting)} 'x-vsr-listener' is reserved",
+    ):
+        generate_envoy_config_from_user_config(config, str(output))
+    assert not output.exists()
+
+
 IDENTITY_HEADERS = [
     "x-authz-user-id",
     "x-authz-user-groups",
@@ -263,6 +321,22 @@ def _render(tmp_path, document):
 def _connection_manager(rendered, index):
     listener = rendered["static_resources"]["listeners"][index]
     return listener["filter_chains"][0]["filters"][0]["typed_config"]
+
+
+def test_caller_credential_backend_keeps_the_client_login(tmp_path):
+    path = _write_config(tmp_path, ["claude"])
+    document = yaml.safe_load(path.read_text())
+    document["providers"]["models"][0]["backend_refs"] = [
+        {
+            "provider": "anthropic",
+            "endpoint": "https://api.anthropic.com",
+            "auth": {"credential": "caller"},
+        }
+    ]
+    hcm = _connection_manager(_render(tmp_path, document), 0)
+    # The client's own login is the upstream credential, so no filter ahead of
+    # the Router removes it.
+    assert 'remove("authorization")' not in yaml.safe_dump(hcm["http_filters"])
 
 
 def test_listener_removes_client_identity_before_any_filter(tmp_path):

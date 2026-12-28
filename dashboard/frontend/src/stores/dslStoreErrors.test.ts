@@ -12,6 +12,7 @@ vi.mock('@/lib/dslCompiler', () => ({
     compile: vi.fn(),
     validate: vi.fn(),
     parseAST: vi.fn(),
+    active: vi.fn(),
   },
 }))
 
@@ -65,13 +66,20 @@ describe('DSL operation errors', async () => {
     expect(dslCompiler.decompile).not.toHaveBeenCalled()
   })
 
-  it('propagates router fetch and decompile failures without replacing the document', async () => {
+  it('propagates active config load and decompile failures without replacing the document', async () => {
     useDSLStore.setState({ dslSource: 'existing draft', dirty: true })
-    const fetchMock = vi.fn().mockResolvedValue(new Response('unavailable', { status: 503 }))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.mocked(dslCompiler.active).mockRejectedValue(
+      new Error('The active config could not be loaded (HTTP 503).'),
+    )
     await expect(useDSLStore.getState().loadFromRouter()).rejects.toThrow('HTTP 503')
-    fetchMock.mockResolvedValue(new Response('routing: {unknown_field: true}'))
-    vi.mocked(dslCompiler.decompile).mockResolvedValue({ dsl: '', error: 'unknown_field is invalid' })
+    vi.mocked(dslCompiler.active).mockResolvedValue({
+      dsl: '',
+      error: 'unknown_field is invalid',
+      diagnostics: [],
+      errorCount: 0,
+      source: { hash: 'h', bytes: 1 },
+      readonly: true,
+    })
     await expect(useDSLStore.getState().loadFromRouter()).rejects.toThrow(
       'unknown_field is invalid',
     )

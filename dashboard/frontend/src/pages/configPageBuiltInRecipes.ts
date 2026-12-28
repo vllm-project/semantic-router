@@ -1,6 +1,4 @@
 import { useDashboardObservation } from '../utils/useDashboardObservation'
-import { responseErrorMessage } from './configPageRequestErrors'
-import type { ConfigData, DecisionModelRef } from './configPageSupport'
 
 export interface BuiltInRecipeDecision {
   name: string
@@ -26,13 +24,6 @@ export interface BuiltInRecipeCatalog {
   bundles: BuiltInRecipeBundle[]
 }
 
-export interface BuiltInRecipeComposeRequest {
-  bundle: string
-  recipe: string
-  bindings: Record<string, DecisionModelRef[]>
-  model_names: string[]
-}
-
 // Outlasts the Dashboard's 60-second budget for running the packaged CLI.
 const BUILT_IN_RECIPES_TIMEOUT_MS = 90_000
 
@@ -44,14 +35,13 @@ export function useBuiltInRecipes() {
   })
 }
 
-export async function composeBuiltInRecipe(
-  request: BuiltInRecipeComposeRequest,
-): Promise<ConfigData> {
-  const response = await fetch('/api/recipes/builtin/compose', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  })
-  if (!response.ok) throw new Error(await responseErrorMessage(response))
-  return (await response.json()) as ConfigData
+const RECIPES_SITE = 'https://recipes.vllm-sr.ai'
+
+/** `serve --recipe` starts a recipe in the Dashboard's recipe setup; `recipe export` writes its file. */
+export function builtInRecipeSetup(recipe: string) {
+  return {
+    serve: `vllm-sr serve --recipe ${recipe}`,
+    export: `vllm-sr recipe export ${recipe} --output config.yaml`,
+    page: `${RECIPES_SITE}/r/${recipe}`,
+  }
 }

@@ -21,7 +21,7 @@
                   "type": "reasoning_text"
                 }
               ],
-              "id": "msg_1",
+              "id": "rs_634e33906deaea6c5c926b57",
               "summary": [],
               "type": "reasoning"
             },
@@ -45,7 +45,7 @@
                   "type": "refusal"
                 }
               ],
-              "id": "item_79cc09c4ea9ad9df05cd3523",
+              "id": "msg_79cc09c4ea9ad9df05cd3523",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -61,7 +61,7 @@
           "usage": {
             "input_tokens": 2,
             "input_tokens_details": {
-              "cached_tokens": null
+              "cached_tokens": 0
             },
             "output_tokens": 1,
             "output_tokens_details": {

@@ -161,6 +161,8 @@ const (
 	ItemTypeReasoning           = "reasoning"
 	ItemTypeItemReference       = "item_reference"
 	ItemTypeImageGenerationCall = "image_generation_call"
+	ItemTypeCustomToolCall      = "custom_tool_call"
+	ItemTypeWebSearchCall       = "web_search_call"
 )
 
 // ToolType constants

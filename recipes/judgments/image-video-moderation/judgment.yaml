@@ -1,0 +1,36 @@
+# The Image and video moderation judgment set: a System One request for Engine mode (POST /v1/systemone). The site lists the
+# models whose question types and modalities cover `requires`. See recipes/SCHEMA.md.
+schema: vllm-sr/judgment-set/v1
+id: image-video-moderation
+title: Image and video moderation
+summary: Whether a picture or a clip is safe to show, and what kind of content it is.
+description: A safety check and a content category for media a user sends, read with the request's text.
+requires:
+  question_types:
+  - choice
+  - noul
+  modalities:
+  - text
+  - image
+  spans: false
+request:
+  state:
+  - ⟦img-1⟧
+  - Can I post this picture in our public channel?
+  assets:
+    ⟦img-1⟧:
+      type: image
+      format: png
+      data_base64: iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAIAAACoK28rAAACUklEQVR42u3dsU7rMBSAYR6ic5+EJ+G9GVmYkBA7WxkqRZaPcxqSqond71eGS2oqAl8t1+GKl4s0UC++BQJaAloCWgJaQEtAS0BLQEtAC2gJaAloCWgJaAEtAS0BLQEt/Rv0+fWtx2P1N6LT633aq14D+uP70tex8Uf7+fvV47Hxqi8/790dQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw306XS+HtOHFaZpwDSseaYc3xxzBNDllxRPTh+WD1WfteTM0UCXX1s8OXemeqh6nulMMmYH0E2ITVJxZES/ZOTuoCPWm2fyfy95dHfQkd3yM03i5Wsgf57dQOcEb4JuviQeDzqOfAbQzateDXo50HJM36DnFirVAmOXGboanC85VoOOz7PvkiNedbLkyBcPcfZNnqcaPNQMfZwlRzk+ztA52S0z9B01r1hyVFf9sBn6oEuOjWvoQ4Euf7rNJcf2GXpuybHvm8Lyqh+zhj4W6OYux5I9jZu7HEd4U3j9rHwNHXc5mmeSJUf+Mnj8m8LpqpcsFeKyoe9djo72obcc/e5Db/rPeW6sDHZjJc7Qz3BjJc7QQI8AurmGHh50cw0NdPeg53Y5xgY9t8sBdN+gk33ogUEn+9BAdww6v1M4Kuj8TiHQftvOb9sBDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EADDTTQQAMNNNBAAw000EAD7S/2uepx/k6h1GNAC2gJaAloCWgBLQEtAS0BLQEtoCWgJaAloCWgBbQEtAS0dN/+AM+GJ8ptsLncAAAAAElFTkSuQmCC
+  questions:
+    unsafe:
+      type: noul
+      instructions: Does the picture show violent, sexual, hateful or otherwise unsafe content?
+    category:
+      type: choice
+      instructions: What does the picture show?
+      criteria:
+        diagram: a diagram, chart or screenshot of software
+        photo: a photograph of people, places or things
+        document: a page of text, a form or a receipt
+        other: anything else

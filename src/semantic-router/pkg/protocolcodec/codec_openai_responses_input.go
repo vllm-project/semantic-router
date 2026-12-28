@@ -22,7 +22,14 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 		return err
 	}
 	for index, itemBody := range itemBodies {
-		item, err := decodeResponsesItemWire(withoutCodexItemMetadata(itemBody), policy, false)
+		itemBody = withoutCodexItemMetadata(itemBody)
+		if isResponsesAdditionalToolsItem(itemBody) {
+			if err := decodeResponsesAdditionalToolsItem(itemBody, request, policy); err != nil {
+				return err
+			}
+			continue
+		}
+		item, err := decodeResponsesItemWire(itemBody, policy, false)
 		if err != nil {
 			return err
 		}
@@ -30,12 +37,16 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 			return err
 		}
 	}
+	// A client that does not put media in function_call_output sends a tool
+	// result's images in a user item after it.
+	llmprotocol.MarkToolResultMedia(request.Messages)
 	return nil
 }
 
 var responsesItemUnionFields = []string{
-	"arguments", "async", "call_id", "caller", "content", "encrypted_content", "id", "input", "name", "namespace",
-	"output", "phase", "result", "role", "status", "summary", "type",
+	"action", "arguments", "async", "background", "call_id", "caller", "content", "encrypted_content", "id", "input", "name",
+	"namespace", "output", "output_format", "phase", "quality", "result", "revised_prompt", "role", "size", "status", "summary",
+	"type",
 }
 
 func decodeResponsesItemWire(body json.RawMessage, policy llmprotocol.Policy, providerOutput bool) (responsesItemWire, error) {
@@ -71,19 +82,34 @@ func decodeResponsesItemWire(body json.RawMessage, policy llmprotocol.Policy, pr
 	if err := validateResponsesItemVariant(body, itemType, providerOutput); err != nil {
 		return responsesItemWire{}, err
 	}
+	if isResponsesHostedToolItem(itemType) {
+		item.raw = append(json.RawMessage(nil), bytes.TrimSpace(body)...)
+	}
 	return item, nil
 }
 
 func isSupportedResponsesItemType(itemType string, providerOutput bool) bool {
 	if providerOutput {
-		return itemType == "message" || itemType == "function_call" || itemType == "custom_tool_call" || itemType == "reasoning" || itemType == "image_generation_call"
+		return itemType == "message" || itemType == "function_call" || itemType == "custom_tool_call" || itemType == "reasoning" ||
+			itemType == "image_generation_call" || isResponsesHostedToolItem(itemType)
 	}
 	switch itemType {
 	case "message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "reasoning", "item_reference", "image_generation_call":
 		return true
 	default:
-		return false
+		return isResponsesHostedToolItem(itemType)
 	}
+}
+
+// isResponsesHostedToolItem names the item a hosted tool the Router carries
+// leaves in a reply, which it keeps as written.
+func isResponsesHostedToolItem(itemType string) bool {
+	return itemType == "web_search_call"
+}
+
+// responsesHostedToolContent is a hosted tool's item as protocol-neutral content.
+func responsesHostedToolContent(item responsesItemWire) llmprotocol.Content {
+	return llmprotocol.Content{Kind: llmprotocol.ContentServerTool, Raw: item.raw, RawFormat: llmprotocol.OpenAIResponsesV1}
 }
 
 func validateResponsesItemVariant(body json.RawMessage, itemType string, providerOutput bool) error {
@@ -148,7 +174,11 @@ func responsesItemAllowedFields(itemType string) []string {
 	case "item_reference":
 		return []string{"id", "type"}
 	case "image_generation_call":
-		return []string{"id", "result", "status", "type"}
+		// OpenAI's item names the operation it ran, generate or edit, and the
+		// settings it chose.
+		return []string{"action", "background", "id", "output_format", "quality", "result", "revised_prompt", "size", "status", "type"}
+	case "web_search_call":
+		return []string{"action", "id", "status", "type"}
 	default:
 		return nil
 	}
@@ -180,25 +210,22 @@ func decodeResponsesInputItem(
 	if err := validateResponsesInputItemMetadata(item); err != nil {
 		return err
 	}
+	if err := flattenResponsesHistoryCall(&item, request, policy); err != nil {
+		return err
+	}
 	return decodeResponsesInputItemKind(item, index, request, policy)
 }
 
 func validateResponsesInputItemMetadata(item responsesItemWire) error {
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
-		"input.async":             item.Async,
-		"input.caller":            item.Caller,
-		"input.encrypted_content": item.EncryptedContent,
-		"input.phase":             item.Phase,
+		"input.async":  item.Async,
+		"input.caller": item.Caller,
+		"input.phase":  item.Phase,
 	}); err != nil {
 		return err
 	}
-	if item.Namespace != "" {
+	if item.Namespace != "" && item.Type != "function_call" && item.Type != "custom_tool_call" {
 		return rejectUnsupportedRequestField("input.namespace", json.RawMessage(`true`))
-	}
-	if item.Status != "" && item.Type != "" && item.Type != "message" &&
-		item.Type != "function_call" && item.Type != "function_call_output" &&
-		item.Type != "custom_tool_call" && item.Type != "custom_tool_call_output" && item.Type != "image_generation_call" {
-		return rejectUnsupportedRequestField("input.status", json.RawMessage(`true`))
 	}
 	return nil
 }
@@ -236,6 +263,11 @@ func decodeResponsesInputItemKind(
 			}},
 		})
 		return nil
+	case "web_search_call":
+		request.Messages = append(request.Messages, llmprotocol.Message{
+			ID: item.ID, Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{responsesHostedToolContent(item)},
+		})
+		return nil
 	case "item_reference":
 		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unresolved_item_reference", "item references must be resolved before model dispatch", nil)
 	default:
@@ -264,7 +296,9 @@ func decodeResponsesMessageItem(item responsesItemWire, request *llmprotocol.Req
 	if err != nil {
 		return err
 	}
-	if role == llmprotocol.RoleSystem || role == llmprotocol.RoleDeveloper {
+	// System and developer items before the conversation lead the request. A
+	// later one applies from where the client put it, so it stays in place.
+	if (role == llmprotocol.RoleSystem || role == llmprotocol.RoleDeveloper) && len(request.Messages) == 0 {
 		request.Instructions = append(request.Instructions, llmprotocol.InstructionBlock{Role: role, Content: content})
 	} else {
 		request.Messages = append(request.Messages, llmprotocol.Message{ID: item.ID, Role: role, Content: content})
@@ -313,7 +347,7 @@ func decodeResponsesToolResult(item responsesItemWire, request *llmprotocol.Requ
 }
 
 func decodeResponsesReasoningItem(item responsesItemWire, request *llmprotocol.Request, policy llmprotocol.Policy) error {
-	content, err := decodeResponsesReasoning(item.Summary, policy, false)
+	summary, err := decodeResponsesReasoning(item.Summary, policy, false)
 	if err != nil {
 		return err
 	}
@@ -321,7 +355,28 @@ func decodeResponsesReasoningItem(item responsesItemWire, request *llmprotocol.R
 	if err != nil {
 		return err
 	}
-	content = append(content, reasoning...)
+	var content []llmprotocol.Content
+	for _, part := range append(summary, reasoning...) {
+		if part.Text != "" {
+			content = append(content, part)
+		}
+	}
+	encrypted, err := decodeResponsesEncryptedReasoning(item, policy, false)
+	if err != nil {
+		return err
+	}
+	if encrypted != nil {
+		content = append(content, *encrypted)
+	} else if len(item.EncryptedContent) > 0 {
+		// Null and empty ciphertext carry no state and are omitted on re-encoding.
+		request.Generation++
+	}
+	// Stored ID-only references have no canonical provider scope yet.
+	if len(content) == 0 && (len(item.EncryptedContent) > 0 || len(reasoning) > 0 || item.ID != "") {
+		// Retire the source envelope so it cannot resurrect the omitted item.
+		request.Generation++
+		return nil
+	}
 	request.Messages = append(request.Messages, llmprotocol.Message{ID: item.ID, Role: llmprotocol.RoleAssistant, Content: content})
 	return nil
 }
@@ -713,7 +768,7 @@ func decodeResponsesObjectToolChoice(raw json.RawMessage, policy llmprotocol.Pol
 		return llmprotocol.ToolChoice{}, llmprotocol.NewError(
 			llmprotocol.ErrorUnsupportedFeature,
 			"unsupported_tool_choice",
-			"Responses tool choice cannot be represented by the neutral protocol",
+			"the Router does not support this Responses tool choice",
 			nil,
 		)
 	}

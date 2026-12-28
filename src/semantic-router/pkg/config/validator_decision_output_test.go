@@ -21,6 +21,16 @@ providers:
       backend_refs: [{name: images, endpoint: "127.0.0.1:8001", protocol: http, weight: 1}]
       capabilities: [image_generation]
       modalities: {input: [text], output: [image]}
+    - name: editor
+      api_format: image_edits
+      backend_refs: [{name: image_edits, endpoint: "127.0.0.1:8004", protocol: http, weight: 1}]
+      capabilities: [image_generation, image_input]
+      modalities: {input: [text, image], output: [image]}
+    - name: speaker
+      api_format: speech
+      backend_refs: [{name: speech, endpoint: "127.0.0.1:8005", protocol: http, provider: vllm-omni, weight: 1}]
+      capabilities: [audio_output, speech_generation]
+      modalities: {input: [text], output: [audio]}
     - name: omni
       api_format: responses
       backend_refs: [{name: omni, endpoint: "127.0.0.1:8002", protocol: http, weight: 1}]
@@ -54,6 +64,10 @@ func TestOutputContractsThisReleaseExecutesLoad(t *testing.T) {
 		{"", "chat"},
 		{"output: {kind: text}", "chat"},
 		{"output: {kind: image, action: generate}", "painter"},
+		{"output: {kind: image, action: edit}", "editor"},
+		{"output: {kind: image, action: edit}", "omni"},
+		{"output: {kind: [text, image], action: edit}", "omni"},
+		{"output: {kind: audio}", "speaker"},
 		{"output: {kind: image}", "omni"},
 		{"output: {kind: [text, image], action: generate}", "omni"},
 	} {
@@ -82,9 +96,6 @@ func TestEveryModelReferenceDeclaresTheCapabilitiesItsContractNeeds(t *testing.T
 // declares, naming the codec they need.
 func TestLaterPhaseOutputsAreNotExecutable(t *testing.T) {
 	for _, tc := range []struct{ output, codec string }{
-		{"output: {kind: image, action: edit}", "the image edit codec"},
-		{"output: {kind: [text, image], action: edit}", "the image edit codec"},
-		{"output: {kind: audio}", "the audio output codec"},
 		{"output: {kind: [text, audio]}", "the audio output codec"},
 		{"output: {kind: video}", "the video codec"},
 		{"output: {kind: video, action: edit}", "the video codec"},
@@ -100,7 +111,7 @@ func TestLaterPhaseOutputsAreNotExecutable(t *testing.T) {
 // A model whose API cannot carry the contract's output never serves it.
 func TestOutputContractNeedsAnAPIThatCarriesIt(t *testing.T) {
 	for _, tc := range []struct{ output, model, want string }{
-		{"output: {kind: image}", "chat-painter", `model "chat-painter" answers on the openai API, which cannot carry a generated image; reach it with api_format: images or responses`},
+		{"output: {kind: image}", "chat-painter", `model "chat-painter" answers on the chat_completions API, which cannot carry a generated image; reach it with api_format: images or responses`},
 	} {
 		err := loadOutputContract(t, tc.output, tc.model)
 		if err == nil || !strings.Contains(err.Error(), "output_not_executable: "+tc.want) {
@@ -111,6 +122,19 @@ func TestOutputContractNeedsAnAPIThatCarriesIt(t *testing.T) {
 	if _, err := ParseYAMLBytesWithoutEnvExpansion([]byte(text)); err == nil ||
 		!strings.Contains(err.Error(), `model "omni" answers on the images API, which carries no text; reach it with api_format: responses`) {
 		t.Errorf("text with an image on the images API: %v", err)
+	}
+	editText := strings.Replace(outputContractDocument("output: {kind: [text, image], action: edit}", "omni"), "api_format: responses", "api_format: image_edits", 1)
+	if _, err := ParseYAMLBytesWithoutEnvExpansion([]byte(editText)); err == nil ||
+		!strings.Contains(err.Error(), `model "omni" answers on the image_edits API, which carries no text; reach it with api_format: responses`) {
+		t.Errorf("text with an edited image on the image_edits API: %v", err)
+	}
+	speechOnChat := strings.Replace(
+		strings.Replace(outputContractDocument("output: {kind: audio}", "speaker"), "api_format: speech", "api_format: chat_completions", 1),
+		"provider: vllm-omni, ", "", 1,
+	)
+	if _, err := ParseYAMLBytesWithoutEnvExpansion([]byte(speechOnChat)); err == nil ||
+		!strings.Contains(err.Error(), `model "speaker" answers on the chat_completions API, which cannot carry speech output; reach it with api_format: speech or responses`) {
+		t.Errorf("audio on the chat_completions API: %v", err)
 	}
 }
 

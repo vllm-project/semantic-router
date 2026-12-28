@@ -61,8 +61,13 @@ func staticChunkConfig(strategy *ChunkingStrategy) (int, int) {
 	if strategy.Static.MaxChunkSizeTokens > 0 {
 		maxSize = strategy.Static.MaxChunkSizeTokens
 	}
-	if strategy.Static.ChunkOverlapTokens > 0 {
-		overlap = strategy.Static.ChunkOverlapTokens
+	// A decoded explicit zero is distinct from an omitted field, which
+	// UnmarshalJSON has already resolved to the default. Honor that zero and
+	// any positive value; a negative value and a zero-value Go struct keep the
+	// default, matching the former behavior.
+	requestedOverlap := strategy.Static.ChunkOverlapTokens
+	if requestedOverlap > 0 || (requestedOverlap == 0 && strategy.Static.overlapExplicit) {
+		overlap = requestedOverlap
 	}
 	return maxSize, overlap
 }
@@ -167,6 +172,10 @@ func chunkStatic(text string, maxSize, overlap int) []TextChunk {
 				ChunkIndex: idx,
 			})
 			idx++
+		}
+
+		if end == total {
+			break
 		}
 
 		// Advance by (maxSize - overlap) to create the overlap region.

@@ -159,9 +159,10 @@ def gdn_prep_fp64(
 
 @triton.jit
 def _gdn_prep_fp64_segments(
-    X, W, B, A, A_LOG, DTB, Q, K, V, G, BETA, CU, CHUNKS, LEADS,
+    X, W, B, A, A_LOG, DTB, Q, K, V, G, BETA, CU, CHUNKS, LEADS, KEPT,
     ROW0, C, NK, NV,
     DK: tl.constexpr, BT: tl.constexpr, CT: tl.constexpr, KW: tl.constexpr, HAS_LEADS: tl.constexpr,
+    HAS_KEPT: tl.constexpr,
 ):  # fmt: skip
     pid = tl.program_id(0)
     j = tl.program_id(1)
@@ -196,6 +197,13 @@ def _gdn_prep_fp64_segments(
                 mask=(before & (src >= 0))[:, None],
                 other=0.0,
             )
+            if HAS_KEPT:
+                kv = tl.load(
+                    KEPT + (-2 - src)[:, None] * C + c[None, :],
+                    mask=(before & (src < -1))[:, None],
+                    other=0.0,
+                )
+                lv = tl.where((src < -1)[:, None], kv, lv)
             xv = tl.where(before[:, None], lv, xv)
         wv = tl.load(W + c * KW + w)
         acc = acc + wv.to(tl.float64)[None, :] * xv.to(tl.float64)
@@ -243,11 +251,13 @@ def gdn_prep_fp64_segments(
     k_heads: int,
     head_dim: int,
     regions: Sequence[tuple[int, torch.Tensor, torch.Tensor, torch.Tensor | None]],
+    kept: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """``gdn_prep_fp64`` over packed segments of ``[1, T, C]`` rows, bit for bit what it computes on the rows
     with each segment's lead rows in front: every region (first row, int64 segment offsets from it, FLA's
     chunk index) is one launch, and a segment's first taps read its lead rows (-1: zeros, all zeros for
-    a region without them)."""
+    a region without them; -2 - r: row r of ``kept`` ``[rows, C]``, what another forward left).
+    """
     _, length, channels = mixed_qkv.shape
     nv = (channels - 2 * k_heads * head_dim) // head_dim
     device = mixed_qkv.device
@@ -259,10 +269,10 @@ def gdn_prep_fp64_segments(
     for first, offsets, chunks, leads in regions:
         _gdn_prep_fp64_segments[(chunks.shape[0] * (CHUNK // 16), 2 * k_heads + nv)](
             mixed_qkv, conv_weight, b, a, A_log, dt_bias, q, k, v, g, beta,
-            offsets, chunks, offsets if leads is None else leads,
+            offsets, chunks, offsets if leads is None else leads, mixed_qkv if kept is None else kept,
             first, channels, k_heads, nv,
             DK=head_dim, BT=16, CT=CHUNK, KW=conv_weight.shape[-1], HAS_LEADS=leads is not None,
-            num_warps=4, enable_fp_fusion=False,
+            HAS_KEPT=kept is not None, num_warps=4, enable_fp_fusion=False,
         )  # fmt: skip
     return q, k, v, g, beta
 

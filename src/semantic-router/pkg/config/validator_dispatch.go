@@ -16,6 +16,7 @@ const (
 // state belong in the routing groups; each family still owns its own rules.
 var (
 	globalConfigContractValidators = []configContractValidator{
+		validateConfigSourceContract,
 		validateListenerContracts,
 		validateRoutingPreviewConfig,
 		validateModelPricingContracts,
@@ -26,15 +27,30 @@ var (
 		validateGlobalRouterLearningConfig,
 		validateLossyTranslationContracts,
 		validateRoutingInputContracts,
+		validateContextWindowContracts,
+		validateMaxToolsPerRequest,
 		validateRouterHeadersContracts,
+		validateDrainTimeoutContract,
+		validateBudgetsContract,
+		validateRateLimitContracts,
 		validateFlowContracts,
 		validateModelAdmissionContracts,
 		validateModelSignalTimeoutContracts,
+		validateModelSignalOverloadContracts,
+		validateBackendTLSFiles,
 		validateModelDeploymentContracts,
+		validateFallbackForwardRequestHeaders,
+		validateForwardedIdentityHeaders,
 		validateGlobalModelBindingContracts,
 		validateGlobalToolSessionsContracts,
+		validateGuardVerdictStore,
+		validateSharedRedis,
+		validateResponseAPIEncryption,
 		validateGlobalRouterReplayCaptureContracts,
+		validateGlobalRouterReplayStoreBackend,
 		validateGlobalPluginContracts,
+		validateMaskingIdentity,
+		validateObservabilityContracts,
 	}
 
 	// These contracts need the complete routing graph, including all recipes.
@@ -116,9 +132,12 @@ func validateConfigContractsAtStage(cfg *RouterConfig, stage configValidationSta
 	}); err != nil {
 		return err
 	}
-	// Which calls reach a delegated upstream follows from the whole, valid
-	// routing graph.
-	return validateDelegatedUpstreams(cfg)
+	// Which calls reach a delegated or caller upstream follows from the
+	// whole, valid routing graph.
+	if err := validateDelegatedUpstreams(cfg); err != nil {
+		return err
+	}
+	return validateCallerUpstreams(cfg)
 }
 
 func runConfigContractValidators(cfg *RouterConfig, validators []configContractValidator) error {

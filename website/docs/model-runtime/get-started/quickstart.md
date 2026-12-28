@@ -1,13 +1,14 @@
 ---
-title: Quickstart
+title: "Quickstart: Engine mode"
+sidebar_label: "Quickstart: Engine mode"
 sidebar_position: 2
-description: Install the model runtime, serve a model, send it a request, and use it from the router.
+description: Serve a decision model on its own with vllm-sr serve --engine, ask it a question, then let the Router use the same model.
 ---
 
 import Tabs from '@theme/Tabs'
 import TabItem from '@theme/TabItem'
 
-# Quickstart
+# Quickstart: Engine mode
 
 In about ten minutes you install the `vllm-sr` CLI, serve a decision model,
 ask it a question, and then let the Router use the same model for routing.
@@ -119,7 +120,7 @@ state. [Supported models](../supported-models/overview.md) lists every model.
   `~/.local/state/vllm-sr/engine/<model>`.
 - The initial Engine configuration publishes the selected model on the default
   listener. An existing config keeps its explicit
-  `listeners[].systemone.models` allowlist and API keys; restarting in another
+  `listeners[].apis.systemone.models` allowlist and API keys; restarting in another
   mode or selecting a model never broadens it.
 - Every start without `--engine` uses Router mode; MODEL alone does not select
   Engine mode. Bare `vllm-sr serve` preserves the configured default judgment
@@ -189,8 +190,10 @@ listeners:
   - name: http
     address: 0.0.0.0
     port: 8899
-    systemone:
-      models: [vllm-sr/vela3-fast]
+    apis:
+      chat_completions: {}
+      systemone:
+        models: [vllm-sr/vela3-fast]
 providers:
   defaults:
     model: answer-model

@@ -23,10 +23,11 @@ const (
 // SRBenchHandler is an authenticated transport to the independent sr-bench
 // service. It owns no worker, run state, or process lifecycle.
 type SRBenchHandler struct {
-	origin   *url.URL
-	token    string
-	readonly bool
-	client   *http.Client
+	origin    *url.URL
+	token     string
+	readonly  bool
+	client    *http.Client
+	summaries runSummaryCache
 }
 
 func NewSRBenchHandler(origin, token string, readonly bool) (*SRBenchHandler, error) {
@@ -116,6 +117,9 @@ func (h *SRBenchHandler) forward(w http.ResponseWriter, r *http.Request, actor d
 		writeSRBenchError(w, http.StatusBadGateway, "sr-bench service returned an invalid response")
 		return
 	}
+	if method == http.MethodGet && r.URL.Path == SRBenchAPIPath+"/runs" && response.StatusCode == http.StatusOK {
+		data = h.enrichRunList(r.Context(), actor, data)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(data)
@@ -129,12 +133,21 @@ func srBenchRouteMethod(path string) (string, bool) {
 	switch rest {
 	case "/health", "/catalog", "/datasets", "/datasets/selection", "/targets", "/replay-options", "/comparison-options", "/dataset-preparations/options":
 		return http.MethodGet, true
+	case "/workloads/status":
+		return http.MethodGet, true
+	case "/workloads/projects":
+		return "GET, POST", true
 	case "/plans", "/comparisons", "/replays", "/datasets/compose":
 		return http.MethodPost, true
 	case "/runs", "/experiments", "/dataset-preparations":
 		return "GET, POST", true
 	}
 	parts := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+	if len(parts) == 4 && parts[0] == "workloads" && parts[1] == "projects" &&
+		strings.HasPrefix(parts[2], "proj-") && validSRBenchHexID(strings.TrimPrefix(parts[2], "proj-"), 32) &&
+		(parts[3] == "retention" || parts[3] == "delete") {
+		return http.MethodPost, true
+	}
 	if len(parts) == 2 && parts[0] == "dataset-preparations" &&
 		strings.HasPrefix(parts[1], "prep-") && validSRBenchHexID(strings.TrimPrefix(parts[1], "prep-"), 32) {
 		return http.MethodGet, true

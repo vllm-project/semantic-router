@@ -114,8 +114,9 @@ The model is probably not ready yet, or its answers arrive too late.
   load for a reason that can pass, such as a busy GPU, too little free memory
   or an interrupted download. The runtime tries again up to five times, 5
   seconds apart at first and doubling, while the other models in its process
-  keep serving (`--load-attempts`, `--load-retry-seconds`). A damaged package or
-  a failed self-check is reported as `failed` at once.
+  keep serving (`--load-attempts`, `--load-retry-seconds`). A damaged package,
+  a failed self-check or a `--max-model-len` above the model's limit is
+  reported as `failed` at once.
 
 ## The runtime reports `failed`
 
@@ -265,8 +266,8 @@ resolve as a failed signal ([Reference](../reference/http-api.md#long-inputs)).
 
 A model-runtime signal that has not answered by the signals' deadline resolves
 through its policy, so one slow model does not fail the whole request: a
-jailbreak or PII rule as no answer, which matches only with
-`on_unknown: match`, and any other signal as a failed signal (`Unknown` under
+jailbreak or PII rule as no answer, which matches unless the rule sets
+`on_unknown: no_match`, and any other signal as a failed signal (`Unknown` under
 `rules.on_unknown`; otherwise no match, or a `systemone` condition's
 `on_error`). The deadline
 is the request's less a tenth of the time left, or 45 s for a served request;

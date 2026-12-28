@@ -56,6 +56,9 @@ Examples:
 \b
   # Dashboard-first setup or an existing ./config.yaml
   vllm-sr serve
+  # A routing recipe, its models then set up in the Dashboard
+  vllm-sr serve --recipe software-engineering
+  vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=open-weights&hardware=mi300x'
   # Envoy in front of the Router, as before standalone became the default
   vllm-sr serve --gateway extproc
   # User-owned single or multi-model topology

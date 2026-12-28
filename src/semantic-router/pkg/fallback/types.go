@@ -39,6 +39,9 @@ const (
 	TriggerClass5xx           TriggerClass = "upstream_5xx"
 	TriggerClassRateLimit     TriggerClass = "rate_limit"
 	TriggerClassProtocolError TriggerClass = "protocol_error"
+	// TriggerClassContextLength: the backend refused the prompt as longer
+	// than its context window; only a wider window can serve it.
+	TriggerClassContextLength TriggerClass = "context_length"
 )
 
 // FallbackPolicy defines the bounded execution parameters for cross-model fallback.
@@ -50,8 +53,17 @@ type FallbackPolicy struct {
 	PerAttemptTimeout    time.Duration        `json:"per_attempt_timeout,omitempty" yaml:"per_attempt_timeout,omitempty"`
 	RetryableStatusCodes []int                `json:"retryable_status_codes,omitempty" yaml:"retryable_status_codes,omitempty"`
 	CircuitBreaker       CircuitBreakerConfig `json:"circuit_breaker,omitempty" yaml:"circuit_breaker,omitempty"`
+	// ForwardRequestHeaders names the client request headers a fallback
+	// attempt the Router sends itself copies, matched case-insensitively,
+	// when the client sent them. The configuration loader refuses names that
+	// can never be forwarded.
+	ForwardRequestHeaders []string `json:"forward_request_headers,omitempty" yaml:"forward_request_headers,omitempty"`
 
 	rawEnabled *bool
+	// perUserCredentials marks backends that each request authenticates with
+	// its own login (auth.credential: caller): their 401, 403 and 429 speak of
+	// that person's login or plan, not of the backend.
+	perUserCredentials bool
 }
 
 // ExplicitEnabled returns whether the enabled field was explicitly configured (tri-state).
@@ -85,6 +97,7 @@ func (p *FallbackPolicy) fromRaw(
 	rawPerAttemptTimeout any,
 	retryableStatusCodes []int,
 	cb CircuitBreakerConfig,
+	forwardRequestHeaders []string,
 ) error {
 	p.Version = version
 	p.rawEnabled = enabled
@@ -94,6 +107,7 @@ func (p *FallbackPolicy) fromRaw(
 	p.MaxAttempts = maxAttempts
 	p.RetryableStatusCodes = retryableStatusCodes
 	p.CircuitBreaker = cb
+	p.ForwardRequestHeaders = forwardRequestHeaders
 
 	totalTimeout, err := unmarshalDuration(rawTotalTimeout)
 	if err != nil {
@@ -113,38 +127,40 @@ func (p *FallbackPolicy) fromRaw(
 // preserving tri-state presence for enabled.
 func (p *FallbackPolicy) UnmarshalJSON(data []byte) error {
 	type rawFallbackPolicy struct {
-		Version              int                  `json:"version,omitempty"`
-		Enabled              *bool                `json:"enabled,omitempty"`
-		MaxAttempts          int                  `json:"max_attempts,omitempty"`
-		TotalTimeout         any                  `json:"total_timeout,omitempty"`
-		PerAttemptTimeout    any                  `json:"per_attempt_timeout,omitempty"`
-		RetryableStatusCodes []int                `json:"retryable_status_codes,omitempty"`
-		CircuitBreaker       CircuitBreakerConfig `json:"circuit_breaker,omitempty"`
+		Version               int                  `json:"version,omitempty"`
+		Enabled               *bool                `json:"enabled,omitempty"`
+		MaxAttempts           int                  `json:"max_attempts,omitempty"`
+		TotalTimeout          any                  `json:"total_timeout,omitempty"`
+		PerAttemptTimeout     any                  `json:"per_attempt_timeout,omitempty"`
+		RetryableStatusCodes  []int                `json:"retryable_status_codes,omitempty"`
+		CircuitBreaker        CircuitBreakerConfig `json:"circuit_breaker,omitempty"`
+		ForwardRequestHeaders []string             `json:"forward_request_headers,omitempty"`
 	}
 	var raw rawFallbackPolicy
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	return p.fromRaw(raw.Version, raw.Enabled, raw.MaxAttempts, raw.TotalTimeout, raw.PerAttemptTimeout, raw.RetryableStatusCodes, raw.CircuitBreaker)
+	return p.fromRaw(raw.Version, raw.Enabled, raw.MaxAttempts, raw.TotalTimeout, raw.PerAttemptTimeout, raw.RetryableStatusCodes, raw.CircuitBreaker, raw.ForwardRequestHeaders)
 }
 
 // UnmarshalYAML supports both string duration format ("30s") and numeric nanoseconds,
 // preserving tri-state presence for enabled to support recipe inheritance.
 func (p *FallbackPolicy) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	type rawFallbackPolicy struct {
-		Version              int                  `yaml:"version,omitempty"`
-		Enabled              *bool                `yaml:"enabled,omitempty"`
-		MaxAttempts          int                  `yaml:"max_attempts,omitempty"`
-		TotalTimeout         any                  `yaml:"total_timeout,omitempty"`
-		PerAttemptTimeout    any                  `yaml:"per_attempt_timeout,omitempty"`
-		RetryableStatusCodes []int                `yaml:"retryable_status_codes,omitempty"`
-		CircuitBreaker       CircuitBreakerConfig `yaml:"circuit_breaker,omitempty"`
+		Version               int                  `yaml:"version,omitempty"`
+		Enabled               *bool                `yaml:"enabled,omitempty"`
+		MaxAttempts           int                  `yaml:"max_attempts,omitempty"`
+		TotalTimeout          any                  `yaml:"total_timeout,omitempty"`
+		PerAttemptTimeout     any                  `yaml:"per_attempt_timeout,omitempty"`
+		RetryableStatusCodes  []int                `yaml:"retryable_status_codes,omitempty"`
+		CircuitBreaker        CircuitBreakerConfig `yaml:"circuit_breaker,omitempty"`
+		ForwardRequestHeaders []string             `yaml:"forward_request_headers,omitempty"`
 	}
 	var raw rawFallbackPolicy
 	if err := unmarshal(&raw); err != nil {
 		return err
 	}
-	return p.fromRaw(raw.Version, raw.Enabled, raw.MaxAttempts, raw.TotalTimeout, raw.PerAttemptTimeout, raw.RetryableStatusCodes, raw.CircuitBreaker)
+	return p.fromRaw(raw.Version, raw.Enabled, raw.MaxAttempts, raw.TotalTimeout, raw.PerAttemptTimeout, raw.RetryableStatusCodes, raw.CircuitBreaker, raw.ForwardRequestHeaders)
 }
 
 // DefaultPolicy returns the canonical v1 fallback policy configuration.
@@ -203,6 +219,9 @@ func (p FallbackPolicy) Inherit(base FallbackPolicy) FallbackPolicy {
 	if len(p.RetryableStatusCodes) == 0 && len(base.RetryableStatusCodes) > 0 {
 		p.RetryableStatusCodes = append([]int(nil), base.RetryableStatusCodes...)
 	}
+	if len(p.ForwardRequestHeaders) == 0 && len(base.ForwardRequestHeaders) > 0 {
+		p.ForwardRequestHeaders = append([]string(nil), base.ForwardRequestHeaders...)
+	}
 	if p.CircuitBreaker.ConsecutiveFailures == 0 {
 		p.CircuitBreaker.ConsecutiveFailures = base.CircuitBreaker.ConsecutiveFailures
 	}
@@ -211,6 +230,9 @@ func (p FallbackPolicy) Inherit(base FallbackPolicy) FallbackPolicy {
 	}
 	if p.CircuitBreaker.HalfOpenProbes == 0 {
 		p.CircuitBreaker.HalfOpenProbes = base.CircuitBreaker.HalfOpenProbes
+	}
+	if p.CircuitBreaker.MinDistinctSessions == 0 {
+		p.CircuitBreaker.MinDistinctSessions = base.CircuitBreaker.MinDistinctSessions
 	}
 	return p
 }
@@ -228,6 +250,9 @@ func (p *FallbackPolicy) Clone() *FallbackPolicy {
 	cp := *p
 	if p.RetryableStatusCodes != nil {
 		cp.RetryableStatusCodes = append([]int(nil), p.RetryableStatusCodes...)
+	}
+	if p.ForwardRequestHeaders != nil {
+		cp.ForwardRequestHeaders = append([]string(nil), p.ForwardRequestHeaders...)
 	}
 	if p.rawEnabled != nil {
 		val := *p.rawEnabled
@@ -275,6 +300,14 @@ type CircuitBreakerConfig struct {
 	ConsecutiveFailures int           `json:"consecutive_failures,omitempty" yaml:"consecutive_failures,omitempty"`
 	CooldownPeriod      time.Duration `json:"cooldown_period,omitempty" yaml:"cooldown_period,omitempty"`
 	HalfOpenProbes      int           `json:"half_open_probes,omitempty" yaml:"half_open_probes,omitempty"`
+	// MinDistinctSessions opens a backend's breaker only when its streak of
+	// failures came from at least this many sessions (a request without one
+	// counts as its own). A session that fails alone is backed off from that
+	// backend by itself, so one session repeating a request every backend
+	// refuses cannot take the backend away from the others. 1 opens the
+	// breaker on the streak alone. 0, like a field left out, keeps the value
+	// of the layer below; when no layer sets it, the default is 2.
+	MinDistinctSessions int `json:"min_distinct_sessions,omitempty" yaml:"min_distinct_sessions,omitempty"`
 }
 
 // UnmarshalJSON supports both string duration format ("30s") and numeric nanoseconds.
@@ -283,6 +316,7 @@ func (cb *CircuitBreakerConfig) UnmarshalJSON(data []byte) error {
 		ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
 		CooldownPeriod      any `json:"cooldown_period,omitempty"`
 		HalfOpenProbes      int `json:"half_open_probes,omitempty"`
+		MinDistinctSessions int `json:"min_distinct_sessions,omitempty"`
 	}
 	var raw rawCircuitBreakerConfig
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -290,6 +324,7 @@ func (cb *CircuitBreakerConfig) UnmarshalJSON(data []byte) error {
 	}
 	cb.ConsecutiveFailures = raw.ConsecutiveFailures
 	cb.HalfOpenProbes = raw.HalfOpenProbes
+	cb.MinDistinctSessions = raw.MinDistinctSessions
 	cooldown, err := unmarshalDuration(raw.CooldownPeriod)
 	if err != nil {
 		return fmt.Errorf("invalid cooldown_period: %w", err)
@@ -304,6 +339,7 @@ func (cb *CircuitBreakerConfig) UnmarshalYAML(unmarshal func(interface{}) error)
 		ConsecutiveFailures int `yaml:"consecutive_failures,omitempty"`
 		CooldownPeriod      any `yaml:"cooldown_period,omitempty"`
 		HalfOpenProbes      int `yaml:"half_open_probes,omitempty"`
+		MinDistinctSessions int `yaml:"min_distinct_sessions,omitempty"`
 	}
 	var raw rawCircuitBreakerConfig
 	if err := unmarshal(&raw); err != nil {
@@ -311,6 +347,7 @@ func (cb *CircuitBreakerConfig) UnmarshalYAML(unmarshal func(interface{}) error)
 	}
 	cb.ConsecutiveFailures = raw.ConsecutiveFailures
 	cb.HalfOpenProbes = raw.HalfOpenProbes
+	cb.MinDistinctSessions = raw.MinDistinctSessions
 	cooldown, err := unmarshalDuration(raw.CooldownPeriod)
 	if err != nil {
 		return fmt.Errorf("invalid cooldown_period: %w", err)
@@ -330,6 +367,9 @@ func (cb CircuitBreakerConfig) Validate() error {
 	if cb.HalfOpenProbes < 0 {
 		return fmt.Errorf("half_open_probes cannot be negative, got %d", cb.HalfOpenProbes)
 	}
+	if cb.MinDistinctSessions < 0 {
+		return fmt.Errorf("min_distinct_sessions cannot be negative, got %d", cb.MinDistinctSessions)
+	}
 	return nil
 }
 
@@ -339,6 +379,7 @@ func DefaultCircuitBreakerConfig() CircuitBreakerConfig {
 		ConsecutiveFailures: 3,
 		CooldownPeriod:      30 * time.Second,
 		HalfOpenProbes:      1,
+		MinDistinctSessions: 2,
 	}
 }
 
@@ -393,6 +434,26 @@ type AttemptOutcome struct {
 	Cost              float64       `json:"cost,omitempty"`
 	Currency          string        `json:"currency,omitempty"`
 	Discarded         bool          `json:"discarded"`
+	// ContextLengthExceeded marks a backend's refusal of the prompt as longer
+	// than its window. Such a client error may still fall back, to a
+	// candidate with a wider window.
+	ContextLengthExceeded bool `json:"context_length_exceeded,omitempty"`
+	// EscalationFailure marks a failed answer to a request that moved up its
+	// ladder: a server error, or an error reply with an empty body. It falls
+	// back to the rest of the target rung even when the policy does not list
+	// its status.
+	EscalationFailure bool `json:"escalation_failure,omitempty"`
+	// ForwardedHeaders names the client request headers an attempt the
+	// Router sent itself copied (forward_request_headers); never their values.
+	ForwardedHeaders []string `json:"forwarded_headers,omitempty"`
+	// LocalReply means the gateway supplied the status before any backend answered.
+	LocalReply bool `json:"-"`
+	// RetrySameModel marks the second call of the chain's first model and
+	// publisher, sent after that model failed before any answer byte.
+	RetrySameModel bool `json:"retry_same_model,omitempty"`
+	// Publisher is the publisher of the model card that served the attempt,
+	// an adapter's base model's; empty when the card names none.
+	Publisher string `json:"publisher,omitempty"`
 }
 
 // TokenUsageSummary groups billable vs discarded token counts across attempts.
@@ -419,4 +480,79 @@ type ExecutionRecord struct {
 	FinalStatus    string            `json:"final_status"`
 	UsageSummary   TokenUsageSummary `json:"usage_summary"`
 	VisitedModels  []string          `json:"visited_models"`
+	// Skipped lists the visited candidates dropped before their call, each
+	// with why it could not be prepared.
+	Skipped []SkippedCandidate `json:"skipped,omitempty"`
+
+	// circuitTokens ties a backend admitted by the circuit breaker to the
+	// attempt that must report its outcome. It is not serialized.
+	circuitTokens map[string]uint64
+}
+
+// circuitOpen is why a chain passes over a candidate whose backend's breaker,
+// or the session's own backoff from it, is open, and the status of a chain
+// that found no other candidate.
+const circuitOpen = "circuit_open"
+
+// noteSkipped lists model in Skipped once, with why the chain passed it over
+// before any call.
+func (e *ExecutionRecord) noteSkipped(model, reason string) {
+	for _, skipped := range e.Skipped {
+		if skipped.Model == model && skipped.Reason == reason {
+			return
+		}
+	}
+	e.Skipped = append(e.Skipped, SkippedCandidate{Model: model, Reason: reason})
+}
+
+// setCircuitToken records the admission token for a backend selected for an
+// attempt. A zero token means the breaker admitted the attempt while closed and
+// does not need an outcome identity.
+func (e *ExecutionRecord) setCircuitToken(backend string, token uint64) {
+	if e == nil || backend == "" || token == 0 {
+		return
+	}
+	if e.circuitTokens == nil {
+		e.circuitTokens = make(map[string]uint64)
+	}
+	e.circuitTokens[backend] = token
+}
+
+// takeCircuitToken returns and clears the admission token for a backend.
+func (e *ExecutionRecord) takeCircuitToken(backend string) uint64 {
+	if e == nil || backend == "" || e.circuitTokens == nil {
+		return 0
+	}
+	token := e.circuitTokens[backend]
+	delete(e.circuitTokens, backend)
+	return token
+}
+
+// candidateAttempts is how many of the record's attempts max_attempts
+// counts: every call but the routed model's same-model retry.
+func (exec *ExecutionRecord) candidateAttempts() int {
+	count := 0
+	for _, attempt := range exec.Attempts {
+		if !attempt.RetrySameModel {
+			count++
+		}
+	}
+	return count
+}
+
+// SkippedCandidate is a fallback candidate the Router dropped before calling
+// it. Reason is a stable code: the protocol error's code when preparation
+// failed on the request, else the class of the failure.
+type SkippedCandidate struct {
+	Model        string `json:"model"`
+	Reason       string `json:"reason"`
+	ErrorMessage string `json:"error,omitempty"`
+}
+
+// ForPerUserCredentials returns the policy for backends that each request
+// authenticates with its own login: one person's refused login or spent plan
+// never trips the circuit breaker the other requests share.
+func (p FallbackPolicy) ForPerUserCredentials() FallbackPolicy {
+	p.perUserCredentials = true
+	return p
 }

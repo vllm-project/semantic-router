@@ -44,6 +44,10 @@ ignore = [
 ]
 "tools/calibration/tuning/scenarios/*.py" = ["PLR2004"]
 "tools/calibration/tuning/tests/*.py" = ["PLC0415", "PLR2004"]
+"tools/recipe-lab/tests/*.py" = ["PLC0415", "PLR2004"]
+# The mcq grader keeps an intentional lazy import + module-level cache so the
+# training package stays optional on sys.path.
+"tools/recipe-lab/recipe_lab/bank.py" = ["PLC0415", "PLW0603"]
 "tools/calibration/systemone_auto/tests/*.py" = ["PLR2004"]
 "src/vllm-sr/tests/*.py" = ["PLR2004"]
 # vSR's thresholds and probe scores are the calibrated values themselves; they read
@@ -54,6 +58,16 @@ ignore = [
 # so the API, registry and CLI stay importable without them.
 "src/model-runtime/**/*.py" = ["N812", "PLC0415"]
 "src/model-runtime/tests/*.py" = ["N812", "PLC0415", "PLR2004"]
+# The mobius family carries these files of the release's remote code byte for byte (its tests
+# check their digests), so they are not linted, as they are not formatted or type checked.
+"src/model-runtime/vllm_srun/families/mobius/mobius_values.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_media.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_boxes.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_ordinal.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_box_release.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_ext_release.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_ext_spandecode.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_ext_valuedecode.py" = ["ALL"]
 "src/model-runtime/vllm_srun/engines/native/models/*.py" = ["N801", "N812", "PLC0415"]
 "src/model-runtime/vllm_srun/accel/triton_*.py" = ["N803", "N806", "N812", "PLC0415", "PLR2004", "SIM108"]
 "src/model-runtime/tools/*.py" = ["N812", "PLC0415", "PLR2004", "SIM115"]
@@ -181,3 +195,31 @@ ignore = [
 "src/vllm-sr/tests/test_latency_validation.py" = ["I001"]
 "src/vllm-sr/tests/test_plugin_parsing.py" = ["I001", "RUF043"]
 "src/vllm-sr/tests/test_setup_bootstrap.py" = ["I001", "UP015"]
+"tools/recipe-lab/recipe_lab/rsi/**/*.py" = [
+  "B905",
+  "E731",
+  "E741",
+  "N803",
+  "N806",
+  "N812",
+  "N818",
+  "PLC0415",
+  "PLR2004",
+  "PLW0603",
+  "PLW2901",
+  "RUF012",
+  "RUF059",
+]
+"tools/recipe-lab/tests/test_rsi*.py" = [
+  "B905",
+  "E402",
+  "E731",
+  "E741",
+  "N803",
+  "N806",
+  "N812",
+  "PLC0415",
+  "PLR2004",
+  "RUF012",
+  "RUF059",
+]

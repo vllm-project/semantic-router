@@ -55,6 +55,9 @@ func TestInputModalityForContentPartType(t *testing.T) {
 		"audio_url":   {InputModalityAudio, true},
 		"video_url":   {InputModalityVideo, true},
 		"input_video": {InputModalityVideo, true},
+		"file":        {InputModalityFile, true},
+		"input_file":  {InputModalityFile, true},
+		"document":    {InputModalityFile, true},
 		"tool_use":    {"", false},
 		"":            {"", false},
 	}

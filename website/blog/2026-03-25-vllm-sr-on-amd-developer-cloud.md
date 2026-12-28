@@ -186,7 +186,7 @@ Open the dashboard and complete onboarding.
 
 When prompted to load a routing profile (please skip the model configuration directly), import the reference YAML directly from:
 
-> `https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml`
+> `https://raw.githubusercontent.com/vllm-project/semantic-router/v0.5.0/config/recipes/balance/config.yaml`
 
 The remote import path applies the full YAML directly during onboarding. If you later inspect the same profile in the DSL editor, the routing surfaces decompile from `routing.modelCards`, `routing.signals`, `routing.projections`, and `routing.decisions`, while `providers` remains YAML-native.
 

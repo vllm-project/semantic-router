@@ -20,6 +20,7 @@ limitations under the License.
 package vectorstore
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -79,6 +80,40 @@ type ChunkingStrategy struct {
 type StaticChunkConfig struct {
 	MaxChunkSizeTokens int `json:"max_chunk_size_tokens"` // default 800
 	ChunkOverlapTokens int `json:"chunk_overlap_tokens"`  // default 400
+
+	// overlapExplicit records whether chunk_overlap_tokens was present in the
+	// decoded document. JSON decoding alone cannot tell an omitted field from
+	// an explicit zero, so the caller-visible int stays zero in both cases
+	// until UnmarshalJSON resolves it against the default.
+	overlapExplicit bool
+}
+
+// UnmarshalJSON applies the overlap default only when chunk_overlap_tokens is
+// absent. Ordinary int decoding would produce zero for both an omitted field
+// and an explicit zero, silently turning "no overlap" into the default.
+func (s *StaticChunkConfig) UnmarshalJSON(data []byte) error {
+	type wireConfig struct {
+		MaxChunkSizeTokens *int `json:"max_chunk_size_tokens"`
+		ChunkOverlapTokens *int `json:"chunk_overlap_tokens"`
+	}
+
+	var wire wireConfig
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+
+	s.MaxChunkSizeTokens = 0
+	if wire.MaxChunkSizeTokens != nil {
+		s.MaxChunkSizeTokens = *wire.MaxChunkSizeTokens
+	}
+
+	s.overlapExplicit = wire.ChunkOverlapTokens != nil
+	s.ChunkOverlapTokens = DefaultChunkOverlap
+	if wire.ChunkOverlapTokens != nil {
+		s.ChunkOverlapTokens = *wire.ChunkOverlapTokens
+	}
+
+	return nil
 }
 
 // SearchResult represents a single search hit.

@@ -43,11 +43,17 @@ type Provider interface {
 
 // Context carries the per-request information needed for rate limit evaluation.
 type Context struct {
-	UserID     string
-	Groups     []string
-	Model      string
-	Headers    map[string]string
-	TokenCount int // estimated input tokens from classification
+	UserID       string
+	Groups       []string
+	Model        string
+	Headers      map[string]string
+	TokenCount   int    // estimated input tokens from classification
+	RequestModel string // Model used to charge request limits before final selection.
+	// AdmittedAt is when the request was charged, taken just after Check
+	// admitted it. Report refunds an
+	// overestimate only into the window that charged it; a zero value never
+	// refunds.
+	AdmittedAt time.Time
 }
 
 // Decision is the result of a rate limit check.

@@ -245,13 +245,13 @@ System One question, so no application rule can bind them.
 | `standalone-0` | Standalone `multi-objective` | 129 |
 | `standalone-1` | Standalone `balance`, `knowledge` | 91 |
 | `standalone-2` | Standalone `agent`, `feedback`, `privacy`, `accuracy` | 103 |
-| `built-in-latest-mom-v1-0` to `-15` | Built-in latest `mom-v1`, one probe shard each | 21–32 (366 total) |
+| `built-in-latest-mom-v1-0` to `-7` | Built-in latest `mom-v1`, one probe shard each | 43–53 (366 total) |
 
 All eight recipes remain. Weights count authored probe variants, not measured
 seconds. The heavy built-in recipe remains alone: its historical median job
 time was 35.02 minutes, versus 4.85–7.48 minutes for standalone recipe jobs in
 the sampled complete runs. With Vela 2.0 0.8B as its decision model, its
-`evaluation.shards: 16` splits the probes into 16 jobs of similar estimated
+`evaluation.shards: 8` splits the probes into 8 jobs of similar estimated
 read cost, and the report merges them. Inventory and report aggregation add two
 jobs.
 
@@ -419,8 +419,12 @@ cancelled commits' changes. Replaying the 194 pushes of 27 Oct to 10 Nov (12.6
 a day) with that window, 60 publish and 134 are cancelled after spending part
 of their builds: about 27,600 runner-minutes instead of 46,900 if every merge
 published, 41% less. On the busiest day, 31 merges publish 7 times for about
-3,100 runner-minutes instead of 7,500 (59% less). One full qualification costs
-about 430. Hosted runners are free for this public repository; the bound is
+3,100 runner-minutes instead of 7,500 (59% less). Since 14 Dec 2026 a push's
+run that started qualifying is no longer cancelled: merges arriving faster than a
+run finishes kept main from publishing any image for hours. A newer push now
+replaces only a waiting run, so a burst publishes the run in progress and the
+newest. One push still qualifies at a time, and runner time rises by at most one
+finished run per burst. One full qualification costs about 430. Hosted runners are free for this public repository; the bound is
 the organization's concurrent-job limit.
 
 Batching exchanges less repeated preparation for less parallelism and coarser

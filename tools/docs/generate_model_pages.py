@@ -28,6 +28,7 @@ CATALOG = ROOT / "src/semantic-router/pkg/config/decision_catalog.generated.json
 RUNTIME = ROOT / "src/model-runtime/vllm_srun"
 RECORDS = ROOT / "src/model-runtime/docs/records"
 PRESETS = ROOT / "src/semantic-router/pkg/presets"
+PRESET_PLANS = ROOT / "src/semantic-router/pkg/modelservice/preset_plans.go"
 EDITORIAL = ROOT / "tools/docs/supported_models.yaml"
 PAGES = ROOT / "website/docs/model-runtime/supported-models"
 ZH_PAGES = (
@@ -40,7 +41,9 @@ BEGIN = "<!-- BEGIN GENERATED MODEL TABLE -->"
 END = "<!-- END GENERATED MODEL TABLE -->"
 
 # The precision ``--dtype auto`` runs per family and backbone, on a GPU and on
-# a CPU (each family's ``DtypePolicy``; website engine-args "Precision").
+# a CPU (each family's ``DtypePolicy``; website engine-args "Precision"). A
+# family in CPU_BF16_FAMILIES computes BF16 instead on a CPU class that
+# computes BF16 natively and has its own BF16 references (``dtypes.on_host``).
 PRECISION = {
     ("decision3", "qwen3_5_text"): ("BF16", "FP32"),
     ("vela3_d3", "qwen3_5_text"): ("BF16", "FP32"),
@@ -51,22 +54,35 @@ PRECISION = {
     ("vela2", "qwen3_5_text"): ("BF16", "FP32"),
     ("vela2", "modernbert"): ("FP32", "FP32"),
     ("vela3", "ultrabert"): ("FP32", "FP32"),
+    ("vela3", "ultravbert"): ("FP32", "FP32"),
+    ("vela3_pico", "ultrabert"): ("FP32", "FP32"),
+    ("mobius", "muse_glimmer_text"): ("BF16", "FP32"),
 }
-BYTES = {"BF16": 2, "FP32": 4}
+CPU_BF16_FAMILIES = frozenset({"decision3", "vela3_d3"})
+BYTES = {"FP8": 1, "BF16": 2, "FP32": 4}
 BACKBONES = {
     "qwen3": "Qwen3",
     "qwen3_5_text": "Qwen3.5 text",
     "modernbert": "ModernBERT",
     "ultrabert": "UltraBERT",
+    "ultravbert": "UltraVBERT",
+    "muse_glimmer_text": "Muse Glimmer 1.5 text",
 }
 # The device-class and hardware keys of recorded reference answers
 # (``Accelerator.golden_reference``); a reference recorded at another
 # ``--dtype`` than ``auto`` carries it after ``@`` (``readiness.qualified``).
 DTYPES = {"bfloat16": "BF16"}
+# Hardware keys that also name the approximate kernels their answers were
+# computed with (``dtypes.with_kernels``): a CPU class's, not a class of their own.
+KERNEL_KEYS = frozenset({"cpu:x86_64:avx512:bf16_native:amd:zentorch"})
 DEVICES = {
     "cpu": "CPU",
     "cpu:x86_64:avx2:bf16_emulated": "x86-64 CPU with AVX2 (BF16 emulated)",
     "cpu:x86_64:avx512:bf16_native": "x86-64 CPU with AVX-512 BF16",
+    "cpu:x86_64:avx512:bf16_native:amd": "AMD x86-64 CPU with AVX-512 BF16",
+    "cpu:x86_64:avx512:bf16_native:amd:zentorch": (
+        "AMD x86-64 CPU with AVX-512 BF16, with zentorch's linear"
+    ),
     "rocm": "AMD GPU (ROCm)",
     "rocm:gfx942": "AMD Instinct MI300X or MI325X (gfx942)",
     "cuda": "NVIDIA GPU (CUDA)",
@@ -76,6 +92,23 @@ DEVICES = {
     "npu:Ascend950DT": "Ascend 950DT",
 }
 CLASSES = {"cpu": "a CPU", "rocm": "an AMD GPU", "cuda": "an NVIDIA GPU"}
+
+
+def device_class_key(key: str) -> str:
+    """``key``'s device-class reference key, keeping its ``--dtype`` suffix."""
+    device, at, dtype = key.partition("@")
+    return f"{device.split(':', 1)[0]}{at}{dtype}"
+
+
+def class_and_hardware(references: list[str]) -> bool:
+    """Whether a hardware reference and its device class's are both recorded."""
+    recorded = set(references)
+    return any(
+        key != device_class_key(key) and device_class_key(key) in recorded
+        for key in recorded
+    )
+
+
 REDUCED = {
     "float32-packed": "a pre-packed FP32 copy of its linear layers on x86 CPUs with oneDNN",
     "bfloat16": "a BF16 copy of its linear layers",
@@ -85,7 +118,7 @@ REDUCED = {
 WITH_RECORDED_ARGS = 4
 # Backbones whose models the docs show on a CPU first: the encoders and Qwen3
 # (Decision 2.0 Kai-0.6B); the Qwen3.5 decoders are shown on a GPU first.
-CPU_FIRST_BACKBONES = frozenset({"modernbert", "ultrabert", "qwen3"})
+CPU_FIRST_BACKBONES = frozenset({"modernbert", "ultrabert", "ultravbert", "qwen3"})
 # The compressed-tensors formats quantization.parse accepts.
 QUANTIZED_FORMATS = ("pack-quantized", "float-quantized", "nvfp4-pack-quantized")
 PRESET_NAMES = {
@@ -126,6 +159,8 @@ class Model:
     family_label: str
     trained: bool
     quantizable: bool
+    # Of a trained family, but without its adapters (adapterless).
+    untrained_member: bool = False
     position: int = 0
     records: list[str] = field(default_factory=list)
 
@@ -139,7 +174,14 @@ class Model:
 
     @property
     def label(self) -> str:
-        return re.sub(r"^Decision-\d\.\d-", "", self.name)
+        return self.editorial.get("title") or re.sub(
+            r"^Decision-\d\.\d-", "", self.name
+        )
+
+    @property
+    def title(self) -> str:
+        """The model's name on its page and in the tables: its card's (editorial ``title``), else the repository's."""
+        return self.editorial.get("title") or self.name
 
     @property
     def family_doc(self) -> str:
@@ -149,6 +191,29 @@ class Model:
     @property
     def precision(self) -> tuple[str, str]:
         return PRECISION[(self.family, self.backbone)]
+
+    @property
+    def quantized(self) -> str | None:
+        """The format of a built-in quantized package's projections (its editorial
+        ``precision``): it runs on a GPU with that format's matrix units only."""
+        return self.editorial.get("precision")
+
+    @property
+    def cpu_bf16(self) -> list[str]:
+        """The CPU classes on which ``--dtype auto`` computes BF16: native BF16 and their own BF16 reference.
+
+        A key that also names kernels (``…:amd:zentorch``) is its class's, not another class.
+        """
+        if self.family not in CPU_BF16_FAMILIES:
+            return []
+        return sorted(
+            key.partition("@")[0]
+            for key in self.references
+            if key.startswith("cpu:")
+            and key.endswith("@bfloat16")
+            and ":bf16_native" in key
+            and key.partition("@")[0] not in KERNEL_KEYS
+        )
 
 
 def fail(message: str) -> None:
@@ -311,6 +376,22 @@ def trained_families() -> set[str]:
     return families
 
 
+def adapterless() -> tuple[str, str]:
+    """The family and modality of the trained family's models without its adapters
+    (modelservice.withoutAdapters): the Router asks them every preset as written."""
+    match = re.search(
+        r"func withoutAdapters\(card ModelCard\) bool \{\s*return card\.Family == presets\.(\w+)"
+        r' && slices\.Contains\(card\.ReadModalities\(\), "(\w+)"\)\s*\}',
+        PRESET_PLANS.read_text(encoding="utf-8"),
+    )
+    constants = go_constants(PRESETS / "bindings.go")
+    if not match or match.group(1) not in constants:
+        fail(
+            "modelservice/preset_plans.go withoutAdapters changed shape; update adapterless"
+        )
+    return constants[match.group(1)], match.group(2)
+
+
 def quantizing_families(families: set[str]) -> set[str]:
     """The families whose packages may hold quantized weights (quantization.parse)."""
     formats = (RUNTIME / "quantization.py").read_text(encoding="utf-8")
@@ -346,6 +427,7 @@ def load_models() -> list[Model]:
         references.update(recorded_references(family))
     calibration = calibrated_thresholds()
     trained = trained_families()
+    bare_family, bare_modality = adapterless()
     quantizable = quantizing_families(families)
     catalog_repos = {item["id"] for item in catalog}
     stale = set(editorial["models"]) - catalog_repos
@@ -394,6 +476,7 @@ def load_models() -> list[Model]:
             if not (RECORDS / record).is_file():
                 fail(f"{repo}: record {record} does not exist")
         family = editorial["families"][item["family"]]
+        bare = item["family"] == bare_family and bare_modality in item["modalities"]
         models.append(
             Model(
                 repo=repo,
@@ -411,8 +494,9 @@ def load_models() -> list[Model]:
                 calibration=calibration.get(repo, {}),
                 editorial=text,
                 family_dir=family["dir"],
-                family_label=family["label"],
-                trained=item["family"] in trained,
+                family_label=text.get("family_label", family["label"]),
+                trained=item["family"] in trained and not bare,
+                untrained_member=item["family"] in trained and bare,
                 quantizable=item["family"] in quantizable,
                 records=text.get("records", []),
             )
@@ -463,7 +547,7 @@ def front_matter(model: Model) -> str:
     description = summary.split(". ")[0].rstrip(".") + "."
     return (
         "---\n"
-        f"title: {json.dumps(model.name)}\n"
+        f"title: {json.dumps(model.title)}\n"
         f"sidebar_label: {json.dumps(model.label)}\n"
         f"sidebar_position: {model.position}\n"
         f"description: {json.dumps(description)}\n"
@@ -478,7 +562,7 @@ def deploy_section(model: Model) -> list[str]:
         ("cpu", "CPU", "cpu"),
         ("rocm", "AMD GPU", "rocm"),
         ("cuda", "NVIDIA GPU", "cuda"),
-    ]
+    ][1 if model.quantized else 0 :]
     default = "rocm" if gpu_first else "cpu"
     lines = [
         "## Deploy it",
@@ -502,7 +586,19 @@ def deploy_section(model: Model) -> list[str]:
                 "image's PyTorch has no CPU LAPACK, which this backbone needs there.",
                 "",
             ]
-        if value == "cpu" and "cpu@bfloat16" in model.references:
+        if value == "cpu" and model.cpu_bf16:
+            classes = " or ".join(f"an {DEVICES[key]}" for key in model.cpu_bf16)
+            lines += [
+                f"On {classes}, a CPU class with its own BF16 reference,",
+                f"it computes in BF16: {gigabytes(model.parameters, 'BF16')} of weights. Any other CPU computes",
+                f"it in FP32: {gigabytes(model.parameters, 'FP32')}, twice that. On a CPU that computes BF16",
+                "natively a request takes 1.2 to 3.5 times as long in FP32, the larger sizes",
+                "the most; on one that emulates BF16 (AVX2) FP32 is 3 to 6 times faster.",
+                "`--dtype float32` computes in FP32 on every CPU, and `--dtype bfloat16` in",
+                "BF16, checked against the BF16 reference of its CPU class (see Hardware).",
+                "",
+            ]
+        elif value == "cpu" and "cpu@bfloat16" in model.references:
             lines += [
                 f"A CPU computes it in FP32: {gigabytes(model.parameters, 'FP32')} of weights, twice its",
                 "BF16 size. On a CPU that computes BF16 natively (AVX-512 BF16 or AMX) a",
@@ -571,7 +667,7 @@ def render_page(model: Model) -> str:
         "import Tabs from '@theme/Tabs'",
         "import TabItem from '@theme/TabItem'",
         "",
-        f"# {model.name}",
+        f"# {model.title}",
         "",
         summary,
         "",
@@ -586,17 +682,29 @@ def render_page(model: Model) -> str:
         lines.append(
             f"| Base package | [`{model.base[0]}`](https://huggingface.co/{model.base[0]}) at `{model.base[1][:12]}` |"
         )
+    if model.quantized:
+        lines += [
+            f"| Precision | {model.quantized} projections, on a GPU with {model.quantized} matrix units only |",
+            f"| Weights | about {gigabytes(model.parameters, model.quantized)} at {model.quantized} |",
+        ]
+    else:
+        lines += [
+            "| Precision (`--dtype auto`) | "
+            + (
+                f"{gpu} on every device"
+                if gpu == cpu
+                else (
+                    f"{gpu} on a GPU and on {' or '.join(f'an {DEVICES[key]}' for key in model.cpu_bf16)}, {cpu} on other CPUs"
+                    if model.cpu_bf16
+                    else f"{gpu} on a GPU, {cpu} on a CPU"
+                )
+            )
+            + " |",
+            f"| Weights | about {gigabytes(model.parameters, gpu)} at {gpu}"
+            + (f", {gigabytes(model.parameters, cpu)} at {cpu}" if cpu != gpu else "")
+            + " |",
+        ]
     lines += [
-        "| Precision (`--dtype auto`) | "
-        + (
-            f"{gpu} on every device"
-            if gpu == cpu
-            else f"{gpu} on a GPU, {cpu} on a CPU"
-        )
-        + " |",
-        f"| Weights | about {gigabytes(model.parameters, gpu)} at {gpu}"
-        + (f", {gigabytes(model.parameters, cpu)} at {cpu}" if cpu != gpu else "")
-        + " |",
         f"| Device memory | {memory(model.memory)} or more |",
         f"| Reads | {', '.join(model.modalities)} |",
         "",
@@ -612,10 +720,16 @@ def render_page(model: Model) -> str:
             f"| {', '.join(f'`{t}`' for t in api_types)} | On the [System One API](system-one/use/api.md) only; routing rules do not ask them |"
         )
     lines += [""]
-    if "image" in model.modalities:
+    if "video" in model.modalities:
         lines += [
-            "Rules that read the turn's images (`input.image`) or videos (`input.video`) can",
-            "resolve to it.",
+            "Rules that read the request's images (`input.image`) or the current turn's",
+            "videos (`input.video`) can resolve to it.",
+            "",
+        ]
+    elif "image" in model.modalities:
+        lines += [
+            "Rules that read the request's images (`input.image`) can resolve to it; a",
+            "rule that reads videos (`input.video`) cannot.",
             "",
         ]
     lines += ["## Built-in questions", ""]
@@ -624,6 +738,13 @@ def render_page(model: Model) -> str:
             f"The {model.family_label} family was trained on the Router's built-in",
             "questions, so the Router asks each one in its trained form; the",
             "[support matrix](system-one/reference/support-matrix.md) lists which.",
+        ]
+    elif model.untrained_member:
+        lines += [
+            f"It has none of the {model.family_label} family's adapters, so the Router",
+            "asks it each built-in question in its canonical wording, and it answers",
+            "zero-shot; the [support matrix](system-one/reference/support-matrix.md)",
+            "shows what that covers.",
         ]
     else:
         lines += [
@@ -678,9 +799,21 @@ def render_page(model: Model) -> str:
                 lines += [
                     f"- {DEVICES[key.partition('@')[0]]} (`{key}`)" for key in others
                 ]
+                if dtype == "bfloat16" and model.cpu_bf16:
+                    lines += [
+                        "",
+                        "At `--dtype auto`, "
+                        + " or ".join(f"an {DEVICES[key]}" for key in model.cpu_bf16)
+                        + " also computes",
+                        "in BF16 and compares them with its own BF16 reference.",
+                    ]
         classes = {key.split(":", 1)[0] for key in published}
-        missing = [CLASSES[c] for c in CLASSES if c not in classes]
-        if any(":" in key for key in model.references):
+        missing = [
+            CLASSES[c]
+            for c in CLASSES
+            if c not in classes and not (model.quantized and c == "cpu")
+        ]
+        if class_and_hardware(model.references):
             lines += [
                 "",
                 "Where a hardware reference and its device class's are both recorded, the",
@@ -762,7 +895,7 @@ def table(models: list[Model], locale: str, prefix: str) -> str:
             "| "
             + " | ".join(
                 [
-                    f"[{model.name}]({prefix}{model.page})",
+                    f"[{model.title}]({prefix}{model.page})",
                     billions(model.parameters),
                     ", ".join(model.question_types),
                     spans,

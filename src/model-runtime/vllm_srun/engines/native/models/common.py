@@ -7,11 +7,13 @@ them. Parameter names match the Transformers checkpoints.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import torch
 import torch.nn.functional as F
 from torch import nn
 
-from ....accel.kernels import KernelSet
+from ....accel.kernels import KernelSet, rms_norm_ref
 from ..quantized import project
 from .branch import Branches, StaticBranches, branch_attention, is_branches
 from .packed import Packed, is_packed, packed_attention
@@ -22,6 +24,13 @@ PADDING_MASK_RANK = 2
 SDPA_GQA_MAX_HEAD_DIM = 256
 
 
+class AllKeys:
+    """A noncausal mask of unpadded rows: every query attends to every key, so SDPA runs with no mask."""
+
+
+ALL_KEYS = AllKeys()
+
+
 class RMSNorm(nn.Module):
     """``weight * normalize(x)`` (Qwen3)."""
 
@@ -29,12 +38,11 @@ class RMSNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         input_dtype = hidden_states.dtype
-        hidden_states = hidden_states.to(torch.float32)
-        variance = hidden_states.pow(2).mean(-1, keepdim=True)
-        hidden_states = hidden_states * torch.rsqrt(variance + self.variance_epsilon)
+        hidden_states = self.normalize(hidden_states, self.variance_epsilon)
         return self.weight * hidden_states.to(input_dtype)
 
 
@@ -45,10 +53,10 @@ class ZeroCenteredRMSNorm(nn.Module):
         super().__init__()
         self.eps = eps
         self.weight = nn.Parameter(torch.zeros(dim))
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        output = x.float()
-        output = output * torch.rsqrt(output.pow(2).mean(-1, keepdim=True) + self.eps)
+        output = self.normalize(x, self.eps)
         output = output * (1.0 + self.weight.float())
         return output.type_as(x)
 
@@ -60,15 +68,17 @@ class GatedRMSNorm(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
+        self.normalize: Callable[[torch.Tensor, float], torch.Tensor] = rms_norm_ref
 
     def forward(self, hidden_states: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
         input_dtype = hidden_states.dtype
-        hidden_states = hidden_states.to(torch.float32)
-        variance = hidden_states.pow(2).mean(-1, keepdim=True)
-        hidden_states = hidden_states * torch.rsqrt(variance + self.variance_epsilon)
+        hidden_states = self.normalize(hidden_states, self.variance_epsilon)
         hidden_states = self.weight * hidden_states.to(input_dtype)
         hidden_states = hidden_states * F.silu(gate.to(torch.float32))
         return hidden_states.to(input_dtype)
+
+
+RMS_NORMS = (RMSNorm, ZeroCenteredRMSNorm, GatedRMSNorm)
 
 
 class GatedMLP(nn.Module):
@@ -165,12 +175,14 @@ def attention(
     query: torch.Tensor,
     key: torch.Tensor,
     value: torch.Tensor,
-    mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | None,
+    mask: torch.Tensor | Tree | Branches | StaticBranches | Packed | AllKeys | None,
     *,
     groups: int,
     scaling: float,
 ) -> torch.Tensor:
     """SDPA as Transformers dispatches it: GQA in-kernel only without a mask; returns [B, T, H, D].
+
+    No mask is causal; ``ALL_KEYS`` runs SDPA without a mask and not causal.
 
     A shared-context ``Tree`` as the mask runs the tree attention instead, and
     state-once ``Branches`` the branched attention, a ``Packed`` layout one
@@ -184,6 +196,9 @@ def attention(
         return packed_attention(
             kernels, query, key, value, mask, groups=groups, scaling=scaling
         )
+    causal = mask is None
+    if mask is ALL_KEYS:
+        mask = None
     enable_gqa = False
     if groups > 1:
         if mask is None and key.shape[-1] == value.shape[-1] <= SDPA_GQA_MAX_HEAD_DIM:
@@ -191,7 +206,7 @@ def attention(
         else:
             key = repeat_kv(key, groups)
             value = repeat_kv(value, groups)
-    is_causal = query.shape[2] > 1 and mask is None
+    is_causal = causal and query.shape[2] > 1
     output: torch.Tensor = kernels("sdpa")(
         query,
         key,

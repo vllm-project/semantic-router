@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"bytes"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -14,6 +15,29 @@ func (engine *Engine) EncodeResponseStream(
 	format llmprotocol.WireFormat,
 	response llmprotocol.Response,
 	context llmprotocol.StreamContext,
+) ([]byte, llmprotocol.Diagnostics, error) {
+	return engine.EncodeResponseStreamInDeltas(format, response, context, 0)
+}
+
+// EncodeResponseStreamInDeltas is EncodeResponseStream with every text or
+// refusal block longer than maxDeltaBytes sent as several deltas of the same
+// block. A delta holds at most maxDeltaBytes bytes of the block's text and
+// never part of a code point; a code point longer than maxDeltaBytes is a
+// delta of its own. The block stays one block, and its citations go with one
+// of its deltas. maxDeltaBytes of 0 or less sends each text or refusal block
+// as one delta.
+//
+// maxDeltaBytes bounds the text of a delta, not the frames of the stream: a
+// frame also holds what its format puts around the text, and the citations of
+// a block and the events that repeat a whole block are not cut. The caller
+// validates the stream. Limits.Events applies to the stream as before; a
+// response whose text deltas are more than that limit even by a lower bound
+// on their number is refused before the deltas are built.
+func (engine *Engine) EncodeResponseStreamInDeltas(
+	format llmprotocol.WireFormat,
+	response llmprotocol.Response,
+	context llmprotocol.StreamContext,
+	maxDeltaBytes int,
 ) ([]byte, llmprotocol.Diagnostics, error) {
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return nil, nil, err
@@ -46,7 +70,10 @@ func (engine *Engine) EncodeResponseStream(
 	if encodeResponseStreamErr != nil {
 		return nil, nil, encodeResponseStreamErr
 	}
-	events, encodeResponseStreamErr := neutralResponseEvents(response)
+	if limit := engine.policy.Limits.Events; limit > 0 && textDeltaFloor(response, maxDeltaBytes) > limit {
+		return nil, diagnostics, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_event_limit", "stream event limit exceeded", nil)
+	}
+	events, encodeResponseStreamErr := neutralResponseEvents(response, maxDeltaBytes)
 	if encodeResponseStreamErr != nil {
 		return nil, nil, encodeResponseStreamErr
 	}
@@ -71,12 +98,12 @@ func (engine *Engine) EncodeResponseStream(
 	return body.Bytes(), diagnostics, encodeResponseStreamErr
 }
 
-func neutralResponseEvents(response llmprotocol.Response) ([]llmprotocol.Event, error) {
+func neutralResponseEvents(response llmprotocol.Response, maxDeltaBytes int) ([]llmprotocol.Event, error) {
 	if response.Error != nil {
 		failed := llmprotocol.Event{
 			Type: llmprotocol.EventResponseFailed, ResponseID: response.ID,
 			Model: response.Model, StopReason: llmprotocol.StopError, Error: response.Error,
-			Failure: llmprotocol.FailureResponse,
+			Failure: llmprotocol.FailureResponse, CreatedAt: response.CreatedAt,
 		}
 		if response.Usage.State != "" {
 			usage := response.Usage
@@ -88,6 +115,7 @@ func neutralResponseEvents(response llmprotocol.Response) ([]llmprotocol.Event, 
 		Type:       llmprotocol.EventResponseStarted,
 		ResponseID: response.ID,
 		Model:      response.Model,
+		CreatedAt:  response.CreatedAt,
 	}
 	if response.Usage.State != "" {
 		usage := response.Usage
@@ -101,6 +129,7 @@ func neutralResponseEvents(response llmprotocol.Response) ([]llmprotocol.Event, 
 			context := responseEventContext{
 				response: response, output: output, outputIndex: outputIndex,
 				groupIndex: groupIndex, groupCount: len(groups), itemIndex: itemIndex,
+				maxDeltaBytes: maxDeltaBytes,
 			}
 			contentEvents, err := neutralContentGroupEvents(context, group)
 			if err != nil {
@@ -114,6 +143,7 @@ func neutralResponseEvents(response llmprotocol.Response) ([]llmprotocol.Event, 
 	events = append(events, llmprotocol.Event{
 		Type: llmprotocol.EventResponseCompleted, ResponseID: response.ID,
 		Model: response.Model, StopReason: response.StopReason,
+		SourceStopReason:    response.SourceStopReason,
 		MatchedStopSequence: response.MatchedStopSequence, Usage: &usage,
 	})
 	return events, nil
@@ -126,6 +156,8 @@ type responseEventContext struct {
 	groupIndex  int
 	groupCount  int
 	itemIndex   int
+	// maxDeltaBytes bounds one text or refusal delta; 0 or less does not.
+	maxDeltaBytes int
 }
 
 type responseStreamContentGroup struct {
@@ -138,12 +170,24 @@ func groupResponseStreamContent(contents []llmprotocol.Content) []responseStream
 		return []responseStreamContentGroup{{family: llmprotocol.ContentText}}
 	}
 	groups := make([]responseStreamContentGroup, 0, len(contents))
+	previousRedacted := false
 	for _, content := range contents {
 		family := responseStreamContentFamily(content.Kind)
-		if family == llmprotocol.ContentToolCall || len(groups) == 0 || groups[len(groups)-1].family != family {
+		// A redacted block carries all of its data in the content_block_start
+		// frame. Give it its own item so neutralResponseEvents can put the
+		// block on the item-start event rather than on a delta, which would
+		// ask the encoder to stream a signature into it and be refused. The
+		// following content starts a new item too: a redacted block shares a
+		// reasoning family with signed thinking, and a mixed group would fall
+		// through to the delta path and try to stream into the redacted block.
+		redacted := content.Kind == llmprotocol.ContentReasoning &&
+			content.Reasoning == llmprotocol.ReasoningScopeRedacted
+		if family == llmprotocol.ContentToolCall || family == llmprotocol.ContentServerTool || redacted || previousRedacted ||
+			len(groups) == 0 || groups[len(groups)-1].family != family {
 			groups = append(groups, responseStreamContentGroup{family: family})
 		}
 		groups[len(groups)-1].contents = append(groups[len(groups)-1].contents, content)
+		previousRedacted = redacted
 	}
 	return groups
 }
@@ -186,13 +230,29 @@ func neutralContentGroupEvents(
 		}
 		return neutralToolCallEvents(started, completed, group.contents[0])
 	}
+	if group.family == llmprotocol.ContentServerTool {
+		// A server tool block streams whole, as the Messages decoder hands it
+		// on: one item that starts with the block and completes.
+		started.Content = &group.contents[0]
+		return []llmprotocol.Event{started, completed}, nil
+	}
+	if group.family == llmprotocol.ContentReasoning &&
+		len(group.contents) == 1 &&
+		group.contents[0].Reasoning == llmprotocol.ReasoningScopeRedacted {
+		// A redacted block is opaque continuity state with no delta: its data
+		// rides on the item-start event, which the Messages encoder writes as
+		// the redacted_thinking content_block_start. Emitting it as a delta
+		// would be refused, so buffered-decode-then-stream replay stays whole.
+		started.Content = &group.contents[0]
+		return []llmprotocol.Event{started, completed}, nil
+	}
 
 	events := []llmprotocol.Event{started}
 	for contentIndex, content := range group.contents {
 		var contentEvents []llmprotocol.Event
 		switch content.Kind {
 		case llmprotocol.ContentText, llmprotocol.ContentRefusal:
-			contentEvents = neutralTextDeltaEvents(started, content, contentIndex)
+			contentEvents = neutralTextDeltaEvents(started, content, contentIndex, context.maxDeltaBytes)
 		case llmprotocol.ContentReasoning:
 			contentEvents = neutralReasoningDeltaEvents(started, content, contentIndex)
 		default:
@@ -208,17 +268,79 @@ func neutralContentGroupEvents(
 	return append(events, completed), nil
 }
 
+// neutralTextDeltaEvents sends a text or refusal block as one delta, or as
+// several when it is longer than maxDeltaBytes. The pieces are deltas of the
+// same block, so the block's citations are not repeated. Raw, the citations a
+// server tool attached, rides on the first piece: that delta opens the block,
+// and the Messages encoder writes the block's start from it. Citations ride
+// on the last piece, because a stream checks URL citation offsets against the
+// text it has carried so far.
 func neutralTextDeltaEvents(
 	started llmprotocol.Event,
 	content llmprotocol.Content,
 	contentIndex int,
+	maxDeltaBytes int,
 ) []llmprotocol.Event {
 	delta := started
 	delta.Type = llmprotocol.EventOutputTextDelta
 	delta.ContentIndex = contentIndex
-	delta.Delta = content.Text
-	delta.Content = &content
-	return []llmprotocol.Event{delta}
+	pieces := textDeltaPieces(content.Text, maxDeltaBytes)
+	events := make([]llmprotocol.Event, len(pieces))
+	for index, piece := range pieces {
+		part := content
+		part.Text = piece
+		if index > 0 {
+			part.Raw = nil
+		}
+		if index < len(pieces)-1 {
+			part.Citations = nil
+		}
+		delta.Delta, delta.Content = piece, &part
+		events[index] = delta
+	}
+	return events
+}
+
+// textDeltaPieces cuts text into pieces of at most maxBytes bytes without
+// cutting a code point. A code point longer than maxBytes is its own piece.
+func textDeltaPieces(text string, maxBytes int) []string {
+	if maxBytes <= 0 || len(text) <= maxBytes {
+		return []string{text}
+	}
+	var pieces []string
+	for len(text) > maxBytes {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		if cut == 0 {
+			_, cut = utf8.DecodeRuneInString(text)
+		}
+		pieces = append(pieces, text[:cut])
+		text = text[cut:]
+	}
+	if text != "" {
+		pieces = append(pieces, text)
+	}
+	return pieces
+}
+
+// textDeltaFloor is a lower bound on the number of text deltas the response is
+// sent in at maxDeltaBytes: no delta holds more than maxDeltaBytes bytes or,
+// under a limit shorter than a code point, more than utf8.UTFMax.
+func textDeltaFloor(response llmprotocol.Response, maxDeltaBytes int) int {
+	if maxDeltaBytes <= 0 {
+		return 0
+	}
+	floor := 0
+	for _, output := range response.Output {
+		for _, content := range output.Content {
+			if content.Kind == llmprotocol.ContentText || content.Kind == llmprotocol.ContentRefusal {
+				floor += len(content.Text) / max(maxDeltaBytes, utf8.UTFMax)
+			}
+		}
+	}
+	return floor
 }
 
 func neutralReasoningDeltaEvents(
@@ -259,10 +381,13 @@ func neutralReasoningDeltaEvents(
 
 func neutralToolCallEvents(started, completed llmprotocol.Event, content llmprotocol.Content) ([]llmprotocol.Event, error) {
 	if content.ToolCall == nil {
-		return nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "tool_call_missing", "neutral tool call is missing", nil)
+		return nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "tool_call_missing", "tool call is missing", nil)
 	}
 	call := *content.ToolCall
-	started.ToolCall = &llmprotocol.ToolCall{ID: call.ID, Name: call.Name}
+	// The start names the call without its arguments, and keeps its kind: a
+	// Responses stream starts a custom tool call as custom_tool_call, and one
+	// started as function_call would not match its input deltas.
+	started.ToolCall = &llmprotocol.ToolCall{Kind: call.Kind, ID: call.ID, Name: call.Name, Namespace: call.Namespace}
 	completed.ToolCall = &call
 	delta := started
 	delta.Type = llmprotocol.EventToolCallDelta
