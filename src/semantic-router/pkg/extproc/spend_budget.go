@@ -47,7 +47,11 @@ type requestSpend struct {
 	model    string
 	hold     *spendbudget.Hold
 	estimate float64
-	charged  float64
+	// refusedHold is the reservation of a refused call while another vendor is
+	// asked in its place. The request pays for one of the two calls, so hold
+	// is only what the other vendor's may cost beyond it.
+	refusedHold *spendbudget.Hold
+	charged     float64
 	// metered counts the Router model calls already charged.
 	metered  int
 	unpriced int
@@ -176,8 +180,13 @@ func (r *OpenAIRouter) reserveDispatchSpend(ctx *RequestContext, model string, r
 		}
 		spend.add(0, 1)
 	}
-	hold, refusal := spendbudget.Process().Reserve(spend.limits, estimate)
+	more := estimate
+	if spend.refusedHold != nil {
+		more = max(estimate-spend.refusedHold.Estimate(), 0)
+	}
+	hold, refusal := spendbudget.Process().Reserve(spend.limits, more)
 	if refusal != nil {
+		refusal.Estimate = estimate
 		return spend.refused(refusal)
 	}
 	spend.hold, spend.estimate = hold, estimate
@@ -410,7 +419,8 @@ func (s *requestSpend) recheck(refusal *budgetRefusal) *budgetRefusal {
 
 func (s *requestSpend) settle(actual float64, settlement string) {
 	s.hold.Settle(actual)
-	s.hold = nil
+	s.refusedHold.Release()
+	s.hold, s.refusedHold = nil, nil
 	s.add(actual, 0)
 	status, _ := spendbudget.Process().Tightest(s.limits)
 	if s.report == nil {
@@ -420,23 +430,23 @@ func (s *requestSpend) settle(actual float64, settlement string) {
 	s.updateReport(status)
 }
 
-// reservation is the hold of the request's call in flight, nil without one.
-func (s *requestSpend) reservation() *spendbudget.Hold {
-	if s == nil {
-		return nil
+// setRefusedAside keeps the reservation of the request's refused call while
+// another vendor is asked in its place, until that vendor's call settles.
+func (s *requestSpend) setRefusedAside() {
+	if s != nil {
+		s.hold, s.refusedHold = nil, s.hold
 	}
-	return s.hold
 }
 
-// restore makes hold the request's reservation again, in place of that of a
-// retry that failed: the client gets the answer of the call hold covers.
-func (s *requestSpend) restore(hold *spendbudget.Hold) {
-	if s == nil || hold == nil || s.hold == hold {
+// takeRefusedBack makes the refused call the request's own again, since the
+// call sent in its place failed and the client gets the refusal.
+func (s *requestSpend) takeRefusedBack() {
+	if s == nil || s.refusedHold == nil {
 		return
 	}
 	s.hold.Release()
-	hold.Restore()
-	s.hold, s.estimate = hold, hold.Estimate()
+	s.hold, s.refusedHold = s.refusedHold, nil
+	s.estimate = s.hold.Estimate()
 	status, _ := spendbudget.Process().Tightest(s.limits)
 	s.setReport(status, s.estimate)
 }

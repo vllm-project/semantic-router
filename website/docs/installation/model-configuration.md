@@ -706,12 +706,15 @@ recipes:
   decision's candidate from another vendor, nearest in rung to the model
   that refused, and the client gets that answer: a buffered reply, and in
   standalone mode a stream that ends refused before its answer starts. A
-  fallback candidate's buffered refusal is asked again too, but never of a
-  candidate the request already tried. When the other vendor refuses as well,
-  the client gets its refusal, and when it fails, the first one. The request's
-  history goes to that model as to any other, so thinking another vendor's
-  model signed is projected as for a fallback. It has its own reasoning
-  settings too, whether or not a fallback is enabled.
+  candidate whose `circuit_breaker` is open is passed over. A fallback
+  candidate's buffered refusal is asked again too, but never of a candidate
+  the request already tried, and only within the chain's `max_attempts` and
+  `total_timeout`. When the other vendor refuses as well, the client gets its
+  refusal. When it fails, the client gets the first refusal, except of a
+  stream, which goes on to the next fallback candidate. The request's history
+  goes to the other vendor's model as to any other, so thinking another
+  vendor's model signed is projected as for a fallback. It has its own
+  reasoning settings too, whether or not a fallback is enabled.
 - **An answer starts with its reasoning.** Until then the client receives
   nothing, so the Router waits no longer than the model's first thinking block
   or reasoning item, even one whose text the provider leaves out.

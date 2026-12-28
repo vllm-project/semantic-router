@@ -1,6 +1,7 @@
 package fallback
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -207,8 +208,12 @@ func (cb *BackendCircuitBreaker) RecordSessionSuccessAt(backend, session string,
 	cb.recordSuccess(backend, session, 0, startedAt)
 }
 
+// countedToken is the token of an answer the breaker counted before, whose
+// success changes nothing again.
+const countedToken = math.MaxUint64
+
 func (cb *BackendCircuitBreaker) recordSuccess(backend, session string, token uint64, startedAt time.Time) {
-	if backend == "" {
+	if backend == "" || token == countedToken {
 		return
 	}
 	cb.mu.Lock()

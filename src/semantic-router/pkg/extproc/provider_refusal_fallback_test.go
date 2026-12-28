@@ -243,48 +243,157 @@ func TestAFailedRetryOfARefusalKeepsTheSessionOffItsVendor(t *testing.T) {
 	}
 }
 
+// withRunBudget prices the model that refuses, and the one that fails before
+// it, at 1000 per million tokens and the vendor asked instead at otherPrice,
+// under a budget of 1 for each session. A call that may write 256 tokens
+// reserves about 0.27 at 1000.
+func withRunBudget(otherPrice int) func(string) string {
+	return func(cfg string) string {
+		for model, price := range map[string]int{"fail-msg": 1000, "refuse-msg": 1000, "down-chat": otherPrice, "other-chat": otherPrice} {
+			name := "    - name: " + model + "\n"
+			cfg = strings.Replace(cfg, name, name+fmt.Sprintf("      pricing: {currency: USD, prompt_per_1m: %d, completion_per_1m: %d}\n", price, price), 1)
+		}
+		return strings.Replace(cfg, "    router_replay: {store_backend: memory}\n", "    router_replay: {store_backend: memory}\n    budgets: {currency: USD, run: {limit: 1}}\n", 1)
+	}
+}
+
 // A refusal the client gets after a retry of it failed is charged as one that
 // was never retried, whether the retry's vendor failed or the budget had no
-// room for it.
+// room for it. The request pays for one of the two calls, so a budget with
+// room for either has room for the retry.
 func TestAServedRefusalCostsTheSameAfterAFailedRetry(t *testing.T) {
-	// A call that may write 256 tokens reserves about 0.3 at 1000 per million.
-	budget := func(retryPrice int) func(string) string {
-		return func(cfg string) string {
-			for model, price := range map[string]int{"fail-msg": 1000, "refuse-msg": 1000, "down-chat": retryPrice} {
-				name := "    - name: " + model + "\n"
-				cfg = strings.Replace(cfg, name, name+fmt.Sprintf("      pricing: {currency: USD, prompt_per_1m: %d, completion_per_1m: %d}\n", price, price), 1)
-			}
-			return strings.Replace(cfg, "    router_replay: {store_backend: memory}\n", "    router_replay: {store_backend: memory}\n    budgets: {currency: USD, run: {limit: 1}}\n", 1)
-		}
+	routed, chain := "{model: refuse-msg}, {model: down-chat}", "{model: fail-msg}, {model: refuse-msg}, {model: down-chat}"
+	for _, test := range []struct {
+		name, models string
+		retryPrice   int
+		stream       bool
+		called       []string
+	}{
+		{"the vendor fails", routed, 500, false, []string{"refuse-model", "fail-model"}},
+		{"the vendor fails, a candidate's", chain, 500, false, []string{"fail-model", "refuse-model", "fail-model"}},
+		{"room for either call", routed, 3000, false, []string{"refuse-model", "fail-model"}},
+		{"room for either call, a candidate's", chain, 3000, false, []string{"fail-model", "refuse-model", "fail-model"}},
+		{"no room for the retry", routed, 10000, false, []string{"refuse-model"}},
+		{"no room for the retry, a candidate's", chain, 10000, false, []string{"fail-model", "refuse-model"}},
+		{"no room for the retry, a stream's", routed, 10000, true, []string{"refuse-model"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			eachDeployment(t, func(t *testing.T, h *servedModelHarness) {
+				ask := func() servedCall {
+					return h.send(t, "/v1/messages", messagesBody(t, test.stream, agentUserText("REFUSEDFALLBACK explain the check")), newSession())
+				}
+				retried := ask()
+				for index := range h.router.Config.Decisions {
+					h.router.Config.Decisions[index].OnRefusal = config.OnRefusalPass
+				}
+				passed := ask()
+				require.Equal(t, test.called, retried.called)
+				require.Contains(t, string(retried.body), `"stop_reason":"refusal"`)
+				require.NotNil(t, passed.record.CostAccounting.Budget.Charged)
+				require.InDelta(t, 0.203, *passed.record.CostAccounting.Budget.Charged, 1e-9, "200 tokens read and 3 written")
+				require.NotNil(t, retried.record.CostAccounting)
+				require.Equal(t, passed.record.CostAccounting.Budget, retried.record.CostAccounting.Budget)
+				require.Equal(t, passed.header.Get(headers.VSRBudgetRemaining), retried.header.Get(headers.VSRBudgetRemaining))
+			}, withRefusedFallback(test.models, switchVendor), withRunBudget(test.retryPrice))
+		})
 	}
-	for _, models := range []string{"{model: refuse-msg}, {model: down-chat}", "{model: fail-msg}, {model: refuse-msg}, {model: down-chat}"} {
-		for name, retryPrice := range map[string]int{"the vendor fails": 500, "no room for the retry": 10000} {
-			t.Run(name, func(t *testing.T) {
-				eachDeployment(t, func(t *testing.T, h *servedModelHarness) {
-					ask := func() servedCall {
-						return h.send(t, "/v1/messages", messagesBody(t, false, agentUserText("REFUSEDFALLBACK explain the check")), newSession())
-					}
-					retried := ask()
-					for index := range h.router.Config.Decisions {
-						h.router.Config.Decisions[index].OnRefusal = config.OnRefusalPass
-					}
-					passed := ask()
-					require.Contains(t, string(retried.body), `"stop_reason":"refusal"`)
-					require.NotNil(t, passed.record.CostAccounting.Budget.Charged)
-					require.InDelta(t, 0.203, *passed.record.CostAccounting.Budget.Charged, 1e-9, "200 tokens read and 3 written")
-					require.Equal(t, passed.record.CostAccounting.Budget, retried.record.CostAccounting.Budget)
-					require.Equal(t, passed.header.Get(headers.VSRBudgetRemaining), retried.header.Get(headers.VSRBudgetRemaining))
-				}, withRefusedFallback(models, switchVendor), budget(retryPrice))
-			})
+}
+
+// Another vendor's answer in place of a refusal is charged alone, and ends the
+// refused call's reservation with its own.
+func TestAnAnswerInPlaceOfARefusalIsChargedAlone(t *testing.T) {
+	for _, models := range []string{"{model: refuse-msg}, {model: other-chat}", "{model: fail-msg}, {model: refuse-msg}, {model: other-chat}"} {
+		for _, price := range []int{500, 1500} {
+			eachDeployment(t, func(t *testing.T, h *servedModelHarness) {
+				call := h.send(t, "/v1/messages", messagesBody(t, false, agentUserText("REFUSEDFALLBACK explain the check")), newSession())
+				require.Contains(t, string(call.body), "ok from chat-only")
+				budget := call.record.CostAccounting.Budget
+				require.NotNil(t, budget.Charged)
+				require.NotNil(t, call.record.ActualCost)
+				require.InDelta(t, *call.record.ActualCost, *budget.Charged, 1e-9)
+				require.InDelta(t, 1-*budget.Charged, budget.Remaining, 1e-9, "a reservation outlived its call")
+			}, withRefusedFallback(models, switchVendor), withRunBudget(price))
 		}
 	}
 }
 
-// A refused candidate's backend answered, so the retry settles the half-open
-// probe its circuit breaker admitted the call as.
-func TestARefusedFallbackCandidateSettlesItsCircuitProbe(t *testing.T) {
-	policy := fallback.DefaultEnabledPolicy()
-	policy.CircuitBreaker = fallback.CircuitBreakerConfig{ConsecutiveFailures: 1, MinDistinctSessions: 1, HalfOpenProbes: 1, CooldownPeriod: time.Millisecond}
+// chainBreaker is the circuit breaker h's fallback asks.
+func chainBreaker(h *servedModelHarness) *fallback.BackendCircuitBreaker {
+	if recipe := h.router.RecipeFallbackOrchestrators["agent"]; recipe != nil {
+		return recipe.CircuitBreaker()
+	}
+	return h.router.FallbackOrchestrator.CircuitBreaker()
+}
+
+// In place of a refusal, only a vendor the fallback could call next is asked:
+// one whose circuit breaker is closed, while max_attempts leaves the chain a
+// call. With none, the client gets the refusal, and a routed model's leaves no
+// fallback in the audit.
+func TestARefusalIsAskedOnlyOfAVendorTheFallbackMayCall(t *testing.T) {
+	chain, routed := "{model: fail-msg}, {model: refuse-msg}, {model: other-chat}", "{model: refuse-msg}, {model: other-chat}"
+	for _, test := range []struct {
+		name, models string
+		maxAttempts  int
+		open         bool
+		stream       bool
+		called       []string
+		outcome      string
+	}{
+		{"no attempt left", chain, 2, false, false, []string{"fail-model", "refuse-model"}, refusalNoOtherVendor},
+		{"breaker open", chain, 3, true, false, []string{"fail-model", "refuse-model"}, refusalNoOtherVendor},
+		{"breaker open, skipped by the chain", "{model: fail-msg}, {model: other-chat}, {model: refuse-msg}", 3, true, false, []string{"fail-model", "refuse-model"}, refusalNoOtherVendor},
+		{"breaker open, a vendor after it", chain + ", {model: main-model}", 3, true, false, []string{"fail-model", "refuse-model", "main-model"}, refusalRetried},
+		{"breaker open, the routed model", routed, 3, true, false, []string{"refuse-model"}, refusalNoOtherVendor},
+		{"breaker open, the routed model's stream", routed, 3, true, true, []string{"refuse-model"}, refusalNoOtherVendor},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			asked := func(t *testing.T, h *servedModelHarness) {
+				for index := range h.router.Config.Decisions {
+					if policy := h.router.Config.Decisions[index].Fallback; policy != nil {
+						policy.MaxAttempts = test.maxAttempts
+					}
+				}
+				for range 3 {
+					if test.open {
+						chainBreaker(h).RecordFailure("other-chat_fake-other-chat")
+					}
+				}
+				outcomes := metrics.ProviderRefusals.WithLabelValues("refuse-msg", test.outcome)
+				before := testutil.ToFloat64(outcomes)
+				call := h.send(t, "/v1/messages", messagesBody(t, test.stream, agentUserText("REFUSEDFALLBACK explain the check")))
+				require.Equal(t, http.StatusOK, call.status)
+				require.Equal(t, test.called, call.called)
+				require.InDelta(t, 1, testutil.ToFloat64(outcomes)-before, 0)
+				if len(test.called) == 1 {
+					require.Empty(t, fallbackOutcomes(call.record))
+				} else {
+					require.Len(t, auditedAttempts(t, call), len(test.called))
+				}
+			}
+			models := withRefusedFallback(test.models, switchVendor)
+			if test.stream {
+				// Behind Envoy, a stream's refusal is not asked again.
+				asked(t, newServedModelHarness(t, models))
+				return
+			}
+			eachDeployment(t, asked, models)
+		})
+	}
+}
+
+// A vendor that fails when it is asked in place of a refused stream is not
+// asked again: the request's fallback goes on to the next candidate.
+func TestAVendorThatFailsInPlaceOfARefusalIsNotAskedAgain(t *testing.T) {
+	h := newServedModelHarness(t, withRefusedFallback("{model: refuse-msg}, {model: down-chat}, {model: main-model}", switchVendor))
+	call := h.send(t, "/v1/messages", messagesBody(t, true, agentUserText("REFUSEDFALLBACK explain the check")))
+	require.Equal(t, http.StatusOK, call.status)
+	require.Equal(t, []string{"refuse-model", "fail-model", "main-model"}, call.called)
+}
+
+// refusedChain is a request that switches vendor on a refusal, with candidates
+// of three vendors, and the router that serves it.
+func refusedChain(t *testing.T, policy fallback.FallbackPolicy) (*OpenAIRouter, *RequestContext) {
+	t.Helper()
 	router, cfg := setupFallbackTestRouter(t, policy)
 	names := []string{"model-primary", "model-fallback-2", "model-fallback-1"}
 	for index, publisher := range []string{"OpenAI", "Anthropic", "Google"} {
@@ -294,16 +403,62 @@ func TestARefusedFallbackCandidateSettlesItsCircuitProbe(t *testing.T) {
 	}
 	ctx := testFallbackRequestContext("model-primary", names)
 	ctx.VSRSelectedDecision = &config.Decision{Name: "refused", OnRefusal: config.OnRefusalSwitchVendor, ModelRefs: ctx.VSREligibleModelRefs}
+	return router, ctx
+}
+
+// In the standalone gateway as behind Envoy, a refused candidate's retry runs
+// in what total_timeout leaves the chain: once that is spent, no vendor is
+// asked.
+func TestARefusedFallbackCandidateKeepsToTheTotalTimeout(t *testing.T) {
+	policy := fallback.DefaultEnabledPolicy()
+	for _, test := range []struct {
+		name    string
+		elapsed time.Duration
+		asked   []string
+	}{
+		{"time left", 0, []string{"model-fallback-1"}},
+		{"none left", policy.TotalTimeout, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			router, ctx := refusedChain(t, policy)
+			ctx.ProcessingStartTime = time.Now().Add(-test.elapsed)
+			dispatch, err := router.resolveProviderDispatch("model-fallback-2", "", false)
+			require.NoError(t, err)
+			ensureFallbackRecord(router.FallbackOrchestrator, ctx, "model-primary")
+			ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: &fallbackCandidate{model: "model-fallback-2", dispatch: dispatch}, status: http.StatusOK}
+			var asked []string
+			router.fallbackCaller = func(callCtx context.Context, model string, body []byte, header map[string]string) ([]byte, int, error) {
+				asked = append(asked, model)
+				return refusingCaller("model-fallback-2")(callCtx, model, body, header)
+			}
+			answer := router.retryRefusedAnswer(ctx, &llmprotocol.Response{StopReason: llmprotocol.StopContentFilter})
+			require.Equal(t, test.asked, asked)
+			require.Equal(t, test.asked != nil, answer != nil)
+		})
+	}
+}
+
+// A refused candidate's backend answered, so the retry settles the half-open
+// probe its circuit breaker admitted the call as, and the vendor asked instead
+// is a probe of its own.
+func TestARefusedFallbackCandidateSettlesItsCircuitProbe(t *testing.T) {
+	policy := fallback.DefaultEnabledPolicy()
+	policy.CircuitBreaker = fallback.CircuitBreakerConfig{ConsecutiveFailures: 1, MinDistinctSessions: 1, HalfOpenProbes: 1, CooldownPeriod: time.Millisecond}
+	router, ctx := refusedChain(t, policy)
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
 	router.fallbackCaller = refusingCaller("model-fallback-2")
 
-	breaker := router.FallbackOrchestrator.CircuitBreaker()
-	breaker.RecordFailure("backend-fallback-2")
-	require.Equal(t, fallback.StateOpen, breaker.GetState("backend-fallback-2"))
+	breaker, backends := router.FallbackOrchestrator.CircuitBreaker(), []string{"backend-fallback-2", "backend-fallback-1"}
+	for _, backend := range backends {
+		breaker.RecordFailure(backend)
+		require.Equal(t, fallback.StateOpen, breaker.GetState(backend))
+	}
 	time.Sleep(2 * time.Millisecond)
 	require.NotNil(t, router.handleUpstreamTransportError([]byte(`{"error":{"message":"unavailable"}}`), ctx).GetImmediateResponse())
 	require.Equal(t, "model-fallback-1", ctx.VSRSelectedModel)
-	require.Equal(t, fallback.StateClosed, breaker.GetState("backend-fallback-2"))
+	for _, backend := range backends {
+		require.Equal(t, fallback.StateClosed, breaker.GetState(backend), backend)
+	}
 }
 
 // A refused candidate's answer counts on its circuit breaker once, when it
@@ -311,11 +466,7 @@ func TestARefusedFallbackCandidateSettlesItsCircuitProbe(t *testing.T) {
 // meantime counted.
 func TestARefusedFallbackCandidateCountsOnItsCircuitOnce(t *testing.T) {
 	eachDeployment(t, func(t *testing.T, h *servedModelHarness) {
-		orch := h.router.FallbackOrchestrator
-		if recipe := h.router.RecipeFallbackOrchestrators["agent"]; recipe != nil {
-			orch = recipe
-		}
-		breaker, backend := orch.CircuitBreaker(), "refuse-msg_fake-refuse-msg"
+		breaker, backend := chainBreaker(h), "refuse-msg_fake-refuse-msg"
 		h.router.fallbackCaller = func(_ context.Context, model string, _ []byte, _ map[string]string) ([]byte, int, error) {
 			if model == "refuse-msg" {
 				return []byte(anthropicRefusal), http.StatusOK, nil

@@ -101,6 +101,9 @@ func (o *Orchestrator) EvaluateAttempt(
 	// The admission token belongs to this attempt regardless of its outcome; a
 	// client error or cancellation must not leave a half-open probe claimable.
 	token := exec.takeCircuitToken(attempt.Backend)
+	if attempt.SuccessCounted {
+		token = countedToken
+	}
 
 	// 1. Success case
 	if classification.Reason == "success" && attempt.Error == nil {
@@ -108,9 +111,7 @@ func (o *Orchestrator) EvaluateAttempt(
 		exec.Attempts = append(exec.Attempts, attempt)
 		exec.SelectedModel = attempt.Model
 		exec.FinalStatus = "succeeded"
-		if !attempt.SuccessCounted {
-			o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionKey, token)
-		}
+		o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionKey, token)
 		CorrelateExecution(exec)
 		return EvaluationResult{
 			CanFallback:  false,
@@ -207,9 +208,8 @@ func (o *Orchestrator) EvaluateAttempt(
 		}
 	}
 
-	// Safety Gate F: Attempt budget. It counts the candidates' calls, so the
-	// routed model's same-model retry leaves a failed chain its fallback.
-	if exec.candidateAttempts() >= o.policy.MaxAttempts {
+	// Safety Gate F: Attempt budget.
+	if !o.AttemptsLeft(exec) {
 		exec.FinalStatus = "max_attempts_exceeded"
 		return EvaluationResult{
 			CanFallback:  false,
@@ -256,6 +256,13 @@ func (o *Orchestrator) EvaluateAttempt(
 		TriggerClass: classification.TriggerClass,
 		Reason:       classification.Reason,
 	}
+}
+
+// AttemptsLeft reports whether max_attempts leaves the chain another call. It
+// counts the candidates' calls, so the routed model's same-model retry leaves
+// a failed chain its fallback.
+func (o *Orchestrator) AttemptsLeft(exec *ExecutionRecord) bool {
+	return exec.candidateAttempts() < o.policy.MaxAttempts
 }
 
 // SelectNextCandidateIndex chooses the index of the next unvisited candidate strictly from the hard-eligible list.
