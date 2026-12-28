@@ -70,6 +70,10 @@ def commands(target: str, output: Path) -> list[list[str]]:
         return [
             ["make", target, f"AGENT_PLUGINS_TEST_REPORT={output / 'plugin-tests.log'}"]
         ]
+    if target == "test-client-matrix":
+        return [
+            ["make", target, f"CLIENT_MATRIX_REPORT={output / 'client-matrix.json'}"]
+        ]
     if target == "model-runtime-test":
         return [
             ["make", "model-runtime-install"],
