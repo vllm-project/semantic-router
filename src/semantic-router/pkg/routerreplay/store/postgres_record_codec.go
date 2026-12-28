@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 func nullableIntArg(value *int) interface{} {
@@ -33,6 +34,15 @@ func emptyStringSQL(s string) interface{} {
 		return nil
 	}
 	return s
+}
+
+// nullableJSONArg maps empty or nil encoded JSON bytes to untyped nil so
+// lib/pq binds SQL NULL rather than a typed-nil []byte.
+func nullableJSONArg(b []byte) interface{} {
+	if len(b) == 0 {
+		return nil
+	}
+	return b
 }
 
 func assignUsageCostFields(
@@ -101,19 +111,26 @@ func marshalReplayOptionalJSON(value interface{}) ([]byte, error) {
 	if value == nil {
 		return nil, nil
 	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface, reflect.Func, reflect.Chan:
+		if v.IsNil() {
+			return nil, nil
+		}
+	}
 	return json.Marshal(value)
 }
 
 // marshalPostgresUsageCostJSON encodes the JSONB columns a usage update
 // writes: the provider prompt-cache accounting and the cost accounting.
 func marshalPostgresUsageCostJSON(usage UsageCost) ([]byte, []byte, error) {
-	providerCache, err := json.Marshal(usage.ProviderCache)
+	providerCache, err := marshalReplayOptionalJSON(usage.ProviderCache)
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal provider cache accounting: %w", err)
 	}
-	costAccounting, err := json.Marshal(usage.CostAccounting)
+	costAccounting, err := marshalReplayOptionalJSON(usage.CostAccounting)
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal cost accounting: %w", err)
 	}
-	return providerCache, costAccounting, nil
+	return sanitizePostgresJSON(providerCache), sanitizePostgresJSON(costAccounting), nil
 }

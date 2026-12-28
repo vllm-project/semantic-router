@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -116,7 +117,19 @@ type agentTurn struct {
 // session decision as a dispatched request does.
 func routeAgentTurn(t *testing.T, router *OpenAIRouter, session string, messages []map[string]any) agentTurn {
 	t.Helper()
-	body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "max_tokens": 64, "messages": messages})
+	return routeAgentRequest(t, router, session, messages, nil, nil)
+}
+
+// routeAgentRequest is routeAgentTurn for a request with tools and headers.
+func routeAgentRequest(
+	t *testing.T, router *OpenAIRouter, session string, messages, tools []map[string]any, extra map[string]string,
+) agentTurn {
+	t.Helper()
+	wire := map[string]any{"model": "vllm-sr/auto", "max_tokens": 64, "messages": messages}
+	if len(tools) > 0 {
+		wire["tools"] = tools
+	}
+	body := mustToolLoopJSON(t, wire)
 	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.AnthropicMessagesV1, body)
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +139,7 @@ func routeAgentTurn(t *testing.T, router *OpenAIRouter, session string, messages
 		Headers:         map[string]string{"x-vsr-session-id": session},
 		SemanticRequest: &request,
 	}
+	maps.Copy(ctx.Headers, extra)
 	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(&request), ctx)
 	if err != nil {
 		t.Fatalf("performDecisionEvaluation() error = %v", err)
@@ -133,6 +147,7 @@ func routeAgentTurn(t *testing.T, router *OpenAIRouter, session string, messages
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		t.Fatal(err)
 	}
+	router.commitHandoff(ctx)
 	return agentTurn{decision: decision, model: model, ctx: ctx}
 }
 

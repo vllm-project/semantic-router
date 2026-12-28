@@ -549,6 +549,52 @@ def span_runtime(
     runtime.stop()
 
 
+def _same(mine: Any, reference: Any) -> bool:
+    """Two reads (probabilities, and a pointer's token probabilities) within rounding."""
+    if isinstance(mine, (list, tuple)):
+        return len(mine) == len(reference) and all(
+            _same(a, b) for a, b in zip(mine, reference, strict=True)
+        )
+    if mine is None or reference is None:
+        return mine is reference
+    return math.isclose(mine, reference, abs_tol=1e-5)
+
+
+@pytest.mark.parametrize("blocks", [1, 3])
+def test_a_split_request_reads_its_extensions_the_same(
+    runtime: Runtime, blocks: int
+) -> None:
+    """Core questions, pointers and adapters over several forwards: each state encoded once and its reads kept."""
+    model = runtime.lookup(None).model
+    prepared = mobius_media.prepare(STATE, QUESTIONS, None, ROLES, model.control_tokens)
+    items = list(model._plan(prepared, QUESTIONS, STATE).items)
+    whole = model.run(items)
+    longest = max(len(item.block) for item in items)
+    budget = len(items[-1].state.ids) + blocks * longest
+    split = model.context_split(items, budget)
+    assert split is not None and len(split) > 1
+    values: list[Any] = [None] * len(items)
+    for indices, _ in split:
+        for index, value in zip(
+            indices, model.run([items[i] for i in indices]), strict=True
+        ):
+            values[index] = value
+    assert all(_same(a, b) for a, b in zip(values, whole, strict=True))
+
+
+def test_a_split_request_reads_a_forked_state_the_same(span_runtime: Any) -> None:
+    """A forked type's states are its own encoding, kept apart from the plain one."""
+    _, _, runtime = span_runtime
+    model = runtime.lookup(None).model
+    prepared = mobius_media.prepare(
+        SPAN_STATE, SPAN_QUESTIONS, None, None, model.control_tokens
+    )
+    items = list(model._plan(prepared, SPAN_QUESTIONS, SPAN_STATE).items)
+    whole = model.run(items)
+    alone = [model.run([item])[0] for item in items]
+    assert all(_same(a, b) for a, b in zip(alone, whole, strict=True))
+
+
 def test_a_forked_span_answers_as_its_branches_alone(span_runtime: Any) -> None:
     """A forked span package's branches read their own encoding of the state, its adapter on the state's rows
     from layer L - K up, as each branch's row alone reads with the adapter there (the release's forked pass).
