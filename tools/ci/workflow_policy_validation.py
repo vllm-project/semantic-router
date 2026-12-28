@@ -19,6 +19,15 @@ LOCAL_WORKFLOW_PREFIX = "./.github/workflows/"
 REQUIRED_APPROVAL_CONDITION = "#approved-reviews-by >= 2"
 RELEASE_IMAGES = set(PRODUCTION_RELEASE_IMAGES)
 STATUS_PUBLISHER_TIMEOUT_MINUTES = 5
+STATUS_PUBLISHER_SCRIPTS = (
+    "tools/ci/manual_ci.py",
+    "tools/ci/manual_ci_feedback.py",
+    "tools/ci/pr_ci_events.py",
+    "tools/ci/pr_ci_pending.py",
+    "tools/ci/pr_ci_shared.py",
+    "tools/ci/pr_ci_status.py",
+    "tools/ci/pr_ci_status_suites.py",
+)
 PR_EXECUTION_NAME = (
     "${{ needs.ci.outputs.publisher_ready == 'true' "
     "&& 'CI Execution' || 'PR Gate' }}"
@@ -177,8 +186,13 @@ def validate_status_publisher(
         ) != {
             "ref": "${{ github.sha }}",
             "persist-credentials": False,
+            "sparse-checkout-cone-mode": False,
+            "sparse-checkout": "\n".join(STATUS_PUBLISHER_SCRIPTS),
         }:
-            errors.append("ci-status.yml must never check out or execute PR contents")
+            errors.append(
+                f"ci-status.yml {name} must use a sparse checkout of the trusted "
+                "publisher scripts and must never check out or execute PR contents"
+            )
         if [step.get("run") for step in steps[1:]] != commands[name]:
             errors.append(
                 "ci-status.yml must use only the trusted publisher entrypoint"

@@ -40,8 +40,14 @@ jobs:
     steps:
       - name: Check out trusted default-branch code
         uses: actions/checkout@v4
-        with:
+        with: &lifecycle-checkout
           ref: main
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |-
+            tools/ci/community_lifecycle.py
+            tools/ci/community_lifecycle_github.py
+            tools/ci/community_lifecycle_policy.py
+            tools/ci/community_reviewers.py
 
       - name: Synchronize PR state, owner, and milestone
         env:
@@ -66,8 +72,7 @@ jobs:
     steps:
       - name: Check out trusted default-branch code
         uses: actions/checkout@v4
-        with:
-          ref: main
+        with: *lifecycle-checkout
 
       - name: Reconcile the pull request queue
         env:
@@ -89,8 +94,7 @@ jobs:
     steps:
       - name: Check out trusted default-branch code
         uses: actions/checkout@v4
-        with:
-          ref: main
+        with: *lifecycle-checkout
 
       - name: Strip delivery-state labels from closed issues
         env:
@@ -113,8 +117,7 @@ jobs:
     steps:
       - name: Check out trusted default-branch code
         uses: actions/checkout@v4
-        with:
-          ref: main
+        with: *lifecycle-checkout
 
       - name: Accept issues whose /accept reconciliation was missed
         env:
