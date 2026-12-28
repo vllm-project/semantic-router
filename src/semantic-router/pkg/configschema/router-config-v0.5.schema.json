@@ -1776,6 +1776,15 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "ContextHistoryConfig": {
+      "properties": {
+        "select_turns": {
+          "$ref": "#/$defs/ContextTurnSelectionConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "ContextInjectionConfig": {
       "properties": {
         "mode": {
@@ -1808,6 +1817,9 @@
             "$ref": "#/$defs/ContextSource"
           },
           "type": "array"
+        },
+        "history": {
+          "$ref": "#/$defs/ContextHistoryConfig"
         },
         "compress": {
           "$ref": "#/$defs/ContextCompressConfig"
@@ -1907,6 +1919,121 @@
       "required": [
         "type"
       ]
+    },
+    "ContextTurnSelectionConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "strategy": {
+          "type": "string",
+          "enum": [
+            "relevance",
+            "recency",
+            "full"
+          ]
+        },
+        "max_history_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_prior_turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_recent_turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conflict_policy": {
+          "type": "string",
+          "enum": [
+            "strict",
+            "relax_min_recency",
+            "drop_eligible"
+          ]
+        },
+        "continuity": {
+          "type": "string",
+          "enum": [
+            "enabled",
+            "disabled"
+          ]
+        },
+        "failure_mode": {
+          "type": "string",
+          "enum": [
+            "fail_open",
+            "fail_closed"
+          ]
+        },
+        "scoring": {
+          "$ref": "#/$defs/ContextTurnSelectionScoringConfig"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ContextTurnSelectionScoringConfig": {
+      "properties": {
+        "relevance_weight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "recency_weight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "continuity_weight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "scorer_fallback": {
+          "type": "string",
+          "enum": [
+            "lexical",
+            "fail"
+          ]
+        },
+        "max_history_turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_candidate_turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_turn_text_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_query_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_scored_turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_scoring_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_continuity_anchors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scoring_timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "ContextWindowConfig": {
       "properties": {

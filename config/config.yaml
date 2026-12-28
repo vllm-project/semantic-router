@@ -1298,6 +1298,30 @@ recipes:
               enabled: true
               sources:
                 - type: memory
+              history:
+                select_turns:
+                  enabled: false
+                  strategy: relevance
+                  max_history_tokens: 0
+                  max_prior_turns: 0
+                  min_recent_turns: 1
+                  conflict_policy: strict
+                  continuity: enabled
+                  failure_mode: fail_open
+                  scoring:
+                    relevance_weight: 0.55
+                    recency_weight: 0.20
+                    continuity_weight: 0.25
+                    scorer_fallback: lexical
+                    max_history_turns: 256
+                    max_candidate_turns: 64
+                    max_turn_text_bytes: 4096
+                    max_query_bytes: 2048
+                    max_scored_turns: 32
+                    max_scoring_bytes: 65536
+                    max_continuity_anchors: 3
+                    scoring_timeout_ms: 50
+                    timeout_ms: 100
               compress:
                 mode: auto
                 targets:

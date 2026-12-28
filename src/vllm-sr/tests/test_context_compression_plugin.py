@@ -96,3 +96,54 @@ class TestContextCompressConfig:
     def test_current_user_rejects_unsupported_modes(self, mode):
         with pytest.raises(PydanticValidationError):
             _compress(targets={"current_user": {"mode": mode}})
+
+
+class TestContextHistoryTurnSelectionConfig:
+    def test_select_turns_with_shared_budget_alone(self):
+        config = ContextPluginConfig(
+            enabled=True,
+            history={
+                "select_turns": {
+                    "enabled": True,
+                    "strategy": "relevance",
+                    "max_history_tokens": 2048,
+                    "max_prior_turns": 4,
+                    "min_recent_turns": 0,
+                    "conflict_policy": "relax_min_recency",
+                    "continuity": "enabled",
+                    "failure_mode": "fail_closed",
+                    "scoring": {
+                        "relevance_weight": 0.6,
+                        "recency_weight": 0.15,
+                        "continuity_weight": 0.25,
+                        "max_history_turns": 128,
+                        "timeout_ms": 80,
+                    },
+                }
+            },
+            budget={"max_tokens": "auto", "reserve_output_tokens": 512},
+        )
+        assert config.history.select_turns.enabled is True
+        assert config.history.select_turns.min_recent_turns == 0
+        assert config.history.select_turns.scoring.timeout_ms == 80
+        assert config.budget.reserve_output_tokens == 512
+
+    def test_rejects_invalid_turn_bounds_and_extra_fields(self):
+        with pytest.raises(
+            PydanticValidationError, match="min_recent_turns .* exceeds max_prior_turns"
+        ):
+            ContextPluginConfig(
+                enabled=True,
+                history={
+                    "select_turns": {
+                        "enabled": True,
+                        "max_prior_turns": 2,
+                        "min_recent_turns": 3,
+                    }
+                },
+            )
+        with pytest.raises(PydanticValidationError, match="Extra inputs"):
+            ContextPluginConfig(
+                enabled=True,
+                history={"select_turns": {"enabled": True, "unknown": 1}},
+            )

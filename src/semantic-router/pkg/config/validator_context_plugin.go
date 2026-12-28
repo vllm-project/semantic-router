@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 )
@@ -27,14 +28,15 @@ var (
 )
 
 // validateContextPlugin checks a decision's enabled context plugin, whose
-// configuration is at path: its sources and their match blocks, compress
-// and its match block, the budget compress keeps and the injection mode.
+// configuration is at path: its sources and their match blocks, history
+// selection, compress and its match block, the budget they keep and the
+// injection mode.
 func validateContextPlugin(cfg *RouterConfig, path string, plugin *ContextPluginConfig) error {
 	if !plugin.Enabled {
 		return nil
 	}
-	if len(plugin.Sources) == 0 && plugin.Compress == nil {
-		return fmt.Errorf("%s: an enabled context plugin retrieves sources, compresses the request or both; write sources or compress, or set enabled: false", path)
+	if len(plugin.Sources) == 0 && plugin.Compress == nil && !plugin.SelectsTurns() {
+		return fmt.Errorf("%s: an enabled context plugin retrieves sources, compresses the request or both; write sources, history.select_turns or compress, or set enabled: false", path)
 	}
 	seen := make(map[string]bool, len(plugin.Sources))
 	for index := range plugin.Sources {
@@ -47,6 +49,11 @@ func validateContextPlugin(cfg *RouterConfig, path string, plugin *ContextPlugin
 			return fmt.Errorf("%s: a context plugin has at most one %s source; a hybrid rag backend combines two backends", at, source.Type)
 		}
 		seen[source.Type] = true
+	}
+	if plugin.History != nil {
+		if err := validateContextHistory(path+".history", plugin.History); err != nil {
+			return err
+		}
 	}
 	if plugin.Compress != nil {
 		if err := validateContextCompress(cfg, path+".compress", plugin.Compress); err != nil {
@@ -65,6 +72,78 @@ func validateContextPlugin(cfg *RouterConfig, path string, plugin *ContextPlugin
 		case len(plugin.Sources) == 0:
 			return fmt.Errorf("%s.injection places what the sources retrieve; add a source or remove injection", path)
 		}
+	}
+	return nil
+}
+
+func validateContextHistory(path string, history *ContextHistoryConfig) error {
+	if history == nil || history.SelectTurns == nil {
+		return nil
+	}
+	return validateContextTurnSelection(path+".select_turns", history.SelectTurns)
+}
+
+func validateContextTurnSelection(path string, cfg *ContextTurnSelectionConfig) error {
+	switch cfg.EffectiveStrategy() {
+	case TurnSelectionStrategyRelevance, TurnSelectionStrategyRecency, TurnSelectionStrategyFull:
+	default:
+		return fmt.Errorf("%s.strategy must be relevance, recency or full", path)
+	}
+	switch cfg.EffectiveConflictPolicy() {
+	case TurnSelectionConflictStrict, TurnSelectionConflictRelaxMinRecency, TurnSelectionConflictDropEligible:
+	default:
+		return fmt.Errorf("%s.conflict_policy must be strict, relax_min_recency or drop_eligible", path)
+	}
+	switch cfg.EffectiveContinuity() {
+	case TurnSelectionContinuityEnabled, TurnSelectionContinuityDisabled:
+	default:
+		return fmt.Errorf("%s.continuity must be enabled or disabled", path)
+	}
+	switch cfg.EffectiveFailureMode() {
+	case ContextCompressionFailureOpen, ContextCompressionFailureClosed:
+	default:
+		return fmt.Errorf("%s.failure_mode must be fail_open or fail_closed", path)
+	}
+	if cfg.MaxHistoryTokens < 0 || cfg.MaxPriorTurns < 0 || cfg.EffectiveMinRecentTurns() < 0 {
+		return fmt.Errorf("%s: budget bounds cannot be negative", path)
+	}
+	if cfg.MaxPriorTurns > 0 && cfg.EffectiveMinRecentTurns() > cfg.MaxPriorTurns {
+		return fmt.Errorf("%s.min_recent_turns (%d) exceeds max_prior_turns (%d)", path, cfg.EffectiveMinRecentTurns(), cfg.MaxPriorTurns)
+	}
+	if cfg.Scoring != nil {
+		return validateContextTurnSelectionScoring(path+".scoring", cfg.Scoring)
+	}
+	return nil
+}
+
+func validateContextTurnSelectionScoring(path string, scoring *ContextTurnSelectionScoringConfig) error {
+	switch scoring.EffectiveScorerFallback() {
+	case TurnSelectionScorerFallbackLexical, TurnSelectionScorerFallbackFail:
+	default:
+		return fmt.Errorf("%s.scorer_fallback must be lexical or fail", path)
+	}
+	for _, entry := range []struct {
+		name  string
+		value *float64
+	}{
+		{name: "relevance_weight", value: scoring.RelevanceWeight},
+		{name: "recency_weight", value: scoring.RecencyWeight},
+		{name: "continuity_weight", value: scoring.ContinuityWeight},
+	} {
+		if entry.value != nil && (math.IsNaN(*entry.value) || math.IsInf(*entry.value, 0) || *entry.value < 0) {
+			return fmt.Errorf("%s.%s must be finite and non-negative", path, entry.name)
+		}
+	}
+	if scoring.MaxHistoryTurns < 0 ||
+		scoring.MaxCandidateTurns < 0 ||
+		scoring.MaxTurnTextBytes < 0 ||
+		scoring.MaxQueryBytes < 0 ||
+		scoring.MaxScoredTurns < 0 ||
+		scoring.MaxScoringBytes < 0 ||
+		scoring.MaxContinuityAnchors < 0 ||
+		scoring.ScoringTimeoutMs < 0 ||
+		scoring.TimeoutMs < 0 {
+		return fmt.Errorf("%s: scoring limits cannot be negative", path)
 	}
 	return nil
 }
@@ -194,10 +273,10 @@ func validateContextCompressShape(path string, compress *ContextCompressConfig) 
 }
 
 func validateContextBudget(path string, plugin *ContextPluginConfig) error {
-	if plugin.Compress == nil {
-		return fmt.Errorf("%s bounds the request compress produces; add compress or remove budget", path)
+	if plugin.Compress == nil && !plugin.SelectsTurns() {
+		return fmt.Errorf("%s bounds the request compress produces; add compress, enable history.select_turns or remove budget", path)
 	}
-	if !plugin.Compress.CompressesRequest() {
+	if plugin.Compress != nil && !plugin.Compress.CompressesRequest() && !plugin.SelectsTurns() {
 		return fmt.Errorf("%s bounds the request compress produces, and a compress block with only signals leaves the request whole; set compress.mode: auto or remove budget", path)
 	}
 	if limit := plugin.Budget.MaxTokens; limit != nil && !limit.Auto && limit.Value == 0 {

@@ -63,7 +63,7 @@ func TestContextPluginValidation(t *testing.T) {
 		}, "p.sources[1].match.recall.method: a memory source recalls with embedding only"},
 		"hybrid mode alone":     {func(p *ContextPluginConfig) { p.Sources[1].HybridSearch = false }, "p.sources[1].hybrid_mode fuses the scores of hybrid_search"},
 		"unknown hybrid mode":   {func(p *ContextPluginConfig) { p.Sources[1].HybridMode = "rerank" }, `p.sources[1].hybrid_mode "rerank" is not supported`},
-		"budget alone":          {func(p *ContextPluginConfig) { p.Compress = nil }, "p.budget bounds the request compress produces; add compress or remove budget"},
+		"budget alone":          {func(p *ContextPluginConfig) { p.Compress = nil }, "p.budget bounds the request compress produces; add compress, enable history.select_turns or remove budget"},
 		"zero max tokens":       {func(p *ContextPluginConfig) { p.Budget.MaxTokens = tokenLimit(0) }, "p.budget.max_tokens must be at least 1, or auto"},
 		"injection alone":       {func(p *ContextPluginConfig) { p.Sources = nil }, "p.injection places what the sources retrieve"},
 		"unknown injection":     {func(p *ContextPluginConfig) { p.Injection.Mode = "user_message" }, "p.injection.mode must be tool_role or system_prompt"},
@@ -90,6 +90,114 @@ func TestContextPluginValidation(t *testing.T) {
 	disabled.Enabled, disabled.Sources[0].Backend = false, "mcp"
 	if err := validateContextPlugin(cfg, "p", disabled); err != nil {
 		t.Fatalf("a disabled plugin is not checked: %v", err)
+	}
+}
+
+func TestContextPluginHistoryTurnSelectionValidation(t *testing.T) {
+	cfg := matchConfig()
+	minRecentZero := 0
+	minRecentThree := 3
+	negativeWeight := -0.1
+
+	valid := &ContextPluginConfig{
+		Enabled: true,
+		History: &ContextHistoryConfig{
+			SelectTurns: &ContextTurnSelectionConfig{
+				Enabled:          true,
+				Strategy:         TurnSelectionStrategyRelevance,
+				MaxHistoryTokens: 2048,
+				MaxPriorTurns:    4,
+				MinRecentTurns:   &minRecentZero,
+				ConflictPolicy:   TurnSelectionConflictRelaxMinRecency,
+				Continuity:       TurnSelectionContinuityEnabled,
+				FailureMode:      ContextCompressionFailureOpen,
+			},
+		},
+		Budget: &ContextBudgetConfig{
+			MaxTokens:           tokenLimit(4096),
+			ReserveOutputTokens: &CompressionTokenLimit{Auto: true},
+		},
+	}
+	if err := validateContextPlugin(cfg, "p", valid); err != nil {
+		t.Fatalf("valid history.select_turns plugin refused: %v", err)
+	}
+
+	cases := map[string]struct {
+		plugin *ContextPluginConfig
+		want   string
+	}{
+		"disabled select_turns alone has no work": {
+			plugin: &ContextPluginConfig{
+				Enabled: true,
+				History: &ContextHistoryConfig{SelectTurns: &ContextTurnSelectionConfig{Enabled: false}},
+			},
+			want: "an enabled context plugin retrieves sources",
+		},
+		"invalid strategy": {
+			plugin: &ContextPluginConfig{
+				Enabled: true,
+				History: &ContextHistoryConfig{SelectTurns: &ContextTurnSelectionConfig{Enabled: true, Strategy: "random"}},
+			},
+			want: "p.history.select_turns.strategy must be relevance, recency or full",
+		},
+		"invalid conflict policy": {
+			plugin: &ContextPluginConfig{
+				Enabled: true,
+				History: &ContextHistoryConfig{SelectTurns: &ContextTurnSelectionConfig{Enabled: true, ConflictPolicy: "ignore"}},
+			},
+			want: "p.history.select_turns.conflict_policy must be strict, relax_min_recency or drop_eligible",
+		},
+		"invalid continuity": {
+			plugin: &ContextPluginConfig{
+				Enabled: true,
+				History: &ContextHistoryConfig{SelectTurns: &ContextTurnSelectionConfig{Enabled: true, Continuity: "auto"}},
+			},
+			want: "p.history.select_turns.continuity must be enabled or disabled",
+		},
+		"invalid failure mode": {
+			plugin: &ContextPluginConfig{
+				Enabled: true,
+				History: &ContextHistoryConfig{SelectTurns: &ContextTurnSelectionConfig{Enabled: true, FailureMode: "retry"}},
+			},
+			want: "p.history.select_turns.failure_mode must be fail_open or fail_closed",
+		},
+		"min recent exceeds max prior": {
+			plugin: &ContextPluginConfig{
+				Enabled: true,
+				History: &ContextHistoryConfig{SelectTurns: &ContextTurnSelectionConfig{
+					Enabled: true, MaxPriorTurns: 2, MinRecentTurns: &minRecentThree,
+				}},
+			},
+			want: "p.history.select_turns.min_recent_turns (3) exceeds max_prior_turns (2)",
+		},
+		"negative scoring weight": {
+			plugin: &ContextPluginConfig{
+				Enabled: true,
+				History: &ContextHistoryConfig{SelectTurns: &ContextTurnSelectionConfig{
+					Enabled: true,
+					Scoring: &ContextTurnSelectionScoringConfig{RelevanceWeight: &negativeWeight},
+				}},
+			},
+			want: "p.history.select_turns.scoring.relevance_weight must be finite and non-negative",
+		},
+		"invalid scorer fallback": {
+			plugin: &ContextPluginConfig{
+				Enabled: true,
+				History: &ContextHistoryConfig{SelectTurns: &ContextTurnSelectionConfig{
+					Enabled: true,
+					Scoring: &ContextTurnSelectionScoringConfig{ScorerFallback: "skip"},
+				}},
+			},
+			want: "p.history.select_turns.scoring.scorer_fallback must be lexical or fail",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := validateContextPlugin(cfg, "p", tc.plugin)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want substring %q", err, tc.want)
+			}
+		})
 	}
 }
 

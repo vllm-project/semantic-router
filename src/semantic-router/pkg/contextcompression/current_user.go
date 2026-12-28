@@ -29,13 +29,7 @@ func (request *RequestIR) currentUserTextBlock(message *MessageIR, block *TextBl
 		_, plain := message.Raw["content"].(string)
 		return plain
 	}
-	position := -1
-	for index, candidate := range request.Messages {
-		if candidate == message {
-			position = index
-			break
-		}
-	}
+	position := request.messagePosition(message)
 	if position < 0 || position >= len(request.Semantic.Messages) {
 		return false
 	}

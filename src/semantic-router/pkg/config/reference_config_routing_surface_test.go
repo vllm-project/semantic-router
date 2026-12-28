@@ -72,6 +72,11 @@ func assertReferenceCorePluginCoverage(t testingT, pluginsByType map[string][]ma
 	contextPlugins := pluginsByType[DecisionPluginContext]
 	assertPluginConfigCoverage(t, contextPlugins, reflect.TypeOf(ContextPluginConfig{}), DecisionPluginContext)
 	contextConfigs := collectChildMapsFromSlice(t, contextPlugins, "configuration", "plugins(context)")
+	historyConfigs := collectChildMapsFromSlice(t, contextConfigs, "history", "plugins(context).configuration")
+	assertSliceUnionCoversStructFields(t, historyConfigs, reflect.TypeOf(ContextHistoryConfig{}), "plugins(context).configuration.history")
+	selectTurnConfigs := collectChildMapsFromSlice(t, historyConfigs, "select_turns", "plugins(context).configuration.history")
+	assertSliceUnionCoversStructFields(t, selectTurnConfigs, reflect.TypeOf(ContextTurnSelectionConfig{}), "plugins(context).configuration.history.select_turns")
+	assertSliceUnionCoversStructFields(t, collectChildMapsFromSlice(t, selectTurnConfigs, "scoring", "plugins(context).configuration.history.select_turns"), reflect.TypeOf(ContextTurnSelectionScoringConfig{}), "plugins(context).configuration.history.select_turns.scoring")
 	compressConfigs := collectChildMapsFromSlice(t, contextConfigs, "compress", "plugins(context).configuration")
 	// signals is never a decision's (assertReferenceConfigSignalsCompressionCoverage).
 	assertSliceUnionCoversStructFields(t, compressConfigs, reflect.TypeOf(ContextCompressConfig{}), "plugins(context).configuration.compress", "signals")

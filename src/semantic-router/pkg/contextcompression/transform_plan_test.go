@@ -258,3 +258,49 @@ func TestTransformationCancellationAndReceiptIsolation(t *testing.T) {
 		t.Fatal("canceled plan mutated request")
 	}
 }
+
+func TestCurrentUserTruncationWorksAfterPriorTurnRemoval(t *testing.T) {
+	longLiveUser := strings.Repeat("important live user prompt context ", 200)
+	request := &llmprotocol.Request{
+		Generation: 1,
+		Model:      "model",
+		Messages: []llmprotocol.Message{
+			textMessage(llmprotocol.RoleUser, "old turn question"),
+			textMessage(llmprotocol.RoleAssistant, "old turn answer"),
+			textMessage(llmprotocol.RoleUser, "second old turn question"),
+			textMessage(llmprotocol.RoleAssistant, "second old turn answer"),
+			textMessage(llmprotocol.RoleUser, longLiveUser),
+		},
+	}
+	ir := ParseSemanticRequest(request, Provenance{})
+	if err := ir.ApplySteps(context.Background(), []TransformationStep{
+		removalStep(TransformSelectTurns, 0, 1, 2, 3),
+	}); err != nil {
+		t.Fatalf("ApplySteps failed: %v", err)
+	}
+	if len(request.Messages) != 1 || ir.Messages[0].Index != 4 {
+		t.Fatalf("unexpected surviving messages after removal: len=%d index=%d", len(request.Messages), ir.Messages[0].Index)
+	}
+	result := NewService().Apply(context.Background(), Request{
+		Model:   "model",
+		Request: ir,
+		Policy: Policy{
+			Mode: ModeAlways,
+			Budget: Budget{
+				TargetTokens: 600,
+				TargetAuto:   false,
+			},
+			Targets: Targets{
+				CurrentUser: TargetPolicy{Mode: TargetTruncate},
+			},
+			FailureMode: FailureClosed,
+		},
+		TokenCounter: HeuristicTokenCounter{},
+	})
+	if result.Failure != nil || !result.Applied {
+		t.Fatalf("expected current-user truncation after prior turn removal to succeed, got %+v", result)
+	}
+	if len(request.Messages[0].Content[0].Text) >= len(longLiveUser) {
+		t.Fatal("live user message was not truncated")
+	}
+}

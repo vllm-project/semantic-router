@@ -1137,6 +1137,62 @@ class ContextSource(BaseModel):
         return self
 
 
+class ContextTurnSelectionScoringConfig(BaseModel):
+    """Bounded ranking weights and work limits for history turn selection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    relevance_weight: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    recency_weight: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    continuity_weight: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    scorer_fallback: Literal["lexical", "fail"] = "lexical"
+    max_history_turns: Optional[int] = Field(default=None, ge=0)
+    max_candidate_turns: Optional[int] = Field(default=None, ge=0)
+    max_turn_text_bytes: Optional[int] = Field(default=None, ge=0)
+    max_query_bytes: Optional[int] = Field(default=None, ge=0)
+    max_scored_turns: Optional[int] = Field(default=None, ge=0)
+    max_scoring_bytes: Optional[int] = Field(default=None, ge=0)
+    max_continuity_anchors: Optional[int] = Field(default=None, ge=0)
+    scoring_timeout_ms: Optional[int] = Field(default=None, ge=0)
+    timeout_ms: Optional[int] = Field(default=None, ge=0)
+
+
+class ContextTurnSelectionConfig(BaseModel):
+    """Complete-turn history selection under a context budget (#3344)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    strategy: Literal["relevance", "recency", "full"] = "relevance"
+    max_history_tokens: int = Field(default=0, ge=0)
+    max_prior_turns: int = Field(default=0, ge=0)
+    min_recent_turns: Optional[int] = Field(default=None, ge=0)
+    conflict_policy: Literal["strict", "relax_min_recency", "drop_eligible"] = "strict"
+    continuity: Literal["enabled", "disabled"] = "enabled"
+    failure_mode: Literal["fail_open", "fail_closed"] = "fail_open"
+    scoring: Optional[ContextTurnSelectionScoringConfig] = None
+
+    @model_validator(mode="after")
+    def validate_turn_bounds(self):
+        effective_min_recent = (
+            1 if self.min_recent_turns is None else self.min_recent_turns
+        )
+        if self.max_prior_turns > 0 and effective_min_recent > self.max_prior_turns:
+            raise ValueError(
+                f"min_recent_turns ({effective_min_recent}) exceeds max_prior_turns ({self.max_prior_turns})"
+            )
+        return self
+
+
+class ContextHistoryConfig(BaseModel):
+    """Ordered history transformations before compression (reserved reset #3343,
+    complete-turn selection #3344)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    select_turns: Optional[ContextTurnSelectionConfig] = None
+
+
 class ContextInjectionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1145,12 +1201,14 @@ class ContextInjectionConfig(BaseModel):
 
 class ContextPluginConfig(BaseModel):
     """Configuration for a decision's context plugin: sources (RAG, memory)
-    kept by their match blocks, compress within the budget, and injection."""
+    kept by their match blocks, history selection, compress within the budget,
+    and injection."""
 
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
     sources: Optional[List[ContextSource]] = None
+    history: Optional[ContextHistoryConfig] = None
     compress: Optional[ContextCompressConfig] = None
     budget: Optional[ContextBudgetConfig] = None
     injection: Optional[ContextInjectionConfig] = None
@@ -1165,7 +1223,12 @@ class ContextPluginConfig(BaseModel):
             )
         if not self.enabled:
             return self
-        if not self.sources and self.compress is None:
+        selects_turns = (
+            self.history is not None
+            and self.history.select_turns is not None
+            and self.history.select_turns.enabled
+        )
+        if not self.sources and self.compress is None and not selects_turns:
             raise ValueError(
                 "an enabled context plugin retrieves sources, compresses the request or both"
             )
@@ -1175,9 +1238,9 @@ class ContextPluginConfig(BaseModel):
                 raise ValueError(
                     f"a context plugin has at most one {source_type} source"
                 )
-        if self.budget is not None and self.compress is None:
+        if self.budget is not None and self.compress is None and not selects_turns:
             raise ValueError(
-                "budget bounds the request compress produces; add compress"
+                "budget bounds the request compress produces; add compress or enable history.select_turns"
             )
         if self.injection is not None and not self.sources:
             raise ValueError("injection places what the sources retrieve; add a source")
