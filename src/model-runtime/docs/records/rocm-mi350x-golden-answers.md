@@ -103,18 +103,21 @@ decision.
 
 mobius-1's sliding layers take another attention path once a state and its
 question pass 2,048 tokens, and the reference questions are shorter. So 29
-longer requests (up to 15,985 tokens in a state and one question) ran twice:
-with the packed flash calls that serving uses, and with each segment's own
-masked attention. 85 of 87 decisions are the same. The other two are near ties (margins
-up to 0.011), and the largest probability difference is 0.044.
+longer requests (up to 15,985 tokens in a state and one question) ran twice in
+one process: with the packed flash calls that serving uses, and with each
+segment's own masked attention. 85 of 87 decisions are the same. The other two
+are near ties (margins up to 0.011). The largest probability difference is
+0.044; the release's own engine differs by up to 0.081 between two batch
+settings ([`rocm-mobius-1-parity.md`](rocm-mobius-1-parity.md)).
 `tests/test_muse_glimmer_packed.py` passes on this GPU as well (6 passed, 18
 skipped: they need gfx942's kernels).
 
 ## Scope
 
 One MI350X, BF16 for the Decision 3.0, Vela 3.0 and MOBIUS models and FP32 for
-the encoders. This record makes no claim about the MI355X, several GPUs, other
-images or performance.
+the encoders. This record makes no claim about several GPUs, other images or
+performance. The MI355X is gfx950 too, so it would use the new entries, but it
+wasn't tested.
 
 ## Reproduce
 

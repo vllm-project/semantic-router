@@ -205,6 +205,7 @@ the Vela 1.0 specialists in
 | --- | --- | --- |
 | CPU | Validated | Every Router image runs models on CPU out of the box. |
 | AMD Instinct MI300X, MI325X | Validated | Set `device: rocm:0`. `vllm-sr serve --platform rocm` and the `vllm-sr-rocm` image ship PyTorch for ROCm. |
+| AMD Instinct MI350X | Validated for [19 decision models](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mi350x-golden-answers.md) | As on MI300X and MI325X. |
 | NVIDIA GPUs | Validated | Set `device: cuda:0`. `vllm-sr serve --platform cuda` ships PyTorch for CUDA. Records: [index](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-h200.md), [image smoke](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-router-image.md), [goldens](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-golden-answers.md). Fused kernels without bit-exact evidence stay off the exact profile. |
 | Intel GPUs | Available, not yet validated | `device: xpu:0`, with the runtime installed next to an XPU build of PyTorch. |
 | Ascend NPUs (910B, 950) | Works, not yet validated | `device: npu:0`, with the runtime installed next to torch_npu and the host CANN toolkit. See [Ascend NPU](../../installation/ascend-npu.md). |
@@ -224,7 +225,8 @@ memory and otherwise the CPU:
 On AMD GPUs the Router images ship the stack the runtime is validated on:
 PyTorch 2.12 for ROCm 7.2, FLA 0.5.2, and `causal-conv1d` 1.7.0 built for ROCm.
 Its `causal-conv1d` also carries code for MI200 and MI350 GPUs, so the models
-that use it run there too, though only MI300X and MI325X are validated.
+that use it run there too, though MI200 isn't validated and MI350X only for the
+19 models above.
 
 The built-in models' GPU reference answers are checked on that stack, and every
 model compares itself with them when it loads. With another PyTorch, ROCm or

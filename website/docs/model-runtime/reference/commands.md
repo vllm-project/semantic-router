@@ -102,7 +102,7 @@ a frontend attaches to, or for direct runtime development:
 | `--base-path DIR` | | A local copy of the pinned base model an adapter package needs, instead of a download. Its files are checked against the package's hashes. |
 | `--accept-licence ID` | | Accept a restricted licence (repeatable). |
 | `--log-level` | `info` | `debug`, `info`, `warning` or `error`. |
-| `--autotune-cache DIR` | `$VLLM_SRUN_AUTOTUNE_CACHE` | Keep compiled GPU kernels, and the kernel tuning of models without recorded choices, between runs. Built-in models run their recorded choices on MI300X and MI325X instead of tuning. |
+| `--autotune-cache DIR` | `$VLLM_SRUN_AUTOTUNE_CACHE` | Keep compiled GPU kernels, and the kernel tuning of models without recorded choices, between runs. Built-in models run their recorded choices on MI300X and MI325X instead of tuning, and Decision 3.0 models also on MI350X. |
 | `--digest-cache DIR` | `$VLLM_SRUN_DIGEST_CACHE` | Reuse a package file's SHA-256 recorded in this directory while the file's device, inode, size and timestamps are unchanged. A directory another user can write is not used. Unset, every file is hashed at every start. |
 
 `serve` refuses a value outside its option's range before it loads a model,

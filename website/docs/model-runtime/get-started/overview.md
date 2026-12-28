@@ -92,7 +92,7 @@ request paths.
 | Hardware | Status |
 | --- | --- |
 | CPU | Validated. Every Router image runs models on the CPU |
-| AMD GPUs (MI300X, MI325X) | Validated. `vllm-sr serve --platform rocm` |
+| AMD GPUs (MI300X, MI325X, and MI350X for some models) | Validated. `vllm-sr serve --platform rocm` |
 | NVIDIA GPUs | Validated. `vllm-sr serve --platform cuda` |
 | Intel GPUs (`xpu`), Ascend NPUs (`npu`), Apple GPUs (`mps`) | Available, not yet validated |
 
