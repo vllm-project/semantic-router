@@ -634,3 +634,79 @@ func TestServiceKeepsCompressedToolOutputsStableAsHistoryGrows(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceCompressesJSONToolOutputWhoseSkeletonExceedsItsTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		notes        int
+		repeats      int
+		counter      TokenCounter
+		targetTokens int
+		overs        []int
+	}{
+		{name: "long string leaves", notes: 6, repeats: 40, counter: HeuristicTokenCounter{}, targetTokens: 120, overs: []int{200, 400}},
+		{name: "string leaves under the target", notes: 1, repeats: 6, counter: HeuristicTokenCounter{}, targetTokens: 120, overs: []int{20, 40}},
+		{name: "byte counter", notes: 6, repeats: 40, counter: byteCounter{}, targetTokens: 480, overs: []int{800, 1600}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids := make([]int, 400)
+			for index := range ids {
+				ids[index] = 100000 + index*7
+			}
+			notes := make([]string, tc.notes)
+			for index := range notes {
+				notes[index] = strings.Repeat(fmt.Sprintf("note %d checked the auth service and found nothing unusual. ", index), tc.repeats)
+			}
+			output, err := json.Marshal(map[string]interface{}{"ids": ids, "notes": notes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			newBody := func() map[string]interface{} {
+				return map[string]interface{}{"messages": []interface{}{
+					map[string]interface{}{"role": "user", "content": "find the failing auth check"},
+					map[string]interface{}{"role": "assistant", "tool_calls": []interface{}{map[string]interface{}{
+						"id":       "call_0",
+						"function": map[string]interface{}{"name": "search_logs", "arguments": `{"service":"auth"}`},
+					}}},
+					map[string]interface{}{"role": "tool", "tool_call_id": "call_0", "content": string(output)},
+					map[string]interface{}{"role": "user", "content": "what did the auth check find?"},
+				}}
+			}
+			original, _ := tc.counter.CountRequest("model", ParseRequestIR(newBody(), Provenance{}))
+			previous := ""
+			for _, over := range tc.overs {
+				sent := newBody()
+				result := NewService().Apply(context.Background(), Request{
+					Model:   "model",
+					Request: ParseRequestIR(sent, Provenance{}),
+					Policy: Policy{
+						Mode:    ModeAlways,
+						Budget:  Budget{TargetTokens: original - over},
+						Targets: Targets{ToolOutputs: TargetPolicy{Mode: TargetExtractive, MinTokens: 100, TargetTokens: tc.targetTokens}},
+					},
+					TokenCounter: tc.counter,
+				})
+				if result.Failure != nil {
+					t.Fatalf("%d over: Apply() failure = %v", over, result.Failure)
+				}
+				if result.BlocksCompressed != 1 || result.JSONBlocks != 1 {
+					t.Fatalf("%d over: compressed %d blocks, %d JSON; want the tool output compressed as JSON", over, result.BlocksCompressed, result.JSONBlocks)
+				}
+				if result.TokensAfter > result.Plan.TargetRequestTokens {
+					t.Fatalf("%d over: %d tokens after compression, target %d", over, result.TokensAfter, result.Plan.TargetRequestTokens)
+				}
+				got := sent["messages"].([]interface{})[2].(map[string]interface{})["content"].(string)
+				var decoded struct {
+					IDs []int `json:"ids"`
+				}
+				if err := json.Unmarshal([]byte(got), &decoded); err != nil || len(decoded.IDs) != len(ids) {
+					t.Fatalf("%d over: compressed tool output lost its structure: err=%v ids=%d", over, err, len(decoded.IDs))
+				}
+				if previous != "" && got != previous {
+					t.Fatalf("%d over: tool output compressed to %d bytes, was %d", over, len(got), len(previous))
+				}
+				previous = got
+			}
+		})
+	}
+}

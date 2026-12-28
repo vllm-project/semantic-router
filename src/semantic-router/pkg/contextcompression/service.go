@@ -258,6 +258,15 @@ func (s *Service) plan(
 		plan.SkipReason = SkipBelowTrigger
 		return plan, nil, nil
 	}
+	for index := range candidates {
+		if candidates[index].plan.Kind != TargetCurrentUser && candidates[index].block.JSON {
+			candidates[index].plan.TargetTokens = jsonTargetAboveSkeleton(
+				candidates[index].block.Text,
+				candidates[index].plan.OriginalTokens,
+				candidates[index].plan.TargetTokens,
+			)
+		}
+	}
 	if request.Policy.Mode == ModeAlways {
 		plan.TriggerReason = "always"
 	} else if available > 0 && originalTokens > available {
@@ -348,6 +357,27 @@ func candidateForBlock(
 			Score:          candidateScore(kind, query, block.Text),
 		},
 	}, true
+}
+
+// jsonTargetAboveSkeleton lifts a JSON block's target above its skeleton,
+// which string-leaf compression cannot shrink. The lifted target comes from
+// the block and its policy, never from the request budget.
+func jsonTargetAboveSkeleton(text string, requestTokens int, target int) int {
+	value, ok := decodeJSONContainer(text)
+	if !ok {
+		return target
+	}
+	skeleton, ok := jsonSkeletonTokens(value)
+	if !ok {
+		return target
+	}
+	estimated := EstimateTokens(text)
+	engineTarget := engineTokens(target, estimated, requestTokens)
+	if skeleton < engineTarget {
+		return target
+	}
+	engineTarget = skeleton + max(1, min(engineTarget, (estimated-skeleton)/2))
+	return int(math.Ceil(float64(engineTarget) * float64(requestTokens) / float64(max(1, estimated))))
 }
 
 // scoreCandidates replaces the targets' lexical scores with the request's
