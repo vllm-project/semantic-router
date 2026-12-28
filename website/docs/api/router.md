@@ -27,6 +27,7 @@ queries. See [Router management API](./apiserver).
 | `POST` | `/v1/messages` | Anthropic Messages | The router translates when the selected backend uses another protocol |
 | `POST` | `/v1/messages/count_tokens` | Anthropic Messages | Counts with the Messages backend of the named model, or of the model that last served the session, at its `count_tokens` path; otherwise answers with its own estimate, which counts text by tokenizer-style pieces rather than bytes. No turn is routed or recorded. A recipe with candidate requirements, or with a decision that reads content (any signal but conversation shape and context size) or has a plugin, always gets the estimate. Rate limits, token budgets included, admit a count by its input before it is forwarded |
 | `POST` | `/v1/images/generations` | OpenAI Images | Routed on the prompt like any text request, and answered only by a decision whose `output` is an image. See [Images API](#images-api) |
+| `POST` | `/v1/images/edits` | OpenAI Image Edits | Edits an input image without a mask. See [Image edits](#image-edits) |
 | `POST` | `/v1/audio/speech` | OpenAI Speech | Routed on the input text to a model with `api_format: speech`. The audio response is forwarded unchanged. See [Speech API](#speech-api) |
 | `POST` | `/openai/deployments/{deployment}/chat/completions` | Azure OpenAI Chat Completions | The deployment names the Router model; `api-version` is accepted and not forwarded |
 | `POST` | `/openai/responses` | Azure OpenAI Responses | Accepts the dated `api-version`; the model is in the request body and the Responses service must be enabled |
@@ -380,6 +381,15 @@ the Images API; a decision whose models are all on the Responses API answers it
 with `400` `unsupported_capability` before any model is called, unless its
 [`request_params`](../tutorials/plugin/request-params) `max_n` caps `n` to 1
 or its `blocked_params` removes `n`.
+
+### Image edits
+
+`POST /v1/images/edits` accepts an image and an edit prompt. The Router's
+`image_edits` codec cannot carry a mask. It rejects `mask` in multipart and
+JSON requests rather than allowing an edit to affect the whole image. For a
+masked edit, use the Responses API with `input_image_mask` and a Responses
+backend that supports it. The Router refuses to translate that request to
+`image_edits`.
 
 ### Speech API
 
