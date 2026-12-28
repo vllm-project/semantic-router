@@ -13,9 +13,10 @@ with the explicit `VLLM_SRUN_FUSED_ATTN` opt-in it calls
 layout — `sparse_mode=3` with the op's compressed 2048x2048 causal mask for a
 causal segment, `sparse_mode=0` without a mask for a non-causal one — and keeps
 `F.scaled_dot_product_attention` when the device, dtype, opt-in, soc_version,
-or op does not qualify. Inputs and outputs stay `[T, H, D]`, so the transposes
-around the old SDPA call are gone. The per-segment loop and the end-aligned
-causal block contract are unchanged.
+the model's `KernelSet.allows("sdpa")` permission, or op does not qualify.
+Inputs and outputs stay `[T, H, D]`, so the transposes around the old SDPA call
+are gone. The per-segment loop and the end-aligned causal block contract are
+unchanged.
 
 ## Why: TND layout is the op's fast path
 

@@ -447,14 +447,30 @@ def test_sdpa_attention_prefers_the_npu_fused_kernel(monkeypatch):
 
     monkeypatch.setattr(npu_attention, "attention", fake)
     got = branched._sdpa_attention(
-        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+        q,
+        k,
+        v,
+        [0, 4],
+        [0, 10],
+        causal=True,
+        scale=0.5,
+        groups=2,
+        allow_approximate=True,
     )
     assert torch.equal(got, torch.zeros(4, 2, 8))
     assert calls == [((4, 2, 8), (10, 1, 8), True, 0.5)]
 
     monkeypatch.setattr(npu_attention, "attention", lambda *args, **kwargs: None)
     fallback = branched._sdpa_attention(
-        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+        q,
+        k,
+        v,
+        [0, 4],
+        [0, 10],
+        causal=True,
+        scale=0.5,
+        groups=2,
+        allow_approximate=True,
     )
     want = branched.reference_attention(
         q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
@@ -467,8 +483,10 @@ def test_attend_dispatches_half_precision_npu_segments_to_sdpa(monkeypatch):
 
     calls = []
 
-    def fake(query, key, value, cu_q, cu_k, *, causal, scale, groups):
-        calls.append((cu_q, cu_k, causal, scale, groups))
+    def fake(
+        query, key, value, cu_q, cu_k, *, causal, scale, groups, allow_approximate
+    ):
+        calls.append((cu_q, cu_k, causal, scale, groups, allow_approximate))
         return "sdpa-out"
 
     monkeypatch.setattr(branched, "_sdpa_attention", fake)
@@ -484,9 +502,65 @@ def test_attend_dispatches_half_precision_npu_segments_to_sdpa(monkeypatch):
         causal=True,
         scale=0.5,
         groups=2,
+        allow_approximate=True,
     )
     assert out == "sdpa-out"
-    assert calls == [([0, 4], [0, 6], True, 0.5, 2)]
+    assert calls == [([0, 4], [0, 6], True, 0.5, 2, True)]
+
+
+def test_exact_only_branch_attention_keeps_sdpa_with_the_opt_in(monkeypatch):
+    from vllm_srun.accel import npu_attention
+    from vllm_srun.accel.kernels import KernelSet
+    from vllm_srun.engines.native.models import common
+
+    monkeypatch.setenv("VLLM_SRUN_FUSED_ATTN", "1")
+    kernels = KernelSet(device="npu:0")
+    kernels.consent(True, exact_only=True)
+    assert not kernels.allows("sdpa")
+
+    torch.manual_seed(3)
+    q = torch.randn(4, 2, 8)
+    k, v = torch.randn(10, 1, 8), torch.randn(10, 1, 8)
+    calls = []
+    monkeypatch.setattr(
+        npu_attention, "attention", lambda *args, **kwargs: calls.append(args)
+    )
+    got = _sdpa_attention(
+        q,
+        k,
+        v,
+        [0, 4],
+        [0, 10],
+        causal=True,
+        scale=0.5,
+        groups=2,
+        allow_approximate=kernels.allows("sdpa"),
+    )
+    want = reference_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    assert torch.allclose(got, want, atol=1e-6)
+    assert calls == []
+
+    seen = []
+
+    def fake_branch(query, key, value, branches, *, groups, scaling, allow_approximate):
+        seen.append(allow_approximate)
+        return "branch-out"
+
+    monkeypatch.setattr(common, "branch_attention", fake_branch)
+    mask = SimpleNamespace(is_branches=True)
+    tensor = torch.zeros(1, 1, 1, 1)
+    assert (
+        common.attention(kernels, tensor, tensor, tensor, mask, groups=1, scaling=0.5)
+        == "branch-out"
+    )
+    kernels.consent(True)
+    assert (
+        common.attention(kernels, tensor, tensor, tensor, mask, groups=1, scaling=0.5)
+        == "branch-out"
+    )
+    assert seen == [False, True]
 
 
 def test_attend_keeps_the_reference_attention_on_cpu(monkeypatch):

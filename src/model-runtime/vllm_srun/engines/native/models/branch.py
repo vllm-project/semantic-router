@@ -808,6 +808,7 @@ def _sdpa_attention(
     causal: bool,
     scale: float,
     groups: int,
+    allow_approximate: bool = False,
 ) -> torch.Tensor:
     """Each segment alone through the NPU's device attention; ``[Tq, H, D]`` outputs.
 
@@ -822,8 +823,12 @@ def _sdpa_attention(
     """
     outputs = []
     for (qs, qe), (ks, ke) in zip(_segments(cu_q), _segments(cu_k), strict=True):
-        fused = npu_attention.attention(
-            query[qs:qe], key[ks:ke], value[ks:ke], causal=causal, scale=scale
+        fused = (
+            npu_attention.attention(
+                query[qs:qe], key[ks:ke], value[ks:ke], causal=causal, scale=scale
+            )
+            if allow_approximate
+            else None
         )
         if fused is not None:
             outputs.append(fused)
@@ -858,6 +863,7 @@ def _attend(
     causal: bool,
     scale: float,
     groups: int,
+    allow_approximate: bool = False,
 ) -> torch.Tensor:
     """Variable-length attention: one kernel call on a GPU, ``_sdpa_attention`` on the NPU,
     else ``reference_attention``.
@@ -887,6 +893,7 @@ def _attend(
             causal=causal,
             scale=scale,
             groups=groups,
+            allow_approximate=allow_approximate,
         )
     return reference_attention(
         query, key, value, cu_q[1], cu_k[1], causal=causal, scale=scale, groups=groups
@@ -901,6 +908,7 @@ def branch_attention(
     *,
     groups: int,
     scaling: float,
+    allow_approximate: bool = False,
 ) -> torch.Tensor:
     """Attention over packed branches (``[1, H, T, D]`` inputs); returns ``[1, T, H, D]`` like ``common.attention``.
 
@@ -920,12 +928,14 @@ def branch_attention(
         outputs.append(_attend(
             q[:split], k[:split], v[:split], states, states,
             causal=not b.state_bidirectional, scale=scaling, groups=groups,
+            allow_approximate=allow_approximate,
         ))  # fmt: skip
     outputs.append(_attend(
         q[split:], k[b.block_keys], v[b.block_keys],
         (b.cu_blocks, b.cu_blocks_host, b.max_block),
         (b.cu_keys, b.cu_keys_host, b.max_keys),
         causal=not b.block_bidirectional, scale=scaling, groups=groups,
+        allow_approximate=allow_approximate,
     ))  # fmt: skip
     return (torch.cat(outputs) if len(outputs) > 1 else outputs[0])[None]
 
