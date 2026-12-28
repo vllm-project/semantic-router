@@ -273,9 +273,11 @@ class PlacementError(RuntimeError):
 
 
 class UnsupportedDeviceError(PlacementError):
-    """The device name is wrong, its accelerator lacks the index, or every device the model may use lacks a capability it requires.
+    """No device the model may use can ever serve it in this process.
 
-    Loading again changes nothing.
+    The device name is wrong, its accelerator lacks the index, CUDA is not
+    available, or every device lacks a capability the model requires. Loading
+    again changes nothing.
     """
 
 

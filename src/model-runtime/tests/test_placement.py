@@ -149,10 +149,15 @@ def test_an_unusable_device_fails_before_the_model_is_resolved(
         ("gpu", None, 1, "UnsupportedDeviceError: --device must be auto or one of"),
         ("cpu:7", None, 1, "UnsupportedDeviceError: .*cpu: no device 7"),
         ("cuda:5", [0], 1, "UnsupportedDeviceError: .*cuda: no device 5"),
-        # A driver may still be starting, and memory may be freed.
-        ("cuda", None, 3, "PlacementError: .*cuda: not available on this host"),
-        ("cuda:5", None, 3, "PlacementError: .*cuda: not available on this host"),
-        ("cuda:5", [], 3, "PlacementError: .*cuda: no device 5"),
+        # PyTorch keeps CUDA's first device count until the process exits.
+        ("cuda", None, 1, "UnsupportedDeviceError: .*cuda: not available on this"),
+        ("cuda:5", None, 1, "UnsupportedDeviceError: .*cuda: not available on this"),
+        ("cuda:5", [], 1, "UnsupportedDeviceError: .*cuda: no device 5"),
+        # Another driver may still be starting, and memory may be freed.
+        ("rocm", None, 3, "PlacementError: .*rocm: not available on this host"),
+        ("rocm:5", None, 3, "PlacementError: .*rocm: not available on this host"),
+        ("rocm:5", [], 3, "PlacementError: .*rocm: no device 5"),
+        ("rocm:5", [0], 1, "UnsupportedDeviceError: .*rocm: no device 5"),
         ("cuda:0", [0], 3, "PlacementError: .*0.0 GiB free"),
     ],
 )
@@ -163,12 +168,15 @@ def test_only_a_device_that_can_never_serve_is_not_retried(
     from vllm_srun.runtime import Runtime, ServedModel
     from vllm_srun.testing.fixtures import write_fixture
 
-    devices = [
-        DeviceInfo("cuda", index, "fake", free_memory=0, bf16=True)
-        for index in listed or []
-    ]
-    monkeypatch.setattr(CUDAAccelerator, "available", lambda self: listed is not None)
-    monkeypatch.setattr(CUDAAccelerator, "devices", lambda self: devices)
+    def devices(self):
+        return [
+            DeviceInfo(self.name, index, "fake", free_memory=0, bf16=True)
+            for index in listed or []
+        ]
+
+    for accelerator in (CUDAAccelerator, ROCmAccelerator):
+        monkeypatch.setattr(accelerator, "available", lambda self: listed is not None)
+        monkeypatch.setattr(accelerator, "devices", devices)
     loads = []
     load = ServedModel.load
 

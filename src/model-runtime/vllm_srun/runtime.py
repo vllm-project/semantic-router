@@ -1260,16 +1260,17 @@ class Runtime:
 
         A model whose package or golden answers are wrong, whose package
         cannot honour its arguments (``UnsupportedArgumentError``), whose
-        ``--device`` is a wrong name or an index its accelerator does not have,
-        or that no device it may use can serve (both
-        ``UnsupportedDeviceError``), stays failed at once. Any other failure
-        (an accelerator that is not available, no device with enough free
-        memory, a download, a busy device) is retried ``load_attempts`` times
-        in all, waiting ``load_retry_seconds`` and doubling up to 300 s, while
-        the model reports ``loading``. The other models of its device keep
-        serving while an attempt reads the weights (``Engine.read``) and wait
-        for its device work: the copy to the device, the family's load and the
-        golden check. Every pass ends with ``freeze_heap``.
+        ``--device`` is a wrong name, an index its accelerator does not have or
+        CUDA where it is not available, or that no device it may use can serve
+        (all ``UnsupportedDeviceError``), stays failed at once. Any other
+        failure (another accelerator that is not available, no device with
+        enough free memory, a download, a busy device) is retried
+        ``load_attempts`` times in all, waiting ``load_retry_seconds`` and
+        doubling up to 300 s, while the model reports ``loading``. The other
+        models of its device keep serving while an attempt reads the weights
+        (``Engine.read``) and wait for its device work: the copy to the device,
+        the family's load and the golden check. Every pass ends with
+        ``freeze_heap``.
         """
         if self.config.autotune_cache:
             freeze_autotune(self.config.autotune_cache)
