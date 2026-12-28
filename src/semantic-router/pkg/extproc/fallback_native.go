@@ -25,7 +25,12 @@ var _ routing.FallbackSession = (*routingSession)(nil)
 // sends the calls it prepares. From here on the response phases do not fall
 // back, so the request keeps one fallback authority.
 func (s *routingSession) Fallback() routing.Fallback {
-	s.ctx.fallbackExecutedByCaller = true
+	if s.ctx != nil {
+		s.ctx.fallbackExecutedByCaller = true
+		if s.ctx.LooperRequest || s.ctx.LooperStreamingActive {
+			return nil
+		}
+	}
 	if s.fallback == nil {
 		s.fallback = &sessionFallback{session: s}
 	}
@@ -267,7 +272,8 @@ func (f *sessionFallback) end() routing.FallbackStep {
 // the chain: a response that reaches the caller has not been committed. A
 // request-graph hop follows its resolved policy too.
 func nativeFallbackApplies(orch *fallback.Orchestrator, ctx *RequestContext) bool {
-	return orch != nil && orch.Policy().Enabled && ctx.SemanticRequest != nil &&
+	return orch != nil && orch.Policy().Enabled && ctx != nil && ctx.SemanticRequest != nil &&
+		!ctx.LooperRequest && !ctx.LooperStreamingActive && !ctx.ResponseHeadersContinued &&
 		len(ctx.VSREligibleModelRefs) > 1
 }
 

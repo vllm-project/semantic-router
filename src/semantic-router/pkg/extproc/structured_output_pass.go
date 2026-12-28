@@ -54,7 +54,8 @@ func (e *structuredOutputCallError) Error() string {
 // that backend takes the tools and the format in one call.
 func planStructuredOutputPass(dispatch *providerDispatch, ctx *RequestContext) *structuredOutputPass {
 	request := ctx.SemanticRequest
-	if dispatch == nil || dispatch.backendAddress == "" || ctx.LooperRequest || request == nil ||
+	if dispatch == nil || dispatch.backendAddress == "" ||
+		ctx.LooperRequest || ctx.LooperStreamingActive || request == nil ||
 		(request.CandidateCount != nil && *request.CandidateCount > 1) ||
 		!llmprotocol.StructuredOutputWithTools(*request) ||
 		isOpenAIHostedResponses(dispatch.profile, dispatch.backendAddress, dispatch.targetFormat) {

@@ -240,6 +240,7 @@ func (r *OpenAIRouter) settleAbortedLooperStreamingUsage(ctx *RequestContext, er
 			CompletionTokens: replayIntPtr(completionTokens),
 			TotalTokens:      replayIntPtr(totalTokens),
 		})
+		r.refreshReplayBudget(ctx)
 	}
 	if totalTokens > 0 {
 		recordSessionTurn(ctx, responseUsageMetrics{

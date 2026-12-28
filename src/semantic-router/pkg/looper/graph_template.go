@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -19,9 +20,13 @@ const StepType = "looper"
 // RequestValue and ResponseValue carry a Looper execution through its run:
 // the request the step executes, and the response it produced, with the
 // accounting, replay and trace evidence the caller records.
+// StreamingPrepareValue and StreamingPlanValue drive final-stage streaming
+// preparation inside the same budget-enforced graph run.
 var (
-	RequestValue  = graph.NewKey[*Request]("looper.request")
-	ResponseValue = graph.NewKey[*Response]("looper.response")
+	RequestValue          = graph.NewKey[*Request]("looper.request")
+	ResponseValue         = graph.NewKey[*Response]("looper.response")
+	StreamingPrepareValue = graph.NewKey[bool]("looper.streaming_prepare")
+	StreamingPlanValue    = graph.NewKey[*StreamingSynthesisPlan]("looper.streaming_plan")
 )
 
 // ErrNoRequest reports a Looper step in a run that carries no Looper request.
@@ -45,6 +50,29 @@ func (s *algorithmStep) Run(ctx context.Context, x *graph.Exec, st *graph.State)
 	looper, err := FactoryWithClientAndWorkflowState(s.cfg, s.algorithm, NewHopClient(s.cfg, x), s.workflows)
 	if err != nil {
 		return err
+	}
+	if prepareStream, _ := StreamingPrepareValue.Get(st); prepareStream {
+		streamingLooper, ok := looper.(StreamingLooper)
+		if !ok {
+			return fmt.Errorf("looper algorithm %q does not implement StreamingLooper", s.algorithm)
+		}
+		if reserveErr := x.ReserveFinalHop(ctx); reserveErr != nil {
+			return reserveErr
+		}
+		plan, prepErr := streamingLooper.PrepareStreamingSynthesis(ctx, req)
+		if prepErr != nil {
+			return prepErr
+		}
+		targetModel := strings.TrimSpace(plan.TargetModel)
+		if targetModel == "" && plan.SynthesisParams != nil {
+			targetModel = strings.TrimSpace(plan.SynthesisParams.Model)
+		}
+		if targetModel == "" && plan.BufferedResponse != nil {
+			targetModel = strings.TrimSpace(plan.BufferedResponse.Model)
+		}
+		StreamingPlanValue.Set(st, plan)
+		st.Response = &graph.Response{Final: &graph.Final{Model: targetModel}}
+		return nil
 	}
 	resp, err := ExecuteWithLatency(ctx, looper, req)
 	if err != nil {

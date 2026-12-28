@@ -24,8 +24,9 @@ import (
 // native gateway and Envoy get identical behavior from one pipeline.
 
 var (
-	_ routing.Processor = (*RouterService)(nil)
-	_ routing.Processor = (*OpenAIRouter)(nil)
+	_ routing.Processor                    = (*RouterService)(nil)
+	_ routing.Processor                    = (*OpenAIRouter)(nil)
+	_ routing.ResponseStartDeadlineSession = (*routingSession)(nil)
 )
 
 var errSessionEnded = errors.New("routing session has ended")
@@ -135,6 +136,15 @@ func (s *routingSession) SetUpstreamDeadline(deadline time.Time) {
 	}
 }
 
+// ResponseStartDeadline bounds final Looper synthesis dispatch by the remaining
+// algorithm budget deadline when Looper streaming is active.
+func (s *routingSession) ResponseStartDeadline() time.Time {
+	if s.ctx == nil || !s.ctx.LooperStreamingActive {
+		return time.Time{}
+	}
+	return s.ctx.looperBudgetDeadline
+}
+
 func (s *routingSession) ResponseHeaders(header routing.Header, endOfStream bool) (*routing.Effect, error) {
 	if s.fallback != nil {
 		if status, err := strconv.Atoi(header.Get(":status")); err == nil && status >= 200 && status < 300 {
@@ -213,9 +223,11 @@ func (s *routingSession) phase(
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			err = status.Errorf(codes.Internal, "internal error: %v", recovered)
+			s.router.settleAbortedLooperStreamingUsage(s.ctx, err)
 			s.router.finalizeRouterReplay(s.ctx, routerreplay.LifecycleFailed, "processor_panic")
 			logging.Errorf("routing session: recovered panic: %v\n%s", recovered, debug.Stack())
-			effect, err = nil, status.Errorf(codes.Internal, "internal error: %v", recovered)
+			effect = nil
 			s.end(err)
 		}
 	}()
@@ -225,6 +237,7 @@ func (s *routingSession) phase(
 		effect, err = routingEffect(response)
 	}
 	if err != nil {
+		s.router.settleAbortedLooperStreamingUsage(s.ctx, err)
 		state, reason := replayLifecycleForProcessError(err)
 		s.router.finalizeRouterReplay(s.ctx, state, reason)
 		s.end(err)

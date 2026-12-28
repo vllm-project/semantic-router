@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
@@ -68,6 +69,38 @@ func (r *OpenAIRouter) upstreamSet() *upstream.Set {
 	return set
 }
 
+func (r *OpenAIRouter) withLooperHopContext(ctx context.Context, reqCtx *RequestContext) (context.Context, *looperHopRefusals) {
+	// The hops act for the client request: they share its principal, and
+	// with it its delegated credential.
+	ctx = principal.Inherit(ctx, reqCtx.TraceContext)
+	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
+	ctx = r.withReplayRunParent(ctx, reqCtx)
+	ctx = withHopEntrypoint(ctx, reqCtx)
+	return withLooperHopRefusals(ctx)
+}
+
+func (r *OpenAIRouter) runLooperGraph(
+	ctx context.Context,
+	program *graph.Program,
+	hops graph.Caller,
+	in graph.Input,
+	req *looper.Request,
+	decision *config.Decision,
+	reqCtx *RequestContext,
+) (*graph.Outcome, *looperHopRefusals, error) {
+	ctx, refusals := r.withLooperHopContext(ctx, reqCtx)
+	outcome, err := graph.Run(ctx, program, in, graph.Options{
+		Caller: hops,
+		Hop:    routing.Hop{Decision: decision.Name, Recipe: string(req.RecipeName)},
+	})
+	if err == nil && principal.Refused(reqCtx.TraceContext) {
+		// A hop or check refused for want of the credential fails the run,
+		// whatever the other models answered.
+		err = principal.ErrCredentialMissing
+	}
+	return outcome, refusals, err
+}
+
 // executeLooperGraph runs the decision's built-in Looper template with its
 // hops in process.
 func (r *OpenAIRouter) executeLooperGraph(
@@ -81,22 +114,7 @@ func (r *OpenAIRouter) executeLooperGraph(
 ) (*looper.Response, *ext_proc.ProcessingResponse) {
 	in := graph.Input{Values: map[string]any{}}
 	looper.RequestValue.Put(in.Values, req)
-	// The hops act for the client request: they share its principal, and
-	// with it its delegated credential.
-	ctx = principal.Inherit(ctx, reqCtx.TraceContext)
-	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
-	ctx = r.withReplayRunParent(ctx, reqCtx)
-	ctx = withHopEntrypoint(ctx, reqCtx)
-	ctx, refusals := withLooperHopRefusals(ctx)
-	outcome, err := graph.Run(ctx, program, in, graph.Options{
-		Caller: hops,
-		Hop:    routing.Hop{Decision: decision.Name, Recipe: string(req.RecipeName)},
-	})
-	if err == nil && principal.Refused(reqCtx.TraceContext) {
-		// A hop or check refused for want of the credential fails the run,
-		// whatever the other models answered.
-		err = principal.ErrCredentialMissing
-	}
+	outcome, refusals, err := r.runLooperGraph(ctx, program, hops, in, req, decision, reqCtx)
 	if err != nil {
 		logLooperCallBudgetExhaustion(err, outcome, decision, reqCtx)
 		err = explainLooperRunError(looperStepError(err), refusals, outcome)
@@ -117,6 +135,49 @@ func (r *OpenAIRouter) executeLooperGraph(
 		"physical_calls": outcome.PhysicalCalls,
 	})
 	return resp, nil
+}
+
+// executeLooperStreamingGraph runs final-stage streaming preparation inside the
+// shared request graph so algorithm budgets, hop limits, cancellation, spans,
+// and hop refusals are enforced identically to buffered Looper execution.
+func (r *OpenAIRouter) executeLooperStreamingGraph(
+	ctx context.Context,
+	program *graph.Program,
+	hops graph.Caller,
+	req *looper.Request,
+	originalModel string,
+	decision *config.Decision,
+	reqCtx *RequestContext,
+) (*looper.StreamingSynthesisPlan, *ext_proc.ProcessingResponse) {
+	in := graph.Input{Values: map[string]any{}}
+	looper.RequestValue.Put(in.Values, req)
+	looper.StreamingPrepareValue.Put(in.Values, true)
+
+	var deadline time.Time
+	if program.Limits.Timeout > 0 {
+		deadline = time.Now().Add(program.Limits.Timeout)
+	}
+	outcome, refusals, err := r.runLooperGraph(ctx, program, hops, in, req, decision, reqCtx)
+	if err != nil {
+		logLooperCallBudgetExhaustion(err, outcome, decision, reqCtx)
+		stepErr := explainLooperRunError(looperStepError(err), refusals, outcome)
+		return nil, r.looperStreamingPrepareErrorResponse(err, stepErr, originalModel, decision, reqCtx)
+	}
+	plan, ok := looper.StreamingPlanValue.In(outcome.Values)
+	if !ok || plan == nil {
+		return nil, r.looperStreamingPrepareErrorResponse(looper.ErrNoRequest, looper.ErrNoRequest, originalModel, decision, reqCtx)
+	}
+	if plan.BufferedResponse == nil {
+		if !deadline.IsZero() {
+			reqCtx.looperBudgetDeadline = deadline
+		}
+		if program.Limits.MaxHops > 0 {
+			usedCalls := max(outcome.PhysicalCalls, outcome.Hops+1)
+			remaining := max(0, program.Limits.MaxHops-usedCalls)
+			reqCtx.looperRemainingRetries = &remaining
+		}
+	}
+	return plan, nil
 }
 
 // logLooperCallBudgetExhaustion records the typed, content-free diagnostic for

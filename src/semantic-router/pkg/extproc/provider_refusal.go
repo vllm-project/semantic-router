@@ -185,7 +185,7 @@ func (r *OpenAIRouter) refusedAttempt(ctx *RequestContext, model string, duratio
 // the decision passes refusals on, when no candidate of another vendor can
 // be asked or when that candidate fails: the client then gets the refusal.
 func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprotocol.Response) *ext_proc.ProcessingResponse {
-	if ctx.providerRefusal != nil || ctx.LooperRequest || ctx.Hop != nil || !responseRefused(response) {
+	if ctx.providerRefusal != nil || ctx.LooperRequest || ctx.LooperStreamingActive || ctx.Hop != nil || !responseRefused(response) {
 		return nil
 	}
 	model := firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)
@@ -231,7 +231,7 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 // vendor (handOverAfterRefusal).
 func (r *OpenAIRouter) noteStreamedRefusal(ctx *RequestContext) {
 	state := ctx.SemanticStreamState
-	if state == nil || state.stop != llmprotocol.StopContentFilter || ctx.LooperRequest || ctx.Hop != nil {
+	if state == nil || state.stop != llmprotocol.StopContentFilter || ctx.LooperRequest || ctx.LooperStreamingActive || ctx.Hop != nil {
 		return
 	}
 	if refusal := ctx.providerRefusal; refusal != nil && refusal.outcome != "" {

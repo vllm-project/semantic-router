@@ -31,7 +31,7 @@ func (s *routingSession) ResponseStarted() func([]byte) bool {
 // (replayFilteredEmptyStream). Nil for any other request.
 func (s *routingSession) ResponseRefusal() func([]byte) (bool, bool) {
 	ctx := s.ctx
-	if ctx == nil || !ctx.ExpectStreamingResponse || ctx.LooperRequest || ctx.Hop != nil ||
+	if ctx == nil || !ctx.ExpectStreamingResponse || ctx.LooperRequest || ctx.LooperStreamingActive || ctx.Hop != nil ||
 		onRefusal(ctx) != config.OnRefusalSwitchVendor {
 		return nil
 	}

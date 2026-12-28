@@ -336,12 +336,11 @@ func TestMaskingRegistryLooperSessionScopeCrossTurnConsistency(t *testing.T) {
 func TestMaskingRegistryLooperSessionScopeFailsClosedWithoutSessionID(t *testing.T) {
 	for _, adapter := range []string{"extproc", "sessions"} {
 		for _, tc := range []struct {
-			name       string
-			stream     bool
-			wantStatus int
+			name   string
+			stream bool
 		}{
-			{name: "buffered", stream: false, wantStatus: http.StatusServiceUnavailable},
-			{name: "streaming", stream: true, wantStatus: http.StatusBadGateway},
+			{name: "buffered", stream: false},
+			{name: "streaming", stream: true},
 		} {
 			t.Run(adapter+"/"+tc.name, func(t *testing.T) {
 				h := newLooperMaskingHarness(t, true)
@@ -351,8 +350,8 @@ func TestMaskingRegistryLooperSessionScopeFailsClosedWithoutSessionID(t *testing
 				// mints a hop x-request-id; the hop must fail closed instead of
 				// deriving a hop-local session.
 				status, calls := serveLooperMasking(t, h, engine, "", "", "", tc.stream, "assistant", "check alice@corp.com")
-				if status != tc.wantStatus {
-					t.Fatalf("status = %d, want %d", status, tc.wantStatus)
+				if status != http.StatusServiceUnavailable {
+					t.Fatalf("status = %d, want %d", status, http.StatusServiceUnavailable)
 				}
 				if len(calls) != 0 {
 					t.Fatalf("expected zero backend calls when parent SessionID is empty, got %+v", calls)

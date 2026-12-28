@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -99,31 +100,58 @@ func (x *Exec) Call(ctx context.Context, req *HopRequest) (*HopResponse, error) 
 	return resp, nil
 }
 
+// ReserveFinalHop reserves one hop and one physical call in the run's budget
+// for a final call dispatched by the gateway after the graph ends. Reserved
+// hops count against MaxHops and the physical call ledger without incrementing
+// Outcome.Hops, which tracks intermediate hops sent via Call.
+func (x *Exec) ReserveFinalHop(ctx context.Context) error {
+	if _, err := x.admitSlot(ctx, &x.reserved); err != nil {
+		return err
+	}
+	if err := budget.Consume(ctx); err != nil {
+		x.reserved.Add(-1)
+		if errors.Is(err, budget.ErrExhausted) {
+			x.fail(ErrHopLimit)
+			return ErrHopLimit
+		}
+		return err
+	}
+	return nil
+}
+
 // admit refuses a hop the run cannot send and numbers the others.
 func (x *Exec) admit(ctx context.Context) (int, error) {
+	return x.admitSlot(ctx, &x.hops)
+}
+
+func (x *Exec) admitSlot(ctx context.Context, counter *atomic.Int64) (int, error) {
 	if cause := context.Cause(ctx); cause != nil {
 		return 0, cause
 	}
+	other := &x.reserved
+	if counter == &x.reserved {
+		other = &x.hops
+	}
 	limits := x.program.Limits
-	ordinal := int(x.hops.Add(1))
-	if limits.MaxHops > 0 && ordinal > limits.MaxHops {
-		x.hops.Add(-1)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	slot := int(counter.Add(1))
+	if limits.MaxHops > 0 && slot+int(other.Load()) > limits.MaxHops {
+		counter.Add(-1)
 		x.fail(ErrHopLimit)
 		return 0, ErrHopLimit
 	}
-	x.mu.Lock()
-	defer x.mu.Unlock()
 	switch {
 	case limits.MaxTokens > 0 && x.usage.TotalTokens >= limits.MaxTokens:
-		x.hops.Add(-1)
+		counter.Add(-1)
 		x.fail(ErrTokenLimit)
 		return 0, ErrTokenLimit
 	case limits.MaxCost > 0 && x.cost >= limits.MaxCost:
-		x.hops.Add(-1)
+		counter.Add(-1)
 		x.fail(ErrCostLimit)
 		return 0, ErrCostLimit
 	}
-	return ordinal, nil
+	return slot, nil
 }
 
 // charge adds a hop's usage to the run and fails the run once a ceiling is
