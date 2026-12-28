@@ -149,17 +149,24 @@ def disagreement(report: dict[str, Any], returncode: int) -> str | None:
     """Why pytest's verdict on a run and the run's report disagree, if they do.
 
     pytest fails a case exactly when its row or control does not hold, so a
-    failed run needs a row in the report that did not hold, or one it lacks.
+    failed run needs a row in the report that did not hold, or one it lacks,
+    and a passed run needs every row and control in the report, held.
     """
     if returncode not in (0, 1):
         return f"pytest exited {returncode} before it judged every case"
-    held = all(
-        recorded(report, kind).get(row.name, {}).get("held", False)
+    unheld = sum(
+        not recorded(report, kind).get(row.name, {}).get("held", False)
         for kind, rows in INVENTORY.items()
         for row in rows
     )
-    if returncode == 1 and held:
+    if returncode == 1 and not unheld:
         return "pytest failed a case that the report records as held"
+    if returncode == 0 and unheld:
+        cases = sum(len(rows) for rows in INVENTORY.values())
+        return (
+            "pytest passed every case it ran, but the report lacks or did not "
+            f"hold {unheld} of the {cases} rows and controls"
+        )
     return None
 
 

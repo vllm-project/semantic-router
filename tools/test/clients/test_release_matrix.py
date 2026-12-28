@@ -140,12 +140,19 @@ def test_pytest_and_the_report_must_agree() -> None:
     one_broken = ran(
         "0.6.0", {"openai-python/ollama/buffered-chat": {"content": "Hi"}}
     ).report
+    one_missing = ran("0.6.0", {}, dropped=("openai-node/ollama/buffered-chat",)).report
 
     assert release.disagreement(held, 0) is None
     assert release.disagreement(one_broken, 1) is None
+    assert release.disagreement(one_missing, 1) is None
     assert release.disagreement(held, 1) == (
         "pytest failed a case that the report records as held"
     )
+    for report in (one_broken, one_missing):
+        assert release.disagreement(report, 0) == (
+            "pytest passed every case it ran, but the report lacks or did not "
+            "hold 1 of the 12 rows and controls"
+        )
     assert release.disagreement(held, 2) == (
         "pytest exited 2 before it judged every case"
     )
