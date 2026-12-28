@@ -12,6 +12,8 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
@@ -87,6 +89,57 @@ func TestRoutingSessionAnswersAnUnroutableRequestImmediately(t *testing.T) {
 	}
 	if effect.Immediate == nil || effect.Immediate.Status != 404 {
 		t.Fatalf("the replay API must stay off the inference path, got %+v", effect)
+	}
+}
+
+func TestPrimaryLoRADispatchFeedsMultiFactorLocalTelemetry(t *testing.T) {
+	const base, slow, idle = "telemetry-base", "telemetry-slow", "telemetry-idle"
+	cfg, parseErr := config.ParseYAMLBytes([]byte(`
+version: v0.5
+listeners: []
+providers:
+  defaults: {model: telemetry-base}
+  models:
+    - name: telemetry-base
+      backend_refs: [{provider: vllm, endpoint: "127.0.0.1:8000"}]
+      loras: [{name: telemetry-slow}, {name: telemetry-idle}]
+entrypoints:
+  - {model_names: [vllm-sr/auto], recipe: default, default: true}
+recipes:
+  - name: default
+    signals:
+      keywords: [{name: greeting, operator: OR, keywords: [hello]}]
+    decisions:
+      - name: greeting
+        rules: {type: keyword, name: greeting}
+        modelRefs:
+          - {model: telemetry-base, lora_name: telemetry-slow}
+          - {model: telemetry-base, lora_name: telemetry-idle}
+        algorithm:
+          type: multi_factor
+          multi_factor:
+            weights: {load: 1}
+`))
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	engine := routing.NewEngine(newParityRouter(t, cfg), routing.DefaultOptions)
+	const body = `{"model":"vllm-sr/auto","messages":[{"role":"user","content":"hello"}]}`
+	for _, want := range []string{slow, idle} {
+		plan, err := engine.Plan(t.Context(), globalPluginsRequest("/v1/chat/completions", body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { plan.Finish(nil) }) // Keep the first admission open for the second selection.
+		if plan.Call == nil || plan.Evidence.SelectionMethod != "multi_factor" {
+			t.Fatalf("expected a multi_factor upstream call, got %+v", plan.Evidence)
+		}
+		if got := decodeJSONObject(t, plan.Call.Request.Body)["model"]; got != want {
+			t.Fatalf("upstream model = %v, want %q", got, want)
+		}
+		if adapter, parent := inflight.Get(want), inflight.Get(base); adapter != 1 || parent != 0 {
+			t.Fatalf("in-flight counts for %q and %q = %d and %d, want 1 and 0", want, base, adapter, parent)
+		}
 	}
 }
 

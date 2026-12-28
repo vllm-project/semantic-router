@@ -47,19 +47,16 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	filtered := *input
 	filtered.CandidateModels = make([]config.ModelRef, 0, len(input.CandidateModels))
 	models := make(map[string]runtimemetrics.Model, len(input.CandidateModels))
+	localInflight := make(map[string]int, len(input.CandidateModels))
 	for _, candidate := range input.CandidateModels {
 		id := candidate.Model
 		if mapped := s.config.RuntimeModelIDs[id]; mapped != "" {
 			id = mapped
 		}
 		if model, ok := snapshot.Models[id]; ok && model.HealthyReplicas > 0 {
-			// Keep immediate feedback for this SR process between fleet refreshes.
-			// Local and fleet counters overlap, so summing would double-count.
-			// Their maximum is a lower bound on the combined outstanding demand.
-			local := s.getInflight(candidate.Model)
-			model.Inflight = max(model.Inflight, local)
-			model.Load = math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
 			models[candidate.Model] = model
+			key := localTelemetryKey(candidate)
+			localInflight[key] = s.getInflight(key)
 			filtered.CandidateModels = append(filtered.CandidateModels, candidate)
 		}
 	}
@@ -75,8 +72,13 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	}
 	filtered.CandidateModels = admitted
 
-	view.getInflight = func(model string) int { return models[model].Inflight }
-	view.getLoad = func(model string) float64 { return models[model].Load }
+	// The maximum of the overlapping local and fleet counts retains immediate
+	// feedback between fleet refreshes without double-counting requests.
+	view.getLoad = func(candidate config.ModelRef) (int, float64) {
+		model := models[candidate.Model]
+		local := localInflight[localTelemetryKey(candidate)]
+		return max(model.Inflight, local), math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
+	}
 	// getPressure intentionally unset: scoring must not read capacity evidence.
 	diag := fmt.Sprintf("runtime_metrics=external snapshot_age_ms=%d demand_tokens=%d %s",
 		time.Since(snapshot.ObservedAt).Milliseconds(), demand.TokensNeeded, admitDiag)

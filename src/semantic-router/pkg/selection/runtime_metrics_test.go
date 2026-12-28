@@ -29,9 +29,7 @@ func runtimeSelector(models map[string]runtimemetrics.Model) *MultiFactorSelecto
 	cfg.RuntimeMetrics = metricsSourceFunc(func(context.Context) (runtimemetrics.Snapshot, error) {
 		return runtimemetrics.Snapshot{ObservedAt: time.Now(), Models: models}, nil
 	})
-	selector := NewMultiFactorSelector(cfg)
-	selector.getInflight = func(string) int { return 0 }
-	return selector
+	return buildMFSelector(cfg, nil, func(string) int { return 0 }, nil, nil)
 }
 
 func TestRuntimeMetricsKeepsImmediateLocalFeedbackWithoutDoubleCounting(t *testing.T) {
@@ -40,17 +38,31 @@ func TestRuntimeMetricsKeepsImmediateLocalFeedbackWithoutDoubleCounting(t *testi
 		"b": {HealthyReplicas: 1, Inflight: 5, Load: 5},
 	})
 	localA := 6
+	input := &SelectionContext{CandidateModels: candidates("a", "b")}
+	a := input.CandidateModels[0]
 	s.getInflight = func(model string) int {
-		if model == "a" {
+		if model == a.Model {
 			return localA
 		}
 		return 0
 	}
-	input := &SelectionContext{CandidateModels: candidates("a", "b")}
 	view, _, _, err := s.runtimeMetricsView(t.Context(), input)
-	if err != nil || view.getInflight("a") != 8 || view.getLoad("a") != 4 {
-		t.Fatalf("overlapping counters were added: %+v %v", view, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkView := func() {
+		t.Helper()
+		if got := view.gatherSignals(input.CandidateModels, input)[0].load; got != 4 {
+			t.Fatalf("captured load = %v, want 4", got)
+		}
+		for _, limit := range []int{7, 8} {
+			view.config.SLO.MaxInflight = limit
+			if got := view.CandidateEligible(input, a); got != (limit == 8) {
+				t.Fatalf("eligible at limit %d = %t, want captured count 8", limit, got)
+			}
+		}
+	}
+	checkView()
 	localA = 12
 	result, err := s.Select(t.Context(), input)
 	if err != nil || result.SelectedModel != "b" {
@@ -58,9 +70,7 @@ func TestRuntimeMetricsKeepsImmediateLocalFeedbackWithoutDoubleCounting(t *testi
 	}
 	// A captured request view remains internally consistent while another
 	// request changes the process counter.
-	if view.getInflight("a") != 8 || view.getLoad("a") != 4 {
-		t.Fatal("local feedback changed an already captured selection view")
-	}
+	checkView()
 }
 
 func TestRuntimeMetricsAdapterChangesSelectionThroughHTTP(t *testing.T) {
@@ -114,6 +124,32 @@ func TestRuntimeMetricsMapsAliasesWithoutChangingCandidateIdentity(t *testing.T)
 	result, err := s.Select(t.Context(), input)
 	if err != nil || result.SelectedCandidate == nil || *result.SelectedCandidate != input.CandidateModels[0] {
 		t.Fatalf("alias lost exact configured candidate: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsMergesLoRALocalLoadByCandidate(t *testing.T) {
+	busy := config.ModelRef{Model: "base-a", LoRAName: "busy"}
+	idle := config.ModelRef{Model: "base-a", LoRAName: "shared"}
+	otherPool := config.ModelRef{Model: "base-b", LoRAName: "shared"}
+	selector := runtimeSelector(map[string]runtimemetrics.Model{
+		"base-a": {HealthyReplicas: 1},
+		"base-b": {HealthyReplicas: 1, Inflight: 6, Load: 6},
+	})
+	selector.getInflight = func(model string) int {
+		if model == busy.LoRAName {
+			return 5
+		}
+		return 0
+	}
+	input := &SelectionContext{CandidateModels: []config.ModelRef{busy, idle, otherPool}}
+	result, err := selector.Select(t.Context(), input)
+	if err != nil || result.SelectedCandidate == nil || *result.SelectedCandidate != idle {
+		t.Errorf("fleet load ranking = %+v, err = %v; want %+v", result, err, idle)
+	}
+	selector.config.SLO.MaxInflight = 3
+	result, err = selector.Select(t.Context(), input)
+	if err != nil || len(result.EligibleModels) != 1 || result.EligibleModels[0] != idle {
+		t.Fatalf("in-flight ceiling = %+v, err = %v; want only %+v", result, err, idle)
 	}
 }
 
