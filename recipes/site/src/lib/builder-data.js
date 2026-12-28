@@ -2,6 +2,7 @@
 // the commands read, keyed by id. Build time only.
 import { answers, byId } from "./content.js";
 import { groupOf, ruleText } from "./rules.js";
+import { firstClause } from "./session.js";
 
 const keyed = (items) => Object.fromEntries(items.filter(Boolean).map((x) => [x.id, x]));
 
@@ -78,13 +79,11 @@ export function routerData(content, recipe) {
       harnesses: content.harnesses.map((h) => h.id),
       prompts: recipe.prompts,
       examplePrompt: recipe.examplePrompt,
-      // What the diagram draws: each decision's group, rule in words, move and example prompts,
-      // and the ladder.
+      // What the map draws: each decision's group, rule in words, move and example.
       decisions: recipe.decisions.map((d) => ({
-        name: d.name, description: d.description, move: d.move, prompts: d.prompts,
+        name: d.name, description: d.description, move: d.move, example: firstClause(recipe.turns[d.name], d.move ? 90 : 66),
         group: groupOf(d), rule: ruleText(d.rules, recipe.signals),
       })),
-      ladder: recipe.ladder,
       bindings: recipe.bindings,
     },
     packs: keyed(supported.map((id) => byId(content.packs, id))),
@@ -109,7 +108,7 @@ export function connectSummary(content, recipe) {
 
 export function engineData(content, dm) {
   return {
-    dm: { ...dmCard(dm), formats: dm.formats, apiQuestionTypes: dm.apiQuestionTypes, source: dm.source },
+    dm: { ...dmCard(dm), formats: dm.formats, apiQuestionTypes: dm.apiQuestionTypes, source: dm.source, cover: dm.cover },
     hardware: content.taxonomy.hardware,
     platforms: content.taxonomy.platforms,
   };

@@ -2,9 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Search, X } from "lucide-react";
-import { Badge, Chip, NewMark, StateIcon } from "@/components/ui";
-import { ProviderMark } from "@/components/Logo";
+import { ArrowRight, Search } from "lucide-react";
+import { NewMark, Select, TITLE } from "@/components/ui";
 import { formatQuery, namedFormat } from "@/lib/formats";
 
 // Sizes by parameter count, smallest first.
@@ -33,35 +32,26 @@ const FACETS = {
   q: (m, v) => wordsOf(v).every((w) => `${m.title} ${m.description} ${m.family} ${m.provider.name} ${m.formats.map((f) => `${f.modelId} ${f.id}`).join(" ")}`.toLowerCase().includes(w)),
 };
 
-function FacetRow({ id, label, children }) {
-  return (
-    <div className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-5">
-      <div id={id} className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest sm:w-28 shrink-0">{label}</div>
-      <div role="group" aria-labelledby={id} className="flex flex-wrap gap-2">{children}</div>
-    </div>
-  );
-}
-
 // The models of taxonomy.yaml's new_models, pinned: a wide card each, in its launch picture (public/covers/).
 // The whole card opens the model's page; a format's link opens it on that format.
 function NewModels({ models }) {
   if (!models.length) return null;
   return (
     <section aria-labelledby="new-models">
-      <h2 id="new-models" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest mb-3">New models</h2>
+      <h2 id="new-models" className="mb-5 text-head font-semibold">New models</h2>
       <ul className="grid gap-4 xl:grid-cols-2">
         {models.map((m) => (
-          <li key={m.id} className={`group relative isolate flex min-h-[320px] flex-col overflow-hidden rounded-2xl bg-[#00011f] p-6 text-white sm:p-7 ${m.cover ? "pt-[218px]" : ""}`}>
+          <li key={m.id} className={`group relative isolate flex min-h-[330px] flex-col overflow-hidden rounded-2xl bg-[#00011f] p-6 text-white sm:p-7 ${m.cover ? "pt-[218px]" : ""}`}>
             {m.cover && (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={m.cover} alt="" className="absolute right-0 top-0 -z-10 h-[230px] w-auto max-w-none mask-b-from-75% transition-transform duration-700 ease-out group-hover:scale-[1.02] motion-reduce:transition-none sm:h-full sm:mask-b-from-100% sm:mask-l-from-70%" />
             )}
             <span className="flex"><NewMark size="lg" onDark /></span>
-            <h3 className="mt-3 text-[30px] font-semibold leading-tight tracking-tight">
+            <h3 className="mt-3.5 text-[2.125rem] font-semibold leading-tight tracking-[-0.034em]">
               <Link prefetch={false} href={`/e/${m.slug}/`} className="after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-4 focus-visible:after:outline-white">{m.title}</Link>
             </h3>
-            {m.tagline && <p className="mt-2 text-[16px] text-white/80">{m.tagline}</p>}
-            <p className="mt-auto pt-6 text-[14px] text-white/80">
+            {m.tagline && <p className="mt-1.5 text-[17px] text-white/80">{m.tagline}</p>}
+            <p className="mt-auto pt-6 text-[15px] text-white/80">
               {[m.size || m.parameters, ...m.modalities.map((x) => x.charAt(0).toUpperCase() + x.slice(1))].filter(Boolean).join(" · ")}
             </p>
             <ul aria-label={`${m.title} by format`} className="mt-3 flex flex-wrap gap-2">
@@ -71,7 +61,7 @@ function NewModels({ models }) {
                     prefetch={false}
                     href={`/e/${m.slug}/${formatQuery(m, f.id) ? `?${formatQuery(m, f.id)}` : ""}`}
                     aria-label={`${m.title} in ${f.label}`}
-                    className="relative z-10 inline-flex rounded-lg border border-white/30 px-3 py-1.5 font-mono text-[13px] font-medium transition-colors hover:border-white hover:bg-white/10 focus-visible:outline-white"
+                    className="relative z-10 inline-flex rounded-lg border border-white/30 px-3 py-1.5 font-mono text-[13px] transition-colors hover:border-white hover:bg-white/10 focus-visible:outline-white"
                   >
                     {f.label}
                   </Link>
@@ -85,6 +75,40 @@ function NewModels({ models }) {
   );
 }
 
+const ROW = "grid gap-x-8 lg:grid-cols-[minmax(0,1fr)_84px_112px_150px_170px_20px]";
+// What a model is for: its description's first sentence, without its own name in front.
+function purpose(m) {
+  const first = String(m.description || "").split(/(?<=\w)\. /)[0].replace(/\.$/, "");
+  const rest = first.startsWith(`${m.title}, `) ? first.slice(m.title.length + 2) : first;
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
+function Cell({ label, children, className = "" }) {
+  return <span className={`text-[15px] leading-[1.7rem] ${className}`}><span className="sr-only">{label}: </span>{children}</span>;
+}
+
+// One line a model: its name and what it's for, its size, the memory it needs, what it reads, where it's verified.
+function ModelRow({ m, href, platforms }) {
+  const verified = platforms.filter((p) => m.platforms[p.id] === "verified").map((p) => (p.id === "amd" ? "AMD" : p.title));
+  return (
+    <li className="border-b border-border">
+      <Link prefetch={false} href={href} className={`${ROW} group relative -mx-5 gap-y-1 rounded-2xl px-5 py-6 transition-colors hover:bg-muted`}>
+        <span className="min-w-0">
+          <span className="flex items-center gap-2.5 text-[19px] font-semibold leading-[1.7rem] tracking-[-0.015em]">{m.title}{m.isNew && <NewMark />}</span>
+          <span className="mt-1 block max-w-[34rem] pr-8 text-[15px] text-muted-foreground lg:pr-0">{purpose(m)}</span>
+        </span>
+        <span className="contents max-lg:mt-2 max-lg:flex max-lg:flex-wrap max-lg:gap-x-4 max-lg:text-muted-foreground">
+          <Cell label="Size" className="font-mono text-[14px]">{m.parameters}</Cell>
+          <Cell label="Memory" className="font-mono text-[14px]">{m.memory}</Cell>
+          <Cell label="Reads" className="first-letter:uppercase">{m.modalities.join(", ")}</Cell>
+          <Cell label="Verified on">{verified.join(", ") || "Not yet"}</Cell>
+        </span>
+        <ArrowRight size={18} className="absolute right-5 top-7 text-muted-foreground transition-transform group-hover:translate-x-1 group-hover:text-accent-text lg:static lg:mt-1" aria-hidden />
+      </Link>
+    </li>
+  );
+}
+
 export function EngineHub({ catalog }) {
   const [state, setState] = useState(EMPTY);
   useEffect(() => setState(readQuery()), []);
@@ -94,7 +118,6 @@ export function EngineHub({ catalog }) {
     const sp = new URLSearchParams(Object.entries(next).filter(([, v]) => v));
     window.history.replaceState(null, "", `${window.location.pathname}${sp.toString() ? `?${sp}` : ""}`);
   };
-  const toggle = (key, value) => update({ [key]: state[key] === value ? "" : value });
   const matches = (m, except) => KEYS.every((k) => k === except || !state[k] || FACETS[k](m, state[k]));
   const shown = catalog.models.filter((m) => matches(m, null));
   const count = (key, value) => catalog.models.filter((m) => matches(m, key) && FACETS[key](m, value)).length;
@@ -104,124 +127,57 @@ export function EngineHub({ catalog }) {
     if (state.platform && m.verifiedOn[state.platform]) sp.set("hardware", m.verifiedOn[state.platform]);
     return `/e/${m.slug}/${sp.toString() ? `?${sp}` : ""}`;
   };
-  const active = KEYS.filter((k) => state[k]).length;
+  const active = KEYS.some((k) => state[k]);
+  const families = [...new Set(shown.map((m) => m.family))].map((id) => ({ id, title: shown.find((m) => m.family === id).familyTitle, models: shown.filter((m) => m.family === id) }));
+  const facet = (key, any, options) => (
+    <Select
+      label={any}
+      value={state[key]}
+      active={!!state[key]}
+      onChange={(v) => update({ [key]: v })}
+      options={[{ id: "", label: any }, ...options.map((o) => ({ id: o.id, label: `${o.title} (${count(key, o.id)})`, disabled: state[key] !== o.id && !count(key, o.id) }))]}
+    />
+  );
 
   return (
-    <div className="space-y-10">
+    <div className="mt-14 space-y-20 lg:mt-20 lg:space-y-28">
       <NewModels models={catalog.models.filter((m) => m.isNew)} />
 
-      <section aria-labelledby="providers">
-        <div className="flex items-baseline gap-2 mb-3">
-          <h2 id="providers" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">Browse by provider</h2>
-          <span className="text-[11px] text-muted-foreground">{catalog.providers.length} {catalog.providers.length === 1 ? "provider" : "providers"} · {catalog.models.length} open decision models</span>
+      <section aria-labelledby="models">
+        <h2 id="models" className={TITLE}>{catalog.models.length} open models.</h2>
+        <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4 xl:flex">
+          <label className="relative col-span-2 min-w-0 md:col-span-4 xl:flex-1">
+            <span className="sr-only">Search decision models</span>
+            <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <input
+              type="search"
+              value={state.q}
+              onChange={(e) => update({ q: e.target.value })}
+              placeholder="Search decision models"
+              className="h-11 w-full rounded-lg border border-border-strong bg-background pl-10 pr-3 text-base transition-colors placeholder:text-muted-foreground hover:border-foreground/40 sm:text-[15px]"
+            />
+          </label>
+          {catalog.providers.length > 1 && facet("provider", "Any provider", catalog.providers.map((p) => ({ id: p.id, title: p.name })))}
+          {facet("family", "Any family", catalog.families)}
+          {facet("size", "Any size", SIZES)}
+          {facet("modality", "Reads anything", catalog.modalities.map((m) => ({ id: m, title: `Reads ${m}` })))}
+          {facet("platform", "Any hardware", catalog.platforms.map((p) => ({ id: p.id, title: `Verified on ${p.title}` })))}
+          {active && <button type="button" onClick={() => update(EMPTY)} className="h-11 px-2 text-[15px] text-accent-text hover:underline">Clear</button>}
         </div>
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {catalog.providers.map((p) => {
-            const on = state.provider === p.id;
-            return (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => toggle("provider", p.id)}
-                  className={`w-full text-left rounded-2xl border p-4 flex items-center gap-3 transition-all ${on ? "border-vsr-blue ring-1 ring-vsr-blue/30 bg-vsr-blue/5" : "border-border bg-card hover:border-vsr-blue/40"}`}
-                >
-                  <ProviderMark provider={p} size={32} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-semibold text-[14px] truncate">{p.name}</span>
-                    <span className="block text-[12px] text-muted-foreground truncate">{p.families.map((f) => f.title).join(" · ")}</span>
-                  </span>
-                  <span className="text-[13px] font-semibold tabular-nums">{p.models}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+        <p className="sr-only" aria-live="polite">{shown.length} of {catalog.models.length} models</p>
 
-      <section aria-labelledby="models" className="space-y-3">
-        <div className="flex items-baseline gap-2">
-          <h2 id="models" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">Decision models</h2>
-          <span className="text-[11px] text-muted-foreground" aria-live="polite">{shown.length} of {catalog.models.length}</span>
-        </div>
-        <div className="rounded-2xl border border-border divide-y divide-border bg-card">
-          <div className="px-4 py-3 flex flex-wrap items-center gap-3">
-            <label className="relative flex-1 min-w-[220px] max-w-md">
-              <span className="sr-only">Search decision models</span>
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <input
-                type="search"
-                value={state.q}
-                onChange={(e) => update({ q: e.target.value })}
-                placeholder="Search decision models"
-                className="w-full rounded-lg border border-border bg-background pl-8 pr-3 py-1.5 text-[13px] placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-vsr-blue/40"
-              />
-            </label>
-            {active > 0 && (
-              <button type="button" onClick={() => update(EMPTY)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-[13px] text-muted-foreground hover:text-foreground hover:bg-muted/40">
-                <X size={12} aria-hidden /> Clear filters
-              </button>
-            )}
+        {shown.length === 0 && <p className="mt-14 text-lead text-muted-foreground">No decision model matches these filters.</p>}
+        {families.map((f, i) => (
+          <div key={f.id} className={i ? "mt-14" : "mt-10"}>
+            <div className={`${ROW} hidden border-b border-border pb-3.5 text-small text-muted-foreground lg:grid`} aria-hidden>
+              <span className="text-foreground">{f.title}</span><span>Size</span><span>Memory</span><span>Reads</span><span>Verified on</span><span />
+            </div>
+            <h3 className="border-b border-border pb-3.5 text-small lg:sr-only">{f.title}</h3>
+            <ul>
+              {f.models.map((m) => <ModelRow key={m.id} m={m} href={href(m)} platforms={catalog.platforms} />)}
+            </ul>
           </div>
-          {catalog.providers.length > 1 && (
-            <FacetRow id="f-provider" label="Provider">
-              {catalog.providers.map((p) => <Chip key={p.id} active={state.provider === p.id} count={count("provider", p.id)} onClick={() => toggle("provider", p.id)}>{p.name}</Chip>)}
-            </FacetRow>
-          )}
-          <FacetRow id="f-family" label="Family">
-            {catalog.families.map((f) => <Chip key={f.id} active={state.family === f.id} count={count("family", f.id)} onClick={() => toggle("family", f.id)}>{f.title}</Chip>)}
-          </FacetRow>
-          <FacetRow id="f-size" label="Size">
-            {SIZES.map((s) => <Chip key={s.id} active={state.size === s.id} count={count("size", s.id)} onClick={() => toggle("size", s.id)}>{s.title}</Chip>)}
-          </FacetRow>
-          <FacetRow id="f-modality" label="Reads">
-            {catalog.modalities.map((m) => <Chip key={m} active={state.modality === m} count={count("modality", m)} onClick={() => toggle("modality", m)}>{m.charAt(0).toUpperCase() + m.slice(1)}</Chip>)}
-          </FacetRow>
-          <FacetRow id="f-platform" label="Verified on">
-            {catalog.platforms.map((p) => <Chip key={p.id} active={state.platform === p.id} count={count("platform", p.id)} onClick={() => toggle("platform", p.id)}>{p.title}</Chip>)}
-          </FacetRow>
-        </div>
-
-        {shown.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">No decision model matches these filters.</div>
-        ) : (
-          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {shown.map((m) => (
-              <li key={m.id}>
-                <Link prefetch={false} href={href(m)} className="group h-full rounded-2xl border border-border bg-card hover:border-vsr-blue/50 hover:shadow-lg hover:shadow-vsr-blue/5 transition-all p-4 flex flex-col gap-2.5">
-                  <div className="flex items-center gap-2">
-                    <ProviderMark provider={m.provider} size={18} />
-                    <span className="font-mono text-[13px] font-semibold truncate group-hover:text-accent-text">{m.id}</span>
-                    {m.isNew && <NewMark />}
-                    <ArrowRight size={13} className="ml-auto text-muted-foreground/60 group-hover:text-accent-text shrink-0" aria-hidden />
-                  </div>
-                  <p className="text-[12px] text-muted-foreground leading-snug line-clamp-2">{m.description}</p>
-                  <div className="mt-auto flex flex-wrap gap-1.5">
-                    {m.parameters && <Badge className="font-mono">{m.parameters}</Badge>}
-                    {m.memory && <Badge className="font-mono">{m.memory}</Badge>}
-                    {m.formats.map((f) => <Badge key={f.id} className="font-mono">{f.label}</Badge>)}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Badge>{m.familyTitle}</Badge>
-                    {m.modalities.filter((x) => x !== "text").map((x) => <Badge key={x}>{x}</Badge>)}
-                    {m.spans === true && <Badge>spans</Badge>}
-                  </div>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground border-t border-border pt-2">
-                    {catalog.platforms.map((p) => {
-                      const verified = m.platforms[p.id] === "verified";
-                      return (
-                        <span key={p.id} className={`inline-flex items-center gap-1 ${verified ? "text-foreground/85" : ""}`}>
-                          <StateIcon state={verified ? "verified" : "unverified"} size={12} />
-                          {p.title}<span className="sr-only">{verified ? ": verified" : ": not yet verified"}</span>
-                        </span>
-                      );
-                    })}
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
+        ))}
       </section>
     </div>
   );

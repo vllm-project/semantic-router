@@ -2,7 +2,7 @@
 // Pure, so the static HTML and the client agree.
 import { CPU_ROUTING_GIB, decisionModelFor, memoryFit } from "./router.js";
 import { formatOf, withFormat } from "./formats.js";
-import { hardwareState } from "./hardware.js";
+import { hardwareState, runsOn } from "./hardware.js";
 
 const valid = (map, id) => (id && map[id] ? id : null);
 
@@ -44,7 +44,7 @@ function renamedStyle(packs, id) {
   return id ? Object.values(packs).find((p) => (p.aliases || []).includes(id))?.id || null : null;
 }
 
-// Router mode: connect-x's query keys, then the recipe's defaults, never a model that doesn't fit.
+// Router mode: connect-x's query keys, then the recipe's defaults, never a model that doesn't run there.
 // A style's old id opens the style it became, and says so (styleRenamedFrom).
 export function routerSelection(data, query = {}) {
   const { recipe } = data;
@@ -53,7 +53,7 @@ export function routerSelection(data, query = {}) {
   let dm = bySlug(data.decisionModels, query.decision_model);
   const hw = valid(data.hardware, query.hardware)
     || preferredHardware(data, data.decisionModels[dm || recipe.defaultDecisionModel]);
-  if (!dm || !memoryFit(data.decisionModels[dm], data.hardware[hw]).ok) dm = decisionModelFor(data, hw);
+  if (!dm || !runsOn(data.decisionModels[dm], data.hardware[hw])) dm = decisionModelFor(data, hw);
   const harness = valid(data.harnesses, query.harness) || recipe.harnesses[0];
   const target = query.target === "kubernetes" ? "kubernetes" : "docker";
   return { pack: p, dm, hw, harness, target, ...(renamed ? { styleRenamedFrom: query.style } : {}) };

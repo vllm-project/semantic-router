@@ -7,10 +7,11 @@ import { formatQuery, namedFormat, withFormat } from "../../src/lib/formats.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { engineSelection, routerSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
-import { hardwareState, unsupportedReasons } from "../../src/lib/hardware.js";
-import { modeAnimation } from "../../src/lib/catalog.js";
+import { byBrand, hardwareOption, hardwareState, runsOn } from "../../src/lib/hardware.js";
 import { groupOf, ruleText } from "../../src/lib/rules.js";
-import { diagramModel, layoutDiagram, stepText } from "../../src/lib/diagram.js";
+import { GEOMETRY, layoutMap, mapModel, stepText } from "../../src/lib/diagram.js";
+import { bandBody, bandCenter, bandLine, bandStops } from "../../src/lib/band.js";
+import { endsOf, firstClause, sessionOf } from "../../src/lib/session.js";
 import { search } from "../../src/lib/search.js";
 import { modelLogo, modelTitle } from "../../src/lib/logos.js";
 
@@ -26,7 +27,7 @@ const data = {
   },
   decisionModels: {
     "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", platforms: { amd: "verified" }, serving: { amd: { validatedOn: ["mi300x"] } } },
-    "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", platforms: { cpu: "verified" }, serving: {} },
+    "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", platforms: { cpu: "verified" }, serving: { cpu: {} } },
   },
   hardware: { cpu: { id: "cpu", platform: "cpu" }, mi300x: { id: "mi300x", platform: "amd", perGpuGb: 192 } },
   harnesses: {
@@ -57,13 +58,14 @@ test("the serve and export commands single-quote the link", () => {
 
 test("connect is one command for harnesses connect supports, settings for the others", () => {
   const sel = { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", target: "docker" };
-  const command = routerSteps(data, { ...sel, harness: "claude-code" }).docker.at(-1);
+  const connect = (harness) => routerSteps(data, { ...sel, harness }).docker.find((s) => s.id === "connect");
+  const command = connect("claude-code");
   assert.equal(command.tier, "command");
   assert.equal(command.code, "vllm-sr connect claude-code --check");
   assert.equal(command.undo, "vllm-sr connect claude-code --undo");
-  const pi = routerSteps(data, { ...sel, harness: "pi" }).docker.at(-1);
+  const pi = connect("pi");
   assert.equal(pi.code, "vllm-sr connect pi --check\npi --provider vllm-sr --model vllm-sr/auto");
-  const manual = routerSteps(data, { ...sel, harness: "opencode" }).docker.at(-1);
+  const manual = connect("opencode");
   assert.equal(manual.tier, "manual");
   assert.deepEqual(manual.steps, ["Base URL http://localhost:8899/v1, model vllm-sr/software-engineering."]);
 });
@@ -93,9 +95,9 @@ test("new hardware moves the selection to a decision model that fits it", () => 
   const sized = {
     ...data,
     decisionModels: {
-      "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", memoryGib: 72, platforms: { cpu: "verified", amd: "verified" } },
-      "vllm-sr/d3-mini": { id: "vllm-sr/d3-mini", slug: "d3-mini", memoryGib: 16, platforms: { cpu: "verified" } },
-      "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", memoryGib: 12, platforms: { cpu: "verified" } },
+      "vllm-sr/d3-turbo": { id: "vllm-sr/d3-turbo", slug: "d3-turbo", memoryGib: 72, platforms: { cpu: "verified", amd: "verified" }, serving: { cpu: {}, amd: {} } },
+      "vllm-sr/d3-mini": { id: "vllm-sr/d3-mini", slug: "d3-mini", memoryGib: 16, platforms: { cpu: "verified" }, serving: { cpu: {} } },
+      "vllm-sr/vela3-fast": { id: "vllm-sr/vela3-fast", slug: "vela3-fast", memoryGib: 12, platforms: { cpu: "verified" }, serving: { cpu: {} } },
     },
   };
   assert.equal(decisionModelFor(sized, "mi300x"), "vllm-sr/d3-turbo");
@@ -109,6 +111,8 @@ test("a page opens on the link's keys, else the recipe's defaults on verified ha
   assert.deepEqual(routerSelection(data, {}), { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code", target: "docker" });
   assert.equal(routerSelection(data, { style: "open-weights" }).pack, "open-weights");
   assert.equal(routerSelection(data, { decision_model: "vela3-fast" }).hw, "cpu");
+  // A link to a model without a build for its hardware opens on one that runs there.
+  assert.equal(routerSelection(data, { decision_model: "d3-turbo", hardware: "cpu" }).dm, "vllm-sr/vela3-fast");
   assert.deepEqual(routerSelection(data, { style: "nope", decision_model: "nope", hardware: "nope" }), routerSelection(data, {}));
 });
 
@@ -230,10 +234,10 @@ test("a test id that names a file links to it", () => {
 test("the connect step carries the harness's level, and goes away without a listed harness", () => {
   const listed = { ...data, harnesses: { ...data.harnesses, "claude-code": { ...data.harnesses["claude-code"], level: "preview", done: 8, applicable: 11 } } };
   const sel = { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code", target: "docker" };
-  assert.deepEqual(routerSteps(listed, sel).docker.at(-1).support, { harness: "claude-code", title: "Claude Code", level: "preview", done: 8, applicable: 11 });
+  assert.deepEqual(routerSteps(listed, sel).docker.find((s) => s.id === "connect").support, { harness: "claude-code", title: "Claude Code", level: "preview", done: 8, applicable: 11 });
   const none = routerSteps({ ...data, harnesses: {} }, { ...sel, harness: undefined });
-  assert.deepEqual(none.docker.map((s) => s.id), ["install", "serve", "dashboard"]);
-  assert.deepEqual(none.kubernetes.map((s) => s.id), ["install", "export", "deploy"]);
+  assert.deepEqual(none.docker.map((s) => s.id), ["install", "serve", "dashboard", "ask"]);
+  assert.deepEqual(none.kubernetes.map((s) => s.id), ["install", "export", "deploy", "ask"]);
 });
 
 test("the changelog and the model card summary come out of the Markdown", () => {
@@ -283,43 +287,12 @@ test("a claim no record names isn't shown as verified, and the state never carri
   }
 });
 
-test("the hardware a model can't use is listed with one line per reason", () => {
+test("hardware is offered by brand, each with its size and state, and what a model can't run on can be locked", () => {
   const big = { ...flash, title: "d3-turbo", memoryGib: 72, serving: { cpu: {}, nvidia: {} } };
-  const more = { ...HW, l40s: { id: "l40s", platform: "nvidia", displayName: "L40S", brand: "NVIDIA", perGpuGb: 48 } };
-  assert.deepEqual(unsupportedReasons(big, more), [
-    "No d3-turbo build for AMD Instinct",
-    "Not supported on RTX 4090 and L40S: needs 72 GiB per GPU",
-  ]);
-  assert.deepEqual(unsupportedReasons({ ...flash, memoryGib: 8 }, HW), []);
-});
-
-const animationContent = (cpuDefault) => ({
-  recipes: [{
-    id: "software-engineering", levels: ["fast"], packs: { default: "open-weights" }, ladder: [],
-    decisionModel: { default: cpuDefault, defaults: { cpu: cpuDefault, gpu: "vllm-sr/d3-flash" } },
-  }],
-  packs: [{ id: "open-weights", levels: { fast: ["qwen/qwen3.6-35b-a3b"] }, models: {} }],
-  setups: {},
-  taxonomy: { levels: [{ id: "fast", title: "Fast" }] },
-  decisionModels: [
-    { id: "vllm-sr/vela3.1-fast", questionTypes: ["choice", "noul", "span"], modalities: ["text"], spans: true },
-    { id: "vllm-sr/d3-flash", questionTypes: ["choice", "noul", "score"], modalities: ["text", "image"], spans: false },
-  ],
-});
-
-test("the home animation's Engine side asks the CPU default for the kinds it serves, with no numbers", () => {
-  const { requests } = modeAnimation(animationContent("vllm-sr/vela3.1-fast")).engine;
-  assert.deepEqual(requests.map((r) => [r.kind, r.text, r.model]), [
-    ["label", "Which team?", "vllm-sr/vela3.1-fast"],
-    ["yes/no", "Is it urgent?", "vllm-sr/vela3.1-fast"],
-    ["span", "Who wrote it?", "vllm-sr/vela3.1-fast"],
-  ]);
-  for (const r of requests) assert.doesNotMatch(`${r.value} ${r.short}`, /\d/);
-});
-
-test("the home animation leaves out a kind its model doesn't give", () => {
-  const { requests } = modeAnimation(animationContent("vllm-sr/d3-flash")).engine;
-  assert.deepEqual(requests.map((r) => r.kind), ["label", "yes/no"]);
+  assert.deepEqual(byBrand(HW).map(([brand]) => brand), ["CPU", "AMD", "NVIDIA"]);
+  assert.deepEqual(hardwareOption(big, HW.rtx_4090, HW, { lock: true }), { id: "rtx_4090", label: "RTX 4090 · 24 GB · not supported", disabled: true });
+  assert.equal(hardwareOption(big, HW.rtx_4090, HW).disabled, false);
+  assert.deepEqual([HW.cpu, HW.rtx_4090].map((h) => runsOn(big, h)), [true, false]);
 });
 
 test("an Engine link's hardware is kept only where the model runs", () => {
@@ -376,41 +349,67 @@ const setup = {
 };
 const levels = ["free", "fast", "general", "strong", "max"].map((id) => ({ id, title: id.charAt(0).toUpperCase() + id.slice(1) }));
 
-test("the diagram groups decisions by role and sizes them by the recipe's example prompts", () => {
-  const model = diagramModel(diagramRecipe, setup, levels);
-  assert.equal(model.total, 7);
-  assert.equal(model.weighting, "probes");
-  assert.deepEqual(model.groups.map((g) => g.id), ["plan", "implement", "moves", "harness"]);
-  const byId = Object.fromEntries(model.targets.map((t) => [t.id, t]));
-  assert.deepEqual(model.targets.map((t) => t.id), ["level:max", "level:strong", "level:general", "level:fast", "level:free", "pool:free-tier", "moves"]);
-  assert.equal(byId["level:strong"].prompts, 3);
-  assert.equal(byId["level:max"].value, 0);
-  assert.equal(byId["pool:free-tier"].title, "Free tier pool");
+test("the map leads every kind of new task to its level or pool, and sets the session's moves apart", () => {
+  const model = mapModel(diagramRecipe, setup, levels);
+  assert.deepEqual(model.groups.map((g) => [g.id, g.decisions.map((d) => d.target)]), [
+    ["plan", ["level:strong"]], ["implement", ["level:general"]], ["harness", ["pool:free-tier"]],
+  ]);
+  // Only what a new task reaches; the free tier takes the color of a level.
+  assert.deepEqual(model.targets.map((t) => [t.id, t.title, t.color]), [["level:strong", "Strong", "strong"], ["level:general", "General", "general"], ["pool:free-tier", "Free tier", "free"]]);
+  assert.deepEqual(model.moves.map((m) => [m.id, m.decisions.map((d) => d.name)]), [["up", ["escalate"]]]);
   const plan = model.decisions.find((d) => d.name === "plan");
   assert.equal(stepText(plan, (id) => id.toUpperCase()), "STRONG, high effort");
   assert.equal(stepText(model.decisions.find((d) => d.name === "escalate")), "Moves to one step up the ladder, the effort first");
   assert.deepEqual(plan.models, ["anthropic/claude-opus-5.5"]);
-
-  const L = layoutDiagram(model);
-  // One flow in to every decision, one out from every decision that starts on a step.
-  assert.equal(L.links.filter((l) => l.id.startsWith("in:")).length, 4);
-  assert.equal(L.links.filter((l) => l.id.startsWith("out:")).length, 4);
-  const leftHeight = L.decisions.reduce((n, d) => n + d.h, 0);
-  assert.equal(L.left.h, leftHeight);
-  assert.ok(L.targets.find((t) => t.id === "level:max").empty);
 });
 
-test("a level no decision starts on is drawn only when the ladder climbs through it", () => {
-  const skipping = { ...diagramRecipe, ladder: diagramRecipe.ladder.filter((s) => s.model !== "fast") };
-  assert.ok(!diagramModel(skipping, setup, levels).targets.some((t) => t.id === "level:fast"));
-  assert.ok(diagramModel(skipping, setup, levels).targets.some((t) => t.id === "level:max"));
+test("every example has one strand, and strands to one model end side by side", () => {
+  const two = { ...diagramRecipe, decisions: [...diagramRecipe.decisions, { name: "plan-hard", description: "Hard plans", rules: and({ type: "systemone", name: "role", label: "plan" }) }], bindings: { ...diagramRecipe.bindings, "plan-hard": { start: "strong" } } };
+  const L = layoutMap(mapModel(two, setup, levels));
+  assert.deepEqual(L.strands.map((s) => s.name), L.rows.map((r) => r.name));
+  const strong = L.targets.find((t) => t.id === "level:strong");
+  assert.equal(strong.h, 2 * GEOMETRY.strand);
+  const ends = L.strands.filter((s) => s.target === "level:strong").map((s) => Number(s.line.split(",").at(-1)));
+  assert.deepEqual(ends, [strong.y - GEOMETRY.strand / 2, strong.y + GEOMETRY.strand / 2]);
+  assert.ok(L.rows.at(-1).y < L.height);
+  assert.deepEqual(L.rows.map((r) => r.groupTitle), ["Plan", null, "Implement", "Harness calls"]);
 });
 
-test("a recipe without probes is drawn at structural widths", () => {
-  const bare = { ...diagramRecipe, decisions: diagramRecipe.decisions.map((d) => ({ ...d, prompts: 0 })) };
-  const model = diagramModel(bare, setup, levels);
-  assert.equal(model.weighting, "structure");
-  assert.ok(model.decisions.every((d) => d.w === 1));
+const pack = { id: "closed-models", levels: { free: ["google/gemini-3.5-flash-lite"], fast: ["anthropic/claude-haiku-5.5"], general: ["anthropic/claude-sonnet-5.5"], strong: ["anthropic/claude-opus-5.5"], max: ["anthropic/claude-fable-5.2"] }, models: {} };
+const sessionRecipe = {
+  ...diagramRecipe,
+  ladder: [{ model: "free" }, { model: "fast" }, { model: "general", effort: "high" }, { model: "strong", effort: "high" }, { model: "max", effort: "high" }, { model: "max.1", effort: "high" }],
+  decisions: [{ name: "plan" }, { name: "deeper", move: "up" }, { name: "implement" }, { name: "keep-satisfied", move: "keep" }, { name: "quick-free" }],
+  turns: { plan: "Plan the cache: the keys, the eviction and the tests, and how we roll it out to the whole fleet", deeper: "Think harder.", implement: "Write it.", "keep-satisfied": "Go on.", "quick-free": "Which flag?" },
+};
+const sessionSetup = { ...setup, decisions: [...setup.decisions, { name: "quick-free", steps: [{ pool: "free-tier", recommended: ["google/gemini-3.5-flash-lite"] }] }] };
+
+test("a session climbs a step when it's asked to, stays when it's told to go on, and leaves small questions to a small model", () => {
+  const { lanes, turns } = sessionOf(sessionRecipe, sessionSetup, pack, levels);
+  assert.deepEqual(lanes.map((l) => l.id), ["max", "strong", "general", "fast", "free"]);
+  assert.deepEqual(turns.map((t) => [t.name, lanes[t.lane].id]), [["plan", "strong"], ["deeper", "max"], ["implement", "general"], ["keep-satisfied", "general"], ["quick-free", "free"]]);
+  assert.equal(lanes[0].model.title, "Claude Fable 5.2");
+  const ends = endsOf({ ...sessionRecipe, turns: { ...sessionRecipe.turns, "plan-hard": "Design it." } }, { ...sessionSetup, decisions: [...sessionSetup.decisions, { name: "plan-hard", steps: [{ level: "strong", effort: "high" }] }] }, pack, levels);
+  assert.deepEqual([ends.hard.level, ends.small.level], ["strong", "free"]);
+});
+
+test("a long prompt is cut at its first clause", () => {
+  assert.equal(firstClause("Plan the agenda for tomorrow's call."), "Plan the agenda for tomorrow's call.");
+  assert.equal(firstClause("Plan how to add a timeout to our job runner: the API, the error path and all of its tests."), "Plan how to add a timeout to our job runner…");
+  assert.equal(firstClause("Confidential: summarize this complaint from one of our customers, who writes about a late refund."), "Confidential: summarize this complaint from one of our customers…");
+  assert.equal(firstClause("Which flag prints the version? Here is the README of the command-line tool that we have used for years: usage"), "Which flag prints the version?");
+  assert.equal(firstClause("Design the power network for a 1,000 A package with every rail, sequenced and checked", 60), "Design the power network for a 1,000 A package with every…");
+  assert.equal(firstClause("Just the answer, quickly: which file do I change? One line."), "Just the answer, quickly: which file do I change?");
+  assert.equal(firstClause("Confidential: here are our unreleased results by region. Build a forecast for the next year with three scenarios.", 60), "Confidential: here are our unreleased results by region…");
+});
+
+test("the band holds each turn's lane and glides to the next one's", () => {
+  const g = { axis: "x", first: 10, pitch: 50, origin: 0, column: 100, start: 0, end: 300, thick: 20, glide: 40, glideMore: 0 };
+  const pts = bandCenter([1, 0, 0], g);
+  assert.deepEqual(pts.map((p) => [p.at, p.to]), [[0, 60], [80, 60], [120, 10], [300, 10]]);
+  assert.equal(bandLine(pts, g), "M0,60L80,60C100,60 100,10 120,10L300,10");
+  assert.match(bandBody(pts, g), /^M0,50L80,50C100,50 100,0 120,0L300,0L300,20L120,20C100,20 100,70 80,70L0,70Z$/);
+  assert.deepEqual(bandStops([1, 0, 0], g).map((s) => s.lane), [1, 1, null, 0, 0]);
 });
 
 test("search ranks title matches first, then recipes before models and harnesses", () => {
@@ -479,7 +478,7 @@ test("a page opens on the CPU default, and GPU hardware takes the GPU default", 
     ...data,
     recipe: { ...data.recipe, defaultDecisionModel: "vllm-sr/vela3.1-fast", decisionModelDefaults: { cpu: "vllm-sr/vela3.1-fast", gpu: "vllm-sr/d3-flash" } },
     decisionModels: {
-      "vllm-sr/vela3.1-fast": { id: "vllm-sr/vela3.1-fast", slug: "vela3.1-fast", memoryGib: 15, platforms: { cpu: "verified", amd: "verified" } },
+      "vllm-sr/vela3.1-fast": { id: "vllm-sr/vela3.1-fast", slug: "vela3.1-fast", memoryGib: 15, platforms: { cpu: "verified", amd: "verified" }, serving: { cpu: {}, amd: {} } },
       "vllm-sr/d3-flash": { id: "vllm-sr/d3-flash", slug: "d3-flash", memoryGib: 32, platforms: { cpu: "verified", amd: "verified" }, serving: { amd: { validatedOn: ["mi300x"] } } },
     },
   };
@@ -498,7 +497,7 @@ test("every component a file uses is imported or defined there", () => {
     const text = fs.readFileSync(new URL(file, src), "utf8");
     const used = new Set([...text.matchAll(/<([A-Z]\w*)[\s/>]/g)].map((m) => m[1]));
     for (const name of used) {
-      assert.match(text, new RegExp(`(?:import[^;]*|function |const |[{,]\\s*(?:\\w+: )?)\\b${name}\\b`), `${file}: ${name}`);
+      assert.ok(new RegExp(`(?:import[^;]*|function |const |[{,]\\s*(?:\\w+: )?)\\b${name}\\b`).test(text), `${file}: ${name}`);
     }
   }
 });
