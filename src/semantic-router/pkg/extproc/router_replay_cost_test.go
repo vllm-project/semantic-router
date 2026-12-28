@@ -1,10 +1,14 @@
 package extproc
 
 import (
+	"context"
 	"math"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
 func TestBuildReplayUsageCostComputesBaselineSavings(t *testing.T) {
@@ -87,6 +91,40 @@ func TestBuildCacheHitReplayUsageRecordsZeroActualCost(t *testing.T) {
 	assertApproxFloat64(t, snapshot.ActualCost, 0)
 	assertApproxFloat64(t, snapshot.BaselineCost, 0.02)
 	assertApproxFloat64(t, snapshot.CostSavings, 0.02)
+}
+
+// A response cache hit made no call, so its record keeps the cached reply's
+// tokens but no gateway charge, even when that reply carries OpenRouter's and
+// the request is bound to an OpenRouter backend, as on the lookup of a final
+// model the dispatch changed.
+func TestACacheHitRecordsNoGatewayCharge(t *testing.T) {
+	memory := store.NewMemoryStore(10, 0)
+	id, err := memory.Add(context.Background(), store.Record{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := &OpenAIRouter{ReplayRecorder: routerreplay.NewRecorder(memory)}
+	ctx := &RequestContext{
+		RequestID: "req-cache-hit-charge", RouterReplayID: id, RequestModel: "openrouter-model", VSRCacheHit: true,
+		SourceFormat: llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.OpenAIChatV1,
+		ResponseVendor: llmprotocol.ResponseVendorOpenRouter, TraceContext: context.Background(),
+	}
+	cached := `{"id":"gen-1","object":"chat.completion","created":1,"model":"openrouter-model",` +
+		`"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],` +
+		`"usage":{"prompt_tokens":9,"completion_tokens":4,"total_tokens":13,"cost":0.00014}}`
+
+	router.reportCacheHitTelemetry(ctx, []byte(cached))
+
+	record, _, err := memory.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.TotalTokens == nil || *record.TotalTokens != 13 || record.ActualCost == nil || *record.ActualCost != 0 {
+		t.Fatalf("cache hit usage = %v tokens at %v, want 13 tokens at 0", record.TotalTokens, record.ActualCost)
+	}
+	if accounting := record.CostAccounting; accounting != nil && (accounting.ReportedCharge != nil || accounting.ReportedChargeUnit != "") {
+		t.Fatalf("cache hit recorded a gateway charge of %v %s", *accounting.ReportedCharge, accounting.ReportedChargeUnit)
+	}
 }
 
 func TestBuildReplayUsageCostIncludesCacheWrites(t *testing.T) {
