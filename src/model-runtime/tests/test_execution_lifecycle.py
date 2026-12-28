@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -258,6 +259,83 @@ def test_stop_revokes_readiness_before_loader_releases_model(
     finally:
         release.set()
         runtime.stop(WAIT)
+
+
+@pytest.mark.parametrize("entries", [0, 16])
+def test_stop_drains_device_planning_before_close(qwen3_package, monkeypatch, entries):
+    runtime = local_runtime(qwen3_package)
+    runtime.load()
+    served = runtime.lookup(None)
+    binding = served.binding
+    entered, release = threading.Event(), threading.Event()
+    body = {"state": STATE, "questions": QUESTIONS}
+    close = Mock(wraps=served.model.close)
+
+    def blocked(surface, request):
+        # Like Vela3-D3 generating a label definition before submitting any jobs.
+        assert not entered.is_set()
+        entered.set()
+        assert release.wait(WAIT)
+        raise ValueError("injected planning failure")
+
+    monkeypatch.setattr(served.cache, "entries", entries)
+    monkeypatch.setattr(served.model, "plans_run_forwards", True)
+    monkeypatch.setattr(served.model, "plan_surface", blocked)
+    monkeypatch.setattr(served.model, "close", close)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        planning = pool.submit(runtime.prepare, "decisions", body)
+        try:
+            assert entered.wait(WAIT)
+            # A worker still exiting could mask a premature close on stop(0).
+            assert served.scheduler.stop(WAIT)
+            assert runtime.stop(0)
+            assert served.binding is binding
+            close.assert_not_called()
+            with pytest.raises(RuntimeServiceError) as denied:
+                runtime.prepare("decisions", body)
+            assert denied.value.code == "not_ready"
+            release.set()
+            with pytest.raises(RuntimeServiceError) as failed:
+                planning.result(timeout=WAIT)
+            assert failed.value.code == "invalid_request"
+            assert runtime.stop(0) == []
+        finally:
+            release.set()
+            runtime.stop(WAIT)
+    close.assert_called_once_with()
+
+
+def test_completed_request_can_finish_after_shutdown(qwen3_package, monkeypatch):
+    runtime = local_runtime(qwen3_package)
+    runtime.load()
+    served = runtime.lookup(None)
+    info = served.model.info
+    entered, release = threading.Event(), threading.Event()
+    finish = runtime.finish
+
+    def before_finish(*args):
+        entered.set()
+        assert release.wait(WAIT)
+        return finish(*args)
+
+    monkeypatch.setattr(runtime, "finish", before_finish)
+    body = {"state": STATE, "questions": QUESTIONS, "options": {"return_meta": True}}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        call = pool.submit(asyncio.run, runtime.call("decisions", body, size=1))
+        try:
+            assert entered.wait(WAIT)
+            assert runtime.stop(WAIT) == []
+            assert served.binding is None
+            release.set()
+            status, response = call.result(timeout=WAIT)
+            assert status == 200
+            assert response["model"] == info.id
+            assert response["meta"]["model_id"] == (info.repo or info.id)
+            assert response["meta"]["device"] == "cpu"
+            assert response["answers"].keys() == QUESTIONS.keys()
+        finally:
+            release.set()
+            runtime.stop(WAIT)
 
 
 def test_report_and_cleanup_failure_prevent_retry(qwen3_package, monkeypatch):

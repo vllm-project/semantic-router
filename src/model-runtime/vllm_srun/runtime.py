@@ -284,6 +284,7 @@ class Prepared:
     """A request planned for one model, ready to submit to its scheduler."""
 
     served: ServedModel
+    binding: ExecutionBinding[Any, Any]
     request: SurfaceRequest
     plan: SurfacePlan[Any]
 
@@ -400,6 +401,10 @@ class ServedModel:
         self._reported: BaseException | None = None
         self._reporting = threading.Lock()
         self._stop_lock = threading.Lock()
+        # Some planners generate on the device before the scheduler sees a job.
+        self._planning_idle = threading.Condition()
+        self._device_planners = 0
+        self._draining = False
 
     # -- names ---------------------------------------------------------------
 
@@ -692,7 +697,9 @@ class ServedModel:
         binding = self._bind_local(model, placement, execute)
         self.family, self.package, self.placement = family, package, placement
         self.model = model
-        self.binding = binding
+        with self._planning_idle:
+            self._draining = False
+            self.binding = binding
 
     def _bind_local(
         self,
@@ -928,21 +935,31 @@ class ServedModel:
         )
 
     def stop(self, timeout: float = STOP_SECONDS) -> str | None:
-        """Stop the worker, then free the model once no forward can still use it.
+        """Drain the worker and any device-backed planning before freeing the model.
 
         What still runs after ``timeout`` seconds, if anything; the model then stays open.
         """
         deadline = time.monotonic() + timeout
         with self._stop_lock:
+            binding, model = self.binding, self.model
+            if binding is not None:
+                with self._planning_idle:
+                    self._draining = True
             stopped = (
                 self.scheduler.stop(max(0.0, deadline - time.monotonic()))
                 if self.scheduler is not None
                 else True
             )
-            binding, model = self.binding, self.model
             if binding is None and model is None:
                 return None
             if stopped:
+                if binding is not None:
+                    with self._planning_idle:
+                        if not self._planning_idle.wait_for(
+                            lambda: self._device_planners == 0,
+                            max(0.0, deadline - time.monotonic()),
+                        ):
+                            return f"{self.label}: device planning has not finished"
                 self.binding = self.model = None
                 if binding is not None:
                     binding.executor.close(deadline)
@@ -1023,12 +1040,12 @@ class ServedModel:
         The golden check's path, which the parity tools also measure: it ignores
         the engine arguments and the result cache, and runs before readiness.
         """
-        frontend = self.frontend
-        assert frontend is not None
+        binding = self.binding
+        assert binding is not None
         request = SurfaceRequest(surface, body, None, False, time.monotonic())
-        plan = frontend.plan_surface(surface, request)
+        plan = self.plan(binding, request, cached=False)
         results = self.submit_items(plan.items, None, reference=True).result()
-        return frontend.finish_surface(plan, results)
+        return binding.frontend.finish_surface(plan, results)
 
     def golden_surface(self, surface: str, body: dict[str, Any]) -> dict[str, Any]:
         """The comparable values of a golden response (``LoadedModel.golden_values``)."""
@@ -1038,13 +1055,47 @@ class ServedModel:
 
     # -- requests ------------------------------------------------------------
 
-    def require_ready(self) -> FamilyFrontend[Any, Any]:
-        frontend = self.frontend
-        if not self.health.ready or frontend is None:
+    def require_ready(self) -> ExecutionBinding[Any, Any]:
+        binding = self.binding
+        if not self.health.ready or binding is None:
             raise RuntimeServiceError(
                 "not_ready", f"model {self.label} is {self.health.state}"
             )
-        return frontend
+        return binding
+
+    def plan(
+        self,
+        binding: ExecutionBinding[Any, Any],
+        request: SurfaceRequest,
+        *,
+        cached: bool,
+    ) -> SurfacePlan[Any]:
+        """Only planners that borrow the device participate in the shutdown drain."""
+        frontend = binding.frontend
+        device = frontend.plans_run_forwards
+        if device:
+            with self._planning_idle:
+                if (
+                    self._draining
+                    or self.binding is not binding
+                    or self.runtime._stopping.is_set()
+                ):
+                    raise RuntimeServiceError(
+                        "not_ready", f"model {self.label} is stopping"
+                    )
+                self._device_planners += 1
+        try:
+            if cached:
+                return frontend.plan_cached_surface(
+                    request.surface, request, self.cache.get
+                )
+            return frontend.plan_surface(request.surface, request)
+        finally:
+            if device:
+                with self._planning_idle:
+                    self._device_planners -= 1
+                    if not self._device_planners:
+                        self._planning_idle.notify_all()
 
     def submit_items(
         self, items: list[Any], deadline: float | None, reference: bool = False
@@ -1324,7 +1375,7 @@ class Runtime:
         return self.health.ready
 
     def stop(self, timeout: float = STOP_SECONDS) -> list[str]:
-        """Stop every model, waiting up to ``timeout`` seconds in all for the forwards in flight.
+        """Stop every model, sharing one timeout across loads, device planning and forwards.
 
         What still runs then, one entry per model; those models stay open. A
         load in flight starts no worker once stopping is set and frees its own
@@ -1587,7 +1638,8 @@ class Runtime:
                 "invalid_request", f"unknown request fields: {sorted(unknown)}"
             )
         served = self.lookup(body.get("model"))
-        frontend = served.require_ready()
+        binding = served.require_ready()
+        frontend = binding.frontend
         if surface not in frontend.info.surfaces:
             raise RuntimeServiceError(
                 "unsupported_surface",
@@ -1612,27 +1664,21 @@ class Runtime:
         request = SurfaceRequest(surface, body, deadline, return_meta, received, part)
         token = REQUEST_ROLES.set(roles)
         try:
-            if served.cache.entries > 0:
-                plan = frontend.plan_cached_surface(surface, request, served.cache.get)
-            else:
-                plan = frontend.plan_surface(surface, request)
+            plan = served.plan(binding, request, cached=served.cache.entries > 0)
         except UnsupportedSurfaceError as exc:
             raise RuntimeServiceError("unsupported_surface", str(exc)) from exc
         except ValueError as exc:
             raise RuntimeServiceError.invalid(exc) from exc
         finally:
             REQUEST_ROLES.reset(token)
-        return Prepared(served, request, plan)
+        return Prepared(served, binding, request, plan)
 
     def finish(
         self, prepared: Prepared, results: Any, queue_ms: float, compute_ms: float
     ) -> dict[str, Any]:
         served, request, plan = prepared.served, prepared.request, prepared.plan
-        # A concurrent stop may detach this load while the frontend assembles
-        # the response. Use the same binding for its ID and metadata.
-        binding = served.binding
-        if binding is None:
-            raise RuntimeServiceError("not_ready", f"model {served.label} is unloaded")
+        # Shutdown can detach the load between result delivery and this call.
+        binding = prepared.binding
         frontend = binding.frontend
         body = frontend.finish_surface(plan, results)
         if request.surface == "decisions":
