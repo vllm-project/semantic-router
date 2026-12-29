@@ -42,9 +42,10 @@ type Avoid struct {
 
 // AvoidVendor keeps the session off vendor until until, after its upstream
 // answered status at now. A vendor already avoided is avoided until the later
-// of the two times. The memory keeps at most MaxAvoids, dropping the ones
-// that end first, and keeps a vendor whose cool-down ended until FailureWindow
-// after its last error, so a second error within it can be told apart.
+// of the two times, and until now only remembers the error. The memory keeps at
+// most MaxAvoids, dropping the ones that end first, and keeps a vendor whose
+// cool-down ended until FailureWindow after its last error, so a second error
+// within it can be told apart.
 func (m *Memory) AvoidVendor(vendor string, status int, now, until time.Time) {
 	if vendor == "" {
 		return
@@ -60,7 +61,7 @@ func (m *Memory) AvoidVendor(vendor string, status int, now, until time.Time) {
 		}
 		kept = append(kept, avoid)
 	}
-	if !found && until.After(now) {
+	if !found && !until.Before(now) {
 		kept = append(kept, Avoid{Vendor: vendor, Until: until.Unix(), Status: status, At: now.Unix()})
 	}
 	slices.SortStableFunc(kept, func(a, b Avoid) int { return int(b.Until - a.Until) })

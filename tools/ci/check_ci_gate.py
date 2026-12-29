@@ -127,6 +127,8 @@ def evaluate_gate(
     ):
         errors.append("plan records do not exactly match expected verification IDs")
     reused = plan.get("reused_verification_ids", [])
+    if isinstance(reused, list) and "model-runtime" in reused:
+        errors.append("model-runtime must run its fresh-install check on this attempt")
     if not valid_inventory(reused) or any(
         name not in planned
         or name in FRESH_WORKERS

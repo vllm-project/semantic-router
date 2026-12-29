@@ -9,6 +9,9 @@ on:
       batch:
         type: string
         required: true
+      model_runtime_receipt_sha256:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -44,6 +47,8 @@ jobs:
           cache-dependency-path: tools/agent/requirements.txt
       - uses: ./.github/actions/setup-go-ci
         if: fromJSON(inputs.batch).go
+        with:
+          cache-scope: tools-${{ fromJSON(inputs.batch).id }}
       - name: Prepare Shared Python Environment
         run: make harness-venv-install
       - name: Download optional test inputs
@@ -61,11 +66,20 @@ jobs:
         run: |
           .venv-agent/bin/python -m pip install -e 'src/vllm-sr[workloads]'
           .venv-agent/bin/python -m pytest -q src/vllm-sr/integration_tests/test_workload_projects_postgres.py
+      - name: Download validated Model Runtime test evidence
+        id: model_runtime
+        if: inputs.model_runtime_receipt_sha256 != '' && fromJSON(inputs.batch).id == 'model-runtime'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-model-runtime-input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/model-runtime-reuse
       - name: Execute Selected Component Contracts
         env:
           CI_WORKER_RECEIPTS: ${{ steps.worker_inputs.outcome == 'success' && inputs.worker_receipts || '' }}
           BATCH: ${{ inputs.batch }}
           BATCH_ID: ${{ fromJSON(inputs.batch).id }}
+          CI_MODEL_RUNTIME_RECEIPT_SHA256: ${{ steps.model_runtime.outcome == 'success' && inputs.model_runtime_receipt_sha256 || '' }}
         run: |
           .venv-agent/bin/python tools/ci/run_component_batch.py --batch "$BATCH" \
             --output ".agent-harness/ci/components/$BATCH_ID"

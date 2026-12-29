@@ -20846,6 +20846,9 @@
                                     "currency": {
                                       "type": "string"
                                     },
+                                    "deployment": {
+                                      "type": "string"
+                                    },
                                     "kind": {
                                       "type": "string"
                                     },
@@ -21350,6 +21353,9 @@
                                   "learning": {
                                     "type": "string"
                                   },
+                                  "loop_release": {
+                                    "type": "string"
+                                  },
                                   "memory_cached_tokens": {
                                     "type": "integer"
                                   },
@@ -21664,6 +21670,9 @@
                                     "type": "string"
                                   },
                                   "learning": {
+                                    "type": "string"
+                                  },
+                                  "loop_release": {
                                     "type": "string"
                                   },
                                   "memory_cached_tokens": {
@@ -23404,6 +23413,13 @@
                                 "type": "string"
                               },
                               "signal_deployments": {
+                                "nullable": true,
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              },
+                              "signal_error_deployments": {
                                 "nullable": true,
                                 "type": "object",
                                 "additionalProperties": {
@@ -27356,6 +27372,9 @@
                                 "currency": {
                                   "type": "string"
                                 },
+                                "deployment": {
+                                  "type": "string"
+                                },
                                 "kind": {
                                   "type": "string"
                                 },
@@ -29626,6 +29645,9 @@
                               "currency": {
                                 "type": "string"
                               },
+                              "deployment": {
+                                "type": "string"
+                              },
                               "kind": {
                                 "type": "string"
                               },
@@ -30130,6 +30152,9 @@
                             "learning": {
                               "type": "string"
                             },
+                            "loop_release": {
+                              "type": "string"
+                            },
                             "memory_cached_tokens": {
                               "type": "integer"
                             },
@@ -30444,6 +30469,9 @@
                               "type": "string"
                             },
                             "learning": {
+                              "type": "string"
+                            },
+                            "loop_release": {
                               "type": "string"
                             },
                             "memory_cached_tokens": {
@@ -32184,6 +32212,13 @@
                           "type": "string"
                         },
                         "signal_deployments": {
+                          "nullable": true,
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "signal_error_deployments": {
                           "nullable": true,
                           "type": "object",
                           "additionalProperties": {

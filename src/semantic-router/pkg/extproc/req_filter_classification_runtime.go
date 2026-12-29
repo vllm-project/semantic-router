@@ -61,11 +61,12 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 		SkipCompressionSignals:   signalInput.skipCompressionSignals,
 		ConversationFacts:        signalInput.conversationFacts,
 		RequestFacts:             facts,
+		Choice:                   decisionChoice(ctx, candidates),
 	}
 	var signals *classification.SignalResults
 	var authzErr error
-	if signalInput.toolResultGuards != nil {
-		signals = classifier.EvaluateToolResultGuards(input, signalInput.toolResultGuards)
+	if signalInput.toolTurnSignals != nil {
+		signals = classifier.EvaluateToolTurnSignals(input, signalInput.toolTurnSignals)
 	} else {
 		signals, authzErr = classifier.EvaluateAllSignalsWithHeaders(input)
 	}
@@ -88,7 +89,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 
 	signalLatency := time.Since(signalStart).Milliseconds()
 	r.applySignalResultsToContext(ctx, signals)
-	ctx.routingSignalsRead = signalInput.toolResultGuards == nil
+	ctx.routingSignalsRead, ctx.toolTurnSignals = signalInput.toolTurnSignals == nil, signalInput.toolTurnSignals
 	ctx.ResponseStage = responseStageInput(signalInput)
 	ensureContextTokenCount(ctx, signalInput)
 	logSignalEvaluationResults(ctx, signalLatency, signals)
@@ -98,6 +99,22 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	observeProjectionResults(ctx, signalSpan)
 	tracing.EndSignalSpan(signalSpan, collectMatchedSignalRules(signals), 0, signalLatency, false)
 	return signals, nil
+}
+
+// decisionChoice is what the request's signals are evaluated for, nil without
+// candidates.
+func decisionChoice(ctx *RequestContext, candidates []config.Decision) *classification.DecisionChoice {
+	if candidates == nil {
+		return nil
+	}
+	choice := &classification.DecisionChoice{Candidates: candidates}
+	if recipe := ctx.Routing.SelectedRecipe(); recipe != nil {
+		choice.NoReading = recipe.Profile.NoReading
+	}
+	if request := ctx.routingMemory; request != nil {
+		choice.Instruction, choice.SideCall = request.instruction != "", request.side
+	}
+	return choice
 }
 
 // responseStageInput is what the request gives its response-stage rules.
@@ -390,18 +407,9 @@ func (r *OpenAIRouter) applyDecisionResultToContext(result *decision.DecisionRes
 	applyDecisionRetention(result.Decision, ctx)
 	observeDecisionRetention(ctx)
 
-	categoryName := extractDecisionCategory(result.MatchedRules)
+	categoryName := decision.MatchedDomainName(result.MatchedRules)
 	ctx.VSRSelectedCategory = categoryName
 	return categoryName
-}
-
-func extractDecisionCategory(matchedRules []string) string {
-	for _, rule := range matchedRules {
-		if strings.HasPrefix(rule, "domain:") {
-			return strings.TrimPrefix(rule, "domain:")
-		}
-	}
-	return ""
 }
 
 func (r *OpenAIRouter) selectDecisionRuntimeModel(

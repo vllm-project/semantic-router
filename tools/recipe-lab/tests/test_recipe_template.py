@@ -94,3 +94,28 @@ def test_the_provider_config_serves_the_composed_recipe(template):
 def test_a_recipes_root_without_the_composer_is_refused(tmp_path):
     with pytest.raises(ContractError, match="no recipes composer"):
         rt.recipes_root(tmp_path)
+
+
+def test_provider_deployments_replace_individual_entries_as_in_the_router(template):
+    source = providers()
+    endpoint = {
+        "provider": "model_runtime",
+        "endpoint": "unix:///run/decision.sock",
+        "model": "served",
+    }
+    source["global"] = {"model_catalog": {"deployments": {"primary": dict(endpoint)}}}
+    composed = rt.compose_bound(template, BINDINGS, source["providers"]["models"])
+    catalog = composed["global"]["model_catalog"]
+    catalog["deployments"] = {
+        "primary": {"device": "cpu"},
+        "secondary": {"device": "cuda"},
+    }
+    actual = rt.into_provider_config(source, composed, PUBLIC)["global"][
+        "model_catalog"
+    ]
+    assert actual["deployments"] == {
+        "primary": endpoint,
+        "secondary": {"device": "cuda"},
+    }
+    assert actual["system"] == catalog["system"]
+    assert source["global"]["model_catalog"]["deployments"] == {"primary": endpoint}

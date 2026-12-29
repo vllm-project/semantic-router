@@ -78,6 +78,10 @@ components otherwise default to enabled when the master switch is enabled.
 - **Neither scope** can keep a previous model outside the admitted candidate
   set.
 
+A session's state belongs to the recipe that routes it. Versions of a recipe with
+names of their own share it through a
+[`session_namespace`](../global/recipes#keep-sessions-across-versions).
+
 If the session header is missing, protection fails open and records
 diagnostics instead of failing the request, except under `scope: conversation`
 for a request that names its conversation: a client that sends
@@ -121,7 +125,10 @@ summary, its step is held. When OpenClaw, Claude Code, Pi or DeepSeek Harness
 compacts before an instruction's first request, it sends the new instruction
 after its summary, and that instruction is decided once, as the
 conversation's next turn, from the step the conversation holds. Any other new
-start is a new conversation. Antigravity names its conversation, which a
+start is a new conversation, unless its request goes on with a tool loop of the
+session (see
+[Hold the decision on tool turns](#hold-the-decision-on-tool-turns)).
+Antigravity names its conversation, which a
 compaction keeps: its first request after a compaction starts from the
 `<CONTEXT_SUMMARY>` of the earlier turns alone and keeps the step, and a new
 request beside the summary is the conversation's next turn. Copilot CLI starts
@@ -356,7 +363,11 @@ the last user message item.
 
 - **No routing question.** The turn's routing signals and the decision's
   algorithm do not run. The decision's plugins and its response-stage guards
-  run as on any request.
+  run as on any request, so a request signal that a condition of its
+  [`response_guard`](../plugin/response-guard) reads, such as `fact_check`,
+  runs on the held turn too. A projection, a partitioned domain or an `authz`
+  role there takes the recipe's other signals, which then run as well; the
+  turn keeps the hold either way.
 - **Fallback on the held model's rung.** On a
   [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
   turn fails over to the other models of the held model's rung, as a `keep`
@@ -381,7 +392,15 @@ the last user message item.
   over tool results are the one change on held turns: a held turn used to
   skip them.
 - **A new instruction is a new decision.** A request whose user message is new
-  is evaluated as usual, and its decision can differ from the last one.
+  is evaluated as usual, and its decision can differ from the last one. Claude
+  Code sends some of the user's messages with a tool result: one written while
+  the agent works comes at the end of the result, or beside it when it has a
+  picture, and one written after interrupting a tool call comes beside that
+  call's result. Signals, guards and protection read them as user messages
+  sent after the tool results. As for any user message there, the tool loop is
+  still active, so a
+  [`retention.move`](../decision/retention#move-along-a-ladder) of `up`,
+  `down` or `next_model` does not apply to them.
 - **A compaction's continuation is held too.** The first request of an
   OpenCode, OpenClaw, Pi, DeepSeek Harness or Copilot CLI conversation that a
   compaction rewrote, when it carries the instruction in flight again or goes
@@ -392,6 +411,19 @@ the last user message item.
   model. Replay and `x-vsr-trace` record `action=hold_decision` with the
   reason `compaction_continuation`, and the ladder move is `keep`. A new
   instruction sent after the summary is a new decision, made from that step.
+- **A rewritten history does not end a loop.** A client may shorten its history
+  itself in the middle of a loop: put a summary in place of its older turns, or
+  drop some of them. That changes how the conversation starts, or how many user
+  turns it counts. The Router remembers which loop each tool call it hands out
+  belongs to. A tool turn whose start and count lead to no held decision goes on
+  with the loop whose call it answers, on that loop's decision and model, and the
+  conversation keeps its key from then on. So does a turn the agent's harness
+  wrote. A call id that two conversations of a session hold, as with a provider
+  that numbers its calls, names neither of them, and the turn is evaluated. The
+  log records such a turn as `tool_loop_recognized`.
+- **A loop waits a day for its tool.** What a loop is held by outlives
+  `idle_timeout_seconds`, since a tool can run for hours or wait overnight for a
+  person: see [Shared state](./overview#shared-state).
 - **A turn the agent's harness wrote is held too.** Harnesses send text of
   their own as user turns, and none of it is a new instruction:
   - Claude Code: a subagent's report handed back by another session
@@ -457,16 +489,17 @@ before:
 
 | Condition | So that |
 | --- | --- |
-| The key holds a decision from the same user turn, made for the same authenticated user | a turn reuses its own instruction's decision, never another key's, turn's or user's |
+| The key holds a decision from the same user turn, or from the turn whose tool call the request answers, made for the same authenticated user | a turn reuses its own instruction's decision, never another key's, turn's or user's |
 | The decision is still in the recipe, lists the held model, and selects a model in `apply` or `bypass` mode | a configuration change, a route action or an executor algorithm is evaluated again |
 | The held model can serve the request: its context window, its capabilities and the recipe's candidate requirements | a loop that outgrows its model is evaluated again, and can move to a decision that fits it |
 | No request-stage rule the recipe's decisions use routes by tool results: a `systemone` rule with `input.tool_results`, or a guard rule with it that a condition reads by `predicate` or `label`, or a projection reads | a route that depends on tool output is decided again on every tool turn |
 
-A held turn runs only its tool-result guards. Its matched-signal headers and
-Replay's signal fields show what that pass read: the guards' answers, and
-every keyword rule's match when a keyword guard runs. They stay empty on a
-recipe without guards. Its answer is not written to the response cache, whose
-PII check did not run. The recipe's `authz` bindings still run.
+A held turn runs only its tool-result guards and the signals its
+`response_guard` reads. Its matched-signal headers and Replay's signal fields
+show what that pass read: those signals' answers, and every keyword rule's
+match when a keyword rule runs. They stay empty on a turn with neither. Its
+answer is not written to the response cache, whose PII check did not run. The
+recipe's `authz` bindings still run.
 
 ### Hand the rest of a tool loop over
 
@@ -524,11 +557,13 @@ read the same on every replica:
   the next provider read the whole prompt anew.
 - **The next instruction starts from the decided model**, so a `keep`, an `up`
   or a fresh decision moves from there, as after a failover.
-- **The turn stays put** when the handoff's model cannot serve the request, when
-  the conversation holds provider state only its model reads
+- **The turn stays put** when the handoff's model cannot serve the request, which
+  includes a window that cannot hold the request's output limit beside its input,
+  when the conversation holds provider state only its model reads
   (`previous_response_id` of a provider), or when a fallback or a refusal has
-  already moved the loop. On a ladder (`retention.move`) it also stays when the
-  loop is on the handoff's rung already, or below it.
+  already moved the loop. A later turn that the model can serve is handed over.
+  On a ladder (`retention.move`) it also stays when the loop is on the handoff's
+  rung already, or below it.
 - **Pick a much cheaper model.** The price of the change is the prompt written
   once to the new model's cache. A model a little cheaper than the decided one
   rarely earns that back; one many times cheaper does within a few turns.
@@ -757,21 +792,40 @@ Rescue boundaries:
 Ownership locks, with protection in `apply` mode and the configured identity
 present:
 
-- **Outside the pool:** a hard lock whose previous model is outside the
-  admitted pool returns `503`, instead of transferring ownership or forcing
-  that model.
+- **Opaque provider state** stays bound to the model that created it. When that
+  model is outside the admitted pool, the request gets `503`, not another
+  model.
 - **Responses history** becomes portable once the Router has expanded it into
   the complete stateless request; a retained `previous_response_id` alone
   creates no lock. Unknown response IDs fail during history lookup, before
   selection.
-- **An active tool loop** locks while the conversation stays on the decision
-  that admitted the loop. When classification moves to another decision, the
-  lock releases and the new decision routes from its own candidates, traced as
-  `decision_drift`. With
+- **An active tool loop** keeps its model for as long as the decision that
+  routes the turn has it as a candidate, at the loop's reasoning effort or,
+  when only another is left, at that one. With
   [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns), a tool
   turn is not classified again, so its decision does not move unless a
   tool-result guard flags the turn.
-- **Opaque provider state** stays bound to the model that created it.
+- **A tool loop whose model is gone goes on.** Its client sends the whole
+  conversation with every request, so another model can take over: the decision
+  selects among its candidates, and the loop is held on that model from then
+  on. Replay says why in `session_policy.loop_release`, and the log in
+  `tool_loop_released`:
+
+  | `loop_release` | The decision that routes the turn |
+  | --- | --- |
+  | `candidate_not_listed` | is the loop's own and no longer lists the model at the loop's effort, as after a new version of the recipe |
+  | `candidate_not_admitted` | lists it, but it cannot serve this request, such as a tool result with a picture for a model that reads only text |
+  | `decision_drift` | is another one than the loop's, without the loop's model |
+
+- **A prompt too long for the loop's model does not move the loop.** The client
+  gets `context_length_exceeded`, or `prompt is too long: ...` on the Messages
+  API, with that model's window, also when the decision lists a wider model.
+  Agents compact on this error and go on with the model they had. The Router
+  refuses on its own
+  [count](../../installation/model-configuration#check-prompts-against-the-context-window),
+  or on the [request budget](../../api/router#request-budget-errors) of a recipe
+  with candidate requirements. Otherwise a prompt it cannot count, such as one
+  with a file, goes to the loop's model, which answers for itself.
 
 ## Cache Economics
 
@@ -794,9 +848,9 @@ global:
 
 | Number | What it is |
 | --- | --- |
-| prefix | The last response's cache reads plus cache writes: what the next request on the current model would read. |
-| current turn cost | The last response priced at the current model's rates, its cached tokens at the cache-read rate. |
-| proposed turn cost | The same response priced at the proposed model's rates, once its cache holds the prefix. |
+| prefix | The last response's cache reads plus cache writes: what the next request on the current model would read. A backend that reports cache reads but no write count (a self-hosted engine, for example) shows only what was already cached; once it has shown a cache read on that model in the session, the prefix is the last response's whole prompt. |
+| current turn cost | The next turn on the current model, priced at its rates: the last response's input and output, with the prefix read from the cache at the cache-read rate. A response that wrote the prefix, or read only part of it, is priced as warm, as the next turn would read it. |
+| proposed turn cost | The same warm turn priced at the proposed model's rates, once its cache holds the prefix. |
 | rewrite cost | prefix × (proposed cache-write rate − proposed cache-read rate): the proposed model's first request writes the prefix instead of reading it. The 1-hour write rate applies when the last response wrote 1-hour entries. |
 | saving | (current turn cost − proposed turn cost) × remaining turns. |
 
@@ -814,12 +868,13 @@ The switch goes ahead when:
 Otherwise protection keeps the current model (`switch_does_not_pay`). For
 example, with 19,000 tokens cached on a model priced $3 input, $0.30 cache
 read, $3.75 cache write and $15 output per million tokens, a last response with
-1,000 uncached input tokens and 500 output tokens costs $0.01965:
+1,000 uncached input tokens and 500 output tokens prices the next turn at
+$0.0162, whether that response read the 19,000 tokens or wrote some of them:
 
-- A model at a third of those prices costs $0.00655 for the same turn, saves
-  $0.0393 over 3 turns and rewrites the prefix for $0.02185: the switch goes
+- A model at a third of those prices costs $0.0054 for the same turn, saves
+  $0.0324 over 3 turns and rewrites the prefix for $0.02185: the switch goes
   ahead.
-- A model at 90% of them saves $0.0059 over 3 turns but rewrites the prefix for
+- A model at 90% of them saves $0.00486 over 3 turns but rewrites the prefix for
   $0.0590: the current model is kept.
 
 Cache lifetime:
@@ -870,10 +925,10 @@ each priced candidate in `session_policy.candidate_traces.<model>.cache_economic
   "cache_ttl_seconds": 300,
   "remaining_turns": 3,
   "remaining_turns_source": "default",
-  "current_turn_cost": 0.01965,
-  "proposed_turn_cost": 0.017685,
+  "current_turn_cost": 0.0162,
+  "proposed_turn_cost": 0.01458,
   "rewrite_cost": 0.058995,
-  "saving": 0.005895
+  "saving": 0.00486
 }
 ```
 
@@ -1153,7 +1208,7 @@ routing:
 | v0.3 `algorithm.session_aware` Parameter | v0.4 Protection Equivalent | Notes |
 |---|---|---|
 | `base_method` | `routing.decisions[].algorithm.type` | Configured directly as the decision's algorithm (e.g. `latency_aware`, `multi_factor`). |
-| `idle_timeout_seconds` | `global.router.learning.protection.tuning.idle_timeout_seconds` | Global session inactivity threshold before re-evaluating model choice. |
+| `idle_timeout_seconds` | `global.router.learning.protection.tuning.idle_timeout_seconds` | Global session inactivity threshold before re-evaluating model choice. It does not end a tool loop. |
 | `tool_loop_hard_lock` | Built-in | Hard-locks active tool loops automatically when tool calls are pending. |
 | `context_portability_hard_lock` | Built-in | Prevents model switching when provider-managed state (`previous_response_id`) is present. |
 | `switch_margin` | `global.router.learning.protection.tuning.switch_margin` | Score margin required for a new candidate to replace the protected model. |

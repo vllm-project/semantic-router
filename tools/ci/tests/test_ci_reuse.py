@@ -23,6 +23,11 @@ from execution_batches import scheduled_verifications
 from test_ci_gate import completed
 
 ENVIRONMENT = {"GITHUB_ACTIONS": "true", "CI_RUNNER_ENVIRONMENT": "github-hosted"}
+MODEL_PATH = "src/model-runtime/pyproject.toml"
+ROUTER_CLI_PATHS = [
+    "src/semantic-router/pkg/config/config.go",
+    "src/vllm-sr/cli/core.py",
+]
 
 # The artifact index whose archive carries the receipts in this fixture.
 RECEIPT_INDEX = 2
@@ -264,8 +269,10 @@ class ReuseTests(unittest.TestCase):
             return archive(files)
 
         client.raw.side_effect = damaged_archive
-        reuse_automatic_results(
-            plan, self.root / "ci-result-reused", client=client, environ=env
+        self.assertIsNone(
+            reuse_automatic_results(
+                plan, self.root / "ci-result-reused", client=client, environ=env
+            )
         )
         assert failed["id"] not in plan["reused_verification_ids"]
         automatic = [
@@ -273,9 +280,10 @@ class ReuseTests(unittest.TestCase):
             for r in scheduled_verifications(plan)
             if r["execution"] == "automatic"
         ]
-        # These four workers always have fresh work, even when tests can transfer.
+        # These workers have fresh checks even when tests can transfer.
         assert set(automatic) == {
             failed["id"],
+            "model-runtime",
             "harness-tools",
             "learning-tools",
             "bench-tools",
@@ -305,8 +313,8 @@ class ReuseTests(unittest.TestCase):
     def test_missing_artifacts(self):
         check_missing_artifacts_falls_back_to_running(self.root)
 
-    def handoff_transport(self):
-        paths = ["src/semantic-router/pkg/config/config.go", "src/vllm-sr/cli/core.py"]
+    def handoff_transport(self, paths=None):
+        paths = paths or ROUTER_CLI_PATHS
         previous, plan, receipts = plans(paths)
         _, _, env, run, client = transport(self.root, paths)
         event_path = Path(env["GITHUB_EVENT_PATH"])
@@ -325,17 +333,25 @@ class ReuseTests(unittest.TestCase):
             "comment_id": 12,
             "plan_sha256": previous["plan_sha256"],
         }
-        candidates = [
-            ("ci-plan", {"plan.json": previous}),
+        candidates = [("ci-plan", {"plan.json": previous})]
+        job_names = []
+        by_id = {r["id"]: r for r in receipts}
+        for identity, artifact, job in (
+            ("core", "ci-result-core", "Components / Router / Router Contracts"),
             (
-                "ci-result-core",
-                {"result.json": next(r for r in receipts if r["id"] == "core")},
-            ),
-            (
+                "cli-unit",
                 "ci-result-components-cli-unit",
-                {"cli-unit.json": next(r for r in receipts if r["id"] == "cli-unit")},
+                "Components (CLI Unit Tests) / Execute Contracts",
             ),
-        ]
+            (
+                "model-runtime",
+                "ci-result-components-model-runtime",
+                "Components (Model Runtime) / Execute Contracts",
+            ),
+        ):
+            if identity in by_id:
+                candidates.append((artifact, {f"{identity}.json": by_id[identity]}))
+                job_names.append(f"CI / Tests / {job}")
         artifacts = [
             {
                 "id": index,
@@ -356,10 +372,7 @@ class ReuseTests(unittest.TestCase):
                 "run_id": 42,
                 "run_attempt": 1,
             }
-            for name in (
-                "CI / Tests / Components / Router / Router Contracts",
-                "CI / Tests / Components (CLI Unit Tests) / Execute Contracts",
-            )
+            for name in job_names
         ]
 
         def request(endpoint):
@@ -377,10 +390,7 @@ class ReuseTests(unittest.TestCase):
         ]
         return record, plan, env, run, jobs, client
 
-    def test_handoff_survives_full_rerun_without_original_artifacts(self):
-        record, plan, env, run, _, client = self.handoff_transport()
-        snapshot = capture_receipt_handoff(client, record)
-        self.assertEqual({r["id"] for r in snapshot["receipts"]}, {"core", "cli-unit"})
+    def consume_handoff(self, record, plan, env, run, client, snapshot):
         source = {
             key: record[key]
             for key in (
@@ -408,13 +418,133 @@ class ReuseTests(unittest.TestCase):
 
         client.request.side_effect = read_after_rerun
         client.raw.side_effect = lambda _: archive({"handoff.json": snapshot})
-        reuse_automatic_results(
+        return reuse_automatic_results(
             plan,
             self.root / "reused",
             client=client,
             environ=env,
             authorization_sources=[source],
         )
+
+    def test_model_handoff_keeps_fresh_check_scheduled(self):
+        for others in ([], ROUTER_CLI_PATHS):
+            with self.subTest(others=others):
+                record, plan, env, run, _, client = self.handoff_transport(
+                    [MODEL_PATH, *others]
+                )
+                snapshot = capture_receipt_handoff(client, record)
+                self.assertIsNotNone(snapshot)
+                receipts = {r["id"]: r for r in snapshot["receipts"]}
+                full = ["cli-unit", "core"] if others else []
+                self.assertEqual(set(receipts), {"model-runtime", *full})
+                expected = self.consume_handoff(
+                    record, plan, env, run, client, snapshot
+                )
+                model = receipts["model-runtime"]
+                self.assertEqual(expected, digest(model))
+                self.assertEqual(plan.get("reused_verification_ids", []), full)
+                self.assertEqual(
+                    json.loads(
+                        (self.root / "reused/model-runtime/evidence.json").read_text()
+                    ),
+                    model["evidence"],
+                )
+                self.assertFalse((self.root / "reused/model-runtime.json").exists())
+                self.assertIn(
+                    "ci-result-components-model-runtime", receipt_artifact_names(plan)
+                )
+                self.assertIn(
+                    "Model Runtime",
+                    json.loads(github_outputs(plan)["dispatch"])["tools"],
+                )
+
+    def test_gate_rejects_skipping_the_entire_model_contract(self):
+        plan, receipts, builds = completed(
+            [MODEL_PATH],
+            require_approval=True,
+            authorization={"authorized": True, "scopes": ["affected"]},
+            execution_environment=ENVIRONMENT,
+        )
+        self.assertTrue(
+            evaluate_gate(plan, receipts, builds=builds, require_actions=True).passed
+        )
+        plan["reused_verification_ids"] = ["model-runtime"]
+        plan["component_batches"] = []
+        plan["expected_dispatch_jobs"].remove("tools")
+        plan["plan_sha256"] = digest(
+            {k: v for k, v in plan.items() if k != "plan_sha256"}
+        )
+        self.assertFalse(
+            evaluate_gate(plan, receipts, builds=builds, require_actions=True).passed
+        )
+
+    def test_model_handoff_requires_the_successful_producer_from_this_attempt(self):
+        for change in (
+            {"conclusion": "failure"},
+            {"run_attempt": 2},
+            {"run_id": 43},
+            {"name": "CI / Tests / Components (CLI Unit Tests) / Execute Contracts"},
+        ):
+            with self.subTest(change=change):
+                record, _, _, _, jobs, client = self.handoff_transport([MODEL_PATH])
+                jobs[0].update(change)
+                self.assertIsNone(capture_receipt_handoff(client, record))
+
+    def test_bad_model_evidence_does_not_discard_other_verified_receipts(self):
+        record, plan, env, run, _, client = self.handoff_transport(
+            [MODEL_PATH, *ROUTER_CLI_PATHS]
+        )
+        snapshot = capture_receipt_handoff(client, record)
+        model = next(r for r in snapshot["receipts"] if r["id"] == "model-runtime")
+        model["evidence"] = None
+        self.assertIsNone(
+            self.consume_handoff(record, plan, env, run, client, snapshot)
+        )
+        self.assertEqual(plan.get("reused_verification_ids"), ["cli-unit", "core"])
+        self.assertIn(
+            "ci-result-components-model-runtime", receipt_artifact_names(plan)
+        )
+
+    def test_model_handoff_revalidates_the_contract_and_evidence(self):
+        for damage in (
+            "environment",
+            "case",
+            "contract",
+            "duplicate",
+            "missing",
+            "revision",
+        ):
+            with self.subTest(damage=damage):
+                record, plan, env, run, _, client = self.handoff_transport([MODEL_PATH])
+                snapshot = capture_receipt_handoff(client, record)
+                self.assertIsNotNone(snapshot)
+                model = snapshot["receipts"][0]
+                if damage == "environment":
+                    model["execution"]["runner_environment"] = "local"
+                elif damage == "case":
+                    model["evidence"]["cases"] = []
+                    model["evidence_sha256"] = digest(model["evidence"])
+                elif damage == "contract":
+                    model["contract_sha256"] = "0" * 64
+                elif damage == "duplicate":
+                    snapshot["receipts"].append(model)
+                elif damage == "missing":
+                    snapshot["receipts"].clear()
+                else:
+                    snapshot["base_sha"] = "c" * 40
+                self.assertIsNone(
+                    self.consume_handoff(record, plan, env, run, client, snapshot)
+                )
+                self.assertFalse((self.root / "reused").exists())
+                self.assertIn(
+                    "ci-result-components-model-runtime", receipt_artifact_names(plan)
+                )
+
+    def test_handoff_survives_full_rerun_without_original_artifacts(self):
+        record, plan, env, run, _, client = self.handoff_transport()
+        snapshot = capture_receipt_handoff(client, record)
+        self.assertEqual({r["id"] for r in snapshot["receipts"]}, {"core", "cli-unit"})
+        self.consume_handoff(record, plan, env, run, client, snapshot)
         self.assertEqual(plan["reused_verification_ids"], ["cli-unit", "core"])
         self.assertFalse(json.loads(github_outputs(plan)["core"]))
         self.assertTrue(
