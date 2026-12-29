@@ -105,10 +105,22 @@ class Weight:
 
 
 @dataclass(frozen=True, slots=True)
+class BranchBinding:
+    """Which local factors a projection consumes, in the plan's route order."""
+
+    projection: str
+    adapter: str
+    a: str
+    b: str
+    scale: float
+
+
+@dataclass(frozen=True, slots=True)
 class ModelLayout:
     weights: tuple[Weight, ...]
     heads: Heads | None = None
     ignored: tuple[TensorInfo, ...] = ()
+    branches: tuple[BranchBinding, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +155,7 @@ class RankPlan:
     heads: LocalHeads | None
     weights: tuple[LocalWeight, ...]
     chunk_bytes: int
+    branches: tuple[BranchBinding, ...] = ()
 
     @property
     def digest(self) -> str:
@@ -328,7 +341,14 @@ def compile_layout(
         )
         ranks.append(
             RankPlan(
-                index.digest, rank, tp_size, output_rank, heads, weights, chunk_bytes
+                index.digest,
+                rank,
+                tp_size,
+                output_rank,
+                heads,
+                weights,
+                chunk_bytes,
+                layout.branches,
             )
         )
     digest = sha256_json({"version": 1, "ranks": [r.digest for r in ranks]})
