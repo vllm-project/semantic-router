@@ -992,7 +992,8 @@
           "items": {
             "type": "string",
             "enum": [
-              "messages"
+              "messages",
+              "chat"
             ]
           },
           "type": "array"

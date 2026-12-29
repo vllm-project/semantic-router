@@ -54,9 +54,9 @@ global:
   to any other. Toward an `openai` backend, also accept `tool_result.is_error`,
   `messages[].role` and `content.file`
   ([why](protocol-compatibility#validation-and-failure-behavior)).
-- **A GPT's own reasoning** comes back to it in the next step of a tool loop when
-  the model has `sealed_reasoning: [messages]`
-  ([how](protocol-compatibility#a-gpts-reasoning-with-claude-code)).
+- **A model's own reasoning** comes back to it in the next step of a tool loop. For
+  a GPT with Claude Code, and a GPT or a Claude with OpenCode or Pi, the model needs
+  `sealed_reasoning` ([how](protocol-compatibility#reasoning-that-the-client-carries)).
 - **WebSearch** goes to a model whose backend runs web search: `anthropic`,
   `anthropic-compatible`, or an OpenAI Responses model with `server_tools`. See
   [Web search across vendors](protocol-compatibility#web-search-across-vendors).
