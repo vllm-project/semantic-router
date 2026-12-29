@@ -321,10 +321,6 @@
         },
         "diagnostics": [
           {
-            "field": "modalities",
-            "action": "dropped"
-          },
-          {
             "field": "max_tokens",
             "action": "generated"
           }
@@ -702,10 +698,6 @@
           "model": "routed-model"
         },
         "diagnostics": [
-          {
-            "field": "service_tier",
-            "action": "dropped"
-          },
           {
             "field": "max_tokens",
             "action": "generated"

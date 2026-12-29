@@ -56,6 +56,9 @@ type providerDispatch struct {
 	// request carries; the mode is empty where the Router wrote none.
 	reasoningMode   string
 	reasoningEffort string
+	// placedEffort is where the request sets its effort, nil for a backend that
+	// takes one effort for the whole request.
+	placedEffort *placedEffort
 	// backendPooled marks a model with several backends, among which Envoy
 	// picks the one that answers; backendName is only the one that shapes
 	// the request.
@@ -95,6 +98,7 @@ func (r *OpenAIRouter) prepareModelDispatch(
 	dispatch.callerDisplay, dispatch.callerBudget = request.ReasoningDisplay, request.ReasoningBudgetTokens
 	dispatch.callerPrefixMismatch = request.ReasoningPrefixMismatch
 	dispatch.callerOutputLimit = request.Sampling.MaxOutputTokens
+	ctx.routeOutputLimit = ctx.routeOutputLimit || dispatch.callerOutputLimit == nil
 	changed, err := r.prepareProviderRequest(request, dispatch, ctx)
 	if err != nil {
 		return nil, err
@@ -514,6 +518,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 		common.HeaderMutation = &ext_proc.HeaderMutation{}
 	}
 	appendContentLengthHeader(&common.HeaderMutation.SetHeaders, prepared.byteLength())
+	appendMessageEffortBeta(&common.HeaderMutation.SetHeaders, ctx, dispatch)
 	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = dispatch.reasoningMode, dispatch.reasoningEffort
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
@@ -535,6 +540,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	}
 	bindPreparedDispatchArtifact(common, ctx, prepared)
 	r.noteSentPrompt(ctx, dispatch, prepared.body)
+	notePlacedEffort(dispatch)
 	logging.ComponentDebugEvent("extproc", "provider_dispatch_encoded", map[string]interface{}{
 		"request_id":  ctx.RequestID,
 		"model":       dispatch.logicalModel,

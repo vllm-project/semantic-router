@@ -175,19 +175,23 @@ func moveOutputLimit(ctx *RequestContext, decision *config.Decision) int {
 	return decisionOutputBudget(ctx.SemanticRequest, decision)
 }
 
-// outputLimitOverruns reports that final admission would refuse the request on
-// model, because its window cannot hold output tokens beside the prompt. A
-// limit that admission would only lower does not overrun, nor does one it
-// cannot judge: an unknown window, media, or a prompt that the decision's
-// compression, unless the request bypasses it, or the backend itself may still
-// shorten.
+// outputLimitOverruns reports that final admission would prefer another model to
+// model, because its window cannot hold output tokens beside the prompt, or
+// would refuse the request there. A limit that only the route sets needs no more
+// than room for an answer. One within the band of the count does not overrun,
+// nor does one the Router cannot judge: an unknown window, media, or a prompt
+// that the decision's compression, unless the request bypasses it, or the
+// backend itself may still shorten.
 func (r *OpenAIRouter) outputLimitOverruns(ctx *RequestContext, decision *config.Decision, model string, output int) bool {
 	window := r.contextWindowSize(model)
 	if window <= 0 || output <= 0 {
 		return false
 	}
+	if ctx.routeOutputLimit || ctx.SemanticRequest.Sampling.MaxOutputTokens == nil {
+		output = answerRoom(output, window)
+	}
 	room := window - output
-	if room < 0 || room == 0 && requestCarriesMedia(ctx.SemanticRequest) {
+	if room <= 0 {
 		return true
 	}
 	if decisionCompressesRequest(ctx, decision) ||

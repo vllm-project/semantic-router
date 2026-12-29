@@ -80,6 +80,8 @@ var matrixHarnesses = []matrixHarness{
 	},
 	{
 		name: "Codex", recording: "codex-cli-0.179.0-session", family: agentmatrix.Responses{}, read: agentmatrix.ReadResponses,
+		// Its default for a model of its own catalog.
+		also: map[string]string{"reasoning": `{"effort":"medium","summary":"auto"}`},
 		// codex-rs/core/src/tools/handlers/shell_spec.rs at rust-v0.179.0.
 		shell: matrixTool{
 			"exec_command", `{"type":"object","properties":{"cmd":{"type":"string","description":"Shell command to execute."},` +
@@ -95,7 +97,7 @@ var matrixHarnesses = []matrixHarness{
 	},
 	{
 		name: "OpenCode", recording: "opencode-2.6.6-session", request: 1, family: agentmatrix.OpenAIChat(), read: agentmatrix.ReadChat,
-		also: map[string]string{"max_completion_tokens": "32000"},
+		also: map[string]string{"max_completion_tokens": "32000", "reasoning_effort": `"none"`}, // its variant "none"
 		// packages/core/src/tool/plugin/shell.ts and read.ts at v2.6.6.
 		shell: matrixTool{
 			"shell", `{"type":"object","properties":{"command":{"type":"string","description":"Shell command string to execute"},` +
@@ -366,8 +368,8 @@ func (c *codexConversation) members() map[string]any { return map[string]any{"in
 
 // openCodeConversation is OpenCode's history, as its own Chat Completions code
 // sends it (packages/ai/src/protocols/openai-chat.ts at v2.6.6): a call's
-// arguments parsed and written again, reasoning_content on every reply that had
-// one, and what a provider put beside a call in extra_content.
+// arguments parsed and written again, reasoning_content and reasoning_details on
+// every reply that had them, and what a provider put beside a call in extra_content.
 type openCodeConversation struct {
 	messages []map[string]any
 	calls    []agentmatrix.ReplyCall
@@ -401,6 +403,9 @@ func (c *openCodeConversation) keep(reply *agentmatrix.Reply) {
 	}
 	if reply.Thinking != "" {
 		message["reasoning_content"] = reply.Thinking
+	}
+	if details := reply.Native[0]["reasoning_details"]; details != nil {
+		message["reasoning_details"] = details
 	}
 	c.messages = append(c.messages, message)
 }

@@ -244,14 +244,14 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 		chatCallsHaveNullExtraContent(wire.Messages) {
 		envelope.Request = nil
 	}
-	diagnostics := metadata.diagnostics(policy)
-	appendNoOpFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
+	var diagnostics llmprotocol.Diagnostics
+	appendDroppedRequestFields(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
 	return request, envelope, diagnostics, nil
 }
 
 func chatMessagesDropReasoningAlias(messages []chatMessageWire) bool {
 	for _, message := range messages {
-		if len(message.ReasoningDetails) > 0 && (message.Reasoning != nil || message.AlternateReasoning != nil) {
+		if hasProviderReasoning(message.ReasoningDetails) && (message.Reasoning != nil || message.AlternateReasoning != nil) {
 			return true
 		}
 	}
@@ -443,8 +443,9 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 		return llmprotocol.Message{}, err
 	}
 	// Returned history carries the same text in both forms. The typed blocks
-	// are what the provider needs back, so the alias is not forwarded twice.
-	return assembleChatMessage(wire, index, role, details, len(details) == 0, contents, policy)
+	// are what the provider needs back, so the alias is not forwarded twice. What
+	// the Router sealed is no form of the text.
+	return assembleChatMessage(wire, index, role, details, !hasProviderReasoning(wire.ReasoningDetails), contents, policy)
 }
 
 func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotocol.Policy) (llmprotocol.Message, error) {

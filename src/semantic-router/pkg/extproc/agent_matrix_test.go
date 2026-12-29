@@ -57,33 +57,54 @@ type matrixBackend struct {
 	family       agentmatrix.Family
 	settings     string // of its entry in providers.models
 	provider     string
+	// paced says that it takes another effort in the middle of a conversation. Its
+	// decision has the effort low, and it has a second one, on-<model>-harder.
+	paced bool
 }
 
 var matrixBackends = []matrixBackend{
-	{"claude", "Claude", agentmatrix.Claude{}, "api_format: messages, prompt_cache: {automatic: true}", "anthropic"},
-	{"gpt", "GPT (Responses)", agentmatrix.Responses{}, "api_format: responses, capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools]", "openai"},
-	{"gpt-chat", "GPT (Chat)", agentmatrix.OpenAIChat(), "api_format: openai", "openai"},
-	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini"},
-	{"gemini-id", "Gemini behind a gateway", agentmatrix.Gemini(agentmatrix.SignedID), "api_format: openai", "openai-compatible"},
-	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai", "deepseek"},
-	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai, system_messages: anywhere", "mistral"},
+	{
+		"claude", "Claude",
+		agentmatrix.Claude{},
+		"api_format: messages, prompt_cache: {automatic: true}, reasoning: {family: claude-effort-adaptive}, " +
+			"capabilities: [chat, tools, reasoning, reasoning_continuity, mid_conversation_effort], sealed_reasoning: [chat]", "anthropic", true,
+	},
+	{
+		"gpt", "GPT (Responses)",
+		agentmatrix.Responses{Pins: true},
+		"api_format: responses, reasoning: {family: gpt-6-astra}, reasoning_efforts: [low, medium, high, xhigh, max], " +
+			"capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools, mid_conversation_effort], sealed_reasoning: [messages, chat]", "openai", true,
+	},
+	{"gpt-chat", "GPT (Chat)", agentmatrix.OpenAIChat(), "api_format: openai", "openai", false},
+	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini", false},
+	{"gemini-id", "Gemini behind a gateway", agentmatrix.Gemini(agentmatrix.SignedID), "api_format: openai", "openai-compatible", false},
+	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai, reasoning_efforts: [none, low, high, max]", "deepseek", false},
+	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai, system_messages: anywhere, reasoning_efforts: [low, medium, high]", "mistral", false},
 }
 
 // matrixSiblings are other models of two of the vendors. They only begin a
 // session: a model cannot read the reasoning of a sibling either.
 var matrixSiblings = []matrixBackend{
-	{"other-claude", "another Claude", agentmatrix.Claude{}, matrixBackends[0].settings, "anthropic"},
-	{"other-gpt", "another GPT", agentmatrix.Responses{}, matrixBackends[1].settings, "openai"},
+	{"other-claude", "another Claude", agentmatrix.Claude{}, matrixBackends[0].settings, "anthropic", true},
+	{"other-gpt", "another GPT", agentmatrix.Responses{Pins: true}, matrixBackends[1].settings, "openai", true},
 }
 
 func matrixDocument(address string) string {
 	var models, keywords, decisions strings.Builder
+	decide := func(name, model, effort string) {
+		fmt.Fprintf(&keywords, "        - {name: on-%s, operator: OR, keywords: [%q], case_sensitive: true}\n", name, "ON "+name+":")
+		fmt.Fprintf(&decisions, "      - {name: on-%s, priority: 200, rules: {operator: AND, conditions: [{type: keyword, name: on-%s}]}, modelRefs: [{model: %s%s}]}\n",
+			name, name, model, effort)
+	}
 	for _, backend := range slices.Concat(matrixBackends, matrixSiblings) {
 		fmt.Fprintf(&models, "    - {name: %s, %s, backend_refs: [{name: fake-%s, endpoint: %q, protocol: http, provider: %s}]}\n",
 			backend.model, backend.settings, backend.model, address, backend.provider)
-		fmt.Fprintf(&keywords, "        - {name: on-%s, operator: OR, keywords: [%q], case_sensitive: true}\n", backend.model, "ON "+backend.model+":")
-		fmt.Fprintf(&decisions, "      - {name: on-%s, priority: 200, rules: {operator: AND, conditions: [{type: keyword, name: on-%s}]}, modelRefs: [{model: %s}]}\n",
-			backend.model, backend.model, backend.model)
+		if !backend.paced {
+			decide(backend.model, backend.model, "")
+			continue
+		}
+		decide(backend.model, backend.model, ", use_reasoning: true, reasoning_effort: low")
+		decide(backend.model+"-harder", backend.model, ", use_reasoning: true, reasoning_effort: high")
 	}
 	return strings.NewReplacer("MODELS\n", models.String(), "KEYWORDS\n", keywords.String(), "DECISIONS\n", decisions.String()).Replace(matrixConfig)
 }
@@ -136,6 +157,17 @@ var matrixEvents = []matrixEvent{
 			cell.agent.shell = cell.agent.search
 			cell.loop(t, cell.backend, 1)
 			cell.loop(t, cell.backend, 1) // which calls it
+		},
+	},
+	{
+		name: "the effort changes",
+		fits: func(_ matrixHarness, backend matrixBackend) bool { return backend.paced },
+		run: func(t *testing.T, cell *matrixCell) {
+			cell.loop(t, cell.backend, 1)
+			cell.harder = true
+			cell.loop(t, cell.backend, 1)
+			cell.harder = false
+			cell.loop(t, cell.backend, 1)
 		},
 	},
 	{name: "another model takes over", handover: true, run: func(t *testing.T, cell *matrixCell) {

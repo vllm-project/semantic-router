@@ -24,6 +24,10 @@ type Chat struct {
 	Systems Systems
 	// CallIDs is what the provider takes for the id of a tool call.
 	CallIDs *regexp.Regexp
+	// Efforts are the values of reasoning_effort that the provider takes, any if
+	// there are none here. Behind a gateway a model often takes fewer than the
+	// API has.
+	Efforts []string
 	// Together streams the calls of a reply whole and in one chunk, with the
 	// finish reason and the usage, as Mistral does.
 	Together bool
@@ -33,8 +37,9 @@ type Chat struct {
 
 // Strict is how a provider refuses what its API does not define.
 type Strict struct {
-	// Members are those of a request, none if the provider takes any.
-	Members []string
+	// Members are those of a request, none if the provider takes any. Refused are
+	// those a provider is known to refuse whose API doesn't list what it takes.
+	Members, Refused []string
 	// Says is the refusal, with the place of the member.
 	Says string
 	// Messages says that a message is held to its members too, and Unnamed that
@@ -112,6 +117,7 @@ func Mistral() Chat {
 				"tool":      {"assistant", "tool", "user", "system"},
 			},
 		},
+		Efforts:  []string{"low", "medium", "high"},
 		Together: true,
 		// https://docs.mistral.ai/inference/conversations/advanced/prompt-caching
 		Cache: func() promptCache { return &prefixCache{minimum: 64, unit: 64} },
@@ -123,13 +129,23 @@ func Gemini(signs Signature) Chat {
 	// 4,096 tokens for Gemini 3 and 4:
 	// https://ai.google.dev/gemini-api/docs/caching#implicit-caching
 	systems := map[Signature]Systems{SignedCall: ReadsLast, SignedID: RefusesSecond}
-	return Chat{Signs: signs, Systems: systems[signs], Cache: func() promptCache { return &prefixCache{minimum: 4096, unit: 1} }}
+	// https://github.com/sipeed/picoclaw/pull/790
+	strict := map[Signature]Strict{SignedCall: {
+		Says: `Invalid JSON payload received. Unknown name "%s": Cannot find field.`, Refused: []string{"prompt_cache_key"},
+	}}
+	return Chat{
+		Strict: strict[signs], Signs: signs, Systems: systems[signs],
+		Cache: func() promptCache { return &prefixCache{minimum: 4096, unit: 1} },
+	}
 }
 
-// OpenModel is an open model that thinks, on a server that keeps blocks of 16
-// tokens, as vLLM does.
+// OpenModel is an open model that thinks, with the efforts of DeepSeek V4, on a
+// server that keeps blocks of 16 tokens, as vLLM does.
 func OpenModel() Chat {
-	return Chat{Reasons: true, Systems: RefusesSecond, Cache: func() promptCache { return &prefixCache{minimum: 16, unit: 16} }}
+	return Chat{
+		Reasons: true, Systems: RefusesSecond, Efforts: []string{"none", "low", "high", "max"},
+		Cache: func() promptCache { return &prefixCache{minimum: 16, unit: 16} },
+	}
 }
 
 func (chat Chat) cache() promptCache { return chat.Cache() }
@@ -146,6 +162,12 @@ type chatRequest struct {
 func (chat Chat) read(x *exchange) Prompt {
 	c := &chatRequest{exchange: x, Chat: chat}
 	c.only("", x.members, c.Strict.Members...)
+	for _, name := range c.Strict.Refused {
+		if given(x.members[name]) {
+			c.refuse(c.Strict.Says, name)
+		}
+	}
+	x.asks("reasoning_effort", x.members["reasoning_effort"], chat.Efforts)
 	c.prompt = append(c.prompt, Piece{
 		Kind: PieceSettings, At: "reasoning_effort, verbosity, parallel_tool_calls",
 		Text: fmt.Sprintf("[effort %s, verbosity %s, parallel %s]", text(x.members["reasoning_effort"]), text(x.members["verbosity"]), string(x.members["parallel_tool_calls"])),

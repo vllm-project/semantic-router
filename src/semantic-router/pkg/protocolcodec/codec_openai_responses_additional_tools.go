@@ -23,10 +23,15 @@ type responsesAdditionalToolsWire struct {
 }
 
 func isResponsesAdditionalToolsItem(body json.RawMessage) bool {
+	return responsesItemType(body) == responsesAdditionalToolsItem
+}
+
+func responsesItemType(body json.RawMessage) string {
 	var discriminator struct {
 		Type string `json:"type"`
 	}
-	return json.Unmarshal(body, &discriminator) == nil && discriminator.Type == responsesAdditionalToolsItem
+	_ = json.Unmarshal(body, &discriminator)
+	return discriminator.Type
 }
 
 // decodeResponsesAdditionalToolsItem keeps an additional_tools item as sent and

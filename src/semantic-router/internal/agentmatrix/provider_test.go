@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,14 +114,20 @@ type rule struct {
 	says string
 }
 
+// changed is the good request with a change.
+func (talk *talk) changed(t *testing.T, edit func(request map[string]any)) map[string]any {
+	t.Helper()
+	var request map[string]any
+	require.NoError(t, json.Unmarshal([]byte(Encode(talk.good)), &request))
+	edit(request)
+	return request
+}
+
 func (talk *talk) check(t *testing.T, rules []rule) {
 	t.Helper()
 	for _, rule := range rules {
 		t.Run(rule.name, func(t *testing.T) {
-			var request map[string]any
-			require.NoError(t, json.Unmarshal([]byte(Encode(talk.good)), &request))
-			rule.edit(request)
-			got := talk.send(t, request, Step{Text: "Done."})
+			got := talk.send(t, talk.changed(t, rule.edit), Step{Text: "Done."})
 			said := strings.Join(append(got.Refusals, got.Lost...), "\n")
 			require.Contains(t, said, rule.says)
 			require.Equal(t, rule.says == "", said == "", said)
@@ -245,6 +252,59 @@ func TestClaudeKeepsItsThinkingWhenAToolArrives(t *testing.T) {
 	talk.check(t, []rule{{"a definition with its header", change("tool_addition", defined), ""}})
 }
 
+// insert puts an entry into a list of the request, at its end for -1.
+func insert(r map[string]any, list string, index int, entry map[string]any) {
+	entries := at(r, list).([]any)
+	if index < 0 {
+		index = len(entries)
+	}
+	r[list] = slices.Insert(slices.Clone(entries), index, any(entry))
+}
+
+// Both providers take another effort in the conversation. OpenAI binds reasoning
+// to the request's own effort too, Anthropic only to those in the conversation.
+func TestAnotherEffortByEachProvidersRules(t *testing.T) {
+	t.Run("OpenAI", func(t *testing.T) {
+		const lost = "reasoning removed, prefix_mismatch"
+		update := map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": "high"}}
+		talk := startResponsesTalk(t)
+		talk.check(t, []rule{
+			{"another setting", func(r map[string]any) { r["reasoning"] = map[string]any{"effort": "high"} }, lost},
+			{"an item behind everything", func(r map[string]any) { insert(r, "input", -1, update) }, ""},
+			{"an item before older reasoning", func(r map[string]any) { insert(r, "input", 2, update) }, lost},
+			{"two in a row", func(r map[string]any) { insert(r, "input", -1, update); insert(r, "input", -1, update) }, "cannot directly follow another one"},
+			{"an effort it doesn't take", func(r map[string]any) {
+				insert(r, "input", -1, map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": "none"}})
+			}, "reasoning.effort has an invalid value: none"},
+		})
+		require.Equal(t, "high", talk.send(t, talk.changed(t, func(r map[string]any) { insert(r, "input", -1, update) }), thinks(5)).Effort)
+	})
+	t.Run("Anthropic", func(t *testing.T) {
+		change := map[string]any{"role": "system", "content": []any{}, "output_config": map[string]any{"effort": "high"}}
+		talk := startClaudeTalk(t)
+		talk.check(t, []rule{{"without its header", func(r map[string]any) { insert(r, "messages", -1, change) }, "output_config: Extra inputs are not permitted"}})
+		talk.header.Add("anthropic-beta", "mid-conversation-output-config-2026-07-01")
+		talk.check(t, []rule{
+			{"another setting", func(r map[string]any) { r["output_config"] = map[string]any{"effort": "high"} }, ""},
+			{"a message behind everything", func(r map[string]any) { insert(r, "messages", -1, change) }, ""},
+			{"a message before older thinking", func(r map[string]any) { insert(r, "messages", 1, change) }, "The block is bound to a different conversation"},
+			{"with thinking off", func(r map[string]any) {
+				member(r, "thinking")["type"] = "disabled"
+				insert(r, "messages", -1, change)
+			}, "effort cannot change when thinking is disabled"},
+		})
+		// It starts with the user's next words, which results are not.
+		for says, effort := range map[string]string{"": "", "And now?": "high"} {
+			require.Equal(t, effort, talk.send(t, talk.changed(t, func(r map[string]any) {
+				insert(r, "messages", -1, change)
+				if says != "" {
+					insert(r, "messages", -1, map[string]any{"role": "user", "content": says})
+				}
+			}), thinks(5)).Effort)
+		}
+	})
+}
+
 func startResponsesTalk(t *testing.T) *talk {
 	t.Helper()
 	return startTalk(t, Responses{}, `{"model":"m","store":false,"include":["reasoning.encrypted_content"],
@@ -289,6 +349,7 @@ func TestResponsesTakesARequestByItsRules(t *testing.T) {
 		{"a tool more", func(r map[string]any) { r["tools"] = append(at(r, "tools").([]any), clock) }, "reasoning removed, prefix_mismatch"},
 		{"a tool that joins at the end", func(r map[string]any) { r["input"] = append(at(r, "input").([]any), joins("developer")) }, ""},
 		{"a tool that joins for the user", func(r map[string]any) { r["input"] = append(at(r, "input").([]any), joins("user")) }, "Supported values are: 'developer'"},
+		{"no effort at all", func(r map[string]any) { r["reasoning"] = map[string]any{"effort": "none"} }, "Property reasoning.effort has an invalid value: none"},
 	})
 }
 
@@ -377,6 +438,7 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"empty reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "" }, "must be passed back"},
 			rule{"a space for reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = " " }, ""},
 			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "System message must be at the beginning"},
+			rule{"an effort between its own", func(r map[string]any) { r["reasoning_effort"] = "medium" }, "invalid value: medium. Allowed values are: none, low, high, max."},
 		))
 	})
 }

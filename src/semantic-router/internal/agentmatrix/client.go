@@ -171,6 +171,9 @@ func (reply *Reply) messageOf(events []event) []byte {
 			}
 			var block map[string]any
 			_ = json.Unmarshal(next.members["content_block"], &block)
+			if block["type"] == "thinking" {
+				block["thinking"], block["signature"] = "", "" // Claude Code reads the deltas alone.
+			}
 			blocks, partial, open = append(blocks, block), "", true
 		case "content_block_delta":
 			if !open || index != len(blocks)-1 {
@@ -285,6 +288,7 @@ func (reply *Reply) completionOf(events []event) []byte {
 	message := map[string]any{"role": "assistant", "content": nil}
 	completion := map[string]any{"object": "chat.completion"}
 	var calls []map[string]any
+	var details []json.RawMessage
 	finish, done := "", false
 	add := func(member string, raw json.RawMessage) {
 		if value := text(raw); value != "" {
@@ -317,6 +321,7 @@ func (reply *Reply) completionOf(events []event) []byte {
 			delta := object(choice["delta"])
 			add("content", delta["content"])
 			add("reasoning_content", delta["reasoning_content"])
+			details = append(details, list(delta["reasoning_details"])...)
 			if finish != "" && (len(list(delta["tool_calls"])) > 0 || text(delta["content"]) != "") {
 				reply.fault("content after the finish reason: %s", next.data)
 			}
@@ -337,6 +342,9 @@ func (reply *Reply) completionOf(events []event) []byte {
 	}
 	if len(calls) > 0 {
 		message["tool_calls"] = calls
+	}
+	if len(details) > 0 {
+		message["reasoning_details"] = details
 	}
 	completion["choices"] = []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}}
 	return []byte(Encode(completion))

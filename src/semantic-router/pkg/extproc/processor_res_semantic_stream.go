@@ -318,7 +318,7 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 	}
 	// The synthesized stream cannot report what decoding already stripped, so
 	// the buffered path's diagnostics are recorded here.
-	observeProtocolStream(ctx, nil, append(diagnostics, encoded...))
+	reportStreamLosses(ctx, append(diagnostics, encoded...))
 	return frames, true
 }
 
@@ -348,13 +348,23 @@ func observeProtocolStream(
 	events []llmprotocol.Event,
 	diagnostics []llmprotocol.Diagnostic,
 ) {
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
-	// Streaming headers have already been emitted. Keep late compatibility
-	// warnings observable through the same counter and structured diagnostics
-	// as buffered responses instead of retaining them only in request state.
-	recordProtocolDiagnostics(ctx, diagnostics)
-	ctx.protocolDiagnosticsReported = len(ctx.ProtocolDiagnostics)
+	if requiresClientResponseRewrite(ctx) {
+		reportStreamLosses(ctx, diagnostics)
+	} else {
+		ctx.replyLosses = append(ctx.replyLosses, diagnostics...)
+	}
 	ctx.SemanticStreamState.observe(events)
+}
+
+// reportStreamLosses adds what the client of a stream misses of it. Streaming
+// headers have already been emitted. Keep late compatibility warnings
+// observable through the same counter and structured diagnostics as buffered
+// responses instead of retaining them only in request state.
+func reportStreamLosses(ctx *RequestContext, losses llmprotocol.Diagnostics) {
+	known := len(ctx.ProtocolDiagnostics)
+	appendReplyLosses(ctx, losses)
+	recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[known:])
+	ctx.protocolDiagnosticsReported = len(ctx.ProtocolDiagnostics)
 }
 
 func estimateAbortedLooperOutputTokens(state *semanticResponseStreamState) int {
@@ -505,7 +515,7 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	source, target := responseWireFormats(ctx)
 	streamContext := responseStreamContext(ctx, source, target)
 	shortenToolCallIDs := r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel })
-	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs)
+	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs, r.reasoningSealer(ctx, source, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)))
 	stream, err := engine.NewStreamWithMutation(source, target, streamContext, mutation)
 	if err != nil {
 		return err

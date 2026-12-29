@@ -57,6 +57,17 @@ type claudeTurn struct {
 	blocks []claudeBlock
 }
 
+// asks says that a turn brings new input, where a new effort starts. "A turn that
+// holds only tool_result blocks doesn't count as new input."
+// https://platform.claude.com/docs/en/build-with-claude/effort-per-message#when-the-new-level-starts
+func (turn claudeTurn) asks() bool {
+	return turn.role == "user" && slices.ContainsFunc(turn.blocks, func(block claudeBlock) bool { return block.kind != "tool_result" })
+}
+
+// effortOnly is a system message that only sets the effort. It goes anywhere, and
+// the thinking behind it is bound to it.
+const effortOnly = "effort"
+
 type claudeBlock struct {
 	at, kind string
 	members  map[string]json.RawMessage
@@ -108,6 +119,7 @@ func (c *claudeRequest) settings() {
 	thinking, output := object(c.members["thinking"]), object(c.members["output_config"])
 	c.only("thinking", thinking, "type", "display")
 	c.only("output_config", output, "effort", "format")
+	c.Effort = text(output["effort"])
 	switch kind := text(thinking["type"]); kind {
 	case "", "adaptive", "disabled":
 	default:
@@ -227,7 +239,22 @@ func (c *claudeRequest) contents(raw json.RawMessage) []json.RawMessage {
 // messages reads the conversation turn by turn.
 func (c *claudeRequest) messages() {
 	turns := c.turns()
+	next := c.Effort
 	for index, turn := range turns {
+		if turn.blocks[0].kind == effortOnly {
+			next = text(object(turn.blocks[0].members["output_config"])["effort"])
+			if text(object(c.members["thinking"])["type"]) == "disabled" {
+				c.refuse("%s: effort cannot change when thinking is disabled", turn.blocks[0].at)
+			}
+			if index > 0 && turns[index-1].asks() {
+				c.Effort = next
+			}
+			c.prompt = append(c.prompt, Piece{Kind: PieceSettings, At: turn.blocks[0].at, Text: "\n[effort " + next + "]", binds: true})
+			continue
+		}
+		if turn.asks() {
+			c.Effort = next
+		}
 		if turn.role == "system" {
 			c.system(turns, index)
 		}
@@ -260,6 +287,15 @@ func (c *claudeRequest) turns() []claudeTurn {
 			c.refuse("%s.role: Input should be 'user', 'assistant' or 'system'", at)
 		}
 		blocks := c.contents(message["content"])
+		effort := object(message["output_config"])["effort"]
+		if given(effort) {
+			// https://platform.claude.com/docs/en/build-with-claude/effort-per-message
+			c.beta(at+".output_config", "mid-conversation-output-config-2026-07-01")
+		}
+		if len(blocks) == 0 && role == "system" && given(effort) {
+			turns = append(turns, claudeTurn{role: role, blocks: []claudeBlock{{at: at + ".output_config", kind: effortOnly, members: message}}})
+			continue
+		}
 		if len(blocks) == 0 {
 			c.refuse("%s: messages must have non-empty content", at)
 			continue

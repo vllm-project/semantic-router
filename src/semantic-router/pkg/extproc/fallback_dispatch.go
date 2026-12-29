@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -348,7 +349,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	origSemanticRequest := ctx.SemanticRequest
 	origGroundingRequest := ctx.responseGroundingRequest
 	origRateLimitCtx := ctx.RateLimitCtx
-	origDiags := ctx.ProtocolDiagnostics
+	origDiags, origReplyLosses := ctx.ProtocolDiagnostics, ctx.replyLosses
 	origTargetFormat := ctx.TargetFormat
 	var candidateSucceeded bool
 	defer func() {
@@ -358,7 +359,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			ctx.SemanticRequest = origSemanticRequest
 			ctx.responseGroundingRequest = origGroundingRequest
 			ctx.RateLimitCtx = origRateLimitCtx
-			ctx.ProtocolDiagnostics = origDiags
+			ctx.ProtocolDiagnostics, ctx.replyLosses = origDiags, origReplyLosses
 		}
 	}()
 	primaryModel := ctx.FallbackRecord.InitialModel
@@ -455,7 +456,8 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return nil, evalResult, engineErr
 	}
 
-	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return candidateModel }))
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat,
+		r.toolCallIDShortener(ctx, func() string { return candidateModel }), r.reasoningSealer(ctx, dispatch.targetFormat, candidateModel))
 	translated, translateErr := responseEngine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, resBody, mutation)
 	if translateErr != nil {
 		attemptOutcome.Error = translateErr
@@ -556,13 +558,12 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	r.recordToolCallExtraContent(ctx, &candidateResponse, candidateModel)
 	r.recordLoopCalls(ctx, &candidateResponse)
 	ctx.ResponseEnvelope = translated.Envelope
-	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(translated.Diagnostics)
+	ctx.ResponseUnknownFields = translated.Envelope.UndeclaredMembers
 
-	if isStreaming {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, streamDiags...)
-		ctx.IsStreamingResponse = true
-	} else {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, translated.Diagnostics...)
+	ctx.IsStreamingResponse = ctx.IsStreamingResponse || isStreaming
+	ctx.replyLosses = slices.Concat(translated.Diagnostics, streamDiags)
+	if isStreaming || !bytes.Equal(translated.Body, translated.Envelope.Response) {
+		appendReplyLosses(ctx, ctx.replyLosses)
 	}
 
 	// Evaluate response policy and body mutations first, but delay its persistence
@@ -857,6 +858,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	}
 
 	r.noteSentPrompt(ctx, dispatch, requestBody)
+	notePlacedEffort(dispatch)
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
 		engine: engine, projectedRequest: projected,
@@ -895,7 +897,7 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	}
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
 	r.requestClientStore(ctx, dispatch.targetFormat, &projected)
-	r.applyAutomaticPromptCache(&projected, ctx, dispatch.targetFormat, model)
+	r.keepPromptCached(&projected, ctx, dispatch.targetFormat, model)
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
