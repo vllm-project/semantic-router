@@ -40,6 +40,7 @@ type warmProvider struct {
 	cached int
 	status int
 	stop   string
+	bound  bool // refuses thinking
 }
 
 func (p *warmProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,8 +48,12 @@ func (p *warmProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&call.body)
 	p.mu.Lock()
 	p.calls = append(p.calls, call)
-	cached, status, stop := p.cached, p.status, p.stop
+	cached, status, stop, bound := p.cached, p.status, p.stop, p.bound
 	p.mu.Unlock()
+	if places := thinkingIn(call.body); bound && len(places) > 0 {
+		refuseThinking(w, places[0], 1)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if call.body["model"] == "fail-model" {

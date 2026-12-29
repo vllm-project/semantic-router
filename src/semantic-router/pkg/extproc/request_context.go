@@ -75,6 +75,13 @@ const (
 
 // RequestContext holds the context for processing a request.
 type RequestContext struct {
+	// sessions reads the state of the request's sessions: every read of it while
+	// the request is routed goes through this.
+	sessions sessiontelemetry.SessionReader
+	// memosRead are the memos the request asked the shared store for
+	// (getStoredFor).
+	memosRead map[string]bool
+
 	learningPreview           *routerLearningPreviewSnapshot // Request-local, read-only selection state; never used by generation.
 	AutomaticCandidateDemands map[string]selection.CandidateDemand
 	BenchmarkModelUsage       string // Router-owned bounded accounting receipt; never copied from client or cache.
@@ -173,6 +180,12 @@ type RequestContext struct {
 	// Request header reply held until a full-duplex body is routed.
 	fullDuplexHold *fullDuplexHeaderHold
 
+	// streamCut is what the upstream's streamed body broke off with, once it did.
+	streamCut *llmprotocol.ProtocolError
+	// passedInsideEvent: what the client has of a stream that is passed on as it
+	// comes ends inside an event.
+	passedInsideEvent bool
+
 	StreamingComplete      bool // True after neutral stream finalization runs once.
 	StreamingAborted       bool // True if the neutral stream ended abnormally.
 	ProtocolResponseStream *protocolcodec.StreamEngine
@@ -248,6 +261,9 @@ type RequestContext struct {
 	// providerRefusal is the provider's refusal of the request's answer and
 	// what the Router did with it, nil when no provider refused.
 	providerRefusal *providerRefusal
+	// thinkingLeftOut is the thinking the request was sent again without, nil
+	// when its provider refused none.
+	thinkingLeftOut *thinkingLeftOut
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
@@ -373,6 +389,9 @@ type RequestContext struct {
 	contextBounds     map[contextCountKey]int
 	contextWindowKept map[string]struct{}
 	contextInBand     map[string]struct{}
+	// heldLoopModel is the model protection holds the request's tool loop on,
+	// read once, when an estimate first exceeds a window (loopRunsOn).
+	heldLoopModel *string
 	// contextTokenizers fixes the tokenizer of each model the request is
 	// counted for; contextVerdicts names the model and prompt shape pairs
 	// whose window check is logged and counted.
@@ -394,8 +413,8 @@ type RequestContext struct {
 	// turn the agent's harness wrote, reuses instead of evaluating signals
 	// (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
-	// compactionContinuity is the conversation a compacted start continues,
-	// resolved once for the request.
+	// compactionContinuity is the conversation the request goes on with,
+	// resolved once for the request (continueConversation).
 	compactionContinuity *compactionContinuity
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
@@ -419,8 +438,9 @@ type RequestContext struct {
 	// stages times the request's stages for Replay.
 	stages stageClock
 	// routingSignalsRead is whether the request read its signals to route,
-	// not only a held tool turn's guards.
+	// not only toolTurnSignals, those of a held tool turn's guards.
 	routingSignalsRead bool
+	toolTurnSignals    map[string]bool
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string

@@ -246,35 +246,41 @@ func (r *OpenAIRouter) noteStreamedRefusal(ctx *RequestContext) {
 }
 
 // handOverAfterRefusal hands the session of the refused request's
-// instruction to the request's candidate from another vendor, as a fallback
-// that answered would (recordServedFallback): the instruction's later turns,
-// such as the continuation Claude Code sends once and its tool turns, are
-// held on that model, and the next instruction starts again from the model
-// the instruction was held on (restoreHeldModel). It reports false when the
-// request was neither held nor decided under protection's key, when it has
-// no candidate from another vendor, or when a newer decision of the session
-// owns it now.
+// instruction to another vendor (handOver), and reports whether it did.
 func (r *OpenAIRouter) handOverAfterRefusal(ctx *RequestContext, refusal *providerRefusal) bool {
+	return r.handOver(ctx, refusal.model, refusal.vendor, true) != nil
+}
+
+// handOver hands the session of the request's instruction from model to the
+// request's candidate from a vendor other than vendor, as a fallback that
+// answered would (recordServedFallback): the instruction's later turns, such as
+// the continuation Claude Code sends once and its tool turns, are held on that
+// model, and the next instruction starts again from the model the instruction
+// was held on (restoreHeldModel). It returns that candidate, or nil when the
+// request was neither held nor decided under protection's key, when it has no
+// candidate from another vendor, or when a newer decision of the session owns
+// it now.
+func (r *OpenAIRouter) handOver(ctx *RequestContext, model, vendor string, refusal bool) *config.ModelRef {
 	owner := ctx.committedSessionDecision
-	if owner == nil || owner.SessionID == "" || refusal.vendor == "" {
-		return false
+	if owner == nil || owner.SessionID == "" || vendor == "" {
+		return nil
 	}
-	other := r.otherVendorCandidate(ctx, refusal.vendor)
-	if other == nil || !sessiontelemetry.RecordSessionServedModelForDecision(owner.SessionID, owner.DecisionTurn, refusal.model, other.Model, other) {
-		return false
+	other := r.otherVendorCandidate(ctx, vendor)
+	if other == nil || !sessiontelemetry.RecordSessionServedModelForDecision(owner.SessionID, owner.DecisionTurn, model, other.Model, other) {
+		return nil
 	}
 	switch {
 	case ctx.toolTurnHold != nil:
-		r.noteHeldFailover(owner, ctx.toolTurnHold.candidate, other.Model, true)
+		r.noteHeldFailover(owner, ctx.toolTurnHold.candidate, other.Model, refusal)
 	case owner.SelectedCandidate != nil:
-		r.noteHeldFailover(owner, *owner.SelectedCandidate, other.Model, true)
+		r.noteHeldFailover(owner, *owner.SelectedCandidate, other.Model, refusal)
 	}
-	return true
+	return other
 }
 
 // heldAfterRefusal reports whether owner's session holds candidate because
 // the provider refused its instruction's answer (handOverAfterRefusal).
 func (r *OpenAIRouter) heldAfterRefusal(ctx *RequestContext, owner string, candidate config.ModelRef) bool {
-	noted, ok := readHeldFailover(heldFailoverKey(owner), r.sessionMemoTTL(), time.Now())
+	noted, ok := r.heldFailoverOf(ctx, owner)
 	return ok && noted.Refusal && noted.User == extractUserID(ctx) && noted.Served == candidate.Model
 }

@@ -77,14 +77,24 @@ func TestNativeFallbackBodySkippedDoesNotTreatUnreadBodyAsEmpty(t *testing.T) {
 		return session
 	}
 
-	t.Run("skipped 503 body skips same-model retry", func(t *testing.T) {
+	t.Run("skipped 500 body skips same-model retry", func(t *testing.T) {
+		session := newFailoverSession()
+		step, err := session.Fallback().Next(t.Context(), routing.Outcome{
+			Route: "model-primary", Status: http.StatusInternalServerError, BodySkipped: true, Duration: time.Millisecond,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, step.Call)
+		require.Equal(t, "model-fallback-1", step.Call.Route)
+	})
+
+	t.Run("503 retries same model whatever its body", func(t *testing.T) {
 		session := newFailoverSession()
 		step, err := session.Fallback().Next(t.Context(), routing.Outcome{
 			Route: "model-primary", Status: http.StatusServiceUnavailable, BodySkipped: true, Duration: time.Millisecond,
 		})
 		require.NoError(t, err)
 		require.NotNil(t, step.Call)
-		require.Equal(t, "model-fallback-1", step.Call.Route)
+		require.Equal(t, "model-primary", step.Call.Route)
 	})
 
 	t.Run("proven-empty 500 still retries same model", func(t *testing.T) {
