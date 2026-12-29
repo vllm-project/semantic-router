@@ -335,7 +335,7 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		targetModel = strings.TrimSpace(plan.SynthesisParams.Model)
 	}
 
-	dispatchResponse, synthesisTextBytes, err := r.buildLooperStreamingDispatchResponse(
+	dispatchResponse, err := r.buildLooperStreamingDispatchResponse(
 		rawSynthesisBody, targetModel, decision, reqCtx,
 	)
 	if err != nil {
@@ -396,7 +396,6 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 	// Update RequestContext state for subsequent response stream handling and audit
 	reqCtx.LooperStreamingActive = true
 	reqCtx.LooperTargetModel = targetModel
-	reqCtx.LooperSynthesisTextBytes = synthesisTextBytes
 	reqCtx.LooperIntermediateUsage = plan.IntermediateUsage
 	reqCtx.LooperExecutionTrace = plan.Trace
 	reqCtx.LooperTrace = &looperTrace{
@@ -456,7 +455,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	targetModel string,
 	decision *config.Decision,
 	reqCtx *RequestContext,
-) (*ext_proc.ProcessingResponse, int, error) {
+) (*ext_proc.ProcessingResponse, error) {
 	if reqCtx != nil {
 		clientSemanticReq := reqCtx.SemanticRequest
 		clientEnvelope := reqCtx.ProtocolEnvelope
@@ -468,7 +467,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 
 	engine, err := r.protocolEngine(reqCtx)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	clientOptions := clientStreamOptions(reqCtx)
 	// openai.ChatCompletionNewParams has no Stream struct field (streaming is
@@ -478,12 +477,11 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	rawSynthesisBody = ensureStreamingRequestJSON(rawSynthesisBody)
 	synthesisReq, _, _, err := engine.DecodeRequest(llmprotocol.OpenAIChatV1, rawSynthesisBody)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	synthesisReq.Stream = true
 	synthesisReq.StreamOptions = clientOptions
 	synthesisReq.Generation++
-	synthesisTextBytes := extractSemanticRequestSignals(&synthesisReq).ContextTextBytes
 
 	// Retire the client's raw byte-replay envelope because the outgoing payload
 	// is now the synthesized/fallback stage request.
@@ -497,7 +495,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	if hasConfiguredBackend || r.Config.Looper.Endpoint == "" {
 		dispatch, prepErr := r.prepareProviderDispatch(&synthesisReq, targetModel, "", useReasoning, reqCtx)
 		if prepErr != nil {
-			return nil, 0, prepErr
+			return nil, prepErr
 		}
 		// Keep decision stage controls for final provider adaptation without
 		// re-inserting the semantic system prompt onto the synthesis request.
@@ -505,10 +503,9 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 		reqCtx.SemanticRequest.Stream = true
 		response := r.buildProviderDispatchResponse(dispatch, reqCtx)
 		if response.GetImmediateResponse() != nil {
-			return response, synthesisTextBytes, nil
+			return response, nil
 		}
-		finalized, finErr := r.finalizeProviderDispatchResponse(dispatch, response, reqCtx)
-		return finalized, synthesisTextBytes, finErr
+		return r.finalizeProviderDispatchResponse(dispatch, response, reqCtx)
 	}
 
 	// Legacy Looper.Endpoint-only test fixtures have no VLLMEndpoints; still
@@ -540,7 +537,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	}
 	if r.CredentialResolver != nil {
 		if credErr := r.appendProviderCredential(state, dispatch.effectiveBackendModel(), "", reqCtx); credErr != nil {
-			return credErr, synthesisTextBytes, nil
+			return credErr, nil
 		}
 	}
 	appendRoutingHeaders(&state.setHeaders, dispatch.effectiveBackendModel())
@@ -548,16 +545,16 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	r.applyDecisionHeaderMutations(state, reqCtx)
 
 	if maskErr := r.applyMaskingBeforeDispatch(reqCtx); maskErr != nil {
-		return nil, 0, maskErr
+		return nil, maskErr
 	}
 	prepared, err := r.materializePreparedProviderRequest(dispatch, reqCtx)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	appendContentLengthHeader(&state.setHeaders, prepared.byteLength())
 	response := buildRequestBodyContinueResponse(state, nil, r.shouldClearRouteCache())
 	bindPreparedDispatchArtifact(response.GetRequestBody().GetResponse(), reqCtx, prepared)
-	return response, synthesisTextBytes, nil
+	return response, nil
 }
 
 func (r *OpenAIRouter) finalizeLooperBufferedResponse(

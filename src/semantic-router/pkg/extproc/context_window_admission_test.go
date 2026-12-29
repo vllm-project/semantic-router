@@ -282,7 +282,7 @@ func TestTheRoutersCountDoesNotDriftWithDenseTraffic(t *testing.T) {
 	recipe, ok := router.Config.RecipeByName("default")
 	require.True(t, ok)
 	for range 40 {
-		ctx := &RequestContext{VSRContextTextBytes: 290_000}
+		ctx := &RequestContext{responseGroundingRequest: testNeutralRequest("model", strings.Repeat("a", 290_000))}
 		ctx.Routing.SelectRecipe(recipe)
 		router.calibrateTokenEstimator(ctx, 100_000)
 	}

@@ -107,13 +107,10 @@ func TestSignalConversationHistoryFromSnapshot(t *testing.T) {
 		AssistantToolCallCount: 2,
 		ToolResultCount:        2,
 		ContextTokenFloor:      16_384,
-		ContextTextBytes:       128,
 		ContextEquivalentBytes: 65_536,
-		ContextHasNonText:      true,
 	}
 	history := signalConversationHistoryFromSnapshot(snapshot)
 	assert.Equal(t, 16_384, history.contextTokenFloor)
-	assert.True(t, history.contextHasNonText)
 }
 
 func textBlocks(values ...string) []llmprotocol.Content {

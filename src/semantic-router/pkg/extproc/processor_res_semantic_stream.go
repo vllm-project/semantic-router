@@ -982,22 +982,11 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		}
 	}
 
-	calibrationPromptTokens := usage.promptTokens
-	if ctx.LooperStreamingActive {
-		calibrationPromptTokens = 0
-		if ctx.SemanticResponse != nil {
-			synthesisUsage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
-			if !synthesisUsage.invalid {
-				calibrationPromptTokens = synthesisUsage.promptTokens
-			}
-		}
+	if state := ctx.SemanticStreamState; state != nil {
+		// The count of this one call. usage may have a Looper's calls before it too, or the
+		// second one for an answer that the stream did not have.
+		r.calibrateTokenEstimator(ctx, responseUsageFromSemanticUsage(state.usage).promptTokens)
 	}
-	r.calibrateTokenEstimatorForModel(
-		ctx,
-		calibrationTargetModel(ctx),
-		streamingCalibrationByteLen(ctx),
-		calibrationPromptTokens,
-	)
 
 	if ctx.LooperStreamingActive && (responseErr != nil || usage.invalid) {
 		ctx.StreamingAborted = true
@@ -1088,19 +1077,6 @@ func (r *OpenAIRouter) commitStreamedAnswer(ctx *RequestContext, semanticRespons
 		r.persistResponseObject(ctx)
 	}
 	r.attachRouterReplayResponse(ctx, attachLooperTraceToReplaySnapshot(ctx, encoded), true)
-}
-
-func streamingCalibrationByteLen(ctx *RequestContext) int {
-	if ctx == nil {
-		return 0
-	}
-	if ctx.LooperStreamingActive {
-		if ctx.LooperSynthesisTextBytes > 0 {
-			return ctx.LooperSynthesisTextBytes
-		}
-		return 0
-	}
-	return tokenCalibrationByteLen(ctx)
 }
 
 func attachLooperTraceToReplaySnapshot(ctx *RequestContext, encoded []byte) []byte {

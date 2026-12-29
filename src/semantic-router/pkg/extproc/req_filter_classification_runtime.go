@@ -135,16 +135,8 @@ func ensureContextTokenCount(ctx *RequestContext, signalInput signalEvaluationIn
 	}
 	text := contextTokenText(signalInput)
 	floor := signalInput.requestFacts.ContextTokenFloor
-	ctx.VSRContextHasNonText = ctx.VSRContextHasNonText ||
-		signalInput.requestFacts.ContextHasNonText
 	if text == "" && floor <= 0 {
 		return
-	}
-	if ctx.VSRContextTextBytes <= 0 {
-		ctx.VSRContextTextBytes = signalInput.requestFacts.ContextTextBytes
-		if ctx.VSRContextTextBytes <= 0 {
-			ctx.VSRContextTextBytes = len(text)
-		}
 	}
 	if ctx.VSRContextEquivalentBytes <= 0 {
 		ctx.VSRContextEquivalentBytes = signalInput.requestFacts.ContextEquivalentBytes
