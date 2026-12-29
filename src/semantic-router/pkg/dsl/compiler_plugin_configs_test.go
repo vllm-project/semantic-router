@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 const guardedContextDSL = `
@@ -129,5 +131,22 @@ func TestReplayNullShadowClearsInheritedConfig(t *testing.T) {
 	}
 	if value, present := fields["shadow"]; !present || value != nil {
 		t.Fatalf("null shadow override was lost: %#v", fields)
+	}
+}
+
+// A guard's escalate rule keeps the model it names through compile and
+// decompile.
+func TestAnEscalateRuleRoundTrips(t *testing.T) {
+	source := strings.NewReplacer(`MODEL "m:1b"`, `MODEL "m:1b", "m:32b"`, `action: "block"`, `action: "escalate", to: "m:32b"`).Replace(guardedContextDSL)
+	for round, cfg := 0, mustCompile(t, source); round < 2; round++ {
+		guard := cfg.Decisions[0].GetResponseGuardConfig()
+		if guard == nil || len(guard.Rules) != 1 || guard.Rules[0].Action != config.ResponseGuardEscalate || guard.Rules[0].To != "m:32b" {
+			t.Fatalf("round %d: guard = %+v, want its rule to escalate to m:32b", round, guard)
+		}
+		decompiled, err := Decompile(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg = mustCompile(t, decompiled)
 	}
 }

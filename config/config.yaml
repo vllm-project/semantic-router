@@ -1791,6 +1791,14 @@ recipes:
                     type: jailbreak
                     name: unsafe_completion
                   action: block
+                # Another model of the decision goes on from an answer that
+                # ends its turn without helping, once an instruction, and the
+                # client gets that model's answer; the rules above read it too.
+                - when:
+                    type: refusal
+                    name: declined
+                  action: escalate
+                  to: qwen3-32b
               on_unknown: block
 
       - name: safe_composite_route

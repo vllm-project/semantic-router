@@ -4,21 +4,27 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
-// DecisionPluginResponseGuard blocks or annotates a decision's answers on
-// the signals they are checked with.
+// DecisionPluginResponseGuard blocks, annotates or escalates a decision's
+// answers on the signals they are checked with.
 const DecisionPluginResponseGuard = "response_guard"
 
-// What a response_guard rule does with an answer its condition matches, and
-// what on_unknown does with one it cannot decide.
+// What a response_guard rule does with an answer its condition matches, and,
+// except for escalate, what on_unknown does with one it cannot decide.
 const (
 	ResponseGuardBlock    = "block"
 	ResponseGuardAnnotate = "annotate"
 	ResponseGuardNone     = "none"
+	ResponseGuardEscalate = "escalate"
 )
 
-var responseGuardActions = []string{ResponseGuardBlock, ResponseGuardAnnotate, ResponseGuardNone}
+var (
+	responseGuardUnknownActions = []string{ResponseGuardBlock, ResponseGuardAnnotate, ResponseGuardNone}
+	responseGuardActions        = append(slices.Clone(responseGuardUnknownActions), ResponseGuardEscalate)
+)
 
 // ResponseGuardPluginConfig acts on the answers of a decision. A rule's when
 // is a rule tree like a decision's rules: it reads request-stage signals as
@@ -43,10 +49,14 @@ type ResponseGuardPluginConfig struct {
 
 // ResponseGuardRule is one condition on an answer and what happens to an
 // answer that meets it: block answers with the Router's 400 error, annotate
-// adds a code to x-vsr-warnings and none only records the outcome.
+// adds a code to x-vsr-warnings, none only records the outcome and escalate
+// has a stronger model of the decision go on from the answer that ends a turn.
 type ResponseGuardRule struct {
 	When   RuleNode `json:"when" yaml:"when"`
-	Action string   `json:"action" yaml:"action" jsonschema:"enum=block,enum=annotate,enum=none"`
+	Action string   `json:"action" yaml:"action" jsonschema:"enum=block,enum=annotate,enum=none,enum=escalate"`
+	// To names the model an escalated answer goes on with, one of the
+	// decision's modelRefs.
+	To string `json:"to,omitempty" yaml:"to,omitempty"`
 	// Details also writes a note naming what was found at the head of an
 	// annotated answer.
 	Details bool `json:"details,omitempty" yaml:"details,omitempty"`
@@ -114,6 +124,12 @@ func (c *ResponseGuardPluginConfig) Enforces() bool {
 	return false
 }
 
+// Escalates reports whether a rule of the guard has another model go on from
+// an answer.
+func (c *ResponseGuardPluginConfig) Escalates() bool {
+	return c != nil && slices.ContainsFunc(c.Rules, func(rule ResponseGuardRule) bool { return rule.Action == ResponseGuardEscalate })
+}
+
 // HoldsStream reports whether the Router must hold a streamed answer until
 // the guard has read all of it: a guard that enforces, or any guard that opts
 // in with HoldStream so its annotate-only codes reach x-vsr-warnings. A held
@@ -130,8 +146,8 @@ func validateResponseGuardPlugin(at PluginAt, p *ResponseGuardPluginConfig) erro
 	if len(p.Rules) == 0 && p.IsEnabled() {
 		return at.Errorf("rules: at least one rule is required")
 	}
-	if p.OnUnknown != "" && !slices.Contains(responseGuardActions, p.OnUnknown) {
-		return at.Errorf("on_unknown must be %s", strings.Join(responseGuardActions, ", "))
+	if p.OnUnknown != "" && !slices.Contains(responseGuardUnknownActions, p.OnUnknown) {
+		return at.Errorf("on_unknown must be %s", strings.Join(responseGuardUnknownActions, ", "))
 	}
 	for i := range p.Rules {
 		rule := &p.Rules[i]
@@ -142,11 +158,35 @@ func validateResponseGuardPlugin(at PluginAt, p *ResponseGuardPluginConfig) erro
 		if rule.Details && rule.Action != ResponseGuardAnnotate {
 			return at.Errorf("%s.details applies only to action: annotate", path)
 		}
+		if escalates := rule.Action == ResponseGuardEscalate; escalates && rule.To == "" {
+			return at.Errorf("%s.to is required with action: escalate: the model that goes on from the answer", path)
+		} else if !escalates && rule.To != "" {
+			return at.Errorf("%s.to applies only to action: escalate", path)
+		}
 		if err := normalizeRuleOperator(&rule.When, path+".when", false); err != nil {
 			return at.Errorf("%w", err)
 		}
 		if err := validateResponseGuardTree(&rule.When, path+".when"); err != nil {
 			return at.Errorf("%w", err)
+		}
+	}
+	return nil
+}
+
+// validateResponseGuardEscalation checks the model each escalate rule of the
+// guard at path names against refs, the modelRefs of the guard's decision,
+// which default plugins do not have.
+func validateResponseGuardEscalation(path string, guard *ResponseGuardPluginConfig, refs []ModelRef) error {
+	if !guard.IsEnabled() {
+		return nil
+	}
+	for i, rule := range guard.Rules {
+		switch {
+		case rule.Action != ResponseGuardEscalate:
+		case len(refs) == 0:
+			return fmt.Errorf("%s.rules[%d]: action: escalate goes on with one of a decision's modelRefs, and there are none here; set the rule in the response_guard of a decision that lists its models", path, i)
+		case ModelRefNamed(refs, rule.To) == nil:
+			return fmt.Errorf("%s.rules[%d]: to is %q, which is not one of the decision's modelRefs", path, i, rule.To)
 		}
 	}
 	return nil
@@ -182,11 +222,17 @@ func validateResponseGuardReferences(cfg *RouterConfig) error {
 	declared := projectionDeclaredSignals(cfg)
 	declared[SignalTypeHallucination] = collectHallucinationRuleNames(cfg.HallucinationRules)
 	declared[SignalTypeProjection] = collectProjectionOutputNames(cfg.Projections.Mappings)
+	escalates := false
 	for i := range cfg.Decisions {
 		decision := &cfg.Decisions[i]
-		if err := validateResponseGuardRules(cfg, decision.Name, decision.GetResponseGuardConfig(), declared); err != nil {
+		guard := decision.GetResponseGuardConfig()
+		if err := validateResponseGuardRules(cfg, decision.Name, guard, declared); err != nil {
 			return err
 		}
+		escalates = escalates || guard.Escalates()
+	}
+	if escalates && !cfg.holdsToolTurns() {
+		logging.Warnf("a response_guard rule escalates an answer: without learning.protection.hold_decision_on_tool_turns the rest of the instruction is not held on the model that went on from it")
 	}
 	return validateResponseGuardRules(cfg, cfg.ScopePath("plugins"), ResponseGuardPluginOf(cfg.DefaultPlugins), declared)
 }

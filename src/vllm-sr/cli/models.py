@@ -1247,22 +1247,25 @@ class RequestParamsPluginConfig(BaseModel):
         return names
 
 
-ResponseGuardAction = Literal["block", "annotate", "none"]
-
-
 class ResponseGuardRule(BaseModel):
     """One response_guard rule: what it does when its condition tree holds."""
 
     model_config = ConfigDict(extra="forbid")
 
     when: Condition
-    action: ResponseGuardAction
+    action: Literal["block", "annotate", "none", "escalate"]
+    # One of the decision's modelRefs, which the Router checks at load.
+    to: Optional[str] = None
     details: Optional[bool] = None
 
     @model_validator(mode="after")
-    def details_annotate(self):
+    def fields_of_the_action(self):
         if self.details and self.action != "annotate":
             raise ValueError("details applies only to action annotate")
+        if self.action == "escalate" and not self.to:
+            raise ValueError("to is required with action escalate")
+        if self.to and self.action != "escalate":
+            raise ValueError("to applies only to action escalate")
         return self
 
 
@@ -1281,7 +1284,7 @@ class ResponseGuardPluginConfig(BaseModel):
 
     enabled: bool = True
     rules: List[ResponseGuardRule] = Field(default_factory=list)
-    on_unknown: Optional[ResponseGuardAction] = None
+    on_unknown: Optional[Literal["block", "annotate", "none"]] = None
     hold_stream: bool = False
 
     @model_validator(mode="after")

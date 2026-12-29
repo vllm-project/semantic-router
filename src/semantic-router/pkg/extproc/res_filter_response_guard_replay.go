@@ -113,9 +113,9 @@ func (run *responseGuardRun) replayOutcomes(ctx *RequestContext, now time.Time) 
 		}
 		outcomes = append(outcomes, outcome)
 	}
-	for i, rule := range run.rules {
+	for _, rule := range run.rules {
 		outcome := run.replayOutcome(ctx, config.DecisionPluginResponseGuard, now)
-		outcome.TargetRef = fmt.Sprintf("rules[%d]", i)
+		outcome.TargetRef = fmt.Sprintf("rules[%d]", rule.index)
 		outcome.Verdict = ruleOutcomeName(rule.state)
 		outcome.Metadata["warnings"] = strings.Join(rule.codes, ",")
 		if rule.action != "" {
@@ -168,7 +168,7 @@ func guardReplayOutcome(ctx *RequestContext, target string, live bool, now time.
 		outcome.Metadata["decision"] = ctx.VSRSelectedDecisionName
 	}
 	switch {
-	case ctx.ResponseGuardHold != nil:
+	case ctx.guardHoldsStream():
 		outcome.Metadata["stream"] = responseGuardStreamBuffered
 	case live:
 		outcome.Metadata["stream"] = responseGuardStreamUnbuffered

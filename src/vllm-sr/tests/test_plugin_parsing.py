@@ -125,6 +125,36 @@ decisions:
             model()
 
 
+class TestResponseGuardEscalate:
+    """An escalate rule names the model that goes on from the answer."""
+
+    @staticmethod
+    def guard(on_unknown="none", **rule):
+        when = {"type": "keyword", "name": "k"}
+        return ResponseGuardPluginConfig(
+            rules=[{"when": when, **rule}], on_unknown=on_unknown
+        )
+
+    def test_an_escalate_rule_keeps_its_model(self):
+        assert self.guard(action="escalate", to="strong").rules[0].to == "strong"
+
+    @pytest.mark.parametrize(
+        ("guard", "message"),
+        [
+            ({"action": "escalate"}, "to is required with action escalate"),
+            ({"action": "block", "to": "m"}, "to applies only to action escalate"),
+            (
+                {"action": "escalate", "to": "m", "details": True},
+                "details applies only to action annotate",
+            ),
+            ({"action": "none", "on_unknown": "escalate"}, "on_unknown"),
+        ],
+    )
+    def test_the_routers_checks_apply(self, guard, message):
+        with pytest.raises(PydanticValidationError, match=message):
+            self.guard(**guard)
+
+
 class TestResponseGuardHoldStream:
     """hold_stream is a per-guard opt-in mirrored from the Go config schema."""
 

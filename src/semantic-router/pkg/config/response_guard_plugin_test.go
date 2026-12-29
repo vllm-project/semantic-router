@@ -74,3 +74,59 @@ func TestResponseGuardHoldStreamOptIn(t *testing.T) {
 		t.Fatal("hold_stream must hold even when the rule only records")
 	}
 }
+
+// An escalate rule names one of its decision's models, and no other rule names
+// one. A guard outside a decision has none to go on with.
+func TestAnEscalateRuleNamesAModelOfItsDecision(t *testing.T) {
+	const document = `version: v0.5
+providers:
+  models:
+    - {name: small, backend_refs: [{endpoint: "127.0.0.1:8000", provider: vllm}]}
+    - {name: strong, backend_refs: [{endpoint: "127.0.0.1:8000", provider: vllm}]}
+    - {name: other, backend_refs: [{endpoint: "127.0.0.1:8000", provider: vllm}]}
+recipes:
+  - name: default
+    signals:
+      keywords: [{name: open, operator: OR, keywords: [todo]}]
+    plugins: [RECIPE]
+    decisions:
+      - name: build
+        modelRefs: [{model: small}, {model: strong}]
+        plugins: [DECISION]
+global:
+  plugins: [GLOBAL]
+`
+	guard := func(rule string) string {
+		return "{type: response_guard, configuration: {rules: [{when: {type: keyword, name: open}, " + rule + "}]}}"
+	}
+	const outside = "rules[0]: action: escalate goes on with one of a decision's modelRefs, and there are none here"
+	for name, tc := range map[string]struct{ at, guard, want string }{
+		"a model of the decision":         {"DECISION", guard("action: escalate, to: strong"), ""},
+		"no model":                        {"DECISION", guard("action: escalate"), "rules[0].to is required with action: escalate"},
+		"a model the decision lacks":      {"DECISION", guard("action: escalate, to: other"), `rules[0]: to is "other", which is not one of the decision's modelRefs`},
+		"a model with another action":     {"DECISION", guard("action: block, to: strong"), "rules[0].to applies only to action: escalate"},
+		"details":                         {"DECISION", guard("action: escalate, to: strong, details: true"), "rules[0].details applies only to action: annotate"},
+		"on_unknown":                      {"DECISION", strings.Replace(guard("action: none"), "}]}}", "}], on_unknown: escalate}}", 1), "on_unknown must be block, annotate, none"},
+		"an action it does not know":      {"DECISION", guard("action: retry"), "rules[0].action must be block, annotate, none, escalate"},
+		"the guard of global.plugins":     {"GLOBAL", guard("action: escalate, to: strong"), outside},
+		"the guard of a recipe's plugins": {"RECIPE", guard("action: escalate, to: strong"), outside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := strings.Replace(document, "["+tc.at+"]", "["+tc.guard+"]", 1)
+			doc = strings.NewReplacer("[RECIPE]", "[]", "[DECISION]", "[]", "[GLOBAL]", "[]").Replace(doc)
+			cfg, err := ParseYAMLBytes([]byte(doc))
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want one that says %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Decisions[0].GetResponseGuardConfig(); !got.Escalates() || got.Enforces() || got.HoldsStream() {
+				t.Fatalf("guard = %+v, want one that escalates and has the gateway buffer nothing", got)
+			}
+		})
+	}
+}

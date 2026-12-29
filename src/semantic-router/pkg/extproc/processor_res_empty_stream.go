@@ -28,6 +28,12 @@ import (
 type contentHold struct {
 	frames   []byte
 	released bool
+	// toEnd holds the answer too, for a guard that can have another model go
+	// on from it, for as long as it can still be the one that ends its turn.
+	toEnd bool
+	// answer is the client's stream of another call's answer, which it gets in
+	// place of the frames.
+	answer []byte
 	// quiet is when the client last got bytes of the held stream, or when
 	// the hold began.
 	quiet time.Time
@@ -53,27 +59,48 @@ func holdsBeforeContent(ctx *RequestContext) bool {
 }
 
 // startContentHold decides, at a stream's first part, whether its frames wait
-// for its first answer.
-func startContentHold(ctx *RequestContext) {
+// for its first answer, or for its end.
+func (r *OpenAIRouter) startContentHold(ctx *RequestContext) {
 	if ctx.contentHold == nil {
-		ctx.contentHold = &contentHold{released: !holdsBeforeContent(ctx)}
+		toEnd := !ctx.UpstreamResponseGzip && r.escalates(ctx)
+		ctx.contentHold = &contentHold{released: !toEnd && !holdsBeforeContent(ctx), toEnd: toEnd}
 	}
 }
 
 // pass is what the client receives for one part of a stream: nothing but a
-// keepalive while the stream has no answer yet, then every frame held with
-// the part's own, once the answer arrives, the stream fails or it ends.
+// keepalive while its frames wait, then every frame held with the part's own,
+// once they no longer do, the stream fails or it ends, or the answer of
+// another call that took the stream's place.
 func (hold *contentHold) pass(ctx *RequestContext, response *ext_proc.ProcessingResponse, part []byte, endOfStream bool) *ext_proc.ProcessingResponse {
 	if hold == nil || hold.released {
 		return response
 	}
 	hold.frames = append(hold.frames, clientStreamBytes(response, part)...)
-	if !endOfStream && !ctx.StreamingAborted && (ctx.SemanticStreamState == nil || !ctx.SemanticStreamState.sawAnswer) {
+	if !endOfStream && !ctx.StreamingAborted && hold.waits(ctx.SemanticStreamState) {
 		return heldStreamPart(hold.keepalive(ctx, time.Now()))
 	}
 	frames := hold.frames
-	hold.frames, hold.released = nil, true
+	if hold.answer != nil {
+		frames = hold.answer
+	}
+	hold.frames, hold.answer, hold.released = nil, nil, true
 	return heldStreamPart(frames)
+}
+
+// waits reports whether the frames of a stream still wait for its answer or,
+// held to its end, for the rest of one that can end its turn.
+func (hold *contentHold) waits(state *semanticResponseStreamState) bool {
+	if state == nil || !state.sawAnswer {
+		return true
+	}
+	return hold.toEnd && state.mayEndTurn() && len(hold.frames) <= responseGuardHoldLimit
+}
+
+// guardHoldsStream reports whether the Router holds a streamed answer until
+// the guard has read it.
+func (ctx *RequestContext) guardHoldsStream() bool {
+	hold := ctx.contentHold
+	return ctx.ResponseGuardHold != nil || hold != nil && hold.toEnd && !hold.released
 }
 
 // keepalive is what a held stream sends its client at now: an SSE comment
@@ -97,14 +124,14 @@ func (hold *contentHold) keepalive(ctx *RequestContext, now time.Time) []byte {
 
 // replayFilteredEmptyStream asks the model again, unstreamed, for the answer
 // of a held stream that ended content_filter with no answer, settles the
-// stream with that answer and returns it as the client's stream. It returns
-// nil, and settles nothing, for any other stream or when the second call
+// stream with that answer and holds it as the client's stream. It returns
+// false, and settles nothing, for any other stream or when the second call
 // gives no answer: the client then receives the stream as it was.
-func (r *OpenAIRouter) replayFilteredEmptyStream(ctx *RequestContext, streamErr error) []byte {
+func (r *OpenAIRouter) replayFilteredEmptyStream(ctx *RequestContext, streamErr error) bool {
 	hold, state := ctx.contentHold, ctx.SemanticStreamState
-	if hold == nil || hold.released || streamErr != nil || ctx.StreamingAborted ||
+	if hold == nil || hold.released || !holdsBeforeContent(ctx) || streamErr != nil || ctx.StreamingAborted ||
 		state == nil || state.sawAnswer || !state.delivered() || state.stop != llmprotocol.StopContentFilter {
-		return nil
+		return false
 	}
 	started := time.Now()
 	fields := map[string]interface{}{"request_id": ctx.RequestID, "model": ctx.VSRSelectedModel}
@@ -122,10 +149,10 @@ func (r *OpenAIRouter) replayFilteredEmptyStream(ctx *RequestContext, streamErr 
 	if err != nil {
 		addStreamFailureReason(fields, "error", err, true)
 		logging.ComponentWarnEvent("extproc", "empty_stream_replay_failed", fields)
-		return nil
+		return false
 	}
 	logging.ComponentEvent("extproc", "empty_stream_replayed", fields)
-	hold.frames, hold.released = nil, true
+	hold.answer = frames
 	if ctx.BenchmarkInferenceCalls > 0 {
 		ctx.BenchmarkInferenceCalls++
 	}
@@ -133,7 +160,7 @@ func (r *OpenAIRouter) replayFilteredEmptyStream(ctx *RequestContext, streamErr 
 		ctx.SemanticResponse = answer
 		return answer
 	})
-	return frames
+	return true
 }
 
 // unstreamedAnswer sends the request to the model that streamed it again, as

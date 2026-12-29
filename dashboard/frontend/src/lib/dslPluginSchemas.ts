@@ -80,9 +80,15 @@ function getResponseGuardPluginFieldSchema(): FieldSchema[] {
           label: 'Action',
           type: 'select',
           required: true,
-          options: ['block', 'annotate', 'none'],
+          options: ['block', 'annotate', 'none', 'escalate'],
           description:
-            'Refuse the answer with HTTP 400, deliver it with x-vsr-warnings, or only record it',
+            'Refuse the answer with HTTP 400, deliver it with x-vsr-warnings, only record it, or have another model of the decision go on from the answer that ends a turn',
+        },
+        {
+          key: 'to',
+          label: 'To',
+          type: 'string',
+          description: "With escalate, the model that goes on: one of the decision's models",
         },
         {
           key: 'details',

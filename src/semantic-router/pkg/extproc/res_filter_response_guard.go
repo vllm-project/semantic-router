@@ -29,6 +29,7 @@ type responseConditions interface {
 // observations the rules read.
 type responseGuardRun struct {
 	conditions responseConditions
+	cfg        *config.RouterConfig
 	rules      []responseGuardRuleRun
 	// alternatives are the runs over the answer's other choices, which a Chat
 	// client receives too, up to the first one the guard blocked.
@@ -40,12 +41,16 @@ type responseGuardRun struct {
 	// that neither blocks nor writes notes: the guard read it once the stream
 	// ended, after the response headers had left.
 	live bool
+	// escalated marks the answer of the model a rule had go on from another.
+	escalated bool
 }
 
 // responseGuardRuleRun is one rule's outcome. Action is what the rule does
 // with the answer: its own action when it matched, the guard's on_unknown when
 // it could not be decided, and "" when it did not match.
 type responseGuardRuleRun struct {
+	// index is the rule's place among the guard's.
+	index        int
 	state        decision.RuleState
 	action       string
 	codes        []string
@@ -66,12 +71,19 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, alte
 	if guard == nil {
 		return nil
 	}
-	run := r.readResponseGuard(ctx, guard, answer)
+	run := ctx.answerEscalation.standing()
+	if run == nil {
+		run = r.newResponseGuardRun(ctx, answer)
+		run.escalated = ctx.answerEscalation != nil
+	}
+	run.readRules(guard)
 	for _, alternative := range alternatives {
 		if run.blocking() != nil {
 			break
 		}
-		run.alternatives = append(run.alternatives, r.readResponseGuard(ctx, guard, alternative))
+		other := r.newResponseGuardRun(ctx, alternative)
+		other.readRules(guard)
+		run.alternatives = append(run.alternatives, other)
 	}
 	metrics.RecordPluginExecution(config.DecisionPluginResponseGuard, requestDecisionStateKey(ctx), run.outcome(), 0)
 	if slices.ContainsFunc(run.choiceRules(), func(rule responseGuardRuleRun) bool { return rule.state == decision.RuleUnknown }) {
@@ -84,39 +96,52 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, alte
 	return run
 }
 
-// readResponseGuard reads guard's rules over one answer, in order, until one
-// blocks.
-func (r *OpenAIRouter) readResponseGuard(ctx *RequestContext, guard *config.ResponseGuardPluginConfig, answer string) *responseGuardRun {
+// newResponseGuardRun starts reading a guard's rules over one answer.
+func (r *OpenAIRouter) newResponseGuardRun(ctx *RequestContext, answer string) *responseGuardRun {
 	run := &responseGuardRun{}
 	classifier := r.classifierForRequest(ctx)
 	if classifier != nil {
 		run.conditions = classifier.NewResponseConditions(selectionRequestContext(ctx), ctx.RoutedSignals, ctx.responseInput(answer))
 	}
-	cfg := classifierConfig(classifier)
-	if cfg == nil {
-		cfg = &config.RouterConfig{}
-	}
-	for _, rule := range guard.Rules {
-		ruleRun := responseGuardRuleRun{state: decision.RuleUnknown, details: rule.Details}
-		if run.conditions != nil {
-			outcome := run.conditions.Evaluate(rule.When)
-			ruleRun.state, ruleRun.matchedRules = outcome.State, outcome.MatchedRules
-		}
-		switch ruleRun.state {
-		case decision.RuleTrue:
-			ruleRun.action = rule.Action
-		case decision.RuleUnknown:
-			ruleRun.action = guard.EffectiveOnUnknown()
-		}
-		ruleRun.codes = responseGuardCodes(cfg, rule.When, ruleRun.state, func(node config.RuleNode) bool {
-			return run.conditions.Evaluate(node).State == decision.RuleTrue
-		})
-		run.rules = append(run.rules, ruleRun)
-		if ruleRun.action == config.ResponseGuardBlock {
-			break
-		}
+	if run.cfg = classifierConfig(classifier); run.cfg == nil {
+		run.cfg = &config.RouterConfig{}
 	}
 	return run
+}
+
+// readRules reads guard's rules in order, until one blocks. Its escalate rules
+// read an answer before the others, or not at all (escalateAnswer).
+func (run *responseGuardRun) readRules(guard *config.ResponseGuardPluginConfig) {
+	for index, rule := range guard.Rules {
+		if run.blocking() != nil {
+			break
+		}
+		if rule.Action != config.ResponseGuardEscalate {
+			run.readRule(guard, index)
+		}
+	}
+	slices.SortFunc(run.rules, func(a, b responseGuardRuleRun) int { return a.index - b.index })
+}
+
+// readRule reads one of guard's rules and returns the action it applies.
+func (run *responseGuardRun) readRule(guard *config.ResponseGuardPluginConfig, index int) string {
+	rule := guard.Rules[index]
+	ruleRun := responseGuardRuleRun{index: index, state: decision.RuleUnknown, details: rule.Details}
+	if run.conditions != nil {
+		outcome := run.conditions.Evaluate(rule.When)
+		ruleRun.state, ruleRun.matchedRules = outcome.State, outcome.MatchedRules
+	}
+	switch ruleRun.state {
+	case decision.RuleTrue:
+		ruleRun.action = rule.Action
+	case decision.RuleUnknown:
+		ruleRun.action = guard.EffectiveOnUnknown()
+	}
+	ruleRun.codes = responseGuardCodes(run.cfg, rule.When, ruleRun.state, func(node config.RuleNode) bool {
+		return run.conditions.Evaluate(node).State == decision.RuleTrue
+	})
+	run.rules = append(run.rules, ruleRun)
+	return ruleRun.action
 }
 
 // responseInput is what response-stage rules read about the request and its
@@ -296,8 +321,9 @@ func (run *responseGuardRun) notedCodes() []string {
 
 // cacheSkipReason is why the response cache must not keep the answer: the
 // guard blocked it, or flagged it with a warning that rides only on the
-// response headers, which a cache hit does not reproduce. It is "" for an
-// answer the guard passed or whose every warning is a note in it.
+// response headers, which a cache hit does not reproduce, or it stands only
+// because the call for a better one gave nothing. It is "" for an answer the
+// guard passed or whose every warning is a note in it.
 func (run *responseGuardRun) cacheSkipReason() string {
 	if run == nil {
 		return ""
@@ -308,6 +334,9 @@ func (run *responseGuardRun) cacheSkipReason() string {
 	if slices.ContainsFunc(run.warnings(), func(code string) bool { return !slices.Contains(run.bodyNoteCodes, code) }) {
 		return "response_guard_annotated"
 	}
+	if slices.ContainsFunc(run.rules, func(rule responseGuardRuleRun) bool { return rule.action == config.ResponseGuardEscalate }) {
+		return "response_guard_in_doubt"
+	}
 	return ""
 }
 
@@ -315,6 +344,8 @@ func (run *responseGuardRun) outcome() string {
 	switch {
 	case run.blocking() != nil:
 		return "blocked"
+	case run != nil && run.escalated:
+		return "escalated"
 	case len(run.warnings()) > 0:
 		return "annotated"
 	}
@@ -415,12 +446,13 @@ func (run *responseGuardRun) notePrefix() string {
 func traceResponseGuard(ctx *RequestContext, outcome string) {
 	tracing.SetSpanAttributes(ctx.RequestSpan,
 		attribute.String(tracing.AttrResponseGuardOutcome, outcome),
-		attribute.Bool(tracing.AttrResponseGuardBuffered, ctx.ResponseGuardHold != nil))
+		attribute.Bool(tracing.AttrResponseGuardBuffered, ctx.guardHoldsStream()))
 }
 
-// logResponseGuard says what the guard did with an answer it acted on.
+// logResponseGuard says what the guard did with an answer it blocked or
+// annotated; recordEscalation says which answer another model replaced.
 func logResponseGuard(ctx *RequestContext, run *responseGuardRun) {
-	if run == nil || run.outcome() == "passed" {
+	if run.blocking() == nil && len(run.warnings()) == 0 {
 		return
 	}
 	logging.ComponentEvent("extproc", "response_guard_applied", map[string]interface{}{

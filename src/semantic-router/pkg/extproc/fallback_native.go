@@ -339,6 +339,13 @@ func (f *sessionFallback) beginResponse(status int) {
 	f.current, f.primary = nil, nil
 	ctx := f.session.ctx
 	ctx.SemanticRequest = candidate.request
+	ctx.answeredBy(candidate)
+	ctx.ResponsePath = headers.ResponsePathFallback
+	ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: candidate, status: status, duration: time.Since(f.sent)}
+}
+
+// answeredBy has the response phases read an answer as candidate's.
+func (ctx *RequestContext) answeredBy(candidate *fallbackCandidate) {
 	ctx.responseGroundingRequest = candidate.projectedRequest
 	// A candidate's request carries its output format: only the primary
 	// dispatch held it back.
@@ -350,8 +357,6 @@ func (f *sessionFallback) beginResponse(status int) {
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
 	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)
-	ctx.ResponsePath = headers.ResponsePathFallback
-	ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: candidate, status: status, duration: time.Since(f.sent)}
 }
 
 // finishNativeFallbackResponse closes the pending attempt once. A failure

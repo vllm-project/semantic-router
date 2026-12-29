@@ -238,6 +238,11 @@ report.json` writes the quality, usage, latency and limitations.
   such rules on the decisions that need them. A guard that only records
   (`none`, or `annotate` without `details`) keeps live streaming, and
   `llm_response_guard_buffered_total` counts the held streams per decision.
+- An `escalate` rule holds a stream only until the answer starts a tool call,
+  and calls a second model on the final answers its condition finds in doubt.
+  Count those with the `response_guard_escalation` outcomes in Replay, which
+  hold each call's tokens and cost: a rule that is met too often pays for two
+  models where the stronger one alone would do.
 - Measure cold start separately from warm median and p95 latency.
 
 ## Cost

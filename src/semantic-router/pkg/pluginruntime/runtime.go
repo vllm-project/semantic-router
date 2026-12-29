@@ -56,8 +56,8 @@ type ResponseGuardPreviewRequest struct {
 }
 
 // ResponseGuardPreviewResponse is what the guard does with the answer: block,
-// annotate with warnings, or none, each rule's outcome in order up to the
-// first that blocks, and the response-stage signals the rules read.
+// annotate with warnings, escalate or none, each rule's outcome in order up to
+// the first that blocks, and the response-stage signals the rules read.
 type ResponseGuardPreviewResponse struct {
 	Guarantees
 	Binding  Binding                      `json:"binding"`

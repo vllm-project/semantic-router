@@ -330,7 +330,7 @@ func validateGlobalPluginContracts(cfg *RouterConfig) error {
 	configuration := func(_ int, pluginType string) string {
 		return fmt.Sprintf("global.plugins[%s].configuration", NormalizeDecisionPluginType(pluginType))
 	}
-	return validatePluginContracts(cfg, "global.plugins", cfg.GlobalPlugins, configuration)
+	return validatePluginContracts(cfg, "global.plugins", cfg.GlobalPlugins, nil, configuration)
 }
 
 // validateDefaultPluginContracts checks the plugins a request that matches no
@@ -347,7 +347,7 @@ func validateDefaultPluginContracts(cfg *RouterConfig) error {
 		configuration := func(_ int, pluginType string) string {
 			return fmt.Sprintf("%s[%s].configuration", owner, NormalizeDecisionPluginType(pluginType))
 		}
-		if err := validatePluginContracts(cfg, owner, recipes[i].Profile.DefaultPlugins, configuration); err != nil {
+		if err := validatePluginContracts(cfg, owner, recipes[i].Profile.DefaultPlugins, nil, configuration); err != nil {
 			return err
 		}
 		unmatched := Decision{Name: owner, Plugins: recipes[i].Profile.DefaultPlugins, ModelRefs: []ModelRef{{Model: cfg.DefaultModel}}}
@@ -368,7 +368,7 @@ func validateOneDecisionPluginContracts(
 	configuration := func(index int, _ string) string {
 		return cfg.ScopePath(fmt.Sprintf("decisions[%s].plugins[%d].configuration", decision.Name, index))
 	}
-	if err := validatePluginContracts(cfg, decision.Name, decision.Plugins, configuration); err != nil {
+	if err := validatePluginContracts(cfg, decision.Name, decision.Plugins, decision.ModelRefs, configuration); err != nil {
 		return err
 	}
 	if err := validateDecisionSignalsCompression(decision, configuration); err != nil {
@@ -398,11 +398,13 @@ func validateDecisionSignalsCompression(decision *Decision, configuration func(i
 }
 
 // validatePluginContracts checks the plugins one request runs; owner names
-// them, and configuration is the path of a plugin's configuration.
+// them, refs are the modelRefs of the decision that owns them, nil for default
+// plugins, and configuration is the path of a plugin's configuration.
 func validatePluginContracts(
 	cfg *RouterConfig,
 	owner string,
 	plugins []DecisionPlugin,
+	refs []ModelRef,
 	configuration func(index int, pluginType string) string,
 ) error {
 	seenPluginTypes := make(map[string]string, len(plugins))
@@ -430,6 +432,8 @@ func validatePluginContracts(
 			err = validateContextPlugin(cfg, path, typed)
 		case *ResponseCachePluginConfig:
 			err = validateMatch(cfg, path+".semantic.match", typed.SemanticMatch(), MatchResponseCache)
+		case *ResponseGuardPluginConfig:
+			err = validateResponseGuardEscalation(path, typed, refs)
 		case *RouterReplayPluginConfig:
 			err = validateRouterReplayCostBaseline(cfg, path, typed)
 			if err == nil {

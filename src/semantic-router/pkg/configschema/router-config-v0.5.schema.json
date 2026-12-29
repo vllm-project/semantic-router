@@ -6419,8 +6419,12 @@
           "enum": [
             "block",
             "annotate",
-            "none"
+            "none",
+            "escalate"
           ]
+        },
+        "to": {
+          "type": "string"
         },
         "details": {
           "type": "boolean"
@@ -9045,7 +9049,7 @@
       {
         "type": "response_guard",
         "display_name": "Response Guard",
-        "description": "Block or annotate answers on the signals they are checked with.",
+        "description": "Block, annotate or escalate answers on the signals they are checked with.",
         "schema_ref": "#/$defs/ResponseGuardPluginConfig"
       },
       {

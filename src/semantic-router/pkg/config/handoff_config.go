@@ -55,11 +55,23 @@ func (d *Decision) HandoffRef() *ModelRef {
 	if d == nil || d.Handoff == nil {
 		return nil
 	}
-	index := slices.IndexFunc(d.ModelRefs, func(ref ModelRef) bool { return ref.Model == d.Handoff.To })
+	return ModelRefNamed(d.ModelRefs, d.Handoff.To)
+}
+
+// ModelRefNamed is the first of refs that names model, nil without one.
+func ModelRefNamed(refs []ModelRef, model string) *ModelRef {
+	index := slices.IndexFunc(refs, func(ref ModelRef) bool { return ref.Model == model })
 	if index < 0 {
 		return nil
 	}
-	return &d.ModelRefs[index]
+	return &refs[index]
+}
+
+// holdsToolTurns reports whether protection holds a tool loop on the model its
+// instruction was decided on.
+func (c *RouterConfig) holdsToolTurns() bool {
+	protection := c.RouterLearning.Protection
+	return c.RouterLearning.Enabled && protection.EffectiveEnabled() && protection.HoldDecisionOnToolTurns
 }
 
 func validateDecisionHandoffContracts(cfg *RouterConfig) error {
@@ -74,8 +86,7 @@ func validateDecisionHandoffContracts(cfg *RouterConfig) error {
 			return err
 		}
 	}
-	protection := cfg.RouterLearning.Protection
-	if hands && (!cfg.RouterLearning.Enabled || !protection.EffectiveEnabled() || !protection.HoldDecisionOnToolTurns) {
+	if hands && !cfg.holdsToolTurns() {
 		logging.Warnf("a decision has a handoff, which moves a tool loop that protection holds: it does nothing without learning.protection.hold_decision_on_tool_turns")
 	}
 	return nil

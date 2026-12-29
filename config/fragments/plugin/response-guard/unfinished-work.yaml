@@ -1,0 +1,21 @@
+# Has a stronger model go on from a final answer that leaves the work open,
+# and gives the client its answer in place of the first. Reads two yes-or-no
+# systemone rules over the answer, left_open and finished, both declared with
+# stage: response and input {answer: true}. to is one of the decision's
+# modelRefs.
+plugin:
+  type: response_guard
+  configuration:
+    rules:
+      - when:
+          operator: AND
+          conditions:
+            - type: systemone
+              name: left_open
+            - operator: NOT
+              conditions:
+                - type: systemone
+                  name: finished
+        action: escalate
+        to: strong-model
+    on_unknown: none

@@ -289,7 +289,7 @@ export const X_VSR_SCHEMA_VERSION = 'x-vsr-schema-version'
 /** Decision the decision engine selected; omitted when no decision matched. Surface: public. */
 export const X_VSR_SELECTED_DECISION = 'x-vsr-selected-decision'
 
-/** Model alias the Router selected. Surface: public. */
+/** Model alias the Router selected, or, for a buffered answer a `response_guard` rule escalated, the one that gave the answer in its place. Surface: public. */
 export const X_VSR_SELECTED_MODEL = 'x-vsr-selected-model'
 
 /** Reasoning effort the request was sent to the selected model with, such as `high`: the decision's after `reasoning_effort_policy` and the model's accepted levels, or the client's where it passes through; omitted when the request carries none, as with reasoning off. Surface: public. */
@@ -396,7 +396,7 @@ export const TRACE_PROMPT_CACHE = 'prompt_cache'
 /** Outcome of the `tools` plugin's selection, with its `candidates`, `kept` and `latency_ms`. */
 export const TRACE_TOOLS = 'tools'
 
-/** Outcome of the selected decision's `response_guard`, such as `blocked`, with `buffered` when the Router held a streamed answer until the guard read it. */
+/** Outcome of the selected decision's `response_guard`, such as `blocked` or `escalated`, with `buffered` when the Router held a streamed answer until the guard read it. */
 export const TRACE_RESPONSE_GUARD = 'response_guard'
 
 /** Protection phase: `user_turn`, `tool_loop` or `provider_state`. */

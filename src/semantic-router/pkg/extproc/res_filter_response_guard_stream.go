@@ -53,6 +53,8 @@ type responseGuardHold struct {
 // output pass can replace it, so that no byte reaches the client before the
 // Router has read the whole answer. A gateway that streams the body anyway
 // still sends the client nothing early: the Router holds every part itself.
+// It holds an answer that only an escalate rule waits for itself too, and lets
+// it go once it calls a tool (startContentHold).
 func holdStreamedAnswer(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
 	if ctx == nil || !ctx.IsStreamingResponse {
 		return
@@ -124,6 +126,9 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 	if passErr != nil {
 		_, protocolError, reason := r.structuredOutputRefusal(ctx, passErr)
 		return r.refuseHeldStream(ctx, protocolError, reason)
+	}
+	if goneOn, frames := r.escalateAnswer(ctx, semanticResponse, hold.diagnostics); goneOn != nil {
+		semanticResponse, hold.frames = goneOn, frames
 	}
 	return r.releaseHeldStream(ctx, semanticResponse)
 }

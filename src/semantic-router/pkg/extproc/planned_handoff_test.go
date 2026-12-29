@@ -203,7 +203,7 @@ func TestAHandoffIsNotedOnceItsRequestLeaves(t *testing.T) {
 	if _, ok := readHeldFailover(heldFailoverKey(owner.SessionID), router.sessionMemoTTL(), failoverNow()); ok {
 		t.Fatal("nothing is noted before the handoff")
 	}
-	router.noteHeldFailover(owner, config.ModelRef{Model: "strong"}, "fast", false)
+	router.rememberHeldFailover(owner, config.ModelRef{Model: "strong"}, "fast")
 	sessiontelemetry.RecordSessionServedModel(owner.SessionID, "strong", "fast", &config.ModelRef{Model: "fast"})
 	turn := routeAgentTurn(t, router, "s1", loop(nil, "Plan it.", steps...))
 	if turn.model != "fast" || turn.ctx.ladderMove != headers.LadderMoveHold {

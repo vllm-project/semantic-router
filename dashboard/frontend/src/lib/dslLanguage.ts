@@ -241,7 +241,7 @@ const PLUGIN_TYPE_SUGGESTIONS = [
   { label: 'request_params', detail: 'Request parameter mutation plugin' },
   {
     label: 'response_guard',
-    detail: 'Block or annotate answers on the signals they are checked with',
+    detail: 'Block, annotate or escalate answers on the signals they are checked with',
   },
   { label: 'prompt_cache', detail: 'Route-local Anthropic prompt-cache marker injection' },
   { label: 'masking', detail: 'Provider-bound PII masking plugin' },

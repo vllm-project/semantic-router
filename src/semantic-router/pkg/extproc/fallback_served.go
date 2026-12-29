@@ -37,6 +37,12 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 			ctx.failoverAnchor = r.rememberHeldFailover(owner, *owner.SelectedCandidate, candidate.ref.Model)
 		}
 	}
+	r.recordServedModel(ctx, candidate)
+}
+
+// recordServedModel has the request and its record name the candidate whose
+// answer the client gets, and the reasoning it was sent with.
+func (r *OpenAIRouter) recordServedModel(ctx *RequestContext, candidate *fallbackCandidate) {
 	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = candidate.dispatch.reasoningMode, candidate.dispatch.reasoningEffort
 	recorder := r.responseGuardReplayRecorder(ctx)
 	if recorder == nil {

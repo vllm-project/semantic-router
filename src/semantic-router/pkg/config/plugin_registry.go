@@ -134,7 +134,7 @@ func builtinDecisionPlugins() []DecisionPluginType {
 			Validate: validateSystemPromptPlugin,
 		}),
 		NewDecisionPluginType(DecisionPluginCatalogEntry{Type: DecisionPluginHeaderMutation, DisplayName: "Header Mutation", Description: "Add, update, or remove provider-bound headers the Router does not own."}, PluginOptions[HeaderMutationPluginConfig]{}),
-		NewDecisionPluginType(DecisionPluginCatalogEntry{Type: DecisionPluginResponseGuard, DisplayName: "Response Guard", Description: "Block or annotate answers on the signals they are checked with."}, PluginOptions[ResponseGuardPluginConfig]{
+		NewDecisionPluginType(DecisionPluginCatalogEntry{Type: DecisionPluginResponseGuard, DisplayName: "Response Guard", Description: "Block, annotate or escalate answers on the signals they are checked with."}, PluginOptions[ResponseGuardPluginConfig]{
 			Strict: true, Validate: validateResponseGuardPlugin,
 		}),
 		NewDecisionPluginType(DecisionPluginCatalogEntry{Type: DecisionPluginRouterReplay, DisplayName: "Router Replay", Description: "Capture bounded request and response replay evidence, and shadow a sampled copy to a secondary model."}, PluginOptions[RouterReplayPluginConfig]{

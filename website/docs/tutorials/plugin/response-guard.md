@@ -1,6 +1,6 @@
 ---
 title: Response Guard
-description: response_guard is a route-local plugin that blocks or annotates the model's answer on the signals it is checked with.
+description: response_guard is a route-local plugin that blocks, annotates or escalates the model's answer on the signals it is checked with.
 ---
 
 # Response Guard
@@ -8,8 +8,9 @@ description: response_guard is a route-local plugin that blocks or annotates the
 ## Overview
 
 `response_guard` is a route-local plugin that blocks or annotates the model's
-answer on the signals it is checked with. Each rule names signals, as a
-decision's rules do, and applies its action when its condition holds.
+answer on the signals it is checked with, or has a stronger model go on from
+it. Each rule names signals, as a decision's rules do, and applies its action
+when its condition holds.
 
 ## Key Advantages
 
@@ -26,10 +27,10 @@ decision's rules do, and applies its action when its condition holds.
 Routing picks a model before it answers, so a decision cannot act on what the
 model said. `response_guard` is the step after the answer: it reads the
 response-stage signals over the answer and the request-stage ones over the
-request, and refuses, flags or passes the answer accordingly. From each choice
-of the answer it reads assistant text, refusals, and the name and arguments of
-each function or custom tool call sent to the client. Hidden reasoning stays
-separate.
+request, and refuses, flags, escalates or passes the answer accordingly. From
+each choice of the answer it reads assistant text, refusals, and the name and
+arguments of each function or custom tool call sent to the client. Hidden
+reasoning stays separate.
 
 ## When to Use
 
@@ -37,6 +38,8 @@ separate.
 - a grounded or tool-backed route should flag answers its context does not
   support
 - a route needs a recorded verdict on its answers without changing them
+- a cheaper model may take the work, as long as a stronger one goes on from an
+  answer that leaves some of it undone
 
 ## Configuration
 
@@ -79,21 +82,22 @@ recipes:
 | Field | Meaning |
 |---|---|
 | `rules[].when` | A condition tree over named signals, as in `decisions[].rules`. Jailbreak, safety and `systemone` rules with `stage: response`, and every hallucination and refusal rule, read the answer; every other signal reads the request. `on_error` and `on_unknown` are not accepted on its nodes: the guard's `on_unknown` decides. |
-| `rules[].action` | `block` refuses the answer: with HTTP 400, an `invalid_request_error` with code `response_blocked` in the client's protocol, or, for a streamed answer, with the block's message as the answer the stream ends with; `annotate` delivers it with the rule's warning codes in `x-vsr-warnings`; `none` only records the outcome. |
+| `rules[].action` | `block` refuses the answer: with HTTP 400, an `invalid_request_error` with code `response_blocked` in the client's protocol, or, for a streamed answer, with the block's message as the answer the stream ends with; `annotate` delivers it with the rule's warning codes in `x-vsr-warnings`; `none` only records the outcome; `escalate` has the model `to` names go on from an answer that ends its turn, and gives the client that model's answer instead. See [Go On with a Stronger Model](#go-on-with-a-stronger-model). |
+| `rules[].to` | With `escalate`, and required there: the model that goes on, one of the decision's `modelRefs`. A guard in `global.plugins` or a recipe's `plugins` has no `modelRefs`, so an `escalate` rule there fails at load. |
 | `rules[].details` | With `annotate`, also writes a note at the head of the answer. The hallucination note names the unsupported spans. |
 | `on_unknown` | What a rule does when a response-stage signal it reads could not be read: the detector failed or timed out, the answer had no text, or there was no grounding context to check it against. `block`, `annotate` (the default) or `none`. |
 | `hold_stream` | Hold a streamed answer until the guard has read all of it, so an annotate-only guard's codes reach `x-vsr-warnings`. Costs time to first token; default `false` keeps true streaming. See [Streamed Answers](#streamed-answers). |
 | `enabled` | `false` turns off the guard a decision inherits from `global.plugins` or its recipe's plugins; `rules` is then not required. |
 
-Rules are read in order, and the first rule that blocks ends the read. A
-response-stage signal is evaluated only when a rule reaches it, and once per
-answer however many rules read it. An answer with several choices (Chat `n`
-above 1, or a `ratings` decision) is read choice by choice, so the signals are
-evaluated once per choice: the first choice a rule blocks refuses them all,
-and every choice's warnings and notes apply to the whole answer. Router Replay
-marks an outcome on a later choice with its `choice` index. A request for a
-concrete model bypasses the recipe's signals, so it runs no guard, not even one
-in `global.plugins`.
+Rules are read in order, `escalate` rules before all others, and the first
+rule that blocks ends the read. A response-stage signal is evaluated only when
+a rule reaches it, and once per answer however many rules read it. An answer
+with several choices (Chat `n` above 1, or a `ratings` decision) is read
+choice by choice, so the signals are evaluated once per choice: the first
+choice a rule blocks refuses them all, and every choice's warnings and notes
+apply to the whole answer. Router Replay marks an outcome on a later choice
+with its `choice` index. A request for a concrete model bypasses the recipe's
+signals, so it runs no guard, not even one in `global.plugins`.
 
 The warning codes a rule adds are `hallucination` (`unverified_factual` when
 the answer could not be checked), `response_jailbreak`, and `response_guard`
@@ -116,22 +120,96 @@ grounding, the Router applies the policy without a model call.
 
 `POST /api/v1/plugins/response_guard/preview` reads an active binding's guard
 over a supplied question, context and answer; `mode: probe` asks the
-configured models, without generation or persistence.
+configured models, without generation or persistence. It reads the answer as
+one that ends its turn, and answers `action: escalate` without asking the
+stronger model.
 
 A configuration that still uses the `response_jailbreak` or `hallucination`
 plugin fails at load with a one-line hint, and `vllm-sr config migrate`
 rewrites it as `response_guard` rules over the signals those plugins checked.
 
 See complete examples:
-[`config/fragments/plugin/response-guard/strict.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/response-guard/strict.yaml)
+[`config/fragments/plugin/response-guard/strict.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/response-guard/strict.yaml),
+[`config/fragments/plugin/response-guard/grounded-answers.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/response-guard/grounded-answers.yaml)
 and
-[`config/fragments/plugin/response-guard/grounded-answers.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/response-guard/grounded-answers.yaml).
+[`config/fragments/plugin/response-guard/unfinished-work.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/plugin/response-guard/unfinished-work.yaml).
+
+## Go On with a Stronger Model
+
+A cheaper model is enough for most of a decision's requests, and the request
+rarely says for which. The answer does: it leaves work open, or claims work the
+conversation does not show. An `escalate` rule reads the answer that ends a turn
+and, when its condition holds, has another model of the decision go on from
+there:
+
+```yaml
+recipes:
+  - name: default
+    signals:
+      systemone:
+        - name: left_open
+          stage: response
+          input: {answer: true}
+          question:
+            type: noul
+            instructions: Does the answer leave part of what the user asked for undone?
+    decisions:
+      - name: implement
+        # ...rules...
+        modelRefs: [{model: small-model}, {model: strong-model}]
+        plugins:
+          - type: response_guard
+            configuration:
+              rules:
+                - when: {type: systemone, name: left_open}
+                  action: escalate
+                  to: strong-model
+              on_unknown: none
+```
+
+The Router asks `to` once, with the conversation, the first answer and a
+message of its own: the answer did not pass a check, which can be wrong; look at
+the state of the work, finish what is missing, and answer. The client gets that
+answer in place of the first, with any tool calls in it. The
+[`escalate` algorithm](../algorithm/looper/escalate.md) is something else: it
+judges the answer to every request, each tool call of an agent included, and has
+the next candidate start over.
+
+- **Only an answer that ends its turn is read**, not one that calls a tool, was
+  cut short or refused by its provider, or holds several choices. Nor is one of
+  `to` itself, of a looper algorithm, or of a fallback candidate the Router
+  called in the response phase, as it does behind Envoy.
+- **Once an instruction.** The rest of the instruction stays with `to`, as after
+  a provider's refusal: its tool turns are held there, a
+  [planned handoff](../learning/protection.md#hand-the-rest-of-a-tool-loop-over)
+  does not give the loop away again, and no later answer is sent up. The next
+  instruction starts from the model this one was held on. This needs a session
+  and `global.router.learning.protection.hold_decision_on_tool_turns`; without
+  them each final answer is read on its own.
+- **The first answer stands**, byte for byte, when `to` cannot serve the
+  conversation, or its call fails, times out, is refused or comes back empty.
+  The call has the `reliability` timeouts of the decision and of `to`, or 300
+  seconds.
+- **The guard's other rules read the answer that goes out**, so `escalate` rules
+  are read first. One whose signal could not be read takes `on_unknown`.
+- **The second answer comes without its reasoning**, which is signed for a
+  conversation with the Router's message in it. A provider can refuse it in the
+  next turn, which comes without that message.
+- **Both calls count**, each at its own model's price, in the usage the client
+  reads, `x-vsr-cost`, spend budgets, session telemetry and Router Replay. Each
+  model's rate limit counts its own call.
+
+[Router Replay](./router-replay) keeps the outcome `response_guard_escalation`:
+`answered`, or `kept` with the reason the first answer stands, with the tokens
+and cost of each call. The record and, on a buffered answer,
+`x-vsr-selected-model` name the model whose answer the client got.
 
 ## Streamed Answers
 
 A guard that can refuse or rewrite an answer (a `block` rule, an `annotate`
 rule with `details`, or `on_unknown: block`), or any guard that opts in with
-`hold_stream: true`, applies to streamed answers too.
+`hold_stream: true`, applies to streamed answers too. So does an `escalate`
+rule, which [holds less](#streams-an-escalate-rule-holds).
 When the client of such a decision asks for a stream (`stream: true` on Chat
 Completions, Responses or Messages), the Router holds the model's stream
 until it ends and the guard has read the whole answer. The client then
@@ -201,7 +279,22 @@ Router Replay records the outcomes of a streamed answer with `stream:
 buffered` or `stream: unbuffered`. `x-vsr-trace` carries the guard's outcome
 as `response_guard`, with `buffered` for a held stream, and
 `llm_response_guard_buffered_total` counts held streams by decision and
-outcome: `passed`, `annotated`, `blocked`, `over_limit` or `incomplete`.
+outcome: `passed`, `annotated`, `escalated`, `blocked`, `over_limit` or
+`incomplete`.
+
+### Streams an Escalate Rule Holds
+
+A client reads one answer, so the Router holds the stream while the answer can
+still end its turn. Once the model starts a tool call, the client gets what was
+held and the rest as it comes. Up to then it gets an SSE comment every 15
+seconds while the model streams. It gets nothing while the second call runs, so
+that call has to fit the idle timeouts of the client and of any proxy; a
+`reliability.per_try_timeout` on `to` bounds it.
+
+Unless another rule holds the stream, the gateway does not buffer it: the
+response headers leave first and name the first model, a stream that breaks off
+reaches the client as far as it came, and an answer over 64 MiB is let go unread
+rather than blocked.
 
 ## Cached Answers
 
@@ -212,7 +305,9 @@ guard does not run on it. An exact hit is the same request, so the guard's
 verdict on it still holds. A semantic hit serves the answer the guard released
 for a similar earlier request, without evaluating the guard's conditions on the
 new request, such as a `keyword` or `fact_check` condition. Where that matters,
-use `mode: exact` for that decision's cache.
+use `mode: exact` for that decision's cache. An escalated answer is stored as
+the answer to its request, and an answer in doubt that stands because the second
+call gave nothing is not stored.
 
 A tool-call-only reply has no text block for an inline note. With `annotate`
 and `details: true`, the router delivers the warning in `x-vsr-warnings` and
