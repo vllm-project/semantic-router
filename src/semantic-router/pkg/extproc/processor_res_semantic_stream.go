@@ -1157,9 +1157,12 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 		// leave its output tokens out of a token budget. What it knows is an
 		// estimate of the answer it reconstructed.
 		r.updateRouterReplayUsageCost(ctx, r.buildReplayUsageCost(ctx, usage))
-		if ctx.SemanticResponse != nil {
+		switch {
+		case ctx.LooperStreamingActive:
+			// The Looper's settlement debits this answer with its other calls.
+		case ctx.SemanticResponse != nil:
 			r.reportStreamingAnswerEstimate(ctx, ctx.SemanticResponse)
-		} else {
+		default:
 			r.reportInterruptedStreamTokens(ctx)
 		}
 		usage = responseUsageMetrics{}

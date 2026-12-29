@@ -53,3 +53,20 @@ func (r *OpenAIRouter) debitTokenBudget(ctx *RequestContext, promptTokens, outpu
 		InputTokens: promptTokens, OutputTokens: outputTokens, TotalTokens: promptTokens + outputTokens,
 	})
 }
+
+// looperAnswerPromptTokens is the prompt of the call whose answer a Looper
+// streams: what its provider reported or, if the stream ended before that, the
+// estimate the request was admitted with. The limiter sets the input of a
+// report off against that estimate, so without this call it would refund it.
+func looperAnswerPromptTokens(ctx *RequestContext) int {
+	if ctx.SemanticStreamState == nil {
+		return 0
+	}
+	if usage := responseUsageFromSemanticUsage(ctx.SemanticStreamState.usage); !usage.invalid && usage.promptTokens > 0 {
+		return usage.promptTokens
+	}
+	if ctx.RateLimitCtx == nil {
+		return 0
+	}
+	return max(0, ctx.RateLimitCtx.TokenCount)
+}

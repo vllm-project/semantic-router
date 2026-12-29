@@ -234,7 +234,7 @@ func (r *OpenAIRouter) settleAbortedLooperStreamingUsage(ctx *RequestContext, er
 	promptTokens := int(ctx.LooperIntermediateUsage.PromptTokens)
 	completionTokens := int(ctx.LooperIntermediateUsage.CompletionTokens) + ctx.LooperAuditedOutputTokens
 	totalTokens := promptTokens + completionTokens
-	r.debitTokenBudget(ctx, promptTokens, completionTokens)
+	r.debitTokenBudget(ctx, promptTokens+looperAnswerPromptTokens(ctx), completionTokens)
 
 	if ctx.RouterReplayID != "" {
 		r.updateRouterReplayUsageCost(ctx, routerreplay.UsageCost{
