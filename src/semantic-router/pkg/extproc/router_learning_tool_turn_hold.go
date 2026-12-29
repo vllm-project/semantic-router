@@ -1,7 +1,6 @@
 package extproc
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -247,8 +246,8 @@ func (r *OpenAIRouter) applyToolTurnHold(
 
 // selectHeldCandidate selects the held model among the decision's eligible
 // candidates, which stay its fallbacks, and records the hold as protection's
-// action. A held model that can no longer serve the request fails closed, as
-// an ownership lock does.
+// action. When the held model turns out not to serve the request, the hold
+// ends and the decision selects as on any turn.
 func (r *OpenAIRouter) selectHeldCandidate(
 	selCtx *selection.SelectionContext,
 	hold *toolTurnHold,
@@ -261,7 +260,8 @@ func (r *OpenAIRouter) selectHeldCandidate(
 	}
 	listed := candidateWithIdentity(filtered.CandidateModels, hold.candidate)
 	if listed == nil {
-		return nil, selectionMethodHoldDecision, fmt.Errorf("%w: held model %q cannot serve this tool turn", selection.ErrNoEligibleCandidates, hold.candidate.Model)
+		ctx.toolTurnHold = nil
+		return r.selectModelFromCandidates(filtered, hold.decision.Algorithm, ctx)
 	}
 	reasoning, reason, ladder := "router_learning protection: tool turn holds its decision", toolTurnHoldReason, headers.LadderMoveHold
 	switch {

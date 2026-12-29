@@ -95,7 +95,9 @@ func (r *OpenAIRouter) contextWindowSize(model string) int {
 // contextWindowVerdict judges model's window for the request. The byte bound
 // and the Router's count decide; estimate, the routing estimate, only orders
 // candidates where there is no count, and never refuses. A model the window
-// filter already kept against the estimate fits.
+// filter already kept against the estimate fits, and so does the model a tool
+// loop runs on: an estimate is no reason to move the loop, and the model says
+// itself when the prompt is too long.
 func (r *OpenAIRouter) contextWindowVerdict(
 	ctx *RequestContext, decision *config.Decision, model string, estimate int,
 ) (contextWindowVerdict, int) {
@@ -128,7 +130,7 @@ func (r *OpenAIRouter) contextWindowVerdict(
 			return contextFits, 0
 		}
 	}
-	if estimate > 0 && estimate > window {
+	if estimate > 0 && estimate > window && !r.loopRunsOn(ctx, model) {
 		return contextLikelyExceeds, 0
 	}
 	return contextFits, 0

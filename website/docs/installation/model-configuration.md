@@ -491,7 +491,9 @@ global:
   `llm_context_window_wait_seconds` records: about zero.
 - **Without a count.** A request with media is never refused for its length.
   Its token estimate still steers it away from a candidate whose window looks
-  too small, and when it rules out every candidate, the widest ones stay.
+  too small, and when it rules out every candidate, the widest ones stay. It
+  never moves a tool loop off
+  [the model the loop is held on](../tutorials/learning/protection#guards).
 
 The token estimate learns a bytes-per-token ratio from the prompt usage
 backends report. That ratio places a request in a recipe's

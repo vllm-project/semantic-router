@@ -337,6 +337,7 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 		TurnIndex:                   reqCtx.TurnIndex,
 		PreviousModel:               previousModel,
 		PreviousCandidate:           previousCandidate,
+		PreviousListed:              decisionLists(reqCtx.VSRSelectedDecision, previousModel, previousCandidate),
 		PreviousResponseID:          reqCtx.PreviousResponseID,
 		MemoryPresent:               hasMemory,
 		MemoryTurnCount:             snapshot.TurnCount,

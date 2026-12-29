@@ -770,21 +770,40 @@ Rescue boundaries:
 Ownership locks, with protection in `apply` mode and the configured identity
 present:
 
-- **Outside the pool:** a hard lock whose previous model is outside the
-  admitted pool returns `503`, instead of transferring ownership or forcing
-  that model.
+- **Opaque provider state** stays bound to the model that created it. When that
+  model is outside the admitted pool, the request gets `503`, not another
+  model.
 - **Responses history** becomes portable once the Router has expanded it into
   the complete stateless request; a retained `previous_response_id` alone
   creates no lock. Unknown response IDs fail during history lookup, before
   selection.
-- **An active tool loop** locks while the conversation stays on the decision
-  that admitted the loop. When classification moves to another decision, the
-  lock releases and the new decision routes from its own candidates, traced as
-  `decision_drift`. With
+- **An active tool loop** keeps its model for as long as the decision that
+  routes the turn has it as a candidate, at the loop's reasoning effort or,
+  when only another is left, at that one. With
   [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns), a tool
   turn is not classified again, so its decision does not move unless a
   tool-result guard flags the turn.
-- **Opaque provider state** stays bound to the model that created it.
+- **A tool loop whose model is gone goes on.** Its client sends the whole
+  conversation with every request, so another model can take over: the decision
+  selects among its candidates, and the loop is held on that model from then
+  on. Replay says why in `session_policy.loop_release`, and the log in
+  `tool_loop_released`:
+
+  | `loop_release` | The decision that routes the turn |
+  | --- | --- |
+  | `candidate_not_listed` | is the loop's own and no longer lists the model at the loop's effort, as after a new version of the recipe |
+  | `candidate_not_admitted` | lists it, but it cannot serve this request, such as a tool result with a picture for a model that reads only text |
+  | `decision_drift` | is another one than the loop's, without the loop's model |
+
+- **A prompt too long for the loop's model does not move the loop.** The client
+  gets `context_length_exceeded`, or `prompt is too long: ...` on the Messages
+  API, with that model's window, also when the decision lists a wider model.
+  Agents compact on this error and go on with the model they had. The Router
+  refuses on its own
+  [count](../../installation/model-configuration#check-prompts-against-the-context-window),
+  or on the [request budget](../../api/router#request-budget-errors) of a recipe
+  with candidate requirements. Otherwise a prompt it cannot count, such as one
+  with a file, goes to the loop's model, which answers for itself.
 
 ## Cache Economics
 

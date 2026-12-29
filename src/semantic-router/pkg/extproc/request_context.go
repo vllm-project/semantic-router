@@ -373,6 +373,9 @@ type RequestContext struct {
 	contextBounds     map[contextCountKey]int
 	contextWindowKept map[string]struct{}
 	contextInBand     map[string]struct{}
+	// heldLoopModel is the model protection holds the request's tool loop on,
+	// read once, when an estimate first exceeds a window (loopRunsOn).
+	heldLoopModel *string
 	// contextTokenizers fixes the tokenizer of each model the request is
 	// counted for; contextVerdicts names the model and prompt shape pairs
 	// whose window check is logged and counted.
