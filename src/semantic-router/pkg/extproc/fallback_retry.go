@@ -4,35 +4,40 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 )
 
 // Under the session policy's failover, a call of the routed model that failed
-// before any answer byte, such as a gateway's fast empty 500, gets one more
-// try on the same model and publisher before any fallback: most such errors
-// are transient, and the session then never leaves its model. The retry
-// spends the request's time but none of the fallback's max_attempts, which
-// counts candidates: a retry that answers leaves the session where it was
-// routed, and one that fails falls back as the first failure would have,
-// with as many candidates left.
+// before any answer byte, such as a gateway's fast 503, gets one more try on
+// the same model and publisher before any fallback, or without one when the
+// decision has no other candidate: most such errors are transient, and the
+// session then never leaves its model. The retry spends the request's time but
+// none of the fallback's max_attempts, which counts candidates: a retry that
+// answers leaves the session where it was routed, and one that fails falls
+// back as the first failure would have, with as many candidates left.
 
-// sameModelRetryDelay is how long the Router waits before the retry.
-const sameModelRetryDelay = 250 * time.Millisecond
+const (
+	// sameModelRetryDelay is how long the Router waits before the retry.
+	sameModelRetryDelay = 250 * time.Millisecond
+	// sameModelRetryWithin is how soon a call has to fail for the retry: one
+	// that took longer would make the client wait as long again.
+	sameModelRetryWithin = 10 * time.Second
+	// statusOverloaded is what Anthropic's API answers while it is overloaded.
+	statusOverloaded = 529
+)
 
 // sameModelRetry reports whether the chain's failed first call gets its
 // retry: the failover is on, the call was the routed model's and failed
 // before any answer byte (failedBeforeAnswer), the policy allows another
 // attempt, and the request's budget leaves room for the wait.
 func (r *OpenAIRouter) sameModelRetry(ctx *RequestContext, orch *fallback.Orchestrator, record *fallback.ExecutionRecord, failure attemptFailure) bool {
-	if _, on := r.failoverPolicy(); !on || orch == nil || record == nil || ctx.VSRSelectedCandidate == nil {
+	if orch == nil || record == nil || !r.retriesFailure(ctx, failure) {
 		return false
 	}
 	if len(record.Attempts) != 1 || record.Attempts[0].Model != record.InitialModel || !record.Attempts[0].Retryable {
-		return false
-	}
-	if !failure.beforeAnswer() {
 		return false
 	}
 	if total := orch.Policy().TotalTimeout; total > 0 && !ctx.ProcessingStartTime.IsZero() &&
@@ -42,23 +47,39 @@ func (r *OpenAIRouter) sameModelRetry(ctx *RequestContext, orch *fallback.Orches
 	return true
 }
 
+// retriesFailure reports whether a failed call of the routed model is one that
+// the failover sends again.
+func (r *OpenAIRouter) retriesFailure(ctx *RequestContext, failure attemptFailure) bool {
+	_, on := r.failoverPolicy()
+	return on && ctx.VSRSelectedCandidate != nil && failure.beforeAnswer()
+}
+
 // attemptFailure is how a failed call ended: its status, whether the gateway
-// answered for a backend that never did and why, and the reply's body.
+// answered for a backend that never did and why, the reply's body or that it
+// is unread, and how long the call took.
 type attemptFailure struct {
 	status  int
 	local   bool
 	failure string
 	body    []byte
+	unread  bool
+	took    time.Duration
 }
 
-// beforeAnswer reports whether the call failed before any answer byte: a
-// connection the backend refused or reset, or a server error with an empty
-// body. A call that timed out waiting for its answer is no fast failure.
+// beforeAnswer reports whether the call failed soon and before any answer byte:
+// a connection the backend refused or reset, a 502, 503 or 529, which say that
+// the model could not be asked now, or another server error with an empty body.
+// One with a body is the provider's word on the request.
 func (f attemptFailure) beforeAnswer() bool {
-	if f.local {
+	switch {
+	case f.took > sameModelRetryWithin:
+		return false
+	case f.local:
 		return f.failure != "" && f.failure != "timeout"
+	case f.status == http.StatusBadGateway || f.status == http.StatusServiceUnavailable || f.status == statusOverloaded:
+		return true
 	}
-	return serverError(f.status) && len(bytes.TrimSpace(f.body)) == 0
+	return serverError(f.status) && !f.unread && len(bytes.TrimSpace(f.body)) == 0
 }
 
 // waitSameModelRetry waits sameModelRetryDelay, unless the request ends first.
