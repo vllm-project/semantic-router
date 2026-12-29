@@ -1,8 +1,10 @@
 package protocolcodec
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
+	"strconv"
 )
 
 // chatToolIndexAssigner gives a position to each streamed tool call that
@@ -74,6 +76,38 @@ func (assigner *chatToolIndexAssigner) assign(data []byte, choices []chatChunkCh
 			assigner.observe(call.ID, chatToolCallName(*call), call.Index)
 		}
 	}
+}
+
+// number writes the position of each call that omits "index" into the frame's
+// choices, for a client that reads the provider's own stream. It reports
+// whether it changed one.
+func (assigner *chatToolIndexAssigner) number(data []byte, choices []json.RawMessage) (bool, error) {
+	if !bytes.Contains(data, []byte(`"tool_calls"`)) {
+		return false, nil
+	}
+	read := make([]chatChunkChoiceWire, len(choices))
+	for position, raw := range choices {
+		if json.Unmarshal(raw, &read[position]) != nil {
+			return false, nil // the neutral stream says what is wrong with it
+		}
+	}
+	assigner.assign(data, read)
+	changed := false
+	for position, raw := range choices {
+		numbered, rewritten, err := rewriteChatChoiceToolCalls(raw, func(at int, call map[string]json.RawMessage) (bool, error) {
+			if index, ok := call["index"]; ok && !bytes.Equal(bytes.TrimSpace(index), []byte("null")) || at >= len(read[position].Delta.ToolCalls) {
+				return false, nil
+			}
+			call["index"] = strconv.AppendInt(nil, int64(read[position].Delta.ToolCalls[at].Index), 10)
+			return true, nil
+		})
+		if err != nil {
+			return false, err
+		}
+		choices[position] = numbered
+		changed = changed || rewritten
+	}
+	return changed, nil
 }
 
 func (assigner *chatToolIndexAssigner) reserve(index int) {
