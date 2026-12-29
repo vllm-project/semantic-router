@@ -731,7 +731,7 @@ func (r *OpenAIRouter) protectionSelectionContext(
 
 	learningCtx := *selCtx
 	learningCtx.SessionID = identity.sessionID
-	learningCtx.SessionStateKey = config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	learningCtx.SessionStateKey = sessionStateKey(ctx, identity.memoryKey)
 	learningCtx.AgenticSession = r.buildAgenticSessionContextForKey(
 		&learningReqCtx,
 		learningCtx.CandidateModels,

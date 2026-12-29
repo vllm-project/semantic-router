@@ -78,6 +78,10 @@ components otherwise default to enabled when the master switch is enabled.
 - **Neither scope** can keep a previous model outside the admitted candidate
   set.
 
+A session's state belongs to the recipe that routes it. Versions of a recipe with
+names of their own share it through a
+[`session_namespace`](../global/recipes#keep-sessions-across-versions).
+
 If the session header is missing, protection fails open and records
 diagnostics instead of failing the request, except under `scope: conversation`
 for a request that names its conversation: a client that sends

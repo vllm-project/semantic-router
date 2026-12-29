@@ -114,7 +114,7 @@ func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classificatio
 	if !ok {
 		return
 	}
-	owner := config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	owner := sessionStateKey(ctx, identity.memoryKey)
 	key := heldFailoverKey(owner)
 	ttl, now := r.sessionMemoTTL(), time.Now()
 	noted, ok := readHeldFailover(key, ttl, now)
