@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -308,19 +309,14 @@ func (r *OpenAIRouter) applyDispatchDecision(
 	dispatch *providerDispatch,
 	ctx *RequestContext,
 ) (bool, error) {
-	if explicitAnthropicReasoningDisabled(ctx, dispatch) {
-		// The backend keeps the client's thinking off whatever a decision chose.
-		ctx.VSRReasoningMode = "off"
-	}
-	if dispatch.decisionName == "" {
+	changed := dispatch.decisionName != "" && r.applyDispatchReasoning(request, dispatch, ctx)
+	// A client's own off counts, whatever a decision chose.
+	ctx.VSRReasoningMode = cmp.Or(r.offOrOn(request, dispatch), ctx.VSRReasoningMode)
+	if dispatch.decisionName == "" && (ctx.VSRSelectedDecision != nil || ctx.LooperRequest) {
 		// A Looper hop already carries its decision's prompt; a request that
 		// matched no decision, or names a concrete model, runs its defaults'.
-		if ctx.VSRSelectedDecision != nil || ctx.LooperRequest {
-			return false, nil
-		}
-		return r.addSemanticSystemPromptIfConfigured(request, "", dispatch.logicalModel, ctx)
+		return false, nil
 	}
-	changed := r.applyDispatchReasoning(request, dispatch, ctx)
 	injected, err := r.addSemanticSystemPromptIfConfigured(
 		request, dispatch.decisionName, dispatch.logicalModel, ctx,
 	)

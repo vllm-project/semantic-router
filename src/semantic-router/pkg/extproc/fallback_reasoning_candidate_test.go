@@ -194,8 +194,8 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 		{chatAPI, ""},
 		{chatAPI, `"reasoning_effort":"none"`},
 	}
-	off := []wish{{messagesAPI, `"thinking":{"type":"disabled"}`}}
-	claudes := []wish{off[0], {messagesAPI, `"thinking":{"type":"enabled","budget_tokens":2048}`}, {messagesAPI, `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`}}
+	off := []wish{{messagesAPI, thinkingOff}, {messagesAPI, thinkingOffAndEffort}}
+	claudes := []wish{off[0], off[1], {messagesAPI, `"thinking":{"type":"enabled","budget_tokens":2048}`}, {messagesAPI, `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`}}
 	inABudget := []func(string) string{replacing(t, "{name: other, api_format: messages, reasoning: {family: claude-effort-adaptive}",
 		"{name: other, api_format: messages, reasoning: {type: reasoning_effort, parameter: effort, levels: [medium], modes: [enabled, disabled], default_mode: enabled}")}
 	aSwitch := []func(string) string{replacing(t, "{name: open,", "{name: open, reasoning: {family: qwen3.8},"), replacing(t, "provider: deepseek", "provider: vllm")}
@@ -206,6 +206,7 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 	}{
 		{"other" + thinksNot, claudes, nil},
 		{"other" + thinks, claudes, nil},
+		{"always" + thinks, off, nil},
 		{"gpt" + thinksNot, off, nil},
 		{"gpt" + thinks, off, nil},
 		{"open", nil, nil},
@@ -248,7 +249,7 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 func TestAMessagesClientTurnsAGPTsThinkingOff(t *testing.T) {
 	for _, policy := range []string{"always", "when_client_unset", "never"} {
 		v := newViewer(t, "{model: gpt, use_reasoning: true}", replacing(t, "reasoning_effort_policy: always", "reasoning_effort_policy: "+policy))
-		got, _, _ := v.ask(t, messagesAPI, `"thinking":{"type":"disabled"}`, false)
+		got, _, _ := v.ask(t, messagesAPI, thinkingOff, false)
 		require.JSONEq(t, `{"effort":"none"}`, gjson.GetBytes(got.Body, "reasoning").Raw, policy)
 		require.False(t, gjson.GetBytes(got.Body, "reasoning_effort").Exists(), policy)
 	}

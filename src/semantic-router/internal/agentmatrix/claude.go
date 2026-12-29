@@ -9,11 +9,15 @@ import (
 )
 
 // Claude is Anthropic's Messages API in front of a model of the 5.6
-// generation. The words of a refusal are the API's own, from
+// generation, or of one before that can do without thinking. The words of a refusal
+// are the API's own, from
 // https://platform.claude.com/docs/en/api/errors and
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/troubleshooting-tool-use,
 // where they are published there.
-type Claude struct{}
+type Claude struct {
+	// Thinks says that it always does, as all of the 5.6 generation do.
+	Thinks bool
+}
 
 func (Claude) cache() promptCache {
 	// 512 tokens for this generation:
@@ -44,6 +48,7 @@ var (
 // claudeRequest is a Messages request while it is read.
 type claudeRequest struct {
 	*exchange
+	thinks  bool // Claude.Thinks
 	prompt  Prompt
 	marks   int
 	calls   map[string]bool  // every tool_use id so far
@@ -73,8 +78,8 @@ type claudeBlock struct {
 	members  map[string]json.RawMessage
 }
 
-func (Claude) read(x *exchange) Prompt {
-	c := &claudeRequest{exchange: x, calls: map[string]bool{}, waiting: map[string]Piece{}}
+func (claude Claude) read(x *exchange) Prompt {
+	c := &claudeRequest{exchange: x, thinks: claude.Thinks, calls: map[string]bool{}, waiting: map[string]Piece{}}
 	c.only("", x.members, "model", "messages", "system", "max_tokens", "metadata", "stop_sequences", "stream", "temperature",
 		"top_p", "top_k", "tools", "tool_choice", "thinking", "output_config", "context_management", "service_tier",
 		"container", "inference_geo", "cache_control")
@@ -124,6 +129,13 @@ func (c *claudeRequest) settings() {
 	case "", "adaptive", "disabled":
 	default:
 		c.refuse(`"thinking.type.%s" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.`, kind)
+	}
+	if text(thinking["type"]) == "disabled" && c.thinks {
+		c.refuse(`"thinking.type.disabled" is not supported for this model. Use "thinking.type.adaptive" and to minimize thinking, set "output_config.effort" to "low".`)
+	} else if text(thinking["type"]) == "disabled" && (c.Effort == "xhigh" || c.Effort == "max") {
+		// "Off, at high or lower", as with Opus 5 and Haiku 5.5:
+		// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration#thinking-types-by-model
+		c.refuse("output_config.effort '%s' is not supported when thinking is disabled on this model", c.Effort)
 	}
 	if text(thinking["display"]) == "updates" {
 		c.beta("thinking.adaptive.display", "thinking-display-updates-2026-08-18")

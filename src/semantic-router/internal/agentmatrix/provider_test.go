@@ -192,6 +192,12 @@ func TestClaudeTakesARequestByItsRules(t *testing.T) {
 		{"a member it does not know", func(r map[string]any) { r["reasoning_effort"] = "high" }, "reasoning_effort: Extra inputs are not permitted"},
 		{"no limit", func(r map[string]any) { delete(r, "max_tokens") }, "max_tokens: Field required"},
 		{"an old thinking mode", func(r map[string]any) { member(r, "thinking")["type"] = "enabled" }, "not supported for this model"},
+		{"no thinking, at a high effort", func(r map[string]any) {
+			r["thinking"], r["output_config"] = map[string]any{"type": "disabled"}, map[string]any{"effort": "high"}
+		}, ""},
+		{"no thinking, at a higher one", func(r map[string]any) {
+			r["thinking"], r["output_config"] = map[string]any{"type": "disabled"}, map[string]any{"effort": "max"}
+		}, "output_config.effort 'max' is not supported when thinking is disabled"},
 		{"a conversation the assistant ends", func(r map[string]any) { cut(r, "messages", 6) }, "must end with a user message"},
 		{"a system message after the assistant", func(r map[string]any) {
 			messages := at(r, "messages").([]any)
@@ -201,6 +207,12 @@ func TestClaudeTakesARequestByItsRules(t *testing.T) {
 	talk := startClaudeTalk(t)
 	talk.header = http.Header{}
 	require.Len(t, talk.send(t, talk.good, thinks(4)).Refusals, 2, "two members need a beta header")
+}
+
+func TestAClaudeThatAlwaysThinksRefusesAnOff(t *testing.T) {
+	talk := startClaudeTalk(t)
+	talk.providers.Models["m"] = Claude{Thinks: true}
+	talk.check(t, []rule{{"no thinking", func(r map[string]any) { r["thinking"] = map[string]any{"type": "disabled"} }, `"thinking.type.disabled" is not supported for this model`}})
 }
 
 // A deferred tool that nothing names is no part of the prompt, so it can come

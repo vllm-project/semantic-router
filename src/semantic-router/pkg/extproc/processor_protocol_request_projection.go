@@ -31,7 +31,9 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
 	request = r.projectItemIDs(ctx, request, model, target)
+	asked := request
 	request = r.fitReasoningEffort(r.projectMessageEfforts(ctx, request, model, target), model, target)
+	thinkingDiagnostics := thinksAnyway(asked, request, target)
 	// First of the messages, since it decides which system messages there are.
 	projected, changeDiagnostics, err := r.projectConversationChanges(ctx, request, model, target)
 	if err != nil {
@@ -79,7 +81,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
-	return projected, slices.Concat(changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
+	return projected, slices.Concat(thinkingDiagnostics, changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, imageDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
 		customToolDiagnostics, cacheDiagnostics, displayDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
 }

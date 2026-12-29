@@ -573,8 +573,8 @@ func validateReasoningMode(request Request) error {
 	switch request.ReasoningMode {
 	case "", ReasoningModeEnabled:
 	case ReasoningModeDisabled:
-		if request.ReasoningBudgetTokens != nil || strings.TrimSpace(request.ReasoningEffort) != "" {
-			return NewError(ErrorInvalidRequest, "conflicting_reasoning_control", "disabled reasoning cannot include an effort or token budget", nil)
+		if request.ReasoningBudgetTokens != nil {
+			return NewError(ErrorInvalidRequest, "conflicting_reasoning_control", "disabled reasoning cannot include a token budget", nil)
 		}
 	case ReasoningModeAdaptive:
 		if request.ReasoningBudgetTokens != nil {

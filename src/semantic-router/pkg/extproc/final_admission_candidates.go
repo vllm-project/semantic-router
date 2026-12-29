@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -123,9 +124,7 @@ func (r *OpenAIRouter) prepareAlternateDispatch(
 			return dispatchCandidate{}, admission, policyErr
 		}
 		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
-		if explicitAnthropicReasoningDisabled(&view, alternate) {
-			view.VSRReasoningMode = "off"
-		}
+		view.VSRReasoningMode = cmp.Or(r.offOrOn(request, alternate), view.VSRReasoningMode)
 		alternate.compressionPending = dispatch.compressionPending
 		candidateRequest, candidateAdmission, candidateErr := r.prepareFinalCandidate(alternate, &view)
 		candidateAdmission.ExcludedCandidates = admission.ExcludedCandidates
