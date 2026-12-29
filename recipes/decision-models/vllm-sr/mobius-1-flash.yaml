@@ -1,0 +1,61 @@
+# The mobius-1-flash decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
+# build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
+meta:
+  title: MOBIUS-1 Flash
+  slug: mobius-1-flash
+  provider: vLLM Semantic Router
+  tagline: A Loop Transformer built to decide.
+  size: 9B
+  description: MOBIUS-1 Flash, a 9B decision model for text, images, PDFs and video. The questions of a request share the
+    reading of its input, and its extension packages verify answers, extract values, name
+    relations, find spans and locate things in images and videos on the System One API.
+  date_added: '2026-12-28'
+  date_updated: '2026-12-28'
+  tasks:
+  - decision
+  hardware:
+    cpu: unverified
+    amd: verified
+    nvidia: unverified
+model:
+  model_id: vllm-sr/mobius-1-flash
+  family: mobius
+  install:
+    docker:
+      image: ghcr.io/vllm-project/semantic-router/vllm-sr
+    pip:
+      command: pip install vllm-sr
+serving:
+  amd:
+    args:
+    - --platform
+    - rocm
+    device: rocm:0
+    replicas: true
+    validated_on:
+    - mi325x
+variants:
+  default:
+    precision: bf16
+  fp8:
+    precision: fp8
+    model_id: vllm-sr/mobius-1-flash-FP8
+  int4:
+    precision: int4
+    model_id: vllm-sr/mobius-1-flash-INT4
+records:
+- source: src/model-runtime/docs/records/rocm-mobius-1-flash.md
+  platforms:
+  - amd
+  hardware:
+  - mi325x
+  variants:
+  - default
+  - fp8
+  - int4
