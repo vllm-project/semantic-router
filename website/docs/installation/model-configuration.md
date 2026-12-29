@@ -573,7 +573,7 @@ recipes:
 | `total_timeout` | `30s` | Time from the start of the request in which another candidate is tried. A candidate gets at most what is left, and none starts after it runs out. |
 | `per_attempt_timeout` | `10s` | Time for each candidate after the first. It cannot exceed `total_timeout`. |
 | `retryable_status_codes` | `[502, 503, 504]` | Statuses that move on to the next candidate. |
-| `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. Global and recipe policies only. |
+| `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. A configuration reload that leaves the backends and these settings as they are keeps the breaker's state. Global and recipe policies only. |
 | `circuit_breaker.min_distinct_sessions` | `2` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. One session id sent by two users counts as two if their requests carry the user ID header (`global.services.authz.identity.user_id_header`, `x-authz-user-id` by default). A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. `1` opens the breaker on any streak, whichever sessions it came from. |
 | `forward_request_headers` | none | Client request headers that a fallback attempt the Router sends itself copies; see [Carry client headers on a fallback attempt](#carry-client-headers-on-a-fallback-attempt). Global and recipe policies only. |
 
