@@ -205,10 +205,27 @@ entrypoints:
   lowest when none is below, since a model can refuse an effort it does not
   take: a model that accepts `low` and `medium` gets `medium` for `high`. A
   decision's effort must be one its model's family lists.
+- **An effort beside thinking turned off.** Claude Code sends
+  `output_config.effort` also for a user who has turned thinking off
+  (`thinking.type: disabled`). Where a request keeps its client's reasoning, a
+  Messages backend gets both, since a Claude also writes its text and its tool
+  calls by the effort. Some, such as Claude Opus 5, take no more than `high`
+  then, and the client gets Anthropic's refusal of `xhigh` or `max` as it is. Any
+  other backend has its reasoning turned off, and the effort is left out.
+- **A model that always thinks.** Its backend refuses a request that turns
+  thinking off. A client that sends one gets the model's lowest effort in its
+  place, or keeps the `output_config.effort` it sent beside the off. The Router
+  knows such a model by the [efforts it takes](#name-the-efforts-a-backend-takes),
+  and a Claude by a reasoning family whose `modes` have `adaptive` and no
+  `disabled`: `claude-effort-always-on`, which the catalog has for Claude Opus
+  5.5, Sonnet 5.5 and Fable 5. Set it on a later one that the catalog doesn't
+  have. `x-vsr-warnings` reports an `approximated` diagnostic for the field that
+  asked: `thinking.type`, `reasoning.effort` or `reasoning_effort`.
 - **Reported.** The `reasoning` member of `x-vsr-trace` names the effort the
   request was sent with and where it came from, such as
   `on;effort=high;source=route` or `on;effort=low;source=client`, and Router
-  Replay records the effort.
+  Replay records the effort. A request that goes out with thinking turned off
+  reads `off`, whether its decision or its client turned it off.
 
 ## Name the efforts a backend takes
 

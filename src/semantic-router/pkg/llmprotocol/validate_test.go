@@ -200,9 +200,9 @@ func TestValidateRequestReasoningModesAreUnambiguous(t *testing.T) {
 	for name, mutate := range map[string]func(*Request){
 		"unknown mode":           func(request *Request) { request.ReasoningMode = "future" },
 		"enabled without budget": func(request *Request) { request.ReasoningMode = ReasoningModeEnabled },
-		"disabled with effort": func(request *Request) {
+		"disabled with budget": func(request *Request) {
 			request.ReasoningMode = ReasoningModeDisabled
-			request.ReasoningEffort = "high"
+			request.ReasoningBudgetTokens = Int64(512)
 		},
 		"adaptive with budget": func(request *Request) {
 			request.ReasoningMode = ReasoningModeAdaptive
@@ -227,6 +227,10 @@ func TestValidateRequestReasoningModesAreUnambiguous(t *testing.T) {
 	request.ReasoningBudgetTokens = nil
 	if err := ValidateRequest(request, limits); err != nil {
 		t.Fatalf("valid adaptive reasoning rejected: %v", err)
+	}
+	request.ReasoningMode, request.ReasoningEffort = ReasoningModeDisabled, "xhigh"
+	if err := ValidateRequest(request, limits); err != nil {
+		t.Fatalf("an effort for what a model writes without reasoning was rejected: %v", err)
 	}
 }
 

@@ -130,7 +130,9 @@ entrypoints:
 - **`never`。** 每个请求都带着客户端发来的推理设置到达模型，与没有推理家族的模型一样：不使用决策的推理设置，不按家族级别截断，越过阶梯两端也不调整 effort。需要保持现有透传行为的路由，可以与使用推理家族的其他路由共用同一批模型。
 - **入口的策略**对发往其模型名称的请求替换 `providers.defaults` 中的策略。
 - **模型接受的 effort。** 请求保留的客户端 effort 若不被模型接受（模型家族的级别中，该模型每个提供方绑定都支持的那些），会改为低于它的最高可接受级别；没有更低的级别时改为最低级别，因为模型可能拒绝它不支持的 effort：接受 `low` 和 `medium` 的模型收到 `high` 时得到 `medium`。决策的 effort 必须是其模型家族列出的级别。
-- **可观测。** `x-vsr-trace` 的 `reasoning` 成员写明请求发送时的 effort 及其来源，例如 `on;effort=high;source=route` 或 `on;effort=low;source=client`；Router Replay 记录该 effort。
+- **关闭思考时的 effort。** 用户关闭思考后（`thinking.type: disabled`），Claude Code 仍会发送 `output_config.effort`。请求保留客户端的推理设置时，Messages 后端会同时收到两者，因为 Claude 的正文和工具调用也按 effort 生成。有些模型（例如 Claude Opus 5）此时最高只接受 `high`，`xhigh` 或 `max` 会被 Anthropic 拒绝，客户端原样收到该错误。其他后端会关闭推理，且不会收到这个 effort。
+- **始终思考的模型。** 它的后端会拒绝关闭思考的请求。客户端发送这样的请求时，模型改用其最低 effort；如果客户端同时发送了 `output_config.effort`，则保留该值。Router 通过[模型接受的 effort](#name-the-efforts-a-backend-takes) 识别这样的模型；对 Claude，则看推理家族的 `modes` 是否有 `adaptive` 而没有 `disabled`：即 `claude-effort-always-on`，目录为 Claude Opus 5.5、Sonnet 5.5 和 Fable 5 设置了它。对目录中没有的更新模型，请自行设置。`x-vsr-warnings` 会为提出要求的字段报告 `approximated` 诊断：`thinking.type`、`reasoning.effort` 或 `reasoning_effort`。
+- **可观测。** `x-vsr-trace` 的 `reasoning` 成员写明请求发送时的 effort 及其来源，例如 `on;effort=high;source=route` 或 `on;effort=low;source=client`；Router Replay 记录该 effort。发送时思考已关闭的请求显示为 `off`，无论是决策还是客户端关闭的。
 
 ## 列出后端接受的 effort {#name-the-efforts-a-backend-takes}
 
