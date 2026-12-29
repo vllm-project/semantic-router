@@ -144,7 +144,7 @@ func TestMemorySchedulingRejectsLargeHistoryBeforePreparation(t *testing.T) {
 }
 
 func TestMemorySchedulingOversizedResponseDoesNotReserveCapacity(t *testing.T) {
-	for _, mode := range []string{"response", "combined_history", "retained_history", "think_tags"} {
+	for _, mode := range []string{"response", "combined_history", "retained_history", "think_tags", "generated_audio_history", "generated_audio_nested_history", "generated_audio_response"} {
 		t.Run(mode, func(t *testing.T) {
 			recorder := routerreplay.NewRecorder(store.NewMemoryStore(10, 0))
 			t.Cleanup(func() { assert.NoError(t, recorder.Close()) })
@@ -160,6 +160,7 @@ func TestMemorySchedulingOversizedResponseDoesNotReserveCapacity(t *testing.T) {
 			_, err := recorder.AddRecord(routerreplay.RoutingRecord{ID: mode})
 			require.NoError(t, err)
 			text := strings.Repeat("x", maxMemorySnapshotBytes+1)
+			var audio llmprotocol.Content
 			switch mode {
 			case "combined_history":
 				text = strings.Repeat("x", maxMemorySnapshotBytes/2)
@@ -171,10 +172,28 @@ func TestMemorySchedulingOversizedResponseDoesNotReserveCapacity(t *testing.T) {
 				}
 			case "think_tags":
 				text = "<think>" + text + "</think>Short answer."
+			case "generated_audio_history", "generated_audio_nested_history", "generated_audio_response":
+				audio = memoryAudioArtifact()
+				audio.GeneratedAudio.Data = text
+				text = "Short answer."
+				if mode != "generated_audio_response" {
+					history := llmprotocol.Message{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{audio}}
+					if mode == "generated_audio_nested_history" {
+						history = llmprotocol.Message{Role: llmprotocol.RoleTool, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolResult, ToolResult: &llmprotocol.ToolResult{CallID: "call", Content: []llmprotocol.Content{audio}}}}}
+					}
+					ctx.SemanticRequest.Messages = append([]llmprotocol.Message{history}, ctx.SemanticRequest.Messages...)
+				}
 			}
 			response := memoryTestResponse(text)
+			if mode == "generated_audio_response" {
+				response.Output[0].Content = append(response.Output[0].Content, audio)
+				require.Equal(t, text, extractSemanticAssistantResponseText(response), "the current response's audio is not assistant text")
+			}
 			router.scheduleSemanticResponseMemoryStore(ctx, response)
 			assert.Equal(t, text, response.Output[0].Content[0].Text, "the delivered response must remain intact")
+			if audio.GeneratedAudio != nil {
+				assert.Len(t, audio.GeneratedAudio.Data, maxMemorySnapshotBytes+1, "the input or reply artifact must remain intact")
+			}
 			require.Eventually(t, func() bool {
 				record, _ := recorder.GetRecord(mode)
 				return len(record.Outcomes) == 1 && record.Outcomes[0].Verdict == "skipped"

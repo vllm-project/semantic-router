@@ -248,7 +248,7 @@ func validateRequestInstructions(instructions []InstructionBlock, limits Limits,
 			return NewError(ErrorInvalidRequest, "message_name_limit", "message name exceeds the configured limit", nil)
 		}
 		for _, content := range instruction.Content {
-			if content.Kind == ContentToolCall || content.Kind == ContentToolResult || content.Kind == ContentServerTool {
+			if content.Kind == ContentToolCall || content.Kind == ContentToolResult || content.Kind == ContentServerTool || content.Kind == ContentGeneratedAudio {
 				return NewError(ErrorInvalidRequest, "invalid_instruction_content", "instructions cannot contain tool control blocks", nil)
 			}
 			if err := validateContent(content, blocks, limits, 0); err != nil {
@@ -723,7 +723,7 @@ func unansweredToolCallError(format WireFormat, position int, calls []*ToolCall)
 func validateRoleContent(role Role, content Content) error {
 	switch role {
 	case RoleSystem, RoleDeveloper:
-		if contentKindIsOneOf(content.Kind, ContentToolCall, ContentToolResult, ContentGeneratedImage, ContentServerTool) {
+		if contentKindIsOneOf(content.Kind, ContentToolCall, ContentToolResult, ContentGeneratedImage, ContentGeneratedAudio, ContentServerTool) {
 			return NewError(ErrorInvalidRequest, "invalid_role_content", "system and developer messages cannot contain tool control blocks", nil)
 		}
 	case RoleAssistant:
@@ -735,7 +735,7 @@ func validateRoleContent(role Role, content Content) error {
 			return NewError(ErrorInvalidRequest, "invalid_role_content", "tool messages may contain only tool results", nil)
 		}
 	case RoleUser:
-		if contentKindIsOneOf(content.Kind, ContentToolCall, ContentToolResult, ContentRefusal, ContentGeneratedImage, ContentServerTool) {
+		if contentKindIsOneOf(content.Kind, ContentToolCall, ContentToolResult, ContentRefusal, ContentGeneratedImage, ContentGeneratedAudio, ContentServerTool) {
 			return NewError(ErrorInvalidRequest, "invalid_role_content", "user messages contain assistant-only content", nil)
 		}
 	}
@@ -760,6 +760,9 @@ func validateContent(content Content, blocks *int, limits Limits, depth int) err
 func validateContentBlock(content Content, blocks *int, limits Limits, depth int, truncatable bool) error {
 	if limits.ToolResultDepth <= 0 || depth > limits.ToolResultDepth {
 		return NewError(ErrorInvalidRequest, "tool_result_depth", "nested tool result depth exceeded", nil)
+	}
+	if content.GeneratedAudio != nil && content.Kind != ContentGeneratedAudio {
+		return NewError(ErrorInvalidRequest, "invalid_generated_audio", "generated audio is only valid on a generated audio block", nil)
 	}
 	if content.ReasoningDetail != nil {
 		if content.Kind != ContentReasoning || content.Text != "" || content.Signature != "" || content.Reasoning != "" || hasNonTextFields(content) || len(content.Citations) != 0 || content.Cache != nil {
@@ -786,6 +789,8 @@ func validateContentBlock(content Content, blocks *int, limits Limits, depth int
 		return validateToolResultContent(content, blocks, limits, depth)
 	case ContentGeneratedImage:
 		return validateGeneratedImageContent(content, limits)
+	case ContentGeneratedAudio:
+		return validateGeneratedAudioContent(content, limits)
 	default:
 		return NewError(ErrorInvalidRequest, "unknown_content_kind", "content kind is unsupported", nil)
 	}

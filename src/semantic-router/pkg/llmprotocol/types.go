@@ -93,6 +93,9 @@ const (
 	// image supplied as model input, while this kind preserves the lifecycle of
 	// a model-hosted image generation tool.
 	ContentGeneratedImage ContentKind = "generated_image"
+	// ContentGeneratedAudio is an assistant's generated audio artifact or its
+	// history reference, not media supplied as ContentAudio.
+	ContentGeneratedAudio ContentKind = "generated_audio"
 	// ContentServerTool is a call or a result of a tool the provider runs
 	// itself, such as Anthropic's web search. Raw holds the block as the
 	// provider wrote it, which only the same wire format can carry.
@@ -124,6 +127,7 @@ type Content struct {
 	ToolCall       *ToolCall
 	ToolResult     *ToolResult
 	GeneratedImage *GeneratedImage
+	GeneratedAudio *GeneratedAudio `json:",omitempty"`
 	Signature      string
 	Reasoning      ReasoningScope
 	// ReasoningDetail is a typed continuity block, distinct from display text.

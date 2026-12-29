@@ -230,6 +230,9 @@ func validateOutputContent(role Role, content Content, blocks *int, limits Limit
 			nil,
 		)
 	}
+	if content.Kind == ContentGeneratedAudio && (role != RoleAssistant || content.GeneratedAudio.ExpiresAt == nil) {
+		return NewError(ErrorUpstreamUnavailable, "incomplete_generated_audio_output", "upstream generated audio output must be a complete assistant artifact", nil)
+	}
 	return nil
 }
 
