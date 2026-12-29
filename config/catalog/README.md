@@ -60,6 +60,10 @@ identity; those are embedded build metadata.
   A provider's `reasoning_history` says what its Chat Completions API does with
   the `reasoning_content` of earlier replies when it does not just take it:
   `refused` or `required`. A model's own `reasoning_history` replaces it.
+  A provider's `system_messages` says what its Chat Completions and Responses
+  APIs do with a system message that is not the first message: `anywhere` follows
+  it where it stands, `first` reads one system message alone. A model's own
+  `system_messages` replaces it.
 - `models/single/`: intrinsic facts for physical models, grouped by creator.
 - `models/virtual/`: recipe-backed logical model identities and role contracts.
 - `reasoning-families.yaml`: reusable request projections for reasoning knobs.

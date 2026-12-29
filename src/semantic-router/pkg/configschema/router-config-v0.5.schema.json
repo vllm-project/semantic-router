@@ -957,6 +957,13 @@
             "required"
           ]
         },
+        "system_messages": {
+          "type": "string",
+          "enum": [
+            "anywhere",
+            "first"
+          ]
+        },
         "max_tools": {
           "type": "integer",
           "minimum": 0

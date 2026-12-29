@@ -3072,6 +3072,14 @@ class Model(ModelFacts):
         "reasoning of earlier replies in reasoning_content: accepted, refused "
         "or required; omitted, the provider's catalog entry says it, else accepted.",
     )
+    system_messages: Optional[Literal["anywhere", "first"]] = Field(
+        default=None,
+        description="What the model's Chat Completions and Responses backends do "
+        "with a system message that is not the first message: anywhere follows it "
+        "where it stands, first reads one system message alone; omitted, the "
+        "provider's catalog entry says it, else messages[].role in "
+        "allow_lossy_translation decides.",
+    )
     max_tools: Optional[int] = Field(
         default=None,
         ge=0,

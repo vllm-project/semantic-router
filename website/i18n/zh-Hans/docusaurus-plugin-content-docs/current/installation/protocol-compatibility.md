@@ -419,9 +419,31 @@ providers:
 
 ### 聊天模板拒绝的 system 消息 {#system-messages-a-chat-template-refuses}
 
-一个请求可以携带多条 system 和 developer 消息。Chat Completions 客户端可能为每条指令单独发送一条 system 消息，Responses 请求有其 `instructions` 和 developer 条目，编码 agent 会在对话中插入 system 消息。许多开源模型的聊天模板只接受一条且只能在开头的 system 消息：Qwen3.5 及之后的模型会以 “System message must be at the beginning.” 拒绝请求，gpt-oss 会丢弃这些文本。于是同一个请求能否通过，取决于决策选中的模型。
+一个请求可以携带多条 system 和 developer 消息。Chat Completions 客户端可能为每条指令单独发送一条 system 消息，Responses 请求有其 `instructions` 和 developer 条目，编码 agent 会在对话中插入 system 消息。许多开源模型的聊天模板只接受一条且只能在开头的 system 消息：Qwen3.5 及之后的模型会以 “System message must be at the beginning.” 拒绝请求，gpt-oss 会丢弃这些文本。Gemini 自己的端点接受多条，但只读取最后一条且不作任何提示，因此只要后面出现第二条 system 消息，agent 的 system 提示就会丢失。于是同一个请求能否通过，取决于决策选中的模型。
 
-对于使用这类模板提供服务的后端，请把 `messages[].role` 加入 `global.router.allow_lossy_translation`（参见[校验和失败行为](#validation-and-failure-behavior)）：
+`system_messages` 指明模型的 Chat Completions 和 Responses 后端如何处理不在开头的 system 消息：
+
+| 取值 | 后端 | Router 发送 | 已设置于 |
+| --- | --- | --- | --- |
+| `anywhere` | 在每条消息所在的位置遵循它 | 每条消息保持自己的角色和位置 | OpenAI、Azure OpenAI |
+| `first` | 只读取一条 | 一条 system 消息，位于开头；之后的消息作为用户文本 | Gemini 自己的端点 |
+| 未设置 | Router 不了解 | 由 `allow_lossy_translation` 中的 `messages[].role` 决定：列出时同 `first`，否则同 `anywhere` | 所有其他提供方 |
+
+该值由目录中的提供方条目设置。对于其他后端，请在模型上设置，它也会取代提供方的值：
+
+```yaml
+providers:
+  models:
+    - name: qwen3.5-27b
+      api_format: chat_completions
+      system_messages: first
+      backend_refs:
+        - name: qwen-pool
+          endpoint: qwen-server:8000
+          provider: vllm
+```
+
+若要把所有未设置该值的后端都按 `first` 处理，请把 `messages[].role` 加入 `global.router.allow_lossy_translation`（参见[校验和失败行为](#validation-and-failure-behavior)）：
 
 ```yaml
 global:
@@ -429,12 +451,16 @@ global:
     allow_lossy_translation: ["messages[].role"]
 ```
 
+如果使用该选项，请为每个后端能遵循之后 system 消息的模型设置 `anywhere`。作为用户文本，指令只有用户话语的分量。在工具循环中，它还会开始一个新的用户轮次，Qwen3.5 等模板随后会省略模型在此之前的推理内容。
+
+只读取一条 system 消息的后端会收到：
+
 - **一条 system 消息，位于开头。** Chat 后端把位于对话开头的 system 和 developer 消息作为一条 system 消息收到，它们的文本按顺序排列，中间以空行分隔：即 Chat 请求开头的 system 和 developer 消息，或者 Responses 请求的 `instructions` 以及开头的 developer 和 system 条目。`cache_control` 边界保留在设置它的文本末尾。只有一条开头 system 消息的请求原样到达后端。
 - **之后的消息作为用户文本。** 对话中的 system 或 developer 消息会在同一位置以用户文本的形式到达 Chat 和 Responses 后端，无论由哪种客户端协议发送：它会并入紧邻其前的用户轮次，或者在助手轮次或工具结果之后成为单独的用户轮次。位于工具调用及其结果之间的消息会先移到结果之后。
 - **会被报告。** `x-vsr-warnings` 为 `messages[].role` 报告一条 `approximated` 诊断。
-- **其他后端上的开头指令不会合并。** Responses 后端保留每条开头指令的角色，Messages 后端在 `system` 中收到它们。无论是否选择启用，Messages 后端都把之后的指令作为对话中的 system 消息收到。
+- **其他后端上的开头指令不会合并。** Responses 后端保留每条开头指令的角色，Messages 后端在 `system` 中收到它们。`system_messages` 不适用于 Messages 后端：无论是否选择启用，它都把之后的指令作为对话中的 system 消息收到。
 
-不选择启用时，Chat 和 Responses 后端按各自的角色和位置收到每条 system 和 developer 消息，但如上文所述移出工具调用区间的指令除外。
+其他 Chat 和 Responses 后端按各自的角色和位置收到每条 system 和 developer 消息，但如上文所述移出工具调用区间的指令除外。
 
 ### 后端丢弃的 developer 消息 {#developer-messages-a-backend-drops}
 
@@ -456,7 +482,7 @@ providers:
 - **会被报告。** `x-vsr-warnings` 为 `messages[].role` 报告一条 `approximated` 诊断。
 - **其他模型不受影响。** 同一决策的其他模型仍会收到 `developer` 角色。
 
-列出 `messages[].role` 时，Chat 后端会在其唯一的 system 消息中收到开头的 developer 消息（[见上文](#system-messages-a-chat-template-refuses)），请求只报告那一条诊断。
+只读取一条 system 消息的 Chat 后端会在该消息中收到开头的 developer 消息（[见上文](#system-messages-a-chat-template-refuses)），请求只报告那一条诊断。
 
 ### 用户和工具文本中的控制 token {#control-tokens-in-user-and-tool-text}
 

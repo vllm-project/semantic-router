@@ -161,18 +161,19 @@ recipes:
 	}
 }
 
-// What a backend takes of earlier replies' reasoning comes from its provider, and a
-// model's own setting replaces it.
-func TestReasoningHistoryIsTheProvidersOrTheModels(t *testing.T) {
+// What a backend does with the reasoning of earlier replies, and with a later
+// system message, comes from its provider, and a model's own settings replace it.
+func TestWhatABackendTakesIsItsProvidersOrItsModels(t *testing.T) {
 	document := `
 version: v0.5
 providers:
   models:
     - {name: groq, backend_refs: [{provider: groq}]}
-    - {name: deepseek, backend_refs: [{provider: deepseek}]}
+    - {name: gemini, backend_refs: [{provider: gemini}]}
+    - {name: openai, backend_refs: [{provider: openai}]}
     - {name: vllm, backend_refs: [{provider: vllm, endpoint: "http://127.0.0.1:8000/v1"}]}
-    - {name: gateway, reasoning_history: required, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
-    - {name: lenient, reasoning_history: accepted, backend_refs: [{provider: openai}]}
+    - {name: gateway, reasoning_history: required, system_messages: anywhere, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: own-server, reasoning_history: accepted, system_messages: first, backend_refs: [{provider: openai}]}
 recipes:
   - name: default
 `
@@ -180,26 +181,37 @@ recipes:
 	if err != nil {
 		t.Fatalf("ParseYAMLBytes returned error: %v", err)
 	}
-	for model, want := range map[string]string{"groq": "refused", "deepseek": "required", "vllm": "", "gateway": "required", "lenient": "accepted"} {
-		if got := cfg.ModelConfig[model].ReasoningHistory; got != want {
-			t.Errorf("%s: reasoning history %q, want %q", model, got, want)
+	type takes struct{ reasoning, system string }
+	want := map[string]takes{
+		"groq": {"refused", ""}, "gemini": {"", "first"}, "openai": {"refused", "anywhere"}, "vllm": {},
+		"gateway": {"required", "anywhere"}, "own-server": {"accepted", "first"},
+	}
+	for model, want := range want {
+		if got := (takes{cfg.ModelConfig[model].ReasoningHistory, cfg.ModelConfig[model].SystemMessages}); got != want {
+			t.Errorf("%s: %v, want %v", model, got, want)
 		}
 	}
 	// An export keeps what the operator wrote, and what is in effect for a model
 	// nobody wrote.
-	groq := cfg.ModelConfig["groq"]
-	groq.AuthoredModel = nil
-	cfg.ModelConfig["groq"] = groq
-	exported := map[string]string{}
+	openai := cfg.ModelConfig["openai"]
+	openai.AuthoredModel = nil
+	cfg.ModelConfig["openai"] = openai
+	want["groq"], want["gemini"] = takes{}, takes{}
+	exported := map[string]takes{}
 	for _, model := range CanonicalConfigFromRouterConfig(cfg).Providers.Models {
-		exported[model.Name] = model.ReasoningHistory
+		exported[model.Name] = takes{model.ReasoningHistory, model.SystemMessages}
 	}
-	if want := map[string]string{"groq": "refused", "deepseek": "", "vllm": "", "gateway": "required", "lenient": "accepted"}; !reflect.DeepEqual(exported, want) {
+	if !reflect.DeepEqual(exported, want) {
 		t.Errorf("the export says %v, want %v", exported, want)
 	}
-	if _, err := ParseYAMLBytes([]byte(strings.Replace(document, "reasoning_history: accepted", "reasoning_history: never", 1))); err == nil ||
-		!strings.Contains(err.Error(), `providers.models[lenient].reasoning_history: "never" is none of accepted, refused, required`) {
-		t.Errorf("an unknown value: %v", err)
+	for field, says := range map[string]string{
+		"reasoning_history: accepted": `providers.models[own-server].reasoning_history: "never" is none of accepted, refused, required`,
+		"system_messages: first":      `providers.models[own-server].system_messages: "never" is none of anywhere, first`,
+	} {
+		name, _, _ := strings.Cut(field, ":")
+		if _, err := ParseYAMLBytes([]byte(strings.Replace(document, field, name+": never", 1))); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("an unknown value: %v, want %s", err, says)
+		}
 	}
 }
 

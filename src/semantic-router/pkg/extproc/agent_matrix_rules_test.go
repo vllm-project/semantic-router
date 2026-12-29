@@ -3,6 +3,7 @@ package extproc
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/internal/agentmatrix"
@@ -34,6 +35,7 @@ type matrixCell struct {
 	direct bool
 
 	model   string                         // the turn in progress is routed to it
+	words   string                         // the user's, which began the turn
 	before  map[string]agentmatrix.Request // the last request each model got
 	thought map[string]int                 // replies of the turn whose reasoning the model wants back
 	replies int
@@ -50,7 +52,8 @@ func (cell *matrixCell) fault(rule, format string, args ...any) {
 func (cell *matrixCell) loop(t *testing.T, backend matrixBackend, calls int) {
 	t.Helper()
 	cell.model, cell.stopped, cell.thought = backend.model, false, map[string]int{}
-	cell.agent.history.instruct(fmt.Sprintf("%s ON %s: read the notes & say what is in <them>.", cell.mark, backend.model))
+	cell.words = fmt.Sprintf("%s ON %s: read the notes & say what is in <them>.", cell.mark, backend.model)
+	cell.agent.history.instruct(cell.words)
 	cell.step(t, cell.does(calls), false)
 	cell.answer(t, cell.does(1))
 	cell.answer(t, cell.does(0))
@@ -73,6 +76,9 @@ func (cell *matrixCell) answer(t *testing.T, does agentmatrix.Step) {
 		return
 	}
 	cell.agent.history.answer([]string{"alpha\n", "package more // \"beta\" <gamma>\n"})
+	if cell.event.reminds {
+		cell.agent.history.remind(fmt.Sprintf("Instruction %d: commands that start with \"cat\" need no approval.", cell.replies))
+	}
 	cell.step(t, does, true)
 }
 
@@ -93,22 +99,31 @@ func (cell *matrixCell) step(t *testing.T, does agentmatrix.Step, inLoop bool) {
 	for _, refusal := range got.Refusals {
 		cell.fault(matrixAccepted, "%s", refusal)
 	}
-	cell.checkRequest(body, does, got)
+	cell.checkRequest(body, does, call, got)
 	cell.checkReply(does, call, got)
 	cell.checkHold(call, got, inLoop)
 	cell.checkCache(got)
 }
 
 // checkRequest looks at what reached the provider: all the client said and
-// nothing else, and the model's own reasoning of the turn in progress.
-func (cell *matrixCell) checkRequest(body []byte, does agentmatrix.Step, got agentmatrix.Request) {
-	for _, difference := range agentmatrix.Differences(agentmatrix.Render(cell.agent.family, body), got.Prompt) {
+// nothing else, its instructions as instructions, and the model's own reasoning
+// of the turn in progress.
+func (cell *matrixCell) checkRequest(body []byte, does agentmatrix.Step, call servedCall, got agentmatrix.Request) {
+	client := agentmatrix.Render(cell.agent.family, body)
+	for _, difference := range agentmatrix.Differences(client, got.Prompt) {
 		cell.fault(matrixWhole, "%s", difference)
+	}
+	for _, demoted := range agentmatrix.Demoted(client, got.Prompt) {
+		if !got.OneSystem {
+			cell.fault(matrixWhole, "an instruction became the user's words, on a provider that follows it where it stands: %s", demoted)
+		} else if !strings.Contains(call.header.Get("x-vsr-warnings"), `field="messages[].role"`) {
+			cell.fault(matrixWhole, "an instruction became the user's words, and the reply doesn't say so: %s", demoted)
+		}
 	}
 	for _, lost := range got.Lost {
 		cell.fault(matrixWhole, "%s", lost)
 	}
-	if want, back := cell.thought[got.Model], agentmatrix.Thoughts(got.Prompt); back < want {
+	if want, back := cell.thought[got.Model], agentmatrix.Thoughts(got.Prompt, cell.words); back < want {
 		cell.fault(matrixWhole, "the model gets its reasoning of %d of the %d replies of this turn back", back, want)
 	}
 	if got.Remembers && does.Thinking != "" {

@@ -28,6 +28,7 @@ PROVIDER_FIELDS = {
     "capabilities",
     "unsupported_capabilities",
     "reasoning_history",
+    "system_messages",
     "reasoning_transport",
     "api_version_query",
     "auth",
