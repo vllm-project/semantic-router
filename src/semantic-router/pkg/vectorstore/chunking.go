@@ -159,7 +159,7 @@ func forEachStaticChunk(text string, maxSize, overlap int, idx *int, yield func(
 		chunk := strings.TrimSpace(text[start:end])
 		if chunk != "" {
 			if err := yield(TextChunk{
-				Content:    chunk,
+				Content:    strings.ToValidUTF8(chunk, "\uFFFD"),
 				ChunkIndex: *idx,
 			}); err != nil {
 				return err

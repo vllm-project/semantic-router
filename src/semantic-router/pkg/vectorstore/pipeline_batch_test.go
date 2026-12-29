@@ -26,9 +26,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
+	"github.com/qdrant/go-client/qdrant"
 	"github.com/stretchr/testify/require"
 )
 
@@ -803,6 +805,32 @@ func (b *discardExternalBackend) Search(context.Context, string, []float32, int,
 	return nil, nil
 }
 func (b *discardExternalBackend) Close() error { return nil }
+
+func TestChunkTextSanitizesInvalidUTF8ForQdrantPayload(t *testing.T) {
+	latin1 := string([]byte{'c', 'a', 'f', 0xe9, ' ', 'a', 'u', ' ', 'l', 'a', 'i', 't', '\n', '\n', 'n', 'a', 0xef, 'v', 'e', ' ', 0xff, 0xfe})
+	strategies := []*ChunkingStrategy{
+		nil,
+		{
+			Type:   "static",
+			Static: &StaticChunkConfig{MaxChunkSizeTokens: 6, ChunkOverlapTokens: 2},
+		},
+	}
+
+	for _, strategy := range strategies {
+		chunks := ChunkText(latin1, strategy)
+		require.NotEmpty(t, chunks)
+		for _, chunk := range chunks {
+			require.True(t, utf8.ValidString(chunk.Content))
+			require.NotPanics(t, func() {
+				_ = qdrant.NewValueMap(map[string]any{"content": chunk.Content})
+			})
+		}
+	}
+
+	valid := ChunkText("café au lait", nil)
+	require.Len(t, valid, 1)
+	require.Equal(t, "café au lait", valid[0].Content)
+}
 
 func BenchmarkIngestionPipelineLargeFile(b *testing.B) {
 	ctx := b.Context()
