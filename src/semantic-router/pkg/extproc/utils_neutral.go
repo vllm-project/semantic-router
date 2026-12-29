@@ -137,9 +137,7 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 	result.InvalidToolCalls = classification.InvalidRecentToolCalls(request)
 	estimate := llmprotocol.EstimateInput(request)
 	result.ContextTokenFloor = estimate.Tokens
-	result.ContextTextBytes = estimate.TextBytes
 	result.ContextEquivalentBytes = estimate.EquivalentBytes
-	result.ContextHasNonText = estimate.HasNonText
 	result.ContextReserveTokens = estimate.ReserveTokens
 	return result
 }

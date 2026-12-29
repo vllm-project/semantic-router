@@ -249,9 +249,7 @@ func requestFactsForIntent(
 	return classification.RequestFacts{
 		Metadata:               cloneIntentMetadata(metadata),
 		ContextTokenFloor:      estimate.TokenFloor,
-		ContextTextBytes:       estimate.TextBytes,
 		ContextEquivalentBytes: estimate.EquivalentBytes,
-		ContextHasNonText:      estimate.HasNonText,
 		ContextReserveTokens:   estimate.ReserveTokens,
 	}
 }
