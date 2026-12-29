@@ -23,7 +23,8 @@ import (
 
 // A turn that says something and calls a tool, as each API's providers answer
 // it, with what they add to every reply: Anthropic its tier, its region and
-// null members; OpenAI empty log probabilities and what the request had set;
+// null members; OpenAI the phase of a message, empty log probabilities and what
+// the request had set;
 // vLLM null members, a stop reason of its own and a counter no API defines.
 const (
 	claudeReply = `{"id":"msg_1","type":"message","role":"assistant","model":"claude","container":null,"context_management":null,"diagnostics":null,` +
@@ -60,7 +61,7 @@ data: {"type":"message_stop"}
 
 `
 
-	gptText = `{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Let me look.","annotations":[],"logprobs":[]}]}`
+	gptText = `{"type":"message","id":"msg_1","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"Let me look.","annotations":[],"logprobs":[]}]}`
 	gptCall = `{"type":"function_call","id":"fc_1","call_id":"call_1","name":"clock","arguments":"{\"zone\":\"UTC\"}","status":"completed"}`
 	// gptEcho is what a response repeats of the request, and what OpenAI adds.
 	gptEcho = `"background":false,"billing":{"payer":"developer"},"completed_at":2,"error":null,"incomplete_details":null,"instructions":null,"max_output_tokens":null,` +
@@ -89,7 +90,7 @@ func gptStream(logprobs string) string {
 	item := `"item_id":"msg_1","output_index":0,"content_index":0`
 	events := []string{
 		`{"type":"response.created","response":{"id":"resp_1","object":"response","created_at":1,"status":"in_progress","model":"gpt","output":[],` + gptEcho + `,"usage":null}}`,
-		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","status":"in_progress","content":[]}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","phase":"commentary","status":"in_progress","content":[]}}`,
 		`{"type":"response.content_part.added",` + item + `,"part":{"type":"output_text","text":"","annotations":[],"logprobs":[]}}`,
 		`{"type":"response.output_text.delta",` + item + `,"delta":"Let me","logprobs":` + logprobs + `,"obfuscation":"abc"}`,
 		`{"type":"response.output_text.delta",` + item + `,"delta":" look.","logprobs":` + logprobs + `,"obfuscation":"de"}`,
@@ -215,7 +216,6 @@ func TestAReplyThatLostNothingCarriesNoWarning(t *testing.T) {
 func TestALossIsReportedOnceAReply(t *testing.T) {
 	const logprobs = `[{"token":"Let","logprob":-0.1,"bytes":[76,101,116],"top_logprobs":[]}]`
 	refused := strings.NewReplacer(`"stop_details":null`, `"stop_details":{"type":"refusal","category":"cyber","explanation":"No."}`)
-	labeled := strings.NewReplacer(`"role":"assistant","status":`, `"role":"assistant","phase":"commentary","status":`)
 	cited := `"citations":["https://example.com/clock"],"search_results":[{"title":"Clock","url":"https://example.com/clock"}],"object":"chat.completion`
 	for name, test := range map[string]struct {
 		client, backend llmprotocol.WireFormat
@@ -235,12 +235,6 @@ func TestALossIsReportedOnceAReply(t *testing.T) {
 			llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIResponsesV1,
 			strings.Replace(gptReply, `"logprobs":[]`, `"logprobs":`+logprobs, 1), true,
 			[]string{"output.content.logprobs"},
-		},
-		"GPT's label of a message": {
-			llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1, labeled.Replace(gptReply), false, []string{"output.phase"},
-		},
-		"GPT's label of a message, streamed": {
-			llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, labeled.Replace(gptStream("[]")), true, []string{"output.phase"},
 		},
 		"why a model refused": {
 			llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1, refused.Replace(claudeReply), false, []string{"stop_details"},
@@ -368,6 +362,28 @@ func TestAFusedReplyLosesWhatItsClientsFormatLacks(t *testing.T) {
 	require.Contains(t, string(body), "Let me look.")
 	require.Empty(t, ctx.ProtocolDiagnostics)
 	require.True(t, hasDiagnosticField(ctx.replyLosses, "citations"), "what a guard's note would lose: %+v", ctx.replyLosses)
+}
+
+// The Router streams an answer it holds as a whole, such as one with a guard's
+// note, and that rendering has losses of its own: Messages wants a count of the
+// output, and gets a zero where the provider counted the reasoning alone.
+func TestAWholeAnswersStreamReportsItsOwnLosses(t *testing.T) {
+	reasoning := int64(3)
+	ctx := askTheTime(t, llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, true)
+	body, err := (&OpenAIRouter{}).encodeClientStream(ctx, llmprotocol.Response{
+		Generation: 1, ID: "response_1", Model: "glm", StopReason: llmprotocol.StopEndTurn,
+		Output: []llmprotocol.OutputItem{{
+			ID: "item_1", Role: llmprotocol.RoleAssistant,
+			Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Noon."}},
+		}},
+		Usage: llmprotocol.Usage{
+			State:           llmprotocol.UsageAvailable,
+			OutputReasoning: llmprotocol.TokenCount{Value: &reasoning, Provenance: llmprotocol.UsageAuthoritative},
+		},
+	})
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"output_tokens":0`)
+	require.Equal(t, []string{"usage.output"}, diagnosticFields(ctx.ProtocolDiagnostics))
 }
 
 // An answer that is read whole and streamed anew, one of a fallback candidate

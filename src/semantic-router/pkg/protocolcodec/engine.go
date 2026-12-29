@@ -344,7 +344,6 @@ func (engine *Engine) projectResponse(
 		projectReasoningContinuity(source, target, capabilities, response),
 		projectReasoningSignature(engine.policy, source, target, capabilities, response),
 		projectToolCallNamespaces(source, target, response),
-		projectMessagePhases(source, target, response),
 	} {
 		diagnostics = appendDiagnostics(diagnostics, losses, engine.policy.Limits.Diagnostics)
 	}
