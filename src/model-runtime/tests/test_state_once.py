@@ -526,7 +526,8 @@ def test_branch_attention_consent_covers_both_segments(monkeypatch):
     """Exact-only and slot-restricted consent keep both branch segments on SDPA."""
     from vllm_srun.accel import npu_attention
     from vllm_srun.accel.kernels import KernelSet
-    from vllm_srun.engines.native.models import branch as branched, common
+    from vllm_srun.engines.native.models import branch as branched
+    from vllm_srun.engines.native.models import common
 
     class NpuView:
         """A CPU tensor presented as NPU bf16 so both branch segments take the NPU path."""
