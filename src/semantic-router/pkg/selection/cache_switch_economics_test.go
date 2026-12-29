@@ -181,6 +181,32 @@ func selectWithCacheEconomics(t *testing.T, cfg *SessionAwareConfig, scores map[
 	return result
 }
 
+// The expected-cache metric counts WarmPrefixTokens, so it has to be the prefix
+// a switch is priced with, and none once the switch finds the cache expired.
+func TestWarmPrefixTokensIsThePrefixASwitchIsPricedWith(t *testing.T) {
+	for name, edit := range map[string]func(*modelpricing.Receipt){
+		"reads and writes": func(*modelpricing.Receipt) {},
+		"reads only":       func(r *modelpricing.Receipt) { r.Usage.CacheWriteTokens, r.CacheReadsOnly = 0, true },
+		"one-hour writes":  func(r *modelpricing.Receipt) { r.Usage.CacheWrite1hTokens = r.Usage.CacheWriteTokens },
+	} {
+		receipt := testCacheReceipt()
+		edit(&receipt)
+		for _, age := range []time.Duration{0, 299 * time.Second, 300 * time.Second, 59 * time.Minute, time.Hour} {
+			economics := EvaluateCacheSwitch(CacheSwitchInput{
+				Config: testCacheEconomicsConfig(), Current: "premium", Proposed: "cheap",
+				Receipt: &receipt, ReceiptAge: age, Rates: testCacheRates(),
+			})
+			want := economics.CachedPrefixTokens
+			if economics.Reason == CacheReasonCacheExpired {
+				want = 0
+			}
+			if got := WarmPrefixTokens(&receipt, age, testCacheEconomicsConfig()); got != want {
+				t.Errorf("%s at %s: warm prefix %d, the switch was priced with %d (%s)", name, age, got, want, economics.Reason)
+			}
+		}
+	}
+}
+
 func TestSessionAwareCacheEconomicsHoldsASwitchThatDoesNotPay(t *testing.T) {
 	scores := map[string]float64{"premium": 0.3, "near": 0.9}
 	cfg := &SessionAwareConfig{QualityGapMultiplier: 1, MaxCacheCostMultiplier: 1}

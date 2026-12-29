@@ -1183,6 +1183,7 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 		})
 	}
 	if totalTokens > 0 {
+		r.recordExpectedProviderCache(ctx, usage)
 		recordSessionTurn(ctx, usage, pricing)
 	}
 	if ctx.RequestModel == "" {
