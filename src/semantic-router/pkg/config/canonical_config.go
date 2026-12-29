@@ -605,6 +605,24 @@ func validateCanonicalModelRefs(path string, refs []ModelRef, aliases map[string
 	return nil
 }
 
+// validateCanonicalDomainModelScores checks that every domain model_scores
+// entry names a declared provider model or one of its LoRAs, the same set a
+// decision's modelRefs can name. A routing-only fragment declares no
+// providers.models and is skipped, as for modelRefs.
+func validateCanonicalDomainModelScores(path string, signals CanonicalSignals, aliases map[string]CanonicalProviderModel, cards map[string]RoutingModel) error {
+	for _, domain := range signals.Domains {
+		for _, modelScore := range domain.ModelScores {
+			if modelScore.Model == "" {
+				continue
+			}
+			if _, ok := aliases[modelScore.Model]; !ok && len(aliases) > 0 && !aliasLoRAExists(modelScore.Model, aliases, cards) {
+				return fmt.Errorf("%s.signals.domains[%s].model_scores references unknown model %q", path, domain.Name, modelScore.Model)
+			}
+		}
+	}
+	return nil
+}
+
 func aliasLoRAExists(name string, aliases map[string]CanonicalProviderModel, cards map[string]RoutingModel) bool {
 	for _, alias := range aliases {
 		cardID := alias.Catalog

@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ MANIFEST_KIND = "recipe-lab-run"
 
 
 def portable_path(text: str) -> str:
-    """Display paths under the account's login or mounted home as ~/... ."""
+    """Display own homes as ~/... and redact other accounts' home names."""
     if not os.path.isabs(text):
         return text
     home = os.fspath(Path.home())
@@ -38,7 +39,16 @@ def portable_path(text: str) -> str:
         normalized = os.path.normcase(prefix)
         if path == normalized or path.startswith(normalized + os.sep):
             return "~" + text[len(prefix) :]
-    return text
+    # A shared checkout or interpreter can live in another account's home.
+    # Keep it distinct from this account's ~, without publishing a username.
+    if os.name == "nt":
+        return re.sub(
+            r"^([A-Za-z]:[/\\]Users[/\\])[^/\\]+",
+            r"\1<user>",
+            text,
+            flags=re.IGNORECASE,
+        )
+    return re.sub(r"^(/(?:home|Users)/)[^/]+", r"\1<user>", text)
 
 
 def promotion_candidate(candidate: dict) -> dict:

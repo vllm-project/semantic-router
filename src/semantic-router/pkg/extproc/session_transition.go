@@ -82,12 +82,6 @@ func populateSessionTransitionFields(ctx *RequestContext) {
 
 	ctx.TurnIndex = sessiontelemetry.ChatTurnNumber(sessionTransitionMessages(ctx.SemanticRequest.Messages)) - 1
 	ctx.HistoryTokenCount = historyTokensFromConversation(originalConversation(ctx))
-	// Populate PreviousModel for Chat Completions from the in-memory last-model
-	// store, recorded at response time of the previous turn in this session.
-	// (Response API derives PreviousModel from the conversation chain above.)
-	if model, ok := sessiontelemetry.GetLastModel(routingSessionStateKey(ctx)); ok {
-		ctx.PreviousModel = model
-	}
 	populateLastSessionObservation(ctx)
 }
 
@@ -143,10 +137,18 @@ func pinnedSessionID(ctx *RequestContext) (string, string) {
 	return "", ""
 }
 
+// populateLastSessionObservation reads what the session last did: from its
+// state, which other Routers write too, and without one from what this Router
+// remembers. Which session that is depends on the request's recipe, so nothing
+// is read before the recipe is known: the session of the recipe named default
+// would be taken for it.
 func populateLastSessionObservation(ctx *RequestContext) {
+	if !ctx.Routing.IsResolved() {
+		return
+	}
 	now := time.Now()
 	stateSessionID := routingSessionStateKey(ctx)
-	if snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(stateSessionID, now); ok {
+	if snapshot, ok := ctx.sessions.Snapshot(stateSessionID, now); ok {
 		if ctx.PreviousModel == "" {
 			ctx.PreviousModel = snapshot.CurrentModel
 		}

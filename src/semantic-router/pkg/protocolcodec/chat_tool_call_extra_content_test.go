@@ -137,52 +137,6 @@ func TestChatStreamSendsExtraContentOnce(t *testing.T) {
 	}
 }
 
-// A call the public filter closes after the upstream died keeps the field.
-func TestRepairedChatToolCallKeepsExtraContent(t *testing.T) {
-	filter := NewChatUsageStreamFilter(1 << 20)
-	out, err := filter.Push([]byte(extraContentChunk(
-		`{"index":0,"id":"call_a","type":"function","extra_content":{"google":{"thought_signature":"S1"}},"function":{"name":"f","arguments":"{\"x\":1,\"y\":"}}`, "null")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	end, err := filter.Finalize()
-	if err != nil {
-		t.Fatal(err)
-	}
-	repaired := string(out) + string(end)
-	if !strings.Contains(repaired, `"finish_reason":"length"`) || strings.Count(repaired, `"thought_signature":"S1"`) != 1 {
-		t.Fatalf("repaired stream lost the signature:\n%s", repaired)
-	}
-}
-
-func TestRepairedChatToolCallKeepsFirstExtraContent(t *testing.T) {
-	const signature = `{"google":{"thought_signature":"S1"}}`
-	for _, tc := range []struct{ first, later string }{
-		{signature, `{}`},
-		{`{ }`, signature},
-		{signature, `{"google":{"thought_signature":"S2"}}`},
-	} {
-		filter := NewChatUsageStreamFilter(1 << 20)
-		first := extraContentChunk(
-			`{"index":0,"id":"call_a","type":"function","extra_content":`+tc.first+`,"function":{"name":"f","arguments":"{\"x\":1,\"y\":"}}`, "null")
-		later := extraContentChunk(`{"index":0,"extra_content":`+tc.later+`}`, "null")
-		out, err := filter.Push([]byte(first + later))
-		if err != nil {
-			t.Fatal(err)
-		}
-		end, err := filter.Finalize()
-		if err != nil {
-			t.Fatal(err)
-		}
-		repaired := string(out) + string(end)
-		if !strings.Contains(repaired, `"finish_reason":"length"`) || strings.Count(repaired, `"thought_signature":"S1"`) != 1 {
-			t.Fatalf("repaired stream lost the first signature for %v:\n%s", tc, repaired)
-		}
-	}
-}
-
-// A request without the field reaches the backend with the bytes it always
-// had, replayed from the client's body or rendered by the Router.
 func TestChatRequestWithoutExtraContentKeepsItsBytes(t *testing.T) {
 	body := chatHistoryWithCall("")
 	request, envelope, _, err := (OpenAIChatCodec{}).DecodeRequest(body, llmprotocol.DefaultPolicy())

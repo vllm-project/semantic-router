@@ -247,6 +247,7 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	}
 	dropped := dropNoOpRequestFields(map[string]*json.RawMessage{
 		"service_tier": &wire.ServiceTier, "safety_identifier": &wire.SafetyIdentifier,
+		"background": &wire.Background, "top_logprobs": &wire.TopLogprobs,
 	})
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"background": wire.Background, "context_management": wire.ContextManagement,

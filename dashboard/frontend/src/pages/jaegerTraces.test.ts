@@ -349,6 +349,7 @@ describe('trace formatting', () => {
     expect(formatMicros(42_000)).toBe('42.0 ms')
     expect(formatMicros(420_000)).toBe('420 ms')
     expect(formatMicros(4_200_000)).toBe('4.20 s')
+    expect(formatMicros(119_900_000)).toBe('2m 0s')
     expect(formatMicros(125_000_000)).toBe('2m 5s')
     expect(formatMicros(-1)).toBe('—')
     const now = 10_000_000

@@ -1,0 +1,190 @@
+package extproc
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var updateAgentMatrix = flag.Bool("update-agent-matrix", false, "rewrite the docs' table of the agent matrix")
+
+// matrixGap is a rule of the matrix the Router is known to break, for one
+// cause. Its cells have to go on failing with it: a fix takes the gap out.
+type matrixGap struct {
+	// title and says are for the reader of the docs: what happens to a session.
+	title, says string
+	// refused gaps stop a session at a provider that follows its docs. The
+	// others only take something away from it.
+	refused bool
+	cells   *regexp.Regexp // the names of the cells it breaks
+	faults  *regexp.Regexp // what those cells report
+}
+
+var matrixGaps = []matrixGap{
+	{
+		title: "Cache markers",
+		says: "Claude Code marks its prompt for Anthropic's cache. The Router passes the marks on to every Chat Completions backend, " +
+			"and OpenAI's and Mistral's own APIs refuse a request that has one.",
+		refused: true,
+		cells:   regexp.MustCompile(`^Claude Code/.*/gpt-chat/`),
+		faults:  regexp.MustCompile(`Unknown parameter: '.*cache_control'`),
+	},
+	{
+		title: "Gemini's thought signature",
+		says: "Gemini's own API puts a thought signature beside a tool call and refuses the next step without it. The Router leaves it out of " +
+			"what Claude Code and Codex get, and refuses the request in which OpenCode brings it back, whatever model the session goes on with.",
+		refused: true,
+		cells:   regexp.MustCompile(`/gemini/|^OpenCode/.*/from gemini/`),
+		faults:  regexp.MustCompile(`missing a thought_signature|supplied: messages\[\]\.tool_calls\[\]\.extra_content|gets its reasoning of`),
+	},
+	{
+		title: "Codex's tool-call ids",
+		says: "Some gateways put Gemini's thought signature in a tool call's id. The Router gives the client a short id for one that long and " +
+			"finds the long one again by the session, but it doesn't know Codex's session there, so the next step is refused.",
+		refused: true,
+		cells:   regexp.MustCompile(`^Codex/.*/gemini-id/`),
+		faults:  regexp.MustCompile(`missing a thought_signature|gets its reasoning of`),
+	},
+	{
+		title: "Another model's reasoning on a strict API",
+		says: "A session that comes from a model whose reasoning the client could read takes it along as `reasoning_content`. " +
+			"That is no part of OpenAI's API, and Groq, Mistral and Cerebras refuse it.",
+		refused: true,
+		cells: regexp.MustCompile(`^Claude Code/.*/gpt-chat/from ((other-)?claude|open)/|^Claude Code/.*/gpt-chat/from (other-)?gpt/streamed|` +
+			`^Codex/.*/gpt-chat/from (other-)?gpt/|^OpenCode/.*/gpt-chat/from open/`),
+		faults: regexp.MustCompile(`Unknown parameter: '.*reasoning_content'`),
+	},
+	{
+		title: "Replies without reasoning on a model that thinks",
+		says: "DeepSeek's, Kimi's and Reflection's own APIs refuse a history in which a reply has no `reasoning_content`. Another model's " +
+			"replies have none, and Codex doesn't send back what it was shown. An open model on your own vLLM takes the request.",
+		refused: true,
+		cells:   regexp.MustCompile(`^Codex/.*/open/|^Claude Code/.*/open/from |^OpenCode/.*/open/from ((other-)?claude|(other-)?gpt|gpt-chat|gemini-id)/`),
+		faults:  regexp.MustCompile("The `reasoning_content` in the thinking mode must be passed back"),
+	},
+	{
+		title: "The model's own reasoning in a tool loop",
+		says: "Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send " +
+			"back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before.",
+		cells: regexp.MustCompile(`^Claude Code/.*/gpt/|^Codex/.*/claude/|^OpenCode/.*/(claude|gpt)/(from ((other-)?claude|(other-)?gpt|gpt-chat|gemini-id|open)/)?(streamed|whole)|` +
+			`^Codex/.*/open/`),
+		faults: regexp.MustCompile(`gets its reasoning of|the phase of a message of the model's own`),
+	},
+}
+
+// checkMatrixGaps fails a cell for every broken rule that is no known gap of
+// the cell, and for every known gap that no longer shows.
+func checkMatrixGaps(t *testing.T, cell *matrixCell) {
+	t.Helper()
+	shown := map[string]bool{}
+	for _, fault := range cell.faults {
+		at := slices.IndexFunc(matrixGaps, func(gap matrixGap) bool {
+			return gap.cells.MatchString(cell.String()) && gap.faults.MatchString(fault.says)
+		})
+		if at < 0 {
+			t.Errorf("%s: %s", fault.rule, fault.says)
+			continue
+		}
+		shown[matrixGaps[at].title] = true
+	}
+	for _, gap := range matrixGaps {
+		if gap.cells.MatchString(cell.String()) && !shown[gap.title] {
+			t.Errorf("the gap %q no longer shows here: take the cell out of matrixGaps and run the test with -update-agent-matrix", gap.title)
+		}
+	}
+}
+
+// matrixTable is the matrix for the docs: a harness a row, a kind of provider a
+// column, and in each cell the gaps by their numbers.
+func matrixTable() string {
+	var out strings.Builder
+	out.WriteString("{/* Generated by TestAgentMatrixTable in src/semantic-router/pkg/extproc. Don't edit. */}\n\n| Harness |")
+	for _, backend := range matrixBackends {
+		out.WriteString(" " + backend.title + " |")
+	}
+	out.WriteString("\n|" + strings.Repeat(" --- |", len(matrixBackends)+1) + "\n")
+	for _, harness := range matrixHarnesses {
+		out.WriteString("| " + harness.name + " |")
+		for _, backend := range matrixBackends {
+			out.WriteString(" " + matrixVerdict(harness.name, backend.model) + " |")
+		}
+		out.WriteString("\n")
+	}
+	for number, gap := range matrixGaps {
+		fmt.Fprintf(&out, "\n%d. **%s.** %s", number+1, gap.title, gap.says)
+	}
+	return out.String() + "\n"
+}
+
+// matrixVerdict says how a harness fares on a kind of provider: on it from the
+// start, then where it takes a session over.
+func matrixVerdict(harness, backend string) string {
+	verdict := []string{"works"}
+	var refused, lacking []string
+	for number, gap := range matrixGaps {
+		always, after := matrixGapShows(harness, backend, gap)
+		number := fmt.Sprint(number + 1)
+		switch {
+		case always && gap.refused:
+			refused = append(refused, number)
+		case always:
+			lacking = append(lacking, number)
+		case after != "":
+			verdict = append(verdict, "fails after "+after+" ("+number+")")
+		}
+	}
+	if len(refused) > 0 {
+		verdict[0] = "fails (" + strings.Join(append(refused, lacking...), ", ") + ")"
+	} else if len(lacking) > 0 {
+		verdict[0] = "works, with a loss (" + strings.Join(lacking, ", ") + ")"
+	}
+	return strings.Join(verdict, "; ")
+}
+
+// matrixGapShows says whether a gap shows on a provider from the start, and if
+// it does not, after which models.
+func matrixGapShows(harness, backend string, gap matrixGap) (always bool, after string) {
+	var from []string
+	others := 0
+	for _, place := range matrixPlaces() {
+		if place.harness.name != harness || place.backend.model != backend || !place.stream || slices.ContainsFunc(matrixSiblings, func(sibling matrixBackend) bool { return sibling.model == place.from.model }) {
+			continue
+		}
+		shows := gap.cells.MatchString(place.String())
+		switch {
+		case !place.event.handover:
+			always = always || shows
+		case shows:
+			from = append(from, place.from.title)
+			fallthrough
+		default:
+			others++
+		}
+	}
+	if len(from) == others {
+		return always, "another model"
+	}
+	return always, strings.Join(from, ", ")
+}
+
+// TestAgentMatrixTable keeps the docs' table in step with the known gaps.
+func TestAgentMatrixTable(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "..", "website", "docs", "installation", "_agent-matrix.md")
+	want := matrixTable()
+	t.Log("\n" + want)
+	if *updateAgentMatrix {
+		if err := os.WriteFile(path, []byte(want), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Fatalf("%s is stale, run this test with -update-agent-matrix (%v)", path, err)
+	}
+}

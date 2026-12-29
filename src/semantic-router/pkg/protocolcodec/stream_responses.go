@@ -87,6 +87,7 @@ type responsesStreamEncoder struct {
 	toolArgumentsEmitted   map[int]int
 	itemOutputKeys         map[int][]responsesOutputKey
 	neutralItemIDs         map[int]string
+	itemPhases             map[int]llmprotocol.MessagePhase // each neutral item's message label, from its start
 	nextOutputIndex        int
 	contentIndexes         map[streamContentKey]int
 	nextContentIndex       map[responsesOutputContentKey]int
@@ -152,6 +153,7 @@ func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy
 		toolArgumentsEmitted:   make(map[int]int),
 		itemOutputKeys:         make(map[int][]responsesOutputKey),
 		neutralItemIDs:         make(map[int]string),
+		itemPhases:             make(map[int]llmprotocol.MessagePhase),
 		contentIndexes:         make(map[streamContentKey]int),
 		nextContentIndex:       make(map[responsesOutputContentKey]int),
 		contentStarted:         make(map[streamContentKey]bool),
@@ -327,6 +329,7 @@ func (decoder *responsesStreamDecoder) decodeResponsesWireFrame(
 		decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIResponsesV1,
 			prefixedUnknownFieldPaths("output[]", responsesItemUnknownFields(wire.Item, decoder.policy)))
 		decoder.appendProviderFieldsOnce(&diagnostics, responsesItemMetadataDiagnostics(wire.Item, decoder.policy))
+		decoder.appendProviderFieldsOnce(&diagnostics, decoder.messagePhaseDiagnostics(wire.Item))
 	}
 	if wire.Response != nil {
 		decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIResponsesV1,

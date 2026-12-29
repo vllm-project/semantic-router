@@ -288,22 +288,28 @@ func (r *OpenAIRouter) projectUnstoredRequest(
 	return llmprotocol.ProjectUnstoredRequest(request, target)
 }
 
-// projectUnreadableFiles sends files as notes to a model that declares its
-// capabilities without file input, once the operator accepts that loss. Both
-// candidate qualification and dispatch project through here, so a model that
-// can read the file is never told it was left out.
+// projectUnreadableFiles sends files as notes to a model that cannot read them
+// (sendsFilesAsNotes). Both candidate qualification and dispatch project
+// through here, so a model that can read the file is never told it was left
+// out.
 func (r *OpenAIRouter) projectUnreadableFiles(
 	ctx *RequestContext,
 	request llmprotocol.Request,
 	model string,
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics) {
-	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldUnreadableFile) {
-		return request, nil
-	}
-	declared, annotated := r.declaredModelCapabilities(model)
-	if !annotated || declared.Supports(llmprotocol.CapabilityFileInput) {
+	if !r.sendsFilesAsNotes(ctx, model) {
 		return request, nil
 	}
 	return llmprotocol.ProjectUnreadableFiles(request, target)
+}
+
+// sendsFilesAsNotes reports a model that declares its capabilities without
+// file input, once the operator accepts that loss.
+func (r *OpenAIRouter) sendsFilesAsNotes(ctx *RequestContext, model string) bool {
+	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldUnreadableFile) {
+		return false
+	}
+	declared, annotated := r.declaredModelCapabilities(model)
+	return annotated && !declared.Supports(llmprotocol.CapabilityFileInput)
 }
