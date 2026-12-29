@@ -50,6 +50,8 @@ type matrixConversation interface {
 	keep(reply *agentmatrix.Reply)
 	// answer adds the results of the reply's calls.
 	answer(results []string)
+	// picture puts a picture in place of the result that answer added last.
+	picture()
 	// remind adds an instruction of the harness's own, for one that reminds.
 	remind(text string)
 	// members are the parts of the next request that hold the history.
@@ -120,6 +122,9 @@ type matrixAgent struct {
 	settings map[string]json.RawMessage // the recorded request's members
 	history  matrixConversation
 }
+
+// matrixPNG is one pixel.
+const matrixPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 const recordedSessionID = "00000000-0000-4000-8000-000000000001"
 
@@ -273,6 +278,14 @@ func (c *claudeCodeConversation) answer(results []string) {
 	c.messages = append(c.messages, map[string]any{"role": "user", "content": blocks})
 }
 
+// picture is what the Read tool of Claude Code 2.1.358 returns for a PNG.
+func (c *claudeCodeConversation) picture() {
+	results := c.messages[len(c.messages)-1]["content"].([]any)
+	results[len(results)-1].(map[string]any)["content"] = []any{map[string]any{
+		"type": "image", "source": map[string]any{"type": "base64", "data": matrixPNG, "media_type": "image/png"},
+	}}
+}
+
 // remind adds a system message after the results, as the recording's requests 4
 // and 8 do for the agents and the deferred tools that became available.
 func (c *claudeCodeConversation) remind(text string) {
@@ -356,6 +369,11 @@ func (c *codexConversation) answer(results []string) {
 	}
 }
 
+// picture is what the view_image tool of Codex 0.180.0 returns for a PNG.
+func (c *codexConversation) picture() {
+	c.items[len(c.items)-1]["output"] = []any{map[string]any{"type": "input_image", "image_url": "data:image/png;base64," + matrixPNG, "detail": "high"}}
+}
+
 // remind adds a developer message, as Codex does when the user approves a kind
 // of command for good (core/src/context/approved_command_prefix_saved.rs).
 func (c *codexConversation) remind(text string) {
@@ -414,6 +432,16 @@ func (c *openCodeConversation) answer(results []string) {
 	for index, call := range c.calls {
 		c.messages = append(c.messages, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": results[index]})
 	}
+}
+
+// picture sends what the read tool returns for a PNG in a message of its own, as
+// the recording opencode-2.7.0-picture-session does.
+func (c *openCodeConversation) picture() {
+	c.messages[len(c.messages)-1]["content"] = "Image read successfully: pixel.png [image/png]"
+	c.messages = append(c.messages, map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "text", "text": "pixel.png"},
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + matrixPNG}},
+	}})
 }
 
 // remind does nothing: OpenCode puts such words into the user's messages.

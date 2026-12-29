@@ -116,7 +116,7 @@ func (r *OpenAIRouter) shouldAttemptFallback(ctx *RequestContext) bool {
 	if ctx.LooperRequest || ctx.LooperStreamingActive || ctx.ResponseHeadersContinued || ctx.fallbackExecutedByCaller {
 		return false
 	}
-	return len(ctx.VSREligibleModelRefs) > 1
+	return ctx.hasOtherCandidates()
 }
 
 func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, model string) *fallback.ExecutionRecord {

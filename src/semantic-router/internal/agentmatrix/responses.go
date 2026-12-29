@@ -265,7 +265,7 @@ func (c *responsesRequest) message(item responsesItem) {
 			c.refuse("Invalid value: '%s'. Supported values are: '%s' and others.", text(part["type"]), direction)
 		}
 		c.only(at, part, known...)
-		said := text(part["text"])
+		said := text(part["text"]) + picture(part)
 		if said == "" {
 			said = Ordered(raw)
 		}
@@ -366,7 +366,7 @@ func (c *responsesRequest) output(item responsesItem, index int) {
 	c.open = slices.DeleteFunc(c.open, func(open string) bool { return open == id })
 	said := text(item.members["output"])
 	for _, raw := range list(item.members["output"]) {
-		said += text(object(raw)["text"])
+		said += text(object(raw)["text"]) + picture(object(raw))
 	}
 	c.prompt.turn("tool", item.at)
 	c.prompt = append(c.prompt, Piece{
