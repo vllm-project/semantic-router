@@ -24,6 +24,9 @@ type Chat struct {
 	Systems Systems
 	// CallIDs is what the provider takes for the id of a tool call.
 	CallIDs *regexp.Regexp
+	// Together streams the calls of a reply whole and in one chunk, with the
+	// finish reason and the usage, as Mistral does.
+	Together bool
 	// Cache is what the provider keeps of a prompt.
 	Cache func() promptCache
 }
@@ -104,6 +107,7 @@ func Mistral() Chat {
 				"tool":      {"assistant", "tool", "user"},
 			},
 		},
+		Together: true,
 		// https://docs.mistral.ai/inference/conversations/advanced/prompt-caching
 		Cache: func() promptCache { return &prefixCache{minimum: 64, unit: 64} },
 	}
@@ -457,6 +461,14 @@ func (chat Chat) stream(x *exchange, message map[string]any, calls []map[string]
 		for _, half := range halves(said) {
 			chunk(map[string]any{"content": half}, nil)
 		}
+	}
+	if chat.Together && len(calls) > 0 {
+		for index, call := range calls {
+			call["index"] = index
+		}
+		chunk(map[string]any{"tool_calls": calls}, stop)
+		chunks[len(chunks)-1]["usage"] = usage
+		return chunks
 	}
 	for index, call := range calls {
 		function := call["function"].(map[string]any)
