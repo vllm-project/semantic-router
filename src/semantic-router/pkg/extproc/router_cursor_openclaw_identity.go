@@ -23,15 +23,24 @@ const (
 	cursorCLISessionHeader   = headers.XAgentID
 )
 
-// OpenClaw sends the generic agent of the OpenAI SDK it calls through and
-// opens its system prompt with an HTML comment that names it, such as
-// <!-- openclaw:attempt:STABLE -->. Its compaction carries no such comment:
-// a tool-less call whose system prompt is its summary instructions, with its
-// session in prompt_cache_key and that SDK's agent.
+// OpenClaw sends the generic agent of the OpenAI SDK it calls through, so its
+// requests name it in other ways. Since 2026.12.16 its prompt_cache_key does,
+// when its model entry turns prompt cache keys on. Its system prompt opens
+// with a sentence that names it, behind an HTML comment such as
+// <!-- openclaw:attempt:STABLE --> until 2026.12.23. Before 2026.12.16 its
+// compaction carried neither: a tool-less call whose system prompt is its
+// summary instructions, with its session in prompt_cache_key and that SDK's
+// agent.
 const (
 	openClawInstructionPrefix = "<!-- openclaw:"
+	openClawInstructions      = "You are a personal assistant running inside OpenClaw."
 	openClawUserAgentPrefix   = "openai/js "
 )
+
+// openClawCacheKey is the prompt_cache_key OpenClaw sends since 2026.12.15: a
+// hash of the agent, provider, API, base URL, model and auth profile, so the
+// agent's conversations share it.
+var openClawCacheKey = regexp.MustCompile(`^openclaw-[0-9a-f]{32}$`)
 
 // OpenClaw sends a turn's runtime context, such as its exec sessions and
 // subagents, as user messages of its own: after the instruction it sends the
@@ -77,8 +86,11 @@ func isOpenClaw(ctx *RequestContext) bool {
 		return false
 	}
 	request := ctx.SemanticRequest
+	if openClawCacheKey.MatchString(strings.TrimSpace(request.PromptCacheKey)) {
+		return true
+	}
 	instructions := leadingInstructionText(request)
-	if strings.HasPrefix(strings.ToLower(instructions), openClawInstructionPrefix) {
+	if strings.HasPrefix(strings.ToLower(instructions), openClawInstructionPrefix) || strings.HasPrefix(instructions, openClawInstructions) {
 		return true
 	}
 	return len(request.Tools) == 0 && strings.HasPrefix(instructions, contextSummarizationPrompt) && openClawSession(ctx) != "" &&
@@ -89,18 +101,18 @@ func isOpenClaw(ctx *RequestContext) bool {
 // prompt_cache_key.
 const maxOpenClawSessionBytes = 128
 
-// openClawSession is the session OpenClaw names in prompt_cache_key when its
-// model entry turns prompt cache keys on: openclaw-<session hash> since
-// OpenClaw 2026.12.16, which its subagents share, and before it
-// <session>:<compaction generation> on an agent turn and the bare session on
-// a compaction. Empty for any other request, or a key too long to be a
-// session id.
+// openClawSession is the session of an OpenClaw call whose model entry turns
+// prompt cache keys on. Under an openClawCacheKey it is the one the runtime
+// context names, a subagent's being its requester's, else the key itself.
+// Before it the key named the session: <session>:<compaction generation> on an
+// agent turn and the bare session on a compaction. Empty for any other
+// request, or a key too long to be a session id.
 func openClawSession(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil {
 		return ""
 	}
 	key := strings.TrimSpace(ctx.SemanticRequest.PromptCacheKey)
-	if openClawAgentKey.MatchString(key) {
+	if openClawCacheKey.MatchString(key) {
 		if session := openClawConversationSession(ctx.SemanticRequest); session != "" {
 			return "openclaw-" + session
 		}
@@ -115,11 +127,6 @@ func openClawSession(ctx *RequestContext) string {
 	}
 	return "openclaw-" + session
 }
-
-// openClawAgentKey is the prompt_cache_key OpenClaw 2026.12.15 and later send
-// on a custom provider's turns: openclaw- and 32 hex digits of a hash of the
-// agent, provider, API, base URL, model and auth profile.
-var openClawAgentKey = regexp.MustCompile(`^openclaw-[0-9a-f]{32}$`)
 
 // openClawRuntimeSession is the session key the runtime context OpenClaw opens
 // a turn with names: `Runtime: agent=main | session=agent:main:main | ...`.

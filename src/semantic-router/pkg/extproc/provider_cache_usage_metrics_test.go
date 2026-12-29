@@ -44,7 +44,7 @@ func openAIChatUsageReply(usage string) string {
 }
 
 func providerCacheUsageRouter(model string) *OpenAIRouter {
-	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CompletionPer1M: 10}
+	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: extprocFloat64Ptr(1), CompletionPer1M: 10}
 	return &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{
 		ModelConfig: map[string]config.ModelParams{model: {Pricing: pricing}},
 	}}}

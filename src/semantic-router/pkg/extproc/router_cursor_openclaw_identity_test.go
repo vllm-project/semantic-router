@@ -80,6 +80,12 @@ func TestCursorAndOpenClawAreNamed(t *testing.T) {
 			{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "The conversation."}}},
 		}}
 	}
+	keyed := &llmprotocol.Request{PromptCacheKey: "openclaw-1cdab67712f20dd96ff18565a71cb7df", Messages: other.Messages}
+	otherKey := &llmprotocol.Request{PromptCacheKey: "openclaw-notes", Messages: other.Messages}
+	// OpenClaw 2026.12.23 no longer opens its system prompt with the comment.
+	uncommented := &llmprotocol.Request{Messages: []llmprotocol.Message{
+		{Role: llmprotocol.RoleSystem, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: strings.TrimPrefix(openClawTestSystem, "<!-- openclaw:attempt:STABLE -->\n")}}},
+	}}
 	summaryWithTools := summary("3b1d9a4e")
 	summaryWithTools.Tools = testTools
 	for name, test := range map[string]struct {
@@ -92,6 +98,9 @@ func TestCursorAndOpenClawAreNamed(t *testing.T) {
 		"cursor's built-in browser":    {map[string]string{headers.UserAgent: cursorBrowserTestUserAgent}, nil, ""},
 		"openclaw's system prompt":     {map[string]string{headers.UserAgent: openClawTestUserAgent}, openClaw, config.AgentHarnessOpenClaw},
 		"openclaw as instructions":     {map[string]string{}, instructions, config.AgentHarnessOpenClaw},
+		"openclaw with no comment":     {map[string]string{headers.UserAgent: openClawTestUserAgent}, uncommented, config.AgentHarnessOpenClaw},
+		"openclaw's session key":       {map[string]string{}, keyed, config.AgentHarnessOpenClaw},
+		"another client's cache key":   {map[string]string{headers.UserAgent: openClawTestUserAgent}, otherKey, ""},
 		"a prompt that names openclaw": {map[string]string{headers.UserAgent: openClawTestUserAgent}, other, ""},
 		"openclaw's compaction":        {map[string]string{headers.UserAgent: openClawTestUserAgent}, summary("3b1d9a4e"), config.AgentHarnessOpenClaw},
 		"a summary with no session":    {map[string]string{headers.UserAgent: openClawTestUserAgent}, summary(""), ""},
@@ -312,7 +321,7 @@ func TestOpenClawSessionsUnderOnePerAgentCacheKeyStayApart(t *testing.T) {
 	subagent := "[[OPENCLAW_INTERNAL_CONTEXT_BEGIN]]\n[Subagent Context] You are running as a subagent.\n" +
 		"- Requester session: agent:main:a.\n- Your session: agent:main:subagent:1.\n[[OPENCLAW_INTERNAL_CONTEXT_END]]"
 	session := func(ctx *RequestContext) string {
-		id, _ := protectionSessionID(ctx, config.RouterLearningProtectionConfig{})
+		id, _ := namedSession(ctx, config.RouterLearningProtectionConfig{})
 		return id
 	}
 

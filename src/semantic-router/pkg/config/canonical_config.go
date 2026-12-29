@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
@@ -437,6 +438,9 @@ func validateCanonicalProviderModelMetadata(model CanonicalProviderModel) error 
 	}
 	if _, err := llmprotocol.ParseUnsupportedCapabilities(model.UnsupportedCapabilities); err != nil {
 		return fmt.Errorf("providers.models[%s].unsupported_capabilities: %w", model.Name, err)
+	}
+	if model.ReasoningHistory != "" && !slices.Contains(llmprotocol.ReasoningHistories(), model.ReasoningHistory) {
+		return fmt.Errorf("providers.models[%s].reasoning_history: %q is none of %s", model.Name, model.ReasoningHistory, strings.Join(llmprotocol.ReasoningHistories(), ", "))
 	}
 	if model.MaxTools < 0 {
 		return fmt.Errorf("providers.models[%s].max_tools must not be negative, got %d", model.Name, model.MaxTools)

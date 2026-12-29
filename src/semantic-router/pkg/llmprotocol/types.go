@@ -6,6 +6,7 @@ package llmprotocol
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -162,6 +163,9 @@ type Message struct {
 	Content         []Content
 	ReasoningEffort string // Anthropic per-message output_config.effort.
 	Name            string // Chat Completions participant name; formats without one drop it.
+	// Phase is the Responses label of an assistant message: commentary or
+	// final_answer. Formats without one drop it.
+	Phase MessagePhase `json:",omitempty"`
 	// WithToolResults marks user content the client sent in the same message
 	// as tool results, which decoding splits into a message of its own: text
 	// next to an Anthropic tool_result block. Decoding also sets it on a
@@ -208,6 +212,38 @@ type ToolCall struct {
 	// Name is then the tool's name inside it. A backend receives it only where
 	// the request keeps namespaces; others get the flat name of the tool.
 	Namespace string
+	// ExtraContent is the Chat extra_content object a provider put on the call,
+	// where Gemini puts its thought signature. It is provider state and no part
+	// of the conversation, so whatever serializes a neutral request or response,
+	// such as a cache identity or a token count, leaves it out.
+	ExtraContent json.RawMessage `json:"-"`
+}
+
+// HasExtraContent reports whether ExtraContent says anything. A stream can open
+// a call with an empty object, {} or {"google":{}}, and bring the signature in
+// a later chunk, and a client can keep the empty one.
+func (call ToolCall) HasExtraContent() bool {
+	var object map[string]any
+	return len(call.ExtraContent) > 0 && json.Unmarshal(call.ExtraContent, &object) == nil && saysAnything(object)
+}
+
+func saysAnything(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return false
+	case string:
+		return value != ""
+	case map[string]any:
+		for _, member := range value {
+			if saysAnything(member) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		return slices.ContainsFunc(value, saysAnything)
+	}
+	return true
 }
 
 type ToolResult struct {
@@ -389,17 +425,21 @@ type Request struct {
 	// ReasoningDisplay controls whether a provider returns summarized reasoning
 	// content or only its signed continuation token. It is distinct from whether
 	// reasoning itself is enabled.
-	ReasoningDisplay   string
-	Stream             bool
-	StreamOptions      StreamOptions
-	Metadata           map[string]string
-	EndUserID          string
-	PreviousResponseID string
-	ConversationID     string
-	Truncation         string
-	Store              *bool
-	AutoStore          *bool
-	Trusted            TrustedMetadata
+	ReasoningDisplay string
+	// ReasoningPrefixMismatch tells an Anthropic provider what to do with
+	// thinking whose prefix is not what it was written after: error or
+	// drop_block. Other wire formats report its omission.
+	ReasoningPrefixMismatch string
+	Stream                  bool
+	StreamOptions           StreamOptions
+	Metadata                map[string]string
+	EndUserID               string
+	PreviousResponseID      string
+	ConversationID          string
+	Truncation              string
+	Store                   *bool
+	AutoStore               *bool
+	Trusted                 TrustedMetadata
 	// ChatTemplateKwargs carries provider-specific chat template arguments
 	// (e.g. vLLM enable_thinking) opaquely from decode to encode. It is not
 	// interpreted by the router.
@@ -435,6 +475,11 @@ type Request struct {
 	// namespace under that namespace again, to a Responses backend that reads
 	// namespaces. A backend projection sets it; no wire carries it.
 	KeepToolNamespaces bool
+	// BlankReasoning has a Chat request carry a space as the reasoning of a
+	// reply that has none, for a backend that refuses a reply without
+	// (ReasoningHistoryRequired). A backend projection sets it; no wire carries
+	// it.
+	BlankReasoning bool
 	// InputToolItems are the additional_tools items of a Responses input, as
 	// sent. Their tools are among Tools as well, marked with InputItem, so
 	// every backend and routing signal sees them. A Responses backend that
@@ -581,6 +626,22 @@ type OutputItem struct {
 	ID      string
 	Role    Role
 	Content []Content
+	// Phase is the Responses label of an output message, as Message.Phase.
+	Phase MessagePhase `json:",omitempty"`
+}
+
+// MessagePhase is how OpenAI's Responses API labels an assistant message:
+// commentary for text between tool calls, final_answer for the answer. OpenAI
+// asks clients to send the label back, since a model can do worse without it.
+type MessagePhase string
+
+const (
+	PhaseCommentary  MessagePhase = "commentary"
+	PhaseFinalAnswer MessagePhase = "final_answer"
+)
+
+func (phase MessagePhase) Valid() bool {
+	return phase == PhaseCommentary || phase == PhaseFinalAnswer
 }
 
 func Int64(value int64) *int64       { return &value }

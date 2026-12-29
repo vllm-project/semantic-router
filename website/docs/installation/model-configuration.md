@@ -491,7 +491,9 @@ global:
   `llm_context_window_wait_seconds` records: about zero.
 - **Without a count.** A request with media is never refused for its length.
   Its token estimate still steers it away from a candidate whose window looks
-  too small, and when it rules out every candidate, the widest ones stay.
+  too small, and when it rules out every candidate, the widest ones stay. It
+  never moves a tool loop off
+  [the model the loop is held on](../tutorials/learning/protection#guards).
 
 The token estimate learns a bytes-per-token ratio from the prompt usage
 backends report. That ratio places a request in a recipe's
@@ -713,9 +715,11 @@ started, switches the next turn, but is not asked again.
 
 Behind Envoy, the first attempt goes through Envoy with the client's
 headers. A fallback attempt is a call the Router makes itself, and it carries
-only the backend's `headers` and its credential. To pass a client header
-through as well, such as the `x-user-id` an upstream gateway attributes usage
-by, list it in `forward_request_headers`:
+only the backend's `headers` and its credential, and from a Messages client to a
+Messages backend the `anthropic-version` and `anthropic-beta` that say how to
+read the body. To pass another client header through as well, such as the
+`x-user-id` an upstream gateway attributes usage by, list it in
+`forward_request_headers`:
 
 ```yaml
 global:

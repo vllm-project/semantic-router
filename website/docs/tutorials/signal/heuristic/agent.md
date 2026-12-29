@@ -86,7 +86,7 @@ decides the role.
 | Claude Code | `x-claude-code-session-id` and no agent id | `x-claude-code-agent-id` | `x-claude-code-agent-type`: a built-in agent's name, such as `Explore`, `Plan` or `general-purpose`, or `custom` for every custom agent, `teammate` for an agent team member and `fork` for a fork | `x-claude-code-request-class`: `main`, `subagent`, `workflow`, `compaction` or `auxiliary`, on every request |
 | Codex CLI | `thread-id` equal to `session-id` | `thread-id` not equal to `session-id` | `x-openai-subagent`: `collab_spawn` for a `spawn_agent` child, whatever its role, and `review` for a review child | none sent: its title thread (turn metadata `thread_title`) is `auxiliary`, a call without tools whose last user message opens with its checkpoint prompt, `You are performing a CONTEXT CHECKPOINT COMPACTION.`, is `compaction`, and every other call is `main` or `subagent` |
 | OpenCode | `x-session-id` and no `x-parent-session-id` | `x-parent-session-id`: the session that spawned the subagent, whose own session OpenCode 2.x sends in `x-opencode-session-id` (OpenCode 1.x: `x-session-id`) | none | none sent: a call without tools that opens with OpenCode's built-in title instructions is `auxiliary`, a call whose last user message asks for its summary is `compaction`, as was OpenCode 1.x's call without tools that opens with its summary instructions, and every other call is `main` or `subagent` |
-| OpenClaw | the session its runtime context names, `Runtime: agent=<id> \| session=<key> \| ...`, and no subagent context | the internal context OpenClaw opens a subagent's task with, `[Subagent Context] You are running as a subagent`, which names the subagent's session in `- Your session: <key>.`; the subagent shares its requester's `prompt_cache_key` | none | none sent: a call whose last user message asks for its context checkpoint, `Write the context checkpoint for this session now.`, is `compaction`, as are its memory flush and, before OpenClaw 2026.12.16, its call without tools that opens with its summary instructions; every other call is `main` or `subagent` |
+| OpenClaw | the session its runtime context names, `Runtime: agent=<id> \| session=<key> \| ...`, and no subagent context | the internal context OpenClaw opens a subagent's task with, `[Subagent Context] You are running as a subagent`, which names the subagent's session in `- Your session: <key>.`; the subagent shares its requester's `prompt_cache_key` | none | none sent: a call that asks for its context checkpoint, `Write the context checkpoint for this session now.`, is `compaction`, as are its memory flush and, before OpenClaw 2026.12.16, its call without tools that opens with its summary instructions; every other call is `main` or `subagent` |
 | Antigravity | `Conversation ID: <id>` in its system prompt, and no caller | its system prompt's `invoked by a caller agent (name: "…", id: "<id>")`: the conversation that invoked the subagent, whose own conversation is its `Conversation ID` | none | none sent: a call without tools that opens with its title instructions, `You are a conversation title generator.`, is `auxiliary`, a call whose last user message opens with its continuation-summary request, `You have been working on the task described above but have not yet completed it. Write a continuation summary`, is `compaction`, and every other call is `main` or `subagent` |
 | DeepSeek Harness | its session in `prompt_cache_key`, with the provider compat `vllm-sr connect deepseek-harness` writes | a session of its own, whose first user message opens with its parent's message, `Agent <parent> sent a message:` | none | none sent: a call without tools that opens with its title instructions, `Create a concise title for an AI coding-assistant session`, is `auxiliary`, a call whose last user message opens with its checkpoint request, `You are performing a CONTEXT CHECKPOINT COMPACTION.`, is `compaction`, and every other call is `main` or `subagent` |
 | Pi | `x-session-id`, with the provider `vllm-sr connect pi` writes | none: Pi runs no subagents | none | none sent: a call without tools that opens with its summary instructions, `You are a context summarization assistant.`, a compaction or the summary of a branch the user leaves, is `compaction`; Pi titles no session, and every other call is `main` |
@@ -158,8 +158,11 @@ OpenClaw puts before each message, asks for the session's context checkpoint,
 Earlier versions made a call without tools whose system prompt opens with its
 summary instructions, `You are a context summarization assistant.`, also
 `compaction`. So is its memory flush, the turn it runs before it compacts,
-whose instruction opens with `Pre-compaction memory flush.`. Every other call
-is `main` or `subagent`.
+whose instruction opens with `Pre-compaction memory flush.`. When OpenClaw
+compacts before it sends an instruction, both prompts come behind that
+instruction, as another part of the same user message, and the call is still
+`compaction`: the instruction is decided when it is sent on its own. Every
+other call is `main` or `subagent`.
 
 OpenClaw sends a `prompt_cache_key` when its model entry sets
 `compat.supportsPromptCacheKey: true`, as `vllm-sr connect openclaw` writes.
@@ -190,14 +193,16 @@ Cursor, with a custom OpenAI base URL, sends its calls from Cursor's servers
 with `User-Agent: Cursor/<version>`; an agent that only contains `Cursor/`,
 such as the browser built into the Cursor desktop app, is not Cursor. OpenClaw
 sends the generic agent of the OpenAI SDK it calls through, so it is known by
-the comment its system prompt opens with, `<!-- openclaw:`. Before 2026.12.16
-its compaction carried no such comment and was known as a call without tools
-whose system prompt opens with its summary instructions, sent with
-`User-Agent: OpenAI/JS` and a `prompt_cache_key`. Neither sends a session
-header, Cursor names no subagent or request class, so `request_classes`
-cannot go with `harness: cursor`, and its calls take the `main` role only
-when the request pins a session in `x-vsr-session-id`. This was checked
-with OpenClaw 2026.11.5 and with Cursor's recorded calls.
+the `prompt_cache_key` it sends since 2026.12.16, `openclaw-` and 32 hex
+digits, or by how its system prompt opens: with the sentence
+`You are a personal assistant running inside OpenClaw.`, before 2026.12.23
+behind the comment `<!-- openclaw:`. Before 2026.12.16 its compaction carried
+neither and was known as a call without tools whose system prompt opens with
+its summary instructions, sent with `User-Agent: OpenAI/JS` and a
+`prompt_cache_key`. Neither sends a session header, Cursor names no subagent
+or request class, so `request_classes` cannot go with `harness: cursor`, and
+its calls take the `main` role only when the request pins a session in
+`x-vsr-session-id`.
 
 Cursor CLI, run as `cursor-agent-local`, calls the gateway itself with
 `User-Agent: Cursor-CLI/<version>` and names its chat in `x-agent-id`. It is

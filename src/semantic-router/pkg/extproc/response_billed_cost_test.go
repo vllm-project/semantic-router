@@ -15,7 +15,7 @@ import (
 )
 
 // billedCostPricing is what the Router prices both models' tokens at.
-var billedCostPricing = config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 0.5, CompletionPer1M: 10}
+var billedCostPricing = config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: extprocFloat64Ptr(0.5), CompletionPer1M: 10}
 
 // Replies as a gateway that bills per call sends them: a GPT call on Chat
 // Completions, whose usage reports no cache detail when the request carries

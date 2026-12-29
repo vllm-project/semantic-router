@@ -65,11 +65,11 @@ func (r *OpenAIRouter) keepsClientThinkingOff(ctx *RequestContext) bool {
 // changed the request.
 func keepThinkingOff(request *llmprotocol.Request) bool {
 	if request.ReasoningEffort == "" && request.ReasoningMode == llmprotocol.ReasoningModeDisabled &&
-		request.ReasoningBudgetTokens == nil && request.ReasoningDisplay == "" {
+		request.ReasoningBudgetTokens == nil && request.ReasoningDisplay == "" && request.ReasoningPrefixMismatch == "" {
 		return false
 	}
 	request.ReasoningEffort, request.ReasoningMode = "", llmprotocol.ReasoningModeDisabled
-	request.ReasoningBudgetTokens, request.ReasoningDisplay = nil, ""
+	request.ReasoningBudgetTokens, request.ReasoningDisplay, request.ReasoningPrefixMismatch = nil, "", ""
 	return true
 }
 

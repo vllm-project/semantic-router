@@ -33,6 +33,8 @@ jobs:
 
       - name: Set up Go
         uses: ./.github/actions/setup-go-ci
+        with:
+          cache-scope: router-contracts
 
       - name: Install system dependencies
         run: |

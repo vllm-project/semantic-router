@@ -949,6 +949,14 @@
           },
           "type": "array"
         },
+        "reasoning_history": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "refused",
+            "required"
+          ]
+        },
         "max_tools": {
           "type": "integer",
           "minimum": 0
@@ -1089,6 +1097,9 @@
           "type": "string"
         },
         "description": {
+          "type": "string"
+        },
+        "session_namespace": {
           "type": "string"
         },
         "model_bindings": {

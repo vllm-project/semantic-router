@@ -134,7 +134,7 @@ func TestRecordedHarnessSessionsAreRecognized(t *testing.T) {
 				if want.TurnKind != "" {
 					require.Equal(t, want.TurnKind, ctx.turnKind(), at)
 				}
-				session, _ := protectionSessionID(ctx, config.RouterLearningProtectionConfig{})
+				session, _ := namedSession(ctx, config.RouterLearningProtectionConfig{})
 				requireSameIdentity(t, sessions, want.Session, session, at+" session")
 				agent, _ := protectionAgentID(ctx, config.RouterLearningProtectionConfig{})
 				requireSameIdentity(t, agents, want.Agent, agent, at+" agent")
@@ -151,10 +151,10 @@ var harnessHoldReasons = map[string]string{
 	"compaction":   compactionContinuationReason,
 }
 
-// Routed in order under scope conversation with tool turns held, as AutoMix
-// runs protection, a recorded session holds its tool turns, the turns its
-// harness wrote and the first request after a compaction on its
-// instruction's step, and decides every other request.
+// Routed in order under scope conversation with tool turns held, a recorded
+// session holds its tool turns, the turns its harness wrote and the first
+// request after a compaction on its instruction's step, and decides every
+// other request.
 func TestRecordedHarnessSessionsHoldTheirSteps(t *testing.T) {
 	for _, recording := range loadHarnessRecordings(t) {
 		t.Run(recording.name, func(t *testing.T) {

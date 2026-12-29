@@ -38,6 +38,10 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return request, nil, err
 	}
 	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
+	projected, historyDiagnostics := r.projectReasoningHistory(projected, model, target)
+	if len(historyDiagnostics) > 0 {
+		signatureDiagnostics = nil // The signatures went with the reasoning they signed.
+	}
 	projected, budgetDiagnostics, err := r.projectUnsupportedReasoningBudget(ctx, projected, model, target)
 	if err != nil {
 		return projected, nil, err
@@ -57,14 +61,53 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	if err != nil {
 		return projected, nil, err
 	}
+	projected, cacheDiagnostics := r.projectCacheDirectives(projected, model, target)
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
 	projected = projectReasoningDisplay(projected, target)
+	projected, bindingDiagnostics := r.projectBlockBinding(projected, model, target)
 	projected = r.projectControlTokens(projected, model)
+	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
-	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
+	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		customToolDiagnostics, otherDiagnostics), err
+		customToolDiagnostics, cacheDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
+}
+
+// projectBlockBinding keeps what the client asks for thinking whose prefix
+// changed for a Messages backend that is said to take it
+// (config.ModelParams.ThinkingBlockBinding), and leaves it out for any other. The
+// codecs of the other APIs leave it out themselves.
+func (r *OpenAIRouter) projectBlockBinding(request llmprotocol.Request, model string, target llmprotocol.WireFormat) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	if request.ReasoningPrefixMismatch == "" || target != llmprotocol.AnthropicMessagesV1 || r == nil || r.Config == nil ||
+		r.Config.ModelConfig[model].ThinkingBlockBinding {
+		return request, nil
+	}
+	request.ReasoningPrefixMismatch = ""
+	request.Generation++
+	return request, llmprotocol.Diagnostics{{
+		Source: request.Trusted.SourceFormat, Target: target, Field: "thinking.block_binding", Action: llmprotocol.DiagnosticDropped,
+		Reason: "the backend is not said to take it",
+	}}
+}
+
+// projectReasoningHistory fits the reasoning of earlier replies to what the
+// model's Chat backend takes (config.ModelParams.ReasoningHistory).
+func (r *OpenAIRouter) projectReasoningHistory(request llmprotocol.Request, model string, target llmprotocol.WireFormat) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	if r == nil || r.Config == nil {
+		return request, nil
+	}
+	return llmprotocol.ProjectReasoningHistory(request, target, llmprotocol.ReasoningHistory(r.Config.ModelConfig[model].ReasoningHistory))
+}
+
+// projectCacheDirectives keeps the client's cache_control markers, such as
+// Claude Code's, for a Chat backend that is known to read them
+// (config.ModelParams.CacheDirectives) and leaves them out for any other.
+func (r *OpenAIRouter) projectCacheDirectives(request llmprotocol.Request, model string, target llmprotocol.WireFormat) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	if target != llmprotocol.OpenAIChatV1 || r == nil || r.Config == nil || r.Config.ModelConfig[model].CacheDirectives {
+		return request, nil
+	}
+	return llmprotocol.OmitCacheDirectives(request, target)
 }
 
 // projectCustomToolsForBackend sends a Messages backend each custom tool as a
@@ -287,22 +330,28 @@ func (r *OpenAIRouter) projectUnstoredRequest(
 	return llmprotocol.ProjectUnstoredRequest(request, target)
 }
 
-// projectUnreadableFiles sends files as notes to a model that declares its
-// capabilities without file input, once the operator accepts that loss. Both
-// candidate qualification and dispatch project through here, so a model that
-// can read the file is never told it was left out.
+// projectUnreadableFiles sends files as notes to a model that cannot read them
+// (sendsFilesAsNotes). Both candidate qualification and dispatch project
+// through here, so a model that can read the file is never told it was left
+// out.
 func (r *OpenAIRouter) projectUnreadableFiles(
 	ctx *RequestContext,
 	request llmprotocol.Request,
 	model string,
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics) {
-	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldUnreadableFile) {
-		return request, nil
-	}
-	declared, annotated := r.declaredModelCapabilities(model)
-	if !annotated || declared.Supports(llmprotocol.CapabilityFileInput) {
+	if !r.sendsFilesAsNotes(ctx, model) {
 		return request, nil
 	}
 	return llmprotocol.ProjectUnreadableFiles(request, target)
+}
+
+// sendsFilesAsNotes reports a model that declares its capabilities without
+// file input, once the operator accepts that loss.
+func (r *OpenAIRouter) sendsFilesAsNotes(ctx *RequestContext, model string) bool {
+	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldUnreadableFile) {
+		return false
+	}
+	declared, annotated := r.declaredModelCapabilities(model)
+	return annotated && !declared.Supports(llmprotocol.CapabilityFileInput)
 }
