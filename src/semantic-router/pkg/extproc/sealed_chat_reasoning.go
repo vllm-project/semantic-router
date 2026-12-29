@@ -18,10 +18,12 @@ type sealedThought struct {
 	Text  int    `json:"text,omitempty"`
 	Calls int    `json:"calls,omitempty"`
 	Words string `json:"words,omitempty"`
-	// ID and Encrypted are of a GPT's item, Signature is of a Claude's block.
+	// ID and Encrypted are of a GPT's item, Signature is of a Claude's block. A
+	// Redacted block is nothing else.
 	ID        string `json:"id,omitempty"`
 	Encrypted string `json:"encrypted_content,omitempty"`
 	Signature string `json:"signature,omitempty"`
+	Redacted  bool   `json:"redacted,omitempty"`
 }
 
 func sealThought(thought sealedThought, model string) string {
@@ -46,6 +48,8 @@ func (thought *sealedThought) content(target llmprotocol.WireFormat) (llmprotoco
 	switch {
 	case target == llmprotocol.OpenAIResponsesV1 && thought.Encrypted != "":
 		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: encryptedReasoning(thought.ID, thought.Encrypted)}, true
+	case target == llmprotocol.AnthropicMessagesV1 && thought.Redacted:
+		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: thought.Signature, Reasoning: llmprotocol.ReasoningScopeRedacted}, true
 	case target == llmprotocol.AnthropicMessagesV1 && thought.Signature != "":
 		return llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: thought.Words, Signature: thought.Signature, Reasoning: llmprotocol.ReasoningScopeText,
@@ -63,16 +67,23 @@ func (sealer *reasoningSealer) sealChatEvent(event *llmprotocol.Event) {
 		if event.ToolCall != nil {
 			sealer.next.Calls++
 		}
+		if event.Content != nil && llmprotocol.IsRedactedReasoning(*event.Content) {
+			sealer.sealEnd(event) // It comes whole with its start.
+		}
 	case llmprotocol.EventReasoningDelta:
 		sealer.words.WriteString(event.Delta)
-		if event.Content == nil {
-			return
+		if event.Content != nil {
+			sealer.sealEnd(event)
 		}
-		if seal, ended := sealer.endThought(*event.Content); ended {
-			event.Content = &llmprotocol.Content{Kind: llmprotocol.ContentReasoning}
-			if seal != nil {
-				event.Content = seal
-			}
+	}
+}
+
+// sealEnd puts the seal where event has the state that ends a thought.
+func (sealer *reasoningSealer) sealEnd(event *llmprotocol.Event) {
+	if seal, ended := sealer.endThought(*event.Content); ended {
+		event.Content = &llmprotocol.Content{Kind: llmprotocol.ContentReasoning}
+		if seal != nil {
+			event.Content = seal
 		}
 	}
 }
@@ -111,8 +122,8 @@ func (sealer *reasoningSealer) endThought(content llmprotocol.Content) (seal *ll
 	switch {
 	case llmprotocol.IsResponsesReasoning(content.ReasoningDetail):
 		thought.ID, thought.Encrypted = content.ReasoningDetail.ID.Value, content.ReasoningDetail.Data.Value
-	case content.Signature != "" && content.Reasoning != llmprotocol.ReasoningScopeRedacted:
-		thought.Signature = content.Signature
+	case content.Signature != "":
+		thought.Signature, thought.Redacted = content.Signature, llmprotocol.IsRedactedReasoning(content)
 	default:
 		return nil, false
 	}

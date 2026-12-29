@@ -219,6 +219,9 @@ func (decoder *anthropicStreamDecoder) decodeEvent(
 	case "content_block_start":
 		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentStart(wire, thinkingScope(decoder.policy)))
 	case "content_block_delta":
+		if decoder.estimatesRedacted(wire) {
+			return nil, nil, nil
+		}
 		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentDelta(wire, thinkingScope(decoder.policy)))
 	case "content_block_stop":
 		return decoder.emitAnthropicEvent(llmprotocol.Event{Type: llmprotocol.EventOutputItemCompleted, ItemIndex: anthropicEventIndex(wire)})
@@ -389,6 +392,14 @@ func decodeAnthropicContentStart(wire anthropicEventWire, thinking llmprotocol.R
 		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic stream content block "+strconv.Quote(wire.ContentBlock.Type)+" is unsupported", nil)
 	}
 	return event, nil
+}
+
+// estimatesRedacted reports Anthropic's estimate of the tokens behind a redacted block,
+// a thinking_delta without text. It says nothing of the block.
+// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks#showing-progress
+func (decoder *anthropicStreamDecoder) estimatesRedacted(wire anthropicEventWire) bool {
+	return wire.Delta != nil && wire.Delta.Type == "thinking_delta" && wire.Delta.Thinking == "" &&
+		decoder.reasoningScopes[streamContentKey{item: anthropicEventIndex(wire)}] == llmprotocol.ReasoningScopeRedacted
 }
 
 func decodeAnthropicContentDelta(wire anthropicEventWire, thinking llmprotocol.ReasoningScope) (llmprotocol.Event, error) {

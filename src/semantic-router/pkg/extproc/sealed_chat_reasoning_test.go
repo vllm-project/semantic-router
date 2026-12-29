@@ -168,6 +168,7 @@ func TestThoughtsGoBackWhereTheyStood(t *testing.T) {
 		return llmprotocol.Content{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: id, Name: "run", Arguments: "{}"}}
 	}
 	one, two, three := signed("First.", "s1="), signed("", "s2="), signed("Ünd: <b> & \"c\"\n", "s3=")
+	redacted := llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: "d1=", Reasoning: llmprotocol.ReasoningScopeRedacted}
 	for name, reply := range map[string][]llmprotocol.Content{
 		"before everything":       {one, said("I look."), call("c1")},
 		"alone":                   {one},
@@ -177,6 +178,7 @@ func TestThoughtsGoBackWhereTheyStood(t *testing.T) {
 		"between the calls":       {said("I look."), one, call("c1"), two, call("c2")},
 		"after everything":        {said("I look."), call("c1"), one},
 		"before and after a call": {one, call("c1"), two, three},
+		"with a redacted one":     {redacted, one, said("I look."), redacted, call("c1")},
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, streamed %t", name, stream), func(t *testing.T) {
@@ -304,11 +306,22 @@ func TestAClientOfTheModelsOwnAPIGetsNoSeal(t *testing.T) {
 	}
 }
 
-// A redacted block has no words, and nothing says in which event of a stream a client
-// would get it. It stays what it is.
-func TestARedactedBlockIsNotSealed(t *testing.T) {
+// Anthropic refuses a run of thinking blocks that lacks one. So a redacted block is
+// sealed as well, in a stream with its start, and comes back as what it was.
+func TestARedactedBlockIsSealed(t *testing.T) {
 	redacted := llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: "data", Reasoning: llmprotocol.ReasoningScopeRedacted}
-	require.Equal(t, []llmprotocol.Content{redacted}, (&reasoningSealer{model: "claude", chat: true}).sealChatContent(redacted))
+	pieces := (&reasoningSealer{model: "claude", chat: true}).sealChatContent(redacted)
+	start := &llmprotocol.Event{Type: llmprotocol.EventOutputItemStarted, Content: &redacted}
+	require.False(t, (&reasoningSealer{model: "claude", chat: true}).sealEvent(start, false))
+	require.Equal(t, []llmprotocol.Content{*start.Content}, pieces)
+	require.Equal(t, []llmprotocol.Content{redacted}, openReasoningDetails(pieces, "claude", llmprotocol.AnthropicMessagesV1))
+	require.Empty(t, openReasoningDetails(pieces, "gpt", llmprotocol.OpenAIResponsesV1))
+
+	kept := &semanticResponseStreamState{items: map[int]*semanticStreamItem{}}
+	kept.observe([]llmprotocol.Event{*start, {Type: llmprotocol.EventOutputItemCompleted}, {Type: llmprotocol.EventResponseCompleted}})
+	response, err := kept.response()
+	require.NoError(t, err)
+	require.Equal(t, pieces, response.Output[0].Content, "what the Router keeps of the stream")
 }
 
 // The Router's own rounds of several models can't carry a provider's typed reasoning

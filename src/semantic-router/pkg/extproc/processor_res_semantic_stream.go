@@ -597,6 +597,9 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 					item.thinks = true
 					item.reasoningSig = event.Content.Signature
 					item.reasoningScope = event.Content.Reasoning
+					if detail := event.Content.ReasoningDetail; detail != nil {
+						item.reasoningDetails = map[int]llmprotocol.ReasoningDetail{event.ContentIndex: *detail}
+					}
 				case llmprotocol.ContentServerTool:
 					item.keepServerTool(*event.Content)
 				}
