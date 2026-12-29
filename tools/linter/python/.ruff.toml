@@ -58,6 +58,16 @@ ignore = [
 # so the API, registry and CLI stay importable without them.
 "src/model-runtime/**/*.py" = ["N812", "PLC0415"]
 "src/model-runtime/tests/*.py" = ["N812", "PLC0415", "PLR2004"]
+# The mobius family carries these files of the release's remote code byte for byte (its tests
+# check their digests), so they are not linted, as they are not formatted or type checked.
+"src/model-runtime/vllm_srun/families/mobius/mobius_values.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_media.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_boxes.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_ordinal.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_box_release.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_ext_release.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_ext_spandecode.py" = ["ALL"]
+"src/model-runtime/vllm_srun/families/mobius/mobius_ext_valuedecode.py" = ["ALL"]
 "src/model-runtime/vllm_srun/engines/native/models/*.py" = ["N801", "N812", "PLC0415"]
 "src/model-runtime/vllm_srun/accel/triton_*.py" = ["N803", "N806", "N812", "PLC0415", "PLR2004", "SIM108"]
 "src/model-runtime/tools/*.py" = ["N812", "PLC0415", "PLR2004", "SIM115"]

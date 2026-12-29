@@ -102,12 +102,22 @@ func Parse(input string) (*Program, []error) {
 	prog := &Program{}
 	var allErrors []error
 	parsedAny := false
+	// Each block is parsed on its own, so pad it with the blank lines that
+	// precede it: a position participle reports is then the file's line.
+	cursor := 0
 	for _, block := range blocks {
-		block = strings.TrimSpace(block)
-		if block == "" {
+		trimmed := strings.TrimSpace(block)
+		if trimmed == "" {
+			cursor += len(block)
 			continue
 		}
-		r, e := rawParser.ParseString("", block)
+		start := strings.Index(input[cursor:], trimmed)
+		if start < 0 {
+			start = 0
+		}
+		padding := strings.Count(input[:cursor+start], "\n")
+		cursor += start + len(trimmed)
+		r, e := rawParser.ParseString("", strings.Repeat("\n", padding)+trimmed)
 		if e != nil {
 			allErrors = append(allErrors, e)
 			continue
@@ -639,6 +649,16 @@ func entriesToMap(entries []*FieldEntry) map[string]Value {
 	return result
 }
 
+func objectEntriesToMap(entries []*ObjectEntry) map[string]Value {
+	result := make(map[string]Value, len(entries))
+	for _, e := range entries {
+		if e != nil && e.Value != nil {
+			result[unquoteIdent(e.Key)] = valToValue(e.Value)
+		}
+	}
+	return result
+}
+
 func valToValue(v *Val) Value {
 	if v == nil {
 		return nil
@@ -659,7 +679,7 @@ func valToValue(v *Val) Value {
 		}
 		return ArrayValue{Items: items}
 	case v.Object != nil:
-		return ObjectValue{Fields: entriesToMap(v.Object.Fields)}
+		return ObjectValue{Fields: objectEntriesToMap(v.Object.Fields)}
 	case v.BareStr != nil:
 		return StringValue{V: *v.BareStr}
 	}

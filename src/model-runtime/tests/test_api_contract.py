@@ -724,6 +724,49 @@ def test_a_client_that_disconnects_cancels_its_call(path):
     runtime.metrics.requests.labels.assert_called_with(endpoint=path, status="499")
 
 
+@pytest.mark.parametrize("path", ["/v1/classify", "/v1/decisions", "/v1/bundle"])
+def test_a_client_that_disconnects_while_sending_its_body_is_counted_as_a_499(path):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    called = []
+
+    async def work(*args):
+        called.append(path)
+
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(max_request_bytes=1024),
+        metrics=MagicMock(),
+        call=work,
+        bundle=work,
+    )
+    messages = [
+        {"type": "http.disconnect"},
+        {"type": "http.request", "body": b'{"model":', "more_body": True},
+    ]
+
+    async def receive():
+        return messages.pop()
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": path,
+        "headers": [(b"content-type", b"application/json")],
+        "query_string": b"",
+        "root_path": "",
+    }
+    asyncio.run(create_app(runtime)(scope, receive, send))
+    assert called == []
+    assert sent[0]["status"] == 499
+    runtime.metrics.requests.labels.assert_called_once_with(endpoint=path, status="499")
+
+
 @pytest.mark.parametrize("path", ["/v1/classify", "/v1/bundle"])
 def test_an_exception_that_leaves_a_handler_is_counted_as_a_500(path):
     from types import SimpleNamespace

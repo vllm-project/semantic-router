@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/websearch/duckduckgo"
@@ -52,6 +53,7 @@ const (
 	rateLimitMaxReqs  = 5           // Max requests per window per client (strict for public service)
 	globalRateLimit   = 30          // Global max requests per window (0.5 req/sec to avoid ban)
 	maxTrackedClients = 10000       // Max clients to track (memory protection)
+	maxQueryLength    = 500         // Max query length in characters (ErrCodeQueryTooLong)
 )
 
 // searchClient performs the upstream search. The DuckDuckGo client is shared
@@ -376,6 +378,10 @@ func WebSearchHandler() http.HandlerFunc {
 		// Validate query
 		if req.Query == "" {
 			sendErrorResponse(w, req.Query, ErrCodeEmptyQuery, http.StatusBadRequest)
+			return
+		}
+		if utf8.RuneCountInString(req.Query) > maxQueryLength {
+			sendErrorResponse(w, req.Query, ErrCodeQueryTooLong, http.StatusBadRequest)
 			return
 		}
 

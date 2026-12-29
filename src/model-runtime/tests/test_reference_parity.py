@@ -1,4 +1,4 @@
-"""The native CPU path is bit-identical to the Transformers modules the packages were scored with."""
+"""Compare the native CPU path to the Transformers modules used to score the packages."""
 
 import json
 
@@ -69,9 +69,7 @@ def questions_with_unpadded_row(runtime):
     "runtime_name,package_name",
     [("qwen3_runtime", "qwen3_package"), ("qwen35_runtime", "qwen35_package")],
 )
-def test_native_backbones_match_transformers_bit_for_bit(
-    request, runtime_name, package_name
-):
+def test_native_backbones_match_transformers(request, runtime_name, package_name):
     runtime = request.getfixturevalue(runtime_name)
     package = request.getfixturevalue(package_name)
     questions = {
@@ -97,8 +95,15 @@ def test_native_backbones_match_transformers_bit_for_bit(
     plan = model.plan("Merge two sorted lists in Python. " * 3, questions)
     unpadded = model.plan("state", questions_with_unpadded_row(runtime)).items
     pad_id = model.tokenizer.pad_id
+    # Only Qwen3.5 uses the cached FP32 text RoPE tables in this comparison.
+    atol = 1e-6 if runtime_name == "qwen35_runtime" else 0.0
     for items in (plan.items, plan.items[:1], plan.items[2:4], unpadded):
-        assert model.run(items) == reference_scores(package, items, pad_id)
+        torch.testing.assert_close(
+            model.run(items),
+            reference_scores(package, items, pad_id),
+            rtol=0,
+            atol=atol,
+        )
 
 
 def test_tokenizer_matches_transformers(qwen3_runtime, qwen3_package):
