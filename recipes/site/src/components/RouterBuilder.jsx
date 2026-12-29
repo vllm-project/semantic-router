@@ -1,36 +1,23 @@
 "use client";
+// A recipe's page after its title: how it routes in the chosen style, then what to run. The style
+// changes the map; the hardware, the decision model and the agent change only the commands.
 
 import { useEffect, useMemo, useState } from "react";
-import { CircleCheck, Download, ExternalLink, Link2 } from "lucide-react";
-import { CommandCard, ConfigRow, CopyButton, NewMark, PillGroup, StatusBadge, Tabs } from "@/components/ui";
-import { LevelBadge } from "@/components/support";
-import { HardwarePicker } from "@/components/HardwarePicker";
-import { RecipeDiagram } from "@/components/RecipeDiagram";
+import { ArrowRight, Download, Link2 } from "lucide-react";
+import { Command, CopyButton, Disclosure, Field, RunSteps, RunSection, Segmented, Select, StateIcon, StepItem, TITLE } from "@/components/ui";
+import { DecisionTable, RecipeMap } from "@/components/RecipeMap";
 import { Logo } from "@/components/Logo";
-import { hardwareState } from "@/lib/hardware";
-import { modelLogo, modelTitle, providerLogo } from "@/lib/logos";
+import { STATES, byBrand, hardwareOption, hardwareState, runsOn } from "@/lib/hardware";
+import { modelLogo, modelTitle } from "@/lib/logos";
 import {
-  SITE_URL, configFile, decisionModelFor, fitNote, harnessVerified, memoryFit, recipePath, recipeQuery,
+  SITE_URL, configFile, decisionModelFor, fitNote, recipePath, recipeQuery, recommendations,
   routerSteps, vllmRecipeUrl,
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
 
 const QUERY_KEYS = ["style", "decision_model", "hardware", "harness"];
 
-// The distinct marks a style recommends across the recipe's levels, strongest level first.
-function styleMarks(data, packId) {
-  const pack = data.packs[packId];
-  const marks = [];
-  for (const level of [...data.recipe.levels].reverse()) {
-    for (const id of pack?.levels[level] || []) {
-      const logo = modelLogo(id);
-      if (logo && !marks.includes(logo)) marks.push(logo);
-    }
-  }
-  return marks.slice(0, 4);
-}
-
-export function RouterBuilder({ data, initial }) {
+export function RouterBuilder({ data, initial, children }) {
   const [sel, setSel] = useState(initial);
   const [switched, setSwitched] = useState(null);
   useEffect(() => {
@@ -46,9 +33,11 @@ export function RouterBuilder({ data, initial }) {
     const next = { ...sel, ...patch };
     if (patch.pack) delete next.styleRenamedFrom;
     setSwitched(null);
-    // New hardware the decision model doesn't fit moves it to one that does, and says so.
-    if (patch.hw && !memoryFit(data.decisionModels[next.dm], data.hardware[patch.hw]).ok) {
-      setSwitched({ from: data.decisionModels[next.dm]?.title, note: fitNote(data.decisionModels[next.dm], data.hardware[patch.hw]) });
+    // New hardware the decision model doesn't run on moves it to one that does, and says so.
+    const was = data.decisionModels[next.dm];
+    const now = data.hardware[next.hw];
+    if (patch.hw && !runsOn(was, now)) {
+      setSwitched({ from: was?.title, note: hardwareState(was, now).reason || fitNote(was, now) });
       next.dm = decisionModelFor(data, patch.hw);
     }
     setSel(next);
@@ -58,282 +47,172 @@ export function RouterBuilder({ data, initial }) {
 
   const dm = data.decisionModels[sel.dm];
   const hw = data.hardware[sel.hw];
-  const fit = memoryFit(dm, hw);
+  const pack = data.packs[sel.pack];
   const state = hardwareState(dm, hw, data.hardware);
-  // Every decision model that fits the chosen hardware, by family.
-  const models = Object.values(data.decisionModels);
-  const fitting = models.filter((m) => memoryFit(m, hw).ok && hardwareState(m, hw, data.hardware).state !== "unsupported");
-  const families = [...new Set(fitting.map((m) => m.family))].map((f) => ({ id: f, models: fitting.filter((m) => m.family === f) }));
-  const harnessTiers = [
-    { id: "command", label: "One command", ids: data.recipe.harnesses.filter((id) => data.harnesses[id]?.connect) },
-    { id: "manual", label: "Manual settings", ids: data.recipe.harnesses.filter((id) => !data.harnesses[id]?.connect) },
-  ].filter((t) => t.ids.length);
   const steps = sel.target === "kubernetes" ? result.kubernetes : result.docker;
-  const dmPill = (o) => (
+
+  return (
     <>
-      <span className="font-mono font-semibold">{o.m.title}</span>
-      {o.m.isNew && <span className="ml-1.5 inline-flex"><NewMark size="sm" /></span>}
-      {o.m.parameters && <span className="ml-1.5 font-mono text-muted-foreground">{o.m.parameters}</span>}
-      {o.id === data.recipe.decisionModelDefaults?.cpu && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-accent-text">CPU default</span>}
-      {o.id === data.recipe.decisionModelDefaults?.gpu && <span className="ml-1.5 text-[10px] uppercase tracking-wider text-accent-text">GPU default</span>}
+      <div className="wrap">
+        <div className="mb-12 flex flex-wrap items-center gap-x-7 gap-y-4 lg:mb-14">
+          <Segmented label="Recommended models" value={sel.pack} onChange={(id) => choose({ pack: id })} options={data.recipe.packs.map((id) => ({ id, label: data.packs[id].title }))} />
+          <p className="text-[15px] text-muted-foreground" aria-live="polite">
+            {sel.styleRenamedFrom ? `Links with style=${sel.styleRenamedFrom} open ${pack?.title}, its new name.` : pack?.summary}
+          </p>
+        </div>
+        <RecipeMap data={data} pack={sel.pack} />
+      </div>
+
+      <RunSection title="Run it." className="mt-24 lg:mt-32" side={(
+        <>
+          <Field label="Hardware">
+            <Select
+              label="Hardware the decision model runs on"
+              value={sel.hw}
+              onChange={(id) => choose({ hw: id })}
+              className="w-full"
+              groups={byBrand(data.hardware).map(([brand, list]) => ({ label: brand, options: list.map((h) => hardwareOption(dm, h, data.hardware)) }))}
+            />
+          </Field>
+          <Field label="Decision model">
+            <Select
+              label="Decision model"
+              value={sel.dm}
+              onChange={(id) => choose({ dm: id })}
+              className="w-full"
+              groups={byFamily(Object.values(data.decisionModels).filter((m) => runsOn(m, hw))).map(([family, list]) => ({
+                label: family,
+                options: list.map((m) => ({
+                  id: m.id,
+                  label: [m.title, m.isNew ? "new" : null, m.parameters, m.id === data.recipe.decisionModelDefaults?.[hw?.platform === "cpu" ? "cpu" : "gpu"] ? "default" : null].filter(Boolean).join(" · "),
+                })),
+              }))}
+            />
+            <p className="mt-3 flex gap-2.5 text-small text-muted-foreground" aria-live="polite">
+              <StateIcon state={state.state} size={16} className="mt-[3px]" />
+              <span>
+                <span className={state.state === "verified" ? "text-verified" : "text-foreground"}>{STATES[state.state].label}{state.state === "verified" ? ` on ${hw?.displayName}` : ""}.</span>{" "}
+                {state.reason ? `${state.reason}. ` : ""}{switched ? `Switched from ${switched.from}: ${switched.note.replace(/\.$/, "")}.` : fitNote(dm, hw)}
+              </span>
+            </p>
+          </Field>
+          <Field label="Your agent">
+            <Agents harnesses={data.recipe.harnesses.map((id) => data.harnesses[id]).filter(Boolean)} value={sel.harness} onChange={(harness) => choose({ harness })} />
+          </Field>
+        </>
+      )}>
+        <RunSteps target={sel.target} onTarget={(target) => choose({ target })} aside={<CopyButton text={result.link} label="Copy the link to this setup" icon={Link2} />}>
+          {steps.map((step, i) => <Step key={`${sel.target}-${step.id}`} n={i + 1} step={step} />)}
+        </RunSteps>
+        <p className="mt-14 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-border pt-7 text-[15px]">
+          <a href={configFile(data.recipe.id)} download="config.yaml" className="inline-flex items-center gap-2 font-semibold text-accent-text hover:underline"><Download size={16} aria-hidden /> config.yaml with the defaults</a>
+          <span className="text-muted-foreground"><code className="font-mono text-[13.5px]">vllm-sr recipe export &apos;&lt;link&gt;&apos;</code> writes it for this setup.</span>
+        </p>
+      </RunSection>
+
+      <div className="wrap py-24 lg:py-32">
+        <section aria-labelledby="models-title">
+          <h2 id="models-title" className={TITLE}>The models it starts with.</h2>
+          <p className="mt-5 text-lead text-muted-foreground">{pack?.title}. Keep them or pick others in the Dashboard.</p>
+          <Recommendations rows={recommendations(data, sel.pack)} hw={sel.hw} />
+        </section>
+        <div className="mt-20 lg:mt-28">
+          <Disclosure title="Every decision, its rule and its step"><DecisionTable data={data} pack={sel.pack} /></Disclosure>
+          {children}
+        </div>
+      </div>
     </>
   );
+}
 
+function byFamily(models) {
+  const out = new Map();
+  for (const m of models) out.set(m.familyTitle, [...(out.get(m.familyTitle) || []), m]);
+  return [...out];
+}
+
+function Agents({ harnesses, value, onChange }) {
   return (
-    <div className="space-y-6">
-      <RecipeDiagram data={data} pack={sel.pack} />
-
-      <section aria-labelledby="choose" className="rounded-2xl border border-border divide-y divide-border bg-card">
-        <h2 id="choose" className="sr-only">Choose your setup</h2>
-        <ConfigRow
-          id="row-pack"
-          label="Models"
-          hint={
-            <>
-              {sel.styleRenamedFrom && <span className="block mb-1 text-foreground/85" aria-live="polite">Links with style={sel.styleRenamedFrom} open {data.packs[sel.pack]?.title}, its new name.</span>}
-              {data.packs[sel.pack]?.summary}
-            </>
-          }
-        >
-          <PillGroup
-            label="Recommended models"
-            value={sel.pack}
-            onChange={(pack) => choose({ pack })}
-            options={data.recipe.packs.map((id) => ({ id, pack: data.packs[id], title: data.packs[id].description }))}
-            renderOption={(o) => (
-              <>
-                <span className="font-semibold">{o.pack.title}</span>
-                <span className="ml-2 flex items-center gap-1 text-foreground/80">{styleMarks(data, o.id).map((l) => <Logo key={l} id={l} size={12} />)}</span>
-              </>
-            )}
-          />
-        </ConfigRow>
-        <ConfigRow id="row-hw" label="Hardware">
-          <HardwarePicker hardware={data.hardware} dm={dm} value={sel.hw} onChange={(id) => choose({ hw: id })} />
-        </ConfigRow>
-        <ConfigRow
-          id="row-dm"
-          label="Decision model"
-          hint={
-            <>
-              <span>{dm?.description}</span>
-              {fitNote(dm, hw) && <span className="block mt-1" aria-live="polite">{fitNote(dm, hw)}</span>}
-              {switched && <span className="block mt-1" aria-live="polite">Switched from {switched.from}: {switched.note}</span>}
-            </>
-          }
-        >
-          <div className="space-y-1.5">
-            {families.map((f) => (
-              <div key={f.id} className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground w-20 shrink-0">{f.models[0].familyTitle}</span>
-                <PillGroup
-                  label={`${f.models[0].familyTitle} decision models`}
-                  value={sel.dm}
-                  onChange={(id) => choose({ dm: id })}
-                  options={f.models.map((m) => ({ id: m.id, m, title: [m.description, fitNote(m, hw)].filter(Boolean).join(" ") }))}
-                  renderOption={dmPill}
-                />
-              </div>
-            ))}
-            {fitting.length < models.length && (
-              <p className="text-[11px] text-muted-foreground">
-                {models.length - fitting.length} more {models.length - fitting.length === 1 ? "doesn't" : "don't"} run on {hw?.platform === "cpu" ? "a CPU" : `one ${hw?.displayName}`}.
-              </p>
-            )}
-          </div>
-        </ConfigRow>
-        {harnessTiers.length > 0 && (
-          <ConfigRow
-            id="row-harness"
-            label="Harness"
-            hint={data.connect && <span className="inline-flex items-center gap-1.5"><CircleCheck size={12} className="text-verified" aria-hidden /> connect&apos;s Router check finds nothing missing for this recipe and style.</span>}
+    <ul className="-mx-2.5 grid grid-cols-2 gap-1" aria-label="Your agent">
+      {harnesses.map((h) => (
+        <li key={h.id}>
+          <button
+            type="button"
+            aria-pressed={h.id === value}
+            onClick={() => onChange(h.id)}
+            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-[15px] transition-colors ${h.id === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
           >
-            <div className="space-y-1.5">
-              {harnessTiers.map((tier) => (
-                <div key={tier.id} className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground w-28 shrink-0">{tier.label}</span>
-                  <PillGroup
-                    label={`${tier.label} harnesses`}
-                    value={sel.harness}
-                    onChange={(harness) => choose({ harness })}
-                    options={tier.ids.map((id) => ({ id, h: data.harnesses[id], verified: harnessVerified(data, sel.pack, id) }))}
-                    renderOption={(o) => (
-                      <>
-                        <Logo id={o.id} size={14} className="mr-1.5" />
-                        <span className="font-semibold">{o.h.title}</span>
-                        {o.verified && <CircleCheck size={12} className="ml-1.5 text-verified" aria-label="connect's check passes" />}
-                        {o.h.level === "preview" && <span className="ml-1.5 text-warn">Preview</span>}
-                      </>
-                    )}
-                  />
-                </div>
-              ))}
-            </div>
-          </ConfigRow>
-        )}
-        <div className="px-4 py-2.5 flex items-center gap-3 bg-muted/30 rounded-b-2xl">
-          <span className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground inline-flex items-center gap-1.5 shrink-0 sm:w-32">
-            <Link2 size={12} aria-hidden /> Link
-          </span>
-          <code className="font-mono text-[12px] truncate min-w-0 flex-1" title={result.link}>{result.link}</code>
-          <CopyButton text={result.link} label="Copy link" className="shrink-0" />
-        </div>
-      </section>
-
-      <section aria-labelledby="steps">
-        <div className="flex flex-wrap items-center gap-3 mb-3">
-          <h2 id="steps" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-widest">Run it</h2>
-          <Tabs
-            label="Deployment target"
-            tabs={[{ id: "docker", label: "Docker" }, { id: "kubernetes", label: "Kubernetes" }]}
-            active={sel.target}
-            onChange={(target) => choose({ target })}
-          />
-        </div>
-        <ol className="space-y-4">
-          {steps.map((step, i) => <Step key={step.id} n={i + 1} step={step} data={data} sel={sel} dm={dm} hw={hw} state={state} />)}
-        </ol>
-        <p className="mt-4 text-[12px] text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
-          <a href={configFile(data.recipe.id)} download="config.yaml" className="inline-flex items-center gap-1 text-accent-text hover:underline">
-            <Download size={12} aria-hidden /> config.yaml with this recipe&apos;s defaults
-          </a>
-          <span>
-            For this selection, <code className="font-mono">vllm-sr recipe export &apos;&lt;link&gt;&apos; --output config.yaml</code> writes it,
-            with provider placeholders.
-          </span>
-        </p>
-      </section>
-    </div>
+            <Logo id={h.id} size={18} /> <span className="truncate">{h.title}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function StepShell({ n, step, children }) {
-  return (
-    <li className="rounded-2xl border border-border bg-card p-4 sm:p-5" aria-labelledby={`step-${step.id}`}>
-      <div className="flex items-start gap-3 mb-3">
-        <span className="w-6 h-6 rounded-full bg-foreground text-background text-[12px] font-semibold flex items-center justify-center shrink-0 mt-0.5" aria-hidden>{n}</span>
-        <div className="min-w-0">
-          <h3 id={`step-${step.id}`} className="font-semibold text-[15px] leading-snug"><span className="sr-only">Step {n}: </span>{step.title}</h3>
-          {step.summary && <p className="text-[13px] text-muted-foreground mt-0.5 leading-snug">{step.summary}</p>}
-        </div>
-      </div>
-      {children}
-    </li>
-  );
-}
-
-// The status a start command carries: the decision model on this hardware.
-function serveBadge(dm, hw, state) {
-  const where = hw?.displayName || "this hardware";
-  const text = state.state === "verified"
-    ? `${dm.title} verified on ${hw?.platform === "cpu" ? "CPU" : `${hw?.brand} ${where}`}`
-    : state.state === "unsupported" ? `${dm.title} doesn't run on ${where}` : `${dm.title} not yet verified on ${where}`;
-  return <StatusBadge state={state.state}>{text}</StatusBadge>;
-}
-
-function Step({ n, step, data, sel, dm, hw, state }) {
+function Step({ n, step }) {
   const [alt, setAlt] = useState(false);
-  const isStart = step.id === "serve" || step.id === "export";
+  const code = alt && step.alternative ? step.alternative.code : step.code;
+  const notes = [
+    step.verified === true && "connect's Router check passes for this recipe and style.",
+    step.verified === false && "connect's Router check still reports something missing for this recipe and style.",
+    step.launch && <><code className="font-mono text-[14px] text-foreground">{step.launch}</code> starts it on the Router for one session, changing none of its settings.</>,
+    step.undo && <><code className="font-mono text-[14px] text-foreground">{step.undo}</code> restores its settings exactly.</>,
+    step.verifiedWith?.length > 0 && `Tested with ${step.verifiedWith.join(", ")}.`,
+  ].filter(Boolean);
   return (
-    <StepShell n={n} step={step}>
-      <div className="space-y-3">
-        {step.code && (
-          <CommandCard
-            code={alt && step.alternative ? step.alternative.code : step.code}
-            tabs={step.alternative ? [{ id: "main", label: "curl" }, { id: "alt", label: "pip" }] : null}
-            active={alt ? "alt" : "main"}
-            onTab={(id) => setAlt(id === "alt")}
-            label="Install with"
-            badge={isStart && dm ? serveBadge(dm, hw, state) : null}
-            views={step.curl ? [{ id: "curl", label: "cURL", code: step.curl, note: "Once every decision has a model that answers, ask the Router on the recipe's own model name." }] : []}
-          />
-        )}
+    <StepItem
+      n={n}
+      title={step.title}
+      summary={step.summary}
+      aside={step.alternative && <Segmented small label="Install with" options={[{ id: "main", label: "curl" }, { id: "alt", label: "pip" }]} value={alt ? "alt" : "main"} onChange={(id) => setAlt(id === "alt")} />}
+    >
+        {code && <Command code={code} label={`Copy: ${step.title}`} dense={step.id === "ask"} />}
         {step.checklist && (
-          <ol className="list-decimal pl-5 space-y-1.5 text-[13px] leading-snug">
-            {step.checklist.map((item) => <li key={item}>{item}</li>)}
-          </ol>
-        )}
-        {step.recommendations && <Recommendations rows={step.recommendations} hw={sel.hw} pack={data.packs[sel.pack]} />}
-        {step.tier === "manual" && <ManualConnect step={step} />}
-        {(step.undo || step.launch || step.verifiedWith?.length > 0 || step.verified !== undefined) && (
-          <ul className="text-[12px] text-muted-foreground space-y-0.5">
-            {step.verified === true && <li className="text-verified inline-flex items-center gap-1.5"><CircleCheck size={12} aria-hidden /> connect&apos;s Router check passes for this recipe and style.</li>}
-            {step.verified === false && <li>connect&apos;s Router check still reports something missing for this recipe and style.</li>}
-            {step.launch && <li><code className="font-mono">{step.launch}</code> starts it on the Router for one session, changing none of its settings.</li>}
-            {step.undo && <li><code className="font-mono">{step.undo}</code> restores its settings exactly.</li>}
-            {step.verifiedWith?.length > 0 && <li>Tested with {step.verifiedWith.join(", ")}.</li>}
+          <ul className="mt-6 grid max-w-[46rem] gap-x-10 gap-y-6 sm:grid-cols-2">
+            {step.checklist.map(([name, text]) => <li key={name}><p className="font-semibold">{name}</p><p className="mt-1 text-[15px] text-muted-foreground">{text}</p></li>)}
           </ul>
         )}
+        {step.tier === "manual" && <Manual step={step} />}
+        {notes.length > 0 && <ul className="mt-5 max-w-[42rem] space-y-1.5 text-[15px] text-muted-foreground">{notes.map((x, i) => <li key={i}>{x}</li>)}</ul>}
         {(step.support || step.docs) && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
-            {step.support && (
-              <a href={`/harnesses/${step.support.harness}/`} className="inline-flex items-center gap-1.5 text-accent-text hover:underline">
-                <span className="sr-only">{step.support.title} support:</span>
-                <LevelBadge level={step.support.level} />
-                {step.support.done} of {step.support.applicable} support checks done
-              </a>
-            )}
-            {step.docs && (
-              <a href={step.docs} className="inline-flex items-center gap-1 text-accent-text hover:underline">
-                Harness guide <ExternalLink size={11} aria-hidden />
-              </a>
-            )}
-          </div>
+          <p className="mt-5 flex flex-wrap gap-x-7 gap-y-2">
+            {step.support && <a href={`/harnesses/${step.support.harness}/`} className="go">{step.support.done} of {step.support.applicable} support checks done <ArrowRight size={15} aria-hidden /></a>}
+            {step.docs && <a href={step.docs} className="go">Its guide <ArrowRight size={15} aria-hidden /></a>}
+          </p>
         )}
-      </div>
-    </StepShell>
+    </StepItem>
   );
 }
 
-function Recommendations({ rows, hw, pack }) {
+function Recommendations({ rows, hw }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-border">
-      <table className="w-full text-[13px]">
-        <caption className="text-left px-3 pt-2.5 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">
-          {pack?.title} recommends
-        </caption>
-        <thead className="text-[11px] uppercase tracking-wider text-muted-foreground">
-          <tr className="border-b border-border">
-            <th scope="col" className="text-left font-semibold px-3 py-2">Level</th>
-            <th scope="col" className="text-left font-semibold px-3 py-2">Models, first choice first</th>
-            <th scope="col" className="text-left font-semibold px-3 py-2">Through</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {rows.map(({ level, models }) => (
-            <tr key={level.id}>
-              <th scope="row" className="text-left font-medium px-3 py-2 align-top whitespace-nowrap" title={level.description}>{level.title}</th>
-              <td className="px-3 py-2 align-top">
-                {models.map((m) => {
-                  const logo = modelLogo(m.id);
-                  return (
-                    <div key={m.id} className="flex items-center gap-1.5 py-0.5">
-                      {logo && <Logo id={logo} size={13} className="text-foreground/80" />}
-                      {m.hfId ? (
-                        <a href={vllmRecipeUrl(m.hfId, hw)} className="font-mono text-[12px] text-accent-text hover:underline">{m.hfId}</a>
-                      ) : (
-                        <span className="text-[13px]">{modelTitle(m.id)} <span className="font-mono text-[11px] text-muted-foreground">{m.id}</span></span>
-                      )}
-                    </div>
-                  );
-                })}
-              </td>
-              <td className="px-3 py-2 align-top text-muted-foreground text-[12px]">
-                {models.map((m) => {
-                  const logo = m.hfId ? "vllm" : providerLogo(m.provider);
-                  return (
-                    <div key={m.id} className="flex items-center gap-1.5 py-0.5">
-                      {logo && <Logo id={logo} size={12} className="text-foreground/70" />}
-                      {m.hfId ? `vLLM, port ${m.port}` : `${providerTitle(m.provider)} API`}
-                    </div>
-                  );
-                })}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="mt-10 border-t border-border lg:mt-12">
+      {[...rows].reverse().map(({ level, models }) => (
+        <li key={level.id} className="grid gap-x-12 gap-y-4 border-b border-border py-6 lg:grid-cols-[minmax(0,4fr)_minmax(0,9fr)]">
+          <div>
+            <p className="text-head font-semibold">{level.title}</p>
+            <p className="mt-1 max-w-xs text-[15px] text-muted-foreground">{level.description}</p>
+          </div>
+          <ul className="grid gap-x-12 gap-y-4 sm:grid-cols-2">
+            {models.map((m) => {
+              const logo = modelLogo(m.id);
+              return (
+                <li key={m.id} className="flex items-start gap-3">
+                  {logo && <Logo id={logo} size={20} className="mt-[3px]" />}
+                  <span className="min-w-0">
+                    {m.hfId
+                      ? <a href={vllmRecipeUrl(m.hfId, hw)} className="block truncate text-[17px] font-semibold underline decoration-border-strong underline-offset-4 hover:decoration-current">{modelTitle(m.id, m.hfId)}</a>
+                      : <span className="block text-[17px] font-semibold">{modelTitle(m.id)}</span>}
+                    <span className="mt-0.5 block text-[15px] text-muted-foreground">{m.hfId ? `vLLM, port ${m.port}` : `${providerTitle(m.provider)} API`}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -342,26 +221,16 @@ function providerTitle(id) {
   return PROVIDERS[id] || id;
 }
 
-function ManualConnect({ step }) {
+function Manual({ step }) {
   return (
-    <div className="space-y-3">
-      {step.steps.length > 0 && (
-        <ol className="list-decimal pl-5 space-y-1 text-[13px] leading-snug">
-          {step.steps.map((s) => <li key={s}>{s}</li>)}
-        </ol>
-      )}
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[13px] rounded-lg border border-border p-3">
-        <dt className="text-muted-foreground">Base URL</dt><dd className="font-mono text-[12px] break-all">{step.settings.baseUrl}</dd>
-        <dt className="text-muted-foreground">Model</dt><dd className="font-mono text-[12px]">{step.settings.model}</dd>
-        <dt className="text-muted-foreground">API key</dt><dd className="text-[12px]">any value, unless your Router requires one</dd>
+    <div className="mt-5 space-y-5">
+      {step.steps.length > 0 && <ol className="max-w-[40rem] list-decimal space-y-1.5 pl-5 text-[15px] text-muted-foreground">{step.steps.map((s) => <li key={s}>{s}</li>)}</ol>}
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-[15px]">
+        <dt className="text-muted-foreground">Base URL</dt><dd className="break-all font-mono text-[13.5px] leading-[1.7]">{step.settings.baseUrl}</dd>
+        <dt className="text-muted-foreground">Model</dt><dd className="font-mono text-[13.5px] leading-[1.7]">{step.settings.model}</dd>
+        <dt className="text-muted-foreground">API key</dt><dd>any value, unless your Router requires one</dd>
       </dl>
-      {step.file && (
-        <CommandCard
-          code={step.file.content}
-          language={step.file.language}
-          header={<span className="font-mono text-[12px] text-[var(--command-fg)]/70">{step.file.path}</span>}
-        />
-      )}
+      {step.file && <><p className="font-mono text-[13px] text-muted-foreground">{step.file.path}</p><Command code={step.file.content} language={step.file.language} label={`Copy ${step.file.path}`} /></>}
     </div>
   );
 }

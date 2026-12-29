@@ -1,12 +1,10 @@
 import { notFound } from "next/navigation";
-import Link from "next/link";
 import { loadContent } from "@/lib/content";
 import { engineData } from "@/lib/builder-data";
-import { modelTree } from "@/lib/catalog";
 import { engineSelection } from "@/lib/selection";
 import { OG_IMAGE } from "@/lib/site";
 import { EngineBuilder } from "@/components/EngineBuilder";
-import { ModelSidebar } from "@/components/CategorySidebar";
+import { NewMark, PageNav } from "@/components/ui";
 
 export const dynamicParams = false;
 
@@ -28,25 +26,43 @@ export async function generateMetadata({ params }) {
   };
 }
 
+// A new model stands in its launch picture; the others beside what they're for.
+function Head({ dm }) {
+  if (!dm.cover) {
+    return (
+      <header className="wrap grid items-end gap-x-16 gap-y-7 pt-14 sm:pt-20 lg:grid-cols-[minmax(0,1fr)_28rem]">
+        <h1 className="flex flex-wrap items-center gap-x-5 gap-y-3 text-[2.375rem] font-semibold leading-[1.02] tracking-[-0.042em] sm:text-display">{dm.title}{dm.isNew && <NewMark size="lg" />}</h1>
+        <p className="text-pretty text-lead text-muted-foreground lg:pb-2.5">{dm.description}</p>
+      </header>
+    );
+  }
+  return (
+    <header className="wrap pt-6 lg:pt-8">
+      <div className="relative isolate flex flex-col justify-end overflow-hidden rounded-[28px] bg-[#00011f] p-7 pt-[300px] text-white sm:p-10 sm:pt-[370px] xl:min-h-[480px] xl:p-12">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={dm.cover} alt="" className="absolute right-0 top-0 -z-10 h-[320px] w-auto max-w-none mask-b-from-75% mask-l-from-75% sm:h-[400px] xl:h-full xl:mask-b-from-100%" />
+        <span className="flex"><NewMark size="lg" onDark /></span>
+        <h1 className="mt-4 text-[2.25rem] font-semibold leading-[1.02] tracking-[-0.042em] sm:text-display">{dm.title}</h1>
+        {dm.tagline && <p className="mt-4 text-lead text-white/85">{dm.tagline}</p>}
+      </div>
+    </header>
+  );
+}
+
 export default async function EngineRecipePage({ params }) {
   const { slug } = await params;
   const content = loadContent();
   const dm = bySlug(content, slug);
   if (!dm) notFound();
   const data = engineData(content, dm);
-  const initial = engineSelection(data);
-
   return (
-    <div className="max-w-[1480px] mx-auto px-4 sm:px-6 lg:grid lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-8">
-      <ModelSidebar providers={modelTree(content)} current={dm.slug} />
-      <main className="py-6 min-w-0">
-        <nav aria-label="Breadcrumb" className="text-[12px] text-muted-foreground mb-4">
-          <Link prefetch={false} href="/engine/" className="hover:text-foreground">Engine mode</Link> <span aria-hidden>/</span>{" "}
-          <Link prefetch={false} href={`/engine/?provider=${dm.provider.id}`} className="hover:text-foreground">{dm.provider.name}</Link> <span aria-hidden>/</span>{" "}
-          <span>{dm.title}</span>
-        </nav>
-        <EngineBuilder data={data} initial={initial} />
-      </main>
-    </div>
+    <main>
+      <PageNav label={`${dm.familyTitle} models`} items={[
+        { href: "/engine/", title: "All models" },
+        ...content.decisionModels.filter((m) => m.family === dm.family).map((m) => ({ href: `/e/${m.slug}/`, title: m.title, current: m.slug === dm.slug })),
+      ]} />
+      <Head dm={dm} />
+      <EngineBuilder data={data} initial={engineSelection(data)} />
+    </main>
   );
 }

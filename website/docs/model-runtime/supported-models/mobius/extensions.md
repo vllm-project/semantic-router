@@ -26,6 +26,7 @@ Choice, yes/no (`noul`) and score are answered by the core. Six more types are a
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": "Tidewell Optics in Hamburg has sold 12 microscopes to Halden Instruments for 18,640 euros in all. They leave on 8 January and arrive by 15 January 2027. Ask Jana Voss about the papers: +49 40 66969 123, j.voss@example.org.",
  "questions": {
   "price": {"type": "extract", "instructions": "The price of the whole order", "value": "number"},
@@ -74,6 +75,7 @@ Choice, yes/no (`noul`) and score are answered by the core. Six more types are a
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": "Tidewell Optics in Hamburg has sold 12 microscopes to Halden Instruments for 18,640 euros in all. They leave on 8 January and arrive by 15 January 2027. Ask Jana Voss about the papers: +49 40 66969 123, j.voss@example.org.",
  "questions": {
   "private": {
@@ -109,6 +111,7 @@ Choice, yes/no (`noul`) and score are answered by the core. Six more types are a
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {
   "context": "The old Elbe Tunnel in Hamburg opened in 1911. It is 426 metres long and lies 24 metres below the surface. Four large lifts carry people and vehicles down to it.",
   "answer": "The tunnel opened in 1911 and is 426 metres long. Cars still pay a toll to use it."
@@ -151,6 +154,7 @@ Choice, yes/no (`noul`) and score are answered by the core. Six more types are a
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": "Tidewell Optics in Hamburg has sold 12 microscopes to Halden Instruments for 18,640 euros in all. They leave on 8 January and arrive by 15 January 2027. Ask Jana Voss about the papers: +49 40 66969 123, j.voss@example.org.",
  "questions": {
   "where": {"type": "relation", "head": "Tidewell Optics", "tail": "Hamburg"},
@@ -193,6 +197,7 @@ The list is in `extensions/relation/extension.json`; you cannot add to it. For a
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {"picture": "<picture>"},
  "questions": {
   "what": {
@@ -238,6 +243,7 @@ On a clip the answer also says `time`, the moment that was read next to your `at
 
 ```json
 {
+ "model": "vllm-sr/mobius-1-flash",
  "state": {"clip": "<clip>"},
  "questions": {
   "walks": {"type": "noul", "instructions": "Does an elk with antlers walk through the picture?"},
