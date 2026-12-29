@@ -32,6 +32,9 @@ const (
 	// call. A client also sends its history for as long as it keeps the
 	// conversation, which people leave overnight.
 	sessionMemoMinTTL = 24 * time.Hour
+	// sessionMemoRewrite is how soon an entry the shared store failed to take
+	// is written there again: until then no other Router knows it.
+	sessionMemoRewrite = time.Minute
 )
 
 type sessionMemoKey struct {
@@ -260,10 +263,11 @@ func (memo *sessionMemo) keep(entry sessionMemoEntry, ttl time.Duration) (failed
 	return err == nil && sessiontelemetry.KeepSessionMemo(memo.name, entry.key.shared(), encoded, entry.since, ttl)
 }
 
-// keepAgain makes a write or renewal the shared state store failed due again
-// after an eighth of the ttl. The store's copy has up to half a ttl left, so
-// it gets three more tries before it runs out, and a store that stays down is
-// not asked for every key of a long history at every request.
+// keepAgain makes a write or renewal the shared state store failed due again:
+// a renewal after an eighth of the ttl, since the store's copy has up to half a
+// ttl left and so gets three more tries before it runs out, and a first write
+// after sessionMemoRewrite. A store that stays down is not asked for every key
+// of a long history at every request.
 func (memo *sessionMemo) keepAgain(failed sessionMemoRenewal) {
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
@@ -273,7 +277,11 @@ func (memo *sessionMemo) keepAgain(failed sessionMemoRenewal) {
 	}
 	// An entry written since then has a newer copy in the store.
 	if entry := element.Value.(*sessionMemoEntry); entry.shared.Equal(failed.at) {
-		entry.shared = failed.at.Add(failed.ttl/8 - failed.ttl/2)
+		again := failed.ttl / 8
+		if failed.entry.unwritten {
+			again = min(again, sessionMemoRewrite)
+		}
+		entry.shared = failed.at.Add(again - failed.ttl/2)
 		entry.unwritten = failed.entry.unwritten
 	}
 }

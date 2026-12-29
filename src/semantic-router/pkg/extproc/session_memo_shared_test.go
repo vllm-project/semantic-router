@@ -332,7 +332,7 @@ func TestARenewalTheStoreFailedIsAskedForAgain(t *testing.T) {
 // read, well before half its ttl has passed, so the next Router knows it.
 func TestAWriteTheStoreFailedIsMadeUpFor(t *testing.T) {
 	server, store := publishRenewalStore(t)
-	const ttl = 30 * time.Minute
+	const ttl = sessionMemoMinTTL
 	key, now := sessionMemoKey{scope: "session-a", id: "call_short"}, time.Now()
 	a := newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
 	store.down.Store(true)
@@ -340,7 +340,7 @@ func TestAWriteTheStoreFailedIsMadeUpFor(t *testing.T) {
 	require.Empty(t, server.Keys())
 
 	store.down.Store(false)
-	now = now.Add(4 * time.Minute)
+	now = now.Add(sessionMemoRewrite)
 	_, ok := a.get(key, ttl, now)
 	require.True(t, ok)
 	require.Eventually(t, func() bool { return len(server.Keys()) == 1 }, time.Second, time.Millisecond)
