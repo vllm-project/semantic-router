@@ -7,7 +7,7 @@ from typing import Any
 from ..plugins.base import ModelFamily, VerifiedPackage
 from ..plugins.binding import FamilyFrontend, Reference
 from ..plugins.decisions import SUM_TOLERANCE, well_formed
-from ..supervision.readiness import GoldenResult, golden_check, qualified
+from ..supervision.readiness import GoldenResult, drift, golden_check, qualified
 
 
 def _bounded(value: object, maximum: int) -> bool:
@@ -104,8 +104,9 @@ def verify_text(
             return None
         if not expected:
             return frontend.golden_compare(surface, values, expected, tolerance)
-        # Two near-tied probabilities can both stay within tolerance while
-        # changing the selected answer. Count that question as one mismatch.
+        # The decision comparator checks probabilities. Splitting a projection
+        # can also change a close choice or amplify small probability changes
+        # in a score or confidence. Check the served fields once per question.
         matched = 0
         for name, record in expected.items():
             answer = values[name]
@@ -114,7 +115,8 @@ def verify_text(
             )
             if counts is None or counts[0] != 1:
                 return None
-            if answer.get("choice") == record.get("choice"):
+            difference = drift(answer, record)
+            if difference is not None and difference <= tolerance:
                 matched += counts[1]
         return len(expected), matched
 

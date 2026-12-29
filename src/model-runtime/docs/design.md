@@ -1572,11 +1572,14 @@ At startup, workers check device identities and HCCL reductions. The runtime
 then runs each golden request twice through the group. Missing or malformed
 answers, non-finite scores, changes in answer structure or numerical drift
 above 0.02 in any comparable value fail readiness. If an NPU reference
-exists, both runs must also match it. Without one, `unverified` records a
-successful self-check. The tolerance measures repeatability within the group.
-Changing the number of ranks can change the floating-point summation order
-and scores near a decision threshold. Compare those decisions against a
-single-device run before deployment. Worker failure takes the replica out
+exists, both runs must also match its selections, probabilities, scores and
+confidence values. Without one, `unverified` records a successful self-check.
+This check cannot establish agreement with a single-device run. Changing
+the width of a projection or the order of a reduction can move a BF16
+result across a rounding boundary. Even small changes in probabilities
+can produce larger shifts in a weighted score or its confidence. Before
+deployment, replay representative inputs at each intended width and check
+the thresholds used by the application. Worker failure takes the replica out
 of service under the restart policy in section 10.2. The runtime never
 silently reduces the group size or moves the model to another backend.
 

@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 from vllm_srun.errors import VerificationError
 from vllm_srun.families.mobius import tp_steps, tp_weights
+from vllm_srun.families.mobius.answers import answer
 from vllm_srun.families.mobius.family import MobiusFamily
 from vllm_srun.parallel.verification import verify_text
 from vllm_srun.plugins.base import PackageRef, SurfaceRequest
@@ -155,6 +156,32 @@ def test_close_probabilities_must_not_flip_a_recorded_choice(text_model, golden)
     result = check_pair(text_model, request, reply, reply)
     assert result.status == "failed" and result.reference == KEY
     assert (result.checked, result.matched) == (3, 2)
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "matches"),
+    [
+        # A long prefix: all three probabilities move by less than 0.02,
+        # but both the weighted score and its confidence cross tolerance.
+        ([0.705149, 0.097743, 0.197108], [0.722855, 0.096027, 0.181118], False),
+        ([0.2, 0.7, 0.1], [0.185, 0.7, 0.115], False),  # score alone
+        ([0.2, 0.7, 0.1], [0.209, 0.682, 0.109], False),  # confidence alone
+        ([0.2, 0.7, 0.1], [0.201, 0.698, 0.101], True),
+    ],
+)
+def test_record_checks_derived_values(text_model, golden, baseline, candidate, matches):
+    request, reply = golden
+    legend = list(reply["answers"]["difficulty"]["legend"].values())
+    expected = deepcopy(reply["answers"])
+    expected["difficulty"] = answer("score", [], legend, baseline)
+    request["expected"] = {KEY: expected}
+    reply["answers"]["difficulty"] = answer("score", [], legend, candidate)
+    result = check_pair(text_model, request, reply, reply)
+    if matches:
+        assert result == GoldenResult("matched", 6, 6, KEY)
+    else:
+        assert result.status == "failed" and result.reference == KEY
+        assert (result.checked, result.matched) == (3, 2)
 
 
 def test_unrecorded_npu_still_checks_drift(text_model, golden):
