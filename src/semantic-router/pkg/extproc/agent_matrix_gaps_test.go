@@ -31,7 +31,7 @@ var matrixGaps = []matrixGap{
 		says: "Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send " +
 			"back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before.",
 		cells:  regexp.MustCompile(`^Claude Code/.*/gpt/|^Codex/.*/(claude|open)/|^OpenCode/.*/(claude|gpt)/`),
-		faults: regexp.MustCompile(`gets its reasoning of|the phase of a message of the model's own`),
+		faults: regexp.MustCompile(`gets its reasoning of`),
 	},
 }
 
