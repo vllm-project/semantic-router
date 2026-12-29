@@ -630,6 +630,21 @@ requests. Tool calls and their results stay.
 - **Behind Envoy.** The refusal reaches the client, and the session's next
   request goes to the backend without the thinking it had.
 
+### Encrypted reasoning a backend can't read
+
+A GPT's encrypted reasoning can be read only where it was written. A gateway that
+spreads a model over OpenAI and Amazon Bedrock, or a client that brings its session
+from elsewhere, can send a backend some that it can't read. The backend answers with
+a `400`, such as `invalid_encrypted_content`, or a gateway with a `503` that the
+conversation's pinned deployment is unavailable, and would do so for every later
+request of the session.
+
+The Router sends such a request to the same model once more without encrypted
+reasoning, and leaves the same items out of the conversation's later requests. What
+the model writes from then on comes back to it. All else is as for
+[thinking whose prefix changed](#thinking-whose-prefix-changed), and
+`thinking_left_out` names `provider` as the part that changed.
+
 ### Auto mode's classifier context
 
 Claude Code in auto mode sends a top-level `safeguards` array for Anthropic's

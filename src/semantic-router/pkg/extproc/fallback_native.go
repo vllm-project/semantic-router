@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -64,12 +65,14 @@ type dispatchState struct {
 }
 
 func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
+	ctx := f.session.ctx
 	// A length refusal changes which model windows are eligible, even when
-	// the status itself is retryable. Keep inspecting these bodies.
-	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
+	// the status itself is retryable, and one of encrypted reasoning is no
+	// overload. Keep inspecting these bodies.
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge ||
+		status == http.StatusServiceUnavailable && sentEncryptedReasoning(ctx) {
 		return false
 	}
-	ctx := f.session.ctx
 	orch := f.session.router.fallbackOrchestratorForContext(ctx)
 	return nativeFallbackApplies(orch, ctx) && slices.Contains(orch.Policy().RetryableStatusCodes, status)
 }
@@ -83,7 +86,7 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if outcome.Failure == routing.FailureRefusal {
 		return f.refused(callCtx, outcome), nil
 	}
-	if again := f.withoutRefusedThinking(outcome); again != nil {
+	if again := cmp.Or(f.withoutRefusedThinking(outcome), f.withoutRefusedReasoning(outcome)); again != nil {
 		return routing.FallbackStep{Call: again, Again: true}, nil
 	}
 	r, ctx := f.session.router, f.session.ctx

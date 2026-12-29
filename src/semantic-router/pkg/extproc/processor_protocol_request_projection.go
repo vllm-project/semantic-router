@@ -44,6 +44,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return request, nil, err
 	}
 	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
+	projected = r.projectRefusedReasoning(ctx, projected, model, target)
 	projected, historyDiagnostics := r.projectReasoningHistory(projected, model, target)
 	if len(historyDiagnostics) > 0 {
 		signatureDiagnostics = nil // The signatures went with the reasoning they signed.
