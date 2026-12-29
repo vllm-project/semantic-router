@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -81,12 +82,10 @@ func candidateIterationsCoverModelRefs(dec config.Decision) bool {
 	if len(dec.ModelRefs) != len(iter.Models) {
 		return false
 	}
-	// Omitting MODEL rebuilds the modelRefs from the iteration's models, so a
-	// modelRef whose reasoning_description differs keeps its MODEL line.
+	// Omitting MODEL rebuilds the modelRefs from the iteration's models, so
+	// every modelRef must equal its iteration model or it keeps its MODEL line.
 	for i := range dec.ModelRefs {
-		if dec.ModelRefs[i].Model != iter.Models[i].Model ||
-			dec.ModelRefs[i].LoRAName != iter.Models[i].LoRAName ||
-			dec.ModelRefs[i].ReasoningDescription != iter.Models[i].ReasoningDescription {
+		if !reflect.DeepEqual(dec.ModelRefs[i], iter.Models[i]) {
 			return false
 		}
 	}
