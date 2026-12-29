@@ -17,10 +17,12 @@ import (
 )
 
 // Step is what a model does with one request: what it thinks, what it says and
-// which tools it calls.
+// which tools it calls. Redacts says that a Claude's provider keeps a part of the
+// thinking to itself.
 type Step struct {
 	Thinking, Text string
 	Calls          []Call
+	Redacts        bool
 }
 
 // Call is a tool call as the model writes it, the spacing of its arguments

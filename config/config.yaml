@@ -2619,8 +2619,9 @@ global:
     # in full, to every backend but those that take them so, as Anthropic's API
     # does.
     # reasoning.signature drops the signature an Anthropic backend puts on its
-    # thinking, which Chat and Responses clients cannot carry, and the one a
-    # Messages client sends back to a Chat or Responses backend. store sends a
+    # thinking, and thinking it redacted, which Chat and Responses clients
+    # cannot carry, and what of it a Messages client sends back to a Chat or
+    # Responses backend. store sends a
     # request's store: true without it to a backend that keeps no completions,
     # such as a Messages backend; store: false needs no entry. tools.web_search
     # sends a request without its web search tool, OpenAI's hosted one that

@@ -1155,8 +1155,10 @@ typed `unsupported_capability` failure:
 
 Listing `reasoning.signature` in `global.router.allow_lossy_translation` lets
 these responses through: the Router drops the signature, keeps the reasoning
-text and reports the loss as `approximated`. The signature can't come back on
-later turns, so use this only with backends that don't need it, such as vLLM.
+text and reports the loss as `approximated`. A `redacted_thinking` block has no
+text and stays out. Neither comes back on later turns, so use this only with
+backends that don't need it, such as vLLM, or where [the client carries
+it](#reasoning-that-the-client-carries).
 
 A Messages client sends that thinking back, signature included, on every
 later turn. When a session an `anthropic` backend answered moves to a Chat
@@ -1171,7 +1173,8 @@ The same setting lets these requests through:
 
 - **Text kept.** Such a backend receives each thinking block's text without
   its signature, unless it [refuses reasoning in a
-  history](#reasoning-in-the-history-of-a-chat-backend).
+  history](#reasoning-in-the-history-of-a-chat-backend). A `redacted_thinking`
+  block stays out.
 - **Reported.** `x-vsr-warnings` reports an `approximated` diagnostic for
   `reasoning.signature`.
 - **Anthropic backends are unaffected.** An `anthropic` backend, as the

@@ -589,7 +589,7 @@ Router 会让这类文本保持为文本。对于 Router 拥有其自身分词�
 - **非流式请求**把该失败作为响应收到。
 - **流式请求**在流的中途收到它，即在响应头和之前的增量之后，因为签名只随推理增量一起到达编码器。
 
-在 `global.router.allow_lossy_translation` 中列出 `reasoning.signature` 可以让这些响应通过：Router 丢弃签名，保留推理文本，并把这一损失报告为 `approximated`。签名无法在之后的轮次中带回，因此只应在不需要它的后端（例如 vLLM）上使用。
+在 `global.router.allow_lossy_translation` 中列出 `reasoning.signature` 可以让这些响应通过：Router 丢弃签名，保留推理文本，并把这一损失报告为 `approximated`。`redacted_thinking` 块没有文本，会被省略。两者都不会在之后的轮次中带回，因此只应在不需要它们的后端（例如 vLLM）上使用，或者在[由客户端携带](#reasoning-that-the-client-carries)时使用。
 
 Messages 客户端会在之后的每个轮次中把该 thinking（包括签名）发回。当由 `anthropic` 后端作答的会话转到 Chat Completions 或 Responses 后端时，请求会在路由之前以 `unsupported_capability` 失败，消息中指出第一个签名块：
 
@@ -599,7 +599,7 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 
 同一设置可以让这些请求通过：
 
-- **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名；[拒绝历史中推理内容](#reasoning-in-the-history-of-a-chat-backend)的后端除外。
+- **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名；[拒绝历史中推理内容](#reasoning-in-the-history-of-a-chat-backend)的后端除外。`redacted_thinking` 块会被省略。
 - **会被报告。** `x-vsr-warnings` 为 `reasoning.signature` 报告一条 `approximated` 诊断。
 - **Anthropic 后端不受影响。** `anthropic` 后端（无论作为决策的选择还是回退候选）仍会收到签名。
 - **Looper 决策连文本一起丢弃。** Fusion 或 ReMoM 等 Looper 决策发给其模型的对话不含 thinking 块。它为 `reasoning.signature` 报告一条 `dropped` 诊断。
