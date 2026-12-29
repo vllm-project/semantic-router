@@ -48,6 +48,9 @@ identity; those are embedded build metadata.
   entry only prices a custom model whose backend calls that ID on that
   provider's own host; it is never a model, so it needs no card or
   evaluations and is not listed or selectable. Credential-bearing headers are forbidden here.
+  A provider's `unsupported_capabilities` declares request fields or roles its
+  API cannot accept; models using it inherit those defaults, which their own
+  `unsupported_capabilities` list can extend.
 - `models/single/`: intrinsic facts for physical models, grouped by creator.
 - `models/virtual/`: recipe-backed logical model identities and role contracts.
 - `reasoning-families.yaml`: reusable request projections for reasoning knobs.

@@ -4,20 +4,32 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from recipe_lab.core.loop_evidence import check, component, digest, sha
+from recipe_lab.core import workset
+from recipe_lab.core.loop_evidence import (
+    AGENT_BUDGET_STOPS,
+    RECEIPT_STOPS,
+    check,
+    component,
+    digest,
+    sha,
+)
+from recipe_lab.evidence import execution_usage
 from recipe_lab.evidence.schedule import (
     canonical,
     decision,
     parse,
     protocol,
     replay_attempts,
+    trial_tasks,
 )
 
 
-def pinned_episode_file(row, task, filename):
+def pinned_episode_file(row, task, filename, *, optional=False):
     check(row["split"] == "dev", "observations require development measurements")
     suffix = ("runs", task, row["arm"], "main", filename)
     files = [Path(name) for name in row["evidence"] if Path(name).parts[-5:] == suffix]
+    if optional and not files:
+        return None
     check(len(files) == 1, f"expected one development {filename}")
     raw = files[0].read_bytes()
     check(digest(raw) == row["evidence"][str(files[0])], f"changed {filename}")
@@ -36,9 +48,34 @@ def requests_and_terminal(row, task):
     check(dispatch and dispatch.keys() == response.keys(), "unpaired call receipt")
     result = parse(pinned_episode_file(row, task, "result.json"))
     outcome = row["cases"][task]
+    grade = result.get("grade")
+    if outcome.get("grade_status") in (
+        "not_run_no_submission",
+        "not_run_residual_patch",
+    ):
+        stop_matches = result["termination"] in AGENT_BUDGET_STOPS
+        if "terminal_class" in outcome:
+            end = parse(pinned_episode_file(row, task, "execution-end.json"))
+            proof = pinned_episode_file(row, task, "unsubmitted.json")
+            stop_matches = (
+                result.get("submitted") is False
+                and result["termination"] in RECEIPT_STOPS
+                and digest(proof) == end["unsubmitted_proof_sha256"]
+                and parse(proof)["classification"] == outcome["terminal_class"]
+            )
+        agrees = (
+            grade is None
+            and outcome["correct"] is False
+            and result.get("submitted", False) is False
+            and stop_matches
+        )
+    elif row.get("format") == "routed":
+        # The independent score is bound to the result hash, not embedded in it.
+        agrees = grade is None
+    else:
+        agrees = isinstance(grade, dict) and grade.get("correct") is outcome["correct"]
     check(
-        result["termination"] == outcome["termination"]
-        and result["grade"]["correct"] is outcome["correct"],
+        result["termination"] == outcome["termination"] and agrees,
         "development result disagrees with measurement",
     )
     call = next(reversed(dispatch))
@@ -70,6 +107,8 @@ def requests_and_terminal(row, task):
         "reasoning_tokens": token_count(details, "reasoning_tokens"),
         "upstream_request_limits": None,
     }
+    if "terminal_class" in outcome:
+        terminal["terminal_class"] = outcome["terminal_class"]
     return dispatch, response, terminal
 
 
@@ -79,7 +118,21 @@ def token_count(obj, key):
 
 
 def output_limit_symptom(strict, terminal):
-    return strict is False and terminal["termination"] == "native_output_limit"
+    return strict is False and terminal["termination"] in (
+        "native_output_limit",
+        "max_tokens",
+    )
+
+
+def unchanged_body(request):
+    body = request.get("body_sha256_in")
+    if (
+        isinstance(body, str)
+        and re.fullmatch("[0-9a-f]{64}", body)
+        and request.get("body_sha256_sent") == body
+    ):
+        return body
+    return None
 
 
 def route_receipt(ledger, item):
@@ -98,12 +151,7 @@ def route_receipt(ledger, item):
             model = reply.get("selected_model")
         if model:
             selected[model] += 1
-        body = req.get("body_sha256_in")
-        if (
-            isinstance(body, str)
-            and re.fullmatch("[0-9a-f]{64}", body)
-            and req.get("body_sha256_sent") == body
-        ):
+        if body := unchanged_body(req):
             by_body[body].append(model)
     return (
         {
@@ -142,6 +190,8 @@ def actual_observations(ledger, history, tasks):
             routes[task, rep][role] = bodies
         else:
             row["invalid_reason"] = item["reason"]
+            if "interruption" in item["evidence"]:
+                row["infrastructure_interruption"] = True
         results[task]["attempts"].append(row)
     for (task, rep), roles in sorted(routes.items()):
         if roles.keys() != {"baseline", "candidate"}:
@@ -173,13 +223,51 @@ REOPEN = {
     "revise": "Use observed decisions and paired times to choose a new edit or an informative repeat.",
     "drop": "Reopen with a changed guard mechanism or a repeat that can discriminate the proposed explanation.",
     "no observed target predicate change": "Collect a relevant development prefix or test a different action.",
+    "insufficient target prefix coverage": "Supply verifiable target request evidence for the unknown predicate values.",
     "episode budget exhausted before complete pairs": "Register more budget for the missing pairs.",
+    "insufficient recovery budget": "Re-enroll with an explicit infrastructure reserve.",
+    "incomplete promotion evidence": "Supply comparable evidence for the promotion guards.",
+    "incomplete declared baseline evidence": "Collect comparable evidence for all declared objectives.",
     "the fresh guard baseline did not reproduce": "Reproduce guard baseline success before retesting the edit.",
     "opposite paired quality outcomes at equal pass counts": "Repeat the affected tasks before using latency to advance the candidate.",
     "paired strict regression within repeats": "Repeat the affected task pairs before using an aggregate pass or latency gain.",
 }
 
 
+def explanation_class(summary):
+    """Map one completed decision to the coarse explanation used by case cards."""
+    status, reason = summary.get("decision"), summary.get("reason") or ""
+    if status == "drop":
+        task = summary.get("regressed_task")
+        if task:
+            return (
+                "guard_regression"
+                if task == summary.get("guard_task")
+                else (
+                    "target_regression"
+                    if task == summary.get("target_task")
+                    else "task_regression"
+                )
+            )
+        if "guard" in reason:
+            return "guard_regression"
+        if "target" in reason:
+            return "target_regression"
+    if status == "defer":
+        for prefix, name in (
+            ("no observed target predicate change", "no_observed_change"),
+            ("insufficient target prefix coverage", "missing_prefix_evidence"),
+            ("episode budget exhausted", "budget_exhausted"),
+            ("the fresh guard baseline", "guard_not_reproduced"),
+            ("fresh guard baseline", "guard_not_reproduced"),
+            ("opposite paired quality outcomes", "unstable_pairs"),
+        ):
+            if reason.startswith(prefix):
+                return name
+    return "other" if status in ("drop", "defer") else None
+
+
+@workset.operation("summary")
 def summarize(ledger, card_path):
     raw_card = card_path.read_bytes()
     study = component(parse(raw_card)["study"])
@@ -193,7 +281,7 @@ def summarize(ledger, card_path):
         )
     card, card_hash, signature, parent = protocol(ledger, card_path)
     check(card_hash == digest(raw_card), "experiment card changed during readback")
-    tasks = (card["guard_task"], card["target_task"])
+    tasks = trial_tasks(card)
     result = {
         "schema": "recipe-lab-decision-summary-v1",
         "study": study,
@@ -221,6 +309,27 @@ def summarize(ledger, card_path):
             for t in tasks
         },
     }
+    if card["schema"] == "recipe-lab-schedule-v3":
+        result["mode"] = card["mode"]
+        result["tree_node"] = card["tree_node"]
+        result["allocator_receipt"] = card["allocator_receipt"]
+        result["allocator_receipt_sha256"] = digest(
+            canonical(card["allocator_receipt"]).encode()
+        )
+        if "prediction_detail" in card:
+            result["prediction_detail_sha256"] = digest(
+                canonical(card["prediction_detail"]).encode()
+            )
+            result["prediction_detail"] = card["prediction_detail"]
+        else:
+            result["prediction_detail_absent"] = True
+        for key in ("rules_out", "reopen_if"):
+            if key in card:
+                result[key] = card[key]
+        if "measurement" in card:
+            result["measurement_sha256"] = digest(
+                canonical(card["measurement"]).encode()
+            )
     if state is None or "enrollment" not in state:
         check(
             not state or not state["attempts"],
@@ -234,9 +343,42 @@ def summarize(ledger, card_path):
     else:
         sha(state["enrollment"])
         history = replay_attempts(ledger, card, signature, parent, state)
-        plan = decision(card, signature, history)
+        from recipe_lab.search.baselines import schedule_context  # noqa: PLC0415
+
+        result.update(
+            schedule_context(
+                ledger, card, parent, history, signature["candidate_sha256"]
+            )
+        )
+        plan = decision(
+            card,
+            signature,
+            history,
+            feedback=result,
+            legacy_prefix_reason="prefix_diagnostics_version" not in state,
+        )
+        if "_recovery" in card:
+            from recipe_lab.evidence import recovery  # noqa: PLC0415
+
+            recovery.apply_costs(plan, state, card["_recovery"])
+            result["recovery"] = plan["recovery"]
+        if "regressed_task" in plan:
+            result["regressed_task"] = plan["regressed_task"]
+        if "objective_reward" in plan:
+            result["objective_reward"] = plan["objective_reward"]
+        if "target_prefix_coverage" in plan:
+            result["target_prefix_coverage"] = plan["target_prefix_coverage"]
         status = plan["status"]
         result.update(decision=status, complete=status != "run")
+        if status != "run" and "completed_after_record" in state:
+            result["completed_after_record"] = state["completed_after_record"]
+            result["completed_at_ns"] = state["completed_at_ns"]
+        result["execution_usage"] = {
+            role: execution_usage.summarize(
+                item for item in history if item["role"] == role
+            )
+            for role in ("baseline", "candidate")
+        }
         result["cost"] = {
             k: plan[k]
             for k in (
@@ -249,16 +391,25 @@ def summarize(ledger, card_path):
         }
         if status == "run":
             result["next_action"] = (
-                "Finish the scheduled paired development comparison."
+                "Finish the scheduled development comparison."
+                if result.get("reused_parent")
+                else "Finish the scheduled paired development comparison."
             )
         else:
             result.update(
                 reason=plan["reason"],
                 next_action=plan.get("consequence", plan["reason"]),
             )
+            result["explanation_class"] = explanation_class(result)
+            if plan.get("within_noise"):
+                result["within_noise"] = True
             if "repeat_tasks" in plan:
                 result["repeat_tasks"] = plan["repeat_tasks"]
             result["by_task"] = actual_observations(ledger, history, tasks)
+            for row in card.get("_cohort", {}).get("reference") or ():
+                result["by_task"][row["task"]]["parent_reference"] = {
+                    key: row[key] for key in ("strict", "seconds", "controls_sha256")
+                }
             if any(
                 output_limit_symptom(attempt["strict"], attempt["terminal"])
                 for stats in result["by_task"].values()

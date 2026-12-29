@@ -477,7 +477,7 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 			summary.Cache.ReadTokens += read
 			summary.Cache.WriteTokens += write
 			pricing := r.sessionTurnPricing(record.SelectedModel)
-			summary.Cache.SavingsUSD += float64(read) * (pricing.PromptPer1M - pricing.CachedInputPer1M) / 1e6
+			summary.Cache.SavingsUSD += float64(read) * (pricing.PromptPer1M - pricing.EffectiveCachedInputPer1M()) / 1e6
 		}
 		if index > 0 {
 			previous := view.Turns[index-1].Step
@@ -651,7 +651,7 @@ func (r *OpenAIRouter) routingMemoryCost(model string, group []routerreplay.Rout
 		}
 		prompt, cached, written, output := replayTokens(record.PromptTokens), replayTokens(record.CachedPromptTokens), replayTokens(record.CacheWriteTokens), replayTokens(record.CompletionTokens)
 		cost.Uncached += float64(max(prompt-cached-written, 0)) * pricing.PromptPer1M / 1e6
-		cost.CacheRead += float64(cached) * pricing.CachedInputPer1M / 1e6
+		cost.CacheRead += float64(cached) * pricing.EffectiveCachedInputPer1M() / 1e6
 		cost.CacheWrite += float64(written) * write / 1e6
 		cost.Output += float64(output) * pricing.CompletionPer1M / 1e6
 	}

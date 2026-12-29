@@ -20,7 +20,8 @@ from manual_ci import (
 )
 
 PAGE_SIZE = 100
-HANDOFF_CONTRACTS = frozenset({"core", "cli-unit"})
+HANDOFF_COMPONENTS = frozenset({"cli-unit", "model-runtime"})
+HANDOFF_CONTRACTS = HANDOFF_COMPONENTS | {"core"}
 ARTIFACT_ERRORS = (
     ManualCIError,
     KeyError,
@@ -77,6 +78,8 @@ def select_receipts(plan: dict, previous: dict, receipts: list[dict]) -> list[di
         if len(matches) != 1:
             continue
         receipt = matches[0]
+        if not isinstance(receipt.get("evidence"), dict):
+            continue
         try:
             # Rebuild through the existing evidence validator, requiring hosted
             # Actions observations and exact receipt identity, not just success.
@@ -148,7 +151,7 @@ def previous_receipts(
                         receipt = json.loads(archive.read(entry))
                         if isinstance(receipt, dict) and (
                             sources is None
-                            or receipt.get("id") == sources[artifact["name"]]
+                            or receipt.get("id") in sources[artifact["name"]]
                         ):
                             receipts.append(receipt)
         if len(artifacts) < PAGE_SIZE:
@@ -204,13 +207,13 @@ def capture_receipt_handoff(client, record: dict) -> dict | None:
         "core" in scheduled
         and "CI / Tests / Components / Router / Router Contracts" in passed
     ):
-        sources["ci-result-core"] = "core"
+        sources["ci-result-core"] = {"core"}
+    components = scheduled & HANDOFF_COMPONENTS
     for batch in previous["component_batches"]:
         name = f"CI / Tests / Components ({batch['display_name']}) / Execute Contracts"
-        if name in passed and any(
-            row["id"] == "cli-unit" for row in batch["verifications"]
-        ):
-            sources[f"ci-result-components-{batch['id']}"] = "cli-unit"
+        contracts = components.intersection(row["id"] for row in batch["verifications"])
+        if name in passed and contracts:
+            sources[f"ci-result-components-{batch['id']}"] = contracts
     if not sources:
         return None
     # Qualifying receipts are checked again against the current Plan by the reader.
@@ -299,7 +302,8 @@ def controller_receipts(
 
 def reuse_automatic_results(
     plan: dict, output: Path, *, client=None, environ=None, authorization_sources=()
-) -> None:
+) -> str | None:
+    """Stage Gate receipts and return the optional Model Runtime receipt digest."""
     from ci_plan import component_batches, digest  # noqa: PLC0415
     from execution_batches import (  # noqa: PLC0415
         e2e_batches,
@@ -331,8 +335,9 @@ def reuse_automatic_results(
             or run.get("head_sha") != event["pull_request"]["head"]["sha"]
             or env.get("GITHUB_SHA") != plan["source_sha"]
         ):
-            return
+            return None
         receipts = []
+        model_digest = None
         if authorization_sources and HANDOFF_CONTRACTS.intersection(
             row["id"] for row in plan["verifications"]
         ):
@@ -341,10 +346,20 @@ def reuse_automatic_results(
             )
             if receipts:
                 print("Loaded validated CI receipts from the trusted /ci run handoff.")
+            # Only the controller checked the producer job in the previous attempt.
+            # Pass its test evidence to the worker, outside the Gate's *.json set.
+            for receipt in receipts:
+                if receipt["id"] == "model-runtime":
+                    directory = output / "model-runtime"
+                    directory.mkdir(parents=True, exist_ok=True)
+                    (directory / "evidence.json").write_text(
+                        json.dumps(receipt["evidence"])
+                    )
+                    model_digest = digest(receipt)
         if not receipts:
             candidates = run_artifacts(client, repo, run_id, "ci-plan")
             if len(candidates) != 1:
-                return
+                return None
             previous = read_artifact(
                 client, repo, candidates[0], "plan.json", PLAN_LIMIT
             )
@@ -354,9 +369,11 @@ def reuse_automatic_results(
     except ARTIFACT_ERRORS:
         # Cache availability must never weaken qualification or block execution.
         print("::notice::Prior CI receipts unavailable; executing automatic checks.")
-        return
+        return None
+    # A previous receipt cannot cover the current attempt's fresh install.
+    receipts = [receipt for receipt in receipts if receipt["id"] != "model-runtime"]
     if not receipts:
-        return
+        return model_digest
     output.mkdir(parents=True, exist_ok=True)
     for receipt in receipts:
         # Contracts, not archive paths, own these filenames.
@@ -371,6 +388,7 @@ def reuse_automatic_results(
         {key: value for key, value in plan.items() if key != "plan_sha256"}
     )
     print(f"Reusing {len(receipts)} validated automatic CI receipts from this PR run.")
+    return model_digest
 
 
 def main() -> None:

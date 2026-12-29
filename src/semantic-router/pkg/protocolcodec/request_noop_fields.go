@@ -1,6 +1,7 @@
 package protocolcodec
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"sort"
@@ -31,6 +32,14 @@ var noOpRequestValues = map[string]struct {
 		func(value json.RawMessage) bool { return jsonStringIn(value) },
 		"an end-user identifier for the provider's abuse monitoring is not model input",
 	},
+	"background": {
+		func(value json.RawMessage) bool { return bytes.Equal(bytes.TrimSpace(value), []byte("false")) },
+		"background false asks for the synchronous response a backend returns without the field",
+	},
+	"top_logprobs": {
+		jsonNumberIsZero,
+		"zero top_logprobs asks for no log probabilities, which a backend returns without the field",
+	},
 }
 
 // dropNoOpRequestFields clears each field whose value is a no-op and returns
@@ -58,4 +67,10 @@ func appendNoOpFieldOmissions(diagnostics *llmprotocol.Diagnostics, policy llmpr
 func jsonStringIn(value json.RawMessage, allowed ...string) bool {
 	var text string
 	return json.Unmarshal(value, &text) == nil && (len(allowed) == 0 || slices.Contains(allowed, text))
+}
+
+// jsonNumberIsZero reports whether value is the JSON number zero.
+func jsonNumberIsZero(value json.RawMessage) bool {
+	var number *float64
+	return json.Unmarshal(value, &number) == nil && number != nil && *number == 0
 }

@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
 // RouterSessionStateStore is an optional shared backing store for protection state.
@@ -71,28 +69,23 @@ func NewRedisRouterSessionStateStore(
 	if config.Address == "" {
 		return nil, fmt.Errorf("redis router session store address is required")
 	}
-	timeout := config.Timeout
-	if timeout <= 0 {
-		timeout = 50 * time.Millisecond
-	}
-	prefix := config.KeyPrefix
-	if prefix == "" {
-		prefix = "vsr:router-session:v1:"
-	}
-	client := redis.NewClient(&redis.Options{
+	timeout := config.storeTimeout()
+	return NewRedisRouterSessionStateStoreWithClient(redis.NewClient(&redis.Options{
 		Addr:         config.Address,
 		Password:     config.Password,
 		DB:           config.Database,
 		DialTimeout:  timeout,
 		ReadTimeout:  timeout,
 		WriteTimeout: timeout,
-	})
-	return &redisRouterSessionStore{
-		client:    client,
-		timeout:   timeout,
-		ttl:       config.TTL,
-		keyPrefix: prefix,
-	}, nil
+	}), config)
+}
+
+// storeTimeout is how long one call to the store may take.
+func (config RedisRouterSessionStoreConfig) storeTimeout() time.Duration {
+	if config.Timeout <= 0 {
+		return 50 * time.Millisecond
+	}
+	return config.Timeout
 }
 
 // NewRedisRouterSessionStateStoreWithClient creates the state store on a
@@ -106,14 +99,12 @@ func NewRedisRouterSessionStateStoreWithClient(
 	if client == nil {
 		return nil, fmt.Errorf("redis router session store client is required")
 	}
-	timeout := config.Timeout
-	if timeout <= 0 {
-		timeout = 50 * time.Millisecond
-	}
+	timeout := config.storeTimeout()
 	prefix := config.KeyPrefix
 	if prefix == "" {
 		prefix = "vsr:router-session:v1:"
 	}
+	client.AddHook(&storeRest{client: client, timeout: timeout, every: storeRestFor})
 	return &redisRouterSessionStore{client: client, timeout: timeout, ttl: config.TTL, keyPrefix: prefix}, nil
 }
 
@@ -226,7 +217,9 @@ func persistRouterSessionState(sessionID string) {
 		return
 	}
 	defer release()
-	snapshot, ok := GetRouterSessionSnapshot(sessionID, time.Now())
+	// Write what this Router just recorded. Reading the session as others see it
+	// here would drop that for a later turn another Router has stored.
+	snapshot, ok := routerSessionSnapshot(sessionID, time.Now(), true, false)
 	if !ok {
 		return
 	}
@@ -271,10 +264,7 @@ func saveRouterSessionSnapshot(store RouterSessionStateStore, snapshot RouterSes
 	// path is the fallback for stores without that capability.
 	if merger, ok := store.(RouterSessionStateMerger); ok {
 		if err := merger.Merge(snapshot, routerMemoryTTL); err != nil {
-			logging.ComponentWarnEvent("router", "session_state_merge_failed", map[string]interface{}{
-				"session_id": snapshot.SessionID,
-				"error":      err.Error(),
-			})
+			warnStoreFailed("session_state_merge_failed", err, map[string]interface{}{"session_id": snapshot.SessionID})
 		}
 		return
 	}
@@ -324,17 +314,28 @@ func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string,
 // newerSharedRouterSessionSnapshot is the shared store's snapshot of the
 // session when another Router recorded a turn after this one last did, so a
 // session whose requests reach several Routers holds the step its last turn
-// was served with. With mutate it replaces this Router's entry.
+// was served with. An answer that settles late adds usage without a later turn
+// or time, so higher token totals count as newer too. With mutate the snapshot
+// goes into this Router's entry, and the result also holds what this Router
+// recorded alone, such as a turn during the read or the outcome window of its
+// policy.
 func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
 	shared, ok := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
-	if !ok || (shared.TurnCount <= local.TurnCount && !shared.LastSeen.After(local.LastSeen)) {
+	later := shared.TurnCount > local.TurnCount || shared.LastSeen.After(local.LastSeen)
+	moreUsage := shared.CumulativePromptTokens > local.CumulativePromptTokens || shared.CumulativeCompletionTokens > local.CumulativeCompletionTokens
+	if !ok || (!later && !moreUsage) {
 		return RouterSessionSnapshot{}, false
 	}
-	if mutate {
+	switch {
+	case mutate:
 		s := globalRouterSessionMemory
 		s.mu.Lock()
-		s.replaceSessionLocked(shared, now, shared.LastSeen)
+		shared, _ = s.hydrateLocked(shared, now)
 		s.mu.Unlock()
+	case !later:
+		// This Router's turn can be the later one, so only the facts are added to it.
+		shared = mergeRouterSessionSnapshots(shared, local)
+		shared.IdleFor = local.IdleFor
 	}
 	return shared, true
 }

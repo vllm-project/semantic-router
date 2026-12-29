@@ -26,6 +26,56 @@ recipes:
 	}
 }
 
+// A provider's unsupported capabilities apply by default; a model's explicit
+// list composes with them without changing another provider's behavior.
+func TestProviderUnsupportedCapabilitiesAreModelDefaults(t *testing.T) {
+	cfg, err := ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - name: mistral-model
+      backend_refs:
+        - provider: mistral
+    - name: openai-model
+      backend_refs:
+        - provider: openai
+    - name: explicit-model
+      unsupported_capabilities: [sampling_min_p]
+      backend_refs:
+        - provider: openai
+    - name: mistral-explicit-model
+      unsupported_capabilities: [sampling_min_p]
+      backend_refs:
+        - provider: mistral
+recipes:
+  - name: default
+`))
+	if err != nil {
+		t.Fatalf("ParseYAMLBytes returned error: %v", err)
+	}
+	for _, test := range []struct {
+		model string
+		want  []string
+	}{
+		{model: "mistral-model", want: []string{"developer_role"}},
+		{model: "openai-model"},
+		{model: "explicit-model", want: []string{"sampling_min_p"}},
+		{model: "mistral-explicit-model", want: []string{"sampling_min_p", "developer_role"}},
+	} {
+		got := cfg.ModelConfig[test.model].UnsupportedCapabilities
+		if len(got) != len(test.want) {
+			t.Errorf("%s unsupported capabilities = %v, want %v", test.model, got, test.want)
+			continue
+		}
+		for index, capability := range test.want {
+			if got[index] != capability {
+				t.Errorf("%s unsupported capabilities = %v, want %v", test.model, got, test.want)
+				break
+			}
+		}
+	}
+}
+
 func TestOperatorModelCardCapabilitiesAreDeclared(t *testing.T) {
 	cfg, err := ParseYAMLBytes([]byte(`
 version: v0.5
