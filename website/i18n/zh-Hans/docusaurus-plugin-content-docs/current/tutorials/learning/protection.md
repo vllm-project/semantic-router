@@ -361,10 +361,18 @@ switch if proposal_gain >= switch_margin + stability_weight * switch_cost
 
 所有权锁（防护处于 `apply` 模式且存在所配置的身份时）：
 
-- **超出模型池：** 如果硬性锁的之前模型不在已准入的模型池中，返回 `503`，而不是转移所有权或强制使用该模型。
+- **不透明的提供方状态**始终绑定在创建它的模型上。当该模型不在已准入的模型池中时，请求得到 `503`，而不是换用另一个模型。
 - **Responses 历史**在 Router 把它展开为完整的无状态请求后就变为可迁移；仅保留的 `previous_response_id` 不会产生锁。未知的 response ID 会在历史查找时失败，早于选择。
-- **进行中的工具循环**在对话仍停留在准入该循环的决策上时会加锁。当分类转到另一个决策时，锁会释放，新决策从自己的候选中路由，追踪记录为 `decision_drift`。启用 [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns) 时，工具轮次不会再次分类，因此除非工具结果守卫标记了该轮次，其决策不会变化。
-- **不透明的提供方状态**始终绑定在创建它的模型上。
+- **进行中的工具循环**会保持它的模型，只要路由该轮次的决策仍把它作为候选：优先使用循环原来的推理强度；如果只剩下另一种强度，就使用那一种。启用 [`hold_decision_on_tool_turns`](#hold-the-decision-on-tool-turns) 时，工具轮次不会再次分类，因此除非工具结果守卫标记了该轮次，其决策不会变化。
+- **模型已不可用的工具循环会继续进行。** 客户端在每个请求中都会发送完整对话，因此另一个模型可以接手：决策从自己的候选中选择，此后循环保持在所选的模型上。Replay 在 `session_policy.loop_release` 中记录原因，日志事件为 `tool_loop_released`：
+
+  | `loop_release` | 路由该轮次的决策 |
+  | --- | --- |
+  | `candidate_not_listed` | 是循环自己的决策，但不再以循环的推理强度列出该模型，例如配方更新了版本 |
+  | `candidate_not_admitted` | 仍列出该模型，但它无法处理这个请求，例如工具结果带有图片，而模型只能读取文本 |
+  | `decision_drift` | 是另一个决策，且不包含循环的模型 |
+
+- **提示词超出循环模型的窗口时，循环不会换模型。** 客户端会收到 `context_length_exceeded`，在 Messages API 上则是 `prompt is too long: ...`，其中给出该模型的窗口，即使决策还列出了窗口更大的模型。智能体收到这个错误后会压缩对话，并继续使用原来的模型。Router 根据自己的[计数](../../installation/model-configuration#check-prompts-against-the-context-window)拒绝请求，配方设有候选要求时则根据[请求预算](../../api/router#request-budget-errors)；除此之外，无法计数的提示词（例如带有文件）会发给循环的模型，由它自己作答。
 
 ## 缓存经济性 {#cache-economics}
 

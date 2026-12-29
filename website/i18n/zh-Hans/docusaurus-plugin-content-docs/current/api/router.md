@@ -282,7 +282,7 @@ Chat Completions 还接受非流式助手回复和流式增量上的 Mistral 结
 | `model_not_found` | 404 | `invalid_request_error` | 请求指定的模型在本 Router 的任何监听器上都不提供：既不是入口名称、提供方模型，也不是 LoRA 适配器。消息与 OpenAI 的相同，即 ``The model `x` does not exist or you do not have access to it.``，OpenAI SDK 会把它读作未知模型。Anthropic Messages 客户端收到 `not_found_error`。 |
 | `model_not_allowed` | 403 | `permission_error` | 监听器的[模型允许列表](../installation/gateway-modes#model-allow-list)不包含 Router 在其他监听器上提供的某个模型。消息会指出该模型。 |
 | `no_route` | 400 | `invalid_request_error` | 没有匹配的决策，也没有适用的默认模型。配置了 `providers.defaults.model` 时，配方入口会回退到它。Looper 入口遵循同样的配方规则；它们的名称不会选择算法。 |
-| `context_length_exceeded` | 400 | `invalid_request_error` | Router 的计数表明请求超出了每个可能为其提供服务的模型的 `context_window_size` 附近的容差带（使用模型自身的分词器时为 3%，使用代理分词器时为 30%）：要么在信号旁、针对请求能到达的每个模型（这会取消仍在运行的信号），要么在决策之后、针对其候选。`param` 为 `messages`，消息与 OpenAI 的一样给出最宽的窗口和请求的估算计数：`This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages 客户端收到 `prompt is too long: 1100000 tokens > 1048576 maximum`。参见[上下文窗口检查](../installation/model-configuration#check-prompts-against-the-context-window)。[请求预算检查](#request-budget-errors)也会回答同一错误码。 |
+| `context_length_exceeded` | 400 | `invalid_request_error` | Router 的计数表明请求超出了每个可能为其提供服务的模型的 `context_window_size` 附近的容差带（使用模型自身的分词器时为 3%，使用代理分词器时为 30%）：要么在信号旁、针对请求能到达的每个模型（这会取消仍在运行的信号），要么在决策之后、针对其候选。`param` 为 `messages`，消息与 OpenAI 的一样给出最宽的窗口和请求的估算计数：`This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages 客户端收到 `prompt is too long: 1100000 tokens > 1048576 maximum`。工具循环超出[它所保持的模型](../tutorials/learning/protection#guards)的窗口时，也会收到该错误，其中给出该模型的窗口，即使决策还列出了窗口更大的模型。参见[上下文窗口检查](../installation/model-configuration#check-prompts-against-the-context-window)。[请求预算检查](#request-budget-errors)也会回答同一错误码。 |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | 请求的输出超过配置的模型上限。参见[请求预算错误](#request-budget-errors)。 |
 | `overloaded` | 429 | `rate_limit_error` | 由于决策模型过载，无法读取请求的防护规则，且 `global.model_catalog.on_signal_overload` 为 `retry`。要么只有在过载时失败关闭的规则拒绝该请求，要么一条无法读取的规则会拒绝它，即使这条规则是失败开放的。Anthropic Messages 客户端收到 `529` 和 `overloaded_error`。响应带有 `Retry-After` 和 `x-vsr-warnings: guard_overloaded`。参见[决策模型过载时](../system-one/deploy/performance#when-the-decision-model-is-overloaded)。 |
 | `decision_unresolved` | 503 | `server_error` | 由于决策所需的某个信号不可用，且其 `rules.on_unknown` 为 `fail_request`，该决策无法被评估。`x-vsr-trace` 的 `on_unknown` 成员会指出该决策。 |
@@ -307,6 +307,8 @@ Router 生成的即时响应保留 Envoy 支持的 HTTP 状态码。不受支持
 | --- | --- |
 | `context_length_exceeded` | 准备好的输入和请求的输出放不下。 |
 | `max_output_tokens_exceeded` | 请求的输出超过配置的模型上限。 |
+
+Anthropic 的错误信封没有错误码字段，因此 `context_length_exceeded` 在那里的消息以 `prompt is too long:` 开头，智能体见到这几个词就会压缩对话。
 
 在派发之前，路由器会把准备好的输入及其输出预留与所选模型的窗口进行比较。自动输出使用脱敏之后的最终 vLLM 渲染结果。确认的溢出可以按选择器的排序，在同一决策中选择另一个合格的模型。固定的模型保持固定。处于本地分词器不确定性容差带附近时，由后端决定请求是否放得下。
 
