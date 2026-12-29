@@ -238,7 +238,9 @@ func merge(into map[string]any, raw json.RawMessage) {
 }
 
 // ReadChat reads a Chat Completions reply as OpenAI's SDK and OpenCode's own
-// reader do (packages/ai/src/protocols/openai-chat.ts at v2.6.6).
+// reader do (packages/ai/src/protocols/openai-chat.ts at v2.6.6), and takes
+// several tool calls in one chunk for a fault: Antigravity 1.6.5 makes the
+// first alone and doesn't say so.
 func ReadChat(body []byte, stream bool) *Reply {
 	reply := &Reply{}
 	if stream {
@@ -317,6 +319,9 @@ func (reply *Reply) completionOf(events []event) []byte {
 			add("reasoning_content", delta["reasoning_content"])
 			if finish != "" && (len(list(delta["tool_calls"])) > 0 || text(delta["content"]) != "") {
 				reply.fault("content after the finish reason: %s", next.data)
+			}
+			if sent := len(list(delta["tool_calls"])); sent > 1 {
+				reply.fault("%d tool calls in one chunk", sent)
 			}
 			calls = reply.callDeltas(calls, list(delta["tool_calls"]))
 			if given(choice["finish_reason"]) {

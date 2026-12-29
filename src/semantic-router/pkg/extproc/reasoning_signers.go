@@ -151,7 +151,10 @@ func (record reasoningRecord) lastInView(ctx *RequestContext) string {
 	if format, _ := responseWireFormats(ctx); format != llmprotocol.AnthropicMessagesV1 || ctx.responseGroundingRequest == nil {
 		return ""
 	}
-	messages := ctx.responseGroundingRequest.Messages
+	return record.newestOwn(ctx.responseGroundingRequest.Messages)
+}
+
+func (record reasoningRecord) newestOwn(messages []llmprotocol.Message) string {
 	newest := newestReply(messages)
 	for index, message := range slices.Backward(messages) {
 		for _, content := range slices.Backward(message.Content) {
@@ -183,23 +186,26 @@ func (r *OpenAIRouter) walkReasoning(ctx *RequestContext, messages []llmprotocol
 	walk := reasoningWalk{
 		record: record, turn: turnInProgress(messages), newest: newestReply(messages), binds: target == llmprotocol.AnthropicMessagesV1,
 	}
-	if !walk.binds {
-		return walk
-	}
-	for _, message := range slices.Backward(messages[walk.newest:]) {
-		if parts := message.Content; message.Role == llmprotocol.RoleAssistant && len(parts) > 0 {
-			if id := unsignedPartID(ctx, parts[len(parts)-1]); id != "" {
-				walk.before, _ = record.read(id, true)
-			}
-			break
-		}
+	if id := endOfNewestReply(ctx, messages); walk.binds && id != "" {
+		walk.before, _ = record.read(id, true)
 	}
 	return walk
 }
 
+// endOfNewestReply is the unsignedPartID of the last part of the history's
+// newest reply.
+func endOfNewestReply(ctx *RequestContext, messages []llmprotocol.Message) string {
+	for _, message := range slices.Backward(messages[newestReply(messages):]) {
+		if parts := message.Content; message.Role == llmprotocol.RoleAssistant && len(parts) > 0 {
+			return unsignedPartID(ctx, parts[len(parts)-1])
+		}
+	}
+	return ""
+}
+
 // leavesOut reports whether the model does not get content back: reasoning of
-// an earlier turn that another model signed, or of its own that was not in
-// view when it wrote something later in the history.
+// an earlier turn that another model signed, or of its own that was not in view
+// when it wrote something later in the history.
 func (walk *reasoningWalk) leavesOut(index int, content llmprotocol.Content) bool {
 	signature := reasoningSignature(content)
 	if signature == "" {
@@ -218,21 +224,28 @@ func (walk *reasoningWalk) leavesOut(index int, content llmprotocol.Content) boo
 }
 
 // projectReasoningSigners sends model the request without the signed reasoning
-// it does not take back. An assistant turn left with no content goes too.
+// it does not take back.
 func (r *OpenAIRouter) projectReasoningSigners(ctx *RequestContext, request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
 	record, ok := r.reasoningRecordFor(ctx, model)
 	if !ok {
 		return request
 	}
-	var messages []llmprotocol.Message
 	walk := r.walkReasoning(ctx, request.Messages, record, target)
+	return withoutReplyContent(request, walk.leavesOut)
+}
+
+// withoutReplyContent is the request without what leavesOut says of the
+// replies in it, which it asks from the newest content to the oldest. An
+// assistant turn left with no content goes too.
+func withoutReplyContent(request llmprotocol.Request, leavesOut func(index int, content llmprotocol.Content) bool) llmprotocol.Request {
+	var messages []llmprotocol.Message
 	for index, message := range slices.Backward(request.Messages) {
 		if message.Role != llmprotocol.RoleAssistant {
 			continue
 		}
 		contents := message.Content
 		for position, content := range slices.Backward(message.Content) {
-			if !walk.leavesOut(index, content) {
+			if !leavesOut(index, content) {
 				continue
 			}
 			if len(contents) == len(message.Content) {

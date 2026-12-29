@@ -300,6 +300,7 @@ const (
 	WarningSearchUnavailable  = "search_unavailable"
 	WarningHostedToolExecutor = "hosted_tool_executor"
 	WarningSignalFailed       = "signal_failed"
+	WarningThinkingLeftOut    = "thinking_left_out"
 	WarningFallback           = "fallback"
 	WarningProtocol           = "protocol"
 	WarningTruncated          = "truncated"
@@ -328,6 +329,7 @@ var warningCodes = []WarningCode{
 	{WarningSearchUnavailable, "No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`."},
 	{WarningHostedToolExecutor, "No candidate of the decision runs the hosted tool the request is made for, so a model of its `hosted_tool_executors` answered it, with the `model` and the `reason`."},
 	{WarningSignalFailed, "One or more routing signals failed or timed out at runtime during request classification; per-signal details stay in the replay record."},
+	{WarningThinkingLeftOut, "Blocks of thinking in the request's history are bound to another conversation, so the model answered without them, with the number of `blocks`. When the provider refused the request for them and the Router sent it again, `changed` names the part that differs from when they were written: `system`, `tools`, `messages` or `unknown`. The session's later answers have `remembered` in its place."},
 	{WarningFallback, "A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open."},
 	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},

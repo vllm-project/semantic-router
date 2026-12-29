@@ -66,6 +66,7 @@ var matrixBackends = []matrixBackend{
 	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini"},
 	{"gemini-id", "Gemini behind a gateway", agentmatrix.Gemini(agentmatrix.SignedID), "api_format: openai", "openai-compatible"},
 	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai", "deepseek"},
+	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai", "mistral"},
 }
 
 // matrixSiblings are other models of two of the vendors. They only begin a
@@ -95,6 +96,31 @@ var matrixEvents = []matrixEvent{
 		cell.loop(t, cell.backend, 1)
 		cell.loop(t, cell.backend, 1)
 	}},
+	{
+		name: "instructions inside",
+		fits: func(harness matrixHarness, _ matrixBackend) bool { return harness.reminds },
+		between: func(cell *matrixCell) {
+			cell.agent.history.remind(fmt.Sprintf("Instruction %d: commands that start with \"cat\" need no approval.", cell.replies))
+		},
+		run: func(t *testing.T, cell *matrixCell) { cell.loop(t, cell.backend, 1) },
+	},
+	{
+		// Only Anthropic's API has a place for a new tool that leaves the prompt
+		// before it as it was. Any other gets a longer list of tools.
+		name: "a tool arrives",
+		fits: func(harness matrixHarness, backend matrixBackend) bool {
+			return harness.late.name != "" && backend.provider == "anthropic"
+		},
+		between: func(cell *matrixCell) {
+			if cell.agent.shell != cell.agent.late {
+				cell.agent.offer()
+			}
+		},
+		run: func(t *testing.T, cell *matrixCell) {
+			cell.loop(t, cell.backend, 1)
+			cell.loop(t, cell.backend, 1) // which calls it
+		},
+	},
 	{name: "another model takes over", handover: true, run: func(t *testing.T, cell *matrixCell) {
 		cell.loop(t, cell.from, 1)
 		cell.faults = nil // those of the other model have cells of their own
@@ -106,7 +132,12 @@ type matrixEvent struct {
 	name string
 	// handover has the session begin on each other model in turn.
 	handover bool
-	run      func(t *testing.T, cell *matrixCell)
+	// fits says which harnesses and providers have the event, nil for all.
+	fits func(harness matrixHarness, backend matrixBackend) bool
+	// between is what the harness does before a step of the loop, once the
+	// results of the calls are in.
+	between func(cell *matrixCell)
+	run     func(t *testing.T, cell *matrixCell)
 }
 
 // matrixPlace is a cell's place in the matrix.
@@ -131,6 +162,9 @@ func matrixPlaces() []matrixPlace {
 	for _, harness := range matrixHarnesses {
 		for _, event := range matrixEvents {
 			for _, backend := range matrixBackends {
+				if event.fits != nil && !event.fits(harness, backend) {
+					continue
+				}
 				for _, from := range slices.Concat(matrixBackends, matrixSiblings) {
 					if event.handover != (from.model == backend.model) {
 						places = append(places, matrixPlace{harness, event, backend, from, true}, matrixPlace{harness, event, backend, from, false})

@@ -256,7 +256,7 @@ model is never passed over for one (see
 | Token logit bias (`logit_bias`) | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | Stop sequences | Supported | Not supported | Supported |
 | Native response or conversation state fields | Not supported | Supported | Not supported |
-| Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full |
+| Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Supported toward an `anthropic` backend; elsewhere opt-in sends tools in full |
 | Anthropic server tools, their result blocks and citations | Not supported | Not supported | Supported toward an `anthropic` or `anthropic-compatible` backend |
 
 This table describes codec representation, not model capability. For example,
@@ -530,27 +530,47 @@ providers:
 
 ### Deferred tool loading
 
-`tools[].defer_loading` asks the provider's tool search to load a tool on
-demand. The Messages format carries it, but the Router's protocol-neutral
-request has no field for it, so the Router rejects it at ingress with
-`unsupported_tools_defer_loading` whatever the backend format, Messages
-included. Claude Code sets it on its first call, retries without it, and then
-sends every tool definition on every call.
+A Messages client can change its request in the middle of a conversation
+without touching its start, which keeps the prompt cache and the model's earlier
+thinking valid:
 
-Listing `tools.defer_loading` in `global.router.allow_lossy_translation` keeps
-tool search on:
+- **`tools[].defer_loading`** declares a tool that the model doesn't see yet. A
+  `tool_reference` in the result of a tool search shows it to the model.
+- **`tool_addition` and `tool_removal`** blocks in a `role: "system"` message
+  offer a tool, by name or with its definition, or take one back.
+- **`clear_at: next_user_message`** ends a system message with the user's next
+  message.
 
-- **Tools in full.** The Router sends each deferred tool in full.
-- **References by name.** A `tool_reference` block in a tool result reaches the
-  backend as the tool's name.
-- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
-  `tools.defer_loading`.
+Claude Code uses the first two for its tool search and for MCP servers that
+connect late.
 
-A `tool_addition` block, which Claude Code puts in a `role: "system"` message
-when a deferred tool becomes available mid-conversation, adds the tool it
-defines to the request's tools, after the declared ones and once per name, on
-every backend format. The system message keeps its other blocks, and a message
-that held nothing else is left out.
+**A backend that takes them** gets them as the client sent them. That is
+`provider: anthropic`. For a gateway in front of Claude, say what it takes in the
+`capabilities` of the model:
+
+- `deferred_tools`: `defer_loading` and `tool_reference`. They need no beta header.
+- `mid_conversation_changes`: those, `tool_addition`, `tool_removal` and `clear_at`.
+  Anthropic refuses the tool changes without their beta header, so the gateway has
+  to pass on the client's `anthropic-beta`.
+
+**Any other backend** gets the tools the model can call at that point, each in
+full: tools added in the conversation behind the declared ones, a new definition
+in place of an earlier one, removed tools not at all. Sending deferred tools in
+full costs the context that deferring saves, so it needs the operator's consent:
+
+- **Without it,** the Router rejects a request with `defer_loading` with
+  `unsupported_tools_defer_loading`. If no model of the configuration takes
+  deferred tools, it does so before routing. Claude Code then retries without
+  the field and sends every tool definition on every call.
+- **With `tools.defer_loading` in `global.router.allow_lossy_translation`,** tool
+  search stays on. A `tool_reference` reaches the backend as the tool's name, and
+  `x-vsr-warnings` reports a `dropped` diagnostic for `tools.defer_loading`.
+
+A backend that can't end a system message keeps it in force, and
+`x-vsr-warnings` reports an `approximated` diagnostic for
+`messages[].clear_at`.
+
+A Responses client's `defer_loading` always needs the opt-in.
 
 ### Thinking whose prefix changed
 
@@ -565,6 +585,22 @@ gateway can refuse a request that has the field, so any other Messages backend
 gets the request without it, and `x-vsr-warnings` reports a `dropped` diagnostic
 for `thinking.block_binding`. See Anthropic's page on
 [prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks).
+
+When a backend refuses a thinking block for this reason, the Router sends the
+request to the same model once more, without the refused thinking and all
+thinking after it. It leaves the same blocks out of the session's later
+requests. Tool calls and their results stay.
+
+- **Reported.** `x-vsr-warnings` has `thinking_left_out` with the number of
+  blocks and the part that changed: `system`, `tools`, `messages` or `unknown`.
+  On the session's later answers it has `remembered` in place of the part.
+  `llm_thinking_left_out_total` counts the refusals.
+- **Not a fallback.** It needs no configuration and uses up no fallback
+  attempt. If the second try fails, the client gets that failure.
+- **Up to the client.** A client that sends `prefix_mismatch_behavior: error`
+  gets the refusal.
+- **Behind Envoy.** The refusal reaches the client, and the session's next
+  request goes to the backend without the thinking it had.
 
 ### Auto mode's classifier context
 
@@ -787,10 +823,11 @@ images, and the context window still decide which models can serve a request.
 
 ### Sampling controls a backend rejects
 
-Some backends reject a sampling control their wire format defines. A vLLM
-backend that runs speculative decoding, for example, answers any request that
-carries `min_p` or `logit_bias` with HTTP 400. List such controls in the
-model's `unsupported_capabilities`:
+Some backends reject a sampling control or another optional field that their
+wire format defines. A vLLM backend that runs speculative decoding, for example,
+answers any request that carries `min_p` or `logit_bias` with HTTP 400, and
+Mistral's API answers a field it doesn't define, such as `user`, with HTTP 422.
+List such fields in the model's `unsupported_capabilities`:
 
 ```yaml
 providers:
@@ -811,16 +848,35 @@ providers:
 - **Other models are unaffected.** Another model of the same decision still
   receives the fields.
 
-The list accepts the optional sampling controls, `sampling_seed`,
-`sampling_top_k`, `sampling_penalties` (both penalties),
-`repetition_penalty`, `sampling_min_p` and `sampling_logit_bias`, and
-`developer_role` ([below](#developer-messages-a-backend-drops)); any other
-name fails at load. A Chat Completions gateway in front of a model that
-rejects `seed`, for example, lists `sampling_seed`. The gateway spreads a model's requests across its
-`backend_refs`, so list a control when any of them rejects it. To remove a
-control for every model a decision routes to, list it in the decision's
-[`request_params`](../tutorials/plugin/request-params) `blocked_params`
-instead.
+The list accepts these names. Any other fails at load.
+
+| Name | Fields left out |
+| --- | --- |
+| `sampling_seed` | `seed` |
+| `sampling_top_k` | `top_k` |
+| `sampling_penalties` | `frequency_penalty`, `presence_penalty` |
+| `repetition_penalty` | `repetition_penalty` |
+| `sampling_min_p` | `min_p` |
+| `sampling_logit_bias` | `logit_bias` |
+| `end_user_id` | `user`, as which a Messages client's `metadata.user_id` reaches a Chat or Responses backend |
+| `request_metadata` | `metadata` |
+| `request_storage` | `store` |
+| `prompt_cache_key` | `prompt_cache_key` |
+| `prompt_cache_retention` | `prompt_cache_retention` |
+| `cache_isolation` | `cache_salt` |
+| `text_verbosity` | `verbosity` |
+| `chat_template_kwargs` | `chat_template_kwargs` |
+| `developer_role` | none: developer messages are [sent as system messages](#developer-messages-a-backend-drops) |
+
+- **`provider: mistral`** lists what Mistral's API doesn't define by itself, and
+  gets the output limit as `max_tokens` and `seed` as `random_seed`. For a
+  Mistral model behind a gateway, list the fields on the model.
+- **Several backends.** The gateway spreads a model's requests across its
+  `backend_refs`, so list a field when any of them rejects it.
+- **A whole decision.** To remove a field for every model a decision routes to,
+  list it in the decision's
+  [`request_params`](../tutorials/plugin/request-params) `blocked_params`
+  instead.
 
 ### System messages a chat template refuses
 
@@ -830,11 +886,37 @@ Responses request has its `instructions` and developer items, and coding
 agents insert system messages inside the conversation. Many open-model chat
 templates accept one system message, only first: Qwen3.5 and later reject the
 request with "System message must be at the beginning.", and gpt-oss drops
-the text. The same request then passes or fails with the model the decision
+the text. Gemini's own endpoint takes several, reads the last one and says
+nothing, so an agent's system prompt is lost as soon as a second system message
+follows. The same request then passes or fails with the model the decision
 picks.
 
-For backends served with such a template, add `messages[].role` to
-`global.router.allow_lossy_translation` (see
+`system_messages` says what a model's Chat Completions and Responses backends do
+with a system message that is not the first message:
+
+| Value | The backend | The Router sends | Set for |
+| --- | --- | --- | --- |
+| `anywhere` | follows each one where it stands | each one in its own role and place | OpenAI, Azure OpenAI |
+| `first` | reads only one | one system message, first, and later ones as user text | Gemini's own endpoint |
+| not set | is not known to the Router | what `messages[].role` in `allow_lossy_translation` says: as for `first` when it is listed, else as for `anywhere` | every other provider |
+
+The provider's entry in the catalog sets the value. For other backends, set it
+on the model, which also replaces the provider's value:
+
+```yaml
+providers:
+  models:
+    - name: qwen3.5-27b
+      api_format: chat_completions
+      system_messages: first
+      backend_refs:
+        - name: qwen-pool
+          endpoint: qwen-server:8000
+          provider: vllm
+```
+
+To have all backends without a value treated as `first`, add `messages[].role`
+to `global.router.allow_lossy_translation` (see
 [Validation and failure behavior](#validation-and-failure-behavior)):
 
 ```yaml
@@ -842,6 +924,13 @@ global:
   router:
     allow_lossy_translation: ["messages[].role"]
 ```
+
+If you use the opt-in, set `anywhere` on every model whose backend follows
+later system messages. As user text, an instruction only has the weight of the
+user's words. Inside a tool loop it also starts a new user turn, and templates
+such as Qwen3.5's then leave out the model's reasoning from before it.
+
+A backend that reads only one system message receives this:
 
 - **One system message, first.** A Chat backend receives the system and
   developer messages that lead the conversation as one system message, their
@@ -860,8 +949,8 @@ global:
 - **Leading instructions on other backends are not merged.** Responses
   backends keep each leading instruction's role, and Messages backends receive
   them in `system`.
-- **Messages backends take later instructions where Anthropic does.** A
-  later instruction reaches a Messages backend as a system message inside
+- **Messages backends take later instructions where Anthropic does.**
+  `system_messages` doesn't apply to them, only the opt-in does. A later instruction reaches a Messages backend as a system message inside
   the conversation where Anthropic takes one: right after a user turn or tool
   results, or after an assistant turn that ends in a server tool's result,
   and right before an assistant turn or at the end. A system message that
@@ -875,9 +964,9 @@ global:
   on every turn, so the cached prefix holds. Without the opt-in, it reaches
   the backend where the client put it, and Anthropic refuses the request.
 
-Without the opt-in, Chat and Responses backends receive each system and
-developer message in its own role and position, except for instructions moved
-out of a tool call's span as described above.
+Any other Chat or Responses backend receives each system and developer message
+in its own role and position, except for instructions moved out of a tool
+call's span as described above.
 
 ### Developer messages a backend drops
 
@@ -911,10 +1000,9 @@ providers:
 - **Other models are unaffected.** Another model of the same decision still
   receives the `developer` role.
 
-With `messages[].role` listed, a Chat backend receives the leading developer
-messages in its one system message
-([above](#system-messages-a-chat-template-refuses)), and the request reports
-that diagnostic alone.
+A Chat backend that reads only one system message receives the leading
+developer messages in it ([above](#system-messages-a-chat-template-refuses)),
+and the request reports that diagnostic alone.
 
 ### Control tokens in user and tool text
 

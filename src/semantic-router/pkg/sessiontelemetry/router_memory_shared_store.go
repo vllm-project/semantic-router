@@ -33,6 +33,7 @@ type redisRouterSessionStore struct {
 	timeout   time.Duration
 	ttl       time.Duration
 	keyPrefix string
+	seen      seenStates
 }
 
 // Version 2 binds persisted snapshots to RoutingSessionKey's escaped identity
@@ -451,14 +452,20 @@ func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSn
 func (s *redisRouterSessionStore) Load(sessionID string) (RouterSessionSnapshot, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
-	payload, err := s.client.Get(ctx, s.keyPrefix+sessionID).Bytes()
+	key := s.keyPrefix + sessionID
+	payload, err := s.client.Get(ctx, key).Bytes()
 	if errors.Is(err, redis.Nil) {
+		s.seen.put(key, "")
 		return RouterSessionSnapshot{}, false, nil
 	}
 	if err != nil {
 		return RouterSessionSnapshot{}, false, err
 	}
-	return decodeRedisRouterSessionSnapshot(payload, sessionID)
+	snapshot, found, err := decodeRedisRouterSessionSnapshot(payload, sessionID)
+	if found {
+		s.seen.put(key, string(payload))
+	}
+	return snapshot, found, err
 }
 
 func decodeRedisRouterSessionSnapshot(payload []byte, sessionID string) (RouterSessionSnapshot, bool, error) {
@@ -508,7 +515,9 @@ func (s *redisRouterSessionStore) Save(snapshot RouterSessionSnapshot, ttl time.
 const redisMergeAttempts = 4
 
 // Merge folds the local snapshot into the stored one under a compare-and-swap,
-// so two replicas that loaded the same session cannot overwrite each other.
+// so two replicas that loaded the same session cannot overwrite each other. It
+// starts from the state this Router last saw in the store, so it takes one call
+// unless another Router has written since, and one more each time one has.
 func (s *redisRouterSessionStore) Merge(local RouterSessionSnapshot, ttl time.Duration) error {
 	if local.SessionID == "" {
 		return nil
@@ -517,42 +526,73 @@ func (s *redisRouterSessionStore) Merge(local RouterSessionSnapshot, ttl time.Du
 		ttl = s.ttl
 	}
 	key := s.keyPrefix + local.SessionID
-
-	var lastErr error
-	for attempt := 0; attempt < redisMergeAttempts; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
-		err := s.client.Watch(ctx, func(tx *redis.Tx) error {
-			merged := local
-			stored, err := tx.Get(ctx, key).Bytes()
-			switch {
-			case errors.Is(err, redis.Nil):
-			case err != nil:
-				return err
-			default:
-				merged, err = mergeStoredSnapshot(stored, local)
-				if err != nil {
-					return err
-				}
-			}
-			payload, err := encodeRedisRouterSessionSnapshot(merged)
-			if err != nil {
+	stored := s.seen.get(key)
+	for range redisMergeAttempts {
+		merged := local
+		if stored != "" {
+			var err error
+			if merged, err = mergeStoredSnapshot([]byte(stored), local); err != nil {
 				return err
 			}
-			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-				pipe.Set(ctx, key, payload, ttl)
-				return nil
-			})
-			return err
-		}, key)
-		cancel()
-
-		if errors.Is(err, redis.TxFailedErr) {
-			lastErr = err
-			continue
 		}
-		return err
+		payload, err := encodeRedisRouterSessionSnapshot(merged)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+		current, err := replaceState.Run(ctx, s.client, []string{key}, stored, payload, ttl.Milliseconds()).Text()
+		cancel()
+		if errors.Is(err, redis.Nil) {
+			s.seen.put(key, string(payload))
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		stored = current
 	}
-	return lastErr
+	return errStateContended
+}
+
+var errStateContended = errors.New("other Routers kept changing the stored session state")
+
+// replaceState writes a session's state where the store still holds the one it
+// was merged with, "" for none, and otherwise returns the one it holds.
+var replaceState = redis.NewScript(`
+local stored = redis.call("GET", KEYS[1]) or ""
+if stored ~= ARGV[1] then return stored end
+redis.call("SET", KEYS[1], ARGV[2], "PX", ARGV[3])
+return false
+`)
+
+// seenStatesKept is of how many sessions, at least, a Router remembers the
+// stored state between a request's read and its writes. It keeps twice as many
+// at most. A state that it no longer has costs the next write one call more.
+const seenStatesKept = 1024
+
+// seenStates are the states this Router last read from the store or wrote
+// there, by key, as they are stored.
+type seenStates struct {
+	mu            sync.Mutex
+	recent, older map[string]string
+}
+
+func (s *seenStates) get(key string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if state, ok := s.recent[key]; ok {
+		return state
+	}
+	return s.older[key]
+}
+
+func (s *seenStates) put(key, state string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recent == nil || len(s.recent) >= seenStatesKept {
+		s.recent, s.older = make(map[string]string), s.recent
+	}
+	s.recent[key] = state
 }
 
 func (s *redisRouterSessionStore) Close() error {

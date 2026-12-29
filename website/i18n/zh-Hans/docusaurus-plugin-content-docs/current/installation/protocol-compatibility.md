@@ -173,7 +173,7 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | token logit 偏置（`logit_bias`） | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
 | 停止序列 | 支持 | 不支持 | 支持 |
 | 原生响应或对话状态字段 | 不支持 | 支持 | 不支持 |
-| 延迟工具加载（`tools[].defer_loading`） | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 |
+| 延迟工具加载（`tools[].defer_loading`） | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 | 发往 `anthropic` 后端时支持；其他情况选择启用后完整发送工具 |
 | Anthropic 服务端工具、其结果块和引用 | 不支持 | 不支持 | 发往 `anthropic` 或 `anthropic-compatible` 后端时支持 |
 
 该表描述的是编解码器的表示能力，而不是模型能力。例如，某个 OpenAI 兼容服务器可以接受 Chat 请求结构，却对特定模型拒绝图像或工具。在把实际端点和模型版本加入路由池之前，请先验证它们。
@@ -322,19 +322,38 @@ providers:
 
 ### 延迟工具加载 {#deferred-tool-loading}
 
-`tools[].defer_loading` 要求提供方的工具搜索按需加载工具。Messages 格式可以携带它，但 Router 的协议中性请求没有对应字段，因此无论后端是什么格式（包括 Messages），Router 都会在入口处以 `unsupported_tools_defer_loading` 拒绝它。Claude Code 在第一次调用时设置它，失败后不带它重试，然后在每次调用中发送每个工具的定义。
+Messages 客户端可以在对话中途改变请求，而不触动请求的开头，从而使提示缓存和模型之前的 thinking 保持有效：
 
-在 `global.router.allow_lossy_translation` 中列出 `tools.defer_loading` 可以保留工具搜索：
+- **`tools[].defer_loading`** 声明一个模型暂时看不到的工具。工具搜索结果中的 `tool_reference` 会让模型看到它。
+- `role: "system"` 消息中的 **`tool_addition` 和 `tool_removal`** 块按名称或以完整定义提供一个工具，或收回一个工具。
+- **`clear_at: next_user_message`** 让一条 system 消息在用户的下一条消息处失效。
 
-- **完整发送工具。** Router 完整发送每个延迟加载的工具。
-- **按名称引用。** 工具结果中的 `tool_reference` 块以工具名称的形式到达后端。
-- **会被报告。** `x-vsr-warnings` 为 `tools.defer_loading` 报告一条 `dropped` 诊断。
+Claude Code 在工具搜索和较晚连接的 MCP 服务器上使用前两种。
 
-`tool_addition` 块（Claude Code 在对话中途某个延迟工具变为可用时，把它放在一条 `role: "system"` 消息中）会把它定义的工具加入请求的工具，位于已声明的工具之后，每个名称只加一次，适用于每种后端格式。该 system 消息保留其他块，不含其他内容的消息会被省略。
+**能接受它们的后端**会按客户端发送的原样收到它们，`provider: anthropic` 就是这样的后端。对于 Claude 前面的网关，请在模型的 `capabilities` 中说明它接受什么：
+
+- `deferred_tools`：`defer_loading` 和 `tool_reference`，不需要 beta 头。
+- `mid_conversation_changes`：除此之外还有 `tool_addition`、`tool_removal` 和 `clear_at`。没有对应的 beta 头时，Anthropic 会拒绝工具变更，因此网关必须转发客户端的 `anthropic-beta`。
+
+**其他任何后端**收到的是模型此刻可以调用的工具，每个都是完整定义：对话中加入的工具位于已声明的工具之后，新的定义取代之前的定义，被收回的工具不再出现。完整发送延迟工具会消耗延迟加载本可节省的上下文，因此需要运维人员同意：
+
+- **未同意时，** Router 以 `unsupported_tools_defer_loading` 拒绝带有 `defer_loading` 的请求。如果配置中没有模型接受延迟工具，则在路由之前拒绝。Claude Code 随后会不带该字段重试，并在每次调用中发送每个工具的定义。
+- **在 `global.router.allow_lossy_translation` 中列出 `tools.defer_loading` 时，** 工具搜索保持开启。`tool_reference` 以工具名称的形式到达后端，`x-vsr-warnings` 为 `tools.defer_loading` 报告一条 `dropped` 诊断。
+
+无法让 system 消息失效的后端会让它一直有效，`x-vsr-warnings` 为 `messages[].clear_at` 报告一条 `approximated` 诊断。
+
+Responses 客户端的 `defer_loading` 始终需要该选项。
 
 ### 前文发生变化的 thinking {#thinking-whose-prefix-changed}
 
 如果系统提示、工具或更早的消息与某个 thinking 块写成时不同，Claude Opus 5.6、Sonnet 5.6 和 Fable 5.2 会拒绝这个块。客户端可以用 `thinking.block_binding.prefix_mismatch_behavior: drop_block` 和 beta 请求头 `thinking-binding-controls-2026-08-01` 请 Anthropic 省略这样的块，OpenCode 对这些模型就是这样做的。Router 会把两者都带给 Anthropic 自己的 API（`provider: anthropic`），以及在 `capabilities` 中列出 `thinking_block_binding` 的模型。网关可能会拒绝带有这个字段的请求，因此其他 Messages 后端收到的请求不带它，`x-vsr-warnings` 为 `thinking.block_binding` 报告一条 `dropped` 诊断。参见 Anthropic 关于[前缀检查](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)的页面。
+
+如果后端因此拒绝某个 thinking 块，Router 会去掉被拒绝的 thinking 和它之后的所有 thinking，把请求再向同一个模型发送一次，并在该会话之后的请求中省略同样的块。工具调用及其结果会保留。
+
+- **会被报告。** `x-vsr-warnings` 中有 `thinking_left_out`，带上块的数量和发生变化的部分：`system`、`tools`、`messages` 或 `unknown`。在该会话之后的回答中，它带的是 `remembered`，而不是发生变化的部分。`llm_thinking_left_out_total` 统计这些拒绝。
+- **不是回退。** 它不需要配置，也不占用回退的尝试次数。如果第二次发送失败，客户端会收到那次失败。
+- **由客户端决定。** 发送 `prefix_mismatch_behavior: error` 的客户端会收到该拒绝。
+- **在 Envoy 后面。** 拒绝会到达客户端，该会话的下一个请求发往后端时不带它原有的 thinking。
 
 ### Auto 模式的分类器上下文 {#auto-modes-classifier-context}
 
@@ -397,7 +416,7 @@ providers:
 
 ### 后端拒绝的采样控制 {#sampling-controls-a-backend-rejects}
 
-有些后端会拒绝其线路格式定义的某个采样控制。例如，运行推测解码的 vLLM 后端会对任何携带 `min_p` 或 `logit_bias` 的请求返回 HTTP 400。请在模型的 `unsupported_capabilities` 中列出这类控制：
+有些后端会拒绝其线路格式定义的某个采样控制或其他可选字段。例如，运行推测解码的 vLLM 后端会对任何携带 `min_p` 或 `logit_bias` 的请求返回 HTTP 400；Mistral 的 API 对其未定义的字段（例如 `user`）返回 HTTP 422。请在模型的 `unsupported_capabilities` 中列出这类字段：
 
 ```yaml
 providers:
@@ -415,13 +434,57 @@ providers:
 - **会被报告。** `x-vsr-warnings` 为每个被省略的字段报告一条 `dropped` 诊断，原因为 `the selected model does not support min_p`。
 - **其他模型不受影响。** 同一决策的其他模型仍会收到这些字段。
 
-该列表接受各项可选的采样控制，即 `sampling_seed`、`sampling_top_k`、`sampling_penalties`（两种惩罚）、`repetition_penalty`、`sampling_min_p` 和 `sampling_logit_bias`，以及 `developer_role`（[见下文](#developer-messages-a-backend-drops)）；其他任何名称都会在加载时失败。例如，位于拒绝 `seed` 的模型前面的 Chat Completions 网关会列出 `sampling_seed`。网关会把模型的请求分散到它的各个 `backend_refs`，因此只要其中任何一个拒绝某个控制，就应列出它。要为决策路由到的每个模型移除某个控制，请改为在决策的 [`request_params`](../tutorials/plugin/request-params) `blocked_params` 中列出它。
+该列表接受以下名称，其他任何名称都会在加载时失败。
+
+| 名称 | 省略的字段 |
+| --- | --- |
+| `sampling_seed` | `seed` |
+| `sampling_top_k` | `top_k` |
+| `sampling_penalties` | `frequency_penalty`、`presence_penalty` |
+| `repetition_penalty` | `repetition_penalty` |
+| `sampling_min_p` | `min_p` |
+| `sampling_logit_bias` | `logit_bias` |
+| `end_user_id` | `user`；Messages 客户端的 `metadata.user_id` 以该字段到达 Chat 或 Responses 后端 |
+| `request_metadata` | `metadata` |
+| `request_storage` | `store` |
+| `prompt_cache_key` | `prompt_cache_key` |
+| `prompt_cache_retention` | `prompt_cache_retention` |
+| `cache_isolation` | `cache_salt` |
+| `text_verbosity` | `verbosity` |
+| `chat_template_kwargs` | `chat_template_kwargs` |
+| `developer_role` | 无：developer 消息会[作为 system 消息发送](#developer-messages-a-backend-drops) |
+
+- **`provider: mistral`** 会自行列出 Mistral 的 API 未定义的字段，并以 `max_tokens` 收到输出上限，以 `random_seed` 收到 `seed`。对于网关后面的 Mistral 模型，请在模型上列出这些字段。
+- **多个后端。** 网关会把模型的请求分散到它的各个 `backend_refs`，因此只要其中任何一个拒绝某个字段，就应列出它。
+- **整个决策。** 要为决策路由到的每个模型移除某个字段，请改为在决策的 [`request_params`](../tutorials/plugin/request-params) `blocked_params` 中列出它。
 
 ### 聊天模板拒绝的 system 消息 {#system-messages-a-chat-template-refuses}
 
-一个请求可以携带多条 system 和 developer 消息。Chat Completions 客户端可能为每条指令单独发送一条 system 消息，Responses 请求有其 `instructions` 和 developer 条目，编码 agent 会在对话中插入 system 消息。许多开源模型的聊天模板只接受一条且只能在开头的 system 消息：Qwen3.5 及之后的模型会以 “System message must be at the beginning.” 拒绝请求，gpt-oss 会丢弃这些文本。于是同一个请求能否通过，取决于决策选中的模型。
+一个请求可以携带多条 system 和 developer 消息。Chat Completions 客户端可能为每条指令单独发送一条 system 消息，Responses 请求有其 `instructions` 和 developer 条目，编码 agent 会在对话中插入 system 消息。许多开源模型的聊天模板只接受一条且只能在开头的 system 消息：Qwen3.5 及之后的模型会以 “System message must be at the beginning.” 拒绝请求，gpt-oss 会丢弃这些文本。Gemini 自己的端点接受多条，但只读取最后一条且不作任何提示，因此只要后面出现第二条 system 消息，agent 的 system 提示就会丢失。于是同一个请求能否通过，取决于决策选中的模型。
 
-对于使用这类模板提供服务的后端，请把 `messages[].role` 加入 `global.router.allow_lossy_translation`（参见[校验和失败行为](#validation-and-failure-behavior)）：
+`system_messages` 指明模型的 Chat Completions 和 Responses 后端如何处理不在开头的 system 消息：
+
+| 取值 | 后端 | Router 发送 | 已设置于 |
+| --- | --- | --- | --- |
+| `anywhere` | 在每条消息所在的位置遵循它 | 每条消息保持自己的角色和位置 | OpenAI、Azure OpenAI |
+| `first` | 只读取一条 | 一条 system 消息，位于开头；之后的消息作为用户文本 | Gemini 自己的端点 |
+| 未设置 | Router 不了解 | 由 `allow_lossy_translation` 中的 `messages[].role` 决定：列出时同 `first`，否则同 `anywhere` | 所有其他提供方 |
+
+该值由目录中的提供方条目设置。对于其他后端，请在模型上设置，它也会取代提供方的值：
+
+```yaml
+providers:
+  models:
+    - name: qwen3.5-27b
+      api_format: chat_completions
+      system_messages: first
+      backend_refs:
+        - name: qwen-pool
+          endpoint: qwen-server:8000
+          provider: vllm
+```
+
+若要把所有未设置该值的后端都按 `first` 处理，请把 `messages[].role` 加入 `global.router.allow_lossy_translation`（参见[校验和失败行为](#validation-and-failure-behavior)）：
 
 ```yaml
 global:
@@ -429,12 +492,16 @@ global:
     allow_lossy_translation: ["messages[].role"]
 ```
 
+如果使用该选项，请为每个后端能遵循之后 system 消息的模型设置 `anywhere`。作为用户文本，指令只有用户话语的分量。在工具循环中，它还会开始一个新的用户轮次，Qwen3.5 等模板随后会省略模型在此之前的推理内容。
+
+只读取一条 system 消息的后端会收到：
+
 - **一条 system 消息，位于开头。** Chat 后端把位于对话开头的 system 和 developer 消息作为一条 system 消息收到，它们的文本按顺序排列，中间以空行分隔：即 Chat 请求开头的 system 和 developer 消息，或者 Responses 请求的 `instructions` 以及开头的 developer 和 system 条目。`cache_control` 边界保留在设置它的文本末尾。只有一条开头 system 消息的请求原样到达后端。
 - **之后的消息作为用户文本。** 对话中的 system 或 developer 消息会在同一位置以用户文本的形式到达 Chat 和 Responses 后端，无论由哪种客户端协议发送：它会并入紧邻其前的用户轮次，或者在助手轮次或工具结果之后成为单独的用户轮次。位于工具调用及其结果之间的消息会先移到结果之后。
 - **会被报告。** `x-vsr-warnings` 为 `messages[].role` 报告一条 `approximated` 诊断。
-- **其他后端上的开头指令不会合并。** Responses 后端保留每条开头指令的角色，Messages 后端在 `system` 中收到它们。无论是否选择启用，Messages 后端都把之后的指令作为对话中的 system 消息收到。
+- **其他后端上的开头指令不会合并。** Responses 后端保留每条开头指令的角色，Messages 后端在 `system` 中收到它们。`system_messages` 不适用于 Messages 后端：无论是否选择启用，它都把之后的指令作为对话中的 system 消息收到。
 
-不选择启用时，Chat 和 Responses 后端按各自的角色和位置收到每条 system 和 developer 消息，但如上文所述移出工具调用区间的指令除外。
+其他 Chat 和 Responses 后端按各自的角色和位置收到每条 system 和 developer 消息，但如上文所述移出工具调用区间的指令除外。
 
 ### 后端丢弃的 developer 消息 {#developer-messages-a-backend-drops}
 
@@ -456,7 +523,7 @@ providers:
 - **会被报告。** `x-vsr-warnings` 为 `messages[].role` 报告一条 `approximated` 诊断。
 - **其他模型不受影响。** 同一决策的其他模型仍会收到 `developer` 角色。
 
-列出 `messages[].role` 时，Chat 后端会在其唯一的 system 消息中收到开头的 developer 消息（[见上文](#system-messages-a-chat-template-refuses)），请求只报告那一条诊断。
+只读取一条 system 消息的 Chat 后端会在该消息中收到开头的 developer 消息（[见上文](#system-messages-a-chat-template-refuses)），请求只报告那一条诊断。
 
 ### 用户和工具文本中的控制 token {#control-tokens-in-user-and-tool-text}
 

@@ -202,13 +202,19 @@ func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		maxAttempts int
+		status      int
+		bodyComes   bool          // after the status
+		took        time.Duration // before the call failed
 		retryStatus int
 		called      []string
 		served      string
 	}{
-		{"the retry answers", 0, http.StatusOK, []string{"model-primary"}, "model-primary"},
-		{"the retry fails", 0, http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
-		{"the retry fails with one attempt per candidate", 2, http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
+		{"the retry answers", 0, http.StatusInternalServerError, false, 0, http.StatusOK, []string{"model-primary"}, "model-primary"},
+		{"the retry of a 503 answers", 0, http.StatusServiceUnavailable, true, 0, http.StatusOK, []string{"model-primary"}, "model-primary"},
+		{"the retry fails", 0, http.StatusInternalServerError, false, 0, http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
+		{"the retry fails with one attempt per candidate", 2, http.StatusInternalServerError, false, 0, http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
+		{"a 500 with a body gets none", 0, http.StatusInternalServerError, true, 0, http.StatusOK, []string{"model-fallback-1"}, "model-fallback-1"},
+		{"a late 503 gets none", 0, http.StatusServiceUnavailable, true, sameModelRetryWithin + time.Second, http.StatusOK, []string{"model-fallback-1"}, "model-fallback-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := fallback.DefaultEnabledPolicy()
@@ -223,7 +229,7 @@ func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 			}
 			ctx := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
 			ctx.VSRSelectedCandidate = &ctx.VSREligibleModelRefs[0]
-			ctx.UpstreamStatusCode = http.StatusInternalServerError
+			ctx.UpstreamStatusCode, ctx.ProcessingStartTime = tc.status, time.Now().Add(-tc.took)
 			var called []string
 			router.fallbackCaller = func(_ context.Context, model string, _ []byte, _ map[string]string) ([]byte, int, error) {
 				called = append(called, model)
@@ -234,25 +240,33 @@ func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 					"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
 					"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}`), http.StatusOK, nil
 			}
-			require.NotNil(t, router.maybeExecuteFallback(nil, true, ctx))
+			require.NotNil(t, router.maybeExecuteFallback(nil, !tc.bodyComes, ctx))
 			require.Equal(t, tc.called, called)
 			require.Equal(t, tc.served, ctx.FallbackRecord.SelectedModel)
-			require.True(t, ctx.FallbackRecord.Attempts[1].RetrySameModel)
+			require.Equal(t, tc.called[0] == "model-primary", ctx.FallbackRecord.Attempts[1].RetrySameModel)
 		})
 	}
 }
 
-// Under the failover, a 5xx whose headers do not prove an empty body keeps the
-// status-only fast path with BodySkipped set, skips the same-model retry so a
-// two-attempt budget reaches the fallback, and still keeps the session off the
-// failed vendor.
-func TestAFailoverSkipsSameModelRetryOnNonEmpty5xx(t *testing.T) {
+// Under the failover, a 500 whose headers do not prove an empty body keeps the
+// status-only fast path with BodySkipped set, skips the same-model retry and
+// still keeps the session off the failed vendor.
+func TestAFailoverSkipsSameModelRetryOnNonEmpty500(t *testing.T) {
 	resetHeldFailoversForTesting()
 	t.Cleanup(resetHeldFailoversForTesting)
 	h := newServedModelHarness(t, func(cfg string) string {
 		return strings.Replace(cfg, "protection: {enabled: true, scope: session}",
 			"protection: {enabled: true, scope: session, session_policy: {enabled: true, failover: {enabled: true}}}", 1)
-	})
+	}, replacing(t, "modelRefs: [{model: fail-model}, {model: cheap-model}]\n        fallback: {enabled: true, max_attempts: 2}",
+		"modelRefs: [{model: fail-model}, {model: cheap-model}]\n        fallback: {enabled: true, max_attempts: 2, retryable_status_codes: [500]}"))
+	h.backend.answer = func(w http.ResponseWriter, _ *http.Request, request map[string]any) bool {
+		if request["model"] != "fail-model" {
+			return false
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"type":"server_error","message":"The request could not be processed."}}`))
+		return true
+	}
 	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: t.Name()}
 	body, err := json.Marshal(map[string]any{
 		"model":      "vllm-sr/auto",
@@ -263,7 +277,7 @@ func TestAFailoverSkipsSameModelRetryOnNonEmpty5xx(t *testing.T) {
 
 	served := h.send(t, "/v1/chat/completions", string(body), session)
 	require.Equal(t, http.StatusOK, served.status)
-	require.Equal(t, []string{"fail-model", "cheap-model"}, served.called, "a non-empty 503 goes straight to the fallback without spending max_attempts on a same-model retry")
+	require.Equal(t, []string{"fail-model", "cheap-model"}, served.called, "a non-empty 500 goes straight to the fallback")
 	require.Equal(t, "cheap-model", served.record.SelectedModel)
 	outcome := fallbackOutcome(t, served.record)
 	require.Equal(t, "fail-model", outcome["anchor_model"])
