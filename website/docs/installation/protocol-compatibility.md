@@ -566,6 +566,22 @@ gets the request without it, and `x-vsr-warnings` reports a `dropped` diagnostic
 for `thinking.block_binding`. See Anthropic's page on
 [prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks).
 
+When a backend refuses a thinking block for this reason, the Router sends the
+request to the same model once more, without the refused thinking and all
+thinking after it. It leaves the same blocks out of the session's later
+requests. Tool calls and their results stay.
+
+- **Reported.** `x-vsr-warnings` has `thinking_left_out` with the number of
+  blocks and the part that changed: `system`, `tools`, `messages` or `unknown`.
+  On the session's later answers it has `remembered` in place of the part.
+  `llm_thinking_left_out_total` counts the refusals.
+- **Not a fallback.** It needs no configuration and uses up no fallback
+  attempt. If the second try fails, the client gets that failure.
+- **Up to the client.** A client that sends `prefix_mismatch_behavior: error`
+  gets the refusal.
+- **Behind Envoy.** The refusal reaches the client, and the session's next
+  request goes to the backend without the thinking it had.
+
 ### Auto mode's classifier context
 
 Claude Code in auto mode sends a top-level `safeguards` array for Anthropic's

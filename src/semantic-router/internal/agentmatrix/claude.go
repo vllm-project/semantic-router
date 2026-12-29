@@ -352,7 +352,8 @@ func (c *claudeRequest) thought(block claudeBlock, role PieceKind) Piece {
 	case sealed.model != c.Model:
 		c.refuse("%s: 500 with no body: a thinking block that %s signed", block.at, sealed.model)
 	case sealed.bound != binding(c.prompt) || c.thinking != "" && sealed.after != c.thinking:
-		c.refuse("%s: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".", block.at)
+		c.refuse("%s: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".%s",
+			block.at, sealed.bound.changed(binding(c.prompt)))
 	}
 	c.thinking = signature
 	return Piece{Kind: PieceThinking, At: block.at, ID: signature, Said: text(block.members["thinking"]), Text: "\n[thinking] " + signature}
