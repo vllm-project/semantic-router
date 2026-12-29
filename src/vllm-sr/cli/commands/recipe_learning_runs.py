@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from cli.commands.recipe_learning_metrics import (
+    DecisionScope,
     numeric,
     record_actual_cost,
     record_decision,
@@ -95,14 +96,14 @@ def group_runs(records: list[dict[str, Any]]) -> tuple[dict[str, _Run], int]:
         run = runs.get(key)
         if run is None:
             run = runs[key] = _Run(
-                recipe=str(record.get("recipe") or ""),
+                recipe=str(record.get("recipe") or "").strip(),
                 decision=record_decision(record),
                 model=model,
                 first_turn=turn,
             )
         elif turn < run.first_turn:
             run.recipe, run.decision, run.model, run.first_turn = (
-                str(record.get("recipe") or ""),
+                str(record.get("recipe") or "").strip(),
                 record_decision(record),
                 model,
                 turn,
@@ -197,7 +198,7 @@ def build_run_model_choice(
             model: model_run_stats(model_runs)
             for model, model_runs in sorted(by_model.items())
         }
-        decisions[f"{recipe}/{decision}" if recipe else decision] = {
+        decisions[DecisionScope(recipe, decision).key] = {
             "recipe": recipe,
             "decision": decision,
             "models": models,

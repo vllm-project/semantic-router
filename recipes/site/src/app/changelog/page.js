@@ -7,6 +7,8 @@ export const metadata = {
   description: "Every routing recipe's changes, newest first.",
 };
 
+const day = (date) => new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
 export default function ChangelogPage() {
   const content = loadContent();
   const entries = content.recipes
@@ -18,24 +20,19 @@ export default function ChangelogPage() {
     byDate.at(-1).entries.push(e);
   }
   return (
-    <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
-      <h1 className="text-xl font-semibold tracking-tight">Changelog</h1>
-      <p className="text-sm text-muted-foreground mt-1">
-        {entries.length} {entries.length === 1 ? "change" : "changes"} to the routing recipes, newest first, from each recipe&apos;s CHANGELOG.md.
-      </p>
-      {byDate.map((day) => (
-        <section key={day.date} aria-labelledby={`d-${day.date}`} className="mt-8">
-          <h2 id={`d-${day.date}`} className="text-sm font-semibold text-muted-foreground pb-2 border-b border-border">
-            <time dateTime={day.date}>{day.date}</time>
-          </h2>
-          <ul className="divide-y divide-border">
-            {day.entries.map((e) => (
-              <li key={`${e.recipe.id}-${e.version}`} className="py-3">
-                <div className="text-[14px]">
-                  <Link prefetch={false} href={`/r/${e.recipe.id}/#changelog`} className="font-medium hover:text-vsr-blue-strong dark:hover:text-vsr-blue">{e.recipe.title}</Link>
-                  <span className="font-mono text-[12px] text-muted-foreground ml-2">v{e.version}</span>
-                </div>
-                <Markdown className="md md-compact text-muted-foreground mt-1">{e.body}</Markdown>
+    <main className="wrap pb-24 pt-14 sm:pt-20 lg:pb-32">
+      <h1 className="text-[2.375rem] font-semibold leading-[1.04] tracking-[-0.042em] sm:text-display">Changelog</h1>
+      {byDate.map((d) => (
+        <section key={d.date} aria-labelledby={`d-${d.date}`} className="mt-16 grid gap-x-12 gap-y-6 lg:mt-24 lg:grid-cols-[minmax(0,4fr)_minmax(0,9fr)]">
+          <h2 id={`d-${d.date}`} className="self-start text-head font-semibold lg:sticky lg:top-28"><time dateTime={d.date}>{day(d.date)}</time></h2>
+          <ul className="border-t border-border">
+            {d.entries.map((e) => (
+              <li key={`${e.recipe.id}-${e.version}`} className="border-b border-border py-7">
+                <h3 className="flex items-baseline gap-3 text-head font-semibold">
+                  <Link prefetch={false} href={`/r/${e.recipe.id}/#changelog`} className="transition-colors hover:text-accent-text">{e.recipe.title}</Link>
+                  <span className="font-mono text-[14px] text-muted-foreground">{e.version}</span>
+                </h3>
+                <Markdown className="md mt-2 text-muted-foreground">{e.body}</Markdown>
               </li>
             ))}
           </ul>

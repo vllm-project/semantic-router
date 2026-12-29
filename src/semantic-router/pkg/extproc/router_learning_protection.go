@@ -226,8 +226,7 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return routerLearningDecision{}, err
 		}
-		session := learningCtx.AgenticSession
-		hardOwnership := session != nil && (session.ActiveToolLoop || session.HasNonPortableContext)
+		hardOwnership := progressHardLock(learningCtx) != ""
 		if preflight.mode == config.DecisionAdaptationModeApply && (errors.Is(err, selection.ErrNoEligibleCandidates) || hardOwnership) {
 			return routerLearningDecision{}, fmt.Errorf("router learning protection: %w", err)
 		}
@@ -426,6 +425,7 @@ func (r *OpenAIRouter) protectionDecisionFromResult(
 		}
 	}
 	finalModel := selectedModelName(result)
+	logLoopRelease(input.ctx, result)
 	policy := protectionPolicyFromSelectionResult(
 		result,
 		preflight.identity,
@@ -721,7 +721,7 @@ func (r *OpenAIRouter) protectionIdentity(
 		sideClass:           sideClass,
 		agentKey:            agentKey,
 	}
-	r.continueCompactedConversation(ctx, &identity)
+	r.continueConversation(ctx, &identity)
 	return identity, true
 }
 
@@ -739,7 +739,7 @@ func (r *OpenAIRouter) protectionSelectionContext(
 
 	learningCtx := *selCtx
 	learningCtx.SessionID = identity.sessionID
-	learningCtx.SessionStateKey = config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	learningCtx.SessionStateKey = sessionStateKey(ctx, identity.memoryKey)
 	learningCtx.AgenticSession = r.buildAgenticSessionContextForKey(
 		&learningReqCtx,
 		learningCtx.CandidateModels,

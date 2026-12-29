@@ -1,8 +1,11 @@
-import { loadContent } from "@/lib/content";
-import { categoryGroups, featuredRecipes, modeAnimation, worksWith } from "@/lib/catalog";
-import { ModeSwitch } from "@/components/ModeSwitch";
-import { ModeAnimation } from "@/components/ModeAnimation";
-import { CategoryGrid, FeaturedRecipes, WorksWith } from "@/components/HomeSections";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { byId, loadContent } from "@/lib/content";
+import { homeRecipes, styleChoices } from "@/lib/catalog";
+import { SessionStage } from "@/components/SessionStage";
+import { RecipeIndex } from "@/components/HomeSections";
+import { StartBlock } from "@/components/StartBlock";
+import { TITLE } from "@/components/ui";
 
 export const metadata = {
   title: { absolute: "vLLM-SR Recipes: agent-native routing for any model, on any hardware" },
@@ -10,28 +13,40 @@ export const metadata = {
 
 export default function HomePage() {
   const content = loadContent();
-  const animation = modeAnimation(content);
+  const recipes = homeRecipes(content);
+  const harnesses = content.harnesses.filter((h) => h.connect).map((h) => ({ id: h.id, title: h.title, command: h.connect.command }));
   return (
     <main>
-      <section className="relative overflow-hidden border-b border-border">
-        <div className="hero-glow absolute inset-0 pointer-events-none" aria-hidden />
-        <div className="relative max-w-[1480px] mx-auto px-4 sm:px-6 py-10 sm:py-14 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,640px)] lg:items-center">
-          <div className="space-y-5">
-            <p className="text-[12px] font-semibold uppercase tracking-widest text-accent-text">vLLM-SR Recipes</p>
-            <h1 className="text-[34px] sm:text-5xl font-semibold tracking-tight leading-[1.05]">
+      <section className="overflow-x-clip pb-20 pt-14 sm:pt-20 lg:pb-28">
+        <div className="wrap">
+          <div className="grid items-end gap-x-16 gap-y-8 xl:grid-cols-[minmax(0,1fr)_25rem]">
+            <h1 className="text-[2.375rem] font-semibold leading-[1.04] tracking-[-0.042em] sm:text-display">
               Every agent turn,<br />on the right model.
             </h1>
-            <p className="text-base sm:text-lg text-muted-foreground">Agent-native routing for any model, on any hardware. One command to start.</p>
-            <ModeSwitch current="router" />
+            <div className="xl:pb-1.5">
+              <p className="text-balance text-lead text-muted-foreground">Routing recipes for any model, on any hardware.</p>
+              <div className="mt-7 flex flex-wrap gap-3">
+                <a href="#recipes" className="btn btn-solid flex-1 px-4 sm:flex-none sm:px-6">Choose a recipe</a>
+                <Link prefetch={false} href="/engine/" className="btn btn-line flex-1 px-4 sm:flex-none sm:px-6">Serve one model</Link>
+              </div>
+            </div>
           </div>
-          {animation && <ModeAnimation mode="router" {...animation} />}
+          <div className="mt-14 lg:mt-20">
+            <SessionStage recipes={recipes} styles={styleChoices(content)} />
+          </div>
         </div>
       </section>
-      <div className="max-w-[1480px] mx-auto px-4 sm:px-6 py-10 space-y-12">
-        <FeaturedRecipes recipes={featuredRecipes(content)} />
-        <CategoryGrid categories={categoryGroups(content)} />
-        <WorksWith harnesses={worksWith(content)} />
-      </div>
+
+      <section id="recipes" aria-labelledby="recipes-title" className="scroll-mt-16 pb-24 lg:pb-32">
+        <div className="wrap">
+          <h2 id="recipes-title" className={TITLE}>A recipe for each kind of work.</h2>
+          <div className="mt-10 lg:mt-14"><RecipeIndex recipes={recipes} /></div>
+        </div>
+      </section>
+
+      <section aria-labelledby="start" className="dark bg-background py-20 text-foreground lg:py-28">
+        <div className="wrap"><StartBlock recipe={byId(content.recipes, "software-engineering") || content.recipes[0]} harnesses={harnesses} /></div>
+      </section>
     </main>
   );
 }

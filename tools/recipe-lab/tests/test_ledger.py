@@ -441,7 +441,7 @@ def test_failed_publication_leaves_the_ledger_intact(tmp_path, monkeypatch):
     def refuse(*args):
         raise OSError("disk full")
 
-    monkeypatch.setattr("recipe_lab.evidence.ledger.os.replace", refuse)
+    monkeypatch.setattr("recipe_lab.core.durable.os.replace", refuse)
     with pytest.raises(OSError, match="disk full"):
         ledger.append(base_record(round=4))
     assert path.read_bytes() == before
