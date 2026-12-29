@@ -59,7 +59,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 		}
 		translated.Body = encoded
 	}
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, translated.Diagnostics...)
+	appendReplyLosses(ctx, translated.Diagnostics)
 	response := buildResponseBodyContinueResponse(nil, nil)
 	setResponseBodyMutation(response, translated.Body)
 	setResponseContentType(response, "application/json")

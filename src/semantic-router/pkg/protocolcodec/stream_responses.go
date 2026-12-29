@@ -334,8 +334,6 @@ func (decoder *responsesStreamDecoder) decodeResponsesWireFrame(
 	if wire.Response != nil {
 		decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIResponsesV1,
 			responsesOutputUnknownFields(wire.Response.Output, decoder.policy))
-		decoder.appendProviderFieldsOnce(&diagnostics,
-			responsesProviderDecorationDiagnostics(*wire.Response, decoder.policy, "stream.response."))
 	}
 	if wire.Type == "" {
 		wire.Type = eventType

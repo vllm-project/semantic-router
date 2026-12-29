@@ -331,7 +331,7 @@ var warningCodes = []WarningCode{
 	{WarningSignalFailed, "One or more routing signals failed or timed out at runtime during request classification; per-signal details stay in the replay record."},
 	{WarningThinkingLeftOut, "Blocks of thinking in the request's history are bound to another conversation, so the model answered without them, with the number of `blocks`. When the provider refused the request for them and the Router sent it again, `changed` names the part that differs from when they were written: `system`, `tools`, `messages` or `unknown`. The session's later answers have `remembered` in its place."},
 	{WarningFallback, "A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open."},
-	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
+	{WarningProtocol, "Protocol translation changed or dropped part of the request or of the reply, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},
 }
 

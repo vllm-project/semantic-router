@@ -69,6 +69,17 @@ System One 是一个独立的类型化 API：
 - **不接受 IP 字面量。** IP 字面量形式的 HTTPS 目标会被拒绝，而不是悄悄削弱主机名校验。
 - **CA 证书包。** 后端的 `tls.ca_file`（否则为 `providers.defaults.tls.ca_file`）指定其证书必须链接到的证书包；参见[信任私有 CA](backend-target-compatibility#trust-a-private-ca)。两者都没有时，与 `vllm-sr serve` 一起使用的自定义 Envoy 镜像必须在 `/etc/ssl/certs/ca-certificates.crt` 提供系统 CA 证书包。缺少该信任库时，启动校验会失败，而不是悄悄关闭校验。
 
+### 警告表示什么 {#what-a-warning-means}
+
+翻译警告表示：客户端或后端没有收到对方发送的某项内容，或收到时已被改变。Router 把它计入 `llm_translation_lossy_total`，以 debug 级别记录日志，并在非流式回复的 `x-vsr-warnings` 中列出。流在得知自身的损失之前就已发送响应头，因此这些损失只计数和记录日志，每个回复一次。
+
+无论客户端和后端使用哪种格式，一个普通的问题、它的工具及其回答都不带警告。Router 不会为以下内容发出警告：
+
+- 按后端发送的原样到达客户端的回复；
+- 为 `null` 或空的字段，或者要求后端照常处理的请求字段，例如 `service_tier: auto`；
+- 只描述回复的内容：由谁提供、有多快、请求设置了什么、`usage` 如何细分；
+- 客户端库为自己发送的内容，例如 Codex CLI 的 `client_metadata`。
+
 ### Router 不建模的响应字段 {#response-fields-the-router-does-not-model}
 
 提供方和网关会在回复中加入自己的字段：网关的 trace ID 或积分、提供方元数据，或者提供方在 Router 建模之前就已发布的字段。任何后端都可以发送这些字段，无需任何设置。下面两个后端，一个通过网关提供 Anthropic Messages 格式，一个通过中继提供 Chat Completions，除了地址之外不需要任何配置，即使每个回复都在 `usage` 中带有 `"credits_used": 7` 这样的字段：
@@ -93,7 +104,7 @@ providers:
 ```
 
 - 带有其 `api_format` 未定义字段的回复、流事件或错误体仍然成功。使用后端格式的客户端原样收到回复，包括该字段。其他格式的客户端收到翻译后的回复，不含该字段。
-- 每个这样的字段都会报告为 `dropped` 诊断。它计入 `llm_translation_lossy_total` 并以 debug 级别记录日志，非流式回复会在 `x-vsr-warnings` 中列出它。
+- 翻译后的回复会把每个带有值的此类字段报告为 `dropped`，`usage` 内的字段除外。参见[警告表示什么](#what-a-warning-means)。
 - Router 建模的字段仍会被校验：它们的类型和取值、用量合计、流式用量计数器从不减少的规则，以及任何计数器都不能为负的规则。Router 不建模的字段从不计入用量，响应缓存存储的回复也不含它。
 - 当 Chat Completions 回复把其用量计数器命名为 `input_tokens` 和 `output_tokens` 时（一些位于 Anthropic 模型前面的中继就是这样），Router 会把它们读作 `prompt_tokens` 和 `completion_tokens`。
 - 提供方自有结构的错误体按后端的 `provider` 解码：`cloudflare-workers-ai`、`openrouter` 和 `snowflake-cortex`。
@@ -204,7 +215,7 @@ Chat Completions 后端也可能在任何回答之前就以 `finish_reason: cont
 
 ### Router 拒绝的 Chat 请求字段 {#chat-request-fields-the-router-refuses}
 
-对于无法带到每种后端的 Chat Completions 字段，Router 会失败关闭：请求收到 `400` 和下表中的错误码，不会到达任何后端。如果某个值所要求的，后端在没有该字段时也会照做，则该值会被接受。后端收到不含该字段的请求，`x-vsr-warnings` 为它报告一条 `dropped` 诊断。`null` 值视为没有该字段，`logprobs: false` 要求的是默认行为，因此两者都不会被报告。
+对于无法带到每种后端的 Chat Completions 字段，Router 会失败关闭：请求收到 `400` 和下表中的错误码，不会到达任何后端。如果某个值所要求的，后端在没有该字段时也会照做，则该值会被接受，后端收到不含该字段的请求。其中 `x-vsr-warnings` 只把 `safety_identifier` 报告为 `dropped`，因为提供方本来会使用它。`null` 值视为没有该字段。
 
 | 字段 | 错误码 | 接受的值 |
 | --- | --- | --- |
@@ -701,9 +712,9 @@ providers:
 
   历史中之后任意位置的结果都可以作答一个调用；中断或拒绝某个调用的客户端会以说明这一点的结果作答它。带有 `previous_response_id` 的 Responses 请求按存储的历史判断：存储的响应以之结尾的函数调用，由请求 `input` 中的 `function_call_output` 作答。
 - 后端的 `4xx` 错误以客户端的错误格式到达客户端，使用 Router 的错误码和客户端发送的字段名；参见[请求预算错误](../api/router#request-budget-errors)。
-- Chat 请求接受、但不转发客户端库添加到其重放的助手消息中的字段：LiteLLM 的 `provider_specific_fields`（保存其消息类型缺少的回复字段），以及 openai SDK 自己的解析结果 `parsed` 和 `tool_calls[].function.parsed_arguments`。带有值的此类字段报告为 `dropped`。与其他 Responses 输入条目一样，推理条目可以带有 `status`，openai SDK 的流辅助函数会设置它。
+- Chat 请求接受、但不转发客户端库添加到其重放的助手消息中的字段：LiteLLM 的 `provider_specific_fields`（保存其消息类型缺少的回复字段），以及 openai SDK 自己的解析结果 `parsed` 和 `tool_calls[].function.parsed_arguments`。与其他 Responses 输入条目一样，推理条目可以带有 `status`，openai SDK 的流辅助函数会设置它。
 - `parameters` 为 `null` 的函数工具（类型化的 OpenAI 客户端对不接受参数的工具会这样发送），在 Responses 的 `tools[]` 和 Chat 的 `tools[].function` 中都按没有 `parameters` 的工具读取：每种后端都会收到 schema `{"type":"object"}` 代替 `null`。
-- 后端回复会被解码为同一契约。其 `api_format` 未定义的回复字段会被丢弃并报告，而不会使回复失败；参见 [Router 不建模的响应字段](#response-fields-the-router-does-not-model)。
+- 后端回复会被解码为同一契约。其 `api_format` 未定义的回复字段不会使回复失败；参见 [Router 不建模的响应字段](#response-fields-the-router-does-not-model)。
 - 跨协议请求保留共同的语义。无法表示的目标特定功能会返回类型化的协议错误。对于操作者可以接受的损失（例如 `tool_result.is_error`），`lossy_translation` 错误会指出可以接受它的 `global.router.allow_lossy_translation` 设置和入口自己的 `allow_lossy_translation`；`unsupported_tools_defer_loading` 错误和请求中签名 thinking 的 `unsupported_capability` 错误也是如此。文件、响应中的签名推理和存储补全的 `unsupported_capability` 错误不会指出设置；上文各自的章节给出了该设置。
 - Anthropic 的 `tool_result.is_error: true` 在 OpenAI Chat 或 Responses 请求中没有对应字段。默认情况下，Router 以 `lossy_translation` 拒绝这种翻译，而值为 false 或缺失的标志仍受支持，Anthropic 后端会保留该标志。Claude Code 等编码 agent 会以这种方式标记每个失败的工具调用，并且不会重试被拒绝的请求，因此在 OpenAI 格式后端上的运行会在第一个失败的命令处结束。要为它们提供服务，请在 `global.router.allow_lossy_translation` 中列出该字段：
 
@@ -715,9 +726,9 @@ providers:
 
   这样 Router 会省略该标志，保持工具结果内容不变，并在 `x-vsr-warnings` 和 `llm_translation_lossy_total` 中把这一损失报告为 `approximated`，字段为 `tool_result.is_error`。该列表还接受上文所述的 `messages[].role`（聊天模板拒绝的 system 和 developer 消息）、`content.file`（模型无法读取的文件）和 `tools.defer_loading`（延迟工具加载），以及 `reasoning.signature`（响应中或 Messages 请求历史中的签名 thinking，见上文的签名推理）、`store`（见上文的存储补全）、`reasoning_budget_tokens`（见上文的 Chat 推理预算）和 `tools.web_search`（OpenAI 的托管网页搜索工具，见上文的 OpenAI 托管网页搜索）。其他每种有损翻译仍会失败关闭。入口自己的 `allow_lossy_translation` 会为指定它的请求替换全局列表，`[]` 表示不接受任何损失；参见[一个网关同时服务 Claude Code 和 Codex](agent-harness)。
 - 响应保持客户端协议的 JSON 或 SSE 结构。提供方的传输错误和不完整的流与成功的模型响应分开翻译。不是可读错误的提供方错误体（例如空响应体）会带着提供方的 HTTP 状态码到达客户端，消息写明该状态码以及收到的内容；错误体的文本不会被转发，因为提供方可能在其中回显提示词，开启响应捕获时 Router Replay 会保留它。
-- 对于 Anthropic 兼容的提供方，缺失的可空 `stop_sequence` 会被解释为 null，并附带一条有界的兼容性诊断。这适用于非流式 Messages、`message_start.message` 和 `message_delta.delta`。显式的 null 不需要诊断；`stop_sequence` 停止原因仍然要求非空的匹配序列，终止增量仍然要求 `stop_reason`。
+- 对于 Anthropic 兼容的提供方，缺失的可空 `stop_sequence` 会按 null 读取。这适用于非流式 Messages、`message_start.message` 和 `message_delta.delta`。`stop_sequence` 停止原因仍然要求非空的匹配序列，终止增量仍然要求 `stop_reason`。
 - 当 OpenAI 兼容的 Chat 提供方在 `choices[].stop_reason` 中给出匹配到的停止字符串时（vLLM 就是这样），Anthropic Messages 客户端会收到带有该序列的 `stop_sequence` 停止原因。Chat 和 Responses 客户端不受影响。
-- vLLM 的服务元数据无论取什么值都不会使回复失败：回复或流块顶层的 `prompt_logprobs`、`prompt_token_ids`、`prompt_text`、`prompt_routed_experts`、`kv_transfer_params`、`ec_transfer_params` 和 `metrics`，以及其 choices 中的 `token_ids`、`routed_experts` 和 `weight_versions`。任何客户端都收不到它们，也收不到服务器的 `system_fingerprint`（它包含 vLLM 的版本、提交和并行布局）；Router 没有自己的稳定指纹可以代替发送，`x-vsr-config-version` 指出提供服务的配置。Chat 后端的 Chat 客户端按后端发送的原样收到回复的其余部分，无论非流式还是流式。null 或空以外的元数据值报告为 `dropped`。在 vLLM-Omni 的流中，`modality` 不是 `text` 的块会以 `unsupported_upstream_audio`（或 `unsupported_upstream_modality`）失败，因为其 `delta.content` 携带的是编码后的媒体，而不是回答文本。
+- vLLM 的服务元数据无论取什么值都不会使回复失败：回复或流块顶层的 `prompt_logprobs`、`prompt_token_ids`、`prompt_text`、`prompt_routed_experts`、`kv_transfer_params`、`ec_transfer_params` 和 `metrics`，以及其 choices 中的 `token_ids`、`routed_experts` 和 `weight_versions`。任何客户端都收不到它们，也收不到服务器的 `system_fingerprint`（它包含 vLLM 的版本、提交和并行布局）；Router 没有自己的稳定指纹可以代替发送，`x-vsr-config-version` 指出提供服务的配置。Chat 后端的 Chat 客户端按后端发送的原样收到回复的其余部分，无论非流式还是流式。在 vLLM-Omni 的流中，`modality` 不是 `text` 的块会以 `unsupported_upstream_audio`（或 `unsupported_upstream_modality`）失败，因为其 `delta.content` 携带的是编码后的媒体，而不是回答文本。
 - `tool_choice` 为 `none` 的请求到达 Chat Completions 后端时不带其 `tools`、`tool_choice` 和 `parallel_tool_calls`，`x-vsr-warnings` 把 `tools` 报告为 `dropped`。vLLM 等模型服务器无论如何选择都会把声明的工具渲染进提示词，因此模型可能开始一个随后被服务器丢弃的调用，只留下调用之前的那句话。Messages 后端会收到工具（当历史中含有 `tool_use` 块时它们需要这些工具），Responses 后端收到工具并带有 `tool_choice: "none"`，Responses API 会强制执行它。
 - Chat 提供方会以 `finish_reason: "stop"` 结束强制指定名称的工具调用。对于以这种方式结束且带有 `tool_use` 块的轮次，Anthropic Messages 客户端会收到 `stop_reason: "tool_use"`。在输出上限、停止序列或拒绝处结束的轮次保留各自的原因。
 - 当输出上限在工具调用内部截断非流式回复时，客户端收到带有上限停止原因的回复：Chat 为 `finish_reason: "length"`，Responses 为原因 `max_output_tokens` 的不完整响应，Anthropic Messages 为 `stop_reason: "max_tokens"`。Chat 和 Responses 客户端按后端发送的原样收到调用的参数。由于 `tool_use.input` 必须是对象，Messages 客户端收到模型在截断前完成的成员，Router 为 `content.tool_use.input` 报告一条 `approximated` 诊断。只有回复的最后一个调用可以被截断。不以 JSON 对象开头的参数，或者之后还有更多输出的被截断调用，仍会使回复失败。
@@ -758,7 +769,7 @@ Codex CLI 使用 Responses 端点，并发送多个兼容性字段。Router 的�
 
 Responses 推理的重放会针对每个所选后端分别投影，包括回退和影子请求。只有当模型池中的每个端点都具有提供方 `type: openai`，并且解析后的地址或配置的基础 URL 的主机恰好是 `api.openai.com` 或 `chatgpt.com`，或以 `.openai.azure.com` 结尾时，该模型才是 OpenAI 托管的 Responses 目标。影子请求只检查它自己的端点。托管目标收到 `content: []` 的加密推理条目；未签名、只有明文的推理条目会被省略。签名的 thinking 仍受签名能力检查的约束。其他目标收到现有的明文表示，省略 Responses 密文及其 `include`。内部 Chat 路径（包括 Looper、上下文恢复和记忆历史）也会丢弃 Responses 数据块和该 include。在无法携带它们的路径上，其他推理连续性格式仍会失败关闭。这些省略会通过翻译诊断报告。Router 的 `previous_response_id` 存储会随条目保留密文。数据块的格式并不能证明它来自哪个账户或模型；重放仍然需要兼容的提供方上下文。
 
-每个被接受但未转发的字段都会以 `dropped` 条目出现在 `x-vsr-warnings` 中。
+每个被接受、但后端没有收到的字段都会以 `dropped` 条目出现在 `x-vsr-warnings` 中，只有两个没有后端会读取的字段除外：`client_metadata` 和 `internal_chat_message_metadata_passthrough`。
 
 在 Responses 输出中，`usage.input_tokens_details.cached_tokens` 始终是整数，这是 Responses schema 的要求：不报告缓存读取计数的后端（例如未启用 `--enable-prompt-tokens-details` 的 vLLM Chat 服务器）给出 `0`，这也是 vLLM 自己的 Responses 服务器发送的值。后端不报告缓存写入计数时，`cache_write_tokens` 会被省略。报告的零值和正值会被保留。Codex CLI 遇到 `null` 计数（0.163.0 起针对 `cache_write_tokens`，0.166.0 起针对 `cached_tokens`）以及不含 `cached_tokens` 的 details 对象时，会使该轮次失败。
 
