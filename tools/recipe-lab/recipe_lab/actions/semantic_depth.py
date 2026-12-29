@@ -22,6 +22,8 @@ from recipe_lab.core.loop_evidence import (
     require_isolated,
     sha,
 )
+from recipe_lab.core.routing_semantics import single_static as _static
+from recipe_lab.core.routing_semantics import strategy
 from recipe_lab.planning.headroom import unique_fields
 from recipe_lab.planning.planning_replay import (
     paired_requests,
@@ -47,10 +49,6 @@ def references(rule, name):
     )
 
 
-def _static(lane):
-    return (lane.get("algorithm") or {}).get("type") == "static"
-
-
 def _projection_inputs(recipe):
     """SystemOne signals a projection consumes, so their predicate is not the cutoff."""
     projections = recipe.get("projections")
@@ -71,7 +69,7 @@ def _ordered_fallback_sites(recipe, strong, fast):
     if strong == fast:
         return []
     if (
-        recipe.get("strategy") != "priority"
+        strategy(recipe) != "priority"
         or recipe.get("candidate_requirements") != REQUIREMENTS
     ):
         return []
@@ -83,7 +81,10 @@ def _ordered_fallback_sites(recipe, strong, fast):
         or len(set(names)) != len(lanes)
         or any(type(p) is not int for p in priorities)
         or len(set(priorities)) != len(lanes)
-        or any(lane.get("algorithm") != {"type": "static"} for lane in lanes)
+        or any(
+            lane.get("algorithm", {"type": "static"}) != {"type": "static"}
+            for lane in lanes
+        )
     ):
         return []
     primary, overlap, fallback = sorted(lanes, key=lambda d: -d["priority"])
@@ -138,7 +139,7 @@ def _ordered_fallback_sites(recipe, strong, fast):
 
 def _direct_sites(recipe, strong, fast):
     """Every signal one static decision consumes directly, independent of lane count."""
-    if strong == fast or recipe.get("strategy") != "priority":
+    if strong == fast or strategy(recipe) != "priority":
         return []
     if recipe.get("candidate_requirements") != REQUIREMENTS:
         return []

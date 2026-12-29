@@ -31,13 +31,18 @@ type Session interface {
 	Close(err error)
 }
 
-// CutBodySession is a Session that answers for a buffered upstream body the
-// gateway could not read whole, such as one whose backend closed before the
-// declared length. Envoy answers such a response with its own local reply,
-// which no phase sees; the engine lets this session answer it instead.
+// CutBodySession is a Session that answers for an upstream body the gateway
+// could not read whole, such as one whose backend closed before the declared
+// length. Envoy answers such a response with its own local reply, or resets
+// one whose headers it has sent, which no phase sees; the engine lets this
+// session answer it instead.
 type CutBodySession interface {
 	Session
+	// ResponseBodyCut answers in place of a buffered body.
 	ResponseBodyCut(err error) (*Effect, error)
+	// ResponseStreamCut ends a streamed body the client has begun to read:
+	// the body it returns is the last the client gets.
+	ResponseStreamCut(err error) (*Effect, error)
 }
 
 // LocalReply is the Close error of a request no backend answered: the client

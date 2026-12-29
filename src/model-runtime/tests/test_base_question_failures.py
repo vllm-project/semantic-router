@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import importlib
 import time
+from types import SimpleNamespace
 
 import pytest
 from starlette.testclient import TestClient
 from vllm_srun.api.app import create_app
 from vllm_srun.plugins import registry
-from vllm_srun.plugins.base import DEADLINE, SurfaceRequest
-from vllm_srun.plugins.decisions import SURFACE
+from vllm_srun.plugins.base import DEADLINE, SurfacePlan, SurfaceRequest
+from vllm_srun.plugins.decisions import SURFACE, DecisionModel
 from vllm_srun.testing.fixtures import write_fixture
 
 from .conftest import start_runtime
@@ -169,3 +170,16 @@ def test_an_expired_request_keeps_the_base_failures(runtime) -> None:
     assert list(answers) == ["where", "urgent"]
     assert answers["where"]["reason"] == f"{kind}_unsupported"
     assert answers["urgent"]["error"] == "deadline_exceeded"
+
+
+def test_an_expired_item_fails_only_its_question() -> None:
+    items = [SimpleNamespace(question_id=q, task_type="noul") for q in ("a", "b")]
+    state = SimpleNamespace(
+        items=items, question_ids=["a", "b"], errors={}, complete_inputs=set()
+    )
+    model = SimpleNamespace(answer=lambda item, logits: {"score": logits[0]})
+    body = DecisionModel.finish_surface(
+        model, SurfacePlan(SURFACE, items, 0, state), [[0.5], DEADLINE]
+    )
+    assert body["answers"]["a"] == {"score": 0.5}
+    assert body["answers"]["b"]["error"] == "deadline_exceeded"

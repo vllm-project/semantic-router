@@ -211,6 +211,8 @@ class PlannerTest(unittest.TestCase):
         held = self.measured("held", split="holdout")
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.plan(held)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.inventory("--prefixes", held)
         base = self.measured()
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.plan(base, "--prefixes", base)
@@ -222,6 +224,9 @@ class PlannerTest(unittest.TestCase):
         assigned = self.measured("draft", assignment="pending")
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.plan(assigned)
+        for ident in [assigned, another]:
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.inventory("--prefixes", ident)
 
     def test_anchor_roles_transfer_a_reference_to_unrelated_models(self):
         reference = render_handoff(

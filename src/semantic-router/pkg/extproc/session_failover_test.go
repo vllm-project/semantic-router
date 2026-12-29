@@ -212,7 +212,7 @@ func TestAModelWithoutAPublisherCountsItsBackend(t *testing.T) {
 	require.False(t, ctx.routingMemory.memory.Avoiding("Anthropic", time.Now()))
 }
 
-// Adapter names are not unique across cards. A 503 from base-b's "shared"
+// Adapter names are not unique across cards. A 504 from base-b's "shared"
 // adapter keeps the session off base-b's publisher, or, when neither card
 // names one, off base-b's backend, and not off base-a's, which declares an
 // adapter of the same name: base-a's adapter ranks first in the fallback's
@@ -236,7 +236,7 @@ func TestAnAttemptCountsTheCardThatServedIt(t *testing.T) {
 			{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}, {Name: "content-type", Value: "application/json"},
 		}}
 		_, err := session.Fallback().Next(context.Background(), routing.Outcome{
-			Route: "shared", Status: http.StatusServiceUnavailable, Body: []byte(`{"error":{"message":"overloaded"}}`), Duration: time.Millisecond,
+			Route: "shared", Status: http.StatusGatewayTimeout, Body: []byte(`{"error":{"message":"timed out"}}`), Duration: time.Millisecond,
 		})
 		require.NoError(t, err, "publishers %v", publishers)
 
