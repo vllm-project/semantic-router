@@ -144,6 +144,11 @@ func decodeProviderWireTolerant(body []byte, target any, policy llmprotocol.Poli
 // bodies and stream chunks, whose usage may name its counters the Anthropic
 // way (aliasChatUsageCounters).
 func decodeChatProviderWire(body []byte, target any, policy llmprotocol.Policy) ([]byte, []string, error) {
+	if chunk, ok := target.(*chatChunkWire); ok {
+		if canonical, dropped, handled := decodeChatChunkSinglePass(body, chunk, policy); handled {
+			return canonical, dropped, nil
+		}
+	}
 	return decodeProviderJSONCanonical(body, target, policy, true, aliasChatUsageCounters)
 }
 
