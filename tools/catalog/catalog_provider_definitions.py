@@ -27,6 +27,7 @@ PROVIDER_FIELDS = {
     "default_headers",
     "capabilities",
     "unsupported_capabilities",
+    "reasoning_history",
     "reasoning_transport",
     "api_version_query",
     "auth",

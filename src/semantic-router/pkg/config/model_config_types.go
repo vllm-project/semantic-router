@@ -117,6 +117,9 @@ type ModelParams struct {
 	// Anthropic's own API does. A gateway in front of a Claude can refuse a
 	// request that has it.
 	ThinkingBlockBinding bool `yaml:"-" json:"-"`
+	// ReasoningHistory is what the model's Chat Completions backends do with the
+	// reasoning of earlier replies (llmprotocol.ReasoningHistory).
+	ReasoningHistory string `yaml:"reasoning_history,omitempty"`
 	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
 	// empty when the card names none.
 	Publisher string `yaml:"-" json:"-"`

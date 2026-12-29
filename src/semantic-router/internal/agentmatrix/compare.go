@@ -83,7 +83,7 @@ func toolDifferences(client, provider Prompt) []string {
 func Thoughts(prompt Prompt) int {
 	count := 0
 	for index := len(prompt) - 1; index >= 0 && prompt[index].Kind != PieceUser; index-- {
-		if prompt[index].Kind == PieceThinking {
+		if prompt[index].Kind == PieceThinking && prompt[index].ID != "" {
 			count++
 		}
 	}

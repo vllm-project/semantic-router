@@ -975,7 +975,8 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 The same setting lets these requests through:
 
 - **Text kept.** Such a backend receives each thinking block's text without
-  its signature.
+  its signature, unless it [refuses reasoning in a
+  history](#reasoning-in-the-history-of-a-chat-backend).
 - **Reported.** `x-vsr-warnings` reports an `approximated` diagnostic for
   `reasoning.signature`.
 - **Anthropic backends are unaffected.** An `anthropic` backend, as the
@@ -1008,6 +1009,43 @@ model. So the Router leaves it out:
 
 No setting turns this on or off, since such a backend accepts that reasoning
 in no form.
+
+### Reasoning in the history of a Chat backend
+
+A client sends a model's earlier reasoning back with the conversation, and a
+Chat Completions backend gets it as `reasoning_content`. OpenAI's API doesn't
+define that field, so every provider has a rule of its own, and a session meets
+another one when it moves to another model. `reasoning_history` names the rule:
+
+| Value | The backend | The Router sends | Set for |
+| --- | --- | --- | --- |
+| `accepted` | takes the reasoning where there is any | the reasoning the client sent | every provider not named below, such as vLLM and SGLang |
+| `refused` | answers it with a `400` | the replies without their reasoning | OpenAI, Azure OpenAI, Groq, Cerebras |
+| `required` | answers a reply without it with a `400` while its model thinks | the reasoning, and a space for a reply that has none | DeepSeek, Moonshot, Reflection |
+
+The provider's entry in the catalog sets it. For a provider of your own or a
+gateway, set it on the model. The model's value also replaces the provider's:
+
+```yaml
+providers:
+  models:
+    - name: deepseek-v4-pro
+      api_format: chat_completions
+      reasoning_history: required
+      backend_refs:
+        - name: gateway
+          endpoint: https://gateway.example.com/v1
+          provider: openai-compatible
+```
+
+- **Reasoning left out is reported.** `x-vsr-warnings` reports a `dropped`
+  diagnostic for `reasoning`. A reply that held nothing else goes too.
+- **Why a space.** The reasoning of a reply is missing when another model gave
+  the reply, or when the client doesn't send it back, as Codex doesn't. DeepSeek
+  V4 Pro and Reflection's Beam refuse an empty string as they do a missing
+  field, and take a space.
+- **Signed thinking** still needs the opt-in
+  [above](#signed-reasoning-from-anthropic-backends) before it reaches either.
 
 ### Stored completions
 

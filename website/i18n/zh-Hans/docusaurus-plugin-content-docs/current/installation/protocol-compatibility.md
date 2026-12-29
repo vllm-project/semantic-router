@@ -486,12 +486,40 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 
 同一设置可以让这些请求通过：
 
-- **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名。
+- **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名；[拒绝历史中推理内容](#reasoning-in-the-history-of-a-chat-backend)的后端除外。
 - **会被报告。** `x-vsr-warnings` 为 `reasoning.signature` 报告一条 `approximated` 诊断。
 - **Anthropic 后端不受影响。** `anthropic` 后端（无论作为决策的选择还是回退候选）仍会收到签名。
 - **Looper 决策连文本一起丢弃。** Fusion 或 ReMoM 等 Looper 决策发给其模型的对话不含 thinking 块。它为 `reasoning.signature` 报告一条 `dropped` 诊断。
 
 签名为空的 thinking 块（`"signature": ""`）不携带签名，因此无需该设置即可到达每种后端。
+
+### Chat 后端历史中的推理内容 {#reasoning-in-the-history-of-a-chat-backend}
+
+客户端会把模型之前的推理内容随对话一起发回，Chat Completions 后端以 `reasoning_content` 收到它。OpenAI 的 API 没有定义该字段，因此每个提供方都有自己的规则，会话转到另一个模型时就会遇到另一条规则。`reasoning_history` 指明是哪一条：
+
+| 取值 | 后端 | Router 发送 | 已设置于 |
+| --- | --- | --- | --- |
+| `accepted` | 有推理内容时接受它 | 客户端发来的推理内容 | 下面未列出的所有提供方，例如 vLLM 和 SGLang |
+| `refused` | 对其返回 `400` | 不含推理内容的回复 | OpenAI、Azure OpenAI、Groq、Cerebras |
+| `required` | 模型思考时，对缺少推理内容的回复返回 `400` | 推理内容；没有推理内容的回复则发送一个空格 | DeepSeek、Moonshot、Reflection |
+
+该值由目录中的提供方条目设置。对于你自己的提供方或网关，请在模型上设置。模型上的值也会取代提供方的值：
+
+```yaml
+providers:
+  models:
+    - name: deepseek-v4-pro
+      api_format: chat_completions
+      reasoning_history: required
+      backend_refs:
+        - name: gateway
+          endpoint: https://gateway.example.com/v1
+          provider: openai-compatible
+```
+
+- **去掉的推理内容会被报告。** `x-vsr-warnings` 为 `reasoning` 报告一条 `dropped` 诊断。除此之外没有其他内容的回复也会一并去掉。
+- **为什么是空格。** 当回复来自另一个模型，或客户端不把推理内容发回时（Codex 就不发回），回复会缺少推理内容。DeepSeek V4 Pro 和 Reflection 的 Beam 像拒绝缺失的字段一样拒绝空字符串，但接受空格。
+- **带签名的 thinking** 仍需先开启[上文](#signed-reasoning-from-anthropic-backends)的选项，才能到达这两类后端。
 
 ### 存储的补全 {#stored-completions}
 

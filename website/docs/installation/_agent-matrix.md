@@ -2,10 +2,8 @@
 
 | Harness | Claude | GPT (Responses) | GPT (Chat) | Gemini | Gemini behind a gateway | Open model |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | works | works, with a loss (3) | works; fails after Claude, GPT (Responses), Open model (1) | works | works | works; fails after another model (2) |
-| Codex | works, with a loss (3) | works | works; fails after GPT (Responses) (1) | works | works | fails (2, 3) |
-| OpenCode | works, with a loss (3) | works, with a loss (3) | works; fails after Open model (1) | works | works | works; fails after another model (2) |
+| Claude Code | works | works, with a loss (1) | works | works | works | works |
+| Codex | works, with a loss (1) | works | works | works | works | works, with a loss (1) |
+| OpenCode | works, with a loss (1) | works, with a loss (1) | works | works | works | works |
 
-1. **Another model's reasoning on a strict API.** A session that comes from a model whose reasoning the client could read takes it along as `reasoning_content`. That is no part of OpenAI's API, and Groq and Cerebras refuse it.
-2. **Replies without reasoning on a model that thinks.** DeepSeek's, Kimi's and Reflection's own APIs refuse a history in which a reply has no `reasoning_content`. Another model's replies have none, and Codex doesn't send back what it was shown. An open model on your own vLLM takes the request.
-3. **The model's own reasoning in a tool loop.** Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before.
+1. **The model's own reasoning in a tool loop.** Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before.

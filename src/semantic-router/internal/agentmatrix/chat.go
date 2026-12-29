@@ -212,7 +212,12 @@ func (c *chatRequest) reasoned(at string, message map[string]json.RawMessage) {
 		c.refuse("The `reasoning_content` in the thinking mode must be passed back to the API. (%s)", at)
 		return
 	}
-	c.prompt = append(c.prompt, Piece{Kind: PieceThinking, At: at + ".reasoning_content", ID: said, Said: said, Text: "<think>" + said + "</think>"})
+	// Any text will do. Only what the model itself wrote is its reasoning.
+	piece := Piece{Kind: PieceThinking, At: at + ".reasoning_content", Said: said, Text: "<think>" + said + "</think>"}
+	if c.session.sealed[said].model == c.Model {
+		piece.ID = said
+	}
+	c.prompt = append(c.prompt, piece)
 }
 
 // lastUser is where the turn in progress began: the last user message.

@@ -302,6 +302,7 @@ func canonicalProviderModelFromRuntime(
 		providerModel.ProviderModelID = providerModelID
 	}
 	providerModel.UnsupportedCapabilities = append([]string(nil), params.UnsupportedCapabilities...)
+	providerModel.ReasoningHistory = params.ReasoningHistory
 	providerModel.MaxTools = params.MaxTools
 	providerModel.PromptCache = params.PromptCache
 	if params.Catalog == "" {
