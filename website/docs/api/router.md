@@ -1,3 +1,8 @@
+---
+title: Router API
+description: "The Router's inference API: the OpenAI and Anthropic endpoints it serves on its listeners, what each accepts and returns, and its errors."
+---
+
 # Router API
 
 The router data plane accepts model requests on the configured listeners. The
@@ -190,8 +195,7 @@ them. The options are `deadline_ms` (a number greater than 0),
 its model directly waits 30 seconds for the answer, or its `deadline_ms` when
 that is longer, up to the listener's `apis.systemone.max_deadline_ms` (600000, 10
 minutes, by default); a `long_context` request without `deadline_ms` waits
-that whole limit. `options.profile` was removed in
-[#5071](https://github.com/vllm-project/semantic-router/pull/5071): a request
+that whole limit. The Router no longer accepts `options.profile`: a request
 runs with its deployment's [engine arguments](../model-runtime/deploy/engine-args.md),
 and `meta` reports `dtype` and `numerics` instead of `profile`.
 
@@ -265,8 +269,11 @@ Pricing is operator-supplied deployment metadata, not a live quote. It stays on
 `providers.models[]`; `providers.models` only describes semantic capabilities.
 `currency` is optional and resolves to `USD` for accounting when omitted. When set,
 it must be an uppercase three-letter code. All per-million-token rates must be finite
-and non-negative. `cached_input_per_1m` and `cache_write_per_1m` are optional, and an
-explicit zero represents a free rate.
+and non-negative. `cached_input_per_1m`, `cache_write_per_1m` and
+`cache_write_1h_per_1m` are optional. An explicit zero represents a free rate.
+Five-minute writes and writes with unknown retention use `cache_write_per_1m`,
+which defaults to `prompt_per_1m`. One-hour writes use `cache_write_1h_per_1m`
+when set and otherwise use the same rate as five-minute writes.
 
 `api_format` declares the upstream wire contract: `openai` for Chat
 Completions, `responses` for the OpenAI Responses API, or `anthropic` for
@@ -531,7 +538,7 @@ decision, or request content:
 | `model_not_found` | 404 | `invalid_request_error` | The request names a model this Router does not serve on any listener: no entrypoint name, provider model or LoRA adapter. The message is OpenAI's, ``The model `x` does not exist or you do not have access to it.``, which OpenAI SDKs read as an unknown model. Anthropic Messages clients get `not_found_error`. |
 | `model_not_allowed` | 403 | `permission_error` | The listener's [model allow-list](../installation/gateway-modes#model-allow-list) leaves out a model the Router serves on other listeners. The message names the model. |
 | `no_route` | 400 | `invalid_request_error` | No decision matched, and no default model applies. A recipe entrypoint falls back to `providers.defaults.model` when it is configured. Looper entrypoints follow the same recipe rules; their names do not select an algorithm. |
-| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
+| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. A tool loop that outgrew [the model it is held on](../tutorials/learning/protection#guards) gets it with that model's window, though its decision lists a wider one. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | The requested output exceeds the configured model limit. See [request budget errors](#request-budget-errors). |
 | `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance#when-the-decision-model-is-overloaded). |
 | `decision_unresolved` | 503 | `server_error` | A decision could not be evaluated because a signal it needs was unavailable, and its `rules.on_unknown` is `fail_request`. The `on_unknown` member of `x-vsr-trace` names the decision. |
@@ -574,6 +581,10 @@ only the budget check, it returns HTTP 400:
 | --- | --- |
 | `context_length_exceeded` | The prepared input and requested output do not fit. |
 | `max_output_tokens_exceeded` | The requested output exceeds the configured model limit. |
+
+Anthropic's error envelope has no code field, so there the message of
+`context_length_exceeded` starts with `prompt is too long:`, the words agents
+compact on.
 
 Before dispatch, the router checks the prepared input and its output reserve against the selected model's window. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
 
@@ -688,7 +699,7 @@ fields, so use it only when those fields are needed. See
 for the review record and the aggregate's `reviews` summary.
 
 `harness` keeps the records sent by the harnesses it lists, comma-separated:
-`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, and `api_client` for
+`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity`, `copilot_cli`, and `api_client` for
 the requests no harness sent, such as a script calling the API directly; a
 record's harness is its `agent.harness`, described in
 [Agent runs](../tutorials/plugin/router-replay#agent-runs). The list response
@@ -880,6 +891,16 @@ and costs stay absent; an explicitly reported or priced zero remains zero.
 Estimated usage is not used to calculate cache savings. Missing prices do not
 erase token evidence, and historical records are not repriced.
 
+Two Prometheus counters follow the same accounting, once per settled response.
+`llm_provider_cache_read_tokens_total{model}` adds `cache_read.tokens` when its
+provenance is `authoritative` or `derived`. `llm_provider_cache_responses_total{model,state}`
+counts each response under its `state`, so a response without usage counts as
+`unavailable` or `invalid` rather than as zero reads. A Router response-cache hit
+has no `provider_cache` and is counted by neither. Nor are the reads the Router
+makes to [keep a prompt cached while tools run](../tutorials/plugin/prompt-cache.md#keep-a-prompt-cached-while-tools-run):
+`llm_prompt_cache_warm_reads_total{model,result}` counts those, and each is an
+outcome of the request's record.
+
 With complete usage and configured prices:
 
 - `no_cache_cost` prices all input at the **selected model's standard input
@@ -894,7 +915,24 @@ For example, 10 uncached input, 10 cache-read, 30 five-minute writes, 50 one-hou
 writes, and 2 output tokens at rates of 2, 1, 4, 8, and 10 per million cost
 `0.00057`. The same-model no-cache cost is `0.00022`, so provider cache savings
 are `-0.00035`. The input total remains 100; the tier counts partition the
-80 cache-write tokens.
+80 cache-write tokens. The Dashboard shows these two write costs under
+**Provider Prompt Cache**. They account for `0.00012` and `0.00040` of the
+`0.00052` write cost.
+
+Run `vllm-sr usage --since 1h` to sum recorded tiers across completed
+requests. For this request alone, the CLI shows both write costs in USD.
+
+```text
+5m cache write  30 tokens, 0.000120 USD
+1h cache write  50 tokens, 0.000400 USD
+```
+
+With `--json`, `prompt_cache_write_tiers` maps each observed tier to its
+`tokens`, `spend` by currency, and `unpriced_tokens`. Only authoritative or
+derived counts from complete or partial breakdowns contribute. Aggregate-only
+records leave the tier map empty. These components use recorded model rates.
+When the provider supplies its own bill, that bill still determines the request
+total.
 
 Partial, unavailable, or invalid usage does not produce a no-cache estimate or
 cache savings. A Router response-cache hit makes no new provider request, so

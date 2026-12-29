@@ -1,9 +1,11 @@
 ---
+title: 信号
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/tutorials/signal/overview.md"
   outdated: false
+description: 信号把请求的事实（例如长度、语言、主题或风险）变成路由决策可以复用的名字。
 ---
 
 # 信号 {#signal}

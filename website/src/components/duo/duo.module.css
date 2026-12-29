@@ -6,7 +6,9 @@
   align-items: center;
   justify-content: center;
   gap: 11px;
+  min-width: 12rem;
   height: 56px;
+  padding: 0 28px;
   border: 0;
   border-radius: 999px;
   font: 500 17px/1 var(--sans);
@@ -19,8 +21,6 @@
 }
 
 .btnPrimary {
-  min-width: 15.5rem;
-  padding: 0 32px;
   background: var(--btn-bg);
   color: var(--btn-fg);
   box-shadow: 0 10px 30px rgba(22, 24, 29, 0.22);
@@ -35,10 +35,9 @@
 }
 
 .btnAlt {
-  padding: 0 28px 0 22px;
   background: var(--btn-alt-bg);
   color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--hair-2), 0 6px 20px rgba(40, 32, 20, 0.06);
+  box-shadow: inset 0 0 0 1px var(--hair-2), 0 6px 20px rgba(16, 24, 40, 0.06);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
@@ -48,7 +47,7 @@
   background: var(--surface-hi);
   color: var(--ink);
   text-decoration: none;
-  box-shadow: inset 0 0 0 1px var(--hair-2), 0 10px 26px rgba(40, 32, 20, 0.1);
+  box-shadow: inset 0 0 0 1px var(--hair-2), 0 10px 26px rgba(16, 24, 40, 0.1);
 }
 
 .btnPrimary:active,

@@ -57,7 +57,8 @@
             "cursor",
             "openclaw",
             "antigravity",
-            "pi"
+            "pi",
+            "copilot_cli"
           ]
         },
         "types": {
@@ -1090,6 +1091,9 @@
         "description": {
           "type": "string"
         },
+        "session_namespace": {
+          "type": "string"
+        },
         "model_bindings": {
           "additionalProperties": {
             "oneOf": [
@@ -1972,6 +1976,9 @@
             "switch_vendor"
           ]
         },
+        "handoff": {
+          "$ref": "#/$defs/DecisionHandoff"
+        },
         "plugins": {
           "items": {
             "$ref": "#/$defs/DecisionPlugin"
@@ -2058,6 +2065,26 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "DecisionHandoff": {
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "after_tool_turns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "return_after_failures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "to"
+      ]
     },
     "DecisionLearningAdaptationConfig": {
       "properties": {
@@ -4697,6 +4724,9 @@
             "5m",
             "1h"
           ]
+        },
+        "keep_warm": {
+          "$ref": "#/$defs/PromptCacheKeepWarm"
         }
       },
       "additionalProperties": false,
@@ -5475,6 +5505,24 @@
         },
         "miss": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PromptCacheKeepWarm": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_reads": {
+          "type": "integer",
+          "maximum": 12,
+          "minimum": 0
+        },
+        "min_prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false,

@@ -208,16 +208,12 @@ type RequestContext struct {
 	TTFTRecorded bool
 	TTFTSeconds  float64
 
-	// InflightToken is the handle returned by inflight.Begin when this request
-	// was admitted to the in-flight tracker after model selection. Zero means
-	// the request was never admitted (rejected pre-selection, cache hit, etc.)
-	// and inflight.End on it is a no-op.
+	// InflightToken identifies the current admission. Zero means there is
+	// no active admission to release.
 	InflightToken uint64
 
-	// InflightModel is the model key whose bucket InflightToken was taken
-	// from. It travels with the token so every End site releases the exact
-	// bucket Begin admitted, even if the routing model is later rewritten
-	// (fallback candidates) or the request errors out before dispatch.
+	// InflightModel follows the token across fallback attempts, even before
+	// the candidate's response updates the selected model.
 	InflightModel string
 
 	// Session-aware transition metadata
@@ -352,6 +348,9 @@ type RequestContext struct {
 	// dispatch. It is separate from VSRSelectedModel, which preserves the
 	// client-facing logical model or LoRA identity for telemetry and headers.
 	primaryBackendName string
+	// replayUpstream is the backend whose reply the request reads, as Replay
+	// names it: the primary dispatch's until a fallback candidate answers.
+	replayUpstream routerreplay.UpstreamAttribution
 
 	// FallbackRecord tracks bounded cross-candidate execution attempts and token accounting.
 	FallbackRecord        *fallback.ExecutionRecord
@@ -374,6 +373,9 @@ type RequestContext struct {
 	contextBounds     map[contextCountKey]int
 	contextWindowKept map[string]struct{}
 	contextInBand     map[string]struct{}
+	// heldLoopModel is the model protection holds the request's tool loop on,
+	// read once, when an estimate first exceeds a window (loopRunsOn).
+	heldLoopModel *string
 	// contextTokenizers fixes the tokenizer of each model the request is
 	// counted for; contextVerdicts names the model and prompt shape pairs
 	// whose window check is logged and counted.
@@ -395,8 +397,8 @@ type RequestContext struct {
 	// turn the agent's harness wrote, reuses instead of evaluating signals
 	// (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
-	// compactionContinuity is the conversation a compacted start continues,
-	// resolved once for the request.
+	// compactionContinuity is the conversation the request goes on with,
+	// resolved once for the request (continueConversation).
 	compactionContinuity *compactionContinuity
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
@@ -420,8 +422,9 @@ type RequestContext struct {
 	// stages times the request's stages for Replay.
 	stages stageClock
 	// routingSignalsRead is whether the request read its signals to route,
-	// not only a held tool turn's guards.
+	// not only toolTurnSignals, those of a held tool turn's guards.
 	routingSignalsRead bool
+	toolTurnSignals    map[string]bool
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
@@ -482,6 +485,7 @@ type RequestContext struct {
 	VSRSignalConfidences      map[string]float64
 	VSRSignalValues           map[string]float64
 	VSRSignalDeployments      map[string]string
+	VSRSignalErrorDeployments map[string]string
 	VSRSignalErrors           map[string]string
 	VSRSignalErrorMatches     map[string]bool
 	// VSRGuardOverload are the rules ("type:name") unread on an overloaded
@@ -514,6 +518,10 @@ type RequestContext struct {
 	// guard has read all of it, or until the structured output pass knows
 	// the answer; nil for an answer it does not hold.
 	ResponseGuardHold *responseGuardHold
+	// sentPrompt is the request as the provider of a model that keeps its
+	// prompts warm was last sent it, until the answer settles.
+	sentPrompt *sentPrompt
+
 	// contentHold is what a stream sends its client before the model's first
 	// answer; nil until the stream's first part.
 	contentHold *contentHold
@@ -741,6 +749,7 @@ type RequestContext struct {
 	// Protocol codecs never read or mutate admission state.
 	RateLimitCtx         *ratelimit.Context
 	rateLimitReservation *ratelimit.Reservation
+	immediateCharges     ratelimit.LocalCharges
 
 	// Retention is a deep-clone snapshot of the matched Decision's retention
 	// attribute. The clone owns its own pointer fields so that any later

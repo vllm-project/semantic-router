@@ -19,7 +19,7 @@ import { SHARK_NODES, type Shark, type SharkKind, type World } from './world'
 const ALPHA_LEVELS = 6
 const FISH_ALPHAS = [0.28, 0.42, 0.58, 0.74, 0.9]
 
-// Dot colour classes come from the palette: blue, gold, deep blue, pale; the last entry is the wake.
+// Dot colour classes come from the palette: blue, violet, deep blue, pale; the last entry is the wake.
 const DOT_CLASSES = 5
 const DOT_BASE_ALPHA = [1, 1, 1, 1, 1]
 const WAKE = DOT_CLASSES - 1
@@ -449,7 +449,7 @@ export class AsciiRenderer {
   private colX = new Int32Array(0)
   private rowY = new Int32Array(0)
 
-  private dotKind = new Uint8Array(0) // 0 none, 1 blue, 2 gold, 3 deep blue, 4 pale
+  private dotKind = new Uint8Array(0) // 0 none, 1 blue, 2 violet, 3 deep blue, 4 pale
   private dotPhase = new Float32Array(0)
   private dotFreq = new Float32Array(0)
   private energy = new Float32Array(0)

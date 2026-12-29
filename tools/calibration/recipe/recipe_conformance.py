@@ -27,6 +27,7 @@ from recipe_conformance_report import (
 from recipe_conformance_runtime import (
     bind_runtime_entrypoints,
     management_auth_bindings,
+    preview_recovery_check,
     with_runtime_preview_budget,
 )
 from recipe_conformance_sources import (
@@ -855,6 +856,9 @@ def command_eval(args: argparse.Namespace) -> int:
         manifest,
         selected_probe_ids=selected,
         scope=getattr(args, "scope", "deployment"),
+        before_next_probe=(
+            preview_recovery_check(args.router_url, config) if runtime_config else None
+        ),
     )
     executed = [
         probe for probe in probes if selected is None or probe.probe_id in set(selected)
@@ -938,7 +942,11 @@ def finalize_evaluation(
         ]
         scoped_tags = evaluate_live_tag_policy({"results": scoped_results}, policy)
         summary["coverage_acceptance"] = scoped_tags
-        summary["passed"] = bool(summary["passed"]) and scoped_tags["passed"]
+        summary["passed"] = (
+            bool(summary["passed"])
+            and scoped_tags["passed"]
+            and evaluation["execution"]["complete"]
+        )
     return tag_acceptance
 
 
@@ -964,6 +972,16 @@ def write_recipe_report(
         {"inventory": inventory, "evaluation": evaluation},
     )
     summary = render_markdown_summary(manifest, evaluation, evaluation, None, None)
+    for result in evaluation["results"]:
+        recovery = result.get("runtime_recovery", {})
+        if recovery.get("status") == "timeout":
+            message = (
+                f"Recipe Preview stopped after {result['id']}: runtime deployment "
+                f"{recovery['deployment']!r} unavailable after {recovery['wait_ms']:g} ms "
+                f"({evaluation['total']}/{evaluation['execution']['expected_probes']} probes executed)."
+            )
+            print(message, file=sys.stderr)
+            summary = f"> **{message}**\n\n{summary}"
     summary = summary.rstrip() + "\n\n" + render_tag_acceptance_markdown(tag_acceptance)
     (output_dir / "summary.md").write_text(summary, encoding="utf-8")
 

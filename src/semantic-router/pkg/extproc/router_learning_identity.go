@@ -26,6 +26,9 @@ func protectionSessionID(ctx *RequestContext, cfg config.RouterLearningProtectio
 		if sessionID := harnessDeclaredSession(ctx); sessionID != "" {
 			return sessionID, ""
 		}
+		if sessionID, header := harnessHeaderSession(ctx); sessionID != "" {
+			return sessionID, header
+		}
 	}
 	return protectionIdentityHeader(ctx, cfg, "session", ctx.AgentTurn.SessionID)
 }
@@ -76,6 +79,9 @@ func protectionAgentID(ctx *RequestContext, cfg config.RouterLearningProtectionC
 		if child := deepSeekHarnessSubagent(ctx); child != "" {
 			return child, ""
 		}
+		if child := copilotSubagent(ctx); child != "" {
+			return child, copilotInteractionHeader
+		}
 	}
 	return agentID, header
 }
@@ -98,7 +104,7 @@ func (r *OpenAIRouter) resolveResponseThreadObservationKey(ctx *RequestContext) 
 	if class := protectionSideRequestClass(ctx); class != "" {
 		parts = append(parts, "class", class)
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), parts...)
+	return sessionKey(ctx, ctx.Routing.SessionScope(), parts...)
 }
 
 // codexConversationThread is the thread a Codex request names, which is its

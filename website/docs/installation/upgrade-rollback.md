@@ -1,4 +1,6 @@
 ---
+title: Upgrade and Rollback
+description: Upgrade, pin and roll back each release surface of vLLM Semantic Router in a production environment.
 sidebar_position: 10
 ---
 

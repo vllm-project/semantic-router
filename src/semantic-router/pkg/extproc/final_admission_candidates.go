@@ -133,12 +133,19 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 	return dispatchCandidate{}, admission, err
 }
 
+// finalModelLocked reports whether no other candidate may take the request
+// once its model is selected. A tool loop is locked to its model, but not to
+// one just selected for it in place of the model it had.
 func finalModelLocked(ctx *RequestContext) bool {
 	if policy, ok := protectionLearningPolicyForContext(ctx); ok && policy.Mode == config.DecisionAdaptationModeApply && policy.HardLocked() {
 		return true
 	}
 	pending := ctx.pendingSessionDecision
-	return pending != nil && (pending.ActiveToolLoop || pending.Policy["hard_locked"] == true)
+	if pending == nil {
+		return false
+	}
+	replaced := pending.PreviousModel != "" && pending.PreviousModel != pending.SelectedModel
+	return pending.ActiveToolLoop && !replaced || pending.Policy["hard_locked"] == true
 }
 
 func commitDispatchCandidate(ctx *RequestContext, dispatch *providerDispatch, candidate dispatchCandidate) {

@@ -97,6 +97,7 @@ REQUIRED_FIELDS = ("case_id", "truth", "matched_decision", "routed", "answer_ok"
 # Evidence key type -> signal family (verified key format, see module
 # docstring). Unlisted type segments surface verbatim as the family.
 KEY_TYPE_PRIORITY = (
+    "systemone",
     "decision",
     "classifier",
     "projection",
@@ -107,6 +108,7 @@ KEY_TYPE_PRIORITY = (
 )
 FAMILY_BY_KEY_TYPE = {
     "classifier": "vela_classify",
+    "systemone": "vela_decisions",
     "decision": "vela_decisions",
     "projection": "d3",
 }

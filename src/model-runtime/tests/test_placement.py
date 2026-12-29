@@ -72,6 +72,42 @@ def test_cpu_placement_and_budget():
         place(SPEC, "cpu", 10_000_000_000, memory_budget_gib=1)
 
 
+def test_models_file_memory_budgets_reach_placement(
+    tmp_path, qwen3_package, monkeypatch
+):
+    import vllm_srun.runtime as runtime_module
+    from vllm_srun.config import ServeConfig, load_models_file
+    from vllm_srun.runtime import Runtime
+
+    path = tmp_path / "models.yaml"
+    package = str(qwen3_package)
+    path.write_text(
+        "models:\n"
+        f"  - {{model: {package!r}, name: omitted, device: cpu}}\n"
+        f"  - {{model: {package!r}, name: null-budget, device: cpu, memory_budget_gib: null}}\n"
+        f"  - {{model: {package!r}, name: fractional, device: cpu, memory_budget_gib: 1.25}}\n",
+        encoding="utf-8",
+    )
+    models = load_models_file(path)
+    budgets: list[float | None] = []
+
+    def placing(spec, device, parameters, memory_budget_gib=None, *args):
+        budgets.append(memory_budget_gib)
+        raise PlacementError("placed")
+
+    monkeypatch.setattr(runtime_module, "place", placing)
+    for process_budget, expected in (
+        (8.0, [8.0, 8.0, 1.25]),
+        (None, [None, None, 1.25]),
+    ):
+        budgets.clear()
+        runtime = Runtime(ServeConfig(models=models, memory_budget_gib=process_budget))
+        for served in runtime.served:
+            with pytest.raises(PlacementError, match=r"^placed$"):
+                served.load()
+        assert budgets == expected
+
+
 @pytest.mark.skipif(GPU, reason="checks the CPU-only fallback")
 def test_auto_falls_back_to_cpu_without_gpus():
     assert place(SPEC, "auto", 1000).device.accelerator == "cpu"
