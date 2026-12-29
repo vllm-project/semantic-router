@@ -5,7 +5,15 @@ from types import SimpleNamespace
 
 import pytest
 from vllm_srun.execution.coordinator import ReservationError, Work
-from vllm_srun.execution.protocol import Access, Frame, Phase, ProtocolError, RankStep
+from vllm_srun.execution.protocol import (
+    Access,
+    Frame,
+    Phase,
+    ProtocolError,
+    RankStep,
+    Refusal,
+    RunFailure,
+)
 from vllm_srun.execution.steps import Step
 from vllm_srun.execution.worker import Completion, Worker
 
@@ -53,8 +61,12 @@ class Members:
             elif self.fault == "partial" and phase == Phase.RUN:
                 raise BrokenPipeError("rank zero has already received RUN")
             reply = self.workers[rank].accept(cmd)
+            if phase == Phase.RUN and self.fault == ("failure", rank):
+                reply = replace(reply, data=RunFailure.MEMORY.value)
             if rank and phase == Phase.PREPARE and self.fault == "identity":
                 reply = replace(reply, data=(1, 1, 88))
+            if rank and phase == Phase.PREPARE and self.fault == "unknown_refusal":
+                reply = replace(reply, data=(0, 99))
             if (
                 rank
                 and phase == Phase.RUN
@@ -149,8 +161,9 @@ def test_one_miss_requires_common_recompute_and_new_capacity_check(simulated, un
     owner._plan = plan
     members.fault = "miss"
     if units == 13:
-        with pytest.raises(ReservationError):
+        with pytest.raises(ReservationError, match="PREPARE on rank 0") as error:
             owner.run(pair_batch(), CONTROL)
+        assert error.value.exceeds_limit
         assert members.phases.count(Phase.RUN) == 1
         assert members.phases[-2:] == [Phase.ABORT, Phase.CLEAR]
     else:
@@ -176,6 +189,60 @@ def test_acknowledged_abort_allows_later_request(simulated, fault):
     assert members.phases[-1] == Phase.CLEAR
     members.fault = None
     assert owner.run(pair_batch(), CONTROL) == [11, 22]
+
+
+@pytest.mark.parametrize("decision", [False, Refusal.LIMIT])
+@pytest.mark.parametrize("access", [Access.SAVE, Access.RELEASE])
+def test_rank_refusal_releases_the_group_before_retry(simulated, decision, access):
+    owner, members = simulated
+
+    def admit(step, states):
+        return decision if step.access == access else True
+
+    members.workers[1].admits = admit
+    with pytest.raises(ReservationError, match="PREPARE on rank 1") as error:
+        owner.run(pair_batch(), CONTROL)
+    assert error.value.exceeds_limit is (decision is Refusal.LIMIT)
+    assert members.phases[-3:] == [Phase.PREPARE, Phase.ABORT, Phase.CLEAR]
+    assert members.phases.count(Phase.RUN) == int(access == Access.RELEASE)
+    for worker in members.workers:
+        assert worker.pinned is worker.prepared is worker.pending is None
+        assert not worker.states and not worker.slots
+    members.workers[1].admits = None
+    assert owner.run(pair_batch(), CONTROL) == [11, 22]
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+def test_execution_breach_fences_group_without_commit(simulated, rank):
+    owner, members = simulated
+    members.fault = ("failure", rank)
+    with pytest.raises(RuntimeError, match=f"RUN on rank {rank} .*memory"):
+        owner.run(pair_batch(), CONTROL)
+    assert members.phases[-1] == Phase.RUN
+    with pytest.raises(RuntimeError):
+        owner.check_alive()
+    owner.publish_cache(lambda: pytest.fail("published after worker failure"))
+
+
+def test_one_hard_limit_takes_precedence_over_temporary_pressure(simulated):
+    owner, members = simulated
+    members.workers[0].admits = lambda *_: Refusal.LIMIT
+    members.workers[1].admits = lambda *_: False
+    with pytest.raises(ReservationError, match="PREPARE on rank 0") as error:
+        owner.run(pair_batch(), CONTROL)
+    assert error.value.exceeds_limit
+    assert Phase.RUN not in members.phases
+
+
+def test_refusal_does_not_hide_an_invalid_peer_reply(simulated):
+    owner, members = simulated
+    members.workers[0].admits = lambda *_: Refusal.LIMIT
+    members.fault = "unknown_refusal"
+    with pytest.raises(ProtocolError, match="rank 1"):
+        owner.run(pair_batch(), CONTROL)
+    assert members.phases[-1] == Phase.PREPARE
+    with pytest.raises(RuntimeError, match="failed"):
+        owner.check_alive()
 
 
 @pytest.mark.parametrize("overflow", ["inputs", "slots", "recompute"])

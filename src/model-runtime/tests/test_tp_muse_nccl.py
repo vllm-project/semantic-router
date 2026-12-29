@@ -5,11 +5,13 @@ import os
 import signal
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 import torch
 import torch.distributed as dist
 from vllm_srun.engines.native.parallel.muse_cuda import MuseLimits, cuda_muse_executor
+from vllm_srun.execution.coordinator import ReservationError
 from vllm_srun.execution.protocol import Access, Frame, Phase, RankStep
 from vllm_srun.supervision import group as transport
 
@@ -46,7 +48,9 @@ def _running(index, tokens=7, limit_bytes=4 << 30):
         size=2,
         output_rank=1,
         devices=DEVICES,
-        limits=MuseLimits(tokens, limit_bytes, 256 << 20, max_batch_tokens=64),
+        limits=MuseLimits(
+            tokens, limit_bytes, 256 << 20, max_batch_tokens=max(64, tokens)
+        ),
     )
     try:
         owner.start(
@@ -174,6 +178,31 @@ def test_output_worker_loss_during_cached_dispatch_and_reload(checkpoint, monkey
             Access.RELEASE,
             Access.NONE,
         ]
+
+
+def test_over_budget_forward_does_not_poison_cuda_workers(checkpoint, monkeypatch):
+    model, index = checkpoint
+    # A legal frame and token count, but the score table alone exceeds 4 GiB.
+    too_large = replace(PAIR[0], prefix=(1,) * 24576)
+    with _running(index, tokens=32768) as owner:
+        frames = owner._control._frames
+        phases = []
+
+        def guard(phase, *args, **kwargs):
+            assert phase != Phase.RUN
+            phases.append(phase)
+            return frames(phase, *args, **kwargs)
+
+        pids = owner._group.pids
+        with monkeypatch.context() as patch:
+            patch.setattr(owner._control, "_frames", guard)
+            with pytest.raises(ReservationError) as error:
+                run(owner, [too_large])
+        assert error.value.exceeds_limit
+        assert phases == [Phase.PREPARE, Phase.ABORT, Phase.CLEAR]
+        _check(owner, model, PAIR, monkeypatch)
+        assert pids == owner._group.pids
+        _check_memory(owner, model, 0)
 
 
 def test_insufficient_worker_memory_prevents_traffic(checkpoint):

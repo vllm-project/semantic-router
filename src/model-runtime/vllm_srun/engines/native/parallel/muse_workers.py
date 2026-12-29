@@ -28,6 +28,7 @@ from ....execution.protocol import (
     MAX_PAYLOAD,
     Access,
     RankStep,
+    Refusal,
     Words,
 )
 from ....execution.steps import Step
@@ -38,11 +39,12 @@ from ..models.branch import Context
 from ..models.branch_lora import Route
 from ..models.muse_glimmer import MuseGlimmerBackbone
 from .adapters import BranchAdapter
-from .budget import StepMemory, kv_bytes
+from .budget import StepMemory
 from .devices import MemoryMonitor, NativeBackend, RankDevice
 from .index import TensorIndex
 from .layout import RankPlan, compile_layout
 from .muse import build_muse, muse_layout
+from .muse_memory import MuseWorkspace
 from .muse_steps import MuseInput
 from .weights import Receipt, allocate, expected_receipt, load_into
 
@@ -83,7 +85,7 @@ def _receipt(report: Receipt) -> Words:
 
 @dataclass(frozen=True)
 class MuseLimits:
-    """Explicit per-process test budget. Workspace is supplied by the caller."""
+    """Per-process budget. The supplied workspace is a floor, never a cap."""
 
     max_forward_tokens: int
     limit_bytes: int
@@ -110,35 +112,43 @@ class _Local:
     plan: RankPlan
     limits: MuseLimits
     device: RankDevice
+    workspace: MuseWorkspace
 
-    def memory(self, live: int, new: int) -> StepMemory:
-        heads = self.plan.heads
-        if heads is None:
-            raise ValueError("missing local heads")
-        per_token = kv_bytes(
-            layers=self.config["num_hidden_layers"],
-            tokens=1,
-            kv_heads=heads.kv_count,
-            head_dim=heads.head_dim,
-            element_bytes=FP32_BYTES,
-        )
-        return StepMemory(
-            live_bytes=live * per_token,
-            new_bytes=new * per_token,
-            workspace_bytes=self.limits.workspace_bytes,
-        )
-
-    def admits(self, step: RankStep, states: Mapping[tuple[int, int], object]) -> bool:
+    def admits(
+        self, step: RankStep, states: Mapping[tuple[int, int], object]
+    ) -> bool | Refusal:
         data = MuseInput.from_bytes(step.payload)
         live = 0
         for state in states.values():
             if not isinstance(state, Context):
                 raise ValueError("unexpected saved state")
-            live += state.tokens
+            live += state.nbytes
         new = len(data.prefix) if step.access == Access.SAVE else 0
-        return self.plan.budget().fits_step(
-            self.memory(live, new),
-            free_bytes=self.device.free(),
+        # The coordinator may have replaced a cache read with a full replay.
+        # Price the actual PREPARE, including old and pending state until COMMIT.
+        monitor = self.device.monitor
+        estimate = self.workspace.bytes_for(data)
+        if monitor is not None:
+            estimate = monitor.workspace_bytes(estimate)
+        memory = StepMemory(
+            live_bytes=live,
+            new_bytes=new * self.workspace.kv_per_token,
+            workspace_bytes=max(self.limits.workspace_bytes, estimate),
+        )
+        budget = self.plan.budget()
+        required = budget.growth_bytes(memory)
+        # A shortage caused only by other live state or current device pressure
+        # must not turn into a permanent single-request size error.
+        pinned = data.context_length * self.workspace.kv_per_token
+        fixed = self.device.initialized + budget.resident_bytes + pinned
+        if fixed + required > self.limits.limit_bytes:
+            return Refusal.LIMIT
+        available = (
+            monitor.available(required) if monitor is not None else self.device.free()
+        )
+        return budget.fits_step(
+            memory,
+            free_bytes=available,
             initialized_bytes=self.device.initialized,
             limit_bytes=self.limits.limit_bytes,
         )
@@ -251,9 +261,21 @@ class _Loader:
             replica, rank, group, plan.budget().resident_bytes, self.limits.limit_bytes
         )
         limits = self.limits
-        local = _Local(self.config, plan, limits, device)
+        if device.total_bytes is not None:
+            limits = replace(
+                limits, limit_bytes=min(limits.limit_bytes, device.total_bytes)
+            )
+        local = _Local(
+            self.config,
+            plan,
+            limits,
+            device,
+            MuseWorkspace.from_plan(self.config, plan),
+        )
+        # No prefix is live at load time. max_forward_tokens is a packing
+        # ceiling, not an allocation of that many KV rows for every request.
         if not plan.budget().fits(
-            local.memory(0, limits.max_forward_tokens),
+            StepMemory(workspace_bytes=limits.workspace_bytes),
             free_bytes=device.free(),
             initialized_bytes=device.initialized,
             limit_bytes=limits.limit_bytes,

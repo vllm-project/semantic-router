@@ -4,15 +4,25 @@ from __future__ import annotations
 
 import socket
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from ..distributed.groups import cpu_group
 from ..distributed.topology import Replica
 from ..supervision.group import recv_frame, send_frame
-from .bootstrap import Admission, Loaded, StagedLoad
+from .bootstrap import Admission, DeviceBudgetError, Loaded, StagedLoad
 from .payload import Rows, pack_rows
-from .protocol import Access, Frame, Phase, ProtocolError, RankStep, Words
+from .protocol import (
+    Access,
+    Frame,
+    Phase,
+    ProtocolError,
+    RankStep,
+    Refusal,
+    RunFailure,
+    Words,
+)
 
 _PAIR = 2
 
@@ -130,8 +140,14 @@ class Worker:
             raise ProtocolError("invalid state reservation")
         if step.units > self.runner.capacity:
             return (0,)
-        if self.admits is not None and not self.admits(step, self.states):
-            return (0,)
+        if self.admits is not None:
+            decision = self.admits(step, self.states)
+            if decision is Refusal.LIMIT:
+                return Refusal.LIMIT.value
+            if decision is False:
+                return (0,)
+            if decision is not True:
+                raise ProtocolError("invalid PREPARE admission decision")
         actual = self.runner.prepare(step)
         if actual is None:
             return (0,)
@@ -190,7 +206,26 @@ def worker_main(
             except EOFError:
                 return
             command = Frame.decode(raw, replica, rank)
-            reply = worker.accept(command)
+            try:
+                reply = worker.accept(command)
+            except Exception as exc:
+                # Destroying the communicator can block while peers are still
+                # alive. Report failure first, never sending exception text.
+                if command.phase == Phase.RUN:
+                    failure = (
+                        RunFailure.MEMORY
+                        if isinstance(exc, (DeviceBudgetError, MemoryError))
+                        else RunFailure.EXECUTION
+                    )
+                    failed = Frame(command.seq, Phase.RUN, failure.value)
+                    with suppress(OSError):
+                        send_frame(sock, failed.encode(replica, rank, reply=True))
+                # The parent may only see EOF. Leave the failing rank and phase
+                # in the child traceback without printing model inputs.
+                raise RuntimeError(
+                    f"worker failed during {command.phase.name} on rank {rank} "
+                    f"({type(exc).__name__})"
+                ) from None
             if command.phase == Phase.MEMORY:
                 if loaded is None or loaded.memory is None:
                     raise ProtocolError("worker has no memory reporter")

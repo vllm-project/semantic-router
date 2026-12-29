@@ -17,7 +17,7 @@ from vllm_srun.engines.native.parallel.muse_cpu import (
     cpu_muse_executor,
 )
 from vllm_srun.execution.coordinator import ReservationError
-from vllm_srun.execution.protocol import Access, Phase, ProtocolError
+from vllm_srun.execution.protocol import Access, Phase, ProtocolError, Refusal
 from vllm_srun.plugins.execution import BatchInput
 
 from .test_tp_muse import CONFIG, CPU, _checkpoint
@@ -58,14 +58,14 @@ def reference(model, items):
     return torch.stack(outputs)
 
 
-def executor(index, size=2, output_rank=1, limit_bytes=64 << 20):
+def executor(index, size=2, output_rank=1, limit_bytes=64 << 20, *, max_tokens=7):
     return cpu_muse_executor(
         CONFIG,
         index,
         replica_id=7,
         size=size,
         output_rank=output_rank,
-        limits=CPULimits(7, limit_bytes, 1 << 20),
+        limits=CPULimits(max_tokens, limit_bytes, 1 << 20),
     )
 
 
@@ -141,6 +141,40 @@ def test_real_shards_reuse_and_recompute(checkpoint, size, output, monkeypatch):
         torch.testing.assert_close(
             run(owner, changed), reference(model, changed), atol=1e-5, rtol=1e-5
         )
+
+
+def test_workspace_limit_rejects_before_run_and_keeps_group(checkpoint, monkeypatch):
+    model, index = checkpoint
+    # Both inputs fit the token cap. Two local FP32 heads need at least
+    # 128 MiB for the full score matrix alone, above the 64 MiB rank limit.
+    long = (1,) * 4096
+    short = QUESTIONS[:1]
+    expected = reference(model, short)
+    with running(executor(index, max_tokens=8192)) as owner:
+        pids = owner._group.pids
+        frames = owner._control._frames
+        phases = []
+
+        def capture(phase, *args, **kwargs):
+            assert phase != Phase.RUN, "over-budget step reached execution"
+            phases.append(phase)
+            replies = frames(phase, *args, **kwargs)
+            if phase == Phase.PREPARE:
+                assert [r.data for r in replies] == [Refusal.LIMIT.value] * len(pids)
+            return replies
+
+        for item in (MuseQuestion(long, (2,)), MuseQuestion((2,), long)):
+            phases.clear()
+            with monkeypatch.context() as patch:
+                patch.setattr(owner._control, "_frames", capture)
+                with pytest.raises(ReservationError) as rejected:
+                    run(owner, [item])
+            assert rejected.value.exceeds_limit
+            assert phases == [Phase.PREPARE, Phase.ABORT, Phase.CLEAR]
+            torch.testing.assert_close(
+                run(owner, short), expected, atol=1e-5, rtol=1e-5
+            )
+            assert owner._group.pids == pids
 
 
 def test_death_with_live_kv_fences_replica(checkpoint, monkeypatch):

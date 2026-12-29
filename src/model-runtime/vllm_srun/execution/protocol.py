@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from enum import IntEnum
+from enum import Enum, IntEnum
 
 from ..distributed.topology import Replica
 
@@ -52,6 +52,19 @@ class Access(IntEnum):
     SAVE = 1
     READ = 2
     RELEASE = 3
+
+
+class Refusal(Enum):
+    """A PREPARE decline with a reason. A bare (0,) remains retryable."""
+
+    LIMIT = (0, 1)
+
+
+class RunFailure(Enum):
+    """Fatal RUN replies. Success is empty or begins with a 0/1 feedback flag."""
+
+    EXECUTION = (-1,)
+    MEMORY = (-2,)
 
 
 @dataclass(frozen=True, slots=True)

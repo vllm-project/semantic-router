@@ -10,12 +10,18 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from ..distributed.topology import Replica
 from ..supervision.group import recv_frame, send_frame
-from .protocol import Frame, Phase, ProtocolError, RankStep, Words
+from .protocol import Frame, Phase, ProtocolError, RankStep, Refusal, Words
 
 if TYPE_CHECKING:
     from .worker import RankRunner
 
-Admission = Callable[[RankStep, Mapping[tuple[int, int], object]], bool]
+# False means temporary pressure. Only a fixed limit may rule out a step
+# even if the replica is otherwise idle.
+Admission = Callable[[RankStep, Mapping[tuple[int, int], object]], bool | Refusal]
+
+
+class DeviceBudgetError(RuntimeError):
+    """A post-execution memory limit breach must fence the replica."""
 
 
 class DeviceGroup(Protocol):

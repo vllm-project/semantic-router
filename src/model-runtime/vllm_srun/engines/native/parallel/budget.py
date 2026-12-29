@@ -77,6 +77,10 @@ class RankBudget:
         peak = self.peak_bytes(*steps, warmup_bytes=warmup_bytes)
         return _fits(peak, initialized_bytes, free_bytes, limit_bytes)
 
+    def growth_bytes(self, step: StepMemory) -> int:
+        """Space needed in addition to weights and already-live state."""
+        return self.reserve_bytes + step.new_bytes + step.workspace_bytes
+
     def fits_step(
         self,
         step: StepMemory,
@@ -88,7 +92,7 @@ class RankBudget:
         """Recheck before each step with free sampled after weights and live states."""
         _check_bytes(initialized_bytes)
         held = initialized_bytes + self.resident_bytes + step.live_bytes
-        extra = self.reserve_bytes + step.new_bytes + step.workspace_bytes
+        extra = self.growth_bytes(step)
         return _fits(extra, held, free_bytes, limit_bytes)
 
 

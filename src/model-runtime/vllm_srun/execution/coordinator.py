@@ -13,7 +13,17 @@ from ..distributed.topology import Replica
 from ..plugins.execution import BatchRejectedError
 from .bootstrap import RankMemory, StagedLoad
 from .payload import RowValue, unpack_rows
-from .protocol import Access, Frame, Phase, ProtocolError, RankStep, Words, stale
+from .protocol import (
+    Access,
+    Frame,
+    Phase,
+    ProtocolError,
+    RankStep,
+    Refusal,
+    RunFailure,
+    Words,
+    stale,
+)
 from .steps import Step, StepResult, execute_ordered
 
 _PAIR = 2
@@ -199,14 +209,28 @@ class Coordinator:
         # Members may still decline based on their live resource availability.
         controls = [r.pack(step.slots) for r in ranks]
         ready = self._exchange(Phase.PREPARE, controls, ranks[0].payload)
-        for rank, reply in zip(ranks, ready, strict=True):
-            if reply not in ((0,), (1, rank.units, *rank.rows)):
-                raise ProtocolError("incompatible prepared layout")
-        exceeds = any(r.units > self.capacity for r in ranks)
-        if (0,) in ready or exceeds:
+        self._check_prepared(ranks, ready)
+
+    def _check_prepared(self, ranks: tuple[RankStep, ...], ready: list[Words]) -> None:
+        # Check every reply even when another rank declined. A malformed
+        # acknowledgement fences the group and a hard limit outranks pressure.
+        limit: int | None = None
+        busy: int | None = None
+        for rank, (spec, reply) in enumerate(zip(ranks, ready, strict=True)):
+            if reply not in ((0,), Refusal.LIMIT.value, (1, spec.units, *spec.rows)):
+                raise ProtocolError(f"incompatible prepared layout on rank {rank}")
+            if reply == Refusal.LIMIT.value:
+                limit = rank
+            elif reply == (0,):
+                busy = rank
+        exceeds = limit is not None or any(r.units > self.capacity for r in ranks)
+        if exceeds or busy is not None:
             self._ack(Phase.ABORT)
+            refused = limit if limit is not None else busy
+            source = f"rank {refused}" if refused is not None else "the replica"
             raise ReservationError(
-                "insufficient worker capacity", exceeds_limit=exceeds
+                f"insufficient worker capacity during PREPARE on {source}",
+                exceeds_limit=exceeds,
             )
 
     def _dispatch(self, step: Step[Work]) -> StepResult[RowValue, int | None]:
@@ -214,6 +238,14 @@ class Coordinator:
         # From the first send onward even a partial failure fences the replica.
         self.pending = True
         replies = self._frames(Phase.RUN)
+        for rank, reply in enumerate(replies):
+            if reply.data in (RunFailure.MEMORY.value, RunFailure.EXECUTION.value):
+                # Even if a peer returned valid rows, this group cannot commit
+                # or retry. The executor fences it on any non-reservation error.
+                reason = RunFailure(reply.data).name.lower()
+                raise RuntimeError(
+                    f"worker failed during RUN on rank {rank} ({reason})"
+                )
         frame = replies.pop(self.replica.output_rank)
         output = frame.data
         if (

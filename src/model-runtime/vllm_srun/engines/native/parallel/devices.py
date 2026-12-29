@@ -13,12 +13,16 @@ from ....distributed.cuda import CUDADevices
 from ....distributed.gloo import GlooTPGroup
 from ....distributed.nccl import NCCLTPGroup
 from ....distributed.topology import Replica
-from ....execution.bootstrap import DeviceGroup, RankMemory
+from ....execution.bootstrap import DeviceBudgetError, DeviceGroup, RankMemory
 from .linear import TPGroup
 
 
 class MemoryMonitor(Protocol):
     def loaded(self) -> None: ...
+
+    def workspace_bytes(self, estimate: int) -> int: ...
+
+    def available(self, required: int) -> int: ...
 
     def completed(self, kv: int) -> None: ...
 
@@ -32,6 +36,7 @@ class RankDevice:
     free: Callable[[], int]
     initialized: int = 0
     monitor: MemoryMonitor | None = None
+    total_bytes: int | None = None
 
 
 class NativeBackend(Protocol):
@@ -72,12 +77,37 @@ class _Memory:
     def free(self) -> int:
         return int(torch.cuda.mem_get_info(self.ordinal)[0])
 
+    def workspace_bytes(self, estimate: int) -> int:
+        # Leave 25% for allocator rounding, library scratch and fragmentation.
+        # This is headroom, not a guarantee. Keep the post-run peak check.
+        return estimate + (estimate + 3) // 4
+
+    def _room(self) -> int:
+        free, total = torch.cuda.mem_get_info(self.ordinal)
+        growth = torch.cuda.memory_reserved(self.ordinal) - self.initial_reserved
+        used = max(total - free, self.initialized + growth)
+        return max(0, min(free, self.limit - used))
+
+    def available(self, required: int) -> int:
+        # The driver already excludes cached blocks. Do not count all idle
+        # bytes as reusable: they may be split, pinned or the wrong size.
+        room = self._room()
+        if room < required:
+            reserved = torch.cuda.memory_reserved(self.ordinal)
+            idle = reserved - torch.cuda.memory_allocated(self.ordinal)
+            if room + idle >= required:
+                # Only under pressure, before RUN, with the preceding step
+                # synchronized. Never reset the high-water mark or drop live KV.
+                torch.cuda.empty_cache()
+                room = self._room()
+        return room
+
     def _check(self) -> None:
         torch.cuda.synchronize(self.ordinal)
         growth = torch.cuda.max_memory_reserved(self.ordinal) - self.initial_reserved
         free, total = torch.cuda.mem_get_info(self.ordinal)
         if max(total - free, self.initialized + growth) > self.limit:
-            raise RuntimeError("CUDA worker exceeded its memory budget")
+            raise DeviceBudgetError("CUDA worker exceeded its memory budget")
 
     def loaded(self) -> None:
         self._check()
@@ -122,6 +152,6 @@ class CUDABackend:
             weights,
             initialized,
             torch.cuda.memory_reserved(device),
-            limit,
+            min(limit, total),
         )
-        return RankDevice(device, tp, monitor.free, initialized, monitor)
+        return RankDevice(device, tp, monitor.free, initialized, monitor, total)
