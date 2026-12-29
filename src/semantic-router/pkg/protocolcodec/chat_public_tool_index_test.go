@@ -37,12 +37,13 @@ func TestChatPublicStreamNumbersCallsWithoutAnIndex(t *testing.T) {
 					t.Fatal(err)
 				}
 				sent.Write(out)
-				data := strings.TrimPrefix(strings.TrimSpace(string(out)), "data: ")
-				for _, delta := range gjson.Get(data, "choices.0.delta.tool_calls").Array() {
-					if index := delta.Get("index"); index.Type != gjson.Number {
-						t.Fatalf("a call without a number: %s", delta.Raw)
+				for _, data := range strings.Split(strings.TrimSpace(string(out)), "\n\n") {
+					for _, delta := range gjson.Get(strings.TrimPrefix(data, "data: "), "choices.0.delta.tool_calls").Array() {
+						if index := delta.Get("index"); index.Type != gjson.Number {
+							t.Fatalf("a call without a number: %s", delta.Raw)
+						}
+						got = append(got, delta.Get("index").Int())
 					}
-					got = append(got, delta.Get("index").Int())
 				}
 			}
 			if !slices.Equal(got, test.want) {
