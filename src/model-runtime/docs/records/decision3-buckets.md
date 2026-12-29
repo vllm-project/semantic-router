@@ -85,3 +85,22 @@ to 120 graphs and its 4 GiB. Passes 5 to 10, two runs each:
 | with them | 67 to 100 of about 135 | 16.6 to 17.3 |
 
 At 16 concurrent both ran at about 20 requests per second.
+
+Gated rows are therefore padded to 32 tokens on a full cache too. koladefaj
+measured what that does to `vela3-mini`'s answers on 2026-12-29, on one NVIDIA
+RTX PRO 6000 Blackwell (MIG 1g.24gb), PyTorch 2.14.1+cu130, Triton 3.8.0 and FLA
+0.5.2: the first messages of 600 oasst1 train conversations (revision
+`fdf72ae0`), each with six questions as one eager batch, padded to its longest
+row and then to a multiple of 32. 3 of 3,600 decisions changed.
+
+| Question | Decisions changed, of 600 | Largest probability change |
+| --- | ---: | ---: |
+| `attack` | 0 | 0.006 |
+| `domain` | 2 | 0.026 |
+| `factcheck` | 1 | 0.060 |
+| `modality` | 0 | 0.012 |
+| `p_harm` | 0 | 0.012 |
+| Does this request ask for code? (no adapter) | 0 | 0.008 |
+
+The script is in a comment on
+[#10473](https://github.com/vllm-project/semantic-router/pull/10473).
