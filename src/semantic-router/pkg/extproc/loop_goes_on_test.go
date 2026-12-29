@@ -220,7 +220,7 @@ func TestALoopThatOutgrewItsModelIsToldToCompact(t *testing.T) {
 
 // The other refusals of a loop for its length say so in the words agents know
 // as well: by the budget of a recipe with candidate requirements, and by final
-// admission, which holds the prompt beside the output the client asks for.
+// admission, when the prompt leaves no room for an answer.
 func TestEveryLengthRefusalOfALoopIsOneAgentsKnow(t *testing.T) {
 	for name, edits := range map[string][]func(string) string{
 		"candidate requirements": {
@@ -236,7 +236,7 @@ func TestEveryLengthRefusalOfALoopIsOneAgentsKnow(t *testing.T) {
 			}, edits...)...)
 			agent.maxTokens = 1500
 			require.Equal(t, []string{"claude-a"}, agent.instruct(t, "WORK through the files").called)
-			agent.answer(strings.Repeat(englishSentence, 60))
+			agent.answer(promptOfTokens(t, 2_400))
 			refused := agent.exchange(t)
 			require.Equal(t, http.StatusBadRequest, refused.status, string(refused.body))
 			require.Empty(t, refused.called)

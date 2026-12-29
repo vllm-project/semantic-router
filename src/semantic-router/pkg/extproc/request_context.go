@@ -747,6 +747,9 @@ type RequestContext struct {
 	// RequestAutoStore snapshots the client's memory persistence override before
 	// provider preparation removes router controls. Nil uses configured defaults.
 	RequestAutoStore *bool
+	// routeOutputLimit reports that the client named no output limit, so the
+	// one its request goes out with is the route's.
+	routeOutputLimit bool
 	// unstatedReasoningOutputLimit snapshots the output limit of a client
 	// request that states no reasoning preference, before dispatch sets the
 	// reasoning controls; see outputBudgetTurnsReasoningOff.

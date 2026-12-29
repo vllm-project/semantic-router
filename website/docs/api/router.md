@@ -604,7 +604,7 @@ Anthropic's error envelope has no code field, so there the message of
 `context_length_exceeded` starts with `prompt is too long:`, the words agents
 compact on.
 
-Before dispatch, the router checks the prepared input and its output reserve against the selected model's window. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
+Before dispatch, the router checks that the prepared input leaves room for an answer in the selected model's window, and [lowers an output limit](../installation/model-configuration#check-prompts-against-the-context-window) that the window cannot hold beside it. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
 
 Missing capabilities, unknown limits, unavailable selection evidence, and mixed
 failures retain their selection-error behavior, `no_eligible_model`. Budget checks do not

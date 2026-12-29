@@ -564,7 +564,7 @@ read the same on every replica:
 - **The next instruction starts from the decided model**, so a `keep`, an `up`
   or a fresh decision moves from there, as after a failover.
 - **The turn stays put** when the handoff's model cannot serve the request, which
-  includes a window that cannot hold the request's output limit beside its input,
+  includes a window that cannot hold the client's output limit beside its input,
   when the conversation holds provider state only its model reads
   (`previous_response_id` of a provider), or when a fallback or a refusal has
   already moved the loop. A later turn that the model can serve is handed over.

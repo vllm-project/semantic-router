@@ -28,8 +28,9 @@ type InputEstimate struct {
 	// is an optimistic count, the only one a refusal may rest on.
 	ReserveTokens int
 	// FileTokens is the part of ReserveTokens that stands for inline files
-	// (InlineFileTokens).
-	FileTokens int
+	// (InlineFileTokens), and ImageTokens the one that stands for images.
+	FileTokens  int
+	ImageTokens int
 }
 
 // EstimateInput walks neutral content, including retained history and tool
@@ -40,7 +41,7 @@ func EstimateInput(request *Request) InputEstimate {
 	}
 	var estimate InputEstimate
 	framing := saturatedMultiply(len(request.Messages)+len(request.Instructions), InputMessageFramingTokens)
-	imageTokenSum, mediaBytes := 0, 0
+	mediaBytes := 0
 	var consume func([]Content)
 	consume = func(contents []Content) {
 		for _, content := range contents {
@@ -55,7 +56,7 @@ func EstimateInput(request *Request) InputEstimate {
 				}
 			case ContentImage:
 				estimate.HasNonText = true
-				imageTokenSum = SaturatingTokenSum(imageTokenSum, imageTokens(content))
+				estimate.ImageTokens = SaturatingTokenSum(estimate.ImageTokens, imageTokens(content))
 			case ContentAudio, ContentVideo, ContentFile:
 				estimate.HasNonText = true
 				if content.Kind == ContentFile && content.Data != "" {
@@ -95,7 +96,7 @@ func EstimateInput(request *Request) InputEstimate {
 	// is carried outside messages on the wire. Reserve its bytes consistently
 	// with tool schemas; this is conservative accounting, not tokenization.
 	estimate.StructuredBytes = SaturatingTokenSum(estimate.StructuredBytes, len(request.OutputFormat.Schema), len(request.OutputFormat.Name), len(request.OutputFormat.Description))
-	estimate.Tokens = SaturatingTokenSum(textRateTokens(estimate.TextBytes), estimate.StructuredBytes, imageTokenSum, estimate.FileTokens, framing)
+	estimate.Tokens = SaturatingTokenSum(textRateTokens(estimate.TextBytes), estimate.StructuredBytes, estimate.ImageTokens, estimate.FileTokens, framing)
 	estimate.EquivalentBytes = saturatedMultiply(estimate.Tokens, InputTextBytesPerToken)
 	optimistic := SaturatingTokenSum(textRateTokens(estimate.TextBytes), textRateTokens(estimate.StructuredBytes-mediaBytes), framing)
 	estimate.ReserveTokens = max(0, estimate.Tokens-optimistic)
