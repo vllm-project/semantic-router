@@ -155,8 +155,14 @@ func DeploymentsInUse(cfg *RouterConfig) map[string]ModelDeployment {
 	}
 	for _, scoped := range cfg.consumerScopes() {
 		for _, rule := range scoped.ApplicationRules() {
-			if scoped.AsksApplicationRule(rule) {
-				mark(rule.Rule.Deployment)
+			if !scoped.AsksApplicationRule(rule) {
+				continue
+			}
+			mark(rule.Rule.Deployment)
+			if rule.FailsOver {
+				for _, deployment := range scoped.DecisionDeploymentChain(scoped.SystemOneRuleDeployment(rule.Rule)) {
+					mark(deployment)
+				}
 			}
 		}
 		if _, grounds := scoped.GroundingFusionDecision(); grounds {

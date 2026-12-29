@@ -14,6 +14,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
@@ -63,6 +64,56 @@ func TestNativeFallbackCanUsePrimaryStatus(t *testing.T) {
 	require.False(t, f.CanUsePrimaryStatus(http.StatusRequestEntityTooLarge))
 }
 
+func TestNativeFallbackBodySkippedDoesNotTreatUnreadBodyAsEmpty(t *testing.T) {
+	policy := fallback.DefaultEnabledPolicy()
+	policy.RetryableStatusCodes = []int{http.StatusInternalServerError, http.StatusServiceUnavailable}
+	newFailoverSession := func() *routingSession {
+		session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
+		enabled := true
+		session.router.Config.RouterLearning.Protection.SessionPolicy = &config.SessionPolicyConfig{
+			Enabled: &enabled, Failover: config.SessionFailoverConfig{Enabled: &enabled},
+		}
+		session.ctx.VSRSelectedCandidate = &session.ctx.VSREligibleModelRefs[0]
+		return session
+	}
+
+	t.Run("skipped 503 body skips same-model retry", func(t *testing.T) {
+		session := newFailoverSession()
+		step, err := session.Fallback().Next(t.Context(), routing.Outcome{
+			Route: "model-primary", Status: http.StatusServiceUnavailable, BodySkipped: true, Duration: time.Millisecond,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, step.Call)
+		require.Equal(t, "model-fallback-1", step.Call.Route)
+	})
+
+	t.Run("proven-empty 500 still retries same model", func(t *testing.T) {
+		session := newFailoverSession()
+		step, err := session.Fallback().Next(t.Context(), routing.Outcome{
+			Route: "model-primary", Status: http.StatusInternalServerError, BodySkipped: false, Duration: time.Millisecond,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, step.Call)
+		require.Equal(t, "model-primary", step.Call.Route)
+	})
+
+	t.Run("unread 4xx escalation body is not marked as empty escalation failure", func(t *testing.T) {
+		session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
+		session.ctx.ladderMove = headers.LadderMoveModelUp
+		f := session.Fallback().(*sessionFallback)
+
+		skipped := f.failedAttempt(routing.Outcome{
+			Route: "model-primary", Status: http.StatusRequestTimeout, BodySkipped: true, Duration: time.Millisecond,
+		})
+		require.False(t, skipped.EscalationFailure)
+
+		empty := f.failedAttempt(routing.Outcome{
+			Route: "model-primary", Status: http.StatusRequestTimeout, BodySkipped: false, Duration: time.Millisecond,
+		})
+		require.True(t, empty.EscalationFailure)
+	})
+}
+
 func TestNativeFallbackPreparesTheNextCandidate(t *testing.T) {
 	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), "model-primary", "model-fallback-1")
 	ctx := session.ctx
@@ -84,6 +135,55 @@ func TestNativeFallbackPreparesTheNextCandidate(t *testing.T) {
 	require.Len(t, ctx.FallbackRecord.Attempts, 1)
 	require.Equal(t, "upstream returned status 503: unavailable", ctx.FallbackRecord.Attempts[0].ErrorMessage)
 	require.False(t, ctx.FallbackAuditRecorded)
+}
+
+func TestNativeFallbackCanceledBeforeDispatch(t *testing.T) {
+	const primary, next = "model-primary", "model-fallback-1"
+	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), primary, next)
+	session.ctx.InflightModel, session.ctx.InflightToken = primary, inflight.Begin(primary)
+	defer session.Close(context.Canceled)
+	other := inflight.Begin(next)
+	defer inflight.End(next, other)
+
+	step, err := session.Fallback().Next(context.Background(), failedWith(http.StatusServiceUnavailable, "busy"))
+	require.NoError(t, err)
+	require.NotNil(t, step.Call)
+	require.Equal(t, 2, inflight.Get(next))
+
+	session.Close(context.Canceled)
+	require.Zero(t, inflight.Get(primary))
+	require.Equal(t, 1, inflight.Get(next))
+}
+
+func TestNativeFallbackTracksInflightUntilStreamCloses(t *testing.T) {
+	const primary, first, second = "model-primary", "model-fallback-1", "model-fallback-2"
+	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), primary, first, second)
+	streamRequested(session.ctx)
+	session.ctx.InflightModel, session.ctx.InflightToken = primary, inflight.Begin(primary)
+	defer session.Close(context.Canceled)
+	other := inflight.Begin(second)
+	defer inflight.End(second, other)
+
+	chain := session.Fallback()
+	step, err := chain.Next(context.Background(), failedWith(http.StatusServiceUnavailable, "busy"))
+	require.NoError(t, err)
+	require.NotNil(t, step.Call)
+	require.Zero(t, inflight.Get(primary))
+	require.Equal(t, 1, inflight.Get(first))
+
+	step, err = chain.Next(context.Background(), failedWith(http.StatusBadGateway, "unavailable"))
+	require.NoError(t, err)
+	require.NotNil(t, step.Call)
+	require.Zero(t, inflight.Get(first))
+	require.Equal(t, 2, inflight.Get(second))
+
+	_, err = session.ResponseHeaders(routing.Header{
+		{Name: ":status", Value: "200"}, {Name: "content-type", Value: "text/event-stream"},
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, 2, inflight.Get(second))
+	session.Close(context.Canceled)
+	require.Equal(t, 1, inflight.Get(second))
 }
 
 func TestNativeFallbackRecordsSuccessOnlyAfterAcceptingTheBody(t *testing.T) {

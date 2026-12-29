@@ -12,7 +12,9 @@ from typing import Any, Generic, Protocol, TypeVar
 # the repository root, and where their reports go.
 RECIPE_BUNDLES_SUBDIR = Path(".agent-harness") / "recipes" / "bundles"
 RECIPES_REPORT_SUBDIR = Path("recipes")
-CI_SHARDS_PER_SOURCE = 3
+# One live CPU job per recipe: a routing recipe's probes take about 40 minutes on a
+# 4-vCPU hosted runner, so two recipes would not fit one 90-minute job.
+CI_SHARDS_PER_SOURCE: int | None = None
 MAX_PROBE_SHARDS = 16
 # A routing question reads at most its model's first 16,384 tokens, so a longer
 # text costs about as much as one of this size.

@@ -42,6 +42,7 @@ export function getPolicySignalFieldSchema(signalType: string): FieldSchema[] | 
             'openclaw',
             'antigravity',
             'pi',
+            'copilot_cli',
           ],
           description: 'The harness whose identity headers the request carries.',
         },

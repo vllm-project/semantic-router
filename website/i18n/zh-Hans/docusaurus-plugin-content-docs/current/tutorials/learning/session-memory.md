@@ -1,4 +1,6 @@
 ---
+title: 会话路由记忆
+description: 保护（protection）的会话策略为每个智能体会话保留一份路由记忆：会话处理过的任务、每条指令及其回答结果的记录，以及提示缓存仍然温热的模型。
 is_mtpe: false
 translation:
   source_commit: "588a18598de17d0ae446c10c65bc5ba283cf10ec"

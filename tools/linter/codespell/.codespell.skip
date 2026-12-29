@@ -21,9 +21,12 @@ vendor/*
 deploy/kubernetes/aibrix/aigw-resources/*
 e2e/testcases/testdata/*
 src/semantic-router/pkg/extproc/testdata/harness_sessions/*
+src/semantic-router/pkg/extproc/testdata/custom_tool_sessions/*
 src/semantic-router/pkg/classification/lexical/testdata/*
 src/semantic-router/pkg/classification/lexical/porter2.go
 src/semantic-router/pkg/classification/lexical/stopwords.go
+src/model-runtime/vllm_srun/families/mobius/mobius_box_release.py
+src/model-runtime/vllm_srun/families/mobius/mobius_values.py
 data/cache_embeddings/*
 models/*
 paper/*

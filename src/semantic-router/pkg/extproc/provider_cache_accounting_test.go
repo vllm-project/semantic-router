@@ -3,18 +3,26 @@ package extproc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
-func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
+func tieredProviderCacheResponses(t *testing.T) (llmprotocol.Response, llmprotocol.Response) {
+	t.Helper()
 	const usage = `{"input_tokens":10,"cache_read_input_tokens":10,"cache_creation_input_tokens":80,"cache_creation":{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":50},"output_tokens":2}`
 	const message = `{"id":"msg_cost","type":"message","role":"assistant","model":"claude","content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":` + usage + `}`
 	engine := protocolcodec.NewBuiltinEngine()
@@ -30,11 +38,16 @@ func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return buffered, streamed
+}
+
+func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
+	buffered, streamed := tieredProviderCacheResponses(t)
 	write, write1h := 4.0, 8.0
 	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CacheWritePer1M: &write, CacheWrite1hPer1M: &write1h, CompletionPer1M: 10}
 	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{"claude": {Pricing: pricing}}}}}
 	var previous *store.ProviderCacheAccounting
-	for _, response := range []llmprotocol.Response{buffered, streamed} {
+	for i, response := range []llmprotocol.Response{buffered, streamed} {
 		ctx := replayCostContext("claude", "claude")
 		ctx.SemanticResponse = &response
 		snapshot := router.buildReplayUsageCost(ctx, responseUsageFromSemanticUsage(response.Usage))
@@ -49,6 +62,8 @@ func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 			{accounting.UncachedInput.Cost, .00002},
 			{accounting.CacheRead.Cost, .00001},
 			{accounting.CacheWrite.Cost, .00052},
+			{accounting.CacheWrite5m.Cost, .00012},
+			{accounting.CacheWrite1h.Cost, .0004},
 			{accounting.Output.Cost, .00002},
 			{accounting.NoCacheCost, .00022},
 			{accounting.CacheSavings, -.00035},
@@ -87,6 +102,7 @@ func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 		if previous != nil && !reflect.DeepEqual(previous, accounting) {
 			t.Fatal("streaming and buffered accounting differ")
 		}
+		assertProviderCacheMetrics(t, router, ctx, i == 1)
 		previous = accounting
 	}
 }
@@ -195,4 +211,181 @@ func TestProviderCacheAccountingOmittedForRouterCacheHit(t *testing.T) {
 		t.Fatalf("a Router response-cache hit reported provider cache accounting: %#v", snapshot.ProviderCache)
 	}
 	assertApproxFloat64(t, snapshot.ActualCost, 0)
+}
+
+func assertProviderCacheMetrics(t *testing.T, router *OpenAIRouter, ctx *RequestContext, streaming bool) {
+	t.Helper()
+	tokens := func(tier string) float64 {
+		return testutil.ToFloat64(metrics.ProviderCacheWriteTokens.WithLabelValues(ctx.RequestModel, tier))
+	}
+	cost := func(tier string) float64 {
+		return testutil.ToFloat64(metrics.ProviderCacheWriteCost.WithLabelValues(ctx.RequestModel, tier, "USD"))
+	}
+	before5m, before1h := tokens("5m"), tokens("1h")
+	cost5m, cost1h := cost("5m"), cost("1h")
+	usage := router.takeNeutralResponseUsage(ctx)
+	if streaming {
+		router.reportSemanticStreamingUsage(ctx, time.Second, usage)
+	} else {
+		router.reportNonStreamingUsage(ctx, time.Second, usage)
+	}
+	require.Equal(t, 30.0, tokens("5m")-before5m)
+	require.Equal(t, 50.0, tokens("1h")-before1h)
+	require.InDelta(t, .00012, cost("5m")-cost5m, 1e-12)
+	require.InDelta(t, .0004, cost("1h")-cost1h, 1e-12)
+}
+
+func TestProviderCacheWriteTierEvidence(t *testing.T) {
+	count := 10
+	cache := &store.ProviderCacheAccounting{
+		State:      "complete",
+		CacheWrite: store.TokenCostComponent{Tokens: &count, Provenance: "authoritative"},
+	}
+	usage := store.UsageCost{ProviderCache: cache}
+	short := metrics.ProviderCacheWriteTokens.WithLabelValues(t.Name(), "5m")
+	long := metrics.ProviderCacheWriteTokens.WithLabelValues(t.Name(), "1h")
+	before5m, before1h := testutil.ToFloat64(short), testutil.ToFloat64(long)
+	recordProviderCacheWriteMetrics(t.Name(), usage)
+	require.Equal(t, before5m, testutil.ToFloat64(short))
+	require.Equal(t, before1h, testutil.ToFloat64(long))
+
+	cache.State = "partial"
+	cache.CacheWrite5m = store.TokenCostComponent{Tokens: &count, Provenance: "derived"}
+	cache.CacheWrite1h = store.TokenCostComponent{Tokens: &count, Provenance: "estimated"}
+	recordProviderCacheWriteMetrics(t.Name(), usage)
+	require.Equal(t, float64(count), testutil.ToFloat64(short)-before5m)
+	require.Equal(t, before1h, testutil.ToFloat64(long))
+
+	cache.State = "invalid"
+	recordProviderCacheWriteMetrics(t.Name(), usage)
+	require.Equal(t, float64(count), testutil.ToFloat64(short)-before5m)
+}
+
+func TestProviderCacheWritesWithoutTierCountAsUnknown(t *testing.T) {
+	write, write1h := 4.0, 8.0
+	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CacheWritePer1M: &write, CacheWrite1hPer1M: &write1h, CompletionPer1M: 10}
+	chat := func(details string) string {
+		return `{"id":"chatcmpl-writes","object":"chat.completion","created":1,"model":"gpt","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":2,"total_tokens":102,"prompt_tokens_details":` + details + `}}`
+	}
+	anthropic := func(writes string) string {
+		return `{"id":"msg_writes","type":"message","role":"assistant","model":"claude","content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"cache_read_input_tokens":10,"output_tokens":2,` + writes + `}}`
+	}
+	for name, tc := range map[string]struct {
+		format llmprotocol.WireFormat
+		reply  string
+		tokens map[string]float64
+		cost   map[string]float64
+	}{
+		"chat reports one count": {
+			format: llmprotocol.OpenAIChatV1,
+			reply:  chat(`{"cached_tokens":10,"cache_write_tokens":80}`),
+			tokens: map[string]float64{"unknown": 80},
+			cost:   map[string]float64{"unknown": .00032},
+		},
+		"chat reports zero writes": {
+			format: llmprotocol.OpenAIChatV1,
+			reply:  chat(`{"cached_tokens":10,"cache_write_tokens":0}`),
+			tokens: map[string]float64{"unknown": 0},
+			cost:   map[string]float64{"unknown": 0},
+		},
+		"chat reports no writes": {
+			format: llmprotocol.OpenAIChatV1,
+			reply:  chat(`{"cached_tokens":10}`),
+			tokens: map[string]float64{},
+			cost:   map[string]float64{},
+		},
+		"anthropic without tiers": {
+			format: llmprotocol.AnthropicMessagesV1,
+			reply:  anthropic(`"cache_creation_input_tokens":80`),
+			tokens: map[string]float64{"unknown": 80},
+			cost:   map[string]float64{"unknown": .00032},
+		},
+		"anthropic with one tier": {
+			format: llmprotocol.AnthropicMessagesV1,
+			reply:  anthropic(`"cache_creation_input_tokens":80,"cache_creation":{"ephemeral_1h_input_tokens":50}`),
+			tokens: map[string]float64{"1h": 50, "unknown": 30},
+			cost:   map[string]float64{"1h": .0004, "unknown": .00012},
+		},
+		"anthropic with both tiers": {
+			format: llmprotocol.AnthropicMessagesV1,
+			reply:  anthropic(`"cache_creation_input_tokens":80,"cache_creation":{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":50}`),
+			tokens: map[string]float64{"5m": 30, "1h": 50},
+			cost:   map[string]float64{"5m": .00012, "1h": .0004},
+		},
+	} {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/streaming=%t", name, streaming), func(t *testing.T) {
+				model := t.Name()
+				response, _, _, err := protocolcodec.NewBuiltinEngine().DecodeResponse(tc.format, []byte(tc.reply))
+				require.NoError(t, err)
+				router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{model: {Pricing: pricing}}}}}
+				ctx := replayCostContext(model, model)
+				ctx.SemanticResponse = &response
+				usage := router.takeNeutralResponseUsage(ctx)
+				if streaming {
+					router.reportSemanticStreamingUsage(ctx, time.Second, usage)
+				} else {
+					router.reportNonStreamingUsage(ctx, time.Second, usage)
+				}
+				require.Equal(t, tc.tokens, cacheWritesByRetention(t, "llm_provider_cache_write_tokens_total", model))
+				require.InDeltaMapValues(t, tc.cost, cacheWritesByRetention(t, "llm_provider_cache_write_cost_total", model), 1e-12)
+			})
+		}
+	}
+}
+
+// cacheWritesByRetention reads every series the counter holds for one model.
+func cacheWritesByRetention(t *testing.T, name, model string) map[string]float64 {
+	t.Helper()
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	values := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != name {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := map[string]string{}
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			if labels["model"] == model {
+				values[labels["retention"]] = metric.GetCounter().GetValue()
+			}
+		}
+	}
+	return values
+}
+
+func TestProviderCacheStreamingLooperDoesNotReportSynthesisAsParent(t *testing.T) {
+	_, synthesis := tieredProviderCacheResponses(t)
+	recorder := routerreplay.NewRecorder(store.NewMemoryStore(1, 0))
+	id, err := recorder.AddRecord(routerreplay.RoutingRecord{RequestID: t.Name()})
+	require.NoError(t, err)
+	router := &OpenAIRouter{ReplayRecorder: recorder}
+	ctx := &RequestContext{
+		RequestModel:          t.Name(),
+		RouterReplayID:        id,
+		LooperStreamingActive: true,
+		LooperTargetModel:     "claude",
+		SemanticResponse:      &synthesis,
+	}
+	ctx.LooperIntermediateUsage.PromptTokens = 40
+	ctx.LooperIntermediateUsage.TotalTokens = 40
+
+	writes := func(tier string) float64 {
+		return testutil.ToFloat64(metrics.ProviderCacheWriteTokens.WithLabelValues(ctx.RequestModel, tier))
+	}
+	before5m, before1h := writes("5m"), writes("1h")
+	router.reportSemanticStreamingUsage(ctx, time.Second, router.takeNeutralResponseUsage(ctx))
+
+	record, ok := recorder.GetRecord(id)
+	require.True(t, ok)
+	require.NotNil(t, record.TotalTokens)
+	require.Equal(t, 142, *record.TotalTokens)
+	require.NotNil(t, record.CacheWriteTokens)
+	require.Equal(t, 80, *record.CacheWriteTokens)
+	require.Nil(t, record.ProviderCache, "the last call only accounts for 102 of the parent's 142 tokens")
+	require.Equal(t, before5m, writes("5m"))
+	require.Equal(t, before1h, writes("1h"))
 }

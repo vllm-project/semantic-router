@@ -83,7 +83,7 @@ func TestDeferredModelQuotaRefusesCacheHitBeforeRecordingIt(t *testing.T) {
 	if response := router.reserveRateLimit(ctx, "small"); response != nil {
 		t.Fatalf("proposal was rejected: %v", response)
 	}
-	response, done := router.finishExactCacheLookup(ctx, "decision", cache.CacheResult{Found: true}, nil, 0, 0)
+	response, done := router.finishExactCacheLookup(ctx, "decision", cache.CacheResult{Found: true}, nil, 0)
 	if !done || response.GetImmediateResponse().GetStatus().GetCode() != 429 || ctx.VSRCacheHit || ctx.RouterReplayID != "" {
 		t.Fatalf("blocked cache hit was recorded or served: %v, done=%v, cache_hit=%v, replay=%q", response, done, ctx.VSRCacheHit, ctx.RouterReplayID)
 	}

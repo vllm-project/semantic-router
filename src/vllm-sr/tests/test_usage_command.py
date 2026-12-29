@@ -173,6 +173,7 @@ def test_usage_summarizes_today_from_the_default_management_api(router, monkeypa
     ):
         assert expected in _lines(result), result.output
     assert "Prompt cache" not in result.output
+    assert "cache write" not in result.output
 
 
 def test_usage_rows_count_and_price_their_own_requests(router):
@@ -212,6 +213,77 @@ def test_usage_rows_count_and_price_their_own_requests(router):
     ]
     # no aggregate per row: the rows come from the window's records
     assert not [query for _, query, _ in router["seen"] if "model" in query]
+
+
+def test_usage_reports_recorded_cache_write_tiers(router):
+    def component(tokens, cost=None):
+        return {"tokens": tokens, "cost": cost, "provenance": "authoritative"}
+
+    def record(record_id, currency, accounting, **fields):
+        return _record(
+            record_id,
+            "s1",
+            "vllm-sr/auto",
+            "qwen-chat",
+            currency=currency,
+            cost=0.001 if currency else None,
+            provider_cache=accounting,
+            **{**DONE, **fields},
+        )
+
+    tiered = {
+        "state": "complete",
+        "cache_write": component(80, 0.00052),
+        "cache_write_5m": component(30, 0.00012),
+        "cache_write_1h": component(50, 0.0004),
+    }
+    usd = record("usd", "USD", tiered)
+    router["records"] = [
+        record(
+            "aggregate", "USD", {"state": "complete", "cache_write": component(100)}
+        ),
+        usd,
+        usd,
+        record(
+            "eur", " eur ", {"state": "complete", "cache_write_1h": component(20, 0.0)}
+        ),
+        record("unpriced", "", {"state": "partial", "cache_write_5m": component(8)}),
+        record(
+            "estimate",
+            "",
+            {
+                "state": "partial",
+                "cache_write_5m": {"tokens": 400, "provenance": "estimated"},
+            },
+        ),
+        record("cache-hit", "USD", tiered, from_cache=True),
+        record("in-progress", "USD", tiered, lifecycle_state="in_progress"),
+        record("invalid", "USD", {**tiered, "state": "invalid"}),
+        record(
+            "hop",
+            "USD",
+            tiered,
+            cost_accounting={"unpriced_reason": "counted_in_parent"},
+        ),
+    ]
+    router["aggregate"] = {**AGGREGATE, "record_count": len(router["records"])}
+
+    result = _usage(router)
+    assert result.exit_code == 0, result.output
+    lines = _lines(result)
+    assert "5m cache write 38 tokens, 0.000120 USD, 8 tokens without a price" in lines
+    assert "1h cache write 70 tokens, 0.000000 EUR, 0.000400 USD" in lines
+
+    result = _usage(router, "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["prompt_cache_write_tiers"] == {
+        "5m": {"tokens": 38, "spend": {"USD": 0.00012}, "unpriced_tokens": 8},
+        "1h": {
+            "tokens": 70,
+            "spend": {"EUR": 0, "USD": 0.0004},
+            "unpriced_tokens": 0,
+        },
+    }
 
 
 def test_usage_counts_a_looper_request_once_with_its_hops_in_it(router):

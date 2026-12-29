@@ -30,9 +30,11 @@ from .dataset_io import (
 )
 from .experiments import validate_membership, validate_role
 from .fault_contract import validate_fault_schedule_entry
+from .grading import BINARY_RESULT
 from .native_output import configure as configure_output_policy
 
 MAX_PARAMETER_BYTES = 65536
+MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
 MAX_INFERENCE_CALLS = 256
 MAX_CONCURRENCY = 32
 STATELESS = "stateless"
@@ -115,6 +117,20 @@ def compact_manifest(manifest):
     if not isinstance(manifest, dict) or "dataset" not in manifest:
         return manifest
     return {key: value for key, value in manifest.items() if key != "cases"}
+
+
+def run_request_body(manifest: dict, idempotency_key: str | None = None) -> dict:
+    return {"manifest": manifest, "idempotency_key": idempotency_key}
+
+
+def encode_request_body(body: dict) -> bytes:
+    payload = json.dumps(body, ensure_ascii=True, allow_nan=False).encode("ascii")
+    if len(payload) > MAX_REQUEST_BODY_BYTES:
+        raise ValueError(
+            f"JSON request body is {len(payload)} bytes, over the service's 8 MiB limit; "
+            "reduce the selection or request options"
+        )
+    return payload
 
 
 def catalog():
@@ -649,6 +665,17 @@ def plan(manifest, *, policy=None):
     if m.get("adapter_versions", versions) != versions:
         raise ValueError("Frozen adapter versions differ from installed adapters")
     m["adapter_versions"] = versions
+    result_kinds = {
+        c["benchmark"]: get_adapter(c["benchmark"]).result_kind
+        for c in cases
+        if get_adapter(c["benchmark"]).result_kind != BINARY_RESULT
+    }
+    if m.get("result_kinds", result_kinds) != result_kinds:
+        raise ValueError("Frozen result kinds differ from installed adapters")
+    if result_kinds:
+        m["result_kinds"] = result_kinds
+    else:
+        m.pop("result_kinds", None)
     if m["mode"] == "live":
         cache = {}
         for case in cases:
