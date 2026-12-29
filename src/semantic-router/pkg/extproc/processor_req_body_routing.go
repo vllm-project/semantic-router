@@ -98,6 +98,7 @@ func (r *OpenAIRouter) prepareModelDispatch(
 	dispatch.callerDisplay, dispatch.callerBudget = request.ReasoningDisplay, request.ReasoningBudgetTokens
 	dispatch.callerPrefixMismatch = request.ReasoningPrefixMismatch
 	dispatch.callerOutputLimit = request.Sampling.MaxOutputTokens
+	ctx.routeOutputLimit = ctx.routeOutputLimit || dispatch.callerOutputLimit == nil
 	changed, err := r.prepareProviderRequest(request, dispatch, ctx)
 	if err != nil {
 		return nil, err

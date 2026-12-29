@@ -48,18 +48,39 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 	ctx.projectionObservations = new([]func())
 	prepared, admission, err := r.prepareFinalCandidate(dispatch, ctx)
 	missingCompressionBudget := dispatch.compressionPending && errors.Is(err, selection.ErrNoEligibleCandidates)
-	if !isDispatchBudgetError(err) && !missingCompressionBudget {
+	crowded := err == nil && r.crowdsOutputLimit(ctx, admission)
+	if !isDispatchBudgetError(err) && !missingCompressionBudget && !crowded {
 		return dispatchCandidate{request: prepared, fallbackInput: fallbackInput}, admission, err
 	}
 	if cancellation := selectionRequestContext(ctx).Err(); cancellation != nil {
 		return dispatchCandidate{request: prepared}, admission, cancellation
 	}
-	admission.ExcludedCandidates = 1
-	if dispatch.entrypoint == "" || ctx.VSRSelectedDecision == nil || finalModelLocked(ctx) {
-		return dispatchCandidate{request: prepared}, admission, err
+	var other dispatchCandidate
+	otherAdmission, otherErr := admission, err
+	otherAdmission.ExcludedCandidates = 1
+	if dispatch.entrypoint != "" && ctx.VSRSelectedDecision != nil && !finalModelLocked(ctx) {
+		other, otherAdmission, otherErr = r.prepareAlternateDispatch(dispatch, ctx, base, otherAdmission, err)
 	}
+	if crowded && (otherErr != nil || other.alternate == nil || r.crowdsOutputLimit(other.view, otherAdmission)) {
+		// No other model holds the whole limit either, and a move would write
+		// the prompt to another cache.
+		return dispatchCandidate{request: prepared, fallbackInput: fallbackInput}, admission, nil
+	}
+	other.fallbackInput = fallbackInput
+	return other, otherAdmission, otherErr
+}
+
+// prepareAlternateDispatch prepares, in the selector's order, the decision's
+// first other candidate whose window holds the request with the client's whole
+// output limit, else the one that has room for the most of it. err is why
+// dispatch was refused, if it was.
+func (r *OpenAIRouter) prepareAlternateDispatch(
+	dispatch *providerDispatch, ctx *RequestContext, base RequestContext, admission dispatchAdmission, err error,
+) (dispatchCandidate, dispatchAdmission, error) {
+	var roomiest dispatchCandidate
+	var roomiestAdmission dispatchAdmission
 	var incompatible error
-	if missingCompressionBudget {
+	if !isDispatchBudgetError(err) {
 		incompatible = err
 	}
 	for _, ref := range ctx.dispatchSelection.OrderCandidates(ctx.VSREligibleModelRefs) {
@@ -126,7 +147,17 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 			return dispatchCandidate{}, candidateAdmission, candidateErr
 		}
 		alternate.entrypoint = dispatch.entrypoint
-		return dispatchCandidate{request: candidateRequest, alternate: alternate, view: &view, fallbackInput: fallbackInput}, candidateAdmission, nil
+		candidate := dispatchCandidate{request: candidateRequest, alternate: alternate, view: &view}
+		if !r.crowdsOutputLimit(&view, candidateAdmission) {
+			return candidate, candidateAdmission, nil
+		}
+		admission.ExcludedCandidates++
+		if roomiest.alternate == nil || *candidateAdmission.ReservedOutputTokens > *roomiestAdmission.ReservedOutputTokens {
+			roomiest, roomiestAdmission = candidate, candidateAdmission
+		}
+	}
+	if roomiest.alternate != nil {
+		return roomiest, roomiestAdmission, nil
 	}
 	if incompatible != nil {
 		return dispatchCandidate{}, admission, incompatible
