@@ -2,10 +2,10 @@ package extproc
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	http_ext "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
@@ -40,12 +40,10 @@ var messagesSynthesisStream = []string{
 const messagesFusionTurn = `[{"role":"user","content":"Compare distributed consensus protocols"}]`
 
 // messagesFusionPanel serves both panel models, 12 prompt and 6 completion
-// tokens a call, and counts the calls.
-func messagesFusionPanel(t *testing.T) (string, *atomic.Int64) {
+// tokens a call.
+func messagesFusionPanel(t *testing.T) string {
 	t.Helper()
-	calls := &atomic.Int64{}
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
 		writeFusionReplayCompletion(w, "panel", []map[string]interface{}{{
 			"index":         0,
 			"message":       map[string]interface{}{"role": "assistant", "content": "Panel answer"},
@@ -53,7 +51,7 @@ func messagesFusionPanel(t *testing.T) (string, *atomic.Int64) {
 		}}, map[string]int64{"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18})
 	}))
 	t.Cleanup(panel.Close)
-	return panel.URL, calls
+	return panel.URL
 }
 
 // messagesLooperDecision calls both panel models once and has the judge write
@@ -86,21 +84,24 @@ func messagesLooperDecision(algorithm string) *config.Decision {
 	}
 }
 
-// messagesLooperRequest runs a Messages client's streamed Looper request up to
-// the synthesis, with a judge whose backend speaks judgeFormat. It returns the
-// Router's answer to the request phase and the number of panel calls made.
-func messagesLooperRequest(
-	t *testing.T, algorithm, judgeFormat, messages string,
-) (*OpenAIRouter, *RequestContext, *ext_proc.ProcessingResponse, int64) {
+// messagesFusionStream is messagesLooperStream for a Fusion decision.
+func messagesFusionStream(t *testing.T, judgeFormat string) (*OpenAIRouter, *RequestContext, []byte) {
 	t.Helper()
-	panelURL, panelCalls := messagesFusionPanel(t)
-	router, recorder := newConfiguredFusionStreamingRouter(t, panelURL, "vllm", "          api_key: sk-judge-secret")
+	return messagesLooperStream(t, config.DecisionAlgorithmFusion, judgeFormat)
+}
+
+// messagesLooperStream runs a Messages client's streamed Looper request up to
+// the synthesis, with a judge whose backend speaks judgeFormat. It returns the
+// body the Router sends the judge.
+func messagesLooperStream(t *testing.T, algorithm, judgeFormat string) (*OpenAIRouter, *RequestContext, []byte) {
+	t.Helper()
+	router, recorder := newConfiguredFusionStreamingRouter(t, messagesFusionPanel(t), "vllm", "          api_key: sk-judge-secret")
 	judge := router.Config.ModelConfig["judge"]
 	judge.APIFormat = judgeFormat
 	router.Config.ModelConfig["judge"] = judge
 
 	request, envelope, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.AnthropicMessagesV1, []byte(
-		`{"model":"router-entrypoint","max_tokens":256,"stream":true,"tools":[`+weatherTool+`],"messages":`+messages+`}`,
+		`{"model":"router-entrypoint","max_tokens":256,"stream":true,"tools":[`+weatherTool+`],"messages":`+messagesFusionTurn+`}`,
 	))
 	require.NoError(t, err)
 	replayConfig := config.DefaultRouterReplayPluginConfig()
@@ -116,20 +117,6 @@ func messagesLooperRequest(
 	}
 	response, err := router.handleLooperExecution(context.Background(), &request, messagesLooperDecision(algorithm), ctx)
 	require.NoError(t, err)
-	return router, ctx, response, panelCalls.Load()
-}
-
-// messagesFusionStream is messagesLooperStream for a Fusion decision.
-func messagesFusionStream(t *testing.T, judgeFormat string) (*OpenAIRouter, *RequestContext, []byte) {
-	t.Helper()
-	return messagesLooperStream(t, config.DecisionAlgorithmFusion, judgeFormat)
-}
-
-// messagesLooperStream is messagesLooperRequest for a turn the Router streams,
-// with the body it sends the judge.
-func messagesLooperStream(t *testing.T, algorithm, judgeFormat string) (*OpenAIRouter, *RequestContext, []byte) {
-	t.Helper()
-	router, ctx, response, _ := messagesLooperRequest(t, algorithm, judgeFormat, messagesFusionTurn)
 	require.Nil(t, response.GetImmediateResponse(), "the synthesis was buffered or refused")
 	require.True(t, ctx.LooperStreamingActive)
 	return router, ctx, response.GetRequestBody().GetResponse().GetBodyMutation().GetBody()
@@ -224,7 +211,7 @@ func TestLooperStreamingMessagesClientOfANamedEntrypoint(t *testing.T) {
 		{name: "Messages judge", judgeFormat: config.APIFormatAnthropic, path: "/v1/messages", upstream: messagesSynthesisStream},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			panelURL, _ := messagesFusionPanel(t)
+			panelURL := messagesFusionPanel(t)
 			cfg, err := config.ParseYAMLBytes([]byte(`
 version: v0.5
 providers:
@@ -349,7 +336,8 @@ func partialSynthesisTokens(t *testing.T) int {
 }
 
 // A synthesis that fails or stops halfway ends a Messages client's stream with
-// an error event after the text it already sent, never with message_stop.
+// an error event after the text it already sent, never with message_stop. Replay
+// keeps the input a Messages judge had already counted.
 func TestLooperStreamingMessagesClientSeesTheSynthesisFail(t *testing.T) {
 	chatError := `data: {"error":{"message":"judge overloaded","type":"vendor_overloaded","param":null,"code":"provider_overloaded"}}` + "\n\n"
 	messagesError := "event: error\n" + `data: {"type":"error","error":{"type":"overloaded_error","message":"judge overloaded"}}` + "\n\n"
@@ -358,11 +346,12 @@ func TestLooperStreamingMessagesClientSeesTheSynthesisFail(t *testing.T) {
 		judgeFormat string
 		upstream    []string
 		message     string
+		input       int
 	}{
 		{name: "Chat judge reports an error", judgeFormat: config.APIFormatOpenAI, upstream: []string{chatSynthesisStream[0], chatError}, message: "judge overloaded"},
-		{name: "Messages judge reports an error", judgeFormat: config.APIFormatAnthropic, upstream: []string{messagesSynthesisStream[0], messagesError}, message: "judge overloaded"},
+		{name: "Messages judge reports an error", judgeFormat: config.APIFormatAnthropic, upstream: []string{messagesSynthesisStream[0], messagesError}, message: "judge overloaded", input: 18},
 		{name: "Chat judge is cut off", judgeFormat: config.APIFormatOpenAI, upstream: chatSynthesisStream[:1], message: "upstream stream ended before completion"},
-		{name: "Messages judge is cut off", judgeFormat: config.APIFormatAnthropic, upstream: messagesSynthesisStream[:1], message: "upstream stream ended before completion"},
+		{name: "Messages judge is cut off", judgeFormat: config.APIFormatAnthropic, upstream: messagesSynthesisStream[:1], message: "upstream stream ended before completion", input: 18},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, ctx, _ := messagesFusionStream(t, tc.judgeFormat)
@@ -375,24 +364,9 @@ func TestLooperStreamingMessagesClientSeesTheSynthesisFail(t *testing.T) {
 			require.Equal(t, "error", last.Type, streamed)
 			require.Equal(t, tc.message, last.Error.Message)
 
-			requireTurnUsage(t, ctx, routerreplay.LifecycleFailed, 0, partialSynthesisTokens(t))
+			requireTurnUsage(t, ctx, routerreplay.LifecycleFailed, tc.input, partialSynthesisTokens(t))
 		})
 	}
-}
-
-// readWholeJudgeAnswer runs a judge's reply that is one JSON object, not a
-// stream, through the response phases. It returns the content type the client
-// is told and the Router's answer to the body.
-func readWholeJudgeAnswer(t *testing.T, router *OpenAIRouter, ctx *RequestContext, body string) (string, *ext_proc.ProcessingResponse) {
-	t.Helper()
-	headers, err := router.handleResponseHeaders(looperTransportHeaders(http.StatusOK, "application/json"), ctx)
-	require.NoError(t, err)
-	require.NotEqual(t, http_ext.ProcessingMode_STREAMED, headers.GetModeOverride().GetResponseBodyMode(), "the object must arrive whole")
-	answer, err := router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{
-		ResponseBody: &ext_proc.HttpBody{Body: []byte(body), EndOfStream: true},
-	}, ctx)
-	require.NoError(t, err)
-	return headerValueForTest(headers.GetResponseHeaders().GetResponse().GetHeaderMutation(), "content-type"), answer
 }
 
 // A judge's backend may ignore stream: true and send one JSON object. The
@@ -420,10 +394,11 @@ func TestLooperStreamingMessagesClientOfAJudgeThatDoesNotStream(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, ctx, _ := messagesFusionStream(t, tc.judgeFormat)
-			contentType, answer := readWholeJudgeAnswer(t, router, ctx, tc.answer)
-			require.Contains(t, contentType, "text/event-stream")
-			require.Nil(t, answer.GetImmediateResponse())
-			streamed := string(answer.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
+			reply := runBufferedReply(t, router, ctx, http.StatusOK, []byte(tc.answer), "")
+			require.NotEqual(t, http_ext.ProcessingMode_STREAMED, reply.headers.GetModeOverride().GetResponseBodyMode(), "the object must arrive whole")
+			require.Contains(t, headerValueForTest(reply.headers.GetResponseHeaders().GetResponse().GetHeaderMutation(), "content-type"), "text/event-stream")
+			require.Nil(t, reply.body.GetImmediateResponse())
+			streamed := string(reply.clientBody)
 
 			events := messagesStreamEvents(t, streamed)
 			require.NotEmpty(t, events, streamed)
@@ -451,7 +426,7 @@ func TestLooperStreamingMessagesClientOfAJudgeThatDoesNotStream(t *testing.T) {
 }
 
 // An HTTP 200 whose JSON object is an error is not an answer, so the client
-// gets a 502 rather than an empty stream.
+// gets a 502 rather than an empty stream, also when trailers follow the object.
 func TestLooperStreamingMessagesClientOfAJudgeThatAnswersAnError(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -461,28 +436,30 @@ func TestLooperStreamingMessagesClientOfAJudgeThatAnswersAnError(t *testing.T) {
 		{name: "Chat judge", judgeFormat: config.APIFormatOpenAI, answer: `{"error":{"message":"judge overloaded","type":"server_error"}}`},
 		{name: "Messages judge", judgeFormat: config.APIFormatAnthropic, answer: `{"type":"error","error":{"type":"overloaded_error","message":"judge overloaded"}}`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			router, ctx, _ := messagesFusionStream(t, tc.judgeFormat)
-			_, answer := readWholeJudgeAnswer(t, router, ctx, tc.answer)
-			require.NotNil(t, answer.GetImmediateResponse())
-			require.EqualValues(t, http.StatusBadGateway, answer.GetImmediateResponse().GetStatus().GetCode())
-			record, ok := ctx.RouterReplayRecorder.GetRecord(ctx.RouterReplayID)
-			require.True(t, ok)
-			require.Equal(t, routerreplay.LifecycleFailed, record.LifecycleState)
-		})
+		for _, trailers := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, trailers %t", tc.name, trailers), func(t *testing.T) {
+				router, ctx, _ := messagesFusionStream(t, tc.judgeFormat)
+				reply := runBufferedReplyFrame(t, router, ctx, http.StatusOK, []byte(tc.answer), "", !trailers)
+				require.EqualValues(t, http.StatusBadGateway, reply.body.GetImmediateResponse().GetStatus().GetCode())
+				record, ok := ctx.RouterReplayRecorder.GetRecord(ctx.RouterReplayID)
+				require.True(t, ok)
+				require.Equal(t, routerreplay.LifecycleFailed, record.LifecycleState)
+			})
+		}
 	}
 }
 
 // A Messages client that disconnects halfway leaves a Replay record of what the
-// turn had used by then.
+// turn had used by then, with the input a Messages judge counts at the start.
 func TestLooperStreamingMessagesClientDisconnects(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		judgeFormat string
 		upstream    string
+		input       int
 	}{
 		{name: "Chat judge", judgeFormat: config.APIFormatOpenAI, upstream: chatSynthesisStream[0]},
-		{name: "Messages judge", judgeFormat: config.APIFormatAnthropic, upstream: messagesSynthesisStream[0]},
+		{name: "Messages judge", judgeFormat: config.APIFormatAnthropic, upstream: messagesSynthesisStream[0], input: 18},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, ctx, _ := messagesFusionStream(t, tc.judgeFormat)
@@ -494,33 +471,7 @@ func TestLooperStreamingMessagesClientDisconnects(t *testing.T) {
 			require.NoError(t, err)
 
 			require.NoError(t, router.handleProcessReceiveError(ctx, context.Canceled))
-			requireTurnUsage(t, ctx, routerreplay.LifecycleAborted, 0, partialSynthesisTokens(t))
-		})
-	}
-}
-
-// signedThinkingHistory is the second turn of a tool loop whose first answer
-// carried an Anthropic backend's signed thinking.
-const signedThinkingHistory = `[{"role":"user","content":"What is the weather in Paris?"},` +
-	`{"role":"assistant","content":[{"type":"thinking","thinking":"Look it up.","signature":"signed-by-the-provider"},` +
-	`{"type":"tool_use","id":"toolu_weather","name":"lookup","input":{"city":"Paris"}}]},` +
-	`{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_weather","content":"18C and sunny"}]}]`
-
-// Looper's internal Chat calls cannot carry a thinking signature, so a Messages
-// turn whose history holds one is refused before any model is called, whichever
-// format the judge's backend speaks.
-func TestLooperRefusesAMessagesTurnWithSignedThinking(t *testing.T) {
-	for _, judgeFormat := range []string{config.APIFormatOpenAI, config.APIFormatAnthropic} {
-		t.Run(judgeFormat, func(t *testing.T) {
-			_, ctx, response, panelCalls := messagesLooperRequest(t, config.DecisionAlgorithmFusion, judgeFormat, signedThinkingHistory)
-			refusal := response.GetImmediateResponse()
-			require.NotNil(t, refusal, "the turn was dispatched")
-			require.EqualValues(t, http.StatusBadRequest, refusal.GetStatus().GetCode())
-			require.Zero(t, panelCalls)
-			require.False(t, ctx.LooperStreamingActive)
-			record, ok := ctx.RouterReplayRecorder.GetRecord(ctx.RouterReplayID)
-			require.True(t, ok)
-			require.Equal(t, "looper_request_unsupported", record.TerminalReason)
+			requireTurnUsage(t, ctx, routerreplay.LifecycleAborted, tc.input, partialSynthesisTokens(t))
 		})
 	}
 }

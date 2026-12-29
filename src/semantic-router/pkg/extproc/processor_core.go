@@ -230,7 +230,7 @@ func (r *OpenAIRouter) settleAbortedLooperStreamingUsage(ctx *RequestContext, er
 		ctx.LooperAuditedOutputTokens += estimated
 	}
 
-	promptTokens := int(ctx.LooperIntermediateUsage.PromptTokens)
+	promptTokens := int(ctx.LooperIntermediateUsage.PromptTokens) + reportedSynthesisInput(ctx.SemanticStreamState)
 	completionTokens := int(ctx.LooperIntermediateUsage.CompletionTokens) + ctx.LooperAuditedOutputTokens
 	totalTokens := promptTokens + completionTokens
 

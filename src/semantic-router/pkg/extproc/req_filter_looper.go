@@ -496,9 +496,6 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	synthesisReq.StreamOptions = clientOptions
 	synthesisReq.Generation++
 	synthesisTextBytes := extractSemanticRequestSignals(&synthesisReq).ContextTextBytes
-	if reqCtx.SourceFormat == llmprotocol.AnthropicMessagesV1 {
-		reqCtx.LooperSynthesisTokens = estimateCountTokens(&synthesisReq)
-	}
 
 	// Retire the client's raw byte-replay envelope because the outgoing payload
 	// is now the synthesized/fallback stage request.
