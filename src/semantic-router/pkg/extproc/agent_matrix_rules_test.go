@@ -123,6 +123,13 @@ func (cell *matrixCell) checkReply(does agentmatrix.Step, call servedCall, got a
 	for _, fault := range reply.Faults {
 		cell.fault(matrixReadable, "%s", fault)
 	}
+	if !cell.direct {
+		// The next client may use OpenAI's SDK, so the Router sends nothing
+		// that fails there.
+		for _, fault := range reply.Tolerated {
+			cell.fault(matrixReadable, "%s", fault)
+		}
+	}
 	if reply.Text != does.Text || reply.Thinking != got.Shown {
 		cell.fault(matrixWhole, "the model said %q and showed the reasoning %q, the client reads %q and %q", does.Text, got.Shown, reply.Text, reply.Thinking)
 	}

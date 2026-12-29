@@ -15,8 +15,9 @@ type Reply struct {
 	// Native is the answer as its API gives it to a client to keep: the content
 	// blocks of Messages, the output items of Responses, the one message of Chat.
 	Native []map[string]any
-	// Faults are what an SDK of the API would fail on, or misread.
-	Faults []string
+	// Faults are what an SDK of the API would fail on, or misread. Tolerated is
+	// what OpenAI's SDKs fail on and the harness reads all the same.
+	Faults, Tolerated []string
 }
 
 // ReplyCall is a tool call a client got.
@@ -338,7 +339,9 @@ func (reply *Reply) completionOf(events []event) []byte {
 
 // callDeltas adds fragments of tool calls to the calls they belong to. The
 // first of a call names it. OpenCode finds the call of a fragment without an
-// index by its id, and takes one without either for the latest call's.
+// index by its id, and takes one without either for the latest call's. OpenAI's
+// SDKs throw:
+// https://github.com/openai/openai-python/blob/main/src/openai/lib/streaming/_deltas.py
 func (reply *Reply) callDeltas(calls []map[string]any, deltas []json.RawMessage) []map[string]any {
 	for _, raw := range deltas {
 		delta := object(raw)
@@ -351,6 +354,8 @@ func (reply *Reply) callDeltas(calls []map[string]any, deltas []json.RawMessage)
 		}
 		if given(delta["index"]) {
 			_ = json.Unmarshal(delta["index"], &index)
+		} else {
+			reply.Tolerated = append(reply.Tolerated, fmt.Sprintf("Expected list delta entry to have an `index` key: %s", raw))
 		}
 		if index < 0 || index > len(calls) {
 			reply.fault("a tool call delta for call %d of %d", index, len(calls))
