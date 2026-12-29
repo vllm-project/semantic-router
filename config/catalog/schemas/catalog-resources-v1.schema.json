@@ -275,7 +275,7 @@
           "capabilities": {
             "type": "array",
             "uniqueItems": true,
-            "items": {"enum": ["cache_directives"]}
+            "items": {"enum": ["cache_directives", "thought_signatures"]}
           },
           "unsupported_capabilities": {
             "type": "array",

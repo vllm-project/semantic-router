@@ -110,6 +110,9 @@ type ModelParams struct {
 	// CacheDirectives says that the model's backends read Anthropic's
 	// cache_control markers on an API that doesn't define them.
 	CacheDirectives bool `yaml:"-" json:"-"`
+	// ThoughtSignatures says that they put a thought signature in a tool call's
+	// extra_content, as Gemini does, and need it back with the call.
+	ThoughtSignatures bool `yaml:"-" json:"-"`
 	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
 	// empty when the card names none.
 	Publisher string `yaml:"-" json:"-"`

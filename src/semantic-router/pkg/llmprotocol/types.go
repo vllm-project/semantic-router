@@ -6,6 +6,7 @@ package llmprotocol
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -211,6 +212,38 @@ type ToolCall struct {
 	// Name is then the tool's name inside it. A backend receives it only where
 	// the request keeps namespaces; others get the flat name of the tool.
 	Namespace string
+	// ExtraContent is the Chat extra_content object a provider put on the call,
+	// where Gemini puts its thought signature. It is provider state and no part
+	// of the conversation, so whatever serializes a neutral request or response,
+	// such as a cache identity or a token count, leaves it out.
+	ExtraContent json.RawMessage `json:"-"`
+}
+
+// HasExtraContent reports whether ExtraContent says anything. A stream can open
+// a call with an empty object, {} or {"google":{}}, and bring the signature in
+// a later chunk, and a client can keep the empty one.
+func (call ToolCall) HasExtraContent() bool {
+	var object map[string]any
+	return len(call.ExtraContent) > 0 && json.Unmarshal(call.ExtraContent, &object) == nil && saysAnything(object)
+}
+
+func saysAnything(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return false
+	case string:
+		return value != ""
+	case map[string]any:
+		for _, member := range value {
+			if saysAnything(member) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		return slices.ContainsFunc(value, saysAnything)
+	}
+	return true
 }
 
 type ToolResult struct {
