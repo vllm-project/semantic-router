@@ -337,8 +337,7 @@ func TestToolTurnGuardReadsATurnTheHarnessWrote(t *testing.T) {
 }
 
 // withConversationHold protects under scope conversation and holds the
-// decision of a conversation's instruction on its tool turns, as AutoMix runs
-// protection.
+// decision of a conversation's instruction on its tool turns.
 func withConversationHold(cfg string) string {
 	return strings.Replace(cfg, "protection: {enabled: true, scope: session}", "protection: "+conversationHold, 1)
 }

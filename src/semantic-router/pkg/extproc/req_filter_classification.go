@@ -69,7 +69,11 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		r.recordRoutingMemoryInstruction(ctx, decisionName, selectedModel, signals, signalInput.conversationFacts)
 	}()
 
-	result, defaultModel, err := r.runDecisionEngine(originalModel, ctx, signals, candidates)
+	open := candidates
+	if signals.Open != nil {
+		open = signals.Open
+	}
+	result, defaultModel, err := r.runDecisionEngine(originalModel, ctx, signals, open)
 	if err != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", err
 	}
@@ -220,9 +224,9 @@ func (r *OpenAIRouter) buildSelectionContext(
 	reqCtx *RequestContext,
 ) *selection.SelectionContext {
 	sessionID, userID, conversationHistory := r.extractSessionContext(reqCtx)
-	var recipeName config.RecipeName
+	var recipeName, sessionScope config.RecipeName
 	if reqCtx != nil {
-		recipeName = reqCtx.Routing.RecipeName()
+		recipeName, sessionScope = reqCtx.Routing.RecipeName(), reqCtx.Routing.SessionScope()
 	}
 	inputTokens, expectedOutputTokens := selectionTokenBudget(reqCtx)
 
@@ -230,6 +234,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		Query:                query,
 		DecisionName:         decisionName,
 		RecipeName:           recipeName,
+		SessionScope:         sessionScope,
 		CategoryName:         categoryName,
 		CandidateModels:      modelRefs,
 		CandidateIterations:  candidateIterations,
@@ -237,7 +242,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ExpectedOutputTokens: expectedOutputTokens,
 		UserID:               userID,
 		SessionID:            sessionID,
-		SessionStateKey:      sessionKey(reqCtx, recipeName, routingSessionComponents(reqCtx, sessionID)...),
+		SessionStateKey:      routingSessionKey(reqCtx, sessionID),
 		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
@@ -277,8 +282,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 	if reqCtx == nil {
 		return nil
 	}
-	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), routingSessionComponents(reqCtx, sessionID)...))
+	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID, routingSessionKey(reqCtx, sessionID))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(
@@ -303,7 +307,7 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 		now = reqCtx.learningPreview.CapturedAt
 		snapshot, hasMemory = reqCtx.learningPreview.session(stateKey)
 	} else {
-		snapshot, hasMemory = sessiontelemetry.GetRouterSessionSnapshot(stateKey, now)
+		snapshot, hasMemory = reqCtx.sessions.Snapshot(stateKey, now)
 	}
 	if hasMemory {
 		if previousModel == "" {
@@ -337,6 +341,7 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 		TurnIndex:                   reqCtx.TurnIndex,
 		PreviousModel:               previousModel,
 		PreviousCandidate:           previousCandidate,
+		PreviousListed:              decisionLists(reqCtx.VSRSelectedDecision, previousModel, previousCandidate),
 		PreviousResponseID:          reqCtx.PreviousResponseID,
 		MemoryPresent:               hasMemory,
 		MemoryTurnCount:             snapshot.TurnCount,

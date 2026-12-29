@@ -61,6 +61,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 		SkipCompressionSignals:   signalInput.skipCompressionSignals,
 		ConversationFacts:        signalInput.conversationFacts,
 		RequestFacts:             facts,
+		Choice:                   decisionChoice(ctx, candidates),
 	}
 	var signals *classification.SignalResults
 	var authzErr error
@@ -98,6 +99,22 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	observeProjectionResults(ctx, signalSpan)
 	tracing.EndSignalSpan(signalSpan, collectMatchedSignalRules(signals), 0, signalLatency, false)
 	return signals, nil
+}
+
+// decisionChoice is what the request's signals are evaluated for, nil without
+// candidates.
+func decisionChoice(ctx *RequestContext, candidates []config.Decision) *classification.DecisionChoice {
+	if candidates == nil {
+		return nil
+	}
+	choice := &classification.DecisionChoice{Candidates: candidates}
+	if recipe := ctx.Routing.SelectedRecipe(); recipe != nil {
+		choice.NoReading = recipe.Profile.NoReading
+	}
+	if request := ctx.routingMemory; request != nil {
+		choice.Instruction, choice.SideCall = request.instruction != "", request.side
+	}
+	return choice
 }
 
 // responseStageInput is what the request gives its response-stage rules.
