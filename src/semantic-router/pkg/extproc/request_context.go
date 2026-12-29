@@ -356,6 +356,10 @@ type RequestContext struct {
 	// request contracts. Loopers consume this exact set; broader Router Learning
 	// candidate sets must independently apply the same request contracts.
 	VSREligibleModelRefs []config.ModelRef
+	// withoutImages are the candidates that the request's images alone keep from
+	// VSREligibleModelRefs, where others read them. The fallback goes to them last
+	// (goOnWithoutImages).
+	withoutImages []config.ModelRef
 	// VSRPolicyEligibleModelRefs is a selector's hard eligibility envelope.
 	// Unlike context-only filtering, it also constrains tier/global learning.
 	VSRPolicyEligibleModelRefs []config.ModelRef
@@ -452,7 +456,12 @@ type RequestContext struct {
 	// before the Router changed it; "" when it set none. keptClientEffort
 	// records that the request went with it instead of its decision's.
 	clientReasoningEffort string
-	keptClientEffort      bool
+	// clientReasoningDisplay is what it wants to see of the model's thinking.
+	clientReasoningDisplay string
+	// clientThinks says that a Messages client asked for thinking, whatever its
+	// decision makes of that.
+	clientThinks     bool
+	keptClientEffort bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams

@@ -134,6 +134,9 @@ func (r *OpenAIRouter) protocolEngineForReply(ctx *RequestContext, vendor llmpro
 	if request != nil && request.Sampling.MaxOutputTokens != nil && *request.Sampling.MaxOutputTokens > 0 {
 		policy.RequestOutputLimit = *request.Sampling.MaxOutputTokens
 	}
+	if ctx != nil && ctx.responseGroundingRequest != nil {
+		policy.SummarizedThinking = ctx.responseGroundingRequest.ReasoningDisplay == "summarized"
+	}
 	policy.AllowedLossyFields = r.acceptedLosses(ctx)
 	if r.Config != nil {
 		policy.AllowedRequestExtensions = r.Config.AllowRequestExtensionFields
@@ -206,7 +209,8 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.RequestAutoStore = cloneBoolPtr(request.AutoStore)
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
-	ctx.clientReasoningEffort = clientReasoningEffort(request)
+	ctx.clientReasoningEffort, ctx.clientReasoningDisplay = clientReasoningEffort(request), request.ReasoningDisplay
+	ctx.clientThinks = request.ReasoningMode == llmprotocol.ReasoningModeEnabled || request.ReasoningMode == llmprotocol.ReasoningModeAdaptive
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
@@ -374,7 +378,8 @@ func (r *OpenAIRouter) decodeClientResponse(
 		return nil, err
 	}
 	source, target := responseWireFormats(ctx)
-	mutation := clientResponseMutationWithIDs(ctx, source, r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }))
+	mutation := clientResponseMutationWithIDs(ctx, source,
+		r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }), r.reasoningSealer(ctx, source, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)))
 	decoded, err := engine.TranslateResponse(source, target, body, mutation)
 	if err != nil {
 		return nil, err

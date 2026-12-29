@@ -175,7 +175,8 @@ func (r *OpenAIRouter) unstreamedAnswer(ctx *RequestContext) (*llmprotocol.Respo
 	if err != nil {
 		return nil, err
 	}
-	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return model }))
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat,
+		r.toolCallIDShortener(ctx, func() string { return model }), r.reasoningSealer(ctx, dispatch.targetFormat, model))
 	translated, err := engine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, body, mutation)
 	if err != nil {
 		return nil, err

@@ -72,7 +72,7 @@ Model Card 能力元数据接受 `image_input` 和 `image_generation` 等协议�
 
 `long_context` 或 `coding` 等描述性标签不会抹去与它们并列的已识别能力声明。
 
-没有任何已识别能力声明的模型仅保留协议兼容性。对于已标注的模型，能够编码请求的协议不会覆盖缺失的任务能力。当没有符合条件的决策模型能够服务所请求的任务时，Router 返回 `unsupported_capability`。
+没有任何已识别能力声明的模型仅保留协议兼容性。对于已标注的模型，能够编码请求的协议不会覆盖缺失的任务能力。当没有符合条件的决策模型能够服务所请求的任务时，Router 返回 `unsupported_capability`。agent 的工具带来的图片[不会导致这种情况](protocol-compatibility#images-a-model-cant-read)。
 
 ## 在控制面板中配置模型
 

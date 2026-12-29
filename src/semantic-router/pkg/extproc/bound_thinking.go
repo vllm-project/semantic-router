@@ -148,10 +148,7 @@ func (f *sessionFallback) withoutRefusedThinking(outcome routing.Outcome) *routi
 		return nil
 	}
 	f.leftOut = true
-	request := &ctx.responseGroundingRequest
-	if f.current != nil {
-		request = &f.current.projectedRequest
-	}
+	request := f.inFlight()
 	*request = r.keepThinkingOut(ctx, f.model(), *request, func(signature string) bool { return slices.Contains(signatures, signature) })
 	ctx.thinkingLeftOut = &thinkingLeftOut{blocks: len(signatures), changed: refusal.changed}
 	metrics.RecordThinkingLeftOut(f.model(), refusal.changed)

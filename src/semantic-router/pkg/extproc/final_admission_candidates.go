@@ -185,6 +185,7 @@ func commitDispatchCandidate(ctx *RequestContext, dispatch *providerDispatch, ca
 	model := alternate.logicalModel
 	ctx.VSRSelectedCandidate = view.VSRSelectedCandidate
 	bindProviderRequest(ctx, alternate, view.SemanticRequest)
+	ctx.responseGroundingRequest = view.responseGroundingRequest
 	ctx.Masking = view.Masking
 	ctx.projectionObservations = view.projectionObservations
 	ctx.structuredOutputPass, ctx.ProtocolDiagnostics = view.structuredOutputPass, view.ProtocolDiagnostics

@@ -139,6 +139,9 @@ type ModelParams struct {
 	// ReasoningEfforts are the only efforts the model's backends take, any if it
 	// is empty.
 	ReasoningEfforts []string `yaml:"reasoning_efforts,omitempty"`
+	// SealedReasoning are the client APIs whose clients carry the model's encrypted
+	// or signed reasoning for it (SealedReasoningClients).
+	SealedReasoning []string `yaml:"sealed_reasoning,omitempty"`
 	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
 	// empty when the card names none.
 	Publisher string `yaml:"-" json:"-"`
@@ -282,3 +285,15 @@ const (
 	PIITypeUSSSN           = "US_SSN"
 	PIITypeZipCode         = "ZIP_CODE"
 )
+
+// The Messages and the Chat Completions API among SealedReasoningClients.
+const (
+	SealedReasoningMessages = "messages"
+	SealedReasoningChat     = "chat"
+)
+
+// SealedReasoningClients are the client APIs that have a place for sealed
+// reasoning (ModelParams.SealedReasoning).
+func SealedReasoningClients() []string {
+	return []string{SealedReasoningMessages, SealedReasoningChat}
+}

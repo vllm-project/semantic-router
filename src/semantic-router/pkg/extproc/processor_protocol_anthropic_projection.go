@@ -58,14 +58,6 @@ func (r *OpenAIRouter) projectAnthropicRequestForBackendWithDiagnostics(
 		projected.ReasoningMode = ""
 		changed = true
 	}
-	if request.ReasoningDisplay != "" {
-		// Neither format has a display control. The Router enforces omitted
-		// on the client response, buffered and streaming, and cannot
-		// summarize, so summarized and updates return the backend's reasoning
-		// as it is (see reportApproximatedReasoningDisplay).
-		projected.ReasoningDisplay = ""
-		changed = true
-	}
 	if changed {
 		projected.Generation++ // The source envelope no longer describes this request.
 	}
@@ -160,18 +152,19 @@ func requestCustomTools(ctx *RequestContext, backend llmprotocol.WireFormat) llm
 }
 
 func clientResponseMutation(ctx *RequestContext, backend llmprotocol.WireFormat) protocolcodec.ResponseMutation {
-	return clientResponseMutationWithIDs(ctx, backend, nil)
+	return clientResponseMutationWithIDs(ctx, backend, nil, nil)
 }
 
 // clientResponseMutationWithIDs also gives the reply's tool calls the ids
-// shorten returns (toolCallIDShortener). A reply it leaves as decoded reports
+// shorten returns (toolCallIDShortener), and seals its reasoning
+// (reasoningSealer). A reply it leaves as decoded reports
 // ErrResponseUnchanged, so a same-format client keeps the provider's bytes.
-func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string) protocolcodec.ResponseMutation {
+func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string, sealer *reasoningSealer) protocolcodec.ResponseMutation {
 	responseID := responseObjectPublicID(ctx)
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
 	customs := requestCustomTools(ctx, backend)
-	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0 || len(customs) > 0
+	rewrites := responseID != "" || omitReasoning || len(namespaces) > 0 || len(customs) > 0 || sealer != nil
 	if !rewrites && shorten == nil {
 		return nil
 	}
@@ -186,6 +179,7 @@ func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.Wire
 		}
 		customs.RestoreResponse(response)
 		namespaces.RestoreResponse(response)
+		sealer.sealResponse(response)
 		if omitReasoning {
 			omitResponseReasoning(response)
 		}
@@ -198,17 +192,18 @@ func clientResponseMutationWithIDs(ctx *RequestContext, backend llmprotocol.Wire
 }
 
 func clientStreamMutation(ctx *RequestContext, backend llmprotocol.WireFormat) protocolcodec.StreamEventMutation {
-	return clientStreamMutationWithIDs(ctx, backend, nil)
+	return clientStreamMutationWithIDs(ctx, backend, nil, nil)
 }
 
 // clientStreamMutationWithIDs also gives each streamed tool call the id
-// shorten returns (toolCallIDShortener).
-func clientStreamMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string) protocolcodec.StreamEventMutation {
+// shorten returns (toolCallIDShortener), and seals the reasoning
+// (reasoningSealer), which comes with the end of its item.
+func clientStreamMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFormat, shorten func(string) string, sealer *reasoningSealer) protocolcodec.StreamEventMutation {
 	responseID := responseObjectPublicID(ctx)
 	omitReasoning := omitCrossFormatReasoning(ctx, backend)
 	namespaces := requestToolNamespaces(ctx)
 	customs := requestCustomTools(ctx, backend).Stream()
-	if responseID == "" && !omitReasoning && len(namespaces) == 0 && customs == nil && shorten == nil {
+	if responseID == "" && !omitReasoning && len(namespaces) == 0 && customs == nil && shorten == nil && sealer == nil {
 		return nil
 	}
 	hiddenItems := make(map[int]struct{})
@@ -226,12 +221,13 @@ func clientStreamMutationWithIDs(ctx *RequestContext, backend llmprotocol.WireFo
 			content.ToolCall = shortenToolCallID(content.ToolCall, shorten)
 			event.Content = &content
 		}
-		if !omitReasoning {
+		if sealer.sealEvent(event, omitReasoning) || !omitReasoning {
 			return nil
 		}
 		switch event.Type {
 		case llmprotocol.EventOutputItemStarted:
-			if event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
+			// Sealed reasoning comes without its words.
+			if sealer == nil && event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
 				hiddenItems[event.ItemIndex] = struct{}{}
 				return protocolcodec.ErrOmitStreamEvent
 			}
@@ -270,10 +266,15 @@ func withoutReasoningOutputItems(items []llmprotocol.OutputItem) []llmprotocol.O
 	return kept
 }
 
+// withoutReasoningContent keeps sealed reasoning without its words, as Anthropic
+// does with thinking that a client wants omitted.
 func withoutReasoningContent(content []llmprotocol.Content) []llmprotocol.Content {
 	kept := make([]llmprotocol.Content, 0, len(content))
 	for _, block := range content {
-		if block.Kind != llmprotocol.ContentReasoning {
+		if isSealed(block.Signature) {
+			block.Text = ""
+		}
+		if block.Kind != llmprotocol.ContentReasoning || isSealed(block.Signature) {
 			kept = append(kept, block)
 		}
 	}

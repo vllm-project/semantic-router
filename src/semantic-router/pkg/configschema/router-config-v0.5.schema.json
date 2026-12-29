@@ -1006,6 +1006,16 @@
           },
           "type": "array"
         },
+        "sealed_reasoning": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "chat"
+            ]
+          },
+          "type": "array"
+        },
         "max_tools": {
           "type": "integer",
           "minimum": 0
