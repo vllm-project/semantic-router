@@ -284,6 +284,10 @@ func validateTransportErrorDetails(errorType, message string) error {
 			"upstream transport error details require a non-empty type",
 		)
 	}
+	return validateTransportErrorMessage(message)
+}
+
+func validateTransportErrorMessage(message string) error {
 	if strings.TrimSpace(message) == "" {
 		return invalidProviderResponse(
 			"upstream_error_message_required",
