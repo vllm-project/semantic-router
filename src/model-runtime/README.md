@@ -80,6 +80,40 @@ legacy semantics. Router-option schema expansion remains unchanged, matching
 the published package's outer router path. This does not change the default
 model or thresholds, or establish full-checkpoint parity.
 
+## MOBIUS-1 text on two or four Ascend NPUs
+
+The standalone worker supports tensor parallelism for one replica across
+two (TP2) or four (TP4) Ascend 910B2 devices on one host. Use the pinned
+`vllm-sr/mobius-1` release and an Ascend
+environment with compatible PyTorch, `torch_npu`, CANN and HCCL. A local
+directory must match the complete pinned package, including the vision files,
+even though this mode serves text only.
+
+```bash
+vllm-srun serve vllm-sr/mobius-1 --engine native --dtype bfloat16 \
+  --device npu:0,1 --tensor-parallel-size 2
+```
+
+For four devices use `--device npu:0,1,2,3 --tensor-parallel-size 4`. The list
+gives visible device indices in rank order. The default size of 1 keeps
+ordinary single-device placement. With `vllm-srun serve --models models.yaml`,
+set the size per model. This example caps each NPU at 48 GiB.
+
+```yaml
+models:
+  - model: vllm-sr/mobius-1
+    device: "npu:0,npu:1"
+    tensor_parallel_size: 2
+    memory_budget_gib: 48
+```
+
+Check `GET /health` and the model's `device`, `modalities` and `golden.status`
+in `GET /v1/models`. The pinned release reports `unverified` after its
+startup checks because it lacks an independent NPU answer record. A failed
+group cannot fall back to a single device. See
+[placement and verification](docs/design.md#1011-tensor-parallel-placement)
+for memory limits, numerical drift and recovery.
+
 ## Plugins
 
 Families, engines and accelerators are entry-point plugins; batching is the
@@ -103,3 +137,15 @@ The tests generate tiny random-weight Qwen3 and Qwen3.5 packages, check the
 native backbones bit for bit against the Transformers reference on CPU,
 validate every response against the OpenAPI contract and run the server over
 a Unix socket and TCP. GPU tests are marked `gpu` and skip on CPU hosts.
+
+From `src/model-runtime`, run the configuration, tiny-weight and service
+tests in an environment with the test dependencies. The second command
+requires two assigned NPUs and a local copy of the pinned package. Set
+`SR_TEST_TP_SIZE=4` to repeat it with four assigned NPUs.
+
+```bash
+python -m pytest -q -m 'not npu' tests/test_tp_config.py \
+  tests/test_tp_mobius.py tests/test_tp_deployment.py
+SR_TEST_NPU=1 SR_TEST_TP_SIZE=2 SR_MOBIUS_PATH=/path/to/mobius-1 \
+  python -m pytest -q -m npu tests/test_tp_mobius.py tests/test_tp_deployment.py
+```

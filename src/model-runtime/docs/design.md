@@ -1510,11 +1510,11 @@ worker runs the rest in expected-finish order with the new arrivals.
 
 ### 10.1 Placement
 
-Each model is placed on its own device. `--device` names `auto` or any
+By default each model runs on one device. `--device` names `auto` or any
 installed accelerator plugin with an optional `:N` (`cpu`, `cuda`, `rocm`,
-`xpu` and `mps` are built in); an explicit device is honoured or fails, and
-one this host does not have fails before the model is resolved, so nothing is
-downloaded.
+`npu`, `xpu` and `mps` are built in). An explicit single device is honoured or
+fails. The runtime checks for that device before resolving or downloading the
+model.
 `auto` tries the accelerators in the order of their `auto_priority` (ROCm,
 CUDA, then the CPU; an accelerator without one, such as XPU, MPS or a
 third-party plugin by default, serves only when named) and takes the first
@@ -1542,6 +1542,43 @@ any other device refuses it before its weights load. A package with NVFP4
 weights likewise requires `nvfp4`, which a GPU of compute capability 10.x or
 12.x (Blackwell) reports. When every device the
 model may use lacks a capability, the failure is final instead of retried.
+
+#### 10.1.1 Tensor parallel placement
+
+With [tensor parallelism](../README.md#mobius-1-text-on-two-or-four-ascend-npus)
+the host plans a request once. Each worker owns a shard of the same model,
+runs the same ordered steps and sums partial results over a private HCCL
+group. The last device in the list holds the FP32 readout heads. Workers
+keep their own attention keys and values across steps. If any member lacks
+the saved state, all members recompute the shared prefix.
+
+The direct worker supports the pinned MOBIUS-1 text model on two or four
+Ascend 910B2 NPUs. `engine: auto` selects `native` and `dtype: auto` selects
+the published BF16 backbone. Batch invariance, explicit shared context and
+layer yielding are unavailable. Each group needs distinct devices. Other
+models in the process must use disjoint, explicit placements such as `cpu`
+or an unclaimed `npu:N`. The launcher controls visibility across processes.
+For four ranks, workers default `HCCL_DETERMINISTIC` to `true` and accept
+an existing value of `true` or `strict`.
+
+`--memory-budget` or a model's `memory_budget_gib` applies to **each NPU**.
+Every worker checks its own device capacity and free memory before loading
+weights and before execution. The checks account for resident weights,
+cached state, temporary allocations and headroom. If one rank cannot fit a
+step, the whole group declines it before computation. A successful load
+alone gives no guarantee that a long input will fit.
+
+At startup, workers check device identities and HCCL reductions. The runtime
+then runs each golden request twice through the group. Missing or malformed
+answers, non-finite scores, changes in answer structure or numerical drift
+above 0.02 in any comparable value fail readiness. If an NPU reference
+exists, both runs must also match it. Without one, `unverified` records a
+successful self-check. The tolerance measures repeatability within the group.
+Changing the number of ranks can change the floating-point summation order
+and scores near a decision threshold. Compare those decisions against a
+single-device run before deployment. Worker failure takes the replica out
+of service under the restart policy in section 10.2. The runtime never
+silently reduces the group size or moves the model to another backend.
 
 ### 10.2 Readiness and health
 
