@@ -425,17 +425,21 @@ type Request struct {
 	// ReasoningDisplay controls whether a provider returns summarized reasoning
 	// content or only its signed continuation token. It is distinct from whether
 	// reasoning itself is enabled.
-	ReasoningDisplay   string
-	Stream             bool
-	StreamOptions      StreamOptions
-	Metadata           map[string]string
-	EndUserID          string
-	PreviousResponseID string
-	ConversationID     string
-	Truncation         string
-	Store              *bool
-	AutoStore          *bool
-	Trusted            TrustedMetadata
+	ReasoningDisplay string
+	// ReasoningPrefixMismatch tells an Anthropic provider what to do with
+	// thinking whose prefix is not what it was written after: error or
+	// drop_block. Other wire formats report its omission.
+	ReasoningPrefixMismatch string
+	Stream                  bool
+	StreamOptions           StreamOptions
+	Metadata                map[string]string
+	EndUserID               string
+	PreviousResponseID      string
+	ConversationID          string
+	Truncation              string
+	Store                   *bool
+	AutoStore               *bool
+	Trusted                 TrustedMetadata
 	// ChatTemplateKwargs carries provider-specific chat template arguments
 	// (e.g. vLLM enable_thinking) opaquely from decode to encode. It is not
 	// interpreted by the router.

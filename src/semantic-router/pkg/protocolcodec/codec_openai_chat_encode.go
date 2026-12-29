@@ -89,6 +89,9 @@ func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Poli
 	if hasMessagePhases(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "input.phase", "Chat Completions has no message phases")
 	}
+	if request.ReasoningPrefixMismatch != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "thinking.block_binding", "only Anthropic binds thinking to its conversation")
+	}
 	if len(request.Safeguards) > 0 {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "safeguards", "only Anthropic reviews auto mode's classifier context")
 	}

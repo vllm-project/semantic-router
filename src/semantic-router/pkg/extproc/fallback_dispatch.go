@@ -380,7 +380,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	attemptStart := time.Now()
 
 	if r.fallbackCaller != nil {
-		extraHeaders := fallbackRequestHeaders(ctx, dispatch.profile, orch)
+		extraHeaders := fallbackRequestHeaders(ctx, dispatch, orch)
 		resBody, statusCode, callErr = r.fallbackCaller(attemptCtx, candidateModel, requestBody, extraHeaders)
 	} else {
 		resBody, statusCode, callErr = r.dispatchFallbackHTTP(attemptCtx, ctx, dispatch, requestBody, orch)
@@ -1025,7 +1025,7 @@ func (r *OpenAIRouter) dispatchFallbackHTTP(
 	}
 	return r.dispatchProviderHTTP(ctx, reqCtx, dispatch, providerCall{
 		name: "fallback_dispatch", body: body,
-		headers: fallbackRequestHeaders(reqCtx, dispatch.profile, orch), timeout: timeout,
+		headers: fallbackRequestHeaders(reqCtx, dispatch, orch), timeout: timeout,
 	})
 }
 

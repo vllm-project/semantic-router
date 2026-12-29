@@ -108,6 +108,29 @@ recipes:
 	}
 }
 
+// Anthropic's own API takes what a client asks for thinking whose prefix changed.
+// Whether a gateway in front of a Claude does, its name doesn't say.
+func TestBlockBindingIsForBackendsSaidToTakeIt(t *testing.T) {
+	cfg, err := ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - {name: anthropic, catalog: anthropic/claude-opus-5.5, backend_refs: [{provider: anthropic}]}
+    - {name: gateway, provider_model_id: Claude-Opus-5-6, api_format: anthropic, backend_refs: [{provider: anthropic-compatible, endpoint: "http://127.0.0.1:4000"}]}
+    - {name: declared, provider_model_id: Claude-Opus-5-6, api_format: anthropic, capabilities: [chat, tools, thinking_block_binding], backend_refs: [{provider: anthropic-compatible, endpoint: "http://127.0.0.1:4000"}]}
+recipes:
+  - name: default
+`))
+	if err != nil {
+		t.Fatalf("ParseYAMLBytes returned error: %v", err)
+	}
+	for model, want := range map[string]bool{"anthropic": true, "gateway": false, "declared": true} {
+		if got := cfg.ModelConfig[model].ThinkingBlockBinding; got != want {
+			t.Errorf("%s gets thinking.block_binding: %t, want %t", model, got, want)
+		}
+	}
+}
+
 // A model gets the thought signatures of its tool calls back when its provider or
 // its own entry declares them, or when it is a Gemini behind a gateway.
 func TestThoughtSignaturesAreForGeminis(t *testing.T) {

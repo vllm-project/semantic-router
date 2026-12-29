@@ -98,6 +98,7 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 		view.structuredOutputPass = nil
 		request.ReasoningMode, request.ReasoningEffort = dispatch.callerMode, dispatch.callerEffort
 		request.ReasoningDisplay, request.ReasoningBudgetTokens = dispatch.callerDisplay, dispatch.callerBudget
+		request.ReasoningPrefixMismatch = dispatch.callerPrefixMismatch
 		request.Sampling.MaxOutputTokens = dispatch.callerOutputLimit
 		r.applyDispatchReasoning(request, alternate, &view)
 		if _, policyErr := pluginruntime.ApplyRequestParams(request, r.dispatchRequestParams(&view)); policyErr != nil {

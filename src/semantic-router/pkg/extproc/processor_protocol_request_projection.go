@@ -60,13 +60,31 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, cacheDiagnostics := r.projectCacheDirectives(projected, model, target)
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
 	projected = projectReasoningDisplay(projected, target)
+	projected, bindingDiagnostics := r.projectBlockBinding(projected, model, target)
 	projected = r.projectControlTokens(projected, model)
 	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		customToolDiagnostics, cacheDiagnostics, otherDiagnostics, extraContentDiagnostics), err
+		customToolDiagnostics, cacheDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
+}
+
+// projectBlockBinding keeps what the client asks for thinking whose prefix
+// changed for a Messages backend that is said to take it
+// (config.ModelParams.ThinkingBlockBinding), and leaves it out for any other. The
+// codecs of the other APIs leave it out themselves.
+func (r *OpenAIRouter) projectBlockBinding(request llmprotocol.Request, model string, target llmprotocol.WireFormat) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	if request.ReasoningPrefixMismatch == "" || target != llmprotocol.AnthropicMessagesV1 || r == nil || r.Config == nil ||
+		r.Config.ModelConfig[model].ThinkingBlockBinding {
+		return request, nil
+	}
+	request.ReasoningPrefixMismatch = ""
+	request.Generation++
+	return request, llmprotocol.Diagnostics{{
+		Source: request.Trusted.SourceFormat, Target: target, Field: "thinking.block_binding", Action: llmprotocol.DiagnosticDropped,
+		Reason: "the backend is not said to take it",
+	}}
 }
 
 // projectCacheDirectives keeps the client's cache_control markers, such as

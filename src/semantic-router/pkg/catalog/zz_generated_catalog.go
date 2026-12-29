@@ -194980,6 +194980,9 @@ const builtInCatalogJSON = `{
         "prefix": "",
         "strategy": "api_key_header"
       },
+      "capabilities": [
+        "thinking_block_binding"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",

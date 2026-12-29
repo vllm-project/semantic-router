@@ -387,6 +387,7 @@ backend:
 | `thinking.type: adaptive` | The backend model's default reasoning behavior applies; `output_config.effort` is kept. |
 | `thinking.display: omitted` | Reasoning is removed from the translated response, including streaming output. An answer whose output limit went to reasoning comes back with no content blocks and the `max_tokens` stop reason, buffered or streamed. |
 | `thinking.display: summarized` or `updates` (Claude Code sends these) | The backend's reasoning comes back as thinking, as it does with no display, since the Router can't summarize it. `x-vsr-warnings` reports an `approximated` diagnostic for `thinking.display` when the model has a reasoning family and the decision doesn't turn reasoning off. |
+| `thinking.block_binding` | Omitted, since only Anthropic binds thinking to its conversation. `x-vsr-warnings` reports a `dropped` diagnostic for `thinking.block_binding`. |
 | `thinking.type: disabled` | Needs a configured reasoning family and an effective backend reasoning-off control. The backend runs with reasoning off whatever the decision chose, and the `reasoning` member of `x-vsr-trace` reads `off`. |
 | A `context_management` edit `clear_thinking_20251015` with `keep: all` | Omitted, since it has no effect. Edits that would change history are rejected. |
 | `cache_control` boundaries, toward a Responses backend | Omitted, since Responses can't represent them. The prompt and tool result still dispatch, and `x-vsr-warnings` reports a `dropped` diagnostic for `cache_control`. |
@@ -550,6 +551,20 @@ when a deferred tool becomes available mid-conversation, adds the tool it
 defines to the request's tools, after the declared ones and once per name, on
 every backend format. The system message keeps its other blocks, and a message
 that held nothing else is left out.
+
+### Thinking whose prefix changed
+
+Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 refuse a thinking block when the
+system prompt, the tools or an earlier message isn't what it was when the block
+was written. A client can ask Anthropic to leave such blocks out with
+`thinking.block_binding.prefix_mismatch_behavior: drop_block` and the beta
+header `thinking-binding-controls-2026-08-01`, as OpenCode does for these
+models. The Router carries both to Anthropic's own API (`provider: anthropic`)
+and to a model that lists `thinking_block_binding` in its `capabilities`. A
+gateway can refuse a request that has the field, so any other Messages backend
+gets the request without it, and `x-vsr-warnings` reports a `dropped` diagnostic
+for `thinking.block_binding`. See Anthropic's page on
+[prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks).
 
 ### Auto mode's classifier context
 
