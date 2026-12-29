@@ -31,6 +31,8 @@ type chatToolIndexAssigner struct {
 	next      int
 	latest    int
 	hasLatest bool
+	// parallel says that number met a choice with several calls.
+	parallel bool
 }
 
 func (assigner *chatToolIndexAssigner) assign(data []byte, choices []chatChunkChoiceWire) {
@@ -94,6 +96,7 @@ func (assigner *chatToolIndexAssigner) number(data []byte, choices []json.RawMes
 	assigner.assign(data, read)
 	changed := false
 	for position, raw := range choices {
+		assigner.parallel = assigner.parallel || len(read[position].Delta.ToolCalls) > 1
 		numbered, rewritten, err := rewriteChatChoiceToolCalls(raw, func(at int, call map[string]json.RawMessage) (bool, error) {
 			if index, ok := call["index"]; ok && !bytes.Equal(bytes.TrimSpace(index), []byte("null")) || at >= len(read[position].Delta.ToolCalls) {
 				return false, nil

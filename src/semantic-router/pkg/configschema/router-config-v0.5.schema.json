@@ -944,6 +944,14 @@
               "repetition_penalty",
               "sampling_min_p",
               "sampling_logit_bias",
+              "end_user_id",
+              "request_metadata",
+              "request_storage",
+              "prompt_cache_key",
+              "prompt_cache_retention",
+              "cache_isolation",
+              "text_verbosity",
+              "chat_template_kwargs",
               "developer_role"
             ]
           },
@@ -955,6 +963,13 @@
             "accepted",
             "refused",
             "required"
+          ]
+        },
+        "system_messages": {
+          "type": "string",
+          "enum": [
+            "anywhere",
+            "first"
           ]
         },
         "max_tools": {

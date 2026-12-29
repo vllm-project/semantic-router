@@ -334,6 +334,7 @@ func (Responses) shows(x *exchange) string {
 }
 
 func (Responses) remembers() bool { return true }
+func (Responses) oneSystem() bool { return false }
 
 func (Responses) write(x *exchange) {
 	var output []map[string]any

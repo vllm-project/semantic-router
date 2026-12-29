@@ -3,6 +3,7 @@ package extproc
 import (
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
@@ -22,15 +23,22 @@ const (
 	cursorCLISessionHeader   = headers.XAgentID
 )
 
-// OpenClaw sends the generic agent of the OpenAI SDK it calls through and
-// opens its system prompt with an HTML comment that names it, such as
-// <!-- openclaw:attempt:STABLE -->. Its compaction carries no such comment:
-// a tool-less call whose system prompt is its summary instructions, with its
-// session in prompt_cache_key and that SDK's agent.
+// OpenClaw sends the generic agent of the OpenAI SDK it calls through, so its
+// requests name it in other ways. Since 2026.12.16 its prompt_cache_key does,
+// when its model entry turns prompt cache keys on. Its system prompt opens
+// with a sentence that names it, behind an HTML comment such as
+// <!-- openclaw:attempt:STABLE --> until 2026.12.23. Before 2026.12.16 its
+// compaction carried neither: a tool-less call whose system prompt is its
+// summary instructions, with its session in prompt_cache_key and that SDK's
+// agent.
 const (
 	openClawInstructionPrefix = "<!-- openclaw:"
+	openClawInstructions      = "You are a personal assistant running inside OpenClaw."
 	openClawUserAgentPrefix   = "openai/js "
 )
+
+// openClawSessionKey is the prompt_cache_key OpenClaw sends since 2026.12.16.
+var openClawSessionKey = regexp.MustCompile(`^openclaw-[0-9a-f]{32}$`)
 
 // OpenClaw sends a turn's runtime context, such as its exec sessions and
 // subagents, as user messages of its own: after the instruction it sends the
@@ -76,8 +84,11 @@ func isOpenClaw(ctx *RequestContext) bool {
 		return false
 	}
 	request := ctx.SemanticRequest
+	if openClawSessionKey.MatchString(strings.TrimSpace(request.PromptCacheKey)) {
+		return true
+	}
 	instructions := leadingInstructionText(request)
-	if strings.HasPrefix(strings.ToLower(instructions), openClawInstructionPrefix) {
+	if strings.HasPrefix(strings.ToLower(instructions), openClawInstructionPrefix) || strings.HasPrefix(instructions, openClawInstructions) {
 		return true
 	}
 	return len(request.Tools) == 0 && strings.HasPrefix(instructions, contextSummarizationPrompt) && openClawSession(ctx) != "" &&

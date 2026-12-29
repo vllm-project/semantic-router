@@ -117,9 +117,18 @@ type ModelParams struct {
 	// Anthropic's own API does. A gateway in front of a Claude can refuse a
 	// request that has it.
 	ThinkingBlockBinding bool `yaml:"-" json:"-"`
+	// DeferredTools says that they take a Messages client's deferred tools and
+	// their references as it sent them, and MidConversationChanges the tool changes
+	// in a system message and one that ends by itself as well
+	// (llmprotocol.ConversationForms). Anthropic's own API takes all of them.
+	DeferredTools          bool `yaml:"-" json:"-"`
+	MidConversationChanges bool `yaml:"-" json:"-"`
 	// ReasoningHistory is what the model's Chat Completions backends do with the
 	// reasoning of earlier replies (llmprotocol.ReasoningHistory).
 	ReasoningHistory string `yaml:"reasoning_history,omitempty"`
+	// SystemMessages is what its Chat Completions and Responses backends do with
+	// a system message that is not the first message (llmprotocol.SystemMessages).
+	SystemMessages string `yaml:"system_messages,omitempty"`
 	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
 	// empty when the card names none.
 	Publisher string `yaml:"-" json:"-"`

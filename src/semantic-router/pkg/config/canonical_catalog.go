@@ -65,6 +65,7 @@ func applyEffectiveModelRegistry(
 			params.Schema = params.AuthoredModel.Schema
 			params.UnsupportedCapabilities = append([]string(nil), params.AuthoredModel.UnsupportedCapabilities...)
 			params.ReasoningHistory = params.AuthoredModel.ReasoningHistory
+			params.SystemMessages = params.AuthoredModel.SystemMessages
 			params.MaxTools = params.AuthoredModel.MaxTools
 			params.Tokenizer = params.AuthoredModel.Tokenizer
 			params.PromptCache = params.AuthoredModel.PromptCache
@@ -220,7 +221,10 @@ func applyBindingMetadata(
 	params.CacheDirectives = takesExtension("cache_directives", "claude", effective, *params) || strings.EqualFold(params.Publisher, "Anthropic")
 	params.ThoughtSignatures = takesExtension("thought_signatures", "gemini", effective, *params)
 	params.ThinkingBlockBinding = declares("thinking_block_binding", effective, *params)
+	params.MidConversationChanges = declares("mid_conversation_changes", effective, *params)
+	params.DeferredTools = params.MidConversationChanges || declares("deferred_tools", effective, *params)
 	params.ReasoningHistory = cmp.Or(params.ReasoningHistory, effective.Provider.Definition.ReasoningHistory)
+	params.SystemMessages = cmp.Or(params.SystemMessages, effective.Provider.Definition.SystemMessages)
 	params.ExternalModelIDs[providerID] = binding.ModelID
 	if params.HubRepo == "" && effective.Provider.Definition.SupportTier == selfHostedSupportTier {
 		params.HubRepo = hubRepoID(binding.ModelID)

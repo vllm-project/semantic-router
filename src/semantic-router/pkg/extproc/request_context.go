@@ -261,6 +261,9 @@ type RequestContext struct {
 	// providerRefusal is the provider's refusal of the request's answer and
 	// what the Router did with it, nil when no provider refused.
 	providerRefusal *providerRefusal
+	// thinkingLeftOut is the thinking the request was sent again without, nil
+	// when its provider refused none.
+	thinkingLeftOut *thinkingLeftOut
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig

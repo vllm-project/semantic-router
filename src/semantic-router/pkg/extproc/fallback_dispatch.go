@@ -186,8 +186,8 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
 	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
-	retry := evalResult.CanFallback && bodyRead &&
-		r.sameModelRetry(ctx, orch, ctx.FallbackRecord, attemptFailure{status: ctx.UpstreamStatusCode, body: body})
+	retry := evalResult.CanFallback && r.sameModelRetry(ctx, orch, ctx.FallbackRecord,
+		attemptFailure{status: ctx.UpstreamStatusCode, body: body, unread: !bodyRead, took: primaryDuration})
 	if !retry {
 		r.noteFailedVendor(ctx, ctx.FallbackRecord)
 	}

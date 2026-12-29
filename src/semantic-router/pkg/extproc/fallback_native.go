@@ -49,6 +49,9 @@ type sessionFallback struct {
 	// current is the candidate whose call is in flight; nil for the primary.
 	current *fallbackCandidate
 	sent    time.Time
+	// leftOut says that the call in flight has been sent again without the
+	// thinking its provider refused.
+	leftOut bool
 }
 
 // dispatchState is the part of the request context that preparing a
@@ -80,17 +83,23 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if outcome.Failure == routing.FailureRefusal {
 		return f.refused(callCtx, outcome), nil
 	}
+	if again := f.withoutRefusedThinking(outcome); again != nil {
+		return routing.FallbackStep{Call: again, Again: true}, nil
+	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
 	orch := r.fallbackOrchestratorForContext(ctx)
+	failure := attemptFailure{
+		status: outcome.Status, local: outcome.Local, failure: outcome.Failure,
+		body: outcome.Body, unread: outcome.BodySkipped, took: outcome.Duration,
+	}
 	if !nativeFallbackApplies(orch, ctx) {
-		return f.endAfter(failed, outcome), nil
+		return f.retryAlone(callCtx, orch, outcome, failure), nil
 	}
 	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
-	if evaluation.CanFallback && failed == nil && !outcome.BodySkipped && !totalTimeoutSpent(orch, ctx, record) &&
-		r.sameModelRetry(ctx, orch, record, attemptFailure{status: outcome.Status, local: outcome.Local, failure: outcome.Failure, body: outcome.Body}) &&
-		waitSameModelRetry(callCtx) {
+	if evaluation.CanFallback && failed == nil && !totalTimeoutSpent(orch, ctx, record) &&
+		r.sameModelRetry(ctx, orch, record, failure) && waitSameModelRetry(callCtx) {
 		if step, _, err := f.prepare(callCtx, orch, ctx.VSRSelectedCandidate); err == nil {
 			return step, nil
 		}
@@ -119,6 +128,26 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 			return f.refusal(failed, outcome)
 		}
 	}
+}
+
+// retryAlone is what follows a failed call when there is no fallback, as for a
+// decision with one model: the routed model's retry, or the end.
+func (f *sessionFallback) retryAlone(callCtx context.Context, orch *fallback.Orchestrator, outcome routing.Outcome, failure attemptFailure) routing.FallbackStep {
+	r, ctx, failed := f.session.router, f.session.ctx, f.current
+	switch {
+	case failed != nil:
+		if retriesRoutedModel(ctx, failed.model) {
+			orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, f.failedAttempt(outcome), fallbackCommitState(ctx))
+		}
+	case orch != nil && ctx.SemanticRequest != nil && r.retriesFailure(ctx, failure) && waitSameModelRetry(callCtx):
+		record, attempt := ensureFallbackRecord(orch, ctx, f.model()), f.failedAttempt(outcome)
+		attempt.Retryable = true
+		record.Attempts = append(record.Attempts, attempt)
+		if step, _, err := f.prepare(callCtx, orch, ctx.VSRSelectedCandidate); err == nil {
+			return step
+		}
+	}
+	return f.endAfter(failed, outcome)
 }
 
 // refused asks the decision's candidate from another vendor once, in place
@@ -220,15 +249,19 @@ func (f *sessionFallback) prepare(
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
 	call.Started = s.candidateStarted(candidate)
 	candidate.trackInflight(ctx)
-	f.current, f.sent = candidate, now
+	f.current, f.sent, f.leftOut = candidate, now, false
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
 
 // candidateDeadline gives the candidate one deadline for its initial call,
-// retries and backoff, independent of the provider's per-try timeout.
+// retries and backoff, independent of the provider's per-try timeout. Without a
+// fallback there is only the retry, with the timeouts of the first try.
 func (f *sessionFallback) candidateDeadline(orch *fallback.Orchestrator, now time.Time) time.Time {
 	policy := orch.Policy()
 	var deadline time.Time
+	if !policy.Enabled {
+		return deadline
+	}
 	if policy.PerAttemptTimeout > 0 {
 		deadline = now.Add(policy.PerAttemptTimeout)
 	}

@@ -136,6 +136,10 @@ type Content struct {
 	// RawFormat is the wire format a ContentServerTool block is written in.
 	// Empty is Anthropic Messages, whose server tools were the first carried.
 	RawFormat WireFormat `json:",omitempty"`
+	// ToolReference is the deferred tool that an Anthropic tool_reference block
+	// names. Text holds the name too, for a backend without such blocks
+	// (ProjectConversationChanges).
+	ToolReference string `json:",omitempty"`
 }
 
 // CacheDirective marks a request block or tool definition as an explicit
@@ -183,6 +187,14 @@ type Message struct {
 	// Messages decoding sets it; zero means unknown, as for a message the
 	// Router added. It is not a wire field.
 	SourcePosition int `json:",omitempty"`
+	// ToolChanges are the tool_addition and tool_removal blocks of an Anthropic
+	// system message, as sent: this one's own, or those of a system message with
+	// nothing else in it, which stood right after this message
+	// (ProjectConversationChanges).
+	ToolChanges []json.RawMessage `json:",omitempty"`
+	// ClearAt is when a turn-scoped Anthropic system message stops being read:
+	// next_user_message, or never.
+	ClearAt string `json:",omitempty"`
 }
 
 type InstructionBlock struct {
@@ -299,6 +311,9 @@ type Tool struct {
 	// one takes the place of, which a backend that receives the items in place
 	// still receives among the top-level tools.
 	Replaced *Tool `json:",omitempty"`
+	// DeferLoading keeps an Anthropic tool out of the model's sight until a tool
+	// search or a system message names it (ProjectConversationChanges).
+	DeferLoading bool `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -485,6 +500,13 @@ type Request struct {
 	// every backend and routing signal sees them. A Responses backend that
 	// keeps namespaces receives the items themselves, in place.
 	InputToolItems []InputToolItem
+	// ToolChanges says how the system messages of a Messages client changed its
+	// tools, nil if they did not.
+	ToolChanges *ToolChanges `json:",omitempty"`
+	// KeepConversationForms are the forms of ToolChanges, of deferred tools and of
+	// turn-scoped system messages that the backend takes as the client sent them.
+	// A backend projection sets it; no wire carries it.
+	KeepConversationForms ConversationForms `json:",omitzero"`
 }
 
 // InputToolItem is a Responses additional_tools input item as sent, and where

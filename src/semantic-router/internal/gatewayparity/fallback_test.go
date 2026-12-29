@@ -2,6 +2,7 @@ package gatewayparity
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"maps"
@@ -313,11 +314,15 @@ func TestNativeFallbackDispatchesBeforePrimaryErrorBodyFinishes(t *testing.T) {
 		name     string
 		prefix   string
 		failover bool
+		status   int
+		primary  int32 // how often the primary is asked
+		total    string
 	}{
-		{"headers only", "", false},
-		{"partial error body", `{"error":`, false},
-		{"failover headers only", "", true},
-		{"failover partial error body", `{"error":{"message":"overloaded"`, true},
+		{"headers only", "", false, http.StatusServiceUnavailable, 1, "1s"},
+		{"partial error body", `{"error":`, false, http.StatusServiceUnavailable, 1, "1s"},
+		{"failover headers only", "", true, http.StatusInternalServerError, 1, "1s"},
+		{"failover partial error body", `{"error":{"message":"failed"`, true, http.StatusInternalServerError, 1, "1s"},
+		{"failover after a retry", `{"error":{"message":"overloaded"`, true, http.StatusServiceUnavailable, 2, "3s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			maxAttempts := "2"
@@ -326,7 +331,8 @@ func TestNativeFallbackDispatchesBeforePrimaryErrorBodyFinishes(t *testing.T) {
 			}
 			configYAML := strings.NewReplacer(
 				"    - name: primary-model\n", "    - name: primary-model\n      reliability:\n        first_byte_timeout: 5s\n",
-				"      max_attempts: 3\n", "      max_attempts: "+maxAttempts+"\n      total_timeout: 1s\n      per_attempt_timeout: 500ms\n",
+				"      max_attempts: 3\n", "      max_attempts: "+maxAttempts+"\n      total_timeout: "+tc.total+"\n      per_attempt_timeout: 500ms\n",
+				"retryable_status_codes: [502, 503, 504]", "retryable_status_codes: [500, 502, 503, 504]",
 			).Replace(fallbackConfig)
 			if tc.failover {
 				configYAML += `
@@ -343,7 +349,7 @@ global:
 			primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				primaryHits.Add(1)
 				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusServiceUnavailable)
+				w.WriteHeader(tc.status)
 				_, _ = io.WriteString(w, tc.prefix)
 				w.(http.Flusher).Flush()
 				select {
@@ -367,7 +373,7 @@ global:
 			}
 			req.Header.Set("Content-Type", "application/json")
 			if tc.failover {
-				req.Header.Set("x-claude-code-session-id", t.Name())
+				req.Header.Set("x-claude-code-session-id", rand.Text()) // a session of an earlier run keeps off the primary
 			}
 			resp, err := frontend.Client().Do(req)
 			if err != nil {
@@ -379,9 +385,9 @@ global:
 				t.Fatalf("status=%d primary=%d secondary=%d body=%q err=%v, want the backup stream",
 					resp.StatusCode, primaryHits.Load(), secondaryHits.Load(), body, err)
 			}
-			if primaryHits.Load() != 1 || secondaryHits.Load() != 1 {
-				t.Fatalf("hits primary=%d secondary=%d, want 1 primary and 1 secondary call",
-					primaryHits.Load(), secondaryHits.Load())
+			if primaryHits.Load() != tc.primary || secondaryHits.Load() != 1 {
+				t.Fatalf("hits primary=%d secondary=%d, want %d primary and 1 secondary call",
+					primaryHits.Load(), secondaryHits.Load(), tc.primary)
 			}
 		})
 	}
