@@ -194,8 +194,8 @@ func (r *OpenAIRouter) outputLimitOverruns(ctx *RequestContext, decision *config
 		ctx.SemanticRequest.Truncation == llmprotocol.TruncationAuto && r.Config.GetModelAPIFormat(model) == config.APIFormatResponses {
 		return false
 	}
-	bound := requestContextByteBound(ctx, decision)
-	if bound < room {
+	bound := requestContextByteBound(ctx, decision, false)
+	if bound < room || r.sendsFilesAsNotes(ctx, model) && requestContextByteBound(ctx, decision, true) < room {
 		return false
 	}
 	verdict, _, _, decided := r.addedPromptVerdict(ctx, decision, model, room, bound)
