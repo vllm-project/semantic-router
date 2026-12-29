@@ -281,7 +281,7 @@ func TestWindowHoldsOutputLimitAgreesWithFinalAdmission(t *testing.T) {
 						view.Truncation = "" // the backend's body does not carry it
 					}
 					_, err := router.admitFinalRequest(dispatchAdmission{Model: "model", ContextWindow: window}, &view, llmprotocol.OpenAIChatV1, ctx)
-					holds := router.windowHoldsOutputLimit(ctx, nil, "model", limit)
+					holds := !router.outputLimitOverruns(ctx, nil, "model", limit)
 					assert.Equal(t, err == nil, holds, "window %d: %v", window, err)
 					if holds {
 						held++

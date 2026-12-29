@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
@@ -309,7 +308,7 @@ func (r *OpenAIRouter) routeActionModelForInput(
 // prompt to the model it is given, so a request it compresses keeps model.
 func (r *OpenAIRouter) routeActionModelForOutput(decision *config.Decision, model string, ctx *RequestContext) string {
 	limit := decisionOutputBudget(ctx.SemanticRequest, decision)
-	if r.windowHoldsOutputLimit(ctx, decision, model, limit) || decisionCompressesRequest(ctx, decision) {
+	if !r.outputLimitOverruns(ctx, decision, model, limit) {
 		return model
 	}
 	request, err := r.selectionCapabilityRequest(ctx)
@@ -318,7 +317,7 @@ func (r *OpenAIRouter) routeActionModelForOutput(decision *config.Decision, mode
 	}
 	for _, ref := range decision.ModelRefs {
 		if r.modelRefExceedsContextWindow(ctx, ref, ctx.VSRContextTokenCount) ||
-			!r.windowHoldsOutputLimit(ctx, decision, ref.Model, limit) ||
+			r.outputLimitOverruns(ctx, decision, ref.Model, limit) ||
 			r.candidateCapabilityMismatch(ctx, ref, request, decision, nil, nil, contextReservesCounted(ctx)) != nil {
 			continue
 		}
@@ -333,36 +332,6 @@ func (r *OpenAIRouter) routeActionModelForOutput(decision *config.Decision, mode
 		return ref.Model
 	}
 	return model
-}
-
-// windowHoldsOutputLimit reports whether final admission (admitFinalRequest)
-// would accept limit output tokens beside the request's prompt in model's
-// window. It reads the request's cached counts, and like final admission it
-// passes a prompt the Router cannot count or the backend truncates, which only
-// a Responses backend does.
-func (r *OpenAIRouter) windowHoldsOutputLimit(ctx *RequestContext, decision *config.Decision, model string, limit int) bool {
-	window := r.contextWindowSize(model)
-	if window <= 0 || limit <= 0 {
-		return true
-	}
-	available, request := window-limit, ctx.SemanticRequest
-	carriesMedia := requestCarriesMedia(request)
-	if available < 0 || available == 0 && carriesMedia {
-		return false
-	}
-	truncates := request.Truncation == llmprotocol.TruncationAuto && r.Config.GetModelAPIFormat(model) == config.APIFormatResponses
-	if carriesMedia || truncates {
-		return true
-	}
-	bound := requestContextByteBound(ctx, decision)
-	if bound < available {
-		return true
-	}
-	if verdict, _, _, decided := r.addedPromptVerdict(ctx, decision, model, available, bound); decided {
-		return verdict != contextExceeds
-	}
-	tokens, kind, counted := r.contextTokens(ctx, decision, model)
-	return !counted || r.bandVerdict(available, tokens, kind) != contextExceeds
 }
 
 func validateMinimumEligibleDecisionModels(
