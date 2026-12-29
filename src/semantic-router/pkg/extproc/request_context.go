@@ -397,8 +397,8 @@ type RequestContext struct {
 	// turn the agent's harness wrote, reuses instead of evaluating signals
 	// (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
-	// compactionContinuity is the conversation a compacted start continues,
-	// resolved once for the request.
+	// compactionContinuity is the conversation the request goes on with,
+	// resolved once for the request (continueConversation).
 	compactionContinuity *compactionContinuity
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.

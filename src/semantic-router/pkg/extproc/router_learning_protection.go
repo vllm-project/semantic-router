@@ -713,7 +713,7 @@ func (r *OpenAIRouter) protectionIdentity(
 		sideClass:           sideClass,
 		agentKey:            agentKey,
 	}
-	r.continueCompactedConversation(ctx, &identity)
+	r.continueConversation(ctx, &identity)
 	return identity, true
 }
 

@@ -553,6 +553,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.SemanticRequest = reqCopy
 	ctx.responseGroundingRequest = candidate.projectedRequest
 	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
+	r.recordLoopCalls(ctx, &candidateResponse)
 	ctx.ResponseEnvelope = translated.Envelope
 	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(translated.Diagnostics)
 
