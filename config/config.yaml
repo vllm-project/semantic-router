@@ -2648,16 +2648,17 @@ global:
     # before routing with the count and the limit. Defaults to 512, the fewest
     # a major provider takes (Gemini on Vertex AI); at most 4096.
     max_tools_per_request: 512
-    # The user text that routing reads. A user message whose text matches a
-    # skip pattern (RE2) is never routing text, each strip block cuts its
-    # literal start...end spans from the routing text, and each strip pattern
-    # (RE2) then cuts its matches, such as a client's timestamp. Jailbreak,
-    # PII and content-safety signals still scan all of it; the request sent to
-    # the model is unchanged. Empty lists route on the last user message that
-    # has text.
+    # The user text that routing reads: the last user message that has text
+    # and that the agent's harness did not write itself, such as a reminder or
+    # a subagent's report, which the Router knows by their form. A user
+    # message whose text matches a skip pattern (RE2) is never routing text
+    # either, each strip block cuts its literal start...end spans from the
+    # routing text, and each strip pattern (RE2) then cuts its matches, such as
+    # a client's timestamp. Jailbreak, PII and content-safety signals still
+    # scan all of it; the request sent to the model is unchanged.
     routing_input:
       skip_user_messages_matching:
-        - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
+        - '^\[build status\]'
       strip_blocks:
         - start: '<relevant-memories>'
           end: '</relevant-memories>'
