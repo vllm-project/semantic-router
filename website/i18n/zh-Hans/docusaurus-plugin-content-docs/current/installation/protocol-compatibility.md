@@ -622,6 +622,7 @@ providers:
 - Chat 流块可以携带多个 `index` 相同的 `tool_calls` 条目，vLLM 的工具解析器刷新调用的剩余部分时，其最后一个块就是这样。它们按顺序延续同一个调用，与 OpenAI 的 SDK 拼接它们的方式相同。索引相同但指向不同调用的条目会以 `duplicate_stream_tool_index` 失败。
 - 当请求设置了 `stream_options.include_usage` 时，Chat Completions 流在其最终用量块之前的每个块上都带有 `"usage": null`，与 OpenAI 相同，无论后端是什么格式。最终块携带合计值和 `choices: []`。Chat 后端的块保留其他字节。没有 `include_usage` 时，任何块都不带 `usage`。
 - Chat 流在 `finish_reason` 之后正常结束而没有 `data: [DONE]` 时，流视为完成，Bedrock Mantle 等部分 OpenAI 兼容提供商就会这样结束流。Responses 和 Anthropic Messages 客户端得到通常的完成事件，后端发送了用量块时也带有用量。Chat 后端的 Chat 客户端收到后端的块，设置 `include_usage` 时每个块按上文带有 `"usage": null`。后端两者都没有发送时，客户端收不到 `[DONE]`，也收不到用量块。在 `finish_reason` 之前结束的流仍以 `stream_incomplete` 失败。在帧中间结束或出现传输错误的流同样仍然失败。
+- 后端中途断开的流式回答，在已到达的内容之后以客户端自身协议的错误事件结束：Messages 的 `event: error`、Responses 的 `error`，或带有 `error` 的 Chat 块。后端关闭连接、在协议的结束事件之前结束响应体，或在模型的 `idle_timeout` 内没有发送任何内容时都是如此。没有任何事件会表示回答是完整的。参数被截断的工具调用保持未完成，因为没有人知道模型还没写出什么；只有后端自己报告输出达到上限时，Router 才会补全它。在 Envoy 之后，连接关闭或超时则会重置客户端的流。中途断开的非流式回答得到 `502`，超时则得到 `504`。
 - Anthropic 的 `model_context_window_exceeded` 停止以 `finish_reason: "length"` 到达 Chat 客户端，以原因 `max_output_tokens` 的不完整响应到达 Responses 客户端，与 vLLM 报告输出达到 `max_model_len` 的方式相同。Router 为 `response.stop_reason` 报告一条 `approximated` 诊断。对这些客户端，`pause_turn` 停止仍然失败。
 - 当 OpenAI 兼容的 Chat 提供方在成功的流中报告错误、并以整数 HTTP 状态作为其 `code` 时（vLLM 就是这样），流式客户端会收到提供方的消息：
   - **Responses 和 Anthropic Messages 客户端**收到 Router 的错误帧，Responses 中状态以字符串 `code` 给出，Messages 中为映射后的错误类型。

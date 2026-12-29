@@ -173,6 +173,12 @@ type RequestContext struct {
 	// Request header reply held until a full-duplex body is routed.
 	fullDuplexHold *fullDuplexHeaderHold
 
+	// streamCut is what the upstream's streamed body broke off with, once it did.
+	streamCut *llmprotocol.ProtocolError
+	// passedInsideEvent: what the client has of a stream that is passed on as it
+	// comes ends inside an event.
+	passedInsideEvent bool
+
 	StreamingComplete      bool // True after neutral stream finalization runs once.
 	StreamingAborted       bool // True if the neutral stream ended abnormally.
 	ProtocolResponseStream *protocolcodec.StreamEngine
