@@ -760,12 +760,19 @@ func (r *OpenAIRouter) buildLooperRequest(
 			"Looper cannot represent the request semantics", "looper_request_unsupported",
 		)
 	}
+	chat, chatDiagnostics, err := r.looperChatRequest(unsigned)
+	if err != nil {
+		return nil, r.recordLooperFailure(
+			reqCtx, request.Model, decision, 400,
+			"Looper cannot represent the request semantics", "looper_request_unsupported",
+		)
+	}
 	engine, err := r.protocolEngine(reqCtx)
 	if err == nil {
 		var encoded protocolcodec.RequestResult
-		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, unsigned, llmprotocol.Envelope{})
+		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, chat, llmprotocol.Envelope{})
 		if err == nil {
-			appendRequestProjectionDiagnostics(reqCtx, signatureDiagnostics)
+			appendRequestProjectionDiagnostics(reqCtx, slices.Concat(signatureDiagnostics, chatDiagnostics))
 			// Chat drops a Responses blob the client replayed; the reply says so.
 			reqCtx.ProtocolDiagnostics = append(reqCtx.ProtocolDiagnostics, encoded.Diagnostics...)
 			var openAIRequest *openai.ChatCompletionNewParams
@@ -806,6 +813,21 @@ func (r *OpenAIRouter) buildLooperRequest(
 		reqCtx, request.Model, decision, 400,
 		"Looper cannot represent the request semantics", "looper_request_unsupported",
 	)
+}
+
+// looperChatRequest is a Messages client's request as the Chat request that a Looper's
+// hops are made of, translated as for a single Chat model. Thinking turned off is the
+// effort none there, which each hop's model then gets in its own words.
+func (r *OpenAIRouter) looperChatRequest(request llmprotocol.Request) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
+	if thinkingIsOff(&request) {
+		request.ReasoningMode, request.ReasoningEffort = "", "none"
+	}
+	request, diagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(request, "", llmprotocol.OpenAIChatV1)
+	if err != nil {
+		return request, nil, err
+	}
+	request, _ = r.projectReasoningDisplay(request, "", llmprotocol.OpenAIChatV1, false)
+	return request, diagnostics, nil
 }
 
 // looperReasoningSignatureDropped is the reason x-vsr-warnings gives when a

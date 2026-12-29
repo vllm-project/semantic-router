@@ -199,6 +199,10 @@ entrypoints:
   routes use.
 - **An entrypoint's policy** replaces the `providers.defaults` one for the
   requests to its model names.
+- **A decision that calls several models,** such as Fusion or ReMoM, follows the
+  same policy in each of its calls. They are Chat Completions calls, so what a
+  Messages client says there is translated first: `thinking.type: disabled` is
+  the effort `none`, and `adaptive` leaves it to the model.
 - **An effort the model accepts.** A client's effort that a request keeps and
   the model does not accept (its family's levels that every provider binding
   of the model takes) goes as the highest accepted level below it, or the
