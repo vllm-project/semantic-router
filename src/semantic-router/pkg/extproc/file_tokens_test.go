@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -118,6 +120,34 @@ func TestTheFilesOfANoteLeaveTheEstimate(t *testing.T) {
 			require.Equal(t, tc.notes, verdict("notes", estimate.Tokens))
 			require.Equal(t, tc.files, verdict("files", estimate.Tokens))
 			require.Equal(t, tc.notesWithoutSpare, verdict("notes", estimate.Tokens-estimate.ReserveTokens))
+		})
+	}
+}
+
+func TestPDFPageTreeRevisionAndResourcesRouteByPageCount(t *testing.T) {
+	for _, tc := range []struct {
+		file, threshold, decision, model string
+	}{
+		{"fresh_1.pdf", "200K", "work", "chat-a"},
+		{"fresh_80.pdf", "200K", "long", "chat-b"},
+		{"incremental_1.pdf", "200K", "work", "chat-a"},
+		{"fresh_12.pdf", "20K", "long", "chat-b"},
+		{"nested_resources_12.pdf", "20K", "long", "chat-b"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "llmprotocol", "testdata", "pdf", tc.file))
+			require.NoError(t, err)
+			long := func(cfg string) string {
+				cfg = strings.Replace(cfg, "    signals:\n", "    signals:\n      context:\n        - {name: long, min_tokens: "+tc.threshold+"}\n", 1)
+				return strings.Replace(cfg, "    decisions:\n", "    decisions:\n      - name: long\n        priority: 300\n"+
+					"        rules: {operator: AND, conditions: [{type: context, name: long}]}\n        modelRefs: [{model: chat-b}]\n", 1)
+			}
+			agent := newLoopAgent(t, llmprotocol.OpenAIChatV1, withLoopModels("chat-a", "chat-b"), withFileInput, long)
+			agent.history = append(agent.history, map[string]any{"role": "user", "content": agent.attach("WORK through the report", base64.StdEncoding.EncodeToString(data))})
+			call := agent.send(t)
+			require.Equal(t, http.StatusOK, call.status, string(call.body))
+			require.Equal(t, tc.decision, call.record.Decision)
+			require.Equal(t, []string{tc.model}, call.called)
 		})
 	}
 }
