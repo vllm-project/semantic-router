@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 )
 
@@ -16,10 +18,10 @@ import (
 type looperHopRefusalsKey struct{}
 
 // looperHopRefusals are the hops of a Looper run whose dispatch refused the
-// request as the client sent it, for a stream of several choices, before any
-// backend call. It keeps the first refusal, which the run answers with when
-// it refused every hop the run sent: no candidate can serve the request, and
-// the client has to change it.
+// request as the client sent it, for a stream of several choices or, in an
+// escalation, for its size, before any backend call. It keeps the first
+// refusal, which the run answers with when it refused every hop the run sent:
+// no candidate can serve the request, and the client has to change it.
 type looperHopRefusals struct {
 	mu      sync.Mutex
 	hops    map[*RequestContext]struct{}
@@ -53,6 +55,19 @@ func noteLooperHopRefusal(ctx *RequestContext, err error) {
 	}
 }
 
+// noteEscalationOverflow is noteLooperHopRefusal for err, the refusal of an
+// escalation's candidate whose window cannot hold the request. Each candidate
+// gets the client's request; other algorithms write prompts of their own,
+// whose size is not the client's to change.
+func noteEscalationOverflow(ctx *RequestContext, err error) {
+	decision := ctx.VSRSelectedDecision
+	if !isFinalContextOverflow(err) || decision == nil || decision.Algorithm == nil ||
+		decision.Algorithm.Type != config.DecisionAlgorithmEscalate {
+		return
+	}
+	noteLooperHopRefusal(ctx, ctx.ImmediateProtocolError)
+}
+
 // ofEveryHop is the refusal when it refused each hop of a run that sent
 // any, and nil when a hop got past it.
 func (s *looperHopRefusals) ofEveryHop(outcome *graph.Outcome) *llmprotocol.ProtocolError {
@@ -81,10 +96,21 @@ func (e *looperHopsRefusedError) Error() string {
 func (e *looperHopsRefusedError) Unwrap() error { return e.run }
 
 // explainLooperRunError marks the error of a failed run whose every hop was
-// refused, and returns any other error unchanged.
+// refused, and returns any other error unchanged. A refusal for the request's
+// size also needs the run to have tried every candidate.
 func explainLooperRunError(err error, refusals *looperHopRefusals, outcome *graph.Outcome) error {
-	if refusal := refusals.ofEveryHop(outcome); refusal != nil {
-		return &looperHopsRefusedError{run: err, refusal: refusal}
+	refusal := refusals.ofEveryHop(outcome)
+	if refusal == nil || isFinalContextOverflow(refusal) && !triedEveryCandidate(err, outcome) {
+		return err
 	}
-	return err
+	return &looperHopsRefusedError{run: err, refusal: refusal}
+}
+
+// triedEveryCandidate reports whether each attempt of the failed escalation
+// err was sent as a hop. Each candidate has a window of its own, so one the
+// run did not get to, because its call budget or deadline ended it, may hold a
+// request the others refused for its size.
+func triedEveryCandidate(err error, outcome *graph.Outcome) bool {
+	evidence, ok := looper.EscalateEvidenceFromError(err)
+	return ok && evidence.Iterations == outcome.Hops
 }

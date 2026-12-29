@@ -188,3 +188,40 @@ func TestWebSearchHandlerRejectsWhenUpstreamBudgetIsExhausted(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want 0 when the budget is exhausted", calls.Load())
 	}
 }
+
+func TestWebSearchHandlerRejectsQueryOverMaxLength(t *testing.T) {
+	resetRateLimiter(t)
+	var calls atomic.Int32
+	useFakeSearch(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(fakeResultsPage))
+	})
+
+	query := strings.Repeat("a", 501)
+	recorder, payload := postSearch(t, authedContext("user-long"), `{"query":"`+query+`"}`)
+
+	if recorder.Code != http.StatusBadRequest || payload.Code != ErrCodeQueryTooLong {
+		t.Fatalf("status = %d code = %q, want 400 %s", recorder.Code, payload.Code, ErrCodeQueryTooLong)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("upstream calls = %d, want 0 for a query over the limit", calls.Load())
+	}
+	if _, spent := globalRateLimiter.getStats(); spent != 0 {
+		t.Fatalf("upstream budget spent = %d, want 0 for a query over the limit", spent)
+	}
+}
+
+func TestWebSearchHandlerCountsQueryLengthInCharacters(t *testing.T) {
+	resetRateLimiter(t)
+	useFakeSearch(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(fakeResultsPage))
+	})
+
+	// 500 characters but 1500 bytes: within the documented limit.
+	query := strings.Repeat("语", 500)
+	recorder, _ := postSearch(t, authedContext("user-cjk"), `{"query":"`+query+`"}`)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 for a 500-character query; body=%s", recorder.Code, recorder.Body.String())
+	}
+}

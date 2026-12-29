@@ -27,7 +27,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def run_summary(run):
+def run_summary(run, accounting_correction_id=None):
     """Project collection metadata without copying frozen question/source payloads."""
     source = run["manifest"]
     manifest = {
@@ -89,6 +89,7 @@ def run_summary(run):
         )
     return {
         **run,
+        "accounting_correction_id": accounting_correction_id,
         "manifest": manifest,
         "manifest_summary": True,
         "experiment_roles": run_roles(source),
@@ -273,15 +274,22 @@ class Store:
 
     def list(self, owner=None, summary=False):
         with self.lock:
+            columns = "id"
+            if summary:
+                # Match accounting_correction() without loading the per-call evidence.
+                columns += """, (SELECT id FROM accounting_corrections
+                                 WHERE run_id = runs.id ORDER BY rowid DESC LIMIT 1)"""
             rows = self.db.execute(
-                "SELECT id FROM runs"
+                f"SELECT {columns} FROM runs"
                 + (" WHERE owner=?" if owner is not None else "")
                 + " ORDER BY created_at DESC",
                 (() if owner is None else (owner,)),
             ).fetchall()
+            if not summary:
+                return [self.get(row[0]) for row in rows]
             return [
-                run_summary(self.get(row[0])) if summary else self.get(row[0])
-                for row in rows
+                run_summary(self.get(run_id), correction_id)
+                for run_id, correction_id in rows
             ]
 
     def request(self, owner, request_key):

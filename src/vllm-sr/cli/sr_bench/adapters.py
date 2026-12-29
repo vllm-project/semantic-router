@@ -143,6 +143,7 @@ def _initialize():
         from . import (  # noqa: PLC0415 - registry cycle
             agent_task,
             draco,
+            legacy_reasoning,
             router_flow_gpqa,
         )
 
@@ -150,6 +151,7 @@ def _initialize():
             router_flow_gpqa.ADAPTER,
             draco.adapter(),
             agent_task.adapter(),
+            *legacy_reasoning.ADAPTERS,
         ):
             _validate(diagnostic)
             found[diagnostic.id] = diagnostic

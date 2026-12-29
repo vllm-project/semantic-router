@@ -516,8 +516,9 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
 	}
-	if thread := ctx.responseThread; thread != nil {
-		// Default routes can dispatch a model without a selector decision.
+	r.commitHandoff(ctx)
+	if thread := ctx.responseThread; thread != nil && ctx.hostedToolExecution == nil {
+		// A hosted tool executor serves one call, not the thread. Default routes can dispatch a model without a selector decision.
 		thread.dispatch(ctx.ResponseObjectState.GeneratedResponseID, dispatch.effectiveBackendModel(), time.Now())
 	}
 	if ctx.FallbackRequest != nil {

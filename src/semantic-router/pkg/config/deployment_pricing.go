@@ -37,6 +37,10 @@ func cloneDeploymentPricing(pricing *ModelPricing) *ModelPricing {
 		return nil
 	}
 	cloned := *pricing
+	if pricing.CachedInputPer1M != nil {
+		value := *pricing.CachedInputPer1M
+		cloned.CachedInputPer1M = &value
+	}
 	if pricing.CacheWritePer1M != nil {
 		value := *pricing.CacheWritePer1M
 		cloned.CacheWritePer1M = &value

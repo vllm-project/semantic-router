@@ -127,6 +127,8 @@ class OmniModel(LoadedModel[embedding.EmbedItem, list[float] | None]):
         assert entry.data is not None
         key = embedding.content_key(self.info.model_sha256, entry.modality, entry.data)
         if entry.modality == "image":
+            if not self.image.supports_media_type(entry.media_type):
+                return INVALID_INPUT
             pixels = self.image.pixels(entry.data)
             if isinstance(pixels, str):
                 return pixels
