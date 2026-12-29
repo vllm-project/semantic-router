@@ -56,7 +56,9 @@
             "deepseek_harness",
             "cursor",
             "openclaw",
-            "antigravity"
+            "antigravity",
+            "pi",
+            "copilot_cli"
           ]
         },
         "types": {
@@ -629,7 +631,8 @@
               "reasoning.signature",
               "reasoning_budget_tokens",
               "store",
-              "tools.web_search"
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -941,10 +944,34 @@
               "repetition_penalty",
               "sampling_min_p",
               "sampling_logit_bias",
+              "end_user_id",
+              "participant_names",
+              "request_metadata",
+              "request_storage",
+              "prompt_cache_key",
+              "prompt_cache_retention",
+              "cache_isolation",
+              "text_verbosity",
+              "chat_template_kwargs",
               "developer_role"
             ]
           },
           "type": "array"
+        },
+        "reasoning_history": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "refused",
+            "required"
+          ]
+        },
+        "system_messages": {
+          "type": "string",
+          "enum": [
+            "anywhere",
+            "first"
+          ]
         },
         "max_tools": {
           "type": "integer",
@@ -1088,6 +1115,9 @@
         "description": {
           "type": "string"
         },
+        "session_namespace": {
+          "type": "string"
+        },
         "model_bindings": {
           "additionalProperties": {
             "oneOf": [
@@ -1214,7 +1244,8 @@
               "reasoning.signature",
               "reasoning_budget_tokens",
               "store",
-              "tools.web_search"
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -1969,6 +2000,9 @@
             "switch_vendor"
           ]
         },
+        "handoff": {
+          "$ref": "#/$defs/DecisionHandoff"
+        },
         "plugins": {
           "items": {
             "$ref": "#/$defs/DecisionPlugin"
@@ -2055,6 +2089,26 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "DecisionHandoff": {
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "after_tool_turns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "return_after_failures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "to"
+      ]
     },
     "DecisionLearningAdaptationConfig": {
       "properties": {
@@ -4694,6 +4748,9 @@
             "5m",
             "1h"
           ]
+        },
+        "keep_warm": {
+          "$ref": "#/$defs/PromptCacheKeepWarm"
         }
       },
       "additionalProperties": false,
@@ -5472,6 +5529,24 @@
         },
         "miss": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PromptCacheKeepWarm": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_reads": {
+          "type": "integer",
+          "maximum": 12,
+          "minimum": 0
+        },
+        "min_prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false,

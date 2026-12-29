@@ -468,11 +468,16 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 		summary.CostUSD.AlwaysKeep += turn.Counterfactual.AlwaysKeep.Cost
 		summary.Requests += turn.Requests
 		for _, record := range group {
+			// A response-cache hit's usage is the cached reply's: it read and
+			// wrote no provider prompt cache.
+			if record.FromCache {
+				continue
+			}
 			read, write := replayTokens(record.CachedPromptTokens), replayTokens(record.CacheWriteTokens)
 			summary.Cache.ReadTokens += read
 			summary.Cache.WriteTokens += write
 			pricing := r.sessionTurnPricing(record.SelectedModel)
-			summary.Cache.SavingsUSD += float64(read) * (pricing.PromptPer1M - pricing.CachedInputPer1M) / 1e6
+			summary.Cache.SavingsUSD += float64(read) * (pricing.PromptPer1M - pricing.EffectiveCachedInputPer1M()) / 1e6
 		}
 		if index > 0 {
 			previous := view.Turns[index-1].Step
@@ -631,7 +636,8 @@ func routingMemoryOutcome(turns []routerreplay.RoutingMemoryTurn, index int) *ro
 }
 
 // routingMemoryCost prices a turn's tokens at model's prices. Without them,
-// the records' own costs are the total, unsplit.
+// the records' own costs are the total, unsplit. A response-cache hit made no
+// provider call, so it costs nothing at any model's prices.
 func (r *OpenAIRouter) routingMemoryCost(model string, group []routerreplay.RoutingRecord) routerreplay.RoutingMemoryTurnCost {
 	pricing := r.sessionTurnPricing(model)
 	write := pricing.PromptPer1M
@@ -640,9 +646,12 @@ func (r *OpenAIRouter) routingMemoryCost(model string, group []routerreplay.Rout
 	}
 	var cost routerreplay.RoutingMemoryTurnCost
 	for _, record := range group {
+		if record.FromCache {
+			continue
+		}
 		prompt, cached, written, output := replayTokens(record.PromptTokens), replayTokens(record.CachedPromptTokens), replayTokens(record.CacheWriteTokens), replayTokens(record.CompletionTokens)
 		cost.Uncached += float64(max(prompt-cached-written, 0)) * pricing.PromptPer1M / 1e6
-		cost.CacheRead += float64(cached) * pricing.CachedInputPer1M / 1e6
+		cost.CacheRead += float64(cached) * pricing.EffectiveCachedInputPer1M() / 1e6
 		cost.CacheWrite += float64(written) * write / 1e6
 		cost.Output += float64(output) * pricing.CompletionPer1M / 1e6
 	}

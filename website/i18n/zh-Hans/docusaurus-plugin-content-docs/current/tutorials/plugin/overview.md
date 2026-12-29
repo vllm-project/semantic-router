@@ -1,9 +1,11 @@
 ---
+title: 插件
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/tutorials/plugin/overview.md"
   outdated: false
+description: 插件为匹配到的路由添加行为：改写请求、检索上下文、提前应答、检查响应，或控制保留哪些数据。
 ---
 
 # 插件 {#plugins}

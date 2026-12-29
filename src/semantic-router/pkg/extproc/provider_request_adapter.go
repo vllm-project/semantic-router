@@ -12,16 +12,22 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// maxTokensChatProviders are the catalog provider ids whose Chat Completions
-// API takes its output limit as max_tokens and documents no
-// max_completion_tokens.
+// chatMemberNames are the members of a Chat Completions request that a provider,
+// by its catalog id, knows under a name of its own.
 //
 // Ollama's OpenAI layer reads the output limit only from max_tokens:
 // https://github.com/ollama/ollama/blob/6383a0fa9cbf97494b847226e189f6e36b401a08/docs/api/openai-compatibility.mdx?plain=1#L224-L243
 //
 // The LongCat API reference lists max_tokens as its only output limit:
 // https://longcat.ai/platform/docs/api/chat
-var maxTokensChatProviders = []string{"ollama", "longcat"}
+//
+// Mistral refuses a request with a member it doesn't define, and defines neither
+// max_completion_tokens nor seed: https://docs.mistral.ai/api/endpoint/chat
+var chatMemberNames = map[string]map[string]string{
+	"ollama":  {"max_completion_tokens": "max_tokens"},
+	"longcat": {"max_completion_tokens": "max_tokens"},
+	"mistral": {"max_completion_tokens": "max_tokens", "seed": "random_seed"},
+}
 
 const vllmProviderType = "vllm"
 
@@ -58,7 +64,7 @@ func (r *OpenAIRouter) adaptProviderRequest(
 			dispatch.reasoningMode = ""
 		}
 		dispatch.reasoningEffort = sentReasoningEffort(body, mutation, enabled)
-		body, err = adaptMaxTokensOutputLimit(body, dispatch.targetFormat, dispatch.profile)
+		body, err = adaptChatMemberNames(body, dispatch.targetFormat, dispatch.profile)
 		if err != nil {
 			return body, err
 		}
@@ -173,43 +179,55 @@ func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerD
 	return sjson.DeleteBytes(body, "reasoning_budget_tokens")
 }
 
-// reportDroppedReasoningSummary records a Responses summary request removed by
-// provider adaptation. A chat_template_kwargs backend has no summary control,
-// and fallback can adapt the same request more than once.
+// reportDroppedReasoningSummary records a Responses summary or reasoning
+// context request removed by provider adaptation. A chat_template_kwargs
+// backend has neither control, and fallback can adapt the same request more
+// than once.
 func reportDroppedReasoningSummary(ctx *RequestContext, dispatch *providerDispatch, encoded, adapted []byte) {
 	if dispatch == nil || dispatch.targetFormat != llmprotocol.OpenAIResponsesV1 ||
 		resolveProviderReasoningTransport(dispatch.profile) != modelcatalog.ReasoningTransportChatTemplate ||
-		ctx == nil || ctx.SemanticRequest == nil || ctx.SemanticRequest.ReasoningSummary == "" ||
-		!gjson.GetBytes(encoded, "reasoning.summary").Exists() ||
-		gjson.GetBytes(adapted, "reasoning.summary").Exists() {
+		ctx == nil || ctx.SemanticRequest == nil {
 		return
 	}
-	diagnostic := llmprotocol.Diagnostic{
-		Source: ctx.SourceFormat, Field: "reasoning.summary", Action: llmprotocol.DiagnosticDropped,
-		Reason: "chat_template_kwargs cannot request a reasoning summary",
-	}
-	if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+	for _, dropped := range []struct {
+		requested     bool
+		field, reason string
+	}{
+		{ctx.SemanticRequest.ReasoningSummary != "", "reasoning.summary", "chat_template_kwargs cannot request a reasoning summary"},
+		{ctx.SemanticRequest.ReasoningContext != "", "reasoning.context", "chat_template_kwargs cannot choose which turns' reasoning a model reads"},
+	} {
+		if !dropped.requested || !gjson.GetBytes(encoded, dropped.field).Exists() || gjson.GetBytes(adapted, dropped.field).Exists() {
+			continue
+		}
+		diagnostic := llmprotocol.Diagnostic{
+			Source: ctx.SourceFormat, Field: dropped.field, Action: llmprotocol.DiagnosticDropped, Reason: dropped.reason,
+		}
+		if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
+			ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+		}
 	}
 }
 
-// adaptMaxTokensOutputLimit moves the Chat codec's max_completion_tokens to
-// the max_tokens field these providers read, so the client's limit still caps
-// generation.
-func adaptMaxTokensOutputLimit(body []byte, format llmprotocol.WireFormat, profile *config.ProviderProfile) ([]byte, error) {
-	if format != llmprotocol.OpenAIChatV1 || profile == nil ||
-		!slices.Contains(maxTokensChatProviders, strings.ToLower(strings.TrimSpace(profile.Type))) {
+// adaptChatMemberNames gives the members of an encoded Chat request the names
+// the provider knows them by (chatMemberNames).
+func adaptChatMemberNames(body []byte, format llmprotocol.WireFormat, profile *config.ProviderProfile) ([]byte, error) {
+	if format != llmprotocol.OpenAIChatV1 || profile == nil {
 		return body, nil
 	}
-	limit := gjson.GetBytes(body, "max_completion_tokens")
-	if !limit.Exists() {
-		return body, nil
+	for ours, theirs := range chatMemberNames[strings.ToLower(strings.TrimSpace(profile.Type))] {
+		member := gjson.GetBytes(body, ours)
+		if !member.Exists() {
+			continue
+		}
+		var err error
+		if body, err = sjson.SetRawBytes(body, theirs, []byte(member.Raw)); err != nil {
+			return nil, err
+		}
+		if body, err = sjson.DeleteBytes(body, ours); err != nil {
+			return nil, err
+		}
 	}
-	body, err := sjson.SetRawBytes(body, "max_tokens", []byte(limit.Raw))
-	if err != nil {
-		return nil, err
-	}
-	return sjson.DeleteBytes(body, "max_completion_tokens")
+	return body, nil
 }
 
 // projectProviderRequest shares the exact provider dialect with dispatch while

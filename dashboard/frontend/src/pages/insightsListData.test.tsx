@@ -74,9 +74,14 @@ describe('list paging', () => {
 })
 
 describe('the window of newest rows', () => {
-  const page = (rows: number[], total: number, more: boolean) =>
+  const page = (rows: number[], total: number, more: boolean, refreshedAt?: string) =>
     new Response(
-      JSON.stringify({ data: rows.map((id) => ({ id: `r${id}` })), total, has_more: more }),
+      JSON.stringify({
+        data: rows.map((id) => ({ id: `r${id}` })),
+        total,
+        has_more: more,
+        refreshed_at: refreshedAt,
+      }),
     )
   const read = (size: number) =>
     fetchReplayWindow(
@@ -91,17 +96,18 @@ describe('the window of newest rows', () => {
     // a row written while paging pushes r99 onto the second page
     const fetch = vi
       .fn()
-      .mockResolvedValueOnce(page(ids(0, 100), 250, true))
+      .mockResolvedValueOnce(page(ids(0, 100), 250, true, '2026-12-17T14:00:00Z'))
       .mockResolvedValueOnce(page([99, ...ids(100, 199)], 250, true))
       .mockResolvedValueOnce(page(ids(199, 250), 250, false))
     vi.stubGlobal('fetch', fetch)
-    const { rows, total } = await read(300)
+    const { rows, total, refreshedAt } = await read(300)
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       '/rows?limit=100&offset=0',
       '/rows?limit=100&offset=100',
       '/rows?limit=100&offset=200',
     ])
     expect(total).toBe(250)
+    expect(refreshedAt).toBe('2026-12-17T14:00:00Z')
     expect(rows).toHaveLength(250)
   })
 

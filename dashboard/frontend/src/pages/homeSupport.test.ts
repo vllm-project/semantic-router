@@ -160,6 +160,13 @@ describe('home traffic helpers', () => {
     expect(view.coversRange).toBe(true)
   })
 
+  it('keeps ten-minute ticks across the November clock change in America/New_York', () => {
+    // TZ=America/New_York puts the entire repeated hour inside this window.
+    const start = new Date(2026, 10, 1, 1, 59).getTime()
+    const ticks = timeTicks(start, start + 3_600_000).ticks
+    expect(ticks).toEqual(Array.from({ length: 6 }, (_, i) => start + (1 + i * 10) * 60_000))
+  })
+
   it('labels a time axis at round local times', () => {
     const start = new Date(2026, 10, 17, 7, 53).getTime()
     const day = timeTicks(start, start + 23 * HOUR)

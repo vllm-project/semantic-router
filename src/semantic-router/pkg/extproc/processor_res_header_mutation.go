@@ -128,13 +128,16 @@ func responseWarnings(ctx *RequestContext) string {
 	if ctx.guardOverloadAnswered {
 		warnings = append(warnings, headers.WarningGuardOverloaded)
 	}
+	if hasRuntimeSignalFailure(ctx) {
+		warnings = append(warnings, headers.WarningSignalFailed)
+	}
 	diagnostics := append(slices.Clip(ctx.ProtocolDiagnostics), ctx.protectionReleaseWarnings...)
 	// Reserve the truncated member for the translation diagnostics alone, so
 	// a refusal never changes which of them fit. At least len-1 keeps the
 	// bound with several refusals.
 	reserve := max(len(ctx.ProtocolDiagnostics), len(diagnostics)-1)
 	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...),
-		slices.Concat(passedOverWarnings(ctx), searchUnavailableWarnings(ctx), hostedToolExecutorWarnings(ctx), fallbackWarnings(ctx)), diagnostics, reserve)
+		slices.Concat(passedOverWarnings(ctx), searchUnavailableWarnings(ctx), hostedToolExecutorWarnings(ctx), thinkingWarnings(ctx), fallbackWarnings(ctx)), diagnostics, reserve)
 	translated := min(included, len(ctx.ProtocolDiagnostics))
 	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
 		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])
@@ -157,6 +160,25 @@ func scanWarnings(coverage map[string]string) []string {
 		}
 	}
 	return nil
+}
+
+// hasRuntimeSignalFailure reports whether any routing signal failed due to a
+// runtime error or timeout rather than unavailable or unscanned input.
+func hasRuntimeSignalFailure(ctx *RequestContext) bool {
+	if ctx == nil || len(ctx.VSRSignalErrors) == 0 {
+		return false
+	}
+	for _, reason := range ctx.VSRSignalErrors {
+		if isRuntimeSignalFailure(reason) {
+			return true
+		}
+	}
+	return false
+}
+
+func isRuntimeSignalFailure(reason string) bool {
+	normalized := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(reason)), "systemone_")
+	return normalized == "deadline_exceeded" || normalized == "invalid_model_output" || slices.Contains(systemOneCallFailures, normalized)
 }
 
 // bufferedWarnings is the x-vsr-warnings value the buffered body phase

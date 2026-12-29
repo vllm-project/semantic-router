@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from recipe_lab import loop
 from recipe_lab.core.loop_evidence import digest
-from recipe_lab.search import search_protocol
+from recipe_lab.search import qualification, search_protocol
 from tests import test_loop as fixtures
 from tests.test_signature import encode_rows, receipts
 
@@ -106,7 +106,7 @@ class SearchProtocolTest(unittest.TestCase):
         split="dev",
         repo=None,
         template_sha=None,
-        template_file="prompt-template.txt"
+        template_file="prompt-template.txt",
     ):
         run = self.run_fixture
         src = run.root / ("prefix-" + identity[0] + str(len(counts)) + split)
@@ -173,6 +173,61 @@ class SearchProtocolTest(unittest.TestCase):
             "file": path.name,
             "sha256": digest(path.read_bytes()),
         }
+
+    def test_pool_counts_window_behaviors_on_observed_prefixes(self):
+        doc = fixtures.get(self.run_fixture.root / "draft/config.yaml")
+        base = {
+            "config_sha256": self.space["base_config_sha256"],
+            "public_model": "public",
+        }
+        space = dict(self.space, allowed_upper=[4, 8])
+        for counts, expected in (([4], ["4"]), ([4, 6], ["4", "8"])):
+            traces = [
+                (task, encode_rows(receipts(counts)), task) for task in ("one", "two")
+            ]
+            coverage = search_protocol.action_report(base, doc, space, traces, 1)
+            actions = [
+                dict(a, class_id=str(a["upper"]))
+                for a in coverage["actions"]
+                if not a["parent"]
+            ]
+            report = search_protocol.class_report([coverage], actions, 1)
+            self.assertEqual(report["distinct_new_classes"], len(expected))
+            self.assertEqual(sorted(report["random_class_order"]), expected)
+
+    def test_priority_order_counts_once_and_ignores_parent_aliases(self):
+        doc = fixtures.get(self.run_fixture.root / "draft/config.yaml")
+        recipe = doc["recipes"][1]
+        recipe["decisions"] = [
+            {"name": key, "priority": rank}
+            for key, rank in (
+                ("strong", 30),
+                ("fast", 20),
+                ("other", 10),
+                ("default", 1),
+            )
+        ]
+        base = {"config_sha256": "f" * 64, "public_model": "public"}
+        actions = [
+            {
+                "class_id": f"priority:{edit}",
+                "config_sha256": digest(edit.encode()),
+                "family": "priority",
+            }
+            for edit in ("strong:19", "fast:31", "strong:29", "other:21")
+        ]
+        for count, expected in ((2, 1), (3, 1), (4, 2)):
+            edits = actions[:count]
+            aliases = search_protocol.priority_aliases(doc, base, edits)
+            report = search_protocol.class_report([], edits, 1, aliases)
+            self.assertEqual(report["distinct_new_classes"], expected)
+            self.assertEqual(len(report["random_class_order"]), expected)
+            self.assertEqual(report["actions"], edits)
+            self.assertEqual(
+                aliases[actions[0]["config_sha256"]], actions[1]["config_sha256"]
+            )
+        recipe["strategy"] = "confidence"
+        self.assertFalse(search_protocol.priority_aliases(doc, base, actions))
 
     def test_single_action_blocks_comparison_even_with_seed_and_budget(self):
         r = self.result()
@@ -248,6 +303,15 @@ class SearchProtocolTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "duplicate target"):
             self.result(target, target)
+
+    def test_ambiguous_task_names_are_rejected_in_both_orders(self):
+        ids = ["b" * 64, "d" * 64]
+        self.split("dev", ids)
+        self.split("holdout", ["c" * 64])
+        targets = [self.target_record(k, [4, 6]) for k in ids]
+        for order in (targets, targets[::-1]):
+            with self.assertRaisesRegex(ValueError, "ambiguous development"):
+                self.result(*order, trials=1)
 
     def test_same_allocated_dev_is_accepted_and_holdout_evidence_is_not_opened(self):
         self.space["allowed_upper"] = [3, 4, 6, 8]
@@ -431,3 +495,246 @@ class SearchProtocolTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "development"):
             self.result()
+
+
+class V2ActionSpacesTest(unittest.TestCase):
+    """v2 preflight enrolls several qualified action families at once."""
+
+    def setUp(self):
+        self.run_fixture = run = fixtures.LoopTest()
+        run.setUp()
+        self.addCleanup(run.doCleanups)
+        cfg = run.root / "draft/config.yaml"
+        doc = fixtures.get(cfg)
+        recipe = doc["recipes"][1]
+        recipe["signals"] = {
+            "conversation": [
+                {
+                    "name": name,
+                    "feature": {
+                        "type": "count",
+                        "source": {"type": "assistant_tool_cycle"},
+                    },
+                    "predicate": {"gte": bound},
+                }
+                for name, bound in (("seen", 1), ("late", 4))
+            ]
+            + [
+                {
+                    "name": "guarded",
+                    "feature": {
+                        "type": "count",
+                        "source": {"type": "message", "role": "assistant"},
+                    },
+                    "predicate": {"gte": 1},
+                }
+            ]
+        }
+        recipe["decisions"][0]["rules"] = {
+            "operator": "AND",
+            "conditions": [
+                {"type": "conversation", "name": "seen"},
+                {
+                    "operator": "NOT",
+                    "conditions": [{"type": "conversation", "name": "late"}],
+                },
+                {
+                    "operator": "NOT",
+                    "conditions": [{"type": "conversation", "name": "guarded"}],
+                },
+            ],
+        }
+        fixtures.put(cfg, doc)
+        binding = run.root / "draft/dsh/bindings/task/draft.json"
+        fixtures.put(
+            binding,
+            {**fixtures.get(binding), "source_sha256": digest(cfg.read_bytes())},
+        )
+        self.base_sha = digest(cfg.read_bytes())
+        self.base = run.record("draft")
+        self.prefixes = run.record("fixed")
+        self.window = {
+            "schema": "recipe-lab-window-space-v1",
+            "action": "tool_result_window_upper",
+            "base_config_sha256": self.base_sha,
+            "public_model": "public",
+            "recipe": "main",
+            "decision": "fast",
+            "lower_signal": "seen",
+            "upper_signal": "late",
+            "allowed_upper": [4, 8],
+        }
+        self.condition = {
+            "schema": "recipe-lab-condition-space-v1",
+            "action": "toggle_conversation_condition",
+            "base_config_sha256": self.base_sha,
+            "public_model": "public",
+            "recipe": "main",
+            "decision": "fast",
+            "condition": {"signal": "guarded", "negated": True},
+            "allowed_states": [True, False],
+        }
+
+    def space(self, name, value):
+        path = self.run_fixture.root / name
+        fixtures.put(path, value)
+        return path
+
+    def pin(self, path):
+        return {"file": path.name, "sha256": digest(path.read_bytes())}
+
+    def qualification(self, space_path, family, **overrides):
+        record = {
+            "schema": qualification.SCHEMA,
+            "space_sha256": digest(space_path.read_bytes()),
+            "parent_config_sha256": self.base_sha,
+            "family": family,
+            "exposure_requests": 12,
+            "classes": 2,
+            "headroom": {
+                "status": "positive",
+                "outcome_delta": 0.5,
+                "method": "paired-pilot",
+                "tasks": ["task"],
+                "episodes": 2,
+            },
+            "capability": {"status": "pass", "reasons": []},
+        }
+        record.update(overrides)
+        path = self.run_fixture.root / (space_path.stem + "-qualification.json")
+        fixtures.put(path, record)
+        return path
+
+    def entry(self, space_path, family, **overrides):
+        return {
+            **self.pin(space_path),
+            "qualification": self.pin(
+                self.qualification(space_path, family, **overrides)
+            ),
+        }
+
+    def result(self, entries):
+        methods = ["random", "guided", "tree_guided"]
+        splits = {}
+        for split, ids in (("dev", ["b" * 64]), ("holdout", ["c" * 64])):
+            path = self.run_fixture.root / (split + ".json")
+            fixtures.put(
+                path,
+                {
+                    "schema": "recipe-lab-search-split-v2",
+                    "study": "demo",
+                    "split": split,
+                    "methods": methods,
+                    "instruction_sha256": ids,
+                },
+            )
+            splits[split] = self.pin(path)
+        path = self.run_fixture.root / "protocol.json"
+        fixtures.put(
+            path,
+            {
+                "schema": "recipe-lab-search-preflight-v2",
+                "study": "demo",
+                "based_on": self.base,
+                "prefixes": self.prefixes,
+                "seed": 42,
+                "budget": {"episodes": 4, "proposal_model_tokens": 2000},
+                "split_plans": splits,
+                "methods": methods,
+                "tree": None,
+                "action_spaces": entries,
+            },
+        )
+        return search_protocol.preflight(
+            loop.Ledger(self.run_fixture.workspace),
+            argparse.Namespace(
+                protocol=path,
+                target_prefixes=[],
+                candidate_trials_per_method=None,
+                target_dev_manifest=None,
+                target_dev_manifest_sha256=None,
+            ),
+        )
+
+    def test_condition_and_window_families_enroll_unique_classes(self):
+        window = self.space("window.json", self.window)
+        condition = self.space("condition.json", self.condition)
+        report = self.result(
+            [
+                self.entry(window, "trigger"),
+                self.entry(condition, "condition"),
+            ]
+        )
+        identifiers = [action["class_id"] for action in report["actions"]]
+        self.assertEqual(len(identifiers), len(set(identifiers)))
+        self.assertGreaterEqual(len(identifiers), 3)
+        self.assertIn("condition:fast:guarded:negated", identifiers)
+        self.assertIn("window:1:4", identifiers)
+        self.assertEqual(
+            [row["family"] for row in report["qualified_action_spaces"]],
+            ["trigger", "condition"],
+        )
+        self.assertEqual(report["excluded_action_spaces"], [])
+        self.assertIsNone(report["allowed_upper"])
+        self.assertEqual(report["distinct_new_classes"], 1)
+        self.assertEqual(
+            report["comparison"]["shared_class_representatives"],
+            ["condition:fast:guarded:negated"],
+        )
+        self.assertEqual(
+            report["comparison"]["class_representative_source"],
+            "historical_prefixes",
+        )
+
+    def test_duplicate_class_across_spaces_blocks_enrollment(self):
+        window = self.space("window.json", self.window)
+        copy = self.space(
+            "window-copy.json", dict(self.window, allowed_upper=[4, 8, 9])
+        )
+        report = self.result(
+            [self.entry(window, "trigger"), self.entry(copy, "trigger")]
+        )
+        self.assertIn("duplicate_action_space_class", report["blockers"])
+        self.assertEqual(report["status"], "insufficient")
+
+    def test_unqualified_space_is_excluded(self):
+        window = self.space("window.json", self.window)
+        condition = self.space("condition.json", self.condition)
+        report = self.result(
+            [
+                self.entry(window, "trigger"),
+                self.entry(
+                    condition,
+                    "condition",
+                    headroom={
+                        "status": "zero",
+                        "outcome_delta": 0,
+                        "method": "paired-pilot",
+                        "tasks": ["guard"],
+                        "episodes": 1,
+                    },
+                ),
+            ]
+        )
+        self.assertEqual(
+            [row["family"] for row in report["excluded_action_spaces"]],
+            ["condition"],
+        )
+        self.assertEqual(
+            report["excluded_action_spaces"][0]["reasons"], ["headroom_zero"]
+        )
+        self.assertIn("excluded_action_space", report["blockers"])
+        self.assertNotIn(
+            "condition:fast:guarded:negated",
+            [action["class_id"] for action in report["actions"]],
+        )
+        self.assertEqual(report["distinct_new_classes"], 0)
+
+    def test_changed_parent_qualification_is_excluded(self):
+        window = self.space("window.json", self.window)
+        report = self.result(
+            [self.entry(window, "trigger", parent_config_sha256="d" * 64)]
+        )
+        self.assertEqual(
+            report["excluded_action_spaces"][0]["reasons"], ["parent_changed"]
+        )

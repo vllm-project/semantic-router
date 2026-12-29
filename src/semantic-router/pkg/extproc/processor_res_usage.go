@@ -36,6 +36,9 @@ type responseUsageMetrics struct {
 	reasoningTokens int
 	invalid         bool
 	invalidReason   string
+	// cacheCountsAggregated marks counts summed over several calls, where an
+	// omitted cache field and a zero look the same.
+	cacheCountsAggregated bool
 }
 
 func responseUsageTotal(usage responseUsageMetrics) int {
@@ -127,6 +130,7 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	r.settleRequestSpend(ctx, &replayUsage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
 	r.observeRouterLearningUsageTelemetry(ctx, completionLatency, usage, replayUsage)
+	r.keepPromptWarm(ctx, usage)
 }
 
 func (r *OpenAIRouter) calibrateTokenEstimator(ctx *RequestContext, actualPromptTokens int) {
@@ -270,7 +274,9 @@ func (r *OpenAIRouter) recordResponseCost(
 ) routerreplay.UsageCost {
 	totalTokens := responseUsageTotal(usage)
 	replayUsage := r.buildReplayUsageCost(ctx, usage)
+	recordProviderCacheWriteMetrics(ctx.RequestModel, replayUsage)
 	ctx.reasoningTokens = usage.reasoningTokens
+	recordProviderCacheUsageMetrics(ctx, replayUsage)
 	eventFields := map[string]interface{}{
 		"request_id":            ctx.RequestID,
 		"model":                 ctx.RequestModel,
@@ -324,7 +330,7 @@ func (r *OpenAIRouter) recordResponseCost(
 		eventFields["cost_source"] = source
 		if rates != nil {
 			eventFields["pricing_prompt_per_1m"] = pricing.PromptPer1M
-			eventFields["pricing_cached_input_per_1m"] = pricing.CachedInputPer1M
+			eventFields["pricing_cached_input_per_1m"] = effectiveCachedInputRate(pricing)
 			eventFields["pricing_cache_write_per_1m"] = effectiveCacheWriteRate(pricing)
 			eventFields["pricing_cache_write_1h_per_1m"] = effectiveCacheWrite1hRate(pricing)
 			eventFields["pricing_completion_per_1m"] = pricing.CompletionPer1M

@@ -181,6 +181,7 @@ the locked chart dependencies.
 | dependencies.semanticCache.milvus.auth.password | string | `""` |  |
 | dependencies.semanticCache.milvus.auth.username | string | `""` |  |
 | dependencies.semanticCache.milvus.collection.description | string | `"Semantic cache for LLM request-response pairs"` |  |
+| dependencies.semanticCache.milvus.collection.dimension | int | `0` | Embedding width of the bundled Milvus cache collection. 0 takes the semantic embedding model's own width; exact-only caching has no embedding provider, so 0 renders 384 there. |
 | dependencies.semanticCache.milvus.collection.index.params.efConstruction | int | `64` |  |
 | dependencies.semanticCache.milvus.collection.index.params.m | int | `16` |  |
 | dependencies.semanticCache.milvus.collection.index.type | string | `"HNSW"` |  |
@@ -202,6 +203,7 @@ the locked chart dependencies.
 | dependencies.semanticCache.redis.development.dropIndexOnStartup | bool | `false` |  |
 | dependencies.semanticCache.redis.enabled | bool | `false` |  |
 | dependencies.semanticCache.redis.host | string | `""` |  |
+| dependencies.semanticCache.redis.index.dimension | int | `0` | Embedding width of the bundled Redis cache index. 0 takes the semantic embedding model's own width; exact-only caching has no embedding provider, so 0 renders 384 there. |
 | dependencies.semanticCache.redis.index.indexType | string | `"HNSW"` |  |
 | dependencies.semanticCache.redis.index.metricType | string | `"COSINE"` |  |
 | dependencies.semanticCache.redis.index.name | string | `"semantic_cache_idx"` |  |
@@ -234,7 +236,7 @@ the locked chart dependencies.
 | gateway.mode | string | `"standalone"` | `standalone`: the Router serves the OpenAI-compatible API on `config.listeners` itself, answers `/health` and `/ready` there, and the Service exposes each listener's port; no Envoy runs. `extproc`: the Router serves Envoy's ext_proc gRPC on `service.grpc.port` for a gateway you run (Envoy Gateway, Envoy AI Gateway, Istio, KServe, llm-d). Releases before standalone mode deployed `extproc`; set it to keep such an integration. |
 | gateway.tls.secretName | string | `""` | Standalone only. A `kubernetes.io/tls` Secret mounted at `/app/config/certs`, for listeners whose `tls` names `cert_file: certs/tls.crt` and `key_file: certs/tls.key`. The Secret is mounted as a volume, so a rotated certificate reaches new connections without a restart. |
 | global.imageRegistry | string | `""` | Optional registry prefix applied to all images (e.g., mirror in China such as registry.cn-hangzhou.aliyuncs.com) |
-| global.namespace | string | `""` | Namespace for all resources (if not specified, uses Release.Namespace) |
+| global.namespace | string | `""` | Namespace for Router and Dashboard resources (defaults to the release namespace). Bundled observability Services default to the release namespace; the datasource ConfigMap uses Grafana's namespace. |
 | grafana."grafana.ini".live.allowed_origins | string | `""` | Comma-separated trusted Dashboard origins (scheme://host[:port], no path). Empty preserves Grafana's default origin checks; do not use "*" to bypass validation. |
 | grafana.image.tag | string | `"11.5.1"` |  |
 | image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
@@ -253,6 +255,7 @@ the locked chart dependencies.
 | livenessProbe.initialDelaySeconds | int | `30` | Initial delay seconds |
 | livenessProbe.periodSeconds | int | `30` | Period seconds |
 | livenessProbe.timeoutSeconds | int | `10` | Timeout seconds |
+| modelDownload.hfEndpoint | string | `""` | Endpoint the Router's startup model download uses, rendered as the single HF_ENDPOINT container variable. Empty, the Router keeps its own https://huggingface.co default and the chart renders no variable; an HF_ENDPOINT entry in `env` or `extraEnv` is rejected only when this value sets one, so the pod never carries a duplicate key. |
 | nameOverride | string | `""` | Override the name of the chart |
 | nodeSelector | object | `{}` |  |
 | observability.alerts.enabled | bool | `false` | Render a PrometheusRule for Semantic Router alerts. Requires Prometheus Operator or another controller that watches PrometheusRule. |
@@ -300,7 +303,7 @@ the locked chart dependencies.
 | service.metrics.enabled | bool | `true` | Enable metrics service |
 | service.metrics.port | int | `9190` | Metrics port number |
 | service.metrics.protocol | string | `"TCP"` | Metrics protocol |
-| service.metrics.targetPort | int | `9190` | Metrics target port |
+| service.metrics.targetPort | int | `9190` | Metrics target port. The chart passes it to the Router as `-metrics-port`, so the Router serves metrics where the Service sends scrapes. |
 | service.type | string | `"ClusterIP"` | Service type. In standalone mode the Service also exposes every port in `config.listeners`. |
 | serviceAccount.annotations | object | `{}` | Annotations to add to the service account |
 | serviceAccount.create | bool | `true` | Specifies whether a service account should be created |
@@ -453,7 +456,9 @@ The chart passes the mode to the Router (`-gateway=standalone` or
 `-gateway=extproc`); `vllm-sr serve --target kubernetes --gateway ...` writes
 the same value. In extproc mode the chart also passes
 `-port=<service.grpc.targetPort>`, so `args` that set a different `-port` fail
-the render: set `service.grpc.targetPort` instead.
+the render: set `service.grpc.targetPort` instead. In both modes the chart
+passes `-metrics-port=<service.metrics.targetPort>`, and a different
+`-metrics-port` in `args` fails the same way.
 
 The primary Service rejects duplicate port and protocol pairs, including an
 overlap between `service.api.port` and a standalone listener or the ext_proc
@@ -539,8 +544,8 @@ change reaches the mount still returns HTTP 409, and passes once the synced
 file catches up. The existing subPath mounts stay, so relative assets keep
 resolving under `/app/config`. A save that moves a new inline key into the
 chart's key Secret returns a warning: pods load that Secret only when they
-start, so that key still needs a rollout. The checksum rollout for Helm
-upgrades is unchanged. Rendering fails while live reload is enabled if a Router
+start, so that key still needs a rollout. Helm upgrades still use a checksum
+to trigger rollouts. Rendering fails while live reload is enabled if a Router
 `extraVolumeMounts` entry mounts `/app/config-live`, or if
 `dashboard.persistence.enabled` is true and `dashboard.persistence.mountPath` is
 `/app/config-live`: either would duplicate the chart's mount at that path. Move
@@ -552,6 +557,13 @@ the live document with reviewed chart values, set a new
 `configMap.applyValuesRevision` on that upgrade. Reusing that revision on later
 upgrades preserves subsequent API edits. Use a server-side Helm dry run when
 previewing an upgrade: a client-side render cannot look up the live ConfigMap.
+
+The Router checksum is based on the rendered ConfigMap `data`, including
+`config.yaml` and `tools_db.json`. Formatting or metadata changes to the
+ConfigMap alone do not trigger a rollout. When upgrading from a chart that
+hashed the full ConfigMap manifest, expect a one-time rollout as the checksum
+changes to the data-based value.
+
 With one Router replica, the Router stores its config versions under
 `/app/models/.vllm-sr/config-backups`, so the default models PVC keeps rollback
 versions available after the required rollout. A custom `/app/models` mount

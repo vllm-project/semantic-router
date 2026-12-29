@@ -39,6 +39,7 @@ type providerDispatch struct {
 	compressionPending          bool
 	callerMode                  llmprotocol.ReasoningMode
 	callerEffort, callerDisplay string
+	callerPrefixMismatch        string
 	callerBudget                *int64
 	callerOutputLimit           *int64
 	entrypoint                  string
@@ -55,6 +56,10 @@ type providerDispatch struct {
 	// request carries; the mode is empty where the Router wrote none.
 	reasoningMode   string
 	reasoningEffort string
+	// backendPooled marks a model with several backends, among which Envoy
+	// picks the one that answers; backendName is only the one that shapes
+	// the request.
+	backendPooled bool
 }
 
 // prepareProviderDispatch is the only point where a neutral request becomes a
@@ -88,6 +93,7 @@ func (r *OpenAIRouter) prepareModelDispatch(
 	dispatch.entrypoint = entrypoint
 	dispatch.callerMode, dispatch.callerEffort = request.ReasoningMode, request.ReasoningEffort
 	dispatch.callerDisplay, dispatch.callerBudget = request.ReasoningDisplay, request.ReasoningBudgetTokens
+	dispatch.callerPrefixMismatch = request.ReasoningPrefixMismatch
 	dispatch.callerOutputLimit = request.Sampling.MaxOutputTokens
 	changed, err := r.prepareProviderRequest(request, dispatch, ctx)
 	if err != nil {
@@ -126,6 +132,7 @@ func bindProviderRequest(ctx *RequestContext, dispatch *providerDispatch, reques
 	if !ctx.LooperRequest {
 		ctx.primaryBackendName = dispatch.backendName
 	}
+	ctx.replayUpstream = dispatchUpstream(dispatch)
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	attachSemanticRequest(ctx, request)
 	ctx.RequestModel, ctx.VSRSelectedModel = dispatch.logicalModel, dispatch.logicalModel
@@ -241,7 +248,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		return nil, fmt.Errorf("resolve backend for model %q: %w", backendModel, err)
 	}
 	if !found {
-		return nil, fmt.Errorf("model %q has no configured backend", backendModel)
+		return nil, &modelNotReadyError{model: backendModel}
 	}
 	profile, err := r.Config.GetProviderProfileForEndpoint(backendName)
 	if err != nil {
@@ -257,6 +264,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		backendAddress: backendAddress, backendName: backendName,
 		profile: profile, targetFormat: targetFormat,
 		decisionName: decisionName, useReasoning: useReasoning,
+		backendPooled: len(r.Config.GetEndpointsForModel(backendModel)) > 1,
 	}, nil
 }
 
@@ -449,10 +457,13 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	observations := ctx.projectionObservations
 	ctx.projectionObservations = nil
 	if err == nil || isDispatchBudgetError(err) || prepared != nil {
-		captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
+		r.captureRequestDemand(ctx, requestDemandStageProviderBound, ctx.SemanticRequest, dispatch.logicalModel)
 	}
 	if err != nil {
 		if isDispatchBudgetError(err) || errors.Is(err, selection.ErrNoEligibleCandidates) && admission.ExcludedCandidates > 0 {
+			if isFinalContextOverflow(err) {
+				ctx.releaseModelQuota()
+			}
 			return r.respondSelectionRejected(ctx, firstNonEmpty(dispatch.entrypoint, primary), err), nil
 		}
 		return nil, err
@@ -507,8 +518,9 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
 	}
-	if thread := ctx.responseThread; thread != nil {
-		// Default routes can dispatch a model without a selector decision.
+	r.commitHandoff(ctx)
+	if thread := ctx.responseThread; thread != nil && ctx.hostedToolExecution == nil {
+		// A hosted tool executor serves one call, not the thread. Default routes can dispatch a model without a selector decision.
 		thread.dispatch(ctx.ResponseObjectState.GeneratedResponseID, dispatch.effectiveBackendModel(), time.Now())
 	}
 	if ctx.FallbackRequest != nil {
@@ -522,6 +534,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 		}
 	}
 	bindPreparedDispatchArtifact(common, ctx, prepared)
+	r.noteSentPrompt(ctx, dispatch, prepared.body)
 	logging.ComponentDebugEvent("extproc", "provider_dispatch_encoded", map[string]interface{}{
 		"request_id":  ctx.RequestID,
 		"model":       dispatch.logicalModel,

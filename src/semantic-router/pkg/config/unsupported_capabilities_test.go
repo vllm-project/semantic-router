@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 func unsupportedCapabilitiesDocument(names string) []byte {
@@ -72,12 +74,12 @@ func TestUnsupportedCapabilitiesDeclareOnlyKnownCapabilities(t *testing.T) {
 	for _, names := range []string{"[image_input]", "[stop_sequences]", "[min_p]", "[Sampling_Min_P]", "[developer]"} {
 		_, err := ParseYAMLBytes(unsupportedCapabilitiesDocument(names))
 		if err == nil || !strings.Contains(err.Error(), "providers.models[draft-model].unsupported_capabilities") ||
-			!strings.Contains(err.Error(), "use one of: sampling_seed, sampling_top_k, sampling_penalties, repetition_penalty, "+
-				"sampling_min_p, sampling_logit_bias, developer_role") {
+			!strings.Contains(err.Error(), "use one of: "+strings.Join(llmprotocol.UnsupportedCapabilityNames(), ", ")) {
 			t.Fatalf("unsupported_capabilities %s: error = %v", names, err)
 		}
 	}
-	if _, err := ParseYAMLBytes(unsupportedCapabilitiesDocument("[sampling_seed, sampling_top_k, sampling_penalties, repetition_penalty]")); err != nil {
-		t.Fatalf("every optional sampling control can be declared: %v", err)
+	every := "[" + strings.Join(llmprotocol.UnsupportedCapabilityNames(), ", ") + "]"
+	if _, err := ParseYAMLBytes(unsupportedCapabilitiesDocument(every)); err != nil {
+		t.Fatalf("every name on the list can be declared: %v", err)
 	}
 }

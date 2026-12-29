@@ -33,6 +33,7 @@ global:
 | `--enable-shared-context`, `--no-enable-shared-context` | `enable_shared_context` | the model family's | Compute the shared state of a multi-question decision request once. |
 | `--max-model-len` | `max_model_len` | the package's limit | Most input tokens one question of a Decision model may have; lowers the package's limit ([below](#input-limit)). |
 | `--layer-yield-tokens` | not yet | `0` (off) | Lets a long forward pause between its layers so waiting short requests run first ([below](#layer-yields)). |
+| `--batch-invariant`, `--no-batch-invariant` | none yet (`vllm-srun` only) | off | Answer every row the same alone or in any batch: the kernels' invariant variants where the device has them, else each row alone. Needs `--dtype auto` and no shared context. |
 
 ## Batching
 
@@ -91,6 +92,12 @@ measure this against the noise the model's own batches already have:
   and gold accuracy moved from 75.17% to 75.18%; sending a request's questions
   one by one instead of together changes as many
   ([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-batching.md)).
+
+On accelerators, Vela 3.0 lite, mini, flash and turbo batch span windows
+across questions and requests. As load changes, different windows may run
+together. Rounding near a threshold or a tie can change whether a span
+appears, its boundaries or its label. For reproducible span results, use
+`vllm-srun serve --batch-invariant` to run each window separately.
 
 :::tip
 Responses that ask for `meta` (`"options": {"return_meta": true}`) carry
@@ -338,8 +345,8 @@ The runtime is built for throughput. Reproducing a model's published numbers is
 the job of the model's own repository, which ships the reference code the
 numbers were measured with. `--max-num-seqs 1` removes the effect of other
 requests, but runs every row alone, which is not how the released runtimes
-batched a request's questions. An opt-in deterministic mode, which would give
-every row the same answer in any batch, is possible future work.
+batched a request's questions. To keep answers consistent across batches,
+use `--batch-invariant` with `--dtype auto` and shared context disabled.
 
 ## Performance without changing answers
 

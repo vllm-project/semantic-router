@@ -4,7 +4,8 @@
 
 # Global settings
 global:
-  # -- Namespace for all resources (if not specified, uses Release.Namespace)
+  # -- Namespace for Router and Dashboard resources (defaults to the release namespace).
+  # Bundled observability Services default to the release namespace; the datasource ConfigMap uses Grafana's namespace.
   namespace: ""
   # -- Optional registry prefix applied to all images (e.g., mirror in China such as registry.cn-hangzhou.aliyuncs.com)
   imageRegistry: ""
@@ -113,7 +114,8 @@ service:
     enabled: true
     # -- Metrics port number
     port: 9190
-    # -- Metrics target port
+    # -- Metrics target port. The chart passes it to the Router as
+    # `-metrics-port`, so the Router serves metrics where the Service sends scrapes.
     targetPort: 9190
     # -- Metrics protocol
     protocol: TCP
@@ -585,6 +587,17 @@ env:
         key: token
         optional: true # Alternative env var name used by huggingface-cli
 
+# Model download endpoint. The Router resolves model references through this
+# endpoint at startup; on a cluster without a direct route to the model hub,
+# point it at an approved mirror.
+modelDownload:
+  # -- Endpoint the Router's startup model download uses, rendered as the single
+  # HF_ENDPOINT container variable. Empty, the Router keeps its own
+  # https://huggingface.co default and the chart renders no variable; an
+  # HF_ENDPOINT entry in `env` or `extraEnv` is rejected only when this value
+  # sets one, so the pod never carries a duplicate key.
+  hfEndpoint: ""
+
 # Additional container env entries merged after `env` (e.g. E2E-only toggles).
 extraEnv: []
 
@@ -724,6 +737,10 @@ dependencies:
         name: "semantic_cache_idx"
         prefix: "doc:"
         vectorFieldName: "embedding"
+        # -- Embedding width of the bundled Redis cache index. 0 takes the
+        # semantic embedding model's own width; exact-only caching has no
+        # embedding provider, so 0 renders 384 there.
+        dimension: 0
         metricType: "COSINE"
         indexType: "HNSW"
         params:
@@ -750,6 +767,10 @@ dependencies:
         name: "semantic_cache"
         description: "Semantic cache for LLM request-response pairs"
         vectorFieldName: "embedding"
+        # -- Embedding width of the bundled Milvus cache collection. 0 takes
+        # the semantic embedding model's own width; exact-only caching has no
+        # embedding provider, so 0 renders 384 there.
+        dimension: 0
         metricType: "IP"
         index:
           type: "HNSW"

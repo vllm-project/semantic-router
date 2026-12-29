@@ -12,6 +12,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
 )
@@ -42,6 +43,20 @@ func (f *ResponseAPIFilter) storeReady(ctx context.Context) bool {
 	}
 	redis, ok := f.store.(*responsestore.RedisStore)
 	return !ok || redis.StartupReady(ctx)
+}
+
+// responseStoreNotReady is why the Responses API can't use its store, nil when it
+// can or is off: the store failed to start, or Redis has not answered since this
+// configuration opened it, as after a reload while Redis is away.
+func (r *OpenAIRouter) responseStoreNotReady(ctx *RequestContext) *llmprotocol.ProtocolError {
+	if r.Config == nil || !r.Config.ResponseAPI.Enabled || r.ResponseAPIFilter.storeReady(ctx.TraceContext) {
+		return nil
+	}
+	message := "the Responses API is enabled but its store failed to start, check global.services.response_api"
+	if r.ResponseAPIFilter != nil {
+		message = "the Responses API store is still connecting, retry the request"
+	}
+	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_store_unavailable", message, nil)
 }
 
 // readiness returns the Redis store's startup check for /ready, or nil when the
@@ -104,6 +119,12 @@ type ResponseObjectState struct {
 	Input        []responseapi.InputItem
 	Instructions string
 
+	// RequestEcho is the ingress request echo the Responses object repeats,
+	// captured before routing mutation so a stored response returns the settings
+	// the client sent. It is the retrieval-side counterpart of the live
+	// response-object defaults.
+	RequestEcho json.RawMessage
+
 	// Presence distinguishes an empty top-level instruction from input items.
 	HasTopLevelInstructions bool
 	Metadata                map[string]string
@@ -165,6 +186,14 @@ func (r *OpenAIRouter) prepareResponseObjectState(
 		Metadata:            cloneResponseMetadata(request.Metadata),
 		ShouldStore:         request.Store == nil || *request.Store,
 		StoreSet:            request.Store != nil,
+	}
+	// A response that is not kept and goes on from none needs no store, such as
+	// each of Codex's, which carries its whole conversation. A store that failed to
+	// start was named when the request's headers came.
+	if r.ResponseAPIFilter != nil && (state.ShouldStore || state.PreviousResponseID != "") {
+		if unavailable := r.responseStoreNotReady(ctx); unavailable != nil {
+			return nil, unavailable
+		}
 	}
 	state.Input, state.Instructions, state.HasTopLevelInstructions = snapshotResponseObjectRequest(sourceBody, request)
 	if request.AutoStore != nil {
@@ -231,12 +260,11 @@ func (r *OpenAIRouter) getStoredResponse(ctx *RequestContext, responseID string)
 	if refused != nil {
 		return refused, nil
 	}
-	resp := r.ResponseAPIFilter.storedToResponseAPIResponse(stored)
-
-	// Marshal response
-	body, err := json.Marshal(resp)
+	// Encode through the Responses wire codec so the retrieved object repeats
+	// the response-object defaults and the settings echoed at creation.
+	body, err := protocolcodec.EncodeStoredResponse(stored)
 	if err != nil {
-		logging.Errorf("Response API: Error marshaling response: %v", err)
+		logging.Errorf("Response API: Error encoding stored response: %v", err)
 		return createResponseAPIError(500, "Error serializing response"), nil
 	}
 
@@ -429,32 +457,12 @@ func (f *ResponseAPIFilter) buildInputItemsList(stored *responseapi.StoredRespon
 	return items
 }
 
-// storedToResponseAPIResponse converts a StoredResponse back to ResponseAPIResponse.
-func (f *ResponseAPIFilter) storedToResponseAPIResponse(stored *responseapi.StoredResponse) *responseapi.ResponseAPIResponse {
-	return &responseapi.ResponseAPIResponse{
-		ID:                 stored.ID,
-		Object:             "response",
-		CreatedAt:          stored.CreatedAt,
-		Model:              stored.Model,
-		Status:             stored.Status,
-		IncompleteDetails:  stored.IncompleteDetails,
-		Output:             stored.Output,
-		OutputText:         stored.OutputText,
-		PreviousResponseID: stored.PreviousResponseID,
-		ConversationID:     stored.ConversationID,
-		Usage:              stored.Usage,
-		Instructions:       stored.Instructions,
-		Metadata:           stored.Metadata,
-	}
-}
-
 // Namespace prefixes for SessionTrackingID. Kept distinct from the
 // responseapi ID prefixes (resp_, conv_) so an internal tracking key can
 // never be confused for a store-addressable object ID downstream.
 const (
 	sessionTrackingConversationPrefix = "respapi:conversation:"
 	sessionTrackingLineagePrefix      = "respapi:lineage:"
-	sessionTrackingStandalonePrefix   = "respapi:standalone:"
 )
 
 // determineSessionTrackingID computes the Router-internal correlation key
@@ -464,7 +472,9 @@ const (
 // be inferred from lineage.
 //
 // The lineage case (previous_response_id only, no explicit conversation_id)
-// keys on the chain root's response ID. This is best-effort: two independent
+// keys on the chain root's response ID, and a request that starts a chain on
+// that of its own response, the root of whatever continues it. This is
+// best-effort: two independent
 // previous_response_id-only continuations of the same parent (a lineage
 // fork) share this key today, which can borrow cache-warmth/model state
 // across branches that don't actually share generation history. Full branch
@@ -479,7 +489,7 @@ func determineSessionTrackingID(explicit string, history []*responseapi.StoredRe
 	if len(history) > 0 && history[0] != nil && history[0].ID != "" {
 		return sessionTrackingLineagePrefix + history[0].ID
 	}
-	return sessionTrackingStandalonePrefix + generatedResponseID
+	return sessionTrackingLineagePrefix + generatedResponseID
 }
 
 // createResponseAPIError creates an error response in OpenAI format.

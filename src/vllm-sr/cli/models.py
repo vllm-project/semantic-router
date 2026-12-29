@@ -56,6 +56,7 @@ from .context_bands import (
     validate_context_band,
 )
 from .durations import parse_duration
+from .runtime_env_names import valid_entrypoint_key_env_name
 
 RoutingStrategy = Literal["priority", "confidence"]
 DEFAULT_RECIPE_NAME = "default"
@@ -318,10 +319,11 @@ class Listener(BaseModel):
     apis: Optional[Dict[str, ListenerAPI]] = Field(
         default=None,
         description="The APIs this listener serves, by API name: "
-        "chat_completions, responses, messages, images, speech and systemone (openai "
-        "and anthropic are aliases of chat_completions and messages). Other "
-        "API paths answer 404. Omitted, the listener serves chat_completions, "
-        "responses, messages, images and speech, and not systemone. A model "
+        "chat_completions, responses, messages, images, image_edits, speech and "
+        "systemone (openai and anthropic are aliases of chat_completions and "
+        "messages). Other API paths answer 404. Omitted, the listener serves "
+        "chat_completions, responses, messages, images, image_edits and speech, and "
+        "not systemone. A model "
         "allow-list is enforced in standalone mode; --gateway extproc rejects it. "
         "Standalone mode serves systemone; --gateway extproc rejects it.",
     )
@@ -363,7 +365,7 @@ class Listener(BaseModel):
         if not apis:
             raise ValueError(
                 "apis names no API; name the APIs the listener serves, or omit apis to serve "
-                "chat_completions, responses, messages, images and speech"
+                "chat_completions, responses, messages, images, image_edits and speech"
             )
         resolved: dict[str, ListenerAPI] = {}
         named: dict[str, str] = {}
@@ -717,7 +719,7 @@ class AgentRule(BaseModel):
                 f"harness must be one of {', '.join(AGENT_HARNESSES)},"
                 f" got {self.harness!r}"
             )
-        if self.request_classes and self.harness in ("deepseek_harness", "cursor"):
+        if self.request_classes and self.harness == "cursor":
             raise ValueError(
                 f"{self.harness} calls carry no request class, so"
                 f" request_classes cannot go with harness {self.harness}"
@@ -2471,7 +2473,9 @@ class ModelPricing(BaseModel):
 
     currency: Optional[str] = Field(default="USD", pattern=r"^[A-Z]{3}$")
     prompt_per_1m: Optional[float] = Field(default=0.0, ge=0, allow_inf_nan=False)
-    cached_input_per_1m: Optional[float] = Field(default=0.0, ge=0, allow_inf_nan=False)
+    cached_input_per_1m: Optional[float] = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
     cache_write_per_1m: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     cache_write_1h_per_1m: Optional[float] = Field(
         default=None, ge=0, allow_inf_nan=False
@@ -2553,9 +2557,35 @@ class ProviderReliability(BaseModel):
         return 0 if self.retry_on else DEFAULT_RETRY_COUNT
 
 
+class PromptCacheKeepWarm(BaseModel):
+    """How the Router keeps a prompt cached while the client runs tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        default=False,
+        description="Read a prompt sent over Anthropic Messages again shortly "
+        "before the provider drops it, for as long as the client runs the "
+        "tools its answer asked for.",
+    )
+    max_reads: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=12,
+        description="How many times a prompt is read again after one answer; "
+        "omitted or 0, 4.",
+    )
+    min_prompt_tokens: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The smallest cached prompt worth reading again; omitted "
+        "or 0, 20000 tokens.",
+    )
+
+
 class ModelPromptCache(BaseModel):
     """How the Router marks prompt-cache breakpoints in the requests it sends
-    one provider model."""
+    one provider model, and whether it keeps those prompts cached."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -2570,6 +2600,11 @@ class ModelPromptCache(BaseModel):
         default=None,
         description="How long the provider keeps what the breakpoints mark; "
         "omitted, 5m.",
+    )
+    keep_warm: Optional[PromptCacheKeepWarm] = Field(
+        default=None,
+        description="Whether the Router reads a prompt again while the client "
+        "runs tools, so the provider still holds it when they end.",
     )
 
 
@@ -3014,8 +3049,8 @@ class Model(ModelFacts):
     api_format: Optional[str] = Field(
         default=None,
         description="The API the model's backends serve: chat_completions "
-        "(the default), responses, messages, images, speech or systemone; openai and "
-        "anthropic are aliases of chat_completions and messages.",
+        "(the default), responses, messages, images, image_edits, speech or "
+        "systemone; openai and anthropic are aliases of chat_completions and messages.",
     )
     schema_: Optional[str] = Field(
         default=None,
@@ -3028,8 +3063,25 @@ class Model(ModelFacts):
         default=None,
         description="Request capabilities the model's backends reject: optional "
         "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
-        "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
-        "Router leaves out of this model's requests, or developer_role.",
+        "repetition_penalty, sampling_min_p, sampling_logit_bias) and options no "
+        "answer depends on (end_user_id, participant_names, request_metadata, "
+        "request_storage, prompt_cache_key, prompt_cache_retention, cache_isolation, "
+        "text_verbosity, chat_template_kwargs), which the Router leaves out of this "
+        "model's requests, or developer_role.",
+    )
+    reasoning_history: Optional[Literal["accepted", "refused", "required"]] = Field(
+        default=None,
+        description="What the model's Chat Completions backends do with the "
+        "reasoning of earlier replies in reasoning_content: accepted, refused "
+        "or required; omitted, the provider's catalog entry says it, else accepted.",
+    )
+    system_messages: Optional[Literal["anywhere", "first"]] = Field(
+        default=None,
+        description="What the model's Chat Completions and Responses backends do "
+        "with a system message that is not the first message: anywhere follows it "
+        "where it stands, first reads one system message alone; omitted, the "
+        "provider's catalog entry says it, else messages[].role in "
+        "allow_lossy_translation decides.",
     )
     max_tools: Optional[int] = Field(
         default=None,
@@ -3290,14 +3342,33 @@ class CandidateRequirements(BaseModel):
     context: Optional[Literal["known_limits"]] = None
 
 
+class EntrypointClientAuth(BaseModel):
+    """Client key references carried by configuration tools."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    type: Literal["bearer_api_key"]
+    api_key_envs: List[StrictStr] = Field(min_length=1, strict=True)
+
+    @field_validator("api_key_envs")
+    @classmethod
+    def validate_key_env_names(cls, names: list[str]) -> list[str]:
+        if any(not valid_entrypoint_key_env_name(name) for name in names):
+            raise ValueError("api_key_envs entries must be environment variable names")
+        if len(set(names)) != len(names):
+            raise ValueError("api_key_envs entries must be distinct")
+        return names
+
+
 class Entrypoint(BaseModel):
     """Request-facing virtual model names mapped to one routing recipe."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     api: Literal["chat", "systemone"] | None = None
     model_names: List[str] = Field(min_length=1)
     recipe: str = Field(min_length=1)
+    client_auth: EntrypointClientAuth | None = None
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
     memory_model: Optional[str] = Field(default=None, min_length=1)
@@ -3357,7 +3428,9 @@ class Recipe(BaseModel):
 class UserConfig(BaseModel):
     """Canonical v0.5 user configuration."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(
+        populate_by_name=True, extra="forbid", hide_input_in_errors=True
+    )
 
     version: str
     listeners: List[Listener] = Field(default_factory=list)

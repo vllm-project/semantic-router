@@ -190,12 +190,31 @@ Span offsets count Unicode code points, end exclusive.
 model declares them. With `return_meta`, `meta.representation` identifies the
 vector space, so you can keep vectors of different settings apart.
 
+Images are base64 PNG, JPEG or WebP data URLs; animated images are refused. A
+URL without `;base64` fails the request with 400; undecodable content gets
+`invalid_input` in its own `data` entry.
+
 ## Rerank
+
+Start a worker with the reranker under the name used by the request:
+
+```bash
+vllm-srun serve vllm-sr/Vela-1.0-Encoder-307M-Reranker \
+  --device cpu --served-model-name vela-reranker
+```
+
+Send the following request to the worker's `http://127.0.0.1:8100`.
 
 ```json title="POST /v1/rerank"
 {"model": "vela-reranker", "query": "How do I reset my password?",
  "documents": ["Open Settings, then Security.", "Our offices are closed on Sunday."], "top_n": 1}
 ```
+
+A query-document pair longer than `options.max_tokens` (default: the model's
+`max_input_tokens`; see [Long inputs](#long-inputs)) is not scored, and the
+request still succeeds: the pair comes back after the ranked results as
+`{"index": <i>, "error": "max_length_exceeded"}`, so `results` can hold more
+than `top_n` entries. `options.overflow` accepts only `reject`, the default.
 
 ## Bundle
 
