@@ -163,7 +163,8 @@ The Router places a turn's media in front of the state:
 reads such a state, whose items are image placeholders, then video
 placeholders, then exactly one other item, as that item with the media in front
 of it, as Decision 3 reads a turn's images. When that item or a question names
-an image placed in front again, the image is read there once more.
+an image placed in front again, the image is read there once more. A video's
+placeholder is plain text there.
 
 ## The response
 

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from vllm_srun import assets as assetlib
 from vllm_srun.api import schemas
 from vllm_srun.errors import QuestionError
 from vllm_srun.families.vela2.request import read_state
@@ -177,6 +178,32 @@ def test_a_placed_image_used_again_answers_as_an_asset_of_its_own(
     finally:
         runtime.stop()
     assert again == own
+
+
+def test_an_image_is_not_read_inside_a_videos_placeholder(png_url) -> None:
+    image = png_url(64, 48, 3).split(",", 1)[1]
+    body = read(
+        FIVE,
+        schemas.PATH_SYSTEMONE,
+        {
+            "state": ["<photo>", "<photo>-clip", "Read <photo> and then <photo>-clip."],
+            "questions": NOUL,
+            "assets": {
+                "<photo>": {"type": "image", "data_base64": image},
+                "<photo>-clip": {
+                    "type": "video",
+                    "format": "mp4",
+                    "data_base64": "AAAA",
+                },
+            },
+        },
+    ).body
+    body = assetlib.prepare(body, 1 << 20)
+    resolved = assetlib.resolve(body["state"], body["questions"], body["assets"])
+    before, photo, after = resolved.state.parts
+    assert (before, after) == ("Read ", " and then <photo>-clip.")
+    assert photo.asset.text == image
+    assert resolved.uses == [photo]
 
 
 @pytest.mark.parametrize(

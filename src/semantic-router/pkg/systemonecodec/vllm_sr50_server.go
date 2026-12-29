@@ -197,7 +197,8 @@ func (VLLMSR50Codec) decodeFiveRequest(value systemoneprotocol.Value, rules Read
 			return request, fmt.Errorf("%s%w", at, err)
 		}
 		if placed {
-			request.State, request.Assets = unplaced, rest
+			placedVideos := request.State.Items()[len(images) : len(images)+len(videos)]
+			request.State, request.Questions, request.Assets = leaveVideosAsText(unplaced, request.Questions, rest, placedVideos)
 			if len(images) > 0 {
 				request.Extensions = append(request.Extensions, systemoneprotocol.Member{Key: "images", Value: stringArray(images)})
 			}

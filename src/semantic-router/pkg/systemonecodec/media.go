@@ -1,6 +1,7 @@
 package systemonecodec
 
 import (
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"net/http"
@@ -119,8 +120,9 @@ func placeMedia(state systemoneprotocol.Value, images, videos []string, existing
 // item as its state, and the images and videos (as data URLs) in front of
 // it. The other assets, a PDF among them, stay where their placeholders are,
 // and so does an image whose placeholder that item or a question uses again,
-// which is one more use of it there. ok is false for any other state, which
-// keeps every asset.
+// which is one more use of it there (a video's is text there, see
+// leaveVideosAsText). ok is false for any other state, which keeps every
+// asset.
 func UnplaceMedia(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member) (systemoneprotocol.Value, []string, []string, []systemoneprotocol.Member, bool, error) {
 	items := state.Items()
 	if state.Kind() != systemoneprotocol.KindArray || len(items) < 2 {
@@ -179,22 +181,10 @@ const maxPlaceholderBytes = 65536
 // the longest one at each position. Blank ones, and placeholders longer
 // together than a runtime accepts, are not looked for.
 func placeholdersIn(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member) map[string]bool {
-	names := make([]string, 0, len(assets))
-	size := 0
-	for _, asset := range assets {
-		if strings.TrimSpace(asset.Key) != "" {
-			names = append(names, asset.Key)
-			size += len(asset.Key)
-		}
-	}
-	if len(names) == 0 || size > maxPlaceholderBytes {
+	pattern := placeholderPattern(placeholdersOf(assets))
+	if pattern == nil {
 		return nil
 	}
-	slices.SortFunc(names, func(a, b string) int { return len(b) - len(a) })
-	for index, name := range names {
-		names[index] = regexp.QuoteMeta(name)
-	}
-	pattern := regexp.MustCompile(strings.Join(names, "|"))
 	used := map[string]bool{}
 	var read func(systemoneprotocol.Value)
 	read = func(value systemoneprotocol.Value) {
@@ -216,6 +206,105 @@ func placeholdersIn(state systemoneprotocol.Value, questions []systemoneprotocol
 		read(named.Question.Criteria)
 	}
 	return used
+}
+
+// placeholdersOf are the assets' placeholders that are not blank.
+func placeholdersOf(assets []systemoneprotocol.Member) []string {
+	names := make([]string, 0, len(assets))
+	for _, asset := range assets {
+		if strings.TrimSpace(asset.Key) != "" {
+			names = append(names, asset.Key)
+		}
+	}
+	return names
+}
+
+// placeholderPattern finds the longest of names at each position. It is nil
+// without names, and with more than a runtime accepts.
+func placeholderPattern(names []string) *regexp.Regexp {
+	size := 0
+	for _, name := range names {
+		size += len(name)
+	}
+	if size == 0 || size > maxPlaceholderBytes {
+		return nil
+	}
+	quoted := slices.Clone(names)
+	slices.SortFunc(quoted, func(a, b string) int { return len(b) - len(a) })
+	for index, name := range quoted {
+		quoted[index] = regexp.QuoteMeta(name)
+	}
+	return regexp.MustCompile(strings.Join(quoted, "|"))
+}
+
+// bracketed finds what is written in the brackets of a placeholder of ours.
+var bracketed = regexp.MustCompile("⟦[^⟦⟧]*⟧")
+
+// leaveVideosAsText is the state, questions and assets of a request that uses
+// the placeholders of videos, placed in front of it, as plain text. An asset's
+// placeholder inside one of them (<photo> in <photo>-clip) would be read there
+// as the asset, so the assets' placeholders are then written in brackets,
+// which nothing else in the request is, wherever they are used.
+func leaveVideosAsText(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member, videos []systemoneprotocol.Value) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion, []systemoneprotocol.Member) {
+	names := placeholdersOf(assets)
+	every := slices.Clone(names)
+	for _, video := range videos {
+		if name := textOf(video); strings.TrimSpace(name) != "" {
+			every = append(every, name)
+		}
+	}
+	pattern := placeholderPattern(every)
+	if len(names) == 0 || len(every) == len(names) || pattern == nil {
+		return state, questions, assets
+	}
+	taken := map[string]bool{}
+	writeStrings(state, questions, func(text string) string {
+		for _, name := range bracketed.FindAllString(text, -1) {
+			taken[name] = true
+		}
+		return text
+	})
+	apart := make(map[string]string, len(names))
+	count := 1
+	for _, placeholder := range names {
+		plain := strings.NewReplacer("⟦", "", "⟧", "").Replace(placeholder)
+		name := "⟦" + plain + "⟧"
+		for taken[name] {
+			count++
+			name = "⟦" + plain + " " + strconv.Itoa(count) + "⟧"
+		}
+		taken[name] = true
+		apart[placeholder] = name
+	}
+	written := func(pattern *regexp.Regexp) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion) {
+		return writeStrings(state, questions, func(text string) string {
+			return pattern.ReplaceAllStringFunc(text, func(name string) string { return cmp.Or(apart[name], name) })
+		})
+	}
+	newState, newQuestions := written(pattern)
+	readState, readQuestions := written(placeholderPattern(names))
+	if newState.Equal(readState) && slices.EqualFunc(newQuestions, readQuestions, func(a, b systemoneprotocol.NamedQuestion) bool {
+		return a.Question.Instructions.Equal(b.Question.Instructions) && a.Question.Criteria.Equal(b.Question.Criteria)
+	}) {
+		return state, questions, assets
+	}
+	renamed := slices.Clone(assets)
+	for index, asset := range renamed {
+		renamed[index].Key = cmp.Or(apart[asset.Key], asset.Key)
+	}
+	return newState, newQuestions, renamed
+}
+
+// writeStrings is the state and the questions with each string an asset can be
+// used in as write returns it.
+func writeStrings(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, write func(string) string) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion) {
+	written := slices.Clone(questions)
+	for index := range written {
+		question := &written[index].Question
+		question.Instructions = question.Instructions.MapStrings(write)
+		question.Criteria = question.Criteria.MapStrings(write)
+	}
+	return state.MapStrings(write), written
 }
 
 // imageAsset is a base64 image data URL as a standard image asset; its format

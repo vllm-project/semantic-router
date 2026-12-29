@@ -228,7 +228,9 @@ def _request(
     images: list[str] = []
     videos: list[str] = []
     if front_media:
-        state, images, videos, assets = _unplace(state, questions, assets, at)
+        state, questions, images, videos, assets = _unplace(
+            state, questions, assets, at
+        )
     for placeholder, asset in assets.items():
         if asset.get("type") == "video":
             raise ReadError(
@@ -310,12 +312,13 @@ def _check_four_body(body: dict[str, Any]) -> None:
 
 def _unplace(
     state: Any, questions: dict[str, Any], assets: dict[str, Any], at: str
-) -> tuple[Any, list[str], list[str], dict[str, Any]]:
+) -> tuple[Any, dict[str, Any], list[str], list[str], dict[str, Any]]:
     """Media placed in front of a state: an array of image placeholders, then video placeholders, then exactly
     one other item is that item, read with the media in front of it. A placed image stays an asset when that item
-    or a question uses its placeholder again, which is one more use of it there."""
+    or a question uses its placeholder again, which is one more use of it there. A video's placeholder is text
+    there."""
     if not isinstance(state, list) or len(state) < _PLACED_MIN_ITEMS:
-        return state, [], [], assets
+        return state, questions, [], [], assets
     images: list[str] = []
     videos: list[str] = []
     used: set[str] = set()
@@ -333,19 +336,18 @@ def _unplace(
         (videos if kind == "video" else images).append(url)
         lead += 1
     if lead == 0 or lead != len(state) - 1:
-        return state, [], [], assets
+        return state, questions, [], [], assets
     again = assetlib.references_in(state[lead], questions, assets)
-    return (
-        state[lead],
-        images,
-        videos,
-        {
-            name: asset
-            for name, asset in assets.items()
-            if name not in used
-            or (name in again and asset.get("type", "image") == "image")
-        },
+    kept = {
+        name: asset
+        for name, asset in assets.items()
+        if name not in used or (name in again and asset.get("type", "image") == "image")
+    }
+    placed_videos = state[len(images) : lead]
+    state, questions, kept = assetlib.leave_as_text(
+        state[lead], questions, kept, placed_videos
     )
+    return state, questions, images, videos, kept
 
 
 def _data_url(kind: str, asset: dict[str, Any], where: str) -> str:

@@ -1,5 +1,5 @@
 {
-  "description": "Requests to a vllm-sr/5.0 server with media placed in front of the state, and the internal form of each. A placed image whose placeholder occurs again in the state, or in a question's instructions or criteria, is one more use of it there, so its asset stays too. The model runtime and the Router's vllm-sr/5.0 listener read every request the same.",
+  "description": "Requests to a vllm-sr/5.0 server with media placed in front of the state, and the internal form of each. A placed image whose placeholder occurs again in the state, or in a question's instructions or criteria, is one more use of it there, so its asset stays too. A placed video's placeholder stays text there: when an image's is found inside it, the images' are written in brackets. The model runtime and the Router's vllm-sr/5.0 listener read every request the same.",
   "cases": [
     {
       "name": "an image used only in front",
@@ -126,6 +126,36 @@
         "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}},
         "images": ["data:image/png;base64,AAAA"],
         "videos": ["data:video/mp4;base64,EEEE"]
+      }
+    },
+    {
+      "name": "a video's placeholder that has an image's in it",
+      "request": {
+        "state": ["<photo>", "<photo>-clip", "Read <photo> and then <photo>-clip."],
+        "questions": {"q": {"type": "choice", "instructions": "Is <photo>-clip about <photo>?", "criteria": {"x": "Only <photo>.", "y": ["<photo>-clip"]}}},
+        "assets": {"<photo>": {"type": "image", "format": "png", "data_base64": "AAAA"}, "<photo>-clip": {"type": "video", "format": "mp4", "data_base64": "EEEE"}}
+      },
+      "internal": {
+        "state": "Read ⟦<photo>⟧ and then <photo>-clip.",
+        "questions": {"q": {"type": "choice", "instructions": "Is <photo>-clip about ⟦<photo>⟧?", "criteria": {"x": "Only ⟦<photo>⟧.", "y": ["<photo>-clip"]}}},
+        "assets": {"⟦<photo>⟧": {"type": "image", "format": "png", "data_base64": "AAAA"}},
+        "images": ["data:image/png;base64,AAAA"],
+        "videos": ["data:video/mp4;base64,EEEE"]
+      }
+    },
+    {
+      "name": "a video's placeholder that has the one of an image that is not placed in it, and its name in brackets",
+      "request": {
+        "state": ["⟦<b>⟧", {"request": "Compare <b> with ⟦<b>⟧.", "<b>": "Two items."}],
+        "questions": {"q": {"type": "noul", "instructions": "Are they the same?"}},
+        "assets": {"<b>": {"type": "image", "format": "png", "data_base64": "BBBB"}, "⟦<b>⟧": {"type": "video", "format": "mp4", "data_base64": "EEEE"}}
+      },
+      "internal": {
+        "state": {"request": "Compare ⟦<b> 2⟧ with ⟦<b>⟧.", "<b>": "Two items."},
+        "questions": {"q": {"type": "noul", "instructions": "Are they the same?"}},
+        "assets": {"⟦<b> 2⟧": {"type": "image", "format": "png", "data_base64": "BBBB"}},
+        "videos": ["data:video/mp4;base64,EEEE"],
+        "roles": null
       }
     }
   ]
