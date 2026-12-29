@@ -15,6 +15,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
@@ -253,6 +254,47 @@ func requirePromptReadAgain(t *testing.T, stream bool) {
 		require.Equal(t, "30000", outcome.Metadata["cached_prompt_tokens"])
 		// 30000 tokens at 0.1 and 2 at 1.0 a million.
 		require.Equal(t, "0.003002", outcome.Metadata["cost"])
+	}
+}
+
+// A read keeps the prompt in the provider's cache, so the session's cache
+// receipt and its routing memory date the cache from the read, not from the
+// last answer. A policy that weighs a move would take it for expired otherwise.
+func TestAReadDatesTheSessionsCache(t *testing.T) {
+	h, _ := newWarmHarness(t, keepWarm("{enabled: true, max_reads: 1}"), withSessionPolicy)
+	answer := h.send(t, "/v1/messages", warmRequest(t, "PLAINMSG build it", false, nil), warmSession(t)...)
+	require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+	routerWarmPrompts.mu.Lock()
+	require.Len(t, routerWarmPrompts.byThread, 1)
+	session := routerWarmPrompts.order.Front().Value.(*warmPrompt).session
+	routerWarmPrompts.mu.Unlock()
+
+	receipts := func() (out []time.Time) {
+		for _, key := range session.keys {
+			if snapshot, ok := sessiontelemetry.PeekRouterSessionSnapshot(key, time.Now()); ok && snapshot.LastCacheReceipt != nil {
+				out = append(out, snapshot.LastCacheReceipt.At)
+			}
+		}
+		return out
+	}
+	memory := func() *sessionpolicy.Memory {
+		entry, ok := routerRoutingMemories.peekLocal(session.memory, time.Now())
+		require.True(t, ok)
+		memory, err := sessionpolicy.Decode([]byte(entry.value))
+		require.NoError(t, err)
+		require.Len(t, memory.Warm, 1)
+		return memory
+	}
+	answered := receipts()
+	require.NotEmpty(t, answered)
+	aged := memory()
+	aged.Warm[0].LastUsedAt -= 600
+	(&routingMemoryRequest{key: session.memory, policy: session.policy, memory: aged}).store()
+
+	require.Eventually(t, func() bool { return memory().Warm[0].LastUsedAt > aged.Warm[0].LastUsedAt }, 5*time.Second, 5*time.Millisecond)
+	require.WithinDuration(t, time.Now(), time.Unix(memory().Warm[0].LastUsedAt, 0), 10*time.Second)
+	for index, at := range receipts() {
+		require.True(t, at.After(answered[index]), "the receipt still dates from the answer")
 	}
 }
 

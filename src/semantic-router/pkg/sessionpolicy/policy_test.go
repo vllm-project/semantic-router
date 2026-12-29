@@ -337,6 +337,34 @@ func TestTheSessionsLoopsSetWhatAStepCosts(t *testing.T) {
 	}
 }
 
+// A read the Router makes while the client's tools run keeps the prompt in the
+// provider's cache, so leaving the held step afterwards still costs a rewrite.
+func TestAReadKeepsTheHeldStepWarm(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := heldSession(opusHigh, 3, now)
+	s := around(opusHigh, haiku, now.Add(20*time.Minute))
+	s.Continuity, s.Feedback = continuing(0.95), negative(0)
+	expired := m.Decide(s, DefaultParams(), DefaultPriors())
+	if expired.Evidence.PWarm != 0 {
+		t.Fatalf("a prompt last read 20 minutes ago is %v warm, want 0", expired.Evidence.PWarm)
+	}
+
+	at := now.Add(18 * time.Minute)
+	if m.ReadAgain("sonnet", now, at) || m.ReadAgain("opus", now.Add(-time.Hour), at) {
+		t.Fatal("a read of another model, or of a prompt from before the last answer, changed the memory")
+	}
+	if !m.ReadAgain("opus", now, at) {
+		t.Fatal("the read did not reach the held model's entry")
+	}
+	read := m.Decide(s, DefaultParams(), DefaultPriors())
+	if read.Evidence.PWarm != 0.9 {
+		t.Fatalf("a prompt read 2 minutes ago is %v warm, want 0.9", read.Evidence.PWarm)
+	}
+	if got, was := read.Actions[ActionDown].Cache, expired.Actions[ActionDown].Cache; got <= was || got <= 0 {
+		t.Fatalf("a step down costs %v in cache, was %v with the cache expired", got, was)
+	}
+}
+
 // An action whose gain over keep is inside the margin is not taken.
 func TestTheMarginKeepsCloseCalls(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
