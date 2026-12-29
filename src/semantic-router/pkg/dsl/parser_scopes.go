@@ -174,6 +174,7 @@ func (state *recipeParseState) appendEntry(entry *rawRecipeEntry) {
 		appendRawProjection(prog, entry.Projection)
 	case entry.Route != nil:
 		state.hasDirectRoutes = true
+		state.errs = append(state.errs, optionErrors(entry.Route)...)
 		prog.Routes = append(prog.Routes, rawToRoute(entry.Route))
 	case entry.DecisionTree != nil:
 		routes, errs := rawDecisionTreeToRoutes(entry.DecisionTree, state.treeCount)
