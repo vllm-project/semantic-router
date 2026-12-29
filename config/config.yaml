@@ -309,6 +309,10 @@ providers:
       # none the lowest. A gateway in front of DeepSeek V4 refuses medium. Needs no
       # reasoning family. Omitted, any effort goes out as it is.
       reasoning_efforts: [none, low, medium, high]
+      # The client APIs whose clients carry the model's encrypted reasoning for it,
+      # so that it comes back to a GPT in the next step of a tool loop. messages:
+      # Claude Code, in the signature of a thinking block. Omitted, none does.
+      sealed_reasoning: [messages]
       # The most tools the backends accept in one request, as Gemini on
       # Vertex AI takes 512 function declarations. Auto routing passes the
       # model over for a request that declares more, and a request that

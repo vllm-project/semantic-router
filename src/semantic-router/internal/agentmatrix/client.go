@@ -171,6 +171,9 @@ func (reply *Reply) messageOf(events []event) []byte {
 			}
 			var block map[string]any
 			_ = json.Unmarshal(next.members["content_block"], &block)
+			if block["type"] == "thinking" {
+				block["thinking"], block["signature"] = "", "" // Claude Code reads the deltas alone.
+			}
 			blocks, partial, open = append(blocks, block), "", true
 		case "content_block_delta":
 			if !open || index != len(blocks)-1 {

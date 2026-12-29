@@ -35,8 +35,9 @@ func isOpenAIHostedResponses(profile *config.ProviderProfile, endpoint string, t
 // capabilities list reasoning_continuity, as a gateway in front of OpenAI's
 // models can, receives the encrypted reasoning as an OpenAI-hosted backend
 // does, and with it the hosted tool items that reasoning produced. Both get the
-// phases of the model's messages from a client whose API has none.
-func (r *OpenAIRouter) projectResponsesReasoningForBackend(request llmprotocol.Request, model string, target llmprotocol.WireFormat, shadows ...*shadowTarget) (llmprotocol.Request, llmprotocol.Diagnostics) {
+// phases of the model's messages from a client whose API has none, and are asked
+// for the encrypted reasoning of one that gets it sealed (sealsReasoning).
+func (r *OpenAIRouter) projectResponsesReasoningForBackend(ctx *RequestContext, request llmprotocol.Request, model string, target llmprotocol.WireFormat, shadows ...*shadowTarget) (llmprotocol.Request, llmprotocol.Diagnostics) {
 	hosted, logicalModel := false, model
 	if len(shadows) > 0 {
 		shadow := shadows[0]
@@ -60,6 +61,10 @@ func (r *OpenAIRouter) projectResponsesReasoningForBackend(request llmprotocol.R
 	receives := hosted || r.declaresReasoningContinuity(logicalModel, target)
 	if receives && request.Trusted.SourceFormat != llmprotocol.OpenAIResponsesV1 {
 		request = llmprotocol.NameAssistantPhases(request)
+		if len(shadows) == 0 && r.sealsReasoning(ctx, model) {
+			request.IncludeEncryptedReasoning = true
+			request.Generation++
+		}
 	}
 	return llmprotocol.ProjectResponsesReasoning(request, target, receives)
 }

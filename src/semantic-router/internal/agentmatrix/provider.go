@@ -105,6 +105,7 @@ type Session struct {
 	requests []Request
 	replies  int
 	strict   bool
+	quiet    bool
 	caches   map[string]promptCache
 	// sealed are the pieces of state the models gave out and want back: signed
 	// thinking, encrypted reasoning, thought signatures, by what stands for them.
@@ -141,6 +142,14 @@ func (session *Session) Strict() {
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	session.strict = true
+}
+
+// Quiet has the GPTs show a summary of their reasoning to those alone who ask for
+// one, as OpenAI does. Behind a gateway that asks by itself everybody gets it.
+func (session *Session) Quiet() {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	session.quiet = true
 }
 
 // Forget has the providers not know the state they gave out so far, as when a

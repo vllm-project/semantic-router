@@ -1166,6 +1166,41 @@ model. So the Router leaves it out:
 No setting turns this on or off, since such a backend accepts that reasoning
 in no form.
 
+### A GPT's reasoning with Claude Code
+
+A GPT wants its reasoning back while its turn goes on. Without it the model starts
+each step of a tool loop from nothing. OpenAI gives the reasoning out encrypted, in
+an item for which only the Responses API has a place, so a Claude Code session on a
+GPT goes without it. With `sealed_reasoning` on the model, the client carries it:
+
+```yaml
+providers:
+  models:
+    - name: gpt-6.2-sol
+      api_format: responses
+      sealed_reasoning: [messages]
+      backend_refs:
+        - provider: openai
+```
+
+- **How it travels:** in the signature of a thinking block, which a Messages client
+  sends back as it got it. In the next request the model has its item again, before
+  the call it led to. The Router keeps nothing of it.
+- **For whom:** a Messages client that asks for thinking. The model has to take
+  encrypted reasoning: OpenAI's own endpoints do, and behind a gateway one that
+  lists [`reasoning_continuity`](#codex-cli).
+- **When the session goes to another model,** the words of the thinking go along
+  as before, and what was sealed stays out. No provider ever gets it. The GPT reads
+  it again when the session comes back.
+- **What it costs:** the client sends the encrypted reasoning along with every
+  request, some 18 bytes for each token of it. A block of more than 64 KB, and what
+  goes past 1 MB in one reply, isn't sealed.
+- **Before you turn it on,** update every Router that shares the sessions. An older
+  one takes a sealed block for a Claude's and would send it to one.
+
+A provider can lose the key to it, as when a gateway changes its account. The session
+then goes on [without the old reasoning](#encrypted-reasoning-a-backend-cant-read).
+
 ### Reasoning in the history of a Chat backend
 
 A client sends a model's earlier reasoning back with the conversation, and a

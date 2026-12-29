@@ -44,12 +44,12 @@ func resetReasoningSignersForTesting() {
 // reasoningSignature is the opaque part of a signed block of reasoning: a
 // thinking block's signature, a redacted block's data, or a typed detail's
 // signature or encrypted data. It is "" for unsigned reasoning and any other
-// content, and for OpenAI's encrypted reasoning: a Responses backend leaves out
-// what its model can't use, keeps what another model of the family wrote, and
-// refuses an item whose reasoning is missing.
+// content, and for OpenAI's encrypted reasoning, sealed or not: a Responses backend
+// leaves out what its model can't use, keeps what another model of the family
+// wrote, and refuses an item whose reasoning is missing.
 // https://developers.openai.com/api/docs/guides/reasoning#reasoning-item-removal-across-requests
 func reasoningSignature(content llmprotocol.Content) string {
-	if content.Kind != llmprotocol.ContentReasoning {
+	if content.Kind != llmprotocol.ContentReasoning || isSealed(content.Signature) {
 		return ""
 	}
 	if content.Signature != "" {

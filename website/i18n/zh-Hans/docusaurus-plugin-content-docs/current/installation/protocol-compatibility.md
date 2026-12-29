@@ -589,6 +589,28 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 
 签名为空的 thinking 块（`"signature": ""`）不携带签名，因此无需该设置即可到达每种后端。
 
+### GPT 的推理与 Claude Code {#a-gpts-reasoning-with-claude-code}
+
+GPT 希望在同一轮进行期间拿回自己的推理。没有它，模型在工具循环的每一步都要从头想起。OpenAI 以加密形式给出推理，而只有 Responses API 有放置它的位置，因此 GPT 上的 Claude Code 会话拿不到它。在模型上设置 `sealed_reasoning` 后，由客户端携带它：
+
+```yaml
+providers:
+  models:
+    - name: gpt-6.2-sol
+      api_format: responses
+      sealed_reasoning: [messages]
+      backend_refs:
+        - provider: openai
+```
+
+- **如何携带：** 放在 thinking 块的签名中，Messages 客户端会原样发回这个签名。在下一个请求中，模型会在它所引出的调用之前重新得到这一项。Router 自身不保留任何内容。
+- **适用对象：** 请求 thinking 的 Messages 客户端。模型必须接受加密推理：OpenAI 自己的端点接受，网关后面则是列出 [`reasoning_continuity`](#codex-cli) 的模型。
+- **会话转到其他模型时，** thinking 的文字照旧一起发送，封装的部分不会发送，任何提供方都不会收到它。会话回到该 GPT 时，它会再次读到这些推理。
+- **代价：** 客户端每次请求都会带上加密推理，每个推理 token 约 18 字节。超过 64 KB 的块，以及一个回答中超出 1 MB 的部分，不会被封装。
+- **启用之前，** 请先更新共用这些会话的每个 Router。旧版本会把封装的块当作 Claude 的签名，并可能把它发给 Claude。
+
+提供方可能失去读取它的密钥，例如网关更换了账号。此时会话会[去掉旧的推理](#encrypted-reasoning-a-backend-cant-read)继续进行。
+
 ### Chat 后端历史中的推理内容 {#reasoning-in-the-history-of-a-chat-backend}
 
 客户端会把模型之前的推理内容随对话一起发回，Chat Completions 后端以 `reasoning_content` 收到它。OpenAI 的 API 没有定义该字段，因此每个提供方都有自己的规则，会话转到另一个模型时就会遇到另一条规则。`reasoning_history` 指明是哪一条：

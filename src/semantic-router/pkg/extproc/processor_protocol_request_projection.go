@@ -37,13 +37,14 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return request, nil, err
 	}
 	projected, systemDiagnostics := r.projectSystemMessages(ctx, projected, model, target)
+	projected = openSealedReasoning(projected, model, target)
 	// An OpenAI-hosted Responses target leaves out unsigned thinking, so the
 	// signatures go before that projection runs.
 	projected, signatureDiagnostics, err := r.projectReasoningSignatures(ctx, projected, target)
 	if err != nil {
 		return request, nil, err
 	}
-	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
+	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(ctx, projected, model, target, shadows...)
 	projected = r.projectRefusedReasoning(ctx, projected, model, target)
 	projected, historyDiagnostics := r.projectReasoningHistory(projected, model, target)
 	if len(historyDiagnostics) > 0 {

@@ -368,10 +368,10 @@ func (c *responsesRequest) output(item responsesItem, index int) {
 
 // write answers as the API does: reasoning whose text stays with OpenAI, a
 // message with its phase, the calls.
-// shows gives a summary of the reasoning when the request asks for one.
+// shows gives a summary of the reasoning, a quiet one when the request asks for it.
 // https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries
 func (Responses) shows(x *exchange) string {
-	if given(object(x.members["reasoning"])["summary"]) {
+	if !x.session.quiet || given(object(x.members["reasoning"])["summary"]) {
 		return x.Step.Thinking
 	}
 	return ""

@@ -32,13 +32,13 @@ func newBoundSession(t *testing.T, stream bool) *boundSession {
 }
 
 // newStrictSession is a harness's session with a provider that refuses what the
-// real one does.
-func newStrictSession(t *testing.T, harness matrixHarness, backend matrixBackend, stream bool) *boundSession {
+// real one does, on the matrix's document with edits.
+func newStrictSession(t *testing.T, harness matrixHarness, backend matrixBackend, stream bool, edits ...func(string) string) *boundSession {
 	t.Helper()
 	providers, server := matrixProviders(t)
 	resetReasoningSigners(t)
 	resetToolCallIDsForTesting()
-	h := newServedModelHarness(t, func(string) string { return matrixDocument(strings.TrimPrefix(server.URL, "http://")) })
+	h := newServedModelHarness(t, append([]func(string) string{func(string) string { return matrixDocument(strings.TrimPrefix(server.URL, "http://")) }}, edits...)...)
 	cell := newMatrixCell(t, matrixPlace{harness: harness, backend: backend, from: backend, stream: stream}, 1, loadHarnessRecordings(t), providers)
 	cell.session.Strict()
 	return &boundSession{matrixCell: cell, h: h}
