@@ -1,0 +1,132 @@
+{
+  "description": "Requests to a vllm-sr/5.0 server with media placed in front of the state, and the internal form of each. A placed image whose placeholder occurs again in the state, or in a question's instructions or criteria, is one more use of it there, so its asset stays too. The model runtime and the Router's vllm-sr/5.0 listener read every request the same.",
+  "cases": [
+    {
+      "name": "an image used only in front",
+      "request": {
+        "state": ["<a>", "What is this?"],
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}}
+      },
+      "internal": {
+        "state": "What is this?",
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?"}},
+        "images": ["data:image/png;base64,AAAA"]
+      }
+    },
+    {
+      "name": "again in the state's text",
+      "request": {
+        "state": ["<a>", "Look at <a>."],
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}}
+      },
+      "internal": {
+        "state": "Look at <a>.",
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}},
+        "images": ["data:image/png;base64,AAAA"]
+      }
+    },
+    {
+      "name": "again in a part of an object state",
+      "request": {
+        "state": ["<a>", {"request": "What is this?", "history": ["<a>"]}],
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}}
+      },
+      "internal": {
+        "state": {"request": "What is this?", "history": ["<a>"]},
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}},
+        "images": ["data:image/png;base64,AAAA"],
+        "roles": null
+      }
+    },
+    {
+      "name": "one of two, again in a question's instructions",
+      "request": {
+        "state": ["<a>", "<b>", "Two pages."],
+        "questions": {"p": {"type": "noul", "instructions": "Are both receipts?"}, "q": {"type": "noul", "instructions": "Is <b> a receipt?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}, "<b>": {"type": "image", "format": "png", "data_base64": "BBBB"}}
+      },
+      "internal": {
+        "state": "Two pages.",
+        "questions": {"p": {"type": "noul", "instructions": "Are both receipts?"}, "q": {"type": "noul", "instructions": "Is <b> a receipt?"}},
+        "assets": {"<b>": {"type": "image", "format": "png", "data_base64": "BBBB"}},
+        "images": ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]
+      }
+    },
+    {
+      "name": "again in a question's criteria",
+      "request": {
+        "state": ["<a>", "What is this?"],
+        "questions": {"q": {"type": "choice", "instructions": "Which is it?", "criteria": {"x": "Like <a>.", "y": "Another."}}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}}
+      },
+      "internal": {
+        "state": "What is this?",
+        "questions": {"q": {"type": "choice", "instructions": "Which is it?", "criteria": {"x": "Like <a>.", "y": "Another."}}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}},
+        "images": ["data:image/png;base64,AAAA"]
+      }
+    },
+    {
+      "name": "a longer placeholder with the same start",
+      "request": {
+        "state": ["img1", "img10", "Look at img10."],
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?"}},
+        "assets": {"img1": {"type": "image", "format": "png", "data_base64": "CCCC"}, "img10": {"type": "image", "format": "png", "data_base64": "DDDD"}}
+      },
+      "internal": {
+        "state": "Look at img10.",
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?"}},
+        "assets": {"img10": {"type": "image", "format": "png", "data_base64": "DDDD"}},
+        "images": ["data:image/png;base64,CCCC", "data:image/png;base64,DDDD"]
+      }
+    },
+    {
+      "name": "the name of a part, and a question's other members",
+      "request": {
+        "state": ["<a>", {"<a>": "What is this?"}],
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?", "over": ["<a>"]}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}}
+      },
+      "internal": {
+        "state": {"<a>": "What is this?"},
+        "questions": {"q": {"type": "noul", "instructions": "Is it a receipt?", "over": ["<a>"]}},
+        "images": ["data:image/png;base64,AAAA"],
+        "roles": null
+      }
+    },
+    {
+      "name": "beside an image that is not placed",
+      "request": {
+        "state": ["<a>", "Compare it with <b>."],
+        "questions": {"q": {"type": "noul", "instructions": "Are they the same?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}, "<b>": {"type": "image", "format": "png", "data_base64": "BBBB"}}
+      },
+      "internal": {
+        "state": "Compare it with <b>.",
+        "questions": {"q": {"type": "noul", "instructions": "Are they the same?"}},
+        "assets": {"<b>": {"type": "image", "format": "png", "data_base64": "BBBB"}},
+        "images": ["data:image/png;base64,AAAA"]
+      }
+    },
+    {
+      "name": "a video is read only in front",
+      "request": {
+        "state": ["<a>", "<v>", "Look at <v>."],
+        "questions": {"q": {"type": "noul", "instructions": "Is <a> in <v>?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}, "<v>": {"type": "video", "format": "mp4", "data_base64": "EEEE"}}
+      },
+      "internal": {
+        "state": "Look at <v>.",
+        "questions": {"q": {"type": "noul", "instructions": "Is <a> in <v>?"}},
+        "assets": {"<a>": {"type": "image", "format": "png", "data_base64": "AAAA"}},
+        "images": ["data:image/png;base64,AAAA"],
+        "videos": ["data:video/mp4;base64,EEEE"]
+      }
+    }
+  ]
+}

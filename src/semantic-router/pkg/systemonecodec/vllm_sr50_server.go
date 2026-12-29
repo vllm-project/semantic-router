@@ -192,7 +192,7 @@ func (VLLMSR50Codec) decodeFiveRequest(value systemoneprotocol.Value, rules Read
 		request.Assets = append(request.Assets, assets.Members()...)
 	}
 	if rules.FrontMedia {
-		unplaced, images, videos, rest, placed, err := UnplaceMedia(request.State, request.Assets)
+		unplaced, images, videos, rest, placed, err := UnplaceMedia(request.State, request.Questions, request.Assets)
 		if err != nil {
 			return request, fmt.Errorf("%s%w", at, err)
 		}

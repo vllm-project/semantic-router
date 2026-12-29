@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -115,9 +117,11 @@ func placeMedia(state systemoneprotocol.Value, images, videos []string, existing
 // server reads a request: a state that is an array of the placeholders of
 // image assets, then of video assets, then exactly one other item has that
 // item as its state, and the images and videos (as data URLs) in front of
-// it. The other assets, a PDF among them, stay where their placeholders are.
-// ok is false for any other state, which keeps every asset.
-func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Member) (systemoneprotocol.Value, []string, []string, []systemoneprotocol.Member, bool, error) {
+// it. The other assets, a PDF among them, stay where their placeholders are,
+// and so does an image whose placeholder that item or a question uses again,
+// which is one more use of it there. ok is false for any other state, which
+// keeps every asset.
+func UnplaceMedia(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member) (systemoneprotocol.Value, []string, []string, []systemoneprotocol.Member, bool, error) {
 	items := state.Items()
 	if state.Kind() != systemoneprotocol.KindArray || len(items) < 2 {
 		return state, nil, nil, assets, false, nil
@@ -156,13 +160,62 @@ func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Memb
 	if lead == 0 || lead != len(items)-1 {
 		return state, nil, nil, assets, false, nil
 	}
+	again := placeholdersIn(items[lead], questions, assets)
 	rest := make([]systemoneprotocol.Member, 0, len(assets))
 	for _, asset := range assets {
-		if !used[asset.Key] {
+		if !used[asset.Key] || (again[asset.Key] && textOf(mustGet(asset.Value, "type")) != "video") {
 			rest = append(rest, asset)
 		}
 	}
 	return items[lead], images, videos, rest, true, nil
+}
+
+// maxPlaceholderBytes is what a model runtime accepts for a request's
+// placeholders together (MAX_REFERENCES_BYTES in its assets.py).
+const maxPlaceholderBytes = 65536
+
+// placeholdersIn are the assets' placeholders used in the strings of a state
+// and its questions, found as a model runtime finds them: from left to right,
+// the longest one at each position. Blank ones, and placeholders longer
+// together than a runtime accepts, are not looked for.
+func placeholdersIn(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member) map[string]bool {
+	names := make([]string, 0, len(assets))
+	size := 0
+	for _, asset := range assets {
+		if strings.TrimSpace(asset.Key) != "" {
+			names = append(names, asset.Key)
+			size += len(asset.Key)
+		}
+	}
+	if len(names) == 0 || size > maxPlaceholderBytes {
+		return nil
+	}
+	slices.SortFunc(names, func(a, b string) int { return len(b) - len(a) })
+	for index, name := range names {
+		names[index] = regexp.QuoteMeta(name)
+	}
+	pattern := regexp.MustCompile(strings.Join(names, "|"))
+	used := map[string]bool{}
+	var read func(systemoneprotocol.Value)
+	read = func(value systemoneprotocol.Value) {
+		text, _ := value.Text()
+		for at := pattern.FindStringIndex(text); at != nil; at = pattern.FindStringIndex(text) {
+			used[text[at[0]:at[1]]] = true
+			text = text[at[1]:]
+		}
+		for _, item := range value.Items() {
+			read(item)
+		}
+		for _, member := range value.Members() {
+			read(member.Value)
+		}
+	}
+	read(state)
+	for _, named := range questions {
+		read(named.Question.Instructions)
+		read(named.Question.Criteria)
+	}
+	return used
 }
 
 // imageAsset is a base64 image data URL as a standard image asset; its format

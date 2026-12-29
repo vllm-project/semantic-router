@@ -18,6 +18,8 @@ from vllm_srun.systemone import (
     read_roles,
 )
 
+from .conftest import start_runtime
+
 FIVE, FOUR = schemas.SCHEMA_50, schemas.SCHEMA_40
 NOUL = {"q": {"type": "noul", "instructions": "Supported?"}}
 GROUNDED = {"context": "Refunds within 30 days.", "answer": "You have 90 days."}
@@ -34,6 +36,14 @@ NO_VALID_QUESTION = json.loads(
     (
         Path(__file__).resolve().parents[3]
         / "config/schemas/systemone/no-valid-question.json"
+    ).read_text(encoding="utf-8")
+)["cases"]
+# The requests with media in front of the state the Router's Go tests share
+# (config/schemas/systemone/placed-media.json).
+PLACED_MEDIA = json.loads(
+    (
+        Path(__file__).resolve().parents[3]
+        / "config/schemas/systemone/placed-media.json"
     ).read_text(encoding="utf-8")
 )["cases"]
 
@@ -115,6 +125,58 @@ def test_media_leading_a_five_state_is_read_in_front_of_it() -> None:
         "assets": {"img": body["assets"]["img"]},
     }
     assert read(FIVE, schemas.PATH_SYSTEMONE, inline).body["assets"] == inline["assets"]
+
+
+@pytest.mark.parametrize("case", PLACED_MEDIA, ids=lambda case: case["name"])
+def test_a_placed_image_used_again_stays_where_its_placeholder_is(case) -> None:
+    assert read(FIVE, schemas.PATH_SYSTEMONE, case["request"]).body == case["internal"]
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        lambda name: (f"Look at {name}.", {"type": "noul", "instructions": "Red?"}),
+        lambda name: ("A page.", {"type": "noul", "instructions": f"Is {name} red?"}),
+        lambda name: (
+            "A page.",
+            {
+                "type": "choice",
+                "instructions": "Which?",
+                "criteria": {"x": name, "y": "b"},
+            },
+        ),
+    ],
+    ids=["state", "instructions", "criteria"],
+)
+@pytest.mark.parametrize("package", ["d3_package", "d3_turbo_package"])
+def test_a_placed_image_used_again_answers_as_an_asset_of_its_own(
+    request, png_url, package: str, where
+) -> None:
+    from starlette.testclient import TestClient
+    from vllm_srun.api.app import create_app
+
+    image = {"type": "image", "data_base64": png_url(64, 48, 3).split(",", 1)[1]}
+
+    def ask(client, name: str, assets: dict):
+        text, question = where(name)
+        response = client.post(
+            "/v1/systemone",
+            json={
+                "state": ["<p>", text],
+                "questions": {"q": question},
+                "assets": assets,
+            },
+        )
+        return response.status_code, response.json()
+
+    runtime = start_runtime(request.getfixturevalue(package))
+    try:
+        with TestClient(create_app(runtime, systemone_schema=FIVE)) as client:
+            again = ask(client, "<p>", {"<p>": image})
+            own = ask(client, "<q>", {"<p>": image, "<q>": image})
+    finally:
+        runtime.stop()
+    assert again == own
 
 
 @pytest.mark.parametrize(

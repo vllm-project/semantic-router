@@ -25,7 +25,7 @@ import binascii
 import hashlib
 import math
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -398,6 +398,16 @@ def _uses(value: Any) -> list[Use]:
     if isinstance(value, dict):
         return [use for item in value.values() for use in _uses(item)]
     return []
+
+
+def references_in(state: Any, questions: Any, references: Collection[str]) -> set[str]:
+    """The references used in a state and its questions, as ``prepare`` counts them. Blank ones, and references
+    longer together than ``prepare`` accepts, are not looked for."""
+    names = [reference for reference in references if reference.strip()]
+    if not names or sum(map(len, names)) > MAX_REFERENCES_BYTES:
+        return set()
+    finder = Finder({name: Asset(name, b"", "", "", 0, 0) for name in names})
+    return {use.asset.reference for use in finder.uses_in(state, questions)}
 
 
 def resolve(

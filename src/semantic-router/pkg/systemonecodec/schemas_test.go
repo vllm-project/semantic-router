@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -435,6 +436,33 @@ func TestMediaPlacedInFrontDifferBetweenTheListeners(t *testing.T) {
 	}
 }
 
+// A placed image whose placeholder the state or a question uses again stays
+// there as well: the cases config/schemas/systemone/placed-media.json shares
+// with the runtime's tests.
+func TestAPlacedImageUsedAgainStaysWhereItsPlaceholderIs(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "schemas", "systemone", "placed-media.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Cases []struct {
+			Name     string          `json:"name"`
+			Request  json.RawMessage `json:"request"`
+			Internal any             `json:"internal"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.Cases) == 0 {
+		t.Fatalf("fixture: %v", err)
+	}
+	for _, tc := range fixture.Cases {
+		read := readFive(t, PathSystemOne, string(tc.Request), http.Header{})
+		var internal any
+		if err := json.Unmarshal(read.Internal, &internal); err != nil || !reflect.DeepEqual(internal, tc.Internal) {
+			t.Errorf("%s: read as %s (%v), want %v", tc.Name, read.Internal, err, tc.Internal)
+		}
+	}
+}
+
 func TestAFourListenerPassesLegacyRequestsThroughAsAPlan(t *testing.T) {
 	body := `{"model": "d3", "state": "x", "questions": {"q": {"type": "choice", "choices": [{"key": "a"}, {"key": "b"}]}}, "images": []}`
 	read, err := Listener40{}.Read(PathSystemOne, []byte(body), http.Header{})
@@ -504,7 +532,7 @@ func TestMediaLeadingTheStateRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unplaced, images, videos, rest, ok, err := UnplaceMedia(state, assets)
+	unplaced, images, videos, rest, ok, err := UnplaceMedia(state, nil, assets)
 	if err != nil || !ok || len(rest) != 0 || len(images) != 1 || len(videos) != 1 {
 		t.Fatalf("unplace %v %v %v %v %v", unplaced, images, videos, rest, err)
 	}
@@ -512,7 +540,7 @@ func TestMediaLeadingTheStateRoundTrips(t *testing.T) {
 		t.Fatalf("unplaced %v %v %v", unplaced, images, videos)
 	}
 	inline := systemoneprotocol.Array(systemoneprotocol.String("look"), systemoneprotocol.String("⟦vsr-image-1⟧"))
-	if _, _, _, _, ok, _ := UnplaceMedia(inline, assets[:1]); ok {
+	if _, _, _, _, ok, _ := UnplaceMedia(inline, nil, assets[:1]); ok {
 		t.Fatal("an asset inside the state stays where it is")
 	}
 }
@@ -535,7 +563,7 @@ func TestEveryVideoContainerRoundTripsAsAnAsset(t *testing.T) {
 		if got := textOf(mustGet(assets[0].Value, "format")); got != format {
 			t.Fatalf("%s: format %q, want %q", mime, got, format)
 		}
-		_, _, videos, _, ok, err := UnplaceMedia(state, assets)
+		_, _, videos, _, ok, err := UnplaceMedia(state, nil, assets)
 		if err != nil || !ok || len(videos) != 1 || videos[0] != url {
 			t.Fatalf("%s: unplaced %v %v %v", mime, videos, ok, err)
 		}
@@ -637,7 +665,7 @@ func TestPlacedMediaReadTheirFormatsAndLeaveAPDFInPlace(t *testing.T) {
 	}
 	pdf := []systemoneprotocol.Member{{Key: "doc", Value: asset("pdf", "pdf", []byte("%PDF-1.4\n"))}}
 	placed := systemoneprotocol.Array(systemoneprotocol.String("doc"), systemoneprotocol.String("Summarise it."))
-	if _, _, _, rest, ok, err := UnplaceMedia(placed, pdf); err != nil || ok || len(rest) != 1 {
+	if _, _, _, rest, ok, err := UnplaceMedia(placed, nil, pdf); err != nil || ok || len(rest) != 1 {
 		t.Fatalf("a PDF in front of the state: placed %v, %d assets left (%v)", ok, len(rest), err)
 	}
 }
