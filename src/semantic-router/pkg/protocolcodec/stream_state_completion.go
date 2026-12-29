@@ -614,11 +614,11 @@ func (state *streamState) finalize(reason error) ([]llmprotocol.Event, llmprotoc
 // arguments stop inside a JSON object, so the members the model finished still
 // close into a valid call: the item completes with that close, and the stream
 // ends with the limit stop the output limit's own cut uses, plus an approximated
-// diagnostic naming the repair. The public Chat filter holds the streamed
-// fragments, so a same-format client sees only the closed call; a translated
-// client sees the close as the final arguments of the call it was already
-// reading. Several pending calls, a missing identity, or arguments that are not
-// a cut object keep the stream's failure.
+// diagnostic naming the repair. The public Chat filter, or the Chat encoder for
+// another backend format, holds the streamed fragments, so a Chat client sees
+// only the closed call; a Responses client sees the close as the final arguments
+// of the call it was already reading. Several pending calls, a missing identity,
+// or arguments that are not a cut object keep the stream's failure.
 func (state *streamState) repairCutToolCall() ([]llmprotocol.Event, llmprotocol.Diagnostics, bool) {
 	if len(state.toolArguments) != 1 {
 		return nil, nil, false

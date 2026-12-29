@@ -1474,6 +1474,12 @@ tools or error translation.
   still end the stream with `invalid_stream_tool_arguments`; other translation
   directions retain their existing validation. A cut response is not cached,
   stored, or kept as the replay response body.
+- When a backend's stream ends inside a function call's arguments without a stop
+  reason, the Router closes the call with the members the model completed before
+  the cut and ends the stream with the limit stop, as above. A Chat client joins
+  a call's argument deltas and can't take one back, so whatever the backend's
+  format, the Router sends them only once the call completes, not as the model
+  writes them.
 - A Responses reasoning item can carry different non-empty `encrypted_content`
   strings in `response.output_item.done` and the corresponding output item in
   `response.completed` or `response.incomplete`. The Router accepts this

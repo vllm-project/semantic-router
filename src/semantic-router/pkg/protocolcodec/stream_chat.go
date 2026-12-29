@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"slices"
 	"sort"
 	"time"
 
@@ -37,6 +38,7 @@ type chatContentKey struct {
 type chatStreamEncoder struct {
 	streamState
 	itemStarted bool
+	heldTools   []llmprotocol.Event // tool events not sent yet, in stream order
 	toolCalls   map[string]*chatStreamToolCall
 }
 
@@ -1172,8 +1174,8 @@ func (encoder *chatStreamEncoder) Push(event llmprotocol.Event) ([][]byte, llmpr
 	if directChatStreamEvent(event.Type) {
 		return encoder.encodeDirectEvent(event)
 	}
-	if event.Type == llmprotocol.EventOutputItemCompleted {
-		return encoder.encodeUnsentToolArguments(event)
+	if event.Type == llmprotocol.EventToolCallDelta || event.Type == llmprotocol.EventOutputItemCompleted {
+		return encoder.pushToolEvent(event)
 	}
 	chunk := chatChunkWire{ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model}
 	choice := chatChunkChoiceWire{Index: 0}
@@ -1208,10 +1210,6 @@ func (encoder *chatStreamEncoder) applyChunkEvent(
 		applyChatTextDelta(event, choice)
 	case llmprotocol.EventReasoningDelta:
 		return encoder.applyChatReasoningDelta(event, choice)
-	case llmprotocol.EventToolCallDelta:
-		if err := encoder.applyToolCallDelta(event, choice); err != nil {
-			return nil, false, err
-		}
 	case llmprotocol.EventUsageUpdated:
 		if event.Usage == nil {
 			return nil, false, llmprotocol.NewError(llmprotocol.ErrorInternal, "usage_event_invalid", "usage event is invalid", nil)
@@ -1315,24 +1313,85 @@ func (encoder *chatStreamEncoder) reserveToolCall(event llmprotocol.Event) {
 	}
 }
 
-// encodeUnsentToolArguments sends a completed call when no delta carried its
-// arguments: Messages and Responses backends can stream a call without any,
-// and Chat carries a call only in deltas.
-func (encoder *chatStreamEncoder) encodeUnsentToolArguments(event llmprotocol.Event) ([][]byte, llmprotocol.Diagnostics, error) {
-	call := event.ToolCall
-	if call == nil {
+// holdsToolArguments reports whether a call's events wait for the call to
+// complete. A Chat client joins a call's deltas and can't take one back, so a
+// call that the end of the stream cuts has to be closed before any of it goes
+// out. A Chat backend's deltas are held by ChatUsageStreamFilter instead, and a
+// custom tool's input is free text that a cut doesn't break.
+func (encoder *chatStreamEncoder) holdsToolArguments(call llmprotocol.ToolCall) bool {
+	return encoder.context.Source != llmprotocol.OpenAIChatV1 && call.Kind == ""
+}
+
+// pushToolEvent queues a delta or the completion of a call, and sends the
+// events that no longer wait.
+func (encoder *chatStreamEncoder) pushToolEvent(event llmprotocol.Event) ([][]byte, llmprotocol.Diagnostics, error) {
+	if event.ToolCall == nil {
 		return nil, nil, nil
 	}
-	if state := encoder.toolCalls[call.ID]; state != nil && state.announced && (state.hasArguments || call.Arguments == "") {
-		return nil, nil, nil
+	encoder.heldTools = append(encoder.heldTools, event)
+	frames, err := encoder.sendReadyTools()
+	return frames, nil, err
+}
+
+// toolEventWaits reports whether a held event can't go out yet: its call is
+// still open, or the Router closed it and the stream can still fail.
+func (encoder *chatStreamEncoder) toolEventWaits(event llmprotocol.Event) bool {
+	_, closed := encoder.closedToolArguments[event.ItemIndex]
+	return (closed || !encoder.completedItems[event.ItemIndex]) && encoder.holdsToolArguments(*event.ToolCall)
+}
+
+// sendReadyTools encodes the held events up to the first one that still waits,
+// or all of them once the stream has ended. Clients can add a call to their
+// list when its first delta arrives, so no call may overtake an earlier one.
+func (encoder *chatStreamEncoder) sendReadyTools() ([][]byte, error) {
+	var frames [][]byte
+	var err error
+	sent := 0
+	for err == nil && sent < len(encoder.heldTools) && (encoder.terminal || !encoder.toolEventWaits(encoder.heldTools[sent])) {
+		var encoded [][]byte
+		encoded, err = encoder.encodeUnsentToolArguments(encoder.heldTools[sent])
+		frames = append(frames, encoded...)
+		sent++
+	}
+	encoder.heldTools = slices.Delete(encoder.heldTools, 0, sent)
+	return frames, err
+}
+
+// sendClosedTools sends the calls the Router closed, now that the stream has
+// completed. A closed call replaces each of its deltas: the first one sends it
+// whole, and the others then have nothing left to send.
+func (encoder *chatStreamEncoder) sendClosedTools() ([][]byte, error) {
+	for _, call := range encoder.heldTools {
+		if call.Type != llmprotocol.EventOutputItemCompleted || !encoder.toolEventWaits(call) {
+			continue
+		}
+		for index, held := range encoder.heldTools {
+			if held.ItemIndex == call.ItemIndex {
+				encoder.heldTools[index] = call
+			}
+		}
+	}
+	encoder.terminal = true
+	return encoder.sendReadyTools()
+}
+
+// encodeUnsentToolArguments encodes a call's delta, or a completed call when no
+// delta carried its arguments: Messages and Responses backends can stream a
+// call without any, and Chat carries a call only in deltas.
+func (encoder *chatStreamEncoder) encodeUnsentToolArguments(event llmprotocol.Event) ([][]byte, error) {
+	if event.Type == llmprotocol.EventOutputItemCompleted {
+		state := encoder.toolCall(event.ToolCall.ID)
+		if state.announced && (state.hasArguments || event.ToolCall.Arguments == "") {
+			return nil, nil
+		}
 	}
 	choice := chatChunkChoiceWire{Index: 0}
 	if err := encoder.applyToolCallDelta(event, &choice); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	chunk := chatChunkWire{ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model, Choices: []chatChunkChoiceWire{choice}}
 	frame, err := encodeChatStreamFrame(encoder.context, chunk)
-	return [][]byte{frame}, nil, err
+	return [][]byte{frame}, err
 }
 
 func (encoder *chatStreamEncoder) encodeDirectEvent(event llmprotocol.Event) ([][]byte, llmprotocol.Diagnostics, error) {
@@ -1348,8 +1407,12 @@ func (encoder *chatStreamEncoder) encodeDirectEvent(event llmprotocol.Event) ([]
 		if event.Usage != nil && event.Usage.State == llmprotocol.UsageAvailable {
 			appendAccountingOmission(&diagnostics, encoder.policy, encoder.context.Source, encoder.context.Target, "usage", "Chat Completions error events cannot carry token usage")
 		}
+		frames, err := encoder.sendReadyTools()
+		if err != nil {
+			return frames, diagnostics, err
+		}
 		frame, err := encodeSSE("", openAITransportErrorEnvelope(event.Error))
-		return [][]byte{frame}, diagnostics, err
+		return append(frames, frame), diagnostics, err
 	case llmprotocol.EventProviderOpaque:
 		if encoder.policy.UnknownFields != llmprotocol.UnknownPreserveSameFormat || encoder.context.Source != encoder.context.Target {
 			return nil, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "opaque_event", "opaque provider event cannot cross formats", nil)
@@ -1363,18 +1426,21 @@ func (encoder *chatStreamEncoder) encodeDirectEvent(event llmprotocol.Event) ([]
 func (encoder *chatStreamEncoder) encodeCompletion(
 	event llmprotocol.Event,
 ) ([][]byte, llmprotocol.Diagnostics, error) {
-	encoder.terminal = true
+	frames, err := encoder.sendClosedTools()
+	if err != nil {
+		return frames, nil, err
+	}
 	var diagnostics llmprotocol.Diagnostics
 	reason, err := resolveChatFinishReason(&diagnostics, event.StopReason, event.SourceStopReason, encoder.context.Source, encoder.policy)
 	if err != nil {
-		return nil, diagnostics, err
+		return frames, diagnostics, err
 	}
 	finishFrame, err := encodeChatStreamFrame(encoder.context, chatChunkWire{
 		ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model,
 		Choices: []chatChunkChoiceWire{{Index: 0, Delta: chatChunkDeltaWire{}, FinishReason: &reason}},
 	})
 	if err != nil {
-		return nil, nil, err
+		return frames, diagnostics, err
 	}
 	if streamUsageRequested(encoder.context) && event.Usage != nil && event.Usage.State == llmprotocol.UsageAvailable {
 		usageFrame, err := encodeChatUsageFrame(encoder.context, chatChunkWire{
@@ -1382,11 +1448,11 @@ func (encoder *chatStreamEncoder) encodeCompletion(
 			Usage: encodeChatUsage(*event.Usage),
 		})
 		if err != nil {
-			return nil, nil, err
+			return frames, diagnostics, err
 		}
-		return [][]byte{finishFrame, usageFrame, []byte("data: [DONE]\n\n")}, diagnostics, nil
+		return append(frames, finishFrame, usageFrame, []byte("data: [DONE]\n\n")), diagnostics, nil
 	}
-	return [][]byte{finishFrame, []byte("data: [DONE]\n\n")}, diagnostics, nil
+	return append(frames, finishFrame, []byte("data: [DONE]\n\n")), diagnostics, nil
 }
 
 func encodeChatStreamFrame(context llmprotocol.StreamContext, chunk chatChunkWire) ([]byte, error) {
@@ -1415,11 +1481,12 @@ func (encoder *chatStreamEncoder) Finalize(reason error) ([][]byte, llmprotocol.
 		return nil, nil, nil
 	}
 	encoder.terminal = true
-	if reason != nil {
+	frames, err := encoder.sendReadyTools()
+	if reason = cmp.Or(reason, err); reason != nil {
 		body := OpenAIChatCodec{}.EncodeTransportError(llmprotocol.TransportError{
 			Error: streamFinalizationError(reason, "stream ended before completion"),
 		})
-		return [][]byte{append([]byte("data: "), append(body, []byte("\n\n")...)...)}, nil, nil
+		return append(frames, append([]byte("data: "), append(body, []byte("\n\n")...)...)), nil, nil
 	}
-	return [][]byte{[]byte("data: [DONE]\n\n")}, nil, nil
+	return append(frames, []byte("data: [DONE]\n\n")), nil, nil
 }
