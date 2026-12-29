@@ -189607,6 +189607,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189660,6 +189661,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189713,6 +189715,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189766,6 +189769,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -197522,6 +197526,7 @@ const builtInCatalogJSON = `{
         "chat_template_kwargs",
         "developer_role",
         "end_user_id",
+        "participant_names",
         "prompt_cache_retention",
         "request_storage",
         "sampling_logit_bias",
@@ -197831,6 +197836,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "additional_tools"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",

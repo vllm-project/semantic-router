@@ -275,12 +275,12 @@
           "capabilities": {
             "type": "array",
             "uniqueItems": true,
-            "items": {"enum": ["cache_directives", "deferred_tools", "mid_conversation_changes", "thinking_block_binding", "thought_signatures"]}
+            "items": {"enum": ["additional_tools", "cache_directives", "deferred_tools", "mid_conversation_changes", "thinking_block_binding", "thought_signatures"]}
           },
           "unsupported_capabilities": {
             "type": "array",
             "uniqueItems": true,
-            "items": {"enum": ["sampling_seed", "sampling_top_k", "sampling_penalties", "repetition_penalty", "sampling_min_p", "sampling_logit_bias", "end_user_id", "request_metadata", "request_storage", "prompt_cache_key", "prompt_cache_retention", "cache_isolation", "text_verbosity", "chat_template_kwargs", "developer_role"]}
+            "items": {"enum": ["sampling_seed", "sampling_top_k", "sampling_penalties", "repetition_penalty", "sampling_min_p", "sampling_logit_bias", "end_user_id", "participant_names", "request_metadata", "request_storage", "prompt_cache_key", "prompt_cache_retention", "cache_isolation", "text_verbosity", "chat_template_kwargs", "developer_role"]}
           },
           "reasoning_history": {
             "enum": ["refused", "required"]

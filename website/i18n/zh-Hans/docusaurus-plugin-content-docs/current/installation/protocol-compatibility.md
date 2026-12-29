@@ -173,7 +173,7 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | token logit 偏置（`logit_bias`） | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
 | 停止序列 | 支持 | 不支持 | 支持 |
 | 原生响应或对话状态字段 | 不支持 | 支持 | 不支持 |
-| 延迟工具加载（`tools[].defer_loading`） | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 | 发往 `anthropic` 后端时支持；其他情况选择启用后完整发送工具 |
+| 延迟工具加载（`tools[].defer_loading`） | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 | 发往 `anthropic` 后端时支持，发往 `responses` 后端上的 GPT 时以 OpenAI 的形式支持；其他情况选择启用后完整发送工具 |
 | Anthropic 服务端工具、其结果块和引用 | 不支持 | 不支持 | 发往 `anthropic` 或 `anthropic-compatible` 后端时支持 |
 
 该表描述的是编解码器的表示能力，而不是模型能力。例如，某个 OpenAI 兼容服务器可以接受 Chat 请求结构，却对特定模型拒绝图像或工具。在把实际端点和模型版本加入路由池之前，请先验证它们。
@@ -335,6 +335,8 @@ Claude Code 在工具搜索和较晚连接的 MCP 服务器上使用前两种。
 - `deferred_tools`：`defer_loading` 和 `tool_reference`，不需要 beta 头。
 - `mid_conversation_changes`：除此之外还有 `tool_addition`、`tool_removal` 和 `clear_at`。没有对应的 beta 头时，Anthropic 会拒绝工具变更，因此网关必须转发客户端的 `anthropic-beta`。
 
+**Responses API 上的 GPT** 在对话第一次提到某个延迟工具的位置收到它：位于搜索结果之后，或位于提供或定义它的消息之后的一个 `additional_tools` 项中。尚未被提到的工具不会发送。因此工具列表保持不变，提示缓存也随之保留，且无需任何人接受损失。这适用于 `provider: openai` 上的 GPT-6 及之后的模型。对于网关，请在模型的 `capabilities` 中列出 `additional_tools`，但 GPT-5 除外：其中一些模型接受该项，却会拒绝下一个请求，因为其中对这类工具的调用没有命名空间。被收回的工具会离开列表，此时提示会被重新读取一次。
+
 **其他任何后端**收到的是模型此刻可以调用的工具，每个都是完整定义：对话中加入的工具位于已声明的工具之后，新的定义取代之前的定义，被收回的工具不再出现。完整发送延迟工具会消耗延迟加载本可节省的上下文，因此需要运维人员同意：
 
 - **未同意时，** Router 以 `unsupported_tools_defer_loading` 拒绝带有 `defer_loading` 的请求。如果配置中没有模型接受延迟工具，则在路由之前拒绝。Claude Code 随后会不带该字段重试，并在每次调用中发送每个工具的定义。
@@ -445,6 +447,7 @@ providers:
 | `sampling_min_p` | `min_p` |
 | `sampling_logit_bias` | `logit_bias` |
 | `end_user_id` | `user`；Messages 客户端的 `metadata.user_id` 以该字段到达 Chat 或 Responses 后端 |
+| `participant_names` | Chat 消息的 `name` |
 | `request_metadata` | `metadata` |
 | `request_storage` | `store` |
 | `prompt_cache_key` | `prompt_cache_key` |

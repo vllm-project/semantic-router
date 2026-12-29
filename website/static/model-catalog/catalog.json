@@ -189603,6 +189603,7 @@
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189656,6 +189657,7 @@
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189709,6 +189711,7 @@
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189762,6 +189765,7 @@
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -197518,6 +197522,7 @@
         "chat_template_kwargs",
         "developer_role",
         "end_user_id",
+        "participant_names",
         "prompt_cache_retention",
         "request_storage",
         "sampling_logit_bias",
@@ -197827,6 +197832,9 @@
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "additional_tools"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",

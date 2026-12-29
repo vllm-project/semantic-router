@@ -82,7 +82,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 // projectConversationChanges sends the changes a Messages client made in the
 // middle of its conversation as it made them, as far as the backend is said to
 // take them so (config.ModelParams.DeferredTools and MidConversationChanges), and
-// translated otherwise.
+// translated otherwise: for a GPT into OpenAI's own form (AdditionalTools).
 func (r *OpenAIRouter) projectConversationChanges(
 	ctx *RequestContext,
 	request llmprotocol.Request,
@@ -92,7 +92,9 @@ func (r *OpenAIRouter) projectConversationChanges(
 	var takes llmprotocol.ConversationForms
 	if r != nil && r.Config != nil {
 		params := r.Config.ModelConfig[model]
-		takes = llmprotocol.ConversationForms{DeferredTools: params.DeferredTools, Changes: params.MidConversationChanges}
+		takes = llmprotocol.ConversationForms{
+			DeferredTools: params.DeferredTools, Changes: params.MidConversationChanges, AdditionalTools: params.AdditionalTools,
+		}
 	}
 	return llmprotocol.ProjectConversationChanges(request, target, takes, r.acceptedLosses(ctx))
 }
@@ -103,7 +105,7 @@ func (r *OpenAIRouter) projectConversationChanges(
 func (r *OpenAIRouter) refuseConversationChanges(ctx *RequestContext, request llmprotocol.Request) error {
 	if r.Config != nil {
 		for _, params := range r.Config.ModelConfig {
-			if params.DeferredTools {
+			if params.DeferredTools || params.AdditionalTools {
 				return nil
 			}
 		}

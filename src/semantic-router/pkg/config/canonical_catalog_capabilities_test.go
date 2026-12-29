@@ -62,14 +62,14 @@ recipes:
 		want  []string
 	}{
 		{model: "mistral-model", want: []string{
-			"cache_isolation", "chat_template_kwargs", "developer_role", "end_user_id", "prompt_cache_retention", "request_storage",
-			"sampling_logit_bias", "sampling_min_p", "text_verbosity",
+			"cache_isolation", "chat_template_kwargs", "developer_role", "end_user_id", "participant_names", "prompt_cache_retention",
+			"request_storage", "sampling_logit_bias", "sampling_min_p", "text_verbosity",
 		}},
 		{model: "openai-model"},
 		{model: "explicit-model", want: []string{"sampling_min_p"}},
 		{model: "mistral-explicit-model", want: []string{
-			"sampling_min_p", "cache_isolation", "chat_template_kwargs", "developer_role", "end_user_id", "prompt_cache_retention",
-			"request_storage", "sampling_logit_bias", "text_verbosity",
+			"sampling_min_p", "cache_isolation", "chat_template_kwargs", "developer_role", "end_user_id", "participant_names",
+			"prompt_cache_retention", "request_storage", "sampling_logit_bias", "text_verbosity",
 		}},
 	} {
 		got := cfg.ModelConfig[test.model].UnsupportedCapabilities
@@ -217,6 +217,31 @@ recipes:
 		name, _, _ := strings.Cut(field, ":")
 		if _, err := ParseYAMLBytes([]byte(strings.Replace(document, field, name+": never", 1))); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("an unknown value: %v, want %s", err, says)
+		}
+	}
+}
+
+// A tool that joins in the middle of a conversation needs a model that takes it
+// on a provider with a place for it. Of a gateway only the operator knows.
+func TestAModelTakesAdditionalTools(t *testing.T) {
+	cfg, err := ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - {name: astra, catalog: openai/gpt-6-astra, backend_refs: [{provider: openai}]}
+    - {name: older, catalog: openai/gpt-5.6-sol, backend_refs: [{provider: openai}]}
+    - {name: elsewhere, catalog: openai/gpt-6-astra, backend_refs: [{provider: openrouter}]}
+    - {name: gateway, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: said, capabilities: [additional_tools], backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+recipes:
+  - name: default
+`))
+	if err != nil {
+		t.Fatalf("ParseYAMLBytes returned error: %v", err)
+	}
+	for model, want := range map[string]bool{"astra": true, "older": false, "elsewhere": false, "gateway": false, "said": true} {
+		if got := cfg.ModelConfig[model].AdditionalTools; got != want {
+			t.Errorf("%s: %t, want %t", model, got, want)
 		}
 	}
 }

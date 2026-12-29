@@ -15,7 +15,7 @@ func TestOnlyDeclarableCapabilitiesCanBeDeclaredUnsupported(t *testing.T) {
 	want := []string{
 		"sampling_seed", "sampling_top_k", "sampling_penalties", "repetition_penalty",
 		"sampling_min_p", "sampling_logit_bias",
-		"end_user_id", "request_metadata", "request_storage", "prompt_cache_key", "prompt_cache_retention",
+		"end_user_id", "participant_names", "request_metadata", "request_storage", "prompt_cache_key", "prompt_cache_retention",
 		"cache_isolation", "text_verbosity", "chat_template_kwargs", "developer_role",
 	}
 	if got := UnsupportedCapabilityNames(); !reflect.DeepEqual(got, want) {

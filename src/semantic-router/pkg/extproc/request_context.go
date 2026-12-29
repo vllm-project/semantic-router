@@ -204,6 +204,9 @@ type RequestContext struct {
 	// UpstreamContentType is that reply's Content-Type, which describes an
 	// error reply the Router cannot read.
 	UpstreamContentType string
+	// upstreamRetryHint is what that reply says about sending a failed request
+	// again.
+	upstreamRetryHint retryHint
 
 	// ToolResultFailed is a request-scoped fact: the live semantic request
 	// carries a structured tool-result failure (ToolResult.IsError=true).

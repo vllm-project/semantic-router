@@ -16,7 +16,7 @@ func changedRequest() Request {
 			Offered:  []string{"docs"}, Names: []string{"read", "clock", "docs"}, Blocks: 1,
 		},
 		Messages: []Message{
-			{Role: RoleUser, Content: text("Hi."), ToolChanges: []json.RawMessage{json.RawMessage(`{}`)}},
+			{Role: RoleUser, Content: text("Hi."), ToolChanges: []ToolChange{{Raw: json.RawMessage(`{}`)}}},
 			{Role: RoleSystem, Content: text("Be brief."), ClearAt: "next_user_message"},
 			{Role: RoleSystem, Content: text("Be exact.")},
 		},
@@ -114,6 +114,25 @@ func TestDeferredToolsAfterAFilter(t *testing.T) {
 		if request.Messages[0].Content[0].ToolResult.Content[0].ToolReference != "clock" {
 			t.Errorf("%s: the client's request changed", name)
 		}
+	}
+}
+
+// A tool that a message takes back is still among those the client declared, so
+// the reference that once found it stays.
+func TestAReferenceToAToolTakenBackStays(t *testing.T) {
+	declared := []Tool{{Name: "search"}, {Name: "clock", DeferLoading: true}}
+	request := Request{
+		Generation: 1, Tools: declared[:1],
+		ToolChanges: &ToolChanges{Declared: declared, Names: []string{"search"}, Blocks: 1},
+		Messages: []Message{
+			{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{
+				CallID: "call", Content: []Content{{Kind: ContentText, Text: "clock", ToolReference: "clock"}},
+			}}}, ToolChanges: []ToolChange{{Raw: json.RawMessage(`{}`)}}},
+		},
+	}
+	projected, _, err := ProjectConversationChanges(request, AnthropicMessagesV1, wholeForms, nil)
+	if err != nil || projected.Generation != 1 || projected.Messages[0].Content[0].ToolResult.Content[0].ToolReference != "clock" {
+		t.Fatalf("projected = %+v, %v", projected, err)
 	}
 }
 

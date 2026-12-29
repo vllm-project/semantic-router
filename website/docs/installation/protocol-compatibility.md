@@ -256,7 +256,7 @@ model is never passed over for one (see
 | Token logit bias (`logit_bias`) | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | Stop sequences | Supported | Not supported | Supported |
 | Native response or conversation state fields | Not supported | Supported | Not supported |
-| Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Supported toward an `anthropic` backend; elsewhere opt-in sends tools in full |
+| Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Supported toward `anthropic` backends and, in OpenAI's form, GPTs on `responses` backends; elsewhere opt-in sends tools in full |
 | Anthropic server tools, their result blocks and citations | Not supported | Not supported | Supported toward an `anthropic` or `anthropic-compatible` backend |
 
 This table describes codec representation, not model capability. For example,
@@ -552,6 +552,16 @@ connect late.
 - `mid_conversation_changes`: those, `tool_addition`, `tool_removal` and `clear_at`.
   Anthropic refuses the tool changes without their beta header, so the gateway has
   to pass on the client's `anthropic-beta`.
+
+**A GPT on the Responses API** gets a tool that waits where the conversation first
+names it: in an `additional_tools` item behind the result of the search, or behind
+the message that offers or defines it. A tool that nothing has named yet isn't sent.
+So the tool list stays the same, the cached prompt with it, and nobody has to accept
+a loss. This goes for GPT-6 and later on `provider: openai`. For a gateway, list
+`additional_tools` in the model's `capabilities`, but not for a GPT-5: several of
+them take the item and refuse the next request, in which the call of such a tool
+has no namespace. A tool that is taken back leaves the list, which has the prompt
+read anew once.
 
 **Any other backend** gets the tools the model can call at that point, each in
 full: tools added in the conversation behind the declared ones, a new definition
@@ -859,6 +869,7 @@ The list accepts these names. Any other fails at load.
 | `sampling_min_p` | `min_p` |
 | `sampling_logit_bias` | `logit_bias` |
 | `end_user_id` | `user`, as which a Messages client's `metadata.user_id` reaches a Chat or Responses backend |
+| `participant_names` | `name` of a Chat message |
 | `request_metadata` | `metadata` |
 | `request_storage` | `store` |
 | `prompt_cache_key` | `prompt_cache_key` |

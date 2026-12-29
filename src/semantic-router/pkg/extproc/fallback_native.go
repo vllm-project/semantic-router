@@ -91,7 +91,7 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	orch := r.fallbackOrchestratorForContext(ctx)
 	failure := attemptFailure{
 		status: outcome.Status, local: outcome.Local, failure: outcome.Failure,
-		body: outcome.Body, unread: outcome.BodySkipped, took: outcome.Duration,
+		hint: readRetryHint(outcome.Header.Get), took: outcome.Duration,
 	}
 	if !nativeFallbackApplies(orch, ctx) {
 		return f.retryAlone(callCtx, orch, outcome, failure), nil
@@ -99,7 +99,7 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
 	if evaluation.CanFallback && failed == nil && !totalTimeoutSpent(orch, ctx, record) &&
-		r.sameModelRetry(ctx, orch, record, failure) && waitSameModelRetry(callCtx) {
+		r.sameModelRetry(ctx, orch, record, failure) && waitSameModelRetry(callCtx, failure.wait()) {
 		if step, _, err := f.prepare(callCtx, orch, ctx.VSRSelectedCandidate); err == nil {
 			return step, nil
 		}
@@ -139,7 +139,7 @@ func (f *sessionFallback) retryAlone(callCtx context.Context, orch *fallback.Orc
 		if retriesRoutedModel(ctx, failed.model) {
 			orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, f.failedAttempt(outcome), fallbackCommitState(ctx))
 		}
-	case orch != nil && ctx.SemanticRequest != nil && r.retriesFailure(ctx, failure) && waitSameModelRetry(callCtx):
+	case orch != nil && ctx.SemanticRequest != nil && r.retriesFailure(ctx, failure) && waitSameModelRetry(callCtx, failure.wait()):
 		record, attempt := ensureFallbackRecord(orch, ctx, f.model()), f.failedAttempt(outcome)
 		attempt.Retryable = true
 		record.Attempts = append(record.Attempts, attempt)
@@ -178,7 +178,8 @@ func (f *sessionFallback) refused(callCtx context.Context, outcome routing.Outco
 
 // endAfter ends the chain after the call outcome describes. When a candidate
 // made that call, the client gets the candidate's outcome, not the primary's:
-// see failedAttemptResponse. The primary's own failure goes on as it is.
+// see failedAttemptResponse. The primary's own failure goes on as it is, and its
+// retry's with what it says about another try.
 func (f *sessionFallback) endAfter(failed *fallbackCandidate, outcome routing.Outcome) routing.FallbackStep {
 	step := f.end()
 	if failed == nil {
@@ -186,6 +187,11 @@ func (f *sessionFallback) endAfter(failed *fallbackCandidate, outcome routing.Ou
 	}
 	r, ctx := f.session.router, f.session.ctx
 	answer := r.failedAttemptResponse(ctx, failedOutcomeAttempt(failed, outcome))
+	if retriesRoutedModel(ctx, failed.model) {
+		for _, name := range retryHeaders {
+			appendImmediateResponseHeader(answer, name, outcome.Header.Get(name))
+		}
+	}
 	appendConfigVersionToImmediateResponse(answer, ctx)
 	appendRoutedResponseHeaders(answer, ctx)
 	if effect, err := routingEffect(answer); err == nil {

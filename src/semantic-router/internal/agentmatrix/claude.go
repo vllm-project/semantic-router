@@ -359,6 +359,7 @@ func (c *claudeRequest) block(block claudeBlock, role PieceKind) {
 			at := fmt.Sprintf("%s.content.%d", block.at, index)
 			if inner := object(raw); text(inner["type"]) == "tool_reference" {
 				c.prompt = append(c.prompt, c.named(at, text(inner["tool_name"])))
+				piece.Said += text(inner["tool_name"])
 				continue
 			}
 			c.only(at, object(raw), "type", "text", "source", "cache_control")

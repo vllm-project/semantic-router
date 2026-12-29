@@ -1,13 +1,15 @@
 package extproc
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemonecodec"
 )
 
 // Under the session policy's failover, a call of the routed model that failed
@@ -20,8 +22,11 @@ import (
 // back as the first failure would have, with as many candidates left.
 
 const (
-	// sameModelRetryDelay is how long the Router waits before the retry.
-	sameModelRetryDelay = 250 * time.Millisecond
+	// sameModelRetryDelay is how long the Router waits before the retry, and
+	// sameModelRetryLongest how long when the failed reply asks for it: one that
+	// asks for more gets no retry.
+	sameModelRetryDelay   = 250 * time.Millisecond
+	sameModelRetryLongest = 2 * time.Second
 	// sameModelRetryWithin is how soon a call has to fail for the retry: one
 	// that took longer would make the client wait as long again.
 	sameModelRetryWithin = 10 * time.Second
@@ -41,7 +46,7 @@ func (r *OpenAIRouter) sameModelRetry(ctx *RequestContext, orch *fallback.Orches
 		return false
 	}
 	if total := orch.Policy().TotalTimeout; total > 0 && !ctx.ProcessingStartTime.IsZero() &&
-		time.Since(ctx.ProcessingStartTime)+sameModelRetryDelay >= total {
+		time.Since(ctx.ProcessingStartTime)+failure.wait() >= total {
 		return false
 	}
 	return true
@@ -54,37 +59,63 @@ func (r *OpenAIRouter) retriesFailure(ctx *RequestContext, failure attemptFailur
 	return on && ctx.VSRSelectedCandidate != nil && failure.beforeAnswer()
 }
 
+// retryHeaders say whether and when to send a failed request again.
+var retryHeaders = []string{headers.XShouldRetry, "retry-after-ms", "retry-after"}
+
+// retryHint is what a failed reply says in its retryHeaders.
+type retryHint struct {
+	never bool
+	after time.Duration
+}
+
+// readRetryHint reads the hint as the providers' own clients do.
+func readRetryHint(header func(name string) string) retryHint {
+	hint := retryHint{never: header(headers.XShouldRetry) == "false"}
+	if ms, err := strconv.ParseUint(header("retry-after-ms"), 10, 32); err == nil {
+		hint.after = time.Duration(ms) * time.Millisecond
+		return hint
+	}
+	hint.after, _ = systemonecodec.RetryAfter(http.Header{"Retry-After": {header("retry-after")}}, time.Now())
+	return hint
+}
+
 // attemptFailure is how a failed call ended: its status, whether the gateway
-// answered for a backend that never did and why, the reply's body or that it
-// is unread, and how long the call took.
+// answered for a backend that never did and why, what the reply says about
+// another try, and how long the call took.
 type attemptFailure struct {
 	status  int
 	local   bool
 	failure string
-	body    []byte
-	unread  bool
+	hint    retryHint
 	took    time.Duration
 }
 
-// beforeAnswer reports whether the call failed soon and before any answer byte:
-// a connection the backend refused or reset, a 502, 503 or 529, which say that
-// the model could not be asked now, or another server error with an empty body.
-// One with a body is the provider's word on the request.
+// wait is how long the Router waits before it sends the call again.
+func (f attemptFailure) wait() time.Duration {
+	return max(sameModelRetryDelay, f.hint.after)
+}
+
+// beforeAnswer reports whether the call failed soon, before any answer byte, and
+// in a way that tends to pass: a connection the backend refused or reset, or a
+// 500, 502, 503 or 529, whatever its body says. The providers' own clients send
+// these again too. A reply that asks for no retry, or for a long wait, gets none.
 func (f attemptFailure) beforeAnswer() bool {
 	switch {
-	case f.took > sameModelRetryWithin:
+	case f.took > sameModelRetryWithin || f.hint.never || f.hint.after > sameModelRetryLongest:
 		return false
 	case f.local:
 		return f.failure != "" && f.failure != "timeout"
-	case f.status == http.StatusBadGateway || f.status == http.StatusServiceUnavailable || f.status == statusOverloaded:
+	}
+	switch f.status {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, statusOverloaded:
 		return true
 	}
-	return serverError(f.status) && !f.unread && len(bytes.TrimSpace(f.body)) == 0
+	return false
 }
 
-// waitSameModelRetry waits sameModelRetryDelay, unless the request ends first.
-func waitSameModelRetry(callCtx context.Context) bool {
-	timer := time.NewTimer(sameModelRetryDelay)
+// waitSameModelRetry waits before the retry, unless the request ends first.
+func waitSameModelRetry(callCtx context.Context, wait time.Duration) bool {
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-timer.C:

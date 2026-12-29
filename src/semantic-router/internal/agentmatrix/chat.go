@@ -37,8 +37,9 @@ type Strict struct {
 	Members []string
 	// Says is the refusal, with the place of the member.
 	Says string
-	// Messages says that a message is held to its members too.
-	Messages bool
+	// Messages says that a message is held to its members too, and Unnamed that
+	// it can't say who speaks.
+	Messages, Unnamed bool
 	// Follows says which roles a message can have behind one of another, nil for
 	// any. Its keys are the roles the API knows.
 	Follows map[string][]string
@@ -84,8 +85,9 @@ func OpenAIChat() Chat {
 	}
 }
 
-// Mistral is Mistral's own API. Its messages took another model's
-// reasoning_content when they were asked, although the API doesn't define it.
+// Mistral is Mistral's own API, with Mistral Large 4. When it was asked, it took
+// another model's reasoning_content, although the API doesn't define it, and
+// refused the name of who speaks.
 func Mistral() Chat {
 	return Chat{
 		Strict: Strict{
@@ -98,13 +100,16 @@ func Mistral() Chat {
 				"reasoning_effort", "repetition_penalty", "response_format", "safe_prompt", "service_tier", "stop", "stream", "stream_options",
 				"temperature", "tool_choice", "tools", "top_k", "top_logprobs", "top_p", "top_prompt_logprobs", "watermarking",
 			},
+			Unnamed: true,
 			// _validate_message_order in
 			// https://github.com/mistralai/mistral-common/blob/v1.13.1/src/mistral_common/protocol/instruct/validator.py
+			// has no system message behind a reply or a result. Large 4 took both, and
+			// followed them.
 			Follows: map[string][]string{
 				"system":    {"user", "assistant", "system"},
 				"user":      {"assistant", "system", "user"},
-				"assistant": {"assistant", "user", "tool"},
-				"tool":      {"assistant", "tool", "user"},
+				"assistant": {"assistant", "user", "tool", "system"},
+				"tool":      {"assistant", "tool", "user", "system"},
 			},
 		},
 		Together: true,
@@ -200,6 +205,9 @@ func (c *chatRequest) message(index int, message map[string]json.RawMessage) {
 		} else if index > 0 && !slices.Contains(follows[text(c.messages[index-1]["role"])], role) {
 			c.refuse("Unexpected role '%s' after role '%s' (%s)", role, text(c.messages[index-1]["role"]), at)
 		}
+	}
+	if c.Strict.Unnamed && given(message["name"]) {
+		c.refuse(c.Strict.Says, at+".name")
 	}
 	switch role {
 	case "system", "developer":
@@ -374,7 +382,7 @@ func (c *chatRequest) result(at string, index int, message map[string]json.RawMe
 	}
 }
 
-func (chat Chat) oneSystem() bool { return chat.Systems != FollowsEach || chat.Strict.Follows != nil }
+func (chat Chat) oneSystem() bool { return chat.Systems != FollowsEach }
 
 func (chat Chat) shows(x *exchange) string {
 	if chat.Reasons {
