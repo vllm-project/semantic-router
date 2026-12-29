@@ -209,6 +209,7 @@ class ImpactTests(unittest.TestCase):
                 "training",
                 "onnx-artifacts",
                 "mock-provider",
+                "client-matrix",
                 "learning-tools",
                 "harness-tools",
                 "e2e-unit",

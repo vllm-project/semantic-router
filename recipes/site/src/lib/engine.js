@@ -1,5 +1,5 @@
-// Engine mode: `vllm-sr serve <model> -e` for one decision model, its readiness check, and a
-// judgment set's request in curl, Python and TypeScript.
+// Engine mode: `vllm-sr serve <model> -e` for one decision model, its readiness check, and a request
+// that shows what it answers, in curl, Python and TypeScript.
 
 export const ENGINE_PORT = 8899;
 export const ENGINE_URL = `http://localhost:${ENGINE_PORT}`;
@@ -25,12 +25,30 @@ export function readiness(base = ENGINE_URL) {
   return `curl -s ${base}/v1/systemone/models`;
 }
 
-function requestBody(dm, judgmentSet) {
-  return { model: dm.id, ...(judgmentSet?.request || {}) };
+// One short text, and a question of each kind the model answers about it.
+const STATE = "Order A-58213 arrived with a cracked screen. Please send a new one before Friday.";
+const SIGNED = `${STATE} Jane Doe, jane.doe@example.com`;
+const QUESTIONS = [
+  ["choice", "team", {
+    instructions: "Which team should answer this message?",
+    criteria: { support: "Repairs and replacements", billing: "Payments and refunds", sales: "Prices and new orders" },
+  }],
+  ["noul", "deadline", { instructions: "Does the customer set a deadline?" }],
+  ["score", "mood", { instructions: "How upset is the customer?", criteria: ["Calm", "Annoyed", "Angry"] }],
+  ["span", "contact", { instructions: "Mark the customer's name and mail address.", criteria: ["person", "email"] }],
+];
+const EXTRACT = ["extract", "order", { instructions: "The order number" }];
+
+export function exampleRequest(dm) {
+  const asked = [
+    ...QUESTIONS.filter(([type]) => dm.questionTypes.includes(type)),
+    ...((dm.apiQuestionTypes || []).includes("extract") ? [EXTRACT] : []),
+  ];
+  return { state: dm.questionTypes.includes("span") ? SIGNED : STATE, questions: Object.fromEntries(asked.map(([type, name, q]) => [name, { type, ...q }])) };
 }
 
-export function requestExamples(dm, judgmentSet, base = ENGINE_URL) {
-  const body = requestBody(dm, judgmentSet);
+export function requestExamples(dm, base = ENGINE_URL) {
+  const body = { model: dm.id, ...exampleRequest(dm) };
   const json = JSON.stringify(body, null, 2);
   const indented = (s, pad) => s.split("\n").map((l, i) => (i ? pad + l : l)).join("\n");
   const pyLiteral = toPython(body, 1);
@@ -77,12 +95,4 @@ function toPython(value, depth = 0) {
   const entries = Object.entries(value);
   if (!entries.length) return "{}";
   return `{\n${entries.map(([k, v]) => `${inner}${JSON.stringify(k)}: ${toPython(v, depth + 1)}`).join(",\n")},\n${pad}}`;
-}
-
-export function memoryNote(dm, hw) {
-  if (!dm?.memoryGib || !hw) return null;
-  if (hw.platform === "cpu") return `Needs ${dm.memoryGib} GiB of memory or more.`;
-  return hw.perGpuGb >= dm.memoryGib
-    ? `Needs ${dm.memoryGib} GiB; fits on one ${hw.displayName} GPU (${hw.perGpuGb} GB).`
-    : `Needs ${dm.memoryGib} GiB, more than one ${hw.displayName} GPU has (${hw.perGpuGb} GB).`;
 }

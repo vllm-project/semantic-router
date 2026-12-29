@@ -1,7 +1,6 @@
 package extproc
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -96,9 +95,10 @@ func (r *OpenAIRouter) holdOn(decision *config.Decision, step config.ModelRef) (
 
 // heldToolTurn reports the hold a request takes. Protection runs with
 // hold_decision_on_tool_turns, and the request continues an active tool loop
-// of the user turn whose decision its key holds, for the same user, or is the
+// of the user turn whose decision its key holds, by the turn it counts or by
+// the tool call it answers (answersInstruction), for the same user, or is the
 // first request of a compacted conversation that carries its instruction in
-// flight again (continueCompactedConversation), or ends with a turn the
+// flight again (continueConversation), or ends with a turn the
 // agent's harness wrote (requestTurnKind); those two hold whatever their
 // turn. The decision is still the recipe's and lists the held model, which
 // can serve the request. A recipe whose rules route by tool results is
@@ -125,7 +125,7 @@ func (r *OpenAIRouter) heldToolTurn(
 		return toolTurnHold{}, false
 	}
 	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey))
-	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1 && !ctx.toolLoopAnswersHarnessTurn()) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
+	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1 && !ctx.answersInstruction(snapshot.DecisionTurn) && !ctx.toolLoopAnswersHarnessTurn()) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
 		snapshot.UserID != extractUserID(ctx) {
 		return toolTurnHold{}, false
 	}
@@ -247,8 +247,8 @@ func (r *OpenAIRouter) applyToolTurnHold(
 
 // selectHeldCandidate selects the held model among the decision's eligible
 // candidates, which stay its fallbacks, and records the hold as protection's
-// action. A held model that can no longer serve the request fails closed, as
-// an ownership lock does.
+// action. When the held model turns out not to serve the request, the hold
+// ends and the decision selects as on any turn.
 func (r *OpenAIRouter) selectHeldCandidate(
 	selCtx *selection.SelectionContext,
 	hold *toolTurnHold,
@@ -261,7 +261,8 @@ func (r *OpenAIRouter) selectHeldCandidate(
 	}
 	listed := candidateWithIdentity(filtered.CandidateModels, hold.candidate)
 	if listed == nil {
-		return nil, selectionMethodHoldDecision, fmt.Errorf("%w: held model %q cannot serve this tool turn", selection.ErrNoEligibleCandidates, hold.candidate.Model)
+		ctx.toolTurnHold = nil
+		return r.selectModelFromCandidates(filtered, hold.decision.Algorithm, ctx)
 	}
 	reasoning, reason, ladder := "router_learning protection: tool turn holds its decision", toolTurnHoldReason, headers.LadderMoveHold
 	switch {

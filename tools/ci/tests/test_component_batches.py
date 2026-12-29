@@ -227,6 +227,7 @@ class ComponentBatchTests(unittest.TestCase):
             "bench-tools": ["test-bench-tools"],
             "soak-tools": ["soak-test", "proxy-tests"],
             "mock-provider": ["test-provider-mocker"],
+            "client-matrix": ["test-client-matrix"],
             "e2e-unit": ["test-e2e-unit"],
             "training": ["torch", "training-deps", "test-training-contracts"],
         }

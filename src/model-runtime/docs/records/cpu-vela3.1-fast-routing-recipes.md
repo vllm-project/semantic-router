@@ -4,7 +4,7 @@ This record measures how long `vllm-sr/vela3.1-fast`'s decision takes on a CPU
 for each of the routing recipes' instructions. vela3.1-fast is the routing
 recipes' default decision model on a CPU. The questions are the recipes' own:
 the Agent turn reading judgment set, six choice questions per instruction in one
-System One call (`recipes/judgments/agent-turn-reading`).
+System One call ([`recipes/judgments/agent-turn-reading`](https://github.com/vllm-project/semantic-router/tree/26e2218d21ea6fd8c18a060bef9ec3bb2eec3488/recipes/judgments/agent-turn-reading)).
 
 - **Date:** 2026-12-21.
 - **Device:** 64 CPUs of a two-socket AMD EPYC 9575F (Zen 5) host, shared with
