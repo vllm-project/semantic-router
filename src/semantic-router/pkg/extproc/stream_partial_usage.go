@@ -1,5 +1,7 @@
 package extproc
 
+import "github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
+
 // recordInterruptedStreamUsage keeps the usage a stream reported before it was
 // cut short, by its client or its backend, priced and marked partial, so the
 // call is not left unpriced:
@@ -24,4 +26,30 @@ func (r *OpenAIRouter) recordInterruptedStreamUsage(ctx *RequestContext) bool {
 	}
 	r.writeRouterReplayUsageCost(ctx, replayUsage)
 	return true
+}
+
+// reportInterruptedStreamTokens debits a stream that was cut short, by its
+// client or its backend, from its rate-limit budget: the provider generated
+// what it streamed, whether or not its usage arrived. The output counts as
+// what the provider had reported or, when that is more, the estimate of what
+// it streamed, since Anthropic counts the whole output only in its last event.
+// An aborted Looper stream is debited with its calls when it settles.
+func (r *OpenAIRouter) reportInterruptedStreamTokens(ctx *RequestContext) {
+	if ctx.SemanticStreamState == nil || ctx.LooperStreamingActive {
+		return
+	}
+	usage := responseUsageFromSemanticUsage(ctx.SemanticStreamState.usage)
+	if usage.invalid {
+		usage = responseUsageMetrics{}
+	}
+	r.debitTokenBudget(ctx, usage.promptTokens, max(usage.completionTokens, estimateStreamedOutputTokens(ctx.SemanticStreamState)))
+}
+
+func (r *OpenAIRouter) debitTokenBudget(ctx *RequestContext, promptTokens, outputTokens int) {
+	if r.RateLimiter == nil || ctx.RateLimitCtx == nil || promptTokens+outputTokens <= 0 {
+		return
+	}
+	r.RateLimiter.Report(*ctx.RateLimitCtx, ratelimit.TokenUsage{
+		InputTokens: promptTokens, OutputTokens: outputTokens, TotalTokens: promptTokens + outputTokens,
+	})
 }

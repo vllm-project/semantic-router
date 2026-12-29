@@ -185,6 +185,7 @@ func (r *OpenAIRouter) handleProcessReceiveError(ctx *RequestContext, err error)
 		// idempotent and empty usage stays non-attributable.
 		recordSessionTurnOutcome(ctx, responseUsageMetrics{})
 		r.recordInterruptedStreamUsage(ctx)
+		r.reportInterruptedStreamTokens(ctx)
 		logging.Debugf("Streaming response aborted before completion, will not cache")
 	}
 	r.recordHeldStreamOverMessageLimit(ctx, err)
@@ -226,13 +227,14 @@ func (r *OpenAIRouter) settleAbortedLooperStreamingUsage(ctx *RequestContext, er
 		recordSessionTurnOutcome(ctx, responseUsageMetrics{})
 	}
 
-	if estimated := estimateAbortedLooperOutputTokens(ctx.SemanticStreamState); estimated > 0 {
+	if estimated := estimateStreamedOutputTokens(ctx.SemanticStreamState); estimated > 0 {
 		ctx.LooperAuditedOutputTokens += estimated
 	}
 
 	promptTokens := int(ctx.LooperIntermediateUsage.PromptTokens)
 	completionTokens := int(ctx.LooperIntermediateUsage.CompletionTokens) + ctx.LooperAuditedOutputTokens
 	totalTokens := promptTokens + completionTokens
+	r.debitTokenBudget(ctx, promptTokens, completionTokens)
 
 	if ctx.RouterReplayID != "" {
 		r.updateRouterReplayUsageCost(ctx, routerreplay.UsageCost{
