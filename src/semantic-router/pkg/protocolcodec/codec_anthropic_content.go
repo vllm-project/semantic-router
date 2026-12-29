@@ -669,6 +669,9 @@ func encodeAnthropicBaseRequest(request llmprotocol.Request) (anthropicRequestWi
 			wire.Thinking = &anthropicThinkingWire{Type: "adaptive", Display: request.ReasoningDisplay}
 		}
 	}
+	if behavior := request.ReasoningPrefixMismatch; behavior != "" && wire.Thinking != nil {
+		wire.Thinking.BlockBinding = &anthropicBlockBindingWire{PrefixMismatchBehavior: behavior}
+	}
 	if userID := request.EndUserID; userID != "" {
 		wire.Metadata = &anthropicMetadataWire{UserID: userID}
 	}

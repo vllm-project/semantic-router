@@ -154,9 +154,18 @@ type anthropicToolChoiceWire struct {
 }
 
 type anthropicThinkingWire struct {
-	Type         string `json:"type"`
-	BudgetTokens *int64 `json:"budget_tokens,omitempty"`
-	Display      string `json:"display,omitempty"`
+	Type         string                     `json:"type"`
+	BudgetTokens *int64                     `json:"budget_tokens,omitempty"`
+	Display      string                     `json:"display,omitempty"`
+	BlockBinding *anthropicBlockBindingWire `json:"block_binding,omitempty"`
+}
+
+// anthropicBlockBindingWire says what Anthropic does with a thinking block
+// whose system prompt, tools or earlier messages are not what they were when
+// the block was written. The client's anthropic-beta header turns it on.
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
+type anthropicBlockBindingWire struct {
+	PrefixMismatchBehavior string `json:"prefix_mismatch_behavior,omitempty"`
 }
 
 type anthropicOutputConfigWire struct {
@@ -332,11 +341,11 @@ func decodeAnthropicThinking(thinking *anthropicThinkingWire, request *llmprotoc
 		request.ReasoningBudgetTokens = llmprotocol.Int64(*thinking.BudgetTokens)
 		request.ReasoningDisplay = thinking.Display
 	case "disabled":
-		if thinking.BudgetTokens != nil || thinking.Display != "" {
+		if thinking.BudgetTokens != nil || thinking.Display != "" || thinking.BlockBinding != nil {
 			return llmprotocol.NewError(
 				llmprotocol.ErrorInvalidRequest,
 				"invalid_disabled_thinking",
-				"disabled Anthropic thinking cannot include budget_tokens or display",
+				"disabled Anthropic thinking cannot include budget_tokens, display or block_binding",
 				nil,
 			)
 		}
@@ -364,6 +373,9 @@ func decodeAnthropicThinking(thinking *anthropicThinkingWire, request *llmprotoc
 			llmprotocol.ErrorUnsupportedFeature, "unsupported_thinking_mode",
 			"Anthropic thinking mode is unsupported", nil,
 		)
+	}
+	if thinking.BlockBinding != nil {
+		request.ReasoningPrefixMismatch = thinking.BlockBinding.PrefixMismatchBehavior
 	}
 	return nil
 }

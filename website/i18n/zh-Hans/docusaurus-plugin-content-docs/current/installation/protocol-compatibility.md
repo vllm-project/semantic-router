@@ -246,6 +246,7 @@ Messages 客户端经由 `anthropic` 后端流式读取推理时，仍按后端�
 | `thinking.type: adaptive` | 应用后端模型的默认推理行为；保留 `output_config.effort`。 |
 | `thinking.display: omitted` | 从翻译后的响应中移除推理内容，包括流式输出。输出上限被推理用尽的回答会以没有内容块和 `max_tokens` 停止原因返回，无论非流式还是流式。 |
 | `thinking.display: summarized` 或 `updates`（Claude Code 会发送这些值） | 后端的推理以 thinking 形式返回，与不设置 display 时相同，因为 Router 无法对它做摘要。当模型有推理家族且决策没有关闭推理时，`x-vsr-warnings` 为 `thinking.display` 报告一条 `approximated` 诊断。 |
+| `thinking.block_binding` | 省略，因为只有 Anthropic 会把 thinking 与它所在的对话绑定。`x-vsr-warnings` 为 `thinking.block_binding` 报告一条 `dropped` 诊断。 |
 | `thinking.type: disabled` | 需要配置的推理家族和有效的后端推理关闭控制。无论决策如何选择，后端都在关闭推理的情况下运行，`x-vsr-trace` 的 `reasoning` 成员为 `off`。 |
 | `keep: all` 的 `context_management` 编辑 `clear_thinking_20251015` | 被省略，因为它没有效果。会改变历史的编辑会被拒绝。 |
 | 发往 Responses 后端的 `cache_control` 边界 | 被省略，因为 Responses 无法表示它们。提示词和工具结果仍会派发，`x-vsr-warnings` 为 `cache_control` 报告一条 `dropped` 诊断。 |
@@ -330,6 +331,10 @@ providers:
 - **会被报告。** `x-vsr-warnings` 为 `tools.defer_loading` 报告一条 `dropped` 诊断。
 
 `tool_addition` 块（Claude Code 在对话中途某个延迟工具变为可用时，把它放在一条 `role: "system"` 消息中）会把它定义的工具加入请求的工具，位于已声明的工具之后，每个名称只加一次，适用于每种后端格式。该 system 消息保留其他块，不含其他内容的消息会被省略。
+
+### 前文发生变化的 thinking {#thinking-whose-prefix-changed}
+
+如果系统提示、工具或更早的消息与某个 thinking 块写成时不同，Claude Opus 5.6、Sonnet 5.6 和 Fable 5.2 会拒绝这个块。客户端可以用 `thinking.block_binding.prefix_mismatch_behavior: drop_block` 和 beta 请求头 `thinking-binding-controls-2026-08-01` 请 Anthropic 省略这样的块，OpenCode 对这些模型就是这样做的。Router 会把两者都带给 Anthropic 自己的 API（`provider: anthropic`），以及在 `capabilities` 中列出 `thinking_block_binding` 的模型。网关可能会拒绝带有这个字段的请求，因此其他 Messages 后端收到的请求不带它，`x-vsr-warnings` 为 `thinking.block_binding` 报告一条 `dropped` 诊断。参见 Anthropic 关于[前缀检查](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)的页面。
 
 ### Auto 模式的分类器上下文 {#auto-modes-classifier-context}
 

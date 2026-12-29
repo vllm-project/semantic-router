@@ -15,6 +15,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 // A fallback attempt the Router sends itself carries the client headers its
@@ -84,4 +85,31 @@ func TestFallbackAttemptCarriesOnlyTheForwardedClientHeaders(t *testing.T) {
 	cfg.ProviderProfiles["prof-openai"] = config.ProviderProfile{Type: "openai", BaseURL: server.URL}
 	sent, _ = attempt(map[string]string{"x-other": "client-only"})
 	require.Empty(t, sent.Values("X-User-Id"), "nothing is sent for a header the client did not send")
+}
+
+// A Messages client names its API version and beta features in headers, and
+// the body of a call the Router makes for its request uses them too. Only a
+// Messages backend reads them, and a header of the backend's own stays.
+func TestAMessagesClientsFeaturesReachTheCallsTheRouterMakes(t *testing.T) {
+	client := map[string]string{"Anthropic-Version": "2023-06-01", "anthropic-beta": "context-management-2025-06-27,thinking-binding-controls-2026-08-01"}
+	both := map[string]string{"anthropic-version": "2023-06-01", "anthropic-beta": client["anthropic-beta"]}
+	for name, test := range map[string]struct {
+		source, target llmprotocol.WireFormat
+		static, want   map[string]string
+	}{
+		"Messages to Messages": {llmprotocol.AnthropicMessagesV1, llmprotocol.AnthropicMessagesV1, nil, both},
+		"the backend sets its version": {
+			llmprotocol.AnthropicMessagesV1, llmprotocol.AnthropicMessagesV1, map[string]string{"Anthropic-Version": "2024-10-22"},
+			map[string]string{"Anthropic-Version": "2024-10-22", "anthropic-beta": client["anthropic-beta"]},
+		},
+		"Messages to Chat": {llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, nil, map[string]string{}},
+		"Chat to Messages": {llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, nil, map[string]string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := &RequestContext{SourceFormat: test.source, Headers: client}
+			dispatch := &providerDispatch{targetFormat: test.target, profile: &config.ProviderProfile{ExtraHeaders: test.static}}
+			require.Equal(t, test.want, fallbackRequestHeaders(ctx, dispatch, nil))
+			require.Len(t, dispatch.profile.ExtraHeaders, len(test.static), "the profile's own headers stay as they are")
+		})
+	}
 }

@@ -113,6 +113,10 @@ type ModelParams struct {
 	// ThoughtSignatures says that they put a thought signature in a tool call's
 	// extra_content, as Gemini does, and need it back with the call.
 	ThoughtSignatures bool `yaml:"-" json:"-"`
+	// ThinkingBlockBinding says that they take thinking.block_binding, which
+	// Anthropic's own API does. A gateway in front of a Claude can refuse a
+	// request that has it.
+	ThinkingBlockBinding bool `yaml:"-" json:"-"`
 	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
 	// empty when the card names none.
 	Publisher string `yaml:"-" json:"-"`

@@ -340,7 +340,7 @@ recipes:
 
 ### 在回退尝试中携带客户端请求头 {#carry-client-headers-on-a-fallback-attempt}
 
-在 Envoy 之后，第一次尝试经由 Envoy 发出，带着客户端的请求头。回退尝试是 Router 自己发起的调用，只携带后端的 `headers` 和凭据。要让某个客户端请求头也透传过去，例如上游网关据以归属用量的 `x-user-id`，请把它列在 `forward_request_headers` 中：
+在 Envoy 之后，第一次尝试经由 Envoy 发出，带着客户端的请求头。回退尝试是 Router 自己发起的调用，只携带后端的 `headers` 和凭据；从 Messages 客户端发往 Messages 后端时，还会带上说明如何解读请求体的 `anthropic-version` 和 `anthropic-beta`。要让其他客户端请求头也透传过去，例如上游网关据以归属用量的 `x-user-id`，请把它列在 `forward_request_headers` 中：
 
 ```yaml
 global:

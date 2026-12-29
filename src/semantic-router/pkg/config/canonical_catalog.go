@@ -173,13 +173,18 @@ func appendEffectiveProviderBinding(
 	return nil
 }
 
-// takesExtension reports whether a backend takes an extension of its API: its
-// provider's catalog entry or the model lists the capability, or the model is of
-// the family the extension comes from. A gateway in front of such a model can
-// name it as it likes, but hardly without the family's name.
+// declares reports whether a backend is said to take an extension of its API:
+// its provider's catalog entry or the model lists the capability.
+func declares(capability string, effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
+	return slices.Contains(effective.Provider.Definition.Capabilities, capability) || slices.Contains(params.Capabilities, capability)
+}
+
+// takesExtension reports whether a backend takes an extension that came with a
+// family of models: it is declared, or the model is of the family. A gateway in
+// front of such a model can name it as it likes, but hardly without the family's
+// name.
 func takesExtension(capability, family string, effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
-	return slices.Contains(effective.Provider.Definition.Capabilities, capability) || slices.Contains(params.Capabilities, capability) ||
-		strings.Contains(strings.ToLower(effective.Binding.ModelID), family)
+	return declares(capability, effective, params) || strings.Contains(strings.ToLower(effective.Binding.ModelID), family)
 }
 
 func applyBindingAPIFormat(modelAlias string, bindingIndex int, protocol string, params *ModelParams) error {
@@ -212,6 +217,7 @@ func applyBindingMetadata(
 	}
 	params.CacheDirectives = takesExtension("cache_directives", "claude", effective, *params) || strings.EqualFold(params.Publisher, "Anthropic")
 	params.ThoughtSignatures = takesExtension("thought_signatures", "gemini", effective, *params)
+	params.ThinkingBlockBinding = declares("thinking_block_binding", effective, *params)
 	params.ExternalModelIDs[providerID] = binding.ModelID
 	if params.HubRepo == "" && effective.Provider.Definition.SupportTier == selfHostedSupportTier {
 		params.HubRepo = hubRepoID(binding.ModelID)

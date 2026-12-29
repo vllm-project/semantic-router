@@ -50,8 +50,10 @@ identity; those are embedded build metadata.
   evaluations and is not listed or selectable. Credential-bearing headers are forbidden here.
   A provider's `capabilities` declares what its API takes beyond its protocol:
   `cache_directives` for Anthropic's `cache_control` markers in a Chat
-  Completions request, and `thought_signatures` for the signature Gemini puts in
-  a tool call's `extra_content` and needs back. Other providers receive neither.
+  Completions request, `thinking_block_binding` for `thinking.block_binding` in a
+  Messages request, and `thought_signatures` for the signature Gemini puts in a
+  tool call's `extra_content` and needs back. Other providers receive none of
+  them.
   A provider's `unsupported_capabilities` declares request fields or roles its
   API cannot accept; models using it inherit those defaults, which their own
   `unsupported_capabilities` list can extend.

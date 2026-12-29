@@ -715,9 +715,11 @@ started, switches the next turn, but is not asked again.
 
 Behind Envoy, the first attempt goes through Envoy with the client's
 headers. A fallback attempt is a call the Router makes itself, and it carries
-only the backend's `headers` and its credential. To pass a client header
-through as well, such as the `x-user-id` an upstream gateway attributes usage
-by, list it in `forward_request_headers`:
+only the backend's `headers` and its credential, and from a Messages client to a
+Messages backend the `anthropic-version` and `anthropic-beta` that say how to
+read the body. To pass another client header through as well, such as the
+`x-user-id` an upstream gateway attributes usage by, list it in
+`forward_request_headers`:
 
 ```yaml
 global:
