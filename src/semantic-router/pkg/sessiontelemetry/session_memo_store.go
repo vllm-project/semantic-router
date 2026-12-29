@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
 // RouterSessionMemoStore keeps what a Router remembers of the replies it
@@ -38,7 +36,7 @@ func PutSessionMemo(name, key string, value []byte, ttl time.Duration) (failed b
 	}
 	defer release()
 	if err := store.PutMemo(name, key, value, ttl); err != nil {
-		logging.ComponentWarnEvent("router", "session_memo_write_failed", map[string]interface{}{"memo": name, "error": err.Error()})
+		warnStoreFailed("session_memo_write_failed", err, map[string]interface{}{"memo": name})
 		return true
 	}
 	return false
@@ -63,7 +61,7 @@ func KeepSessionMemo(name, key string, value []byte, since time.Time, ttl time.D
 		return false
 	}
 	if err := keeper.KeepMemo(name, key, value, since, ttl); err != nil {
-		logging.ComponentWarnEvent("router", "session_memo_keep_failed", map[string]interface{}{"memo": name, "error": err.Error()})
+		warnStoreFailed("session_memo_keep_failed", err, map[string]interface{}{"memo": name})
 		return true
 	}
 	return false
@@ -84,7 +82,7 @@ func ReplaceSessionMemo(name, key string, expected, value []byte, ttl time.Durat
 		return
 	}
 	if err := replacer.ReplaceMemo(name, key, expected, value, ttl); err != nil {
-		logging.ComponentWarnEvent("router", "session_memo_replace_failed", map[string]interface{}{"memo": name, "error": err.Error()})
+		warnStoreFailed("session_memo_replace_failed", err, map[string]interface{}{"memo": name})
 	}
 }
 
@@ -107,7 +105,7 @@ func LookupSessionMemo(name, key string, ttl time.Duration) (value []byte, found
 	defer release()
 	value, found, err := store.GetMemo(name, key, ttl)
 	if err != nil {
-		logging.ComponentWarnEvent("router", "session_memo_read_failed", map[string]interface{}{"memo": name, "error": err.Error()})
+		warnStoreFailed("session_memo_read_failed", err, map[string]interface{}{"memo": name})
 		return nil, false, false
 	}
 	return value, found, true
@@ -122,7 +120,7 @@ func DropSessionMemo(name, key string, since time.Time) {
 	}
 	defer release()
 	if err := store.DropMemo(name, key, since); err != nil {
-		logging.ComponentWarnEvent("router", "session_memo_drop_failed", map[string]interface{}{"memo": name, "error": err.Error()})
+		warnStoreFailed("session_memo_drop_failed", err, map[string]interface{}{"memo": name})
 	}
 }
 
