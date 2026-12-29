@@ -33,38 +33,42 @@ import (
 // signature.
 var routerReasoningSigners = newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
 
-const (
-	// reasoningMadeFirst stands for the block before when the model had none
-	// of its own in view.
-	reasoningMadeFirst = "first"
-	// reasoningRecordMinTTL keeps the record of a block for a day after its
-	// last use at least. The client sends the block for as long as it keeps
-	// the conversation, which people leave overnight.
-	reasoningRecordMinTTL = 24 * time.Hour
-)
+// reasoningMadeFirst stands for the block before when the model had none of its
+// own in view.
+const reasoningMadeFirst = "first"
 
 func resetReasoningSignersForTesting() {
 	routerReasoningSigners = newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
 }
 
 // reasoningSignature is the opaque part of a signed block of reasoning: a
-// thinking block's signature, a redacted block's data, or a typed detail's
-// signature or encrypted data. It is "" for unsigned reasoning and any other
-// content.
+// thinking block's signature, sealed for a Chat client or not, a redacted
+// block's data, or a typed detail's signature or encrypted data. It is "" for
+// unsigned reasoning and any other content, and for OpenAI's encrypted
+// reasoning, sealed or not: a Responses backend leaves out what its model can't
+// use, keeps what another model of the family wrote, and refuses an item whose
+// reasoning is missing.
+// https://developers.openai.com/api/docs/guides/reasoning#reasoning-item-removal-across-requests
 func reasoningSignature(content llmprotocol.Content) string {
-	if content.Kind != llmprotocol.ContentReasoning {
+	if content.Kind != llmprotocol.ContentReasoning || isSealed(content.Signature) {
 		return ""
 	}
 	if content.Signature != "" {
 		return content.Signature
 	}
-	if detail := content.ReasoningDetail; detail != nil {
-		if detail.Signature.Value != "" {
-			return detail.Signature.Value
+	detail := content.ReasoningDetail
+	switch {
+	case detail == nil || llmprotocol.IsResponsesReasoning(detail):
+		return ""
+	case llmprotocol.IsSealedReasoning(detail):
+		if thought, _ := openThought(detail.Data.Value, ""); thought != nil {
+			return thought.Signature
 		}
-		return detail.Data.Value
+		return ""
+	case detail.Signature.Value != "":
+		return detail.Signature.Value
 	}
-	return ""
+	return detail.Data.Value
 }
 
 func reasoningSignatureKey(signature string) string {
@@ -75,18 +79,21 @@ func reasoningSignatureKey(signature string) string {
 // reasoningRecord is what a session's record of reasoning says for one model.
 type reasoningRecord struct {
 	scope, model string
+	scopes       []string // where a reply is recorded
 	ttl          time.Duration
 	now          time.Time
 }
 
 // reasoningRecordFor is false for a request without a session or a model.
 func (r *OpenAIRouter) reasoningRecordFor(ctx *RequestContext, model string) (reasoningRecord, bool) {
-	record := reasoningRecord{scope: sessionMemoScope(ctx), model: model, ttl: max(r.sessionMemoTTL(), reasoningRecordMinTTL), now: time.Now()}
+	record := reasoningRecord{scope: sessionMemoScope(ctx), scopes: sessionMemoScopes(ctx), model: model, ttl: r.sessionMemoTTL(), now: time.Now()}
 	return record, record.scope != "" && model != ""
 }
 
 func (record reasoningRecord) put(id, before string) {
-	routerReasoningSigners.put(sessionMemoKey{scope: record.scope, id: id}, before, record.model, record.ttl, record.now)
+	for _, scope := range record.scopes {
+		routerReasoningSigners.put(sessionMemoKey{scope: scope, id: id}, before, record.model, record.ttl, record.now)
+	}
 }
 
 // read returns what the model wrote id after, "" when the session does not
@@ -114,16 +121,19 @@ func unsignedPartID(ctx *RequestContext, content llmprotocol.Content) string {
 // recordReasoningSigners remembers model as the signer of the signed reasoning
 // in a reply the session's client receives, and which block of its own came
 // before each. A reply that ends without a signature is remembered by its last
-// part.
+// part, and a Responses client's items by their ids (item_ids.go).
 func (r *OpenAIRouter) recordReasoningSigners(ctx *RequestContext, response *llmprotocol.Response, model string) {
 	record, ok := r.reasoningRecordFor(ctx, model)
 	if !ok || response == nil {
 		return
 	}
-	inView := record.lastInView(ctx)
+	inView, ids := record.lastInView(ctx), recordsItemIDs(ctx)
 	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
 		before, end := inView, ""
 		for _, item := range items {
+			if ids && item.ID != "" {
+				record.put(itemIDKey(item.ID), "")
+			}
 			for _, content := range item.Content {
 				signature := reasoningSignature(content)
 				if signature == "" {
@@ -151,7 +161,10 @@ func (record reasoningRecord) lastInView(ctx *RequestContext) string {
 	if format, _ := responseWireFormats(ctx); format != llmprotocol.AnthropicMessagesV1 || ctx.responseGroundingRequest == nil {
 		return ""
 	}
-	messages := ctx.responseGroundingRequest.Messages
+	return record.newestOwn(ctx.responseGroundingRequest.Messages)
+}
+
+func (record reasoningRecord) newestOwn(messages []llmprotocol.Message) string {
 	newest := newestReply(messages)
 	for index, message := range slices.Backward(messages) {
 		for _, content := range slices.Backward(message.Content) {
@@ -183,23 +196,26 @@ func (r *OpenAIRouter) walkReasoning(ctx *RequestContext, messages []llmprotocol
 	walk := reasoningWalk{
 		record: record, turn: turnInProgress(messages), newest: newestReply(messages), binds: target == llmprotocol.AnthropicMessagesV1,
 	}
-	if !walk.binds {
-		return walk
-	}
-	for _, message := range slices.Backward(messages[walk.newest:]) {
-		if parts := message.Content; message.Role == llmprotocol.RoleAssistant && len(parts) > 0 {
-			if id := unsignedPartID(ctx, parts[len(parts)-1]); id != "" {
-				walk.before, _ = record.read(id, true)
-			}
-			break
-		}
+	if id := endOfNewestReply(ctx, messages); walk.binds && id != "" {
+		walk.before, _ = record.read(id, true)
 	}
 	return walk
 }
 
+// endOfNewestReply is the unsignedPartID of the last part of the history's
+// newest reply.
+func endOfNewestReply(ctx *RequestContext, messages []llmprotocol.Message) string {
+	for _, message := range slices.Backward(messages[newestReply(messages):]) {
+		if parts := message.Content; message.Role == llmprotocol.RoleAssistant && len(parts) > 0 {
+			return unsignedPartID(ctx, parts[len(parts)-1])
+		}
+	}
+	return ""
+}
+
 // leavesOut reports whether the model does not get content back: reasoning of
-// an earlier turn that another model signed, or of its own that was not in
-// view when it wrote something later in the history.
+// an earlier turn that another model signed, or of its own that was not in view
+// when it wrote something later in the history.
 func (walk *reasoningWalk) leavesOut(index int, content llmprotocol.Content) bool {
 	signature := reasoningSignature(content)
 	if signature == "" {
@@ -218,21 +234,28 @@ func (walk *reasoningWalk) leavesOut(index int, content llmprotocol.Content) boo
 }
 
 // projectReasoningSigners sends model the request without the signed reasoning
-// it does not take back. An assistant turn left with no content goes too.
+// it does not take back.
 func (r *OpenAIRouter) projectReasoningSigners(ctx *RequestContext, request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
 	record, ok := r.reasoningRecordFor(ctx, model)
 	if !ok {
 		return request
 	}
-	var messages []llmprotocol.Message
 	walk := r.walkReasoning(ctx, request.Messages, record, target)
+	return withoutReplyContent(request, walk.leavesOut)
+}
+
+// withoutReplyContent is the request without what leavesOut says of the
+// replies in it, which it asks from the newest content to the oldest. An
+// assistant turn left with no content goes too.
+func withoutReplyContent(request llmprotocol.Request, leavesOut func(index int, content llmprotocol.Content) bool) llmprotocol.Request {
+	var messages []llmprotocol.Message
 	for index, message := range slices.Backward(request.Messages) {
 		if message.Role != llmprotocol.RoleAssistant {
 			continue
 		}
 		contents := message.Content
 		for position, content := range slices.Backward(message.Content) {
-			if !walk.leavesOut(index, content) {
+			if !leavesOut(index, content) {
 				continue
 			}
 			if len(contents) == len(message.Content) {

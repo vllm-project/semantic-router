@@ -1,3 +1,8 @@
+export function formatMinutesSeconds(seconds: number): string {
+  const rounded = Math.round(seconds)
+  return `${Math.floor(rounded / 60)}m ${rounded % 60}s`
+}
+
 export function formatDateTime(value?: string | null, fallback = '-'): string {
   if (!value) return fallback
 

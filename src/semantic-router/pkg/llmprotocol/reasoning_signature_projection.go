@@ -50,8 +50,8 @@ func ProjectReasoningSignatures(request Request, target WireFormat) (Request, Di
 // model. Anthropic takes a thinking block back only with the signature its
 // model made, and an Anthropic-compatible gateway answers one without it with
 // an empty 500, so the call, and every fallback to a Messages backend, would
-// fail. A message left with no content goes too. Other targets get the
-// request as it is.
+// fail. A message left with no content goes too, but not one that sets an
+// effort. Other targets get the request as it is.
 func ProjectUnsignedReasoning(request Request, target WireFormat) (Request, Diagnostics) {
 	if target != AnthropicMessagesV1 {
 		return request, nil
@@ -70,7 +70,7 @@ func ProjectUnsignedReasoning(request Request, target WireFormat) (Request, Diag
 		return request, nil
 	}
 	projected := request
-	projected.Messages = slices.DeleteFunc(messages, func(message Message) bool { return len(message.Content) == 0 })
+	projected.Messages = slices.DeleteFunc(messages, func(message Message) bool { return len(message.Content) == 0 && message.ReasoningEffort == "" })
 	projected.Generation++ // The source envelope still carries the reasoning.
 	return projected, Diagnostics{{
 		Source: request.Trusted.SourceFormat,

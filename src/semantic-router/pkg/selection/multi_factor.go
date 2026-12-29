@@ -140,6 +140,9 @@ type MultiFactorSelector struct {
 	getLoad     func(model string) float64
 	getTPOT     func(model string, percentile int) (float64, bool)
 	getTTFT     func(model string, percentile int) (float64, bool)
+
+	runtimeLoadUnknown         func(model string) bool
+	runtimeLoadRankingDisabled bool
 }
 
 // NewMultiFactorSelector builds a selector with the given config and the
@@ -266,6 +269,8 @@ func (s *MultiFactorSelector) selectWithinSLO(
 	if len(kept) == 0 {
 		return noCandidates(selCtx, "quality_evidence", qualityExcluded)
 	}
+	restoreRuntimeLoadRanking := s.applyRuntimeLoadRanking(kept)
+	defer restoreRuntimeLoadRanking()
 	applied := estimated != nil
 	if applied {
 		applyEstimatedSignals(signals, estimated)
@@ -646,7 +651,7 @@ func exceedsCostPer1M(pricing config.ModelPricing, selCtx *SelectionContext, cei
 
 func modelPricingConfigured(pricing config.ModelPricing) bool {
 	return strings.TrimSpace(pricing.Currency) != "" || pricing.PromptPer1M != 0 ||
-		pricing.CompletionPer1M != 0 || pricing.CachedInputPer1M != 0 || pricing.CacheWritePer1M != nil ||
+		pricing.CompletionPer1M != 0 || pricing.CachedInputPer1M != nil || pricing.CacheWritePer1M != nil ||
 		pricing.CacheWrite1hPer1M != nil
 }
 

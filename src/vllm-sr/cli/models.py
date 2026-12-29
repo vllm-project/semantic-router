@@ -2473,7 +2473,9 @@ class ModelPricing(BaseModel):
 
     currency: Optional[str] = Field(default="USD", pattern=r"^[A-Z]{3}$")
     prompt_per_1m: Optional[float] = Field(default=0.0, ge=0, allow_inf_nan=False)
-    cached_input_per_1m: Optional[float] = Field(default=0.0, ge=0, allow_inf_nan=False)
+    cached_input_per_1m: Optional[float] = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
     cache_write_per_1m: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     cache_write_1h_per_1m: Optional[float] = Field(
         default=None, ge=0, allow_inf_nan=False
@@ -3061,8 +3063,41 @@ class Model(ModelFacts):
         default=None,
         description="Request capabilities the model's backends reject: optional "
         "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
-        "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
-        "Router leaves out of this model's requests, or developer_role.",
+        "repetition_penalty, sampling_min_p, sampling_logit_bias) and options no "
+        "answer depends on (end_user_id, participant_names, request_metadata, "
+        "request_storage, prompt_cache_key, prompt_cache_retention, cache_isolation, "
+        "text_verbosity, chat_template_kwargs), which the Router leaves out of this "
+        "model's requests, or developer_role.",
+    )
+    reasoning_history: Optional[Literal["accepted", "refused", "required"]] = Field(
+        default=None,
+        description="What the model's Chat Completions backends do with the "
+        "reasoning of earlier replies in reasoning_content: accepted, refused "
+        "or required; omitted, the provider's catalog entry says it, else accepted.",
+    )
+    system_messages: Optional[Literal["anywhere", "first"]] = Field(
+        default=None,
+        description="What the model's Chat Completions and Responses backends do "
+        "with a system message that is not the first message: anywhere follows it "
+        "where it stands, first reads one system message alone; omitted, the "
+        "provider's catalog entry says it, else messages[].role in "
+        "allow_lossy_translation decides.",
+    )
+    reasoning_efforts: Optional[
+        List[Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]]
+    ] = Field(
+        default=None,
+        description="The efforts the model's backends take when they refuse any "
+        "other: the Router sends the one nearest to what a client or a decision "
+        "asks for, the higher of two, and the lowest for none. It needs no reasoning "
+        "family.",
+    )
+    sealed_reasoning: Optional[List[Literal["messages", "chat"]]] = Field(
+        default=None,
+        description="The client APIs whose clients carry the model's encrypted or "
+        "signed reasoning for it, sealed in a field that they send back as they got "
+        "it, so that the model has it in the next step of a tool loop: messages for a "
+        "GPT, chat for a GPT or a Claude. Omitted, none does.",
     )
     max_tools: Optional[int] = Field(
         default=None,

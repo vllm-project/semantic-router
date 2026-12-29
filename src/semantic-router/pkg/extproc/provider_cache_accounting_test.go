@@ -44,7 +44,7 @@ func tieredProviderCacheResponses(t *testing.T) (llmprotocol.Response, llmprotoc
 func TestProviderCacheAccountingBufferedStreamingReplay(t *testing.T) {
 	buffered, streamed := tieredProviderCacheResponses(t)
 	write, write1h := 4.0, 8.0
-	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CacheWritePer1M: &write, CacheWrite1hPer1M: &write1h, CompletionPer1M: 10}
+	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: extprocFloat64Ptr(1), CacheWritePer1M: &write, CacheWrite1hPer1M: &write1h, CompletionPer1M: 10}
 	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{"claude": {Pricing: pricing}}}}}
 	var previous *store.ProviderCacheAccounting
 	for i, response := range []llmprotocol.Response{buffered, streamed} {
@@ -147,7 +147,7 @@ func TestProviderCacheAccountingEvidence(t *testing.T) {
 		return llmprotocol.TokenCount{Value: llmprotocol.Int64(value), Provenance: llmprotocol.UsageAuthoritative}
 	}
 	complete := llmprotocol.Usage{State: llmprotocol.UsageAvailable, InputTotal: count(100), InputCacheRead: count(20), InputCacheWrite: count(30), OutputTotal: count(2)}
-	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CompletionPer1M: 10}
+	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: extprocFloat64Ptr(1), CompletionPer1M: 10}
 	for _, test := range []struct {
 		name   string
 		change func(*llmprotocol.Usage)
@@ -195,7 +195,7 @@ func TestProviderCacheAccountingOmittedForRouterCacheHit(t *testing.T) {
 		return llmprotocol.TokenCount{Value: llmprotocol.Int64(value), Provenance: llmprotocol.UsageAuthoritative}
 	}
 	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
-		"claude": {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CompletionPer1M: 10}},
+		"claude": {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: extprocFloat64Ptr(1), CompletionPer1M: 10}},
 	}}}}
 	ctx := replayCostContext("claude", "claude")
 	ctx.SemanticResponse = &llmprotocol.Response{Usage: llmprotocol.Usage{
@@ -263,7 +263,7 @@ func TestProviderCacheWriteTierEvidence(t *testing.T) {
 
 func TestProviderCacheWritesWithoutTierCountAsUnknown(t *testing.T) {
 	write, write1h := 4.0, 8.0
-	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 1, CacheWritePer1M: &write, CacheWrite1hPer1M: &write1h, CompletionPer1M: 10}
+	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: extprocFloat64Ptr(1), CacheWritePer1M: &write, CacheWrite1hPer1M: &write1h, CompletionPer1M: 10}
 	chat := func(details string) string {
 		return `{"id":"chatcmpl-writes","object":"chat.completion","created":1,"model":"gpt","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":2,"total_tokens":102,"prompt_tokens_details":` + details + `}}`
 	}

@@ -422,7 +422,33 @@ would follow timing noise), but never more than one forward does in 0.3 s
 memory holds. It logs the chosen values and their source, and `engine_args`
 reports them.
 
-The batcher (`scheduler/batching.py`) plans the rows of every queued request
+Decision 3.0 vision models with per-question states can preserve the released
+image batches for online requests. For example, use this entry in the file
+passed to `vllm-srun serve --models models.yaml`.
+
+```yaml
+models:
+  - model: vllm-sr/d3-mini
+    max_num_seqs: 8
+    max_num_batched_tokens: 4096
+    options:
+      strict_image_batches: true
+```
+
+This family option defaults to false. With it enabled, each request with
+images and no video keeps its own forwards in question order, up to eight
+questions per forward. The vision tower reads one image set per row, so the
+feature cache distinguishes the number of copies. This can use more memory
+and reduce batching across requests. If any released forward exceeds the
+serving row limit or the effective padded token budget (including the media
+lane limit), the whole request returns HTTP 413 `request_too_large` before
+any forward runs. This also applies when the `batch_invariant` probe detects
+different answers across batch sizes and lowers the serving row limit to one.
+Text and video batching and the startup golden check
+remain unchanged. This controls batch shapes, with no guarantee of identical
+floating-point answers across devices or kernels.
+
+By default the batcher (`scheduler/batching.py`) plans the rows of every queued request
 together (`coalesced`), one lane at a time (`LoadedModel.lane`; Decision 3.0:
 text rows and rows that read media), with a token budget per lane
 (`coalesced_token_budget(lane)`). Padded forwards take rows longest first; a
@@ -947,7 +973,11 @@ layers follow the package's `layer_types`, so a pruned backbone (d3-edge keeps
 12 of d3-lite's 24 layers, whose `full_attention_interval` no longer describes
 them) loads as it is. The FP32 readout scores the question's codes at the last
 position, and the answer is the softmax over them at the package temperature.
-A request's questions run in request order, eight per forward.
+A request's questions run in request order, eight per forward. A text forward
+that the batcher merges across requests (the default) pads its width to a
+multiple of 32 tokens when the padded shape replays a captured graph or the
+graph cache can still capture it, so prompts of nearby lengths share one graph
+([`decision3-buckets.md`](records/decision3-buckets.md)).
 
 A request's `images` (base64 PNG, JPEG or WebP data URLs) are decoded by PIL
 and processed as the Transformers 5.17 torchvision `Qwen2VLImageProcessor`
@@ -1153,7 +1183,17 @@ different requests together instead, rows of one length class per forward,
 while a request's own calls stay apart, so a request alone still runs the
 released forwards. A CPU keeps the calls apart here too: it gains no
 throughput, and two long rows in one forward need their dense masks together
-in host memory. The padded
+in host memory. Each input's `cache_key` hashes its call's network and limits
+and every input of the call (their token IDs and readout positions), since a
+call's rows pad together: a request repeated whole, such as a guard state an
+agent's tool loop sends again at each step, is answered from the result
+cache. Adding or removing a question changes the key of every other question
+in its call, so those miss. The call is also each input's `cache_group`: if
+any of its inputs was evicted, the whole call runs again, with the same
+padding; if that run expires, the inputs still cached keep their cached
+results. A request over the scheduler's batch limits
+(`max_num_batched_tokens`, `max_num_seqs`) can still split differently when
+only some of its calls run again. The padded
 layout passes the modeling code's additive float masks, so the forwards are
 bit-identical to the package's on a CPU ([record](records/vela3-parity.md)).
 The CPU never holds those masks at `[rows, 1, width, width]`: global layers
@@ -1210,9 +1250,11 @@ rows and `base(x)` itself on the others, so a forward with every adapter off
 is the base's. Fused layers call each gated Linear, so they keep the gate. Its
 graphs are captured per adapter and number of its rows (every adapter off
 included) and read the gated rows from device buffers each replay rewrites;
-d3-turbo's branched forwards, which run with every adapter off, replay their own.
-On a noncausal base (d3-lite, -mini and -flash), a span pass is a forward of the
-base's own layout, so its windows replay these graphs too.
+d3-turbo's branched forwards, which run with every adapter off, replay their own,
+and so do its noncausal forwards (vela3-turbo's replay rows and span windows),
+under the noncausal masks. On a noncausal base (d3-lite, -mini and -flash), a
+span pass is a forward of the base's own layout, so its windows replay these
+graphs too.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |
@@ -2078,7 +2120,7 @@ hardware, with the records in `docs/records/<workstream>-*`. The techniques:
 
 | Where | Technique | Records |
 | --- | --- | --- |
-| Decision models | exact-shape HIP / CUDA graphs with host-built masks (and, on CUDA only, of Vela 2.0's forest forward), bit-exact fused Triton kernels (FP32 and BF16 streams on gfx942 and gfx1201), lean LoRA, shared-context trees (prefix plus GDN state hand-off), cross-request batching, pinned kernel choices, the 2 GiB guard; Decision 1.0 encoders keep one graph set and one reduced copy per layer stack | `rocm-mi325x-*`, `rocm-mi300x-fused.md` (each fast path on and off), `rocm-gfx1201-fused.md`, `cuda-vela-forest-graphs.md`, `decision1-performance.md`, `vela2-performance.md`, `decision3-graphs.md` |
+| Decision models | exact-shape HIP / CUDA graphs with host-built masks (and, on CUDA only, of Vela 2.0's forest forward), bit-exact fused Triton kernels (FP32 and BF16 streams on gfx942 and gfx1201), lean LoRA, shared-context trees (prefix plus GDN state hand-off), cross-request batching, pinned kernel choices, the 2 GiB guard; Decision 1.0 encoders keep one graph set and one reduced copy per layer stack | `rocm-mi325x-*`, `rocm-mi300x-fused.md` (each fast path on and off), `rocm-gfx1201-fused.md`, `cuda-vela-forest-graphs.md`, `decision1-performance.md`, `vela2-performance.md`, `decision3-graphs.md`, `decision3-buckets.md` |
 | Runtime core | one bundled call per request and process; a bundle's tasks for one model as one job group (one forward for every head reading the same input); per-model content-hash result cache; shortest-expected-finish scheduling that answers each job when its own batches ran and lets short requests run between the windows of a long one (section 9); package files verified in parallel | `router-latency-cpu.md` |
 | Encoders | packed (varlen) attention in length groups; banded local attention for long rows (from 1,024 tokens on CPU, 2,048 on GPU); oneDNN pre-packed FP32 linears on the CPU reference path, batch-invariant as probed at load, so concurrent requests merge without a window; power-of-two LoRA scalings folded into the B factor at load (bit-exact, one kernel less per adapter layer); dynamic cross-request batching (the default); encoder graphs per shape bucket on GPU, replayed only when padding stays small; a fused gfx942 rotary kernel; reduced copies in merged forwards only where the records show no decision changed (CPU `float32-packed` for Decision 1.0 Kai, Lex and Route and the Vela 2.0 0.3B; BF16 and int8 measured and refused elsewhere); Omni's four towers on the CPU's one OpenMP team, with NumPy's OpenBLAS on one thread; per-hardware kernel registry | `vela1-performance.md`, `embed-performance.md`, `decision1-performance.md`, `vela2-performance.md` |
 | Router | parallel signal goroutines with one `/v1/bundle` per request stage and runtime process; a per-deployment result cache; independent deployment/replica workers with a stable CPU thread budget; deadlines and fail-open; pure-Go keyword scoring and model selectors (AVX2 / FMA and NEON dot kernels with a pure-Go fallback) | `router-latency-cpu.md` (historical process layout), `router-latency-rocm.md`, `stores-algorithms.md`, `stores-consumers.md` |

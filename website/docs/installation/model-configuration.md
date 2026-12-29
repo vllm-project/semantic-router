@@ -90,7 +90,9 @@ recognized capability declarations beside them.
 A model without any recognized capability declaration retains protocol-only
 compatibility. For an annotated model, a protocol that can encode a request
 does not override missing task capabilities. When no eligible decision model
-can serve the requested task, the Router returns `unsupported_capability`.
+can serve the requested task, the Router returns `unsupported_capability`. An
+image that an agent's tool brought is
+[no reason for that](protocol-compatibility#images-a-model-cant-read).
 
 ## Configure Models in the Dashboard
 
@@ -465,22 +467,31 @@ global:
   refusal waits for the check after the decision. When one replaces the
   client's system prompt or drops its tools (a tool policy of `none`), the
   request is refused only if it is still beyond the band without them.
-- **The output limit.** The check after the decision holds the input beside
-  the request's output limit (`max_tokens`, `max_completion_tokens` or
-  `max_output_tokens`). A request it refuses for that limit goes to a
-  candidate with a wider window, as above. On a request it sends on, a limit
-  the window cannot hold beside the counted input is lowered to what it
-  holds: the window, less `margin` of it, less the count. Each backend gets
-  its own: the decision's choice, each fallback candidate, the second call
-  for a filtered stream and a shadow. A limit is never raised, and stays as
-  sent when fewer than 1,024 tokens would remain. Toward Messages, an enabled
-  thinking budget comes down in proportion, to stay below the limit as
-  Anthropic requires. The client reads `protocol;action=approximated` in
-  `x-vsr-warnings`, under its own field's name, and the log says
-  `output_limit_fitted`. A request that carries media, or that lets the
-  backend truncate its input, keeps its limit. A proxy count more than
-  `margin` low still overruns the window, and the backend's refusal reaches
-  the client as before.
+- **The output limit.** A limit (`max_tokens`, `max_completion_tokens` or
+  `max_output_tokens`) is no demand for that many tokens. The check after the
+  decision refuses a request only when its input leaves no room for an answer:
+  4,096 tokens, or the limit itself or an eighth of the window where that is
+  less. Otherwise a limit that the window cannot hold beside the input comes
+  down to what it holds: the window, less `margin` of it, less the count. One
+  that comes down to more than 32,768 tokens leaves room for `proxy_margin`
+  too. Each backend gets its own: the decision's choice, each fallback
+  candidate, the second call for a filtered stream and a shadow. A limit is
+  never raised, and one that may still fit stays as sent when less than that
+  room seems left. Toward Messages, an enabled thinking budget comes down in
+  proportion, to stay below the limit as Anthropic requires. Images and files,
+  which the Router cannot count, lower a limit by their estimate. A request
+  that lets the backend truncate its input keeps its limit, unless that is as
+  large as the window, and a decision that compresses the prompt to fit makes
+  room for the whole limit. A proxy count can still be too low, and the
+  backend's refusal then reaches the client as before.
+- **Who serves a large limit.** The decision's choice when its window holds the
+  client's whole limit, else the first of its other models whose window does.
+  When none does, the request stays on the decision's choice with a lower
+  limit, and a tool loop stays on its model. A limit that only the decision
+  sets (`request_params.default_max_tokens`) moves no request to another model.
+  A client that set the limit reads `protocol;action=approximated` in
+  `x-vsr-warnings`, under its own field's name. The log says
+  `output_limit_fitted`, and Router Replay records the limit that was sent.
 - **What decided.** Each model's check is logged once per request as
   `context_window_checked`, with the kind of count (`exact` or `proxy`), its
   band and the verdict (`fits`, `in_band` or `exceeds`), and counted in
@@ -491,7 +502,9 @@ global:
   `llm_context_window_wait_seconds` records: about zero.
 - **Without a count.** A request with media is never refused for its length.
   Its token estimate still steers it away from a candidate whose window looks
-  too small, and when it rules out every candidate, the widest ones stay.
+  too small, and when it rules out every candidate, the widest ones stay. It
+  never moves a tool loop off
+  [the model the loop is held on](../tutorials/learning/protection#guards).
 
 The token estimate learns a bytes-per-token ratio from the prompt usage
 backends report. That ratio places a request in a recipe's
@@ -571,8 +584,8 @@ recipes:
 | `total_timeout` | `30s` | Time from the start of the request in which another candidate is tried. A candidate gets at most what is left, and none starts after it runs out. |
 | `per_attempt_timeout` | `10s` | Time for each candidate after the first. It cannot exceed `total_timeout`. |
 | `retryable_status_codes` | `[502, 503, 504]` | Statuses that move on to the next candidate. |
-| `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. Global and recipe policies only. |
-| `circuit_breaker.min_distinct_sessions` | `2` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. `1` opens the breaker on any streak, whichever sessions it came from. |
+| `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. A configuration reload that leaves the backends and these settings as they are keeps the breaker's state. Global and recipe policies only. |
+| `circuit_breaker.min_distinct_sessions` | `2` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. One session id sent by two users counts as two if their requests carry the user ID header (`global.services.authz.identity.user_id_header`, `x-authz-user-id` by default). A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. `1` opens the breaker on any streak, whichever sessions it came from. |
 | `forward_request_headers` | none | Client request headers that a fallback attempt the Router sends itself copies; see [Carry client headers on a fallback attempt](#carry-client-headers-on-a-fallback-attempt). Global and recipe policies only. |
 
 The default timeouts suit calls that answer in seconds. A candidate that runs
@@ -713,9 +726,11 @@ started, switches the next turn, but is not asked again.
 
 Behind Envoy, the first attempt goes through Envoy with the client's
 headers. A fallback attempt is a call the Router makes itself, and it carries
-only the backend's `headers` and its credential. To pass a client header
-through as well, such as the `x-user-id` an upstream gateway attributes usage
-by, list it in `forward_request_headers`:
+only the backend's `headers` and its credential, and from a Messages client to a
+Messages backend the `anthropic-version` and `anthropic-beta` that say how to
+read the body. To pass another client header through as well, such as the
+`x-user-id` an upstream gateway attributes usage by, list it in
+`forward_request_headers`:
 
 ```yaml
 global:

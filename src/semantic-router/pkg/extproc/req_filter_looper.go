@@ -729,6 +729,7 @@ func (r *OpenAIRouter) buildLooperRequest(
 		"streaming":        streaming,
 		"response_api":     isResponseAPIRequest(reqCtx),
 	})
+	reqCtx.routeOutputLimit = request.Sampling.MaxOutputTokens == nil
 	if _, err := r.applyDispatchRequestParams(request, reqCtx); err != nil {
 		return nil, r.createErrorResponse(400, "Invalid request parameter policy")
 	}
@@ -911,6 +912,7 @@ func looperResponseUsageMetrics(usage looper.TokenUsage) responseUsageMetrics {
 		cachedPromptTokensReported: usage.CachedInputTokens > 0,
 		cacheWriteTokens:           int(usage.CacheWriteTokens),
 		cacheWriteTokensReported:   usage.CacheWriteTokens > 0,
+		cacheCountsAggregated:      true,
 		completionTokens:           int(usage.CompletionTokens),
 		completionTokensReported:   true,
 		totalTokens:                int(usage.TotalTokens),
