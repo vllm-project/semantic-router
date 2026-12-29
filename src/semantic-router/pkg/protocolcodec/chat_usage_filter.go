@@ -36,6 +36,9 @@ type ChatUsageStreamFilter struct {
 	// toolCallID gives the id the client receives for a provider's tool-call
 	// id; nil leaves every id as the provider sent it.
 	toolCallID func(string) string
+	// toolIndexes numbers the tool calls a provider streams without an index,
+	// as the neutral stream reads them. OpenAI's SDKs refuse such a call.
+	toolIndexes chatToolIndexAssigner
 }
 
 // SetToolCallIDMapper rewrites each streamed tool-call id to the one mapper
@@ -145,7 +148,7 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 			evidence = &chatFrameEvidence{}
 		}
 		filtered, keep, hasData, terminal, err := filterChatUsageFrame(
-			frame, filter.framer.limit, first, filter.stripUsage, filter.seenFinish, filter.publicModel, evidence, filter.toolCallID, &filter.answer,
+			frame, filter.framer.limit, first, filter.stripUsage, filter.seenFinish, filter.publicModel, evidence, filter.toolCallID, &filter.answer, &filter.toolIndexes,
 		)
 		filter.frames++
 		if errors.Is(err, errChatUpstreamErrorFrame) {
@@ -305,7 +308,7 @@ func chatUsageCompletionTokens(raw json.RawMessage) *int64 {
 
 func filterChatUsageFrame(
 	frame []byte, limit int, first, stripUsage bool, seenFinish map[int]bool, publicModel string, evidence *chatFrameEvidence,
-	toolCallID func(string) string, answer *answerSeparator,
+	toolCallID func(string) string, answer *answerSeparator, toolIndexes *chatToolIndexAssigner,
 ) ([]byte, bool, bool, bool, error) {
 	parsed, err := parseSSEFrameAtPosition(frame, limit, first)
 	if err != nil {
@@ -349,6 +352,11 @@ func filterChatUsageFrame(
 			return nil, false, true, false, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
 		}
 	}
+	numbered, err := toolIndexes.number(parsed.Data, choices)
+	if err != nil {
+		return nil, false, true, false, err
+	}
+	changed = changed || numbered
 	for index, rawChoice := range choices {
 		choice, removed, choiceErr := removeChatJSONFields(rawChoice, "native_finish_reason")
 		if choiceErr != nil {
@@ -630,6 +638,26 @@ func normalizeChatMistralDeltaChoice(rawChoice json.RawMessage, policy llmprotoc
 // renameChatChoiceToolCallIDs gives each tool call of a stream choice's delta
 // the id rename returns. The choice's other members keep their values.
 func renameChatChoiceToolCallIDs(rawChoice json.RawMessage, rename func(string) string) (json.RawMessage, bool, error) {
+	return rewriteChatChoiceToolCalls(rawChoice, func(_ int, call map[string]json.RawMessage) (bool, error) {
+		var id string
+		if rawID, ok := call["id"]; !ok || json.Unmarshal(rawID, &id) != nil || id == "" {
+			return false, nil
+		}
+		next := rename(id)
+		if next == id {
+			return false, nil
+		}
+		encoded, err := json.Marshal(next)
+		call["id"] = encoded
+		return true, err
+	})
+}
+
+// rewriteChatChoiceToolCalls has rewrite change the tool calls of a stream
+// choice's delta, given their positions in it, and reports whether one changed.
+func rewriteChatChoiceToolCalls(
+	rawChoice json.RawMessage, rewrite func(position int, call map[string]json.RawMessage) (bool, error),
+) (json.RawMessage, bool, error) {
 	invalid := func(err error) error {
 		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
 	}
@@ -653,22 +681,15 @@ func renameChatChoiceToolCallIDs(rawChoice json.RawMessage, rename func(string) 
 	if err := json.Unmarshal(rawCalls, &calls); err != nil {
 		return nil, false, invalid(err)
 	}
-	renamed := false
-	for _, call := range calls {
-		var id string
-		if rawID, ok := call["id"]; !ok || json.Unmarshal(rawID, &id) != nil || id == "" {
-			continue
+	changed := false
+	for position, call := range calls {
+		rewritten, err := rewrite(position, call)
+		if err != nil {
+			return nil, false, err
 		}
-		if next := rename(id); next != id {
-			encoded, err := json.Marshal(next)
-			if err != nil {
-				return nil, false, err
-			}
-			call["id"] = encoded
-			renamed = true
-		}
+		changed = changed || rewritten
 	}
-	if !renamed {
+	if !changed {
 		return rawChoice, false, nil
 	}
 	var err error
