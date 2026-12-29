@@ -74,7 +74,7 @@ func (s *InMemoryStore) Store(ctx context.Context, memory *Memory) error {
 		memory.CreatedAt = time.Now()
 	}
 
-	s.memories[memory.ID] = memory
+	s.memories[memory.ID] = cloneMemory(memory)
 	logging.Debugf("InMemoryStore: stored memory id=%s, type=%s, user=%s", memory.ID, memory.Type, memory.UserID)
 	return nil
 }
@@ -129,7 +129,7 @@ func (s *InMemoryStore) Retrieve(ctx context.Context, opts RetrieveOptions) ([]*
 		}
 
 		results = append(results, &RetrieveResult{
-			Memory: mem,
+			Memory: cloneMemory(mem),
 			Score:  similarity,
 		})
 	}
@@ -189,9 +189,13 @@ func (s *InMemoryStore) List(ctx context.Context, opts ListOptions) (*ListResult
 	}
 	sortMemoriesForList(matching)
 	page := pageMemories(matching, offset, limit)
+	clonedPage := make([]*Memory, len(page))
+	for i, mem := range page {
+		clonedPage[i] = cloneMemory(mem)
+	}
 
 	return &ListResult{
-		Memories: page,
+		Memories: clonedPage,
 		Total:    len(matching),
 		Limit:    limit,
 		Offset:   offset,
