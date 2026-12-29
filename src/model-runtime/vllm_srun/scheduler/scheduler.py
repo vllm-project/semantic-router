@@ -422,6 +422,7 @@ class Scheduler:
         futures: list[Future[Results[Any]]] = [Future() for _ in item_lists]
         pending = []
         enqueued = time.monotonic()
+        strict = getattr(self.model, "strict_batches", None)
         with self._lock:
             self._groups += 1
             group = self._groups if len(item_lists) > 1 else None
@@ -436,6 +437,7 @@ class Scheduler:
                 group=group,
                 reference=reference,
                 alone=alone,
+                strict=not reference and callable(strict) and strict(items),
             )
             lanes: dict[str, int] = {}
             for item in items:
@@ -537,6 +539,7 @@ class Scheduler:
             if all(
                 not pending.started
                 and not pending.job.reference
+                and not pending.job.strict
                 and batches[id(pending)] == 1
                 for pending in entry.owners
             ):
@@ -605,11 +608,11 @@ class Scheduler:
     def _waits(self, pending: _Pending) -> bool:
         """Whether a queued job waits for the batching window before it is planned."""
         job = pending.job
-        return self.batcher.coalesces and not job.reference and not job.alone
+        return self.batcher.coalesces and not (job.reference or job.strict or job.alone)
 
     def _plan(self, taken: list[_Pending]) -> None:
         now = time.monotonic()
-        by_kind: dict[bool, list[_Pending]] = {}
+        by_kind: dict[bool | Future[Results[Any]], list[_Pending]] = {}
         for pending in taken:
             if pending.future.done():
                 continue
@@ -622,15 +625,18 @@ class Scheduler:
                 tokens * self._token_cost.get(lane, INITIAL_TOKEN_COST)
                 for lane, tokens in pending.lanes.items()
             )
-            by_kind.setdefault(pending.job.reference, []).append(pending)
-        for references, group in by_kind.items():
+            # Rejecting one strict request must never fail its queued neighbours.
+            job = pending.job
+            kind = pending.future if job.strict else job.reference
+            by_kind.setdefault(kind, []).append(pending)
+        for group in by_kind.values():
             owners = {id(pending.job): pending for pending in group}
             jobs = [pending.job for pending in group]
             budget = self.model.forward_token_budget()
             try:
                 batches = (
                     reference(self.model, jobs, budget)
-                    if references
+                    if jobs[0].reference
                     else self.batcher.plan(jobs, budget)
                 )
             except Exception as exc:
@@ -724,6 +730,11 @@ class Scheduler:
         runnable = []
         for entry in sorted(self._ready):
             if entry.finish >= paused.finish:
+                continue
+            # A strict entry has one owner and one released batch. Keep a
+            # small tail behind earlier batches that cannot run in a pause.
+            owner = entry.owners[0]
+            if owner.job.strict and owner.remaining != len(entry.batch.parts[0][1]):
                 continue
             owners = {id(pending.job): pending for pending in entry.owners}
             batches = entry.batch.sub or (entry.batch,)

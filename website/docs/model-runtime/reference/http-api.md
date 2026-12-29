@@ -190,6 +190,10 @@ Span offsets count Unicode code points, end exclusive.
 model declares them. With `return_meta`, `meta.representation` identifies the
 vector space, so you can keep vectors of different settings apart.
 
+Images are base64 PNG, JPEG or WebP data URLs; animated images are refused. A
+URL without `;base64` fails the request with 400; undecodable content gets
+`invalid_input` in its own `data` entry.
+
 ## Rerank
 
 Start a worker with the reranker under the name used by the request:

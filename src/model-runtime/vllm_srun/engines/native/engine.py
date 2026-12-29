@@ -541,6 +541,11 @@ class NativeEngineModel(EngineModel):
     def replays_graphs(self) -> bool:
         return self.graphs is not None or self.stage_graphs is not None
 
+    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
+        return self.graphs is not None and self.graphs.admits(
+            (rows, width, padded), rows * width
+        )
+
     @property
     def approximate_kernels(self) -> bool:
         return any(
@@ -1881,8 +1886,8 @@ class NativeEngineModel(EngineModel):
         with torch.inference_mode(), self.autocast():
             if batch.images is not None:
                 hidden = self._forward_images(batch, input_ids, attention_mask, padded)
-            elif batch.noncausal:
-                # A noncausal request runs eager: the graphs and fast masks hold the model's own layout.
+            elif batch.noncausal and not self.noncausal:
+                # A noncausal request on another layout runs eager: the graphs and fast masks hold the model's own.
                 hidden = self._forward_noncausal(input_ids, attention_mask, padded)
             elif self.graphs is not None:
                 hidden = self.graphs(input_ids, attention_mask, batch.lengths)

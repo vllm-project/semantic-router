@@ -291,7 +291,7 @@ func (e *engine) Respond(ctx context.Context, plan *Plan, resp *UpstreamResponse
 	}
 	if streamed {
 		out := clientResponse(header, nil)
-		out.Stream = &bodyStream{session: session, upstream: resp.Body, buf: make([]byte, 32<<10)}
+		out.Stream = &bodyStream{ctx: ctx, session: session, upstream: resp.Body, buf: make([]byte, 32<<10)}
 		return out, nil
 	}
 
@@ -364,29 +364,27 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 // headers have been forwarded. Header mutations in these effects are ignored,
 // as Envoy ignores them after the headers are sent.
 type bodyStream struct {
-	session     Session
-	upstream    io.Reader
-	buf         []byte
-	upstreamEOF bool
-	done        bool
+	ctx      context.Context
+	session  Session
+	upstream io.Reader
+	buf      []byte
+	// end is why the upstream body ended: io.EOF, or what cut it off.
+	end  error
+	done bool
 }
 
 func (s *bodyStream) Next() ([]byte, error) {
 	for !s.done {
-		if s.upstreamEOF {
+		if s.end != nil {
 			s.done = true
-			out, err := s.process(nil, true)
+			out, err := s.finish()
 			if err != nil || len(out) > 0 {
 				return out, err
 			}
 			break
 		}
-		n, readErr := s.upstream.Read(s.buf)
-		if errors.Is(readErr, io.EOF) {
-			s.upstreamEOF = true
-		} else if readErr != nil {
-			return nil, readErr
-		}
+		var n int
+		n, s.end = s.upstream.Read(s.buf)
 		if n == 0 {
 			continue
 		}
@@ -398,8 +396,32 @@ func (s *bodyStream) Next() ([]byte, error) {
 	return nil, io.EOF
 }
 
+// finish is the last the client gets once the upstream body ended. A body that
+// broke off ends with what the session says of it, so that half an answer does
+// not pass for a whole one, or else with the error, on which the gateway breaks
+// the client's connection; that is also what a client that left gets.
+func (s *bodyStream) finish() ([]byte, error) {
+	if errors.Is(s.end, io.EOF) {
+		return s.process(nil, true)
+	}
+	cut, ok := s.session.(CutBodySession)
+	if !ok || s.ctx.Err() != nil {
+		return nil, s.end
+	}
+	out, err := s.apply(nil, func() (*Effect, error) { return cut.ResponseStreamCut(s.end) })
+	if err == nil && len(out) == 0 {
+		return nil, s.end
+	}
+	return out, err
+}
+
 func (s *bodyStream) process(chunk []byte, endOfStream bool) ([]byte, error) {
-	effect, err := s.session.ResponseBody(chunk, endOfStream)
+	return s.apply(chunk, func() (*Effect, error) { return s.session.ResponseBody(chunk, endOfStream) })
+}
+
+// apply is what the client gets of chunk after a phase's effect on it.
+func (s *bodyStream) apply(chunk []byte, phase func() (*Effect, error)) ([]byte, error) {
+	effect, err := phase()
 	if err != nil {
 		return nil, err
 	}

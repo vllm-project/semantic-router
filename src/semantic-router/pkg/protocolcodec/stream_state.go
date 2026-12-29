@@ -49,9 +49,6 @@ type streamState struct {
 	// cutToolArgumentsEvidence names those arguments by length and shape for the
 	// rejection log; the payload itself is not kept
 	cutToolArgumentsEvidence error
-	// the streamed arguments a close replaced when a stream ended mid-call,
-	// kept for the encoders that already sent the fragments as deltas
-	closedToolArguments map[int]string
 }
 
 // appendStreamUnknownFields reports each unknown upstream member once per

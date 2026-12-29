@@ -151,6 +151,10 @@ func (r *OpenAIRouter) finalizeResponsePolicy(
 	plan.commit()
 	if plan.blocked == nil {
 		if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+			// The client gets 503 here, so the replay records 503, the body it
+			// got and a failed lifecycle instead of the success above.
+			r.failAnsweredRouterReplay(ctx, http.StatusServiceUnavailable,
+				unavailable.GetImmediateResponse().GetBody(), "response_store_unavailable")
 			return unavailable, plan.finalBody, nil
 		}
 	}
@@ -246,7 +250,9 @@ func (r *OpenAIRouter) prepareResponsePolicy(
 		r.scheduleSemanticResponseMemoryStore(ctx, memoryResponse)
 		addResponseCostHeaders(ctx, response)
 		r.persistResponseObject(ctx)
-		r.attachRouterReplayResponse(ctx, plan.finalBody, true)
+		// A buffered turn whose store write failed records the 503 that
+		// replaces the answer. A held stream still releases its answer.
+		r.attachRouterReplayResponse(ctx, plan.finalBody, ctx.IsStreamingResponse || ctx.ResponseObjectState == nil || ctx.ResponseObjectState.PersistenceErr == nil)
 	}
 	return plan
 }

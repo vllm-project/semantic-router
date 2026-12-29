@@ -21,13 +21,12 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
-// conversationHold holds tool turns under scope conversation, as AutoMix runs
-// protection.
+// conversationHold holds tool turns under scope conversation.
 const conversationHold = "{enabled: true, scope: conversation, hold_decision_on_tool_turns: true}"
 
 // harnessClient is how an agent's Chat Completions calls name it: the
-// headers AutoMix forwards with them, the system prompt they open with, and
-// any other members of their body.
+// headers that come with them, the system prompt they open with, and any
+// other members of their body.
 type harnessClient struct {
 	headers map[string]string
 	system  string
