@@ -80,7 +80,7 @@ The FP8 and INT4 packages are served the same way.
 - **Questions:** `choice`, `noul` and `score`, up to 64 a request. It has no
   images, videos or extension types such as `box` and `span`; ask the model
   runtime for those.
-- **GPU:** one. It was checked on one MI300X, and not yet on an NVIDIA GPU.
+- **GPU:** one. Its record is from one MI300X.
 - **Speed:** on AMD GPUs vLLM keeps no prefix cache for this model, so every
   question reads the state again. The model runtime reads it once a request and
   was faster on one MI300X.

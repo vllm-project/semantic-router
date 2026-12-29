@@ -46,7 +46,7 @@ class MobiusStrategy(strategies.SlotLMStrategy):  # type: ignore[misc]
         model = context.engine_client.model_config
         decision = model.hf_config.mobius_decision
         self.modalities: frozenset[str] = frozenset()
-        self.max_model_len = model.max_model_len
+        self.max_model_len = int(model.max_model_len)
         self.temperatures = read_temperatures(decision.get("temperature"))
         self.listed = QuestionList.of(decision.get("question_list"), False)
         if self.listed.groups:
@@ -71,10 +71,21 @@ class MobiusStrategy(strategies.SlotLMStrategy):  # type: ignore[misc]
     def prompts(
         self, state: str, questions: Sequence[dict[str, Any]]
     ) -> tuple[list[int], list[list[int]]]:
-        """The state's tokens, and each question's behind it. A request of more than the package lists has no list."""
-        listed = questions if len(questions) <= self.listed.most else []
-        rows = self.encoder.rows(state, questions, self.encoder.listed(listed))
+        """The state's tokens, and each question's behind it.
+
+        The state lists the questions, unless they are more than the package
+        lists or the list would take a prompt past what the model reads.
+        """
+        lists = [questions, []] if len(questions) <= self.listed.most else [[]]
+        for listed in lists:
+            rows = self.encoder.rows(state, questions, self.encoder.listed(listed))
+            if self.fits(rows.state, max(rows.blocks, key=len)):
+                break
         return list(rows.state), rows.blocks
+
+    def fits(self, prefix: Sequence[int], block: Sequence[int]) -> bool:
+        """Whether a prompt leaves room for the one token its read samples."""
+        return len(prefix) + len(block) < self.max_model_len
 
     async def read(
         self,
@@ -102,8 +113,7 @@ class MobiusStrategy(strategies.SlotLMStrategy):  # type: ignore[misc]
         plain = [asked(question) for question in questions]
         prefix, blocks = self.prompts(state, plain)
         for question, block in zip(questions, blocks, strict=True):
-            # The read samples one token, so the prompt leaves room for it.
-            if len(prefix) + len(block) >= self.max_model_len:
+            if not self.fits(prefix, block):
                 raise strategies.StructuredDecisionError(
                     f"question {question.id!r}: the prompt has {len(prefix) + len(block)} tokens, which with "
                     f"the answer exceeds max_model_len={self.max_model_len}; nothing is truncated"

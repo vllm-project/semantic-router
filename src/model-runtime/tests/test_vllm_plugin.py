@@ -5,6 +5,7 @@ Against vLLM itself: ``docs/records/rocm-mobius-1-flash-vllm.md``.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import sys
@@ -168,8 +169,11 @@ def vllm(monkeypatch):
             "ReadStrategy": ReadStrategy,
             "SlotLMStrategy": SlotLMStrategy,
             "StructuredDecisionError": ValueError,
+            "PREFIX_LM_LEN": "prefix_len",
+            "prefix_lm_salt": lambda prefix, salt: salt,
+            "tokens_input": lambda tokens, cache_salt: tokens,
         },
-        "vllm.sampling_params": {"SamplingParams": object},
+        "vllm.sampling_params": {"SamplingParams": SimpleNamespace},
         "vllm.model_executor.models": {},
         "vllm.model_executor.models.config": {
             "MODELS_CONFIG_MAP": {},
@@ -240,19 +244,23 @@ def question(kind, options, instructions="Which one?", raw=None):
     )
 
 
-def test_the_prompt_and_the_answers_are_the_runtime_s(vllm, tmp_path):
-    root = write_qwen_fixture(tmp_path / "flash")
-    decision = json.loads((root / "decision_config.json").read_text())
+def strategy_of(root, max_model_len=512):
     module = importlib.import_module("vllm_srun.vllm_plugin.strategy")
+    decision = json.loads((root / "decision_config.json").read_text())
     model = SimpleNamespace(
         hf_config=SimpleNamespace(mobius_decision=decision),
-        max_model_len=512,
+        max_model_len=max_model_len,
         model=str(root),
         tokenizer=None,
         tokenizer_revision=None,
     )
     context = SimpleNamespace(engine_client=SimpleNamespace(model_config=model))
-    strategy = module.MobiusStrategy(context)
+    return module, module.MobiusStrategy(context), decision
+
+
+def test_the_prompt_and_the_answers_are_the_runtime_s(vllm, tmp_path):
+    root = write_qwen_fixture(tmp_path / "flash")
+    module, strategy, decision = strategy_of(root, 4096)
     asked = [
         module.asked(question("choice", [("a", None), ("b", "The second")])),
         module.asked(question("noul", [("yes", "Fits"), ("no", None)])),
@@ -275,3 +283,51 @@ def test_the_prompt_and_the_answers_are_the_runtime_s(vllm, tmp_path):
     assert choice.label_mass == 1.0 and choice.argmax_is_label
     with pytest.raises(ValueError, match="does not answer 'box'"):
         module.asked(question("box", []))
+
+
+def test_a_list_that_makes_a_request_too_long_is_left_out(vllm, tmp_path):
+    root = write_qwen_fixture(tmp_path / "flash")
+    questions = [question("noul", [("yes", None), ("no", None)])] * 4
+    module, _, decision = strategy_of(root)
+    asked = [module.asked(one) for one in questions]
+    encoder = QwenPromptEncoder(root, decision["codes"])
+    listed = encoder.rows("Some text", asked, encoder.listed(asked))
+    bare = encoder.rows("Some text", asked, [])
+    # Every prompt with the list, and without it, and the token its read samples.
+    long, short = (
+        len(rows.state) + max(map(len, rows.blocks)) + 1 for rows in (listed, bare)
+    )
+    assert short < long
+
+    def prompts(max_model_len):
+        _, strategy, _ = strategy_of(root, max_model_len)
+        sent = []
+
+        async def warm(*_, **__): ...
+
+        async def reads(client, inputs, params, request_id, **_):
+            sent.extend(inputs)
+            read = SimpleNamespace(result=None, logprobs=[0.0, 1.0])
+            return [read] * len(inputs)
+
+        strategy._warm_shared_prefix = warm
+        module.strategies.next_token_label_reads = reads
+        answers = asyncio.run(
+            strategy.read(
+                questions,
+                None,
+                "Some text",
+                request_id="r",
+                chat_template_kwargs=None,
+                lora_request=None,
+                priority=0,
+            )
+        )
+        assert len(answers) == len(questions)
+        return sent
+
+    assert prompts(long) == [[*listed.state, *block] for block in listed.blocks]
+    for limit in (long - 1, short):
+        assert prompts(limit) == [[*bare.state, *block] for block in bare.blocks]
+    with pytest.raises(ValueError, match=f"exceeds max_model_len={short - 1}"):
+        prompts(short - 1)
