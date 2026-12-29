@@ -114,8 +114,12 @@ func searchLocation(fields map[string]json.RawMessage) map[string]string {
 // ServerToolPurpose reports whether a request is made for its server tools:
 // they are its only tools, as in Claude Code's WebSearch call, or its
 // tool_choice names one. Such a request never reaches a backend without them,
-// since its answer would be made up.
+// since its answer would be made up. One whose tool_choice is none calls no
+// tool, so it only carries them.
 func ServerToolPurpose(request Request) bool {
+	if request.ToolChoice.Mode == ToolChoiceNone {
+		return false
+	}
 	server, only := false, true
 	for _, tool := range request.Tools {
 		if tool.Kind != ToolKindServer {
