@@ -151,10 +151,10 @@ var harnessHoldReasons = map[string]string{
 	"compaction":   compactionContinuationReason,
 }
 
-// Routed in order under scope conversation with tool turns held, as AutoMix
-// runs protection, a recorded session holds its tool turns, the turns its
-// harness wrote and the first request after a compaction on its
-// instruction's step, and decides every other request.
+// Routed in order under scope conversation with tool turns held, a recorded
+// session holds its tool turns, the turns its harness wrote and the first
+// request after a compaction on its instruction's step, and decides every
+// other request.
 func TestRecordedHarnessSessionsHoldTheirSteps(t *testing.T) {
 	for _, recording := range loadHarnessRecordings(t) {
 		t.Run(recording.name, func(t *testing.T) {
