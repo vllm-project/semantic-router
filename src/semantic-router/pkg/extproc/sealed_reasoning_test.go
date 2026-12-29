@@ -297,3 +297,27 @@ func TestWordsAndTheirSeal(t *testing.T) {
 	plain := llmprotocol.Request{Generation: 1, Messages: request.Messages[:1]}
 	require.Equal(t, plain, openSealedReasoning(plain, "sol", llmprotocol.OpenAIResponsesV1))
 }
+
+// A seal is estimated as what it holds, whichever client carries it: a GPT's state, a
+// Claude's signature, or the words of an open model.
+func TestASealIsEstimatedAsWhatItHolds(t *testing.T) {
+	estimate := func(content llmprotocol.Content) int {
+		return llmprotocol.EstimateInput(&llmprotocol.Request{Messages: []llmprotocol.Message{{Content: []llmprotocol.Content{content}}}}).Tokens
+	}
+	words := strings.Repeat(`It said "signature":"x" and "encrypted_content":"y". `, 100)
+	item := encryptedItem("rs_1", strings.Repeat("g", 8_548))
+	thoughts := map[*llmprotocol.Content]sealedThought{
+		&item: {Words: words, ID: "rs_1", Encrypted: item.ReasoningDetail.Data.Value},
+		{Kind: llmprotocol.ContentReasoning, Signature: strings.Repeat("s", 41_224)}: {Words: words, Signature: strings.Repeat("s", 41_224)},
+		{Kind: llmprotocol.ContentReasoning, Text: words}:                            {Words: words},
+	}
+	for open, thought := range thoughts {
+		seals := []llmprotocol.Content{sealedDetail(sealThought(thought, "m")), encryptedItem("", sealThought(thought, "m"))}
+		if thought.Encrypted != "" {
+			seals = append(seals, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: sealReasoning(open.ReasoningDetail, "m")})
+		}
+		for _, seal := range seals {
+			require.InDelta(t, estimate(*open), estimate(seal), float64(estimate(*open))/4, "%.60s", seal.Signature)
+		}
+	}
+}

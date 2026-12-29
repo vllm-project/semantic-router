@@ -463,7 +463,10 @@ global:
   [Routing errors](../api/router#routing-errors). A count in between goes on
   to the backend, which decides; its refusal reaches the client as
   `context_length_exceeded`, and a fallback goes on only to candidates with
-  wider windows. When a decision of the recipe compresses context, the
+  wider windows. So does a prompt that fits by its count, but not with the
+  reasoning that its client sends back encrypted or signed. No tokenizer reads
+  that, so the Router estimates it, and refuses nothing over it. When a
+  decision of the recipe compresses context, the
   refusal waits for the check after the decision. When one replaces the
   client's system prompt or drops its tools (a tool policy of `none`), the
   request is refused only if it is still beyond the band without them.
