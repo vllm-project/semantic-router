@@ -11,26 +11,28 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// A GPT wants its reasoning back while its turn goes on. Without it the model
-// starts each step of a tool loop from nothing. OpenAI gives it out in an encrypted
-// item, for which only the Responses API has a place. But the Messages API has one
-// for a model's opaque state, the signature of a thinking block, and its clients
-// send such a block back as they got it. So a Messages client that asks for thinking
-// gets the item there, where the operator says so
+// A GPT and a Claude want their reasoning back while their turn goes on. Without it
+// the model starts each step of a tool loop from nothing. OpenAI gives it out in an
+// encrypted item, Anthropic in a signed block, and only their own API has a place for
+// it. But the clients of other APIs return a model's opaque state too, each in a place
+// of its own. So they get the reasoning there, where the operator says so
 // (config.ModelParams.SealedReasoning), and the model gets it from there again:
 //
-//	vsr1.<kind>.<model>.<check>.<item>.<state>
+//   - A Messages client that asks for thinking gets a GPT's item as the signature of a
+//     thinking block: vsr1.r.<model>.<check>.<item>.<state>
+//   - A Chat client gets a GPT's or a Claude's in an entry of reasoning_details, a
+//     field of OpenRouter's: vsr1.c.<model>.<check>.<sealedThought>
 //
 // The Router remembers nothing of it. A seal is good for the model it names. For any
-// other, or when it comes back changed, the block is what it would be without: its
+// other, or when it comes back changed, the reasoning is what it would be without: its
 // words, unsigned. No provider ever sees a seal.
 const (
-	sealPrefix = "vsr1."
-	// sealedResponsesReasoning is the kind of an encrypted reasoning item.
+	sealPrefix               = "vsr1."
 	sealedResponsesReasoning = "r"
+	sealedChatReasoning      = "c"
 
 	// The client sends all of it again with every request. OpenAI writes a long
-	// thought in many items of up to 10 KB.
+	// thought in many items of up to 10 KB, and Anthropic in one block.
 	sealedItemBytes  = 64 << 10
 	sealedReplyBytes = 1 << 20
 )
@@ -57,40 +59,59 @@ func openReasoning(signature, model string) *llmprotocol.ReasoningDetail {
 		return nil
 	}
 	id, _ := base64.RawURLEncoding.DecodeString(parts[3])
+	return encryptedReasoning(string(id), parts[4])
+}
+
+func encryptedReasoning(id, state string) *llmprotocol.ReasoningDetail {
 	return &llmprotocol.ReasoningDetail{
 		Type:   llmprotocol.ReasoningDetailEncrypted,
 		Format: llmprotocol.OptionalString{Present: true, Value: llmprotocol.ReasoningFormatResponses},
-		ID:     llmprotocol.OptionalString{Present: len(id) > 0, Value: string(id)},
-		Data:   llmprotocol.OptionalString{Present: true, Value: parts[4]},
+		ID:     llmprotocol.OptionalString{Present: id != "", Value: id},
+		Data:   llmprotocol.OptionalString{Present: true, Value: state},
 	}
 }
 
 // sealsReasoning reports whether the client of a request gets the reasoning of
-// model sealed: the operator says so, and the client asked for thinking. Only the
-// Messages API has a word for that, and it has such a client return the blocks
-// unchanged.
+// model sealed. The operator says so. A Messages client also has to ask for thinking,
+// since that API has such a client return the blocks unchanged. The Chat API has no
+// word for it, and a client that doesn't know the field leaves it alone.
 func (r *OpenAIRouter) sealsReasoning(ctx *RequestContext, model string) bool {
-	return r != nil && r.Config != nil && ctx != nil && ctx.clientThinks &&
-		slices.Contains(r.Config.ModelConfig[model].SealedReasoning, config.SealedReasoningMessages)
+	if r == nil || r.Config == nil || ctx == nil {
+		return false
+	}
+	client := config.SealedReasoningMessages
+	if ctx.SourceFormat == llmprotocol.OpenAIChatV1 {
+		client = config.SealedReasoningChat
+	} else if !ctx.clientThinks {
+		return false
+	}
+	return slices.Contains(r.Config.ModelConfig[model].SealedReasoning, client)
 }
 
-// reasoningSealer seals the encrypted reasoning of one reply for its client.
+// reasoningSealer seals the reasoning of one reply for its client.
 type reasoningSealer struct {
 	model  string
 	sealed int // bytes so far
-	// full says that an item didn't fit. None is sealed after it: OpenAI leaves
-	// out reasoning that others are missing before.
+	// full says that a piece didn't fit. None is sealed after it: a model leaves
+	// out, or refuses, reasoning that others are missing before.
 	full bool
 	// block is where a stream's client has the words of the item under way.
 	block int
+	// chat is for a Chat client. next has the place of the next thought, words
+	// what it said so far, and count the thoughts sealed.
+	chat  bool
+	next  sealedThought
+	words strings.Builder
+	count int64
 }
 
-// reasoningSealer is nil for a reply without encrypted reasoning for its client.
+// reasoningSealer is nil for a reply without such reasoning for its client.
 func (r *OpenAIRouter) reasoningSealer(ctx *RequestContext, backend llmprotocol.WireFormat, model string) *reasoningSealer {
-	if backend != llmprotocol.OpenAIResponsesV1 || !r.sealsReasoning(ctx, model) {
+	chat := ctx != nil && ctx.SourceFormat == llmprotocol.OpenAIChatV1
+	if backend != llmprotocol.OpenAIResponsesV1 && (!chat || backend != llmprotocol.AnthropicMessagesV1) || !r.sealsReasoning(ctx, model) {
 		return nil
 	}
-	return &reasoningSealer{model: model}
+	return &reasoningSealer{model: model, chat: chat}
 }
 
 // seal turns an encrypted item into the signature of a thinking block. It leaves
@@ -108,9 +129,16 @@ func (sealer *reasoningSealer) seal(content llmprotocol.Content) (llmprotocol.Co
 }
 
 // sealEvent seals the item that an event of a stream brings, in the block of the
-// item's words, which a client may not get, and reports whether there was one.
+// item's words, which a client may not get, and reports whether a Messages client gets
+// a seal with it.
 func (sealer *reasoningSealer) sealEvent(event *llmprotocol.Event, wordless bool) bool {
-	if sealer == nil || event.Content == nil || event.Content.Kind != llmprotocol.ContentReasoning {
+	switch {
+	case sealer == nil:
+		return false
+	case sealer.chat:
+		sealer.sealChatEvent(event)
+		return false
+	case event.Content == nil || event.Content.Kind != llmprotocol.ContentReasoning:
 		return false
 	}
 	content, sealed := sealer.seal(*event.Content)
@@ -132,6 +160,10 @@ func (sealer *reasoningSealer) sealResponse(response *llmprotocol.Response) {
 	for index := range response.Output {
 		var contents []llmprotocol.Content
 		for _, block := range response.Output[index].Content {
+			if sealer.chat {
+				contents = append(contents, sealer.sealChatContent(block)...)
+				continue
+			}
 			content, sealed := sealer.seal(block)
 			if last := len(contents) - 1; sealed && last >= 0 && isUnsignedReasoning(contents[last]) {
 				contents[last].Signature, contents[last].Reasoning = content.Signature, llmprotocol.ReasoningScopeText
@@ -151,12 +183,14 @@ func isUnsignedReasoning(content llmprotocol.Content) bool {
 // form of its own API. The words the client saw with it stay behind: they are a
 // summary, and the item has all of it.
 func openSealedReasoning(request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
-	sealed := func(content llmprotocol.Content) bool {
-		return content.Kind == llmprotocol.ContentReasoning && isSealed(content.Signature)
-	}
 	var messages []llmprotocol.Message
 	for index, message := range request.Messages {
-		if !slices.ContainsFunc(message.Content, sealed) {
+		open := openThinkingBlocks
+		switch {
+		case slices.ContainsFunc(message.Content, isSealedBlock):
+		case slices.ContainsFunc(message.Content, isSealedDetail):
+			open = openReasoningDetails
+		default:
 			if messages != nil {
 				messages = append(messages, message)
 			}
@@ -165,25 +199,7 @@ func openSealedReasoning(request llmprotocol.Request, model string, target llmpr
 		if messages == nil {
 			messages = slices.Clone(request.Messages[:index])
 		}
-		var contents []llmprotocol.Content
-		for _, content := range message.Content {
-			if !sealed(content) {
-				contents = append(contents, content)
-				continue
-			}
-			detail := openReasoning(content.Signature, model)
-			if detail == nil || target != llmprotocol.OpenAIResponsesV1 {
-				if content.Signature = ""; content.Text != "" {
-					contents = append(contents, content)
-				}
-				continue
-			}
-			for len(contents) > 0 && isUnsignedReasoning(contents[len(contents)-1]) {
-				contents = contents[:len(contents)-1]
-			}
-			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: detail})
-		}
-		if message.Content = contents; len(contents) > 0 {
+		if message.Content = open(message.Content, model, target); len(message.Content) > 0 {
 			messages = append(messages, message)
 		}
 	}
@@ -193,4 +209,35 @@ func openSealedReasoning(request llmprotocol.Request, model string, target llmpr
 	request.Messages = messages
 	request.Generation++
 	return request
+}
+
+func isSealedBlock(content llmprotocol.Content) bool {
+	return content.Kind == llmprotocol.ContentReasoning && isSealed(content.Signature)
+}
+
+func isSealedDetail(content llmprotocol.Content) bool {
+	return llmprotocol.IsSealedReasoning(content.ReasoningDetail)
+}
+
+// openThinkingBlocks opens the seals in a Messages client's reply.
+func openThinkingBlocks(sealed []llmprotocol.Content, model string, target llmprotocol.WireFormat) []llmprotocol.Content {
+	var contents []llmprotocol.Content
+	for _, content := range sealed {
+		if !isSealedBlock(content) {
+			contents = append(contents, content)
+			continue
+		}
+		detail := openReasoning(content.Signature, model)
+		if detail == nil || target != llmprotocol.OpenAIResponsesV1 {
+			if content.Signature = ""; content.Text != "" {
+				contents = append(contents, content)
+			}
+			continue
+		}
+		for len(contents) > 0 && isUnsignedReasoning(contents[len(contents)-1]) {
+			contents = contents[:len(contents)-1]
+		}
+		contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: detail})
+	}
+	return contents
 }

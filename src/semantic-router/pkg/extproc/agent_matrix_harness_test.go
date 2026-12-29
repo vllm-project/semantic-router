@@ -368,8 +368,8 @@ func (c *codexConversation) members() map[string]any { return map[string]any{"in
 
 // openCodeConversation is OpenCode's history, as its own Chat Completions code
 // sends it (packages/ai/src/protocols/openai-chat.ts at v2.6.6): a call's
-// arguments parsed and written again, reasoning_content on every reply that had
-// one, and what a provider put beside a call in extra_content.
+// arguments parsed and written again, reasoning_content and reasoning_details on
+// every reply that had them, and what a provider put beside a call in extra_content.
 type openCodeConversation struct {
 	messages []map[string]any
 	calls    []agentmatrix.ReplyCall
@@ -403,6 +403,9 @@ func (c *openCodeConversation) keep(reply *agentmatrix.Reply) {
 	}
 	if reply.Thinking != "" {
 		message["reasoning_content"] = reply.Thinking
+	}
+	if details := reply.Native[0]["reasoning_details"]; details != nil {
+		message["reasoning_details"] = details
 	}
 	c.messages = append(c.messages, message)
 }

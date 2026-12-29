@@ -67,13 +67,13 @@ var matrixBackends = []matrixBackend{
 		"claude", "Claude",
 		agentmatrix.Claude{},
 		"api_format: messages, prompt_cache: {automatic: true}, reasoning: {family: claude-effort-adaptive}, " +
-			"capabilities: [chat, tools, reasoning, reasoning_continuity, mid_conversation_effort]", "anthropic", true,
+			"capabilities: [chat, tools, reasoning, reasoning_continuity, mid_conversation_effort], sealed_reasoning: [chat]", "anthropic", true,
 	},
 	{
 		"gpt", "GPT (Responses)",
 		agentmatrix.Responses{Pins: true},
 		"api_format: responses, reasoning: {family: gpt-6-astra}, reasoning_efforts: [low, medium, high, xhigh, max], " +
-			"capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools, mid_conversation_effort], sealed_reasoning: [messages]", "openai", true,
+			"capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools, mid_conversation_effort], sealed_reasoning: [messages, chat]", "openai", true,
 	},
 	{"gpt-chat", "GPT (Chat)", agentmatrix.OpenAIChat(), "api_format: openai", "openai", false},
 	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini", false},

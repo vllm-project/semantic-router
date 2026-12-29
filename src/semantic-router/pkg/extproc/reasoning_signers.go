@@ -42,11 +42,12 @@ func resetReasoningSignersForTesting() {
 }
 
 // reasoningSignature is the opaque part of a signed block of reasoning: a
-// thinking block's signature, a redacted block's data, or a typed detail's
-// signature or encrypted data. It is "" for unsigned reasoning and any other
-// content, and for OpenAI's encrypted reasoning, sealed or not: a Responses backend
-// leaves out what its model can't use, keeps what another model of the family
-// wrote, and refuses an item whose reasoning is missing.
+// thinking block's signature, sealed for a Chat client or not, a redacted
+// block's data, or a typed detail's signature or encrypted data. It is "" for
+// unsigned reasoning and any other content, and for OpenAI's encrypted
+// reasoning, sealed or not: a Responses backend leaves out what its model can't
+// use, keeps what another model of the family wrote, and refuses an item whose
+// reasoning is missing.
 // https://developers.openai.com/api/docs/guides/reasoning#reasoning-item-removal-across-requests
 func reasoningSignature(content llmprotocol.Content) string {
 	if content.Kind != llmprotocol.ContentReasoning || isSealed(content.Signature) {
@@ -55,13 +56,19 @@ func reasoningSignature(content llmprotocol.Content) string {
 	if content.Signature != "" {
 		return content.Signature
 	}
-	if detail := content.ReasoningDetail; detail != nil && !llmprotocol.IsResponsesReasoning(detail) {
-		if detail.Signature.Value != "" {
-			return detail.Signature.Value
+	detail := content.ReasoningDetail
+	switch {
+	case detail == nil || llmprotocol.IsResponsesReasoning(detail):
+		return ""
+	case llmprotocol.IsSealedReasoning(detail):
+		if thought, _ := openThought(detail.Data.Value, ""); thought != nil {
+			return thought.Signature
 		}
-		return detail.Data.Value
+		return ""
+	case detail.Signature.Value != "":
+		return detail.Signature.Value
 	}
-	return ""
+	return detail.Data.Value
 }
 
 func reasoningSignatureKey(signature string) string {
