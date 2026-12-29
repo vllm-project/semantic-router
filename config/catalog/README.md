@@ -48,6 +48,9 @@ identity; those are embedded build metadata.
   entry only prices a custom model whose backend calls that ID on that
   provider's own host; it is never a model, so it needs no card or
   evaluations and is not listed or selectable. Credential-bearing headers are forbidden here.
+  A provider's `capabilities` declares what its API takes beyond its protocol:
+  `cache_directives` for Anthropic's `cache_control` markers in a Chat
+  Completions request, which other providers don't receive.
   A provider's `unsupported_capabilities` declares request fields or roles its
   API cannot accept; models using it inherit those defaults, which their own
   `unsupported_capabilities` list can extend.

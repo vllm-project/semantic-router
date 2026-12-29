@@ -390,6 +390,7 @@ backend:
 | `thinking.type: disabled` | Needs a configured reasoning family and an effective backend reasoning-off control. The backend runs with reasoning off whatever the decision chose, and the `reasoning` member of `x-vsr-trace` reads `off`. |
 | A `context_management` edit `clear_thinking_20251015` with `keep: all` | Omitted, since it has no effect. Edits that would change history are rejected. |
 | `cache_control` boundaries, toward a Responses backend | Omitted, since Responses can't represent them. The prompt and tool result still dispatch, and `x-vsr-warnings` reports a `dropped` diagnostic for `cache_control`. |
+| `cache_control` boundaries, toward a Chat Completions backend | Kept where the backend reads them: a Claude model, `provider: openrouter` or `dashscope`, and a model that lists `cache_directives` in its `capabilities`. Omitted with the same diagnostic anywhere else, since OpenAI and Mistral refuse a request that has one. A Chat Completions client's own boundaries follow the same rule. |
 
 Other unsupported controls fail with a typed request error.
 

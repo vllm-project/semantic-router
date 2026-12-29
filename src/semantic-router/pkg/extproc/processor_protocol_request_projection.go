@@ -57,6 +57,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	if err != nil {
 		return projected, nil, err
 	}
+	projected, cacheDiagnostics := r.projectCacheDirectives(projected, model, target)
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
 	projected = projectReasoningDisplay(projected, target)
 	projected = r.projectControlTokens(projected, model)
@@ -64,7 +65,17 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		customToolDiagnostics, otherDiagnostics), err
+		customToolDiagnostics, cacheDiagnostics, otherDiagnostics), err
+}
+
+// projectCacheDirectives keeps the client's cache_control markers, such as
+// Claude Code's, for a Chat backend that is known to read them
+// (config.ModelParams.CacheDirectives) and leaves them out for any other.
+func (r *OpenAIRouter) projectCacheDirectives(request llmprotocol.Request, model string, target llmprotocol.WireFormat) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	if target != llmprotocol.OpenAIChatV1 || r == nil || r.Config == nil || r.Config.ModelConfig[model].CacheDirectives {
+		return request, nil
+	}
+	return llmprotocol.OmitCacheDirectives(request, target)
 }
 
 // projectCustomToolsForBackend sends a Messages backend each custom tool as a
