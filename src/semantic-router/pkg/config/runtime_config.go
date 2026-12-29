@@ -167,7 +167,7 @@ type ResponseCacheStoreConfig struct {
 	BackendType string `yaml:"backend_type,omitempty"`
 	// InUse is set at load when a response_cache plugin uses the store.
 	InUse          bool          `yaml:"-" json:"-"`
-	MaxEntries     int           `yaml:"max_entries,omitempty"`
+	MaxEntries     int           `yaml:"max_entries"`
 	TTLSeconds     int           `yaml:"ttl_seconds"`
 	EvictionPolicy string        `yaml:"eviction_policy,omitempty"`
 	Redis          *RedisConfig  `yaml:"redis,omitempty"`

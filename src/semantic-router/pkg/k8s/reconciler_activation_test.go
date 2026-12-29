@@ -42,6 +42,44 @@ func TestReconcileAcknowledgesActivationAndRetriesFailure(t *testing.T) {
 	}
 }
 
+func TestReconcilePreservesStaticModelSelectionAndCacheLimit(t *testing.T) {
+	static, err := config.ParseYAMLBytes([]byte(`version: v0.5
+global:
+  router:
+    config_source: kubernetes
+    model_selection:
+      enabled: false
+  stores:
+    response_cache:
+      max_entries: 0
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if static.ModelSelection.Enabled || static.SemanticCache.MaxEntries != 0 {
+		t.Fatalf("static model_selection.enabled = %t, response_cache.max_entries = %d, want false/0",
+			static.ModelSelection.Enabled, static.SemanticCache.MaxEntries)
+	}
+
+	r := buildConflictReconciler(t, "default", buildConflictPool("default", "pool"), buildConflictRoute("default", "route"))
+	r.staticConfig = static
+	var activated *config.RouterConfig
+	r.onConfigUpdate = func(_ context.Context, cfg *config.RouterConfig) error {
+		activated = cfg
+		return nil
+	}
+	if err := r.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if activated == nil {
+		t.Fatal("reconcile activated no configuration")
+	}
+	if activated.ModelSelection.Enabled || activated.SemanticCache.MaxEntries != 0 {
+		t.Errorf("activated model_selection.enabled = %t, response_cache.max_entries = %d, want false/0",
+			activated.ModelSelection.Enabled, activated.SemanticCache.MaxEntries)
+	}
+}
+
 func TestReconcileRepairsStatusWithoutReactivation(t *testing.T) {
 	r := buildConflictReconciler(t, "default", buildConflictPool("default", "pool"), buildConflictRoute("default", "route"))
 	calls := 0

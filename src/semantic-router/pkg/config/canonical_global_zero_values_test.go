@@ -30,6 +30,43 @@ func TestReconcilePreservesResponseCacheTTLZero(t *testing.T) {
 	}
 }
 
+func TestReconcilePreservesResponseCacheMaxEntriesZero(t *testing.T) {
+	cfg := &RouterConfig{}
+	cfg.SemanticCache.MaxEntries = 0
+
+	parsed := reconcileRoundTrip(t, cfg)
+	if parsed.SemanticCache.MaxEntries != 0 {
+		t.Fatalf("response_cache.max_entries = %d, want 0", parsed.SemanticCache.MaxEntries)
+	}
+}
+
+func TestReconcilePreservesModelSelectionDisabled(t *testing.T) {
+	cfg := &RouterConfig{}
+	cfg.ModelSelection.Enabled = false
+
+	parsed := reconcileRoundTrip(t, cfg)
+	if parsed.ModelSelection.Enabled {
+		t.Fatal("model_selection.enabled = true, want false")
+	}
+}
+
+func TestReconcilePreservesModelSelectionAndResponseCacheDefaults(t *testing.T) {
+	cfg, err := ParseYAMLBytes([]byte("version: v0.5\nglobal: {}\n"))
+	if err != nil {
+		t.Fatalf("parse source config: %v", err)
+	}
+	if !cfg.ModelSelection.Enabled || cfg.SemanticCache.MaxEntries != 1000 {
+		t.Fatalf("source model_selection.enabled = %t, response_cache.max_entries = %d, want true/1000",
+			cfg.ModelSelection.Enabled, cfg.SemanticCache.MaxEntries)
+	}
+
+	parsed := reconcileRoundTrip(t, cfg)
+	if !parsed.ModelSelection.Enabled || parsed.SemanticCache.MaxEntries != 1000 {
+		t.Fatalf("reconciled model_selection.enabled = %t, response_cache.max_entries = %d, want true/1000",
+			parsed.ModelSelection.Enabled, parsed.SemanticCache.MaxEntries)
+	}
+}
+
 func TestReconcilePreservesRouterReplayTTLZero(t *testing.T) {
 	cfg := &RouterConfig{}
 	cfg.RouterReplay.TTLSeconds = 0

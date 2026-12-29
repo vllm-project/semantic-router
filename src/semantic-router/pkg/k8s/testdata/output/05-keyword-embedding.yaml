@@ -33,7 +33,8 @@ global:
       enabled: false
     skip_processing:
       enabled: false
-    model_selection: {}
+    model_selection:
+      enabled: false
   services:
     api:
       batch_classification:
