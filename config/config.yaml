@@ -287,6 +287,12 @@ providers:
       # does, sends them to it as system messages instead. provider: mistral
       # sets it by itself.
       unsupported_capabilities: [sampling_min_p, sampling_logit_bias]
+      # What the backends do with the reasoning of earlier replies, which a
+      # client sends back in reasoning_content: accepted, refused (a 400, as
+      # Groq answers: the Router leaves it out) or required (a 400 without it,
+      # as DeepSeek answers: the Router sends a space for a reply that has
+      # none). Omitted, the provider's catalog entry says it, else accepted.
+      reasoning_history: accepted
       # The most tools the backends accept in one request, as Gemini on
       # Vertex AI takes 512 function declarations. Auto routing passes the
       # model over for a request that declares more, and a request that

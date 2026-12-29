@@ -285,9 +285,21 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 		startTalk(t, OpenModel(), chatOpening, ReadChat, keepChat).check(t, append(results,
 			rule{"no reasoning", func(r map[string]any) { delete(member(r, "messages", 2), "reasoning_content") }, "must be passed back"},
 			rule{"empty reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "" }, "must be passed back"},
+			rule{"a space for reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = " " }, ""},
 			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "System message must be at the beginning"},
 		))
 	})
+}
+
+// A stand-in for reasoning is taken, and is no reasoning of the model's.
+func TestASpaceIsNoThought(t *testing.T) {
+	talk := startTalk(t, OpenModel(), chatOpening, ReadChat, keepChat)
+	for _, position := range []any{2, 5} {
+		member(talk.good, "messages", position)["reasoning_content"] = " "
+	}
+	got := talk.send(t, talk.good, thinks(4))
+	require.Empty(t, got.Refusals)
+	require.Equal(t, 1, Thoughts(got.Prompt))
 }
 
 // A prompt that parts from the one before is read from the cache only up to

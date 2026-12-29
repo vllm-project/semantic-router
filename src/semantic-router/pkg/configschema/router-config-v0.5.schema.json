@@ -949,6 +949,14 @@
           },
           "type": "array"
         },
+        "reasoning_history": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "refused",
+            "required"
+          ]
+        },
         "max_tools": {
           "type": "integer",
           "minimum": 0

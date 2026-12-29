@@ -475,6 +475,11 @@ type Request struct {
 	// namespace under that namespace again, to a Responses backend that reads
 	// namespaces. A backend projection sets it; no wire carries it.
 	KeepToolNamespaces bool
+	// BlankReasoning has a Chat request carry a space as the reasoning of a
+	// reply that has none, for a backend that refuses a reply without
+	// (ReasoningHistoryRequired). A backend projection sets it; no wire carries
+	// it.
+	BlankReasoning bool
 	// InputToolItems are the additional_tools items of a Responses input, as
 	// sent. Their tools are among Tools as well, marked with InputItem, so
 	// every backend and routing signal sees them. A Responses backend that

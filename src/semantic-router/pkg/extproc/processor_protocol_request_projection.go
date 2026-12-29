@@ -38,6 +38,10 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return request, nil, err
 	}
 	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
+	projected, historyDiagnostics := r.projectReasoningHistory(projected, model, target)
+	if len(historyDiagnostics) > 0 {
+		signatureDiagnostics = nil // The signatures went with the reasoning they signed.
+	}
 	projected, budgetDiagnostics, err := r.projectUnsupportedReasoningBudget(ctx, projected, model, target)
 	if err != nil {
 		return projected, nil, err
@@ -65,7 +69,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
-	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
+	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
 		customToolDiagnostics, cacheDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
 }
@@ -85,6 +89,15 @@ func (r *OpenAIRouter) projectBlockBinding(request llmprotocol.Request, model st
 		Source: request.Trusted.SourceFormat, Target: target, Field: "thinking.block_binding", Action: llmprotocol.DiagnosticDropped,
 		Reason: "the backend is not said to take it",
 	}}
+}
+
+// projectReasoningHistory fits the reasoning of earlier replies to what the
+// model's Chat backend takes (config.ModelParams.ReasoningHistory).
+func (r *OpenAIRouter) projectReasoningHistory(request llmprotocol.Request, model string, target llmprotocol.WireFormat) (llmprotocol.Request, llmprotocol.Diagnostics) {
+	if r == nil || r.Config == nil {
+		return request, nil
+	}
+	return llmprotocol.ProjectReasoningHistory(request, target, llmprotocol.ReasoningHistory(r.Config.ModelConfig[model].ReasoningHistory))
 }
 
 // projectCacheDirectives keeps the client's cache_control markers, such as

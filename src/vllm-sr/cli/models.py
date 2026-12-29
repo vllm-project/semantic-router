@@ -3066,6 +3066,12 @@ class Model(ModelFacts):
         "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
         "Router leaves out of this model's requests, or developer_role.",
     )
+    reasoning_history: Optional[Literal["accepted", "refused", "required"]] = Field(
+        default=None,
+        description="What the model's Chat Completions backends do with the "
+        "reasoning of earlier replies in reasoning_content: accepted, refused "
+        "or required; omitted, the provider's catalog entry says it, else accepted.",
+    )
     max_tools: Optional[int] = Field(
         default=None,
         ge=0,

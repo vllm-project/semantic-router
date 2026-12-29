@@ -27,23 +27,6 @@ type matrixGap struct {
 
 var matrixGaps = []matrixGap{
 	{
-		title: "Another model's reasoning on a strict API",
-		says: "A session that comes from a model whose reasoning the client could read takes it along as `reasoning_content`. " +
-			"That is no part of OpenAI's API, and Groq and Cerebras refuse it.",
-		refused: true,
-		cells: regexp.MustCompile(`^Claude Code/.*/gpt-chat/from ((other-)?claude|open)/|^Claude Code/.*/gpt-chat/from (other-)?gpt/streamed|` +
-			`^Codex/.*/gpt-chat/from (other-)?gpt/|^OpenCode/.*/gpt-chat/from open/`),
-		faults: regexp.MustCompile(`Unknown parameter: '.*reasoning_content'`),
-	},
-	{
-		title: "Replies without reasoning on a model that thinks",
-		says: "DeepSeek's, Kimi's and Reflection's own APIs refuse a history in which a reply has no `reasoning_content`. Another model's " +
-			"replies have none, and Codex doesn't send back what it was shown. An open model on your own vLLM takes the request.",
-		refused: true,
-		cells:   regexp.MustCompile(`^Codex/.*/open/|^(Claude Code|OpenCode)/.*/open/from `),
-		faults:  regexp.MustCompile("The `reasoning_content` in the thinking mode must be passed back"),
-	},
-	{
 		title: "The model's own reasoning in a tool loop",
 		says: "Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send " +
 			"back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before.",

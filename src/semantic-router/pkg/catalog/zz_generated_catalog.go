@@ -195352,6 +195352,7 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1",
         "openai/responses@1"
       ],
+      "reasoning_history": "refused",
       "reasoning_transport": "top_level_effort",
       "support_tier": "native",
       "supported_operations": [
@@ -195960,6 +195961,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "refused",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
@@ -196472,6 +196474,7 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1",
         "openai/responses@1"
       ],
+      "reasoning_history": "required",
       "reasoning_transport": "deepseek_thinking",
       "support_tier": "compatible",
       "supported_operations": [
@@ -196961,6 +196964,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "refused",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
@@ -197599,6 +197603,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "required",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
@@ -198289,6 +198294,7 @@ const builtInCatalogJSON = `{
         "openai/responses@1",
         "openai/images@1"
       ],
+      "reasoning_history": "refused",
       "reasoning_transport": "top_level_effort",
       "support_tier": "native",
       "supported_operations": [
@@ -199230,6 +199236,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "required",
       "reasoning_transport": "top_level_effort",
       "support_tier": "compatible",
       "supported_operations": [

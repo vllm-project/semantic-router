@@ -29,6 +29,7 @@ type Piece struct {
 	Text string
 	// Said is what the piece says without the wire around it: a text, a call's
 	// arguments, a result. Name and ID are those of a tool, a call or a result.
+	// Reasoning has an ID when it is the model's own.
 	Said, Name, ID string
 
 	// meaning is Text where the order of JSON members does not count.
