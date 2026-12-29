@@ -138,10 +138,22 @@ class MuseInput:
             raise ValueError("unbound Muse adapter route")
         contexts: list[Context] = []
         if self.context_length:
+            weight = model.embed_tokens.weight
+            expected = (
+                len(model.layers),
+                self.context_length,
+                model.config["num_key_value_heads"],
+                model.head_dim,
+            )
             if (
                 save
                 or not isinstance(context, Context)
-                or context.tokens != self.context_length
+                or any(
+                    t.shape != expected
+                    or t.dtype != weight.dtype
+                    or t.device != weight.device
+                    for t in (context.keys, context.values)
+                )
                 or context.start != self.context_length
             ):
                 raise ValueError("incompatible Muse context")

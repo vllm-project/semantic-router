@@ -90,6 +90,29 @@ def simulated():
         owner.close(100)
 
 
+def test_traffic_barrier_cannot_interrupt_reference_dispatch():
+    owner = group()
+    members = Members(owner.replica)
+    owner._control.channel = members
+    commit = owner._control._commit
+
+    def interrupted_commit():
+        with pytest.raises(RuntimeError, match="during dispatch"):
+            owner.begin_traffic()
+        commit()
+
+    try:
+        owner._control.start(100)
+        owner._control._commit = interrupted_commit
+        reference = replace(pair_batch(), reference=True)
+        assert owner.run(reference, CONTROL) == [11, 22]
+        assert Phase.TRAFFIC not in members.phases
+        owner.begin_traffic()
+        assert members.phases[-1] == Phase.TRAFFIC
+    finally:
+        owner.close(100)
+
+
 def test_two_steps_confirm_before_feedback_and_clear(simulated):
     owner, members = simulated
     assert owner.run(pair_batch(), CONTROL) == [11, 22]

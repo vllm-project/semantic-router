@@ -88,8 +88,8 @@ def with_adapters(
         seen.add(adapter.name)
         for path, (a, b) in sorted(adapter.factors.items()):
             base = by_name.get(f"{path}.weight")
-            if base is None or not base.parts or base.parts[0].split is Split.REPLICATE:
-                raise ValueError(f"unknown sharded projection: {path}")
+            if base is None or not base.parts:
+                raise ValueError(f"unknown adapter projection: {path}")
             pair = branch_factors(
                 base,
                 a,

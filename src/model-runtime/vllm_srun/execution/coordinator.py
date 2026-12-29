@@ -188,6 +188,10 @@ class Coordinator:
                 retry = self._validate(fallback, step.slots, recompute=True)
                 if retry.width != first.width:
                     raise ProtocolError("recomputation changed result shape")
+                # Rebuilding a prefix may change the payload and cost, but
+                # each logical row must still feed the same output slot.
+                if retry.rows != first.rows:
+                    raise ProtocolError("recomputation changed logical rows")
                 ranks = fallback
                 self.seq += 1
 

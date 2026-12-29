@@ -165,6 +165,20 @@ def test_missing_state_cannot_switch_readout_type(simulated):
     assert Phase.RUN not in members.phases
 
 
+@pytest.mark.parametrize("inputs", [((17, 0), (31, 1)), ((31, 0), (99, 1))])
+def test_recomputation_preserves_logical_rows_across_all_ranks(simulated, inputs):
+    coordinator, members = simulated
+
+    def missing():
+        read = replace(STEP, access=Access.READ, key=7, version=1)
+        retry = replace(STEP, inputs=inputs)
+        yield Step(Work((read, read), (retry, retry)), SLOTS)
+
+    with pytest.raises(ProtocolError, match="logical rows"):
+        coordinator.execute(2, missing())
+    assert Phase.PREPARE not in members.phases and Phase.RUN not in members.phases
+
+
 @pytest.mark.parametrize("damage", ["truncate", "nan", "slots"])
 def test_malformed_result_cannot_commit(simulated, damage):
     coordinator, members = simulated

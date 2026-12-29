@@ -219,7 +219,24 @@ def test_muse_rejects_configuration_and_adapter_drift(tmp_path):
             build_muse(
                 dict(CONFIG, attention_bias=False), local, targets, group, Route()
             )
-        del targets[local.branches[0].b]
+        branch = local.branches[0]
+        # The factors still multiply, but no longer have the planned LoRA rank.
+        narrowed = {
+            **targets,
+            branch.a: targets[branch.a][:-1].clone(),
+            branch.b: targets[branch.b][:, :-1].contiguous(),
+        }
+        with pytest.raises(ValueError, match="destination storage"):
+            build_muse(CONFIG, local, narrowed, group, Route())
+        other = next(
+            b
+            for b in local.branches
+            if b.projection == branch.projection and b.adapter != branch.adapter
+        )
+        aliased = {**targets, branch.b: targets[other.b]}
+        with pytest.raises(ValueError, match="overlapping"):
+            build_muse(CONFIG, local, aliased, group, Route())
+        del targets[branch.b]
         with pytest.raises(ValueError, match="branch factors"):
             build_muse(CONFIG, local, targets, group, Route())
 

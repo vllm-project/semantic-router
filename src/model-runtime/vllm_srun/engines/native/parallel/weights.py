@@ -41,7 +41,8 @@ def allocate(plan: RankPlan, device: torch.device) -> dict[str, torch.Tensor]:
     return targets
 
 
-def _check_targets(targets: Mapping[str, torch.Tensor], plan: RankPlan) -> None:
+def validate_targets(targets: Mapping[str, torch.Tensor], plan: RankPlan) -> None:
+    """Check the complete rank storage contract, including aliases and adapters."""
     names = {n for w in plan.weights for n in (w.name, *w.aliases)}
     if targets.keys() != names:
         raise ValueError("unexpected or missing local targets")
@@ -178,7 +179,7 @@ def load_into(
     """Fill a fresh set of destinations. Discard it on any exception."""
     if index.digest != plan.snapshot:
         raise ValueError("checkpoint snapshot does not match plan")
-    _check_targets(targets, plan)
+    validate_targets(targets, plan)
     by_file: dict[str, list[tuple[LocalWeight, CopySpec]]] = defaultdict(list)
     for weight in plan.weights:
         for copy in weight.copies:

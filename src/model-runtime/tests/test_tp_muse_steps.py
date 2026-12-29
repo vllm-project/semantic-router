@@ -1,5 +1,7 @@
 """Muse's CPU payload, packed text positions and committed prefix semantics."""
 
+from dataclasses import replace
+
 import pytest
 import torch
 from vllm_srun.engines.native.models.muse_glimmer import MuseGlimmerBackbone
@@ -74,6 +76,16 @@ def test_prefix_reuse_matches_independent_questions():
     assert pending is None
     torch.testing.assert_close(reads, actual.flip(0), atol=1e-5, rtol=1e-5)
     assert torch.equal(state.keys, before[0]) and torch.equal(state.values, before[1])
+
+    # Equal prefix lengths alone do not make full and local KV interchangeable.
+    for incompatible in (
+        replace(state, keys=state.keys[:, :, :1]),
+        replace(state, values=state.values[:-1]),
+        replace(state, values=state.values.half()),
+        replace(state, keys=state.keys.to("meta")),
+    ):
+        with pytest.raises(ValueError, match="context"):
+            resumed.forward(model, context=incompatible, save=False)
 
     wrong = MuseInput((), BLOCKS, len(PREFIX) - 1)
     with pytest.raises(ValueError, match="context"):

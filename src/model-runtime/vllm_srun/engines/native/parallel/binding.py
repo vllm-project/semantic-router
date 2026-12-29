@@ -18,6 +18,7 @@ from .linear import (
     RowParallelLinear,
     TPGroup,
 )
+from .weights import validate_targets
 
 Projections = Mapping[str, tuple[Split, int]]
 
@@ -61,7 +62,7 @@ def describe(
     module: nn.Module,
     projections: Projections,
     sources: Mapping[str, TensorInfo],
-    heads: Heads,
+    heads: Heads | None = None,
 ) -> ModelLayout:
     """The caller resolves checkpoint names. The global meta model defines shapes."""
     linears = {n for n, m in module.named_modules() if isinstance(m, nn.Linear)}
@@ -99,32 +100,33 @@ def bind(
         raise ValueError("local parameter set disagrees with the plan")
     if plan.branches and (route is None or layers is None):
         raise ValueError("planned adapters require a route and layer indices")
+    if any(b.projection not in projections for b in plan.branches):
+        raise ValueError("adapter requires a declared projection")
+    if not factors.issubset(targets):
+        raise ValueError("missing local branch factors")
+    # Builders may provide storage directly. Check the plan before mutating the model.
+    validate_targets(targets, plan)
     state = {}
     for name, param in module.named_parameters():
-        spec = specs.get(name)
-        tensor = targets.get(name)
+        spec = specs[name]
         split, axis = _partition(name, projections)
         if (
-            spec is None
-            or tensor is None
-            or tensor.is_meta
-            or tensor.shape != param.shape
-            or spec.shape != param.shape
-            or tensor.dtype != spec.dtype
+            spec.shape != param.shape
             or axis != spec.axis
             or len(spec.copies) != 1
             or spec.copies[0].split is not split
         ):
             raise ValueError(f"incompatible local parameter: {name}")
-        state[name] = tensor
-    if len({t.device for t in state.values()}) != 1:
-        raise ValueError("local model must use one device")
+        state[name] = targets[name]
     module.requires_grad_(False)
     module.load_state_dict(state, assign=True)
-    for name, (_, axis) in projections.items():
+    for name, (split, axis) in projections.items():
         base = module.get_submodule(name)
         if not isinstance(base, nn.Linear):
             raise ValueError(f"expected dense projection: {name}")
+        if split is Split.REPLICATE:
+            # Each rank has the full projection, even when stored along axis 1.
+            continue
         parent, _, key = name.rpartition(".")
         layer = (
             RowParallelLinear(base, group, name) if axis else ColumnParallelLinear(base)
@@ -152,6 +154,8 @@ def _bind_branches(
                 wrapper: BranchLinear = RoutedRowLinear(base, route, layers[name])
             elif isinstance(base, ColumnParallelLinear):
                 wrapper = RoutedColumnLinear(base, route, layers[name])
+            elif isinstance(base, nn.Linear):
+                wrapper = BranchLinear(base, route, layers[name])
             else:
                 raise ValueError(f"unsupported adapter projection: {name}")
             parent, _, key = name.rpartition(".")

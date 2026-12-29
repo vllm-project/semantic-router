@@ -6,8 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from vllm_srun.engines.native.models.branch_lora import Route
 from vllm_srun.engines.native.parallel import weights
-from vllm_srun.engines.native.parallel.adapters import branch_factors
+from vllm_srun.engines.native.parallel.adapters import (
+    BranchAdapter,
+    branch_factors,
+    with_adapters,
+)
+from vllm_srun.engines.native.parallel.binding import bind, describe
 from vllm_srun.engines.native.parallel.index import TensorIndex, inspect_headers
 from vllm_srun.engines.native.parallel.layout import (
     Heads,
@@ -24,6 +30,45 @@ from vllm_srun.engines.native.parallel.weights import (
 )
 from vllm_srun.registry.artifacts import sha256_file
 from vllm_srun.testing.fixtures import save
+
+from .tp_simulation import simulate
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_replicated_projection_keeps_the_full_result_without_reduction(tmp_path, axis):
+    path = tmp_path / "replicated.safetensors"
+    save({"0.weight": torch.tensor([[2.0, 3.0]]), "0.bias": torch.ones(1)}, path)
+    lora = tmp_path / "adapter.safetensors"
+    save({"a": torch.ones(1, 2), "b": torch.ones(1, 1)}, lora)
+    index = inspect_headers(
+        {"base": (path, sha256_file(path)), "delta": (lora, sha256_file(lora))}
+    )
+    projections = {"0": (Split.REPLICATE, axis)}
+
+    def model():
+        with torch.device("meta"):
+            return torch.nn.Sequential(torch.nn.Linear(2, 1))
+
+    base = {t.key: t for t in index.tensors if t.file == "base"}
+    delta = {t.key: t for t in index.tensors if t.file == "delta"}
+    layout = describe(model(), projections, base)
+    adapter = BranchAdapter("delta", 1, 1.0, {"0": (delta["a"], delta["b"])})
+    plan = compile_layout(with_adapters(layout, [adapter]), index, 2)
+
+    def run(group):
+        local = plan.for_rank(group.rank)
+        targets = allocate(local, torch.device("cpu"))
+        load_into(targets, index, local)
+        module = model()
+        route = Route()
+        bind(module, projections, local, targets, group, route=route, layers={"0": 0})
+        x = torch.tensor([[4.0, 5.0]])
+        torch.testing.assert_close(module(x), torch.tensor([[24.0]]))
+        with route.on({"delta": torch.tensor([0])}, 1):
+            torch.testing.assert_close(module(x), torch.tensor([[33.0]]))
+        assert group.calls == []
+
+    simulate(2, run)
 
 
 def _fixture(tmp_path, interleaved):

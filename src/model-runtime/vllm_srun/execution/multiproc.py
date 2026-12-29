@@ -144,6 +144,10 @@ class WorkerGroupExecutor(Generic[ItemT]):
 
     def begin_traffic(self) -> None:
         self.check_alive()
+        # Reference batches and diagnostics already use the same sequence
+        # before traffic opens. Never insert a barrier in the middle of one.
+        if not self._active.acquire(blocking=False):
+            raise RuntimeError("cannot begin traffic during dispatch")
         try:
             self._control.begin_traffic()
             self.check_alive()
@@ -151,6 +155,8 @@ class WorkerGroupExecutor(Generic[ItemT]):
         except BaseException as exc:
             self._abort(exc)
             raise
+        finally:
+            self._active.release()
 
     def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[RowValue]:
         self.check_alive()

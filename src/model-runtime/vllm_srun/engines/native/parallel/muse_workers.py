@@ -6,10 +6,10 @@ This does not implement the package's decision heads or public serving API.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Generator, Mapping
 from dataclasses import asdict, dataclass, replace
 from functools import partial
-from typing import Any, Protocol
+from typing import Any
 
 import torch
 
@@ -17,7 +17,6 @@ from ....distributed.collectives import MAX_TAG
 from ....distributed.topology import Replica
 from ....execution.bootstrap import (
     Candidate,
-    DeviceGroup,
     Loaded,
     RankMemory,
     StagedLoad,
@@ -40,9 +39,9 @@ from ..models.branch_lora import Route
 from ..models.muse_glimmer import MuseGlimmerBackbone
 from .adapters import BranchAdapter
 from .budget import StepMemory, kv_bytes
+from .devices import MemoryMonitor, NativeBackend, RankDevice
 from .index import TensorIndex
 from .layout import RankPlan, compile_layout
-from .linear import TPGroup
 from .muse import build_muse, muse_layout
 from .muse_steps import MuseInput
 from .weights import Receipt, allocate, expected_receipt, load_into
@@ -90,6 +89,7 @@ class MuseLimits:
     limit_bytes: int
     workspace_bytes: int
     max_batch_tokens: int | None = None
+    startup_timeout: float = 60
 
     def __post_init__(self) -> None:
         for size in (self.max_forward_tokens, self.limit_bytes, self.workspace_bytes):
@@ -102,26 +102,6 @@ class MuseLimits:
             or not self.max_forward_tokens <= self.max_batch_tokens < 1 << 63
         ):
             raise ValueError("invalid scheduler token budget")
-
-
-class MemoryMonitor(Protocol):
-    def loaded(self) -> None: ...
-
-    def completed(self, kv: int) -> None: ...
-
-    def report(self, states: Mapping[tuple[int, int], object]) -> RankMemory: ...
-
-
-@dataclass(frozen=True)
-class RankDevice:
-    device: torch.device
-    tp: TPGroup
-    free: Callable[[], int]
-    initialized: int = 0
-    monitor: MemoryMonitor | None = None
-
-
-BindDevice = Callable[[Replica, int, Any, int], RankDevice]
 
 
 @dataclass(frozen=True)
@@ -163,6 +143,14 @@ class _Local:
             limit_bytes=self.limits.limit_bytes,
         )
 
+    def report(self, states: Mapping[tuple[int, int], object]) -> RankMemory:
+        monitor = self.device.monitor
+        if monitor is None:
+            raise RuntimeError("rank memory reporting unavailable")
+        return monitor.report(
+            sum(s.nbytes for s in states.values() if isinstance(s, Context))
+        )
+
     def load(self, index: TensorIndex) -> Loaded:
         weights = allocate(self.plan, self.device.device)
         receipt = load_into(weights, index, self.plan)
@@ -183,7 +171,7 @@ class _Local:
             runner,
             _receipt(receipt),
             self.admits,
-            monitor.report if monitor is not None else None,
+            self.report if monitor is not None else None,
         )
 
 
@@ -248,7 +236,7 @@ class _Loader:
     plans: tuple[RankPlan, ...]
     limits: MuseLimits
     index: TensorIndex
-    bind: BindDevice
+    backend: NativeBackend
 
     def __call__(self, replica: Replica, rank: int, group: Any) -> Candidate:
         plan = self.plans[rank]
@@ -259,7 +247,9 @@ class _Loader:
             plan.snapshot,
         ):
             raise ValueError("wrong replica or checkpoint")
-        device = self.bind(replica, rank, group, plan.budget().resident_bytes)
+        device = self.backend.bind(
+            replica, rank, group, plan.budget().resident_bytes, self.limits.limit_bytes
+        )
         limits = self.limits
         local = _Local(self.config, plan, limits, device)
         if not plan.budget().fits(
@@ -372,8 +362,7 @@ def muse_executor(
     output_rank: int,
     limits: MuseLimits,
     adapters: tuple[BranchAdapter, ...],
-    bind: BindDevice,
-    backend: DeviceGroup | None = None,
+    backend: NativeBackend,
 ) -> WorkerGroupExecutor[MuseQuestion]:
     """Build an unstarted group without loading a full backbone in the host."""
     factors = {t for a in adapters for pair in a.factors.values() for t in pair}
@@ -392,12 +381,12 @@ def muse_executor(
     if not rows:
         raise ValueError("one readout exceeds the host payload budget")
     load = StagedLoad(
-        _Loader(config, plan.ranks, limits, index, bind),
+        _Loader(config, plan.ranks, limits, index, backend),
         tuple(_identity(config, rank) for rank in plan.ranks),
         tuple(_receipt(expected_receipt(rank)) for rank in plan.ranks),
         "float32",
         rows,
-        backend,
+        backend.placement,
     )
     return WorkerGroupExecutor(
         partial(
@@ -412,4 +401,5 @@ def muse_executor(
         replica_id=replica_id,
         size=size,
         output_rank=output_rank,
+        startup_timeout=limits.startup_timeout,
     )
