@@ -101,8 +101,12 @@ class CheckedTPGroup(ABC):
             if not self._agree(local) or not local[0].item():
                 raise RuntimeError(f"incompatible {self._backend} collective metadata")
             result = value.clone(memory_format=torch.contiguous_format)
-            dist.all_reduce(result, op=dist.ReduceOp.SUM, group=self._group)
+            self._sum(result)
             return result
+
+    def _sum(self, result: torch.Tensor) -> None:
+        """The group owns the order of additions on this contiguous copy."""
+        dist.all_reduce(result, op=dist.ReduceOp.SUM, group=self._group)
 
 
 class DeviceTPGroup(CheckedTPGroup):

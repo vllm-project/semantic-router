@@ -32,11 +32,12 @@ class _Memory:
     loaded_bytes: int = 0
     peak_kv: int = 0
     peak_reserved: int = 0
+    reduction_bytes: int = 0
 
     def workspace_bytes(self, estimate: int) -> int:
-        # The runner already includes communication scratch and a configured
-        # workspace floor. Keep the shape bound independent of allocator pressure.
-        return estimate
+        # The model counts the input and result. Only the collective knows
+        # whether it also needs a bounded buffer for gathered partials.
+        return estimate + self.reduction_bytes
 
     def free(self) -> int:
         free, total = _memory_info(self.npu, self.ordinal)
@@ -112,6 +113,7 @@ class NPUBackend:
             raise RuntimeError("NPU worker has no registered device backend")
         free, total = _memory_info(npu, ordinal)
         monitor = _Memory(npu, rank, ordinal, weights, total - free, min(limit, total))
+        monitor.reduction_bytes = tp.scratch_bytes
         # Only live allocations owned by this process enter the fixed size test.
         # Other processes and cached blocks affect the current free snapshot.
         held = int(npu.memory_allocated(ordinal))

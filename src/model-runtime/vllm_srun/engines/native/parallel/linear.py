@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
 
 import torch
 import torch.nn.functional as F
@@ -37,6 +37,29 @@ class ColumnParallelLinear(nn.Module):
         return F.linear(x, self.weight, self.bias)
 
 
+def _wide_mm(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    # Older torch releases do not expose the out_dtype overload.
+    mm: Any = torch.mm
+    partial: torch.Tensor = mm(
+        x.reshape(-1, x.shape[-1]), weight.t(), out_dtype=torch.float32
+    )
+    if partial.dtype != torch.float32:
+        raise RuntimeError("row projection did not produce FP32 partials")
+    return partial.reshape(*x.shape[:-1], weight.shape[0])
+
+
+def supports_wide_mm(device: torch.device) -> bool:
+    """Probe once in a worker, before a request can enter a collective."""
+    if device.type == "cpu":
+        return False
+    probe = torch.ones((16, 16), dtype=torch.bfloat16, device=device)
+    try:
+        _wide_mm(probe, probe)
+    except (TypeError, NotImplementedError):
+        return False
+    return True
+
+
 class RowParallelLinear(nn.Module):
     """A slice of the input channels produces a contribution to every output."""
 
@@ -48,8 +71,23 @@ class RowParallelLinear(nn.Module):
         self.bias = base.bias
         self.group = group
         self.tag = tag
+        self.fp32_sum = False
+        self.wide_mm = False
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.fp32_sum:
+            # Rounding each partial to BF16 before a cancellation can erase
+            # the full product. Round only after SUM and the single bias add.
+            with torch.autocast(x.device.type, enabled=False):
+                partial = (
+                    _wide_mm(x, self.weight)
+                    if self.wide_mm
+                    else F.linear(x.float(), self.weight.float())
+                )
+                full = self.group.all_reduce_sum(partial, tag=self.tag)
+                if self.bias is not None:
+                    full = full + self.bias.float()
+                return full.to(x.dtype)
         partial = F.linear(x, self.weight)
         full = self.group.all_reduce_sum(partial, tag=self.tag)
         return full if self.bias is None else full + self.bias.to(full.dtype)

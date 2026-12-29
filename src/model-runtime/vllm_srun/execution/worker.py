@@ -56,9 +56,15 @@ class Worker:
     """One batch owns the state table. Only COMMIT makes staged values visible."""
 
     def __init__(
-        self, runner: RankRunner, *, output: bool, admits: Admission | None = None
+        self,
+        runner: RankRunner,
+        *,
+        output: bool,
+        admits: Admission | None = None,
+        complete: Callable[[object, Words], bool] | None = None,
     ) -> None:
         self.admits = admits
+        self.complete = complete
         self.runner = runner
         self.output = output
         self.states: dict[tuple[int, int], object] = {}
@@ -93,14 +99,19 @@ class Worker:
             if self.states:
                 raise ProtocolError("unreleased worker state")
         elif not active and phase in (Phase.PROBE, Phase.DROP):
-            if len(data) != _PAIR or min(data) <= 0:
+            if len(data) < _PAIR or min(data[:_PAIR]) <= 0:
                 raise ProtocolError("invalid probe")
+            if len(data) != _PAIR and (phase == Phase.DROP or self.complete is None):
+                raise ProtocolError("unexpected state metadata")
             ref = (data[0], data[1])
             if phase == Phase.DROP:
                 self.states.pop(ref, None)
             else:
                 self.pinned = ref
-                reply = (int(ref in self.states),)
+                hit = ref in self.states
+                if hit and self.complete is not None:
+                    hit = self.complete(self.states[ref], data[_PAIR:])
+                reply = (int(hit),)
         elif phase == Phase.PREPARE and (not active or self.phase == Phase.PROBE):
             reply = self._prepare(data, frame.payload)
         elif phase == Phase.ABORT and self.phase in (Phase.PREPARE, Phase.PROBE):
@@ -202,7 +213,12 @@ def worker_main(
         output = rank == replica.output_rank
         if isinstance(factory, StagedLoad):
             loaded = factory.activate(sock, replica, rank, group)
-            worker = Worker(loaded.runner, output=output, admits=loaded.admits)
+            worker = Worker(
+                loaded.runner,
+                output=output,
+                admits=loaded.admits,
+                complete=loaded.complete,
+            )
         else:
             worker = Worker(factory(replica, rank, group), output=output)
         while True:

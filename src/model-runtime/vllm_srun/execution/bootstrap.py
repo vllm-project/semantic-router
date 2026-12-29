@@ -81,6 +81,7 @@ class Loaded:
     receipt: Words
     admits: Admission
     memory: Callable[[Mapping[tuple[int, int], object]], RankMemory] | None = None
+    complete: Callable[[object, Words], bool] | None = None
 
 
 @dataclass(frozen=True)

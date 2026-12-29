@@ -50,6 +50,40 @@ def _check_readouts(
             )
 
 
+def raw_probabilities(
+    hidden: torch.Tensor,
+    items: Sequence[Readout],
+    readout: torch.Tensor,
+    multiplier: float,
+    softcap: float | None,
+) -> list[list[float]]:
+    """Keep the original FP32 code transform, before host-side calibration."""
+    counts = [item.options for item in items]
+    with torch.inference_mode():
+        logits = torch.nn.functional.linear(hidden.float(), readout)
+        if multiplier != 1.0:
+            logits = logits * multiplier
+        if softcap:
+            logits = torch.tanh(logits / softcap) * softcap
+        by_count: dict[int, list[int]] = {}
+        for row, count in enumerate(counts):
+            by_count.setdefault(count, []).append(row)
+        for count, members in by_count.items():
+            at = torch.tensor(members, device=logits.device)
+            logits[at, :count] = torch.softmax(logits[at, :count], -1)
+        rows = logits.double().cpu().tolist()
+    return [row[:count] for row, count in zip(rows, counts, strict=True)]
+
+
+def temperature_for(
+    temperatures: Mapping[str, Temperature], task_type: str, options: int
+) -> float:
+    value = temperatures[task_type]
+    if not isinstance(value, dict):
+        return value
+    return value.get(_bucket(options), value.get("default", 1.0))
+
+
 @dataclass(slots=True)
 class MobiusRunner:
     """Borrow the loaded engine and heads. No tokenizer, requests or cache policy."""
@@ -174,28 +208,14 @@ class MobiusRunner:
 
         Questions with as many options take one softmax, and the host reads them all at once.
         """
-        counts = [item.options for item in items]
-        with torch.inference_mode():
-            logits = torch.nn.functional.linear(hidden.float(), self.readout)
-            if self.multiplier != 1.0:
-                logits = logits * self.multiplier
-            if self.softcap:
-                logits = torch.tanh(logits / self.softcap) * self.softcap
-            by_count: dict[int, list[int]] = {}
-            for row, count in enumerate(counts):
-                by_count.setdefault(count, []).append(row)
-            for count, members in by_count.items():
-                at = torch.tensor(members, device=logits.device)
-                logits[at, :count] = torch.softmax(logits[at, :count], -1)
-            rows = logits.double().cpu().tolist()
+        rows = raw_probabilities(
+            hidden, items, self.readout, self.multiplier, self.softcap
+        )
         return [
-            tempered(row[:count], self.temperature(item.task_type, count))
-            for row, count, item in zip(rows, counts, items, strict=True)
+            tempered(row, self.temperature(item.task_type, item.options))
+            for row, item in zip(rows, items, strict=True)
         ]
 
     def temperature(self, task_type: str, options: int) -> float:
         """The package's temperature for this question's type, or its option-count bucket's."""
-        value = self.temperatures[task_type]
-        if not isinstance(value, dict):
-            return value
-        return value.get(_bucket(options), value.get("default", 1.0))
+        return temperature_for(self.temperatures, task_type, options)

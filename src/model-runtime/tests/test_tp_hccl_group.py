@@ -5,9 +5,41 @@ import os
 import pytest
 import torch
 import torch.multiprocessing as mp
+from vllm_srun.distributed import hccl
 from vllm_srun.distributed.hccl import HCCLTPGroup
 from vllm_srun.distributed.npu import NPUDevices
 from vllm_srun.distributed.topology import Replica
+
+
+@pytest.mark.parametrize("size", [3, 4, 5])
+def test_rank_order_and_bounded_reduction_scratch(monkeypatch, size):
+    # Consecutive leaves cancel exactly. Summing the 1 into a large
+    # contribution first would lose it.
+    inputs = [1e10, -1e10, 1.0, 2.0, 3.0][:size]
+    widths = []
+    result = torch.full((7,), inputs[0])
+
+    def gather(out, part, *, group):
+        widths.append(part.numel())
+        assert group is inputs
+        assert torch.all(part == inputs[0])
+        for row, value in zip(out.view(size, -1), inputs, strict=True):
+            row.fill_(value)
+
+    monkeypatch.setattr(hccl, "_SCRATCH_BYTES", size * result.nbytes)
+    monkeypatch.setattr(hccl.dist, "all_gather_into_tensor", gather)
+    tp = object.__new__(HCCLTPGroup)
+    tp._group = inputs
+    tp.size = size
+    tp._sum(result)
+    assert widths == [result.numel()]
+    assert torch.all(result == sum(inputs))
+    called = []
+    monkeypatch.setattr(
+        hccl.dist, "all_reduce", lambda x, **kw: called.append(x.numel())
+    )
+    tp._sum(torch.ones(result.numel() + 1))
+    assert called == [result.numel() + 1]
 
 
 def _exercise(rank, replica, store):

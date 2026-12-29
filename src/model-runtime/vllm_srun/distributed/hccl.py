@@ -5,9 +5,27 @@ from __future__ import annotations
 from typing import Any
 
 import torch
+import torch.distributed as dist
 
 from .collectives import DeviceTPGroup
 from .topology import Replica
+
+PAIR_SIZE = 2
+_SCRATCH_BYTES = 32 << 20
+
+
+def _pairwise_sum(result: torch.Tensor, size: int, group: Any) -> None:
+    """Reduce adjacent logical shards in a fixed tree, including a possible odd tail."""
+    flat = result.view(-1)
+    gathered = flat.new_empty(size * flat.numel())
+    dist.all_gather_into_tensor(gathered, flat, group=group)
+    rows = gathered.view(size, -1)
+    stride = 1
+    while stride < size:
+        for left in range(0, size - stride, 2 * stride):
+            rows[left].add_(rows[left + stride])
+        stride *= 2
+    flat.copy_(rows[0])
 
 
 class HCCLTPGroup(DeviceTPGroup):
@@ -28,3 +46,20 @@ class HCCLTPGroup(DeviceTPGroup):
             or getattr(group, "bound_device_id", None) not in (None, device)
         ):
             raise ValueError("incompatible HCCL group device")
+
+    @property
+    def scratch_bytes(self) -> int:
+        return _SCRATCH_BYTES if self.size > PAIR_SIZE else 0
+
+    def _sum(self, result: torch.Tensor) -> None:
+        # Small FP32 messages can be gathered in one bounded transfer and
+        # summed in logical shard order before BF16 rounding. For large
+        # activations avoid materializing P copies on each member. Pairs
+        # have a single addition and always use native AllReduce.
+        if (
+            result.dtype == torch.float32
+            and result.numel() * result.element_size() * self.size <= self.scratch_bytes
+        ):
+            _pairwise_sum(result, self.size, self._group)
+        else:
+            super()._sum(result)

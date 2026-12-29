@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from uuid import UUID
 import torch
 import torch.distributed as dist
 
-from .hccl import HCCLTPGroup
+from .hccl import PAIR_SIZE, HCCLTPGroup
 from .topology import Replica
 
 
@@ -40,6 +41,12 @@ class NPUDevices:
             raise ValueError("expected distinct NPU device ordinals")
 
     def discover(self, replica: Replica, rank: int) -> tuple[int, ...]:
+        # Before opening the NPU in this private worker. More than two
+        # summands admit multiple rounding orders in native HCCL reductions.
+        if replica.size > PAIR_SIZE:
+            mode = os.environ.setdefault("HCCL_DETERMINISTIC", "true")
+            if mode not in ("true", "strict"):
+                raise ValueError("TP > 2 requires HCCL_DETERMINISTIC=true or strict")
         npu = _runtime()
         if (
             npu is None

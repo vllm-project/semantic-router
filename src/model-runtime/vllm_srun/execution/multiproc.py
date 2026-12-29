@@ -6,12 +6,13 @@ import math
 import tempfile
 import threading
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, Generic
 
 from ..distributed.topology import Replica
-from ..plugins.base import ItemT
+from ..plugins.base import ItemT, ResultT
 from ..plugins.binding import ExecutionReport
 from ..plugins.execution import BatchInput, RunControl
 from ..supervision.group import GroupSupervisor
@@ -23,7 +24,7 @@ from .steps import Step
 from .worker import RunnerFactory, worker_main
 
 
-class WorkerGroupExecutor(Generic[ItemT]):
+class WorkerGroup(ABC, Generic[ItemT, ResultT]):
     """One load owns one generation. Recovery constructs a fresh executor."""
 
     def __init__(
@@ -158,7 +159,11 @@ class WorkerGroupExecutor(Generic[ItemT]):
         finally:
             self._active.release()
 
-    def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[RowValue]:
+    @abstractmethod
+    def decode(self, items: list[ItemT], rows: list[RowValue]) -> list[ResultT]:
+        """Interpret validated, ordered wire values on the owning host."""
+
+    def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[ResultT]:
         self.check_alive()
         if control.nested or batch.shared_prefix:
             raise ValueError("nested or shared forwards are unsupported by workers")
@@ -168,8 +173,9 @@ class WorkerGroupExecutor(Generic[ItemT]):
             raise RuntimeError("concurrent dispatch on one replica")
         try:
 
-            def execute() -> list[RowValue]:
-                return self._control.execute(len(batch.items), self._plan(batch))
+            def execute() -> list[ResultT]:
+                rows = self._control.execute(len(batch.items), self._plan(batch))
+                return self.decode(batch.items, rows)
 
             result = control.wrap(execute)()
             self.check_alive()
@@ -227,3 +233,10 @@ class WorkerGroupExecutor(Generic[ItemT]):
 
     def run_calibration(self, items: list[ItemT]) -> None:
         raise NotImplementedError("worker capacity comes from the handshake")
+
+
+class WorkerGroupExecutor(WorkerGroup[ItemT, RowValue]):
+    """The arithmetic and backbone verifiers consume raw worker rows."""
+
+    def decode(self, items: list[ItemT], rows: list[RowValue]) -> list[RowValue]:
+        return rows

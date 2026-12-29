@@ -12,7 +12,7 @@ from ..distributed.ownership import DeviceClaim
 from ..distributed.topology import Replica
 from ..plugins.execution import BatchRejectedError
 from .bootstrap import RankMemory, StagedLoad
-from .payload import RowValue, unpack_rows
+from .payload import Rows, RowValue, unpack_rows
 from .protocol import (
     Access,
     Frame,
@@ -34,6 +34,10 @@ class Work:
     ranks: tuple[RankStep, ...]
     # Only the planner can supply a semantically equivalent full recomputation.
     recompute: tuple[RankStep, ...] | None = None
+    # Host-only checks. No application objects cross the worker channel.
+    validate: Callable[[Rows], None] | None = None
+    validate_retry: Callable[[RankStep, RankStep], None] | None = None
+    probe: Words = ()
 
 
 class ReservationError(BatchRejectedError):
@@ -179,7 +183,8 @@ class Coordinator:
         self.deadline = time.monotonic() + self.timeout
         if first.access in (Access.READ, Access.RELEASE):
             probes = self._exchange(
-                Phase.PROBE, [(first.key, first.version)] * len(ranks)
+                Phase.PROBE,
+                [(first.key, first.version, *step.payload.probe)] * len(ranks),
             )
             if any(p not in ((0,), (1,)) for p in probes):
                 raise ProtocolError("invalid state probe")
@@ -217,6 +222,8 @@ class Coordinator:
                 # each logical row must still feed the same output slot.
                 if retry.rows != first.rows:
                     raise ProtocolError("recomputation changed logical rows")
+                if step.payload.validate_retry is not None:
+                    step.payload.validate_retry(first, retry)
                 ranks = fallback
                 self.seq += 1
 
@@ -265,6 +272,8 @@ class Coordinator:
         rows = unpack_rows(
             output[_PAIR:], frame.payload, step.slots, step.payload.ranks[0].width
         )
+        if step.payload.validate is not None:
+            step.payload.validate(rows)
         return StepResult(rows, output[1] if output[0] else None)
 
     def _commit(self) -> None:
