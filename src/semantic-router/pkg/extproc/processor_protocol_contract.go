@@ -170,6 +170,9 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	if err == nil {
 		err = llmprotocol.RefuseUnansweredToolCalls(request)
 	}
+	if err == nil {
+		err = r.refuseConversationChanges(ctx, request)
+	}
 	if err != nil {
 		return nil, r.ingressDecodeErrorResponse(ctx, err)
 	}

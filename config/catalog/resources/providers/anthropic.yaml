@@ -12,6 +12,8 @@ supported_operations:
 - anthropic/messages@1#list_models
 reasoning_transport: output_config_effort
 capabilities:
+- deferred_tools
+- mid_conversation_changes
 - thinking_block_binding
 default_headers:
   anthropic-version: '2023-06-01'

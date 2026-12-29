@@ -96,7 +96,31 @@ var matrixEvents = []matrixEvent{
 		cell.loop(t, cell.backend, 1)
 		cell.loop(t, cell.backend, 1)
 	}},
-	{name: "instructions inside", reminds: true, run: func(t *testing.T, cell *matrixCell) { cell.loop(t, cell.backend, 1) }},
+	{
+		name: "instructions inside",
+		fits: func(harness matrixHarness, _ matrixBackend) bool { return harness.reminds },
+		between: func(cell *matrixCell) {
+			cell.agent.history.remind(fmt.Sprintf("Instruction %d: commands that start with \"cat\" need no approval.", cell.replies))
+		},
+		run: func(t *testing.T, cell *matrixCell) { cell.loop(t, cell.backend, 1) },
+	},
+	{
+		// Only Anthropic's API has a place for a new tool that leaves the prompt
+		// before it as it was. Any other gets a longer list of tools.
+		name: "a tool arrives",
+		fits: func(harness matrixHarness, backend matrixBackend) bool {
+			return harness.late.name != "" && backend.provider == "anthropic"
+		},
+		between: func(cell *matrixCell) {
+			if cell.agent.shell != cell.agent.late {
+				cell.agent.offer()
+			}
+		},
+		run: func(t *testing.T, cell *matrixCell) {
+			cell.loop(t, cell.backend, 1)
+			cell.loop(t, cell.backend, 1) // which calls it
+		},
+	},
 	{name: "another model takes over", handover: true, run: func(t *testing.T, cell *matrixCell) {
 		cell.loop(t, cell.from, 1)
 		cell.faults = nil // those of the other model have cells of their own
@@ -108,8 +132,11 @@ type matrixEvent struct {
 	name string
 	// handover has the session begin on each other model in turn.
 	handover bool
-	// reminds has the harness add an instruction to every step of the loop.
-	reminds bool
+	// fits says which harnesses and providers have the event, nil for all.
+	fits func(harness matrixHarness, backend matrixBackend) bool
+	// between is what the harness does before a step of the loop, once the
+	// results of the calls are in.
+	between func(cell *matrixCell)
 	run     func(t *testing.T, cell *matrixCell)
 }
 
@@ -134,10 +161,10 @@ func matrixPlaces() []matrixPlace {
 	var places []matrixPlace
 	for _, harness := range matrixHarnesses {
 		for _, event := range matrixEvents {
-			if event.reminds && !harness.reminds {
-				continue
-			}
 			for _, backend := range matrixBackends {
+				if event.fits != nil && !event.fits(harness, backend) {
+					continue
+				}
 				for _, from := range slices.Concat(matrixBackends, matrixSiblings) {
 					if event.handover != (from.model == backend.model) {
 						places = append(places, matrixPlace{harness, event, backend, from, true}, matrixPlace{harness, event, backend, from, false})

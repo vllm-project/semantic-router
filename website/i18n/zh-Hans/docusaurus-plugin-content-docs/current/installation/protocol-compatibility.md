@@ -173,7 +173,7 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | token logit 偏置（`logit_bias`） | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
 | 停止序列 | 支持 | 不支持 | 支持 |
 | 原生响应或对话状态字段 | 不支持 | 支持 | 不支持 |
-| 延迟工具加载（`tools[].defer_loading`） | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 |
+| 延迟工具加载（`tools[].defer_loading`） | 不支持；选择启用后完整发送工具 | 不支持；选择启用后完整发送工具 | 发往 `anthropic` 后端时支持；其他情况选择启用后完整发送工具 |
 | Anthropic 服务端工具、其结果块和引用 | 不支持 | 不支持 | 发往 `anthropic` 或 `anthropic-compatible` 后端时支持 |
 
 该表描述的是编解码器的表示能力，而不是模型能力。例如，某个 OpenAI 兼容服务器可以接受 Chat 请求结构，却对特定模型拒绝图像或工具。在把实际端点和模型版本加入路由池之前，请先验证它们。
@@ -322,15 +322,27 @@ providers:
 
 ### 延迟工具加载 {#deferred-tool-loading}
 
-`tools[].defer_loading` 要求提供方的工具搜索按需加载工具。Messages 格式可以携带它，但 Router 的协议中性请求没有对应字段，因此无论后端是什么格式（包括 Messages），Router 都会在入口处以 `unsupported_tools_defer_loading` 拒绝它。Claude Code 在第一次调用时设置它，失败后不带它重试，然后在每次调用中发送每个工具的定义。
+Messages 客户端可以在对话中途改变请求，而不触动请求的开头，从而使提示缓存和模型之前的 thinking 保持有效：
 
-在 `global.router.allow_lossy_translation` 中列出 `tools.defer_loading` 可以保留工具搜索：
+- **`tools[].defer_loading`** 声明一个模型暂时看不到的工具。工具搜索结果中的 `tool_reference` 会让模型看到它。
+- `role: "system"` 消息中的 **`tool_addition` 和 `tool_removal`** 块按名称或以完整定义提供一个工具，或收回一个工具。
+- **`clear_at: next_user_message`** 让一条 system 消息在用户的下一条消息处失效。
 
-- **完整发送工具。** Router 完整发送每个延迟加载的工具。
-- **按名称引用。** 工具结果中的 `tool_reference` 块以工具名称的形式到达后端。
-- **会被报告。** `x-vsr-warnings` 为 `tools.defer_loading` 报告一条 `dropped` 诊断。
+Claude Code 在工具搜索和较晚连接的 MCP 服务器上使用前两种。
 
-`tool_addition` 块（Claude Code 在对话中途某个延迟工具变为可用时，把它放在一条 `role: "system"` 消息中）会把它定义的工具加入请求的工具，位于已声明的工具之后，每个名称只加一次，适用于每种后端格式。该 system 消息保留其他块，不含其他内容的消息会被省略。
+**能接受它们的后端**会按客户端发送的原样收到它们，`provider: anthropic` 就是这样的后端。对于 Claude 前面的网关，请在模型的 `capabilities` 中说明它接受什么：
+
+- `deferred_tools`：`defer_loading` 和 `tool_reference`，不需要 beta 头。
+- `mid_conversation_changes`：除此之外还有 `tool_addition`、`tool_removal` 和 `clear_at`。没有对应的 beta 头时，Anthropic 会拒绝工具变更，因此网关必须转发客户端的 `anthropic-beta`。
+
+**其他任何后端**收到的是模型此刻可以调用的工具，每个都是完整定义：对话中加入的工具位于已声明的工具之后，新的定义取代之前的定义，被收回的工具不再出现。完整发送延迟工具会消耗延迟加载本可节省的上下文，因此需要运维人员同意：
+
+- **未同意时，** Router 以 `unsupported_tools_defer_loading` 拒绝带有 `defer_loading` 的请求。如果配置中没有模型接受延迟工具，则在路由之前拒绝。Claude Code 随后会不带该字段重试，并在每次调用中发送每个工具的定义。
+- **在 `global.router.allow_lossy_translation` 中列出 `tools.defer_loading` 时，** 工具搜索保持开启。`tool_reference` 以工具名称的形式到达后端，`x-vsr-warnings` 为 `tools.defer_loading` 报告一条 `dropped` 诊断。
+
+无法让 system 消息失效的后端会让它一直有效，`x-vsr-warnings` 为 `messages[].clear_at` 报告一条 `approximated` 诊断。
+
+Responses 客户端的 `defer_loading` 始终需要该选项。
 
 ### 前文发生变化的 thinking {#thinking-whose-prefix-changed}
 

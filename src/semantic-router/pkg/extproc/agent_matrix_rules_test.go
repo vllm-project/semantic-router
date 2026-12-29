@@ -76,8 +76,8 @@ func (cell *matrixCell) answer(t *testing.T, does agentmatrix.Step) {
 		return
 	}
 	cell.agent.history.answer([]string{"alpha\n", "package more // \"beta\" <gamma>\n"})
-	if cell.event.reminds {
-		cell.agent.history.remind(fmt.Sprintf("Instruction %d: commands that start with \"cat\" need no approval.", cell.replies))
+	if cell.event.between != nil {
+		cell.event.between(cell)
 	}
 	cell.step(t, does, true)
 }

@@ -275,7 +275,7 @@
           "capabilities": {
             "type": "array",
             "uniqueItems": true,
-            "items": {"enum": ["cache_directives", "thinking_block_binding", "thought_signatures"]}
+            "items": {"enum": ["cache_directives", "deferred_tools", "mid_conversation_changes", "thinking_block_binding", "thought_signatures"]}
           },
           "unsupported_capabilities": {
             "type": "array",
