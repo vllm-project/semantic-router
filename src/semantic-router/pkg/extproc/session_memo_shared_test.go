@@ -13,11 +13,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
-func publishSharedMemoStore(t *testing.T) *miniredis.Miniredis {
+func publishSharedMemoStore(t *testing.T, hooks ...redis.Hook) *miniredis.Miniredis {
 	t.Helper()
 	server := miniredis.RunT(t)
-	store, err := sessiontelemetry.NewRedisRouterSessionStateStoreWithClient(redis.NewClient(&redis.Options{Addr: server.Addr()}),
-		sessiontelemetry.RedisRouterSessionStoreConfig{Timeout: time.Second})
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	for _, hook := range hooks {
+		client.AddHook(hook)
+	}
+	store, err := sessiontelemetry.NewRedisRouterSessionStateStoreWithClient(client, sessiontelemetry.RedisRouterSessionStoreConfig{Timeout: time.Second})
 	require.NoError(t, err)
 	sessiontelemetry.SetRouterSessionStateStore(store)
 	t.Cleanup(func() { sessiontelemetry.SetRouterSessionStateStore(nil) })

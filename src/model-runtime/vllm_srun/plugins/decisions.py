@@ -640,13 +640,14 @@ class DecisionModel(LoadedModel[ItemT, ResultT]):
         request_plan: RequestPlan[RenderedItem] = plan.state
         answered: dict[str, dict[str, Any]] = {}
         for index, item in enumerate(request_plan.items):
-            if isinstance(results, Expired):
+            result = results if isinstance(results, Expired) else results[index]
+            if isinstance(result, Expired):
                 answered[item.question_id] = {
                     "type": item.task_type,
                     "error": DEADLINE_EXCEEDED,
                 }
             else:
-                logits: Any = results[index]
+                logits: Any = result
                 answer = self.answer(item, logits)
                 if (
                     item.question_id in request_plan.complete_inputs

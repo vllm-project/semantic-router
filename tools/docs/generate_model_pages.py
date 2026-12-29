@@ -57,9 +57,16 @@ PRECISION = {
     ("vela3", "ultravbert"): ("FP32", "FP32"),
     ("vela3_pico", "ultrabert"): ("FP32", "FP32"),
     ("mobius", "muse_glimmer_text"): ("BF16", "FP32"),
+    ("mobius", "qwen3_5_text"): ("BF16", "FP32"),
 }
 CPU_BF16_FAMILIES = frozenset({"decision3", "vela3_d3"})
 BYTES = {"FP8": 1, "BF16": 2, "FP32": 4}
+# What a built-in quantized package's projections are (its editorial ``precision``); its
+# editorial ``weights`` says what the files hold, scales and unquantized layers included.
+QUANTIZED = {
+    "FP8": "FP8 projections, on a GPU with FP8 matrix units only",
+    "INT4": "INT4 projections, unpacked as each layer runs, on a GPU",
+}
 BACKBONES = {
     "qwen3": "Qwen3",
     "qwen3_5_text": "Qwen3.5 text",
@@ -684,8 +691,8 @@ def render_page(model: Model) -> str:
         )
     if model.quantized:
         lines += [
-            f"| Precision | {model.quantized} projections, on a GPU with {model.quantized} matrix units only |",
-            f"| Weights | about {gigabytes(model.parameters, model.quantized)} at {model.quantized} |",
+            f"| Precision | {QUANTIZED[model.quantized]} |",
+            f"| Weights | about {model.editorial.get('weights') or gigabytes(model.parameters, model.quantized)} at {model.quantized} |",
         ]
     else:
         lines += [

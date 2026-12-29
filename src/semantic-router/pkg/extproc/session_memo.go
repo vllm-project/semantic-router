@@ -9,14 +9,15 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // A session memo is what the Router remembers of the replies it handed a
 // session's client, so that the client's later requests reach each provider as
 // that provider needs them: the provider ids behind short tool-call ids, and
-// the model that signed each block of reasoning. It is process memory, and
+// the model that signed each block of reasoning. It also keeps where the
+// session's requests belong when their histories do not say it, such as the
+// loop of each tool call (tool_loop_calls.go). It is process memory, and
 // with a shared learning state store (Redis) every entry is written there
 // too, so a request another Router serves reads what this one remembered.
 const (
@@ -25,9 +26,12 @@ const (
 	// first.
 	sessionMemoLimit = 1 << 16
 	sessionMemoBytes = 64 << 20
-	// sessionMemoTTLWithoutIdleTimeout keeps the entries of sessions that
-	// never idle out, as protection with idle_timeout_seconds: 0 holds them.
-	sessionMemoTTLWithoutIdleTimeout = 24 * time.Hour
+	// sessionMemoMinTTL keeps an entry for a day after its last use at least.
+	// A tool can run for hours, or wait overnight for a person to approve it,
+	// and the loop it belongs to then needs what the Router remembers of the
+	// call. A client also sends its history for as long as it keeps the
+	// conversation, which people leave overnight.
+	sessionMemoMinTTL = 24 * time.Hour
 )
 
 type sessionMemoKey struct {
@@ -296,6 +300,11 @@ func (memo *sessionMemo) getLatest(key sessionMemoKey, ttl time.Duration, now ti
 	return memo.putShared(key, shared, ttl, now), true
 }
 
+// storedFirst has getLatest return the shared state store's entry when there
+// is one, for a memo whose entry another Router may change. This Router's own
+// stands in for an entry the store does not have or cannot give.
+func storedFirst(string, string) bool { return false }
+
 // getStored returns the entry for key as the shared state store holds it, for
 // a memo whose entry another Router may change or drop: when a store answers,
 // its entry is the memo's, and its miss forgets this Router's copy too. A copy
@@ -410,15 +419,13 @@ func newestReply(messages []llmprotocol.Message) int {
 	return index
 }
 
-// sessionMemoTTL is how long a session keeps an entry unused: protection's
-// idle timeout, the time a session's state lives.
+// sessionMemoTTL is how long a session keeps an entry unused: a day, as its
+// protection state lives, or protection's idle timeout when that is longer.
+// The idle timeout says when a session's next instruction weighs its model
+// anew, not when its loops are over.
 func (r *OpenAIRouter) sessionMemoTTL() time.Duration {
-	seconds := selection.DefaultSessionAwareConfig().IdleTimeoutSeconds
-	if r != nil && r.Config != nil && r.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds != nil {
-		seconds = *r.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds
+	if r == nil || r.Config == nil || r.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds == nil {
+		return sessionMemoMinTTL
 	}
-	if seconds <= 0 {
-		return sessionMemoTTLWithoutIdleTimeout
-	}
-	return time.Duration(seconds) * time.Second
+	return max(sessionMemoMinTTL, time.Duration(*r.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds)*time.Second)
 }
