@@ -50,7 +50,14 @@ from .errors import (
 from .execution.local import ManagedLocalExecutor
 from .execution.planned import LocalSteps
 from .heads.task import answers_alike
-from .placement import Placement, check_device, device_kind, lm_head_parameters, place
+from .placement import (
+    Placement,
+    check_device,
+    device_kind,
+    lm_head_parameters,
+    place,
+    tp_targets,
+)
 from .plugins import registry
 from .plugins.base import (
     DEADLINE,
@@ -509,6 +516,28 @@ class ServedModel:
             log.warning("%s: %s", self.label, self.bf16_refused)
             self._load(cpu_bf16=False)
 
+    def _configured_group(self, devices: tuple[int, ...]) -> GroupBinding[Any, Any]:
+        """Resolve again on recovery. Never create a local backbone for a group."""
+        from .parallel.deployment import create_binding
+
+        args = self.requested_args
+        if (
+            args.batch_invariant
+            or args.enable_shared_context
+            or args.layer_yield_tokens
+        ):
+            raise UnsupportedArgumentError(
+                "TP does not support batch invariance, shared context or layer yielding"
+            )
+        family, package, spec = self._resolve_package()
+        self.dtype = dtypes.resolve(args.dtype, spec.dtype, gpu=True)
+        budget = self.config.memory_budget_gib
+        if budget is None:
+            budget = self.runtime.config.memory_budget_gib
+        binding = create_binding(family, package, devices, budget, self.dtype)
+        self.family, self.package = family, package
+        return binding
+
     def _load_group(self, factory: Callable[[], GroupBinding[Any, Any]]) -> None:
         """Start a fresh replica without resolving or loading a local backbone."""
         with self._reporting:
@@ -600,7 +629,10 @@ class ServedModel:
 
     def _resolve_package(self) -> tuple[ModelFamily, VerifiedPackage, ModelSpec]:
         process, config = self.runtime.config, self.config
-        check_device(config.model, config.device)
+        # Group ordinals are validated together at config time. Only the
+        # workers may initialize the accelerator and claim physical devices.
+        if config.tensor_parallel_size == 1:
+            check_device(config.model, config.device)
         check_tokenizers()
         self.health.set("loading", "resolving the model")
         options = RegistryOptions(
@@ -721,7 +753,9 @@ class ServedModel:
         neighbors = frozenset(
             planned_engine(served)
             for served in process.served_models()
-            if served is not config and device_kind(served.device) == "cpu"
+            if served is not config
+            and served.tensor_parallel_size == 1
+            and device_kind(served.device) == "cpu"
         )
         if (
             self.engine == "onnxruntime"
@@ -971,15 +1005,37 @@ class ServedModel:
             return result
 
         try:
-            binding.verify(reference)
+            result = binding.verify(reference)
+            if isinstance(result, GoldenResult) and result.status == "failed":
+                self.health.golden = result
+                raise VerificationError(
+                    result.detail or "worker group verification failed"
+                )
             if not checked:
                 raise VerificationError("worker group did not run a reference")
+            if not isinstance(result, GoldenResult):
+                raise VerificationError("missing worker group verification result")
+            if not (
+                (
+                    result.status == "matched"
+                    and result.reference
+                    and result.checked > 0
+                    and result.checked == result.matched
+                )
+                or (
+                    result.status == "unverified"
+                    and result.reference is None
+                    and result.checked == result.matched == 0
+                )
+            ):
+                raise VerificationError("invalid worker group verification result")
         except Exception as exc:
-            self.health.golden = GoldenResult(status="failed", detail=str(exc))
+            if self.health.golden.status != "failed":
+                self.health.golden = GoldenResult(status="failed", detail=str(exc))
             raise
-        self.health.golden = GoldenResult(
-            status="matched", checked=checked, matched=checked
-        )
+        self.health.golden = result
+        if result.status == "unverified":
+            log.warning("%s: %s", self.label, result.detail or "no matching reference")
         binding.executor.begin_traffic()
 
     def _verify_and_calibrate(
@@ -1355,7 +1411,12 @@ class ServedModel:
 
     def card(self, plugins: list[dict[str, Any]]) -> dict[str, Any]:
         binding = self.binding
-        if binding is None:
+        # Retain ownership while starting or recovering, but don't advertise
+        # requested (or previous) limits before the group has reported them.
+        if binding is None or (
+            isinstance(binding, GroupBinding)
+            and self.health.state in ("starting", "loading")
+        ):
             return {
                 "id": self._configured_id or self.config.model,
                 "object": "model",
@@ -1522,7 +1583,9 @@ class Runtime:
         # Calls still being planned, with the time each was received: batching windows wait for them.
         self._planning: dict[object, float] = {}
         self._planning_lock = threading.Lock()
-        self.served = [ServedModel(self, model) for model in config.served_models()]
+        models = config.served_models()
+        targets = tp_targets(models)
+        self.served = [ServedModel(self, model) for model in models]
         labels = [served.label for served in self.served]
         if len(labels) != len(set(labels)):
             raise ValueError("served model names must be unique")
@@ -1534,6 +1597,13 @@ class Runtime:
             if not callable(factory):
                 raise TypeError(f"expected a local step factory for {label}")
         self._group_bindings = dict(group_bindings or {})
+        for index, devices in targets.items():
+            owner = self.served[index]
+            if owner.label in self._group_bindings:
+                raise ValueError(f"conflicting worker group: {owner.label}")
+            self._group_bindings[owner.label] = partial(
+                owner._configured_group, devices
+            )
         for label, build in self._group_bindings.items():
             if label not in labels or label in self._local_steps:
                 raise ValueError(f"unknown or conflicting worker group: {label}")

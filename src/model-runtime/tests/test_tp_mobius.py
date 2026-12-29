@@ -19,6 +19,7 @@ from vllm_srun.parallel.mobius import _Runner, text_binding
 from vllm_srun.plugins.base import PackageRef, SurfaceRequest
 from vllm_srun.plugins.execution import BatchInput
 from vllm_srun.runtime import Runtime
+from vllm_srun.supervision.readiness import GoldenResult
 from vllm_srun.testing.mobius import write_extensions, write_fixture
 
 from .test_mobius_extensions import QUESTIONS, ROLES, SPAN_QUESTIONS, SPAN_STATE, STATE
@@ -99,6 +100,7 @@ def models(request, tmp_path_factory):
 
         def verify(reference):
             _close(reference("decisions", CORE), expected)
+            return GoldenResult("matched", 1, 1, "single-device-mobius")
 
         def factory():
             package = MobiusFamily().verify(PackageRef(root))

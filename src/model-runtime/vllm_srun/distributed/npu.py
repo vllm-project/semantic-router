@@ -29,6 +29,7 @@ class NPUDevices:
     """Visible ordinals in rank order. Only device UUIDs identify physical cards."""
 
     devices: tuple[int, ...]
+    required_arch: str | None = None
     accelerator = "npu"
 
     def __post_init__(self) -> None:
@@ -59,6 +60,11 @@ class NPUDevices:
         npu.set_device(ordinal)
         if npu.current_device() != ordinal:
             raise RuntimeError("NPU device binding failed")
+        if self.required_arch is not None:
+            from ..accel.npu_fused import soc_name
+
+            if soc_name(npu.get_device_name(ordinal)) != self.required_arch:
+                raise ValueError(f"this TP deployment requires {self.required_arch}")
         # Neither rank nor a visible ordinal is unique across visibility masks.
         properties = npu.get_device_properties(ordinal)
         uid = UUID(str(getattr(properties, "uuid", "")))

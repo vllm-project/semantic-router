@@ -6,10 +6,9 @@ receives a frozen checkpoint description and builds its own native shard.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import Any
 
 import torch
 
@@ -33,9 +32,7 @@ from ..families.mobius import tp_codec, tp_readout, tp_steps, tp_weights
 from ..families.mobius.family import MAX_POSITIONS, MobiusItem
 from ..families.mobius.runner import Read
 from ..plugins.base import VerifiedPackage
-from ..plugins.binding import ExecutionReport, GroupBinding
-
-Reference = Callable[[str, dict[str, Any]], dict[str, Any]]
+from ..plugins.binding import ExecutionReport, GroupBinding, GroupVerifier
 
 
 @dataclass(frozen=True)
@@ -173,7 +170,7 @@ def text_binding(
     *,
     limits: tuple[int, ...],
     output_rank: int,
-    verify: Callable[[Reference], None],
+    verify: GroupVerifier,
     max_forward_tokens: int = 32768,
     reserve_bytes: int = 1 << 30,
     replica_id: int = 0,

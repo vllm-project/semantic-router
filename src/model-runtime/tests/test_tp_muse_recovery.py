@@ -17,6 +17,7 @@ from vllm_srun.execution.protocol import Access, Frame, Phase, ProtocolError
 from vllm_srun.plugins.base import SurfacePlan
 from vllm_srun.plugins.binding import ExecutionReport, GroupBinding
 from vllm_srun.runtime import Runtime
+from vllm_srun.supervision.readiness import GoldenResult
 
 from .test_runtime_group_binding import PAIR, PairFrontend, PairPolicy, call_pair
 from .test_tp_muse import CONFIG, _checkpoint
@@ -109,6 +110,7 @@ def test_muse_lost_commit_fences_cache_and_reverifies_fresh_group(
                 check(reference("classify", PAIR)["results"])
             assert access == [Access.SAVE, Access.RELEASE]
             verified.append(owner.replica.epoch)
+            return GoldenResult("matched", 2, 2, "unsharded-muse")
 
         return GroupBinding(
             _Frontend(),

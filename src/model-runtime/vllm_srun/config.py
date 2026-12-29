@@ -21,6 +21,7 @@ DEFAULT_PORT = 8100
 # that follows on the same cores.
 ONNX_RUNTIME_SPIN_COUNT = "10000"
 DTYPES = ("auto", "float32", "bfloat16", "float16")
+TENSOR_PARALLEL_SIZES = (1, 2, 4)
 # The batch limits of a model that leaves them to the runtime on a device
 # without a class of its own (the CPU); GPUs take theirs from
 # ``scheduler.calibration.DEVICE_CLASSES``.
@@ -153,6 +154,7 @@ MODEL_FIELDS = {
     "engine",
     "family",
     "memory_budget_gib",
+    "tensor_parallel_size",
     "options",
     *ENGINE_ARG_FIELDS,
 }
@@ -172,6 +174,7 @@ class ModelConfig:
 
     ``memory_budget_gib`` and any engine argument left None take the process's
     (``ServeConfig.memory_budget_gib`` and ``ServeConfig.engine_args``).
+    ``tensor_parallel_size`` counts the members of one replica, in device order.
     """
 
     model: str
@@ -190,6 +193,22 @@ class ModelConfig:
     max_model_len: int | None = None
     layer_yield_tokens: int | None = None
     batch_invariant: bool | None = None
+    tensor_parallel_size: int = 1
+
+    def validate_parallelism(self, defaults: EngineArgs | None = None) -> None:
+        """Validate the requested width and precision before loading a package."""
+        size = self.tensor_parallel_size
+        if type(size) is not int or size not in TENSOR_PARALLEL_SIZES:
+            raise ValueError("tensor_parallel_size must be an integer (1, 2 or 4)")
+        if size == 1:
+            return
+        if self.engine not in ("auto", "native"):
+            raise ValueError("tensor parallelism requires engine auto or native")
+        dtype = self.dtype
+        if dtype is None and defaults is not None:
+            dtype = defaults.dtype
+        if dtype not in (None, "auto", "bfloat16"):
+            raise ValueError("tensor parallelism requires dtype auto or bfloat16")
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""
@@ -283,6 +302,10 @@ class ServeConfig:
         ):
             raise OptionError("memory_budget_gib", "must be a positive number of GiB")
         for index, model in enumerate(self.models):
+            try:
+                model.validate_parallelism(self.engine_args)
+            except ValueError as exc:
+                raise ValueError(f"models[{index}]: {exc}") from exc
             if model.memory_budget_gib is not None and not _valid_memory_budget(
                 model.memory_budget_gib
             ):
@@ -347,8 +370,9 @@ def load_models_file(
 
     Each entry's engine arguments are checked against ``defaults`` (the
     process's), which fill the ones it leaves out. ``placement`` (the
-    process's ``device``, ``engine`` and ``family``) likewise fills the
-    placement fields an entry leaves out; a field the entry sets wins.
+    process's ``device``, ``engine``, ``family`` and, for a single model,
+    ``tensor_parallel_size``) likewise fills the placement fields an entry
+    leaves out; a field the entry sets wins.
     A field set to null counts as left out.
     """
     import yaml
@@ -357,6 +381,13 @@ def load_models_file(
     entries = document.get("models") if isinstance(document, Mapping) else None
     if not isinstance(entries, list) or not entries:
         raise ValueError(f"{path}: expected a nonempty 'models' list")
+    if "tensor_parallel_size" in document:
+        raise ValueError(f"{path}: set tensor_parallel_size on each model")
+    if len(entries) > 1 and placement and "tensor_parallel_size" in placement:
+        raise ValueError(
+            "--tensor-parallel-size applies to one model. "
+            "Set tensor_parallel_size on each model in the file"
+        )
     models = []
     names: set[str] = set()
     for index, entry in enumerate(entries):
@@ -393,6 +424,7 @@ def load_models_file(
         )
         try:
             config.engine_args(defaults or EngineArgs())
+            config.validate_parallelism(defaults)
         except ValueError as exc:
             raise ValueError(f"{path}: models[{index}]: {exc}") from exc
         effective_name = config.name or name_of(config.model)
