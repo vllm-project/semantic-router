@@ -481,11 +481,24 @@ func responsesItemID(messageID string, index int, kind string) string {
 func (state *responsesMessageEncodingState) itemID(kind string) string {
 	if state.textDirection == "input" {
 		if len(state.items) == 0 {
-			return state.messageID
+			return responsesInputItemID(state.messageID, kind)
 		}
 		return ""
 	}
 	return responsesItemID(state.messageID, len(state.items), kind)
+}
+
+// responsesInputItemID is the id an input item of kind goes out with: its own,
+// as a client sent it or an OpenAI backend made it. An OpenAI backend refuses
+// one that doesn't begin as ids of its type do, and needs none, so the id of
+// a stored item that the Router named, or of another provider's answer, is
+// left out.
+func responsesInputItemID(id, kind string) string {
+	prefix := responseapi.OutputItemIDPrefix(kind)
+	if known := prefix != responseapi.ItemIDPrefix; known != strings.HasPrefix(id, prefix) {
+		return ""
+	}
+	return id
 }
 
 func decodeResponsesReasoning(
