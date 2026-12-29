@@ -203,7 +203,7 @@ func TestAConfigMapSaveWithoutAKeySecretKeepsTheKeyAndWarns(t *testing.T) {
 		t.Fatalf("save = %s (%v), want the document as written", stored, err)
 	}
 	if len(warnings) != 1 || warnings[0].Code != "literal_key_kept" {
-		t.Fatalf("warnings = %+v, want both kept keys", warnings)
+		t.Fatalf("warnings = %+v, want one literal_key_kept warning", warnings)
 	}
 	response := httptest.NewRecorder()
 	writeConfigSavedResponse(response, warnings)

@@ -212,7 +212,8 @@ export function listPublicModels(config: RouterConfig | null): PublicModel[] {
       .flatMap((entry) => (Array.isArray(entry.model_names) ? entry.model_names : [])),
   )
   const systemOne = authored.filter((entry) => entry.api === 'systemone')
-  const describe = (name: string, recipe: string, api: PublicModel['api']): PublicModel => {
+  const describe = (name: string, entry: EntrypointLike, api: PublicModel['api']): PublicModel => {
+    const recipe = typeof entry.recipe === 'string' && entry.recipe ? entry.recipe : 'default'
     const scope = scopes.get(recipe)
     const routed = decisionModels(scope?.routing.decisions)
     const logos = (routed.length > 0 ? routed : defaultModel ? [defaultModel] : []).map((model) =>
@@ -222,13 +223,7 @@ export function listPublicModels(config: RouterConfig | null): PublicModel[] {
       name,
       recipe,
       api,
-      requiresKey: authored.some(
-        (entry) =>
-          (entry.api ?? 'chat') === api &&
-          Array.isArray(entry.model_names) &&
-          entry.model_names.includes(name) &&
-          Boolean(entry.client_auth),
-      ),
+      requiresKey: Boolean(entry.client_auth),
       isDefault: defaults.has(name),
       description: scope?.description,
       decisions: Array.isArray(scope?.routing.decisions) ? scope.routing.decisions.length : 0,
@@ -239,12 +234,11 @@ export function listPublicModels(config: RouterConfig | null): PublicModel[] {
   const seen = new Set<string>()
   const models: PublicModel[] = []
   const add = (entry: EntrypointLike, api: PublicModel['api']) => {
-    const recipe = typeof entry.recipe === 'string' && entry.recipe ? entry.recipe : 'default'
     for (const raw of Array.isArray(entry.model_names) ? entry.model_names : []) {
       const name = typeof raw === 'string' ? raw.trim() : ''
       if (!name || seen.has(name)) continue
       seen.add(name)
-      models.push(describe(name, recipe, api))
+      models.push(describe(name, entry, api))
     }
   }
   effectiveChatEntrypoints(scoped).forEach((entry) => add(entry, 'chat'))

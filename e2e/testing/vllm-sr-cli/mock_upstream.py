@@ -21,17 +21,28 @@ class MockUpstreamMixin:
 
     @contextmanager
     def _running_mock_upstream(
-        self, container_name: str, *, expected_authorization: str | None = None
+        self,
+        container_name: str,
+        *,
+        expected_authorization: str | None = None,
+        forbidden_headers: tuple[str, ...] = (),
     ):
         """Run the mock OpenAI upstream on the active stack network."""
         image = os.getenv(PROVIDER_MOCKER_IMAGE_ENV) or os.getenv(
             "PROVIDER_MOCKER_IMAGE", DEFAULT_PROVIDER_MOCKER_IMAGE
         )
-        expected_authorization_env = (
-            ["-e", f"PROVIDER_MOCKER_EXPECT_AUTHORIZATION={expected_authorization}"]
-            if expected_authorization is not None
-            else []
-        )
+        header_checks = []
+        if expected_authorization is not None:
+            header_checks.extend(
+                ["-e", f"PROVIDER_MOCKER_EXPECT_AUTHORIZATION={expected_authorization}"]
+            )
+        if forbidden_headers:
+            header_checks.extend(
+                [
+                    "-e",
+                    f"PROVIDER_MOCKER_FORBIDDEN_HEADERS={','.join(forbidden_headers)}",
+                ]
+            )
         result = self._run_subprocess(
             [
                 self.container_runtime,
@@ -43,7 +54,7 @@ class MockUpstreamMixin:
                 self.runtime_stack.network_name,
                 "-e",
                 "PROVIDER_MOCKER_SCENARIO=cli",
-                *expected_authorization_env,
+                *header_checks,
                 "--entrypoint",
                 "python3",
                 image,

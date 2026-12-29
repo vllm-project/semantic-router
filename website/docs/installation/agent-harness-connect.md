@@ -21,7 +21,13 @@ you'd rather write them by hand. For the walkthrough, see
    this machine has; `--no-serve` leaves it stopped.
 2. **It checks the selected entrypoint.** If a local entrypoint requires a
    key through `client_auth`, set `VLLM_SR_API_KEY` or use a supported key
-   helper. Without a key, connect stops before writing anything.
+   helper. When setting up the vSR plugin for Claude Code or Codex, connect
+   also checks the first System One model published by the selected listener.
+   If that model is protected, provide a key it accepts even when Chat is
+   public. Codex can use a separate `VSR_RUNTIME_TOKEN` for the plugin.
+   Without the required key, connect stops before writing settings.
+   Use `--no-vsr` to skip plugin setup. The plugin cannot run `--key-command`,
+   so that option also skips plugin setup.
 3. **It refuses a Router that can't serve every decision:** one still in setup,
    or a decision whose models have nowhere to send calls. For the Router that
    runs now, it asks each bound model for a short reply, and refuses while a

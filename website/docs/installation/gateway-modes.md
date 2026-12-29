@@ -38,6 +38,11 @@ same upstream request and the same response transformations in either. The
 [design](../proposals/standalone-mode#differences-from-envoy-mode) lists the few
 deliberate differences, such as the `x-envoy-*` headers that only Envoy adds.
 
+The maintained Envoy configurations set `failure_mode_allow: false`. If Envoy
+cannot reach the Router's ExtProc service or processing times out, affected
+requests fail, including requests to public entrypoints. Monitor ExtProc
+availability and latency when deploying this mode.
+
 :::note Upgrading
 Earlier releases always put Envoy in front of the Router. Standalone is now the
 default; `vllm-sr serve --gateway extproc` restores Envoy ingress.
@@ -129,9 +134,9 @@ See the [release note](../release-notes/standalone-mode).
 ### Model allow-list
 
 An API's `models` in a listener's `apis` lists the only request `model` values
-it accepts there. Use it
-to restrict public access to the router's auto model and nothing else, while
-an internal listener keeps every model:
+it accepts there. In this example the public listener accepts only
+`vllm-sr/auto`, while the internal listener accepts every model. Both listeners
+require a valid entrypoint key for `vllm-sr/auto`.
 
 ```yaml
 listeners:
@@ -153,7 +158,7 @@ entrypoints:
 - Names match exactly (case-sensitive, after trimming the request value), and
   aliases are not expanded: list every name clients may send. Empty or absent,
   the listener accepts every model.
-- The check runs after the API key check and before any signal, cache or
+- The allow-list check runs after entrypoint authentication and before any signal, cache or
   decision, on the model the Router parsed for routing. Any other model the
   Router serves, including a provider model that would otherwise pass
   through, gets `403` with `{"error": {"code": "model_not_allowed", ...}}` in

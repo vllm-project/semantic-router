@@ -821,7 +821,8 @@ def _print_native_curl_example(
     listener, model = published
     port = listener.get("port", DEFAULT_LISTENER_PORT) + stack_layout.port_offset
     scheme = "https" if listener.get("tls") else "http"
-    if requires_client_key(config, model, "systemone"):
+    needs_key = requires_client_key(config, model, "systemone")
+    if needs_key:
         echo("  Set VLLM_SR_API_KEY to a key permitted by this entrypoint.")
     payload = json.dumps(
         {
@@ -838,6 +839,6 @@ def _print_native_curl_example(
     ).replace("'", "'\"'\"'")
     echo(f"  curl -v {scheme}://localhost:{port}/v1/systemone \\")
     echo('    -H "Content-Type: application/json" \\')
-    if requires_client_key(config, model, "systemone"):
+    if needs_key:
         echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '" + payload.replace("\n", "\n    ") + "'")

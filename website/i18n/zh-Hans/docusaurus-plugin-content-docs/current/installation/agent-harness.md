@@ -14,11 +14,13 @@ translation:
 
 Agent harness 仍然负责自己的 agent 循环、工具和任务状态；Router 为它的每次调用选择模型。`vllm-sr connect <harness>` 用一条命令把 harness 指向 Router 的入口 `vllm-sr/auto`：先展示要改动的 harness 设置，经你同意后写入，还可以检查连接、撤销改动。
 
-**开始之前，** 需要一个正在运行、每个决策都已绑定模型的 Router，也就是完成[快速开始：Router 模式](quickstart.md)后的状态。如果 所选入口需要 API 密钥，先导出它：
+**开始之前，** 需要一个正在运行、每个决策都已绑定模型的 Router，也就是完成[快速开始：Router 模式](quickstart.md)后的状态。如果所选入口需要 API 密钥，先导出它：
 
 ```bash
 export VLLM_SR_API_KEY='<your entrypoint key>'
 ```
+
+为 Claude Code 或 Codex 配置 vSR 插件时，`connect` 还会检查所选 listener 发布的第一个 System One 模型。即使 Chat 入口公开，该模型受保护时也需要密钥。Codex 插件可以单独使用 `VSR_RUNTIME_TOKEN`。缺少所需密钥时，`connect` 会在写入设置前停止。使用 `--no-vsr` 可跳过插件设置。插件无法运行 `--key-command`，使用该选项也会跳过插件设置。
 
 ## 从配方开始 {#start-from-a-recipe}
 

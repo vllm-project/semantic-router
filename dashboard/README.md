@@ -355,8 +355,8 @@ needs `evaluation.run`), so a viewer's Playground previews routes only.
 Previews are limited to 30 a minute per account and, behind
 `DASHBOARD_TRUSTED_PROXIES`, 120 a minute per network.
 
-When the connected Router supports `entrypoints[].client_auth`, a protected
-chat model is available in Playground to admins with both `inference.run` and
+For chat models protected by `entrypoints[].client_auth`, Playground access
+requires an admin account with both `inference.run` and
 `playground.protected.run`. The Dashboard uses the first usable `api_key_envs`
 reference listed in `DASHBOARD_PLAYGROUND_CLIENT_KEY_ENVS` and provisioned in its
 own environment. The key stays on the server. A missing key makes the model

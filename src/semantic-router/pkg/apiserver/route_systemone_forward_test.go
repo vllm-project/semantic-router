@@ -102,16 +102,15 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 			}
 			server := &ClassificationAPIServer{config: pending.Config(), configPath: configPath, runtimeRegistry: registry}
 			mux := server.setupRoutes()
-			invoke := func(key, model, listener string, discovery bool) *httptest.ResponseRecorder {
+			invoke := func(model, listener string, discovery bool) *httptest.ResponseRecorder {
 				request := systemone.ForwardRequest{
-					Listener: listener, Method: http.MethodPost, Path: "/v1/systemone", Authorization: "Bearer " + key,
+					Listener: listener, Method: http.MethodPost, Path: "/v1/systemone",
 					BackendRequest: true,
 					Request:        json.RawMessage(`{"model":"` + model + `","state":"text","questions":{"z":{"type":"noul"},"a":{"type":"choice"}}}`),
 				}
 				if discovery {
 					request.Method, request.Path, request.Request = http.MethodGet, "/v1/systemone/models", nil
 				}
-				// #nosec G117 -- Test-only keys exercise authenticated forwarding; no real credentials are logged or persisted.
 				body, err := json.Marshal(request)
 				if err != nil {
 					t.Fatal(err)
@@ -124,15 +123,14 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 				return response
 			}
 			for _, test := range []struct {
-				key, model, listener string
-				discovery            bool
-				status               int
+				model, listener string
+				discovery       bool
+				status          int
 			}{
-				{"active-key", "judge-next", "public", false, 403},
-
-				{"active-key", "judge", "", false, 404},
+				{"judge-next", "public", false, 403},
+				{"judge", "", false, 404},
 			} {
-				response := invoke(test.key, test.model, test.listener, test.discovery)
+				response := invoke(test.model, test.listener, test.discovery)
 				if response.Code != test.status {
 					t.Fatalf("%+v => %d %s", test, response.Code, response.Body.String())
 				}
@@ -140,30 +138,29 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 			if models.calls.Load() != 0 {
 				t.Fatal("pending or another listener's grant reached inference")
 			}
-			if response := invoke("active-key", "", "public", true); response.Code != 200 || strings.Contains(response.Body.String(), "judge-next") {
+			if response := invoke("", "public", true); response.Code != 200 || strings.Contains(response.Body.String(), "judge-next") {
 				t.Fatalf("pending discovery grant exposed: %d %s", response.Code, response.Body.String())
 			}
 			// A forwarded rules call reaches the listener's rules endpoint, outside
 			// the listener's codec, with the same listener grant.
-			rules := func(key string) *httptest.ResponseRecorder {
-				// #nosec G117 -- Test-only keys exercise authenticated forwarding.
+			rules := func() *httptest.ResponseRecorder {
 				body, _ := json.Marshal(systemone.ForwardRequest{
-					Listener: "public", Method: http.MethodPost, Path: systemone.RulesPath, Authorization: "Bearer " + key,
+					Listener: "public", Method: http.MethodPost, Path: systemone.RulesPath,
 					Request: json.RawMessage(`{"app":"guard","parts":[{"id":"p","text":"ls"}]}`),
 				})
 				response := httptest.NewRecorder()
 				mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, systemone.ForwardPath, strings.NewReader(string(body))))
 				return response
 			}
-			if response := rules("active-key"); response.Code != 404 || !strings.Contains(response.Body.String(), "rules_not_published") {
+			if response := rules(); response.Code != 404 || !strings.Contains(response.Body.String(), "rules_not_published") {
 				t.Fatalf("a forwarded rules call on a listener without rules answered %d %s", response.Code, response.Body.String())
 			}
 			models.during = func() { publish(pending) }
-			if response := invoke("active-key", "judge", "public", false); response.Code != 200 || !strings.Contains(response.Body.String(), `"model":"judge"`) {
+			if response := invoke("judge", "public", false); response.Code != 200 || !strings.Contains(response.Body.String(), `"model":"judge"`) {
 				t.Fatalf("active inference failed across activation: %d %s", response.Code, response.Body.String())
 			}
 			models.during = nil
-			if response := invoke("pending-key", "judge-next", "public", false); response.Code != 200 {
+			if response := invoke("judge-next", "public", false); response.Code != 200 {
 				t.Fatalf("activated grant unavailable: %d %s", response.Code, response.Body.String())
 			}
 			for _, refusal := range []struct {
@@ -176,7 +173,7 @@ func TestSystemOneForwardUsesActiveListenerAndRetainsGeneration(t *testing.T) {
 				{modelservice.ErrUnavailable, http.StatusServiceUnavailable, `"code":"not_ready"`, "5"},
 			} {
 				models.refuse = refusal.err
-				response := invoke("pending-key", "judge-next", "public", false)
+				response := invoke("judge-next", "public", false)
 				if response.Code != refusal.status || !strings.Contains(response.Body.String(), refusal.code) ||
 					response.Header().Get("Retry-After") != refusal.retry {
 					t.Fatalf("pool refusal %v: %d %s Retry-After %q", refusal.err, response.Code, response.Body.String(), response.Header().Get("Retry-After"))

@@ -186,6 +186,20 @@ describe('listPublicModels', () => {
     })
   })
 
+  it('keeps the client key requirement when an empty API defaults to chat', () => {
+    const models = listPublicModels({
+      entrypoints: [
+        {
+          api: '',
+          model_names: ['protected'],
+          recipe: 'default',
+          client_auth: { type: 'bearer_api_key', api_key_envs: ['CHAT_KEY'] },
+        },
+      ],
+    } as unknown as RouterConfig)
+    expect(models[0]).toMatchObject({ name: 'protected', api: 'chat', requiresKey: true })
+  })
+
   it('adds the implicit vllm-sr/auto default when no entrypoint serves the default recipe', () => {
     const models = listPublicModels({ recipes: [{ name: 'default', routing: {} }] })
     expect(models).toHaveLength(1)

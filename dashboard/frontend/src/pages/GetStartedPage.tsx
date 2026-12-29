@@ -251,7 +251,7 @@ function EndpointStep({
   source,
   publicDeclared,
   ready,
-  requiresKey,
+  keyRequiredBy,
   onCustomBase,
 }: {
   apiBase: string
@@ -262,7 +262,7 @@ function EndpointStep({
   publicDeclared: boolean
   /** Setup has reported any public address, so the derived guess never shows first. */
   ready: boolean
-  requiresKey: boolean
+  keyRequiredBy?: 'entrypoint' | 'address'
   onCustomBase: (value: string) => void
 }) {
   const [editing, setEditing] = useState(false)
@@ -339,15 +339,12 @@ function EndpointStep({
             </Button>
           )}
         </p>
-        {requiresKey ? (
+        {keyRequiredBy ? (
           <p className="flex items-start gap-2">
             <KeyRound className="mt-0.5 size-3.5 shrink-0 text-info" />
             <span>
-              {source === 'listener'
-                ? 'This entrypoint requires a client key.'
-                : 'This address requires a client key.'}{' '}
-              Send yours as a bearer token; the agent setups read it from{' '}
-              <InlineCode>{API_KEY_ENV}</InlineCode>.
+              This {keyRequiredBy} requires a client key. Send it as a bearer token. Agent setups
+              read it from <InlineCode>{API_KEY_ENV}</InlineCode>.
             </span>
           </p>
         ) : (
@@ -802,7 +799,12 @@ export default function GetStartedPage() {
     publicBaseUrl: data.publicBaseUrl,
     publicRequiresKey: data.publicRequiresKey,
   })
-  const requiresKey = endpoint.requiresKey || Boolean(selected?.requiresKey)
+  const keyRequiredBy = selected?.requiresKey
+    ? 'entrypoint'
+    : endpoint.requiresKey
+      ? 'address'
+      : undefined
+  const requiresKey = Boolean(keyRequiredBy)
   const target = {
     origin: endpoint.origin,
     apiBase: endpoint.apiBase,
@@ -977,7 +979,7 @@ export default function GetStartedPage() {
               source={endpoint.source}
               publicDeclared={Boolean(data.publicBaseUrl)}
               ready={data.setupSettled}
-              requiresKey={requiresKey}
+              keyRequiredBy={keyRequiredBy}
               onCustomBase={changeBase}
             />
           </Step>

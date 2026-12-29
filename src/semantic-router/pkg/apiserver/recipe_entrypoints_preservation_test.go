@@ -63,9 +63,7 @@ func TestRecipeEntrypointUpdateKeepsEntrypointOptions(t *testing.T) {
 	}
 }
 
-// TestRecipeEntrypointUpdateKeepsOtherEntrypointFields pins api and
-// client_auth dropped by the same entrypoint rebuild, independent of the
-// Router's current publication gate on client_auth.
+// Rebuilding a recipe's aliases must preserve the API and its client key policy.
 func TestRecipeEntrypointUpdateKeepsOtherEntrypointFields(t *testing.T) {
 	doc := map[string]any{
 		"entrypoints": []any{

@@ -34,6 +34,8 @@ vllm-sr serve --target kubernetes --config config.yaml
 [设计文档](../proposals/standalone-mode#与-envoy-模式的差异)列出了少数有意为之的差异，例如只有 Envoy 才会添加的
 `x-envoy-*` header。
 
+项目提供的 Envoy 配置使用 `failure_mode_allow: false`。如果 Envoy 无法联系 Router 的 ExtProc 服务或等待处理超时，受影响的请求会失败，包括发往公开入口的请求。部署时请监控 ExtProc 的可用性和延迟。
+
 :::note 升级
 以前的版本总是在 Router 前面放 Envoy。现在默认是 standalone；`vllm-sr serve --gateway extproc` 会恢复 Envoy 入口。
 参见[发布说明](../release-notes/standalone-mode)。
@@ -43,7 +45,7 @@ vllm-sr serve --target kubernetes --config config.yaml
 
 - **listener：** `listeners` 中的每一项都以 HTTP/1.1 和基于先验知识的 HTTP/2（明文 `h2c`）提供服务，与 Envoy 的自动编解码行为一致。不再支持 HTTP/1.1 `Upgrade: h2c`（`101 Switching Protocols`），携带 `Upgrade: h2c` 的请求会直接按 HTTP/1.1 处理（需要 HTTP/2 的客户端请使用 prior-knowledge HTTP/2 或基于 TLS ALPN 的 HTTP/2）。`timeout` 限制读取请求的时间（客户端停止发送请求体时返回 408）和空闲连接保持的时间，
   不限制后端仍在流式返回的响应。请求体上限 500 MiB，每个 listener 最多 50,000 个连接，与 Envoy 模板的限制一致。
-- **入口鉴权** 在 `entrypoints[].client_auth` 中配置 `type: bearer_api_key` 和 `api_key_envs: [WORKSHOP_KEY]`。客户端通过 `Authorization: Bearer <key>` 发送密钥。省略策略表示公开，缺失或错误的密钥访问受保护入口时返回 401。需要统一保护整个监听端口时，在部署网关上配置访问控制。
+- **入口鉴权** 在 `entrypoints[].client_auth` 中配置 `type: bearer_api_key` 和 `api_key_envs: [WORKSHOP_KEY]`。客户端通过 `Authorization: Bearer <key>` 发送密钥。省略策略表示公开，缺失或错误的密钥访问受保护入口时返回 401。需要统一保护整个监听端口时，在部署网关上配置访问控制。`POST /v1/systemone/rules` 不指定模型，入口密钥无法保护该接口。若规则评估或规则元数据需要限制访问，请在部署网关上保护该接口和 `GET /v1/systemone/models`。
 - **模型白名单：** 设置 `models` 后，该 listener 只接受这些请求模型（见[模型白名单](#model-allow-list)）。
 - **TLS：** `tls` 让该 listener 以 TLS 1.2 及以上提供服务，通过 ALPN 协商 HTTP/2 或 HTTP/1.1。相对路径相对于配置
   文件所在目录。证书文件变化时 Router 会重新加载密钥对，因此续期后的证书（轮换的 Kubernetes Secret、cert-manager）
@@ -67,14 +69,14 @@ vllm-sr serve --target kubernetes --config config.yaml
 - **探针：** 进程运行时 `GET /health` 就会应答；路由核心可以接收流量后 `GET /ready` 才应答。Prometheus 指标仍在
   Router 的指标端口（9190，`-metrics-port`），监听所有网络接口，除非 `-metrics-bind` 指定了一个地址，例如只允许同一主机抓取时的 `127.0.0.1`。
 - **重新加载：** Router 原地重新加载配置。修改 listener 的地址、端口、超时或 `tls` 路径，或者新增、删除 listener，
-  都会以 `restart_required` 被拒绝，直到 Router 重启；API key、`apis` 及其模型白名单和身份信任可原地重新加载。
+  都会以 `restart_required` 被拒绝，直到 Router 重启。`apis` 及其模型白名单和身份信任可原地重新加载。
 - **关闭：** 收到 SIGTERM 后，`GET /ready` 返回 503，listener 停止接受连接，每个 HTTP/2 连接（包括 h2c）都会收到
   GOAWAY。正在处理的请求有 `global.router.drain_timeout_seconds` 秒（默认 25）完成；见[关闭时的排空](#draining-on-shutdown)。
 
 ### 模型白名单 {#model-allow-list}
 
-listener `apis` 中某个 API 的 `models` 列出该 API 接受的全部请求 `model` 值。可以用它让公开 key 只能访问 Router 的自动模型，而内部
-listener 仍可使用所有模型：
+listener `apis` 中某个 API 的 `models` 列出该 API 接受的全部请求 `model` 值。下例将公开 listener 限制为只接受 `vllm-sr/auto`，内部 listener 仍可访问所有模型。
+两个 listener 上的 `vllm-sr/auto` 都要求客户端提供有效的入口密钥。
 
 ```yaml
 listeners:
@@ -87,11 +89,15 @@ listeners:
     apis:
       chat_completions: {models: [vllm-sr/auto]}
       responses: {models: [vllm-sr/auto]}
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    client_auth: {type: bearer_api_key, api_key_envs: [WORKSHOP_KEY]}
 ```
 
 - 名称精确匹配（区分大小写，请求值去除首尾空白后比较），不展开别名：请列出客户端可能发送的每个名称。为空或不设置时，
   listener 接受所有模型。
-- 检查在 API key 检查之后、任何 signal、缓存或 decision 之前进行，使用的是 Router 为路由解析出的同一个模型。Router
+- 模型白名单检查在入口密钥校验之后、任何 signal、缓存或 decision 之前进行，使用的是 Router 为路由解析出的同一个模型。Router
   提供的其他模型（包括原本会直通的 provider 模型）得到 `403`，错误码 `model_not_allowed`，并以客户端协议返回。Router
   在任何 listener 上都不提供的模型得到 `404` `model_not_found`，与 OpenAI SDK 的预期一致。没有模型的请求得到
   `400 model_required`。

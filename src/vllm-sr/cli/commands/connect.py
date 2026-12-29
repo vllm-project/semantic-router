@@ -379,6 +379,7 @@ def claude_code(
     options, plugin_id, state = _vsr_claude_start(
         env, gateway, doc, vsr, from_env, api_key_env, key_command
     )
+    _require_vsr_key(doc, base_url, options, api_key_env, from_env)
     install = _installs("claude", vsr_source) if options and not plugin_id else []
     plan = _vsr_claude_plan(
         options, plugin_id, install, api_key_env if from_env else None
@@ -691,6 +692,13 @@ def codex(
     if options and shutil.which("codex") is None:
         warning("vSR is not set up: codex is not on PATH.")
         options = None
+    _require_vsr_key(
+        doc,
+        base_url,
+        options,
+        api_key_env,
+        from_env or bool(env.get("VSR_RUNTIME_TOKEN")),
+    )
     install = (
         []
         if not options or _vsr_codex_installed(env)
@@ -1799,6 +1807,18 @@ def _vsr_claude_start(env, gateway, doc, vsr, from_env, key_env, key_command=Non
         # before that has no such option
         options = {**options, "managementUrl": _management_url(gateway, doc)}
     return options, plugin_id, state
+
+
+def _require_vsr_key(doc, base_url, options, api_key_env, has_key: bool) -> None:
+    """Check the selected local System One alias before writing either configuration."""
+    if not options or base_url or has_key:
+        return
+    model = options["runtimeModel"]
+    if requires_client_key(doc, model, "systemone"):
+        raise click.ClickException(
+            f"The vSR plugin needs a key for System One model {model}. "
+            f"Set ${api_key_env} or use --no-vsr to skip plugin setup."
+        )
 
 
 def _vsr_options(gateway: str, doc: dict | None) -> dict[str, str] | None:

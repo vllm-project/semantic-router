@@ -2202,26 +2202,91 @@ def test_a_codex_plugin_that_does_not_install_is_not_reported_as_set_up(
     assert ["codex", "plugin", "add", "vsr@vllm-sr"] not in codex.ran
 
 
+PROTECTED_SYSTEM_ONE = """version: v0.5
+listeners:
+  - name: http
+    port: 8899
+    apis:
+      chat_completions: {}
+      responses: {}
+      messages: {}
+      systemone: {models: [native/private, native/public]}
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+  - api: systemone
+    model_names: [native/private]
+    recipe: native
+    client_auth: {type: bearer_api_key, api_key_envs: [NATIVE_KEY]}
+  - api: systemone
+    model_names: [native/public]
+    recipe: native
+"""
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "codex"])
+def test_connect_checks_only_the_system_one_model_the_plugin_will_use(
+    tmp_path, monkeypatch, harness
+):
+    if harness == "codex":
+        plugin = FakeCodexPlugins(installed=True)
+        _codex_env(tmp_path, monkeypatch, plugin)
+    else:
+        plugin = FakeClaudePlugins(installed=True)
+        _vsr_claude_env(tmp_path, monkeypatch, plugin)
+    monkeypatch.delenv("VSR_RUNTIME_TOKEN", raising=False)
+    monkeypatch.delenv("PLUGIN_KEY", raising=False)
+    config = tmp_path / "config.yaml"
+    config.write_text(PROTECTED_SYSTEM_ONE)
+    args = ["connect", harness, "--api-key-env", "PLUGIN_KEY", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1, result.output
+    assert "native/private" in result.output and "$PLUGIN_KEY" in result.output
+    assert "--no-vsr" in result.output
+    for name in ("settings.json", "vllm-sr.config.toml", "vsr.json", hc.MANIFEST):
+        assert not (tmp_path / name).exists()
+    assert not any(argv[-1] == "--values-stdin" for argv in plugin.ran)
+
+    result = CliRunner().invoke(main, [*args, "--no-vsr"])
+    assert result.exit_code == 0, result.output
+    config.write_text(
+        PROTECTED_SYSTEM_ONE.replace(
+            "[native/private, native/public]", "[native/public, native/private]"
+        )
+    )
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert "native/public" in result.output
+
+
+def test_codex_plugin_can_use_its_own_runtime_token(tmp_path, monkeypatch):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("VSR_RUNTIME_TOKEN", "plugin-only-fixture")
+    (tmp_path / "config.yaml").write_text(PROTECTED_SYSTEM_ONE)
+    result = CliRunner().invoke(main, ["connect", "codex", "--yes"])
+    assert result.exit_code == 0, result.output
+    held = (tmp_path / "vsr.json").read_text()
+    assert json.loads(held)["runtimeModel"] == "native/private"
+    assert "plugin-only-fixture" not in held + result.output
+    assert "runtimeTokenEnv" not in held
+
+
 def test_a_protected_entrypoint_names_its_key_variable_to_the_codex_plugin(
     tmp_path, monkeypatch
 ):
     _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
-    monkeypatch.setenv("VLLM_SR_API_KEY", "listener-key")
-    (tmp_path / "config.yaml").write_text(
-        "listeners:\n  - port: 8899\n"
-        "    apis:\n      systemone:\n        models: [vela3-lite]\n"
-    )
-    result = CliRunner().invoke(
-        main, ["connect", "codex", "--base-url", "http://localhost:8899", "--yes"]
-    )
+    monkeypatch.setenv("VLLM_SR_API_KEY", "client-key-fixture")
+    (tmp_path / "config.yaml").write_text(PROTECTED_SYSTEM_ONE)
+    result = CliRunner().invoke(main, ["connect", "codex", "--yes"])
     assert result.exit_code == 0, result.output
     held = (tmp_path / "vsr.json").read_text()
     assert json.loads(held)["runtimeTokenEnv"] == "VLLM_SR_API_KEY"
-    assert "listener-key" not in held
+    assert "client-key-fixture" not in held
     assert (
         "Codex and its vSR plugin read the key from $VLLM_SR_API_KEY" in result.output
     )
-    # a listener without a key, later: the variable named for the first one goes
+    # Connecting to a public model later clears the previous key reference.
     monkeypatch.delenv("VLLM_SR_API_KEY")
     (tmp_path / "config.yaml").write_text(
         "listeners:\n  - port: 8899\n    apis:\n      systemone:\n        models: [vela3-lite]\n"

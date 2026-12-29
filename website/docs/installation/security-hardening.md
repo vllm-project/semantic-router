@@ -41,6 +41,13 @@ Configure entrypoint Bearer keys, Chat model allowlists, and native model grants
 separately; see [Gateway Modes](gateway-modes). Do not treat a Dashboard login
 as a public inference credential.
 
+Before removing listener keys, restrict `POST /v1/systemone/rules` at the
+deployment gateway if you use System One rules. The request names no model,
+so entrypoint keys and `entrypoints_only` do not restrict rule evaluation.
+If the rule names or descriptions are private, restrict access to
+`GET /v1/systemone/models` as well. Its `vsr` metadata remains visible even
+when the caller cannot see any protected models.
+
 The maintained Envoy configuration also removes internal control headers. Keep
 that boundary when supplying a custom Envoy or gateway configuration. Internal
 examples include:

@@ -66,7 +66,7 @@ ssh -N -L 8080:127.0.0.1:8080 router-host
 Authorization: Bearer <token>
 ```
 
-`GET /health` 保持公开。启用 bearer 认证后，其他路由会检查各自的权限，管理端口上的 `GET /v1/models` 需要 `config.read` 权限。模型列表响应带有 `Cache-Control: no-store`。配置和回放响应会根据调用者的 detail 权限对敏感字段脱敏。
+`GET /health` 保持公开。即使启用了管理端口的 Bearer 认证，`GET /v1/models` 也无需管理令牌。它根据调用者提供的入口密钥列出公开模型和获准访问的受保护别名，响应带有 `Cache-Control: no-store`。启用管理认证后，其他路由会检查各自的权限。配置和回放响应会根据调用者的 detail 权限对敏感字段脱敏。
 
 ## 健康与发现 {#health-and-discovery}
 

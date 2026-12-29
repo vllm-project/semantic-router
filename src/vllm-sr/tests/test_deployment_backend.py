@@ -506,9 +506,7 @@ class TestConfigTranslator:
         assert f"providers.models[0].{expected_path}" in str(exc.value)
         assert "lowercase_name" not in str(exc.value)
 
-    def test_listener_api_key_collection_requires_environment_references(
-        self, tmp_path
-    ):
+    def test_deployment_rejects_removed_listener_api_keys(self, tmp_path):
         canary = "listener-secret-canary"
         config = tmp_path / "config.yaml"
         config.write_text(

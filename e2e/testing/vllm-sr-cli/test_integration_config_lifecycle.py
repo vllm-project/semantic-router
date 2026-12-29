@@ -15,6 +15,7 @@ import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib import request as urllib_request
 
 import yaml
 from cli.commands.runtime_paths import _runtime_config_filename, pending_restart_path
@@ -94,8 +95,11 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
             for value in keys.values():
                 self.assertNotIn(value, startup)
                 self.assertNotIn(value, Path(self._config_path()).read_text())
-            with self._running_mock_upstream(mock_container):
+            with self._running_mock_upstream(
+                mock_container, forbidden_headers=("authorization",)
+            ):
                 self._send_mock_chat_completion(mock_container, model="public")
+                self._check_model_discovery(keys)
                 for alias, key_name, success in (
                     ("public", None, True),
                     ("first", None, False),
@@ -120,6 +124,22 @@ class TestConfigLifecycle(MockUpstreamMixin, ServeSessionMixin, CLITestBase):
                             self.assertIn("HTTP 401", stderr)
         finally:
             self.run_cli(["stop"], timeout=120)
+
+    def _check_model_discovery(self, keys):
+        url = f"http://localhost:{8888 + self.runtime_stack.port_offset}/v1/models"
+        for key_name, visible in (
+            (None, {"public"}),
+            ("FIRST_CLIENT_KEY", {"public", "first"}),
+            ("SECOND_CLIENT_KEY", {"public", "second"}),
+        ):
+            with self.subTest(discovery=key_name):
+                request = urllib_request.Request(url)
+                if key_name:
+                    request.add_header("Authorization", f"Bearer {keys[key_name]}")
+                with urllib_request.urlopen(request, timeout=10) as response:
+                    self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+                    models = {item["id"] for item in json.load(response)["data"]}
+                self.assertEqual(models & {"public", "first", "second"}, visible)
 
     def test_status_uses_the_active_management_port(self):
         self.print_test_header(

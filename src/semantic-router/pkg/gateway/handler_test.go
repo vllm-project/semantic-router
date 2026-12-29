@@ -257,7 +257,6 @@ func TestHandlerHandsTheListenersModelsToTheRoutingCore(t *testing.T) {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"a"}`))
-		req.Header.Set("Authorization", "Bearer sk-1")
 		h.ServeHTTP(httptest.NewRecorder(), req)
 		if len(p.models) != 1 || len(p.models[0]) != len(models) || (len(models) > 0 && !p.models[0].Allows(models[0])) {
 			t.Fatalf("the routing core saw allow-list %v, want %v", p.models, models)
