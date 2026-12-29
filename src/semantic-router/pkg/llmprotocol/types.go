@@ -162,10 +162,12 @@ type Citation struct {
 }
 
 type Message struct {
-	ID              string
-	Role            Role
-	Content         []Content
-	ReasoningEffort string // Anthropic per-message output_config.effort.
+	ID      string
+	Role    Role
+	Content []Content
+	// ReasoningEffort is the effort from this system message on: Anthropic's
+	// per-message output_config.effort, OpenAI's configuration_update.
+	ReasoningEffort string
 	Name            string // Chat Completions participant name; formats without one drop it.
 	// Phase is the Responses label of an assistant message: commentary or
 	// final_answer. Formats without one drop it.
@@ -511,6 +513,11 @@ type Request struct {
 	// turn-scoped system messages that the backend takes as the client sent them.
 	// A backend projection sets it; no wire carries it.
 	KeepConversationForms ConversationForms `json:",omitzero"`
+	// KeepMessageEfforts sends the efforts that messages set (Message.
+	// ReasoningEffort) to a Responses backend that takes such a change in the
+	// conversation. A backend projection sets it; no wire carries it. A Messages
+	// backend always gets them.
+	KeepMessageEfforts bool `json:",omitempty"`
 }
 
 // InputToolItem is a Responses additional_tools input item as sent, and where

@@ -201,7 +201,7 @@ func validateRequestMessage(
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort requires a system message", nil)
 		}
 		switch message.ReasoningEffort {
-		case "low", "medium", "high", "xhigh", "max":
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort is invalid", nil)
 		}

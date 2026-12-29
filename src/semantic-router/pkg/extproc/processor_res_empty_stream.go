@@ -212,7 +212,7 @@ func (r *OpenAIRouter) encodeUnstreamedRequest(dispatch *providerDispatch, ctx *
 		return nil, err
 	}
 	r.requestClientStore(ctx, format, &request)
-	r.applyAutomaticPromptCache(&request, ctx, format, model)
+	r.keepPromptCached(&request, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, request, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err

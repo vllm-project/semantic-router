@@ -11,11 +11,12 @@ import (
 // clientReasoningEffort is the effort a client request sets for its answer: a
 // Chat or Responses reasoning effort, a Messages output_config.effort, a chat
 // template reasoning_effort, "budget" for a thinking budget alone, or "none"
-// for thinking turned off, as Claude Code's housekeeping calls do. It is ""
+// for thinking turned off, as Claude Code's housekeeping calls do. One set in the
+// conversation comes before the request's own. It is ""
 // for a request that sets none.
 func clientReasoningEffort(request llmprotocol.Request) string {
-	if request.ReasoningEffort != "" {
-		return request.ReasoningEffort
+	if effort := llmprotocol.EffortInForce(request); effort != "" {
+		return effort
 	}
 	if request.ReasoningMode == llmprotocol.ReasoningModeDisabled {
 		return "none"
@@ -64,9 +65,10 @@ func (r *OpenAIRouter) keepsClientThinkingOff(ctx *RequestContext) bool {
 // disabled, since Messages has no effort of none, and reports whether that
 // changed the request.
 func keepThinkingOff(request *llmprotocol.Request) bool {
+	dropped := dropPerMessageEfforts(request)
 	if request.ReasoningEffort == "" && request.ReasoningMode == llmprotocol.ReasoningModeDisabled &&
 		request.ReasoningBudgetTokens == nil && request.ReasoningDisplay == "" && request.ReasoningPrefixMismatch == "" {
-		return false
+		return dropped
 	}
 	request.ReasoningEffort, request.ReasoningMode = "", llmprotocol.ReasoningModeDisabled
 	request.ReasoningBudgetTokens, request.ReasoningDisplay, request.ReasoningPrefixMismatch = nil, "", ""
@@ -134,8 +136,11 @@ func (r *OpenAIRouter) keepClientEffort(request *llmprotocol.Request, model stri
 // nearestEffort is what a model that takes only some efforts gets for another: the
 // nearest of them, and of two the higher, as DeepSeek takes medium for high. None
 // is below them all, and no other effort becomes none, unless the model takes
-// nothing else.
+// nothing else. A model with no list takes any.
 func nearestEffort(takes []string, effort string) string {
+	if effort == "" || len(takes) == 0 || slices.Contains(takes, effort) {
+		return effort
+	}
 	asked, nearest, distance := slices.Index(effortOrder, effort), takes[0], len(effortOrder)+1
 	for rank, other := range effortOrder {
 		if away := max(rank-asked, asked-rank); away <= distance && slices.Contains(takes, other) {
@@ -149,18 +154,20 @@ func nearestEffort(takes []string, effort string) string {
 // its mode and not by an effort.
 var messagesEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 
-// fitReasoningEffort asks model for an effort its backends take, where they are
-// known to refuse any other: by its own list
-// (config.ModelParams.ReasoningEfforts), or by that of the Messages API. Whoever
-// refuses none has a model that always thinks, and would think at its default
-// without an effort, so it gets its lowest.
+// fitReasoningEffort asks model only for efforts its backends take, for the request
+// and in its conversation, where they are known to refuse any other: by its own
+// list (config.ModelParams.ReasoningEfforts), or by that of the Messages API.
+// Whoever refuses none has a model that always thinks, and would think at its
+// default without an effort, so it gets its lowest.
 func (r *OpenAIRouter) fitReasoningEffort(request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
 	if r == nil || r.Config == nil {
 		return request
 	}
 	effort, takes := request.ReasoningEffort, r.Config.ModelConfig[model].ReasoningEfforts
 	if target == llmprotocol.AnthropicMessagesV1 {
-		if effort == "none" && reasoningFamilySupportsMode(r.getModelReasoningFamily(model), string(llmprotocol.ReasoningModeDisabled)) {
+		// With its thinking off Claude refuses an effort in the conversation.
+		if effort == "none" && !request.KeepMessageEfforts &&
+			reasoningFamilySupportsMode(r.getModelReasoningFamily(model), string(llmprotocol.ReasoningModeDisabled)) {
 			keepThinkingOff(&request)
 			request.Generation++
 			return request
@@ -172,10 +179,8 @@ func (r *OpenAIRouter) fitReasoningEffort(request llmprotocol.Request, model str
 		effort, request.ReasoningMode = "none", ""
 		request.Generation++
 	}
-	if effort != "" && len(takes) > 0 && !slices.Contains(takes, effort) {
-		effort = nearestEffort(takes, effort)
-	}
-	if effort != request.ReasoningEffort {
+	request = llmprotocol.WithMessageEfforts(request, func(effort string) string { return nearestEffort(takes, effort) })
+	if effort = nearestEffort(takes, effort); effort != request.ReasoningEffort {
 		request.ReasoningEffort = effort
 		request.Generation++
 	}

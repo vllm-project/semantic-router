@@ -540,6 +540,8 @@ type RequestContext struct {
 	// sentPrompt is the request as the provider of a model that keeps its
 	// prompts warm was last sent it, until the answer settles.
 	sentPrompt *sentPrompt
+	// placedEffort is where the request encoded last sets its effort.
+	placedEffort *placedEffort
 
 	// contentHold is what a stream sends its client before the model's first
 	// answer; nil until the stream's first part.

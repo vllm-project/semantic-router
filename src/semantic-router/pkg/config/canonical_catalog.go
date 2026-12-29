@@ -235,6 +235,7 @@ func applyBindingMetadata(
 	params.MidConversationChanges = declares("mid_conversation_changes", effective, *params)
 	params.DeferredTools = params.MidConversationChanges || declares("deferred_tools", effective, *params)
 	params.AdditionalTools = modelTakes("additional_tools", effective, *params)
+	params.MidConversationEffort = modelTakes("mid_conversation_effort", effective, *params)
 	params.ReasoningHistory = cmp.Or(params.ReasoningHistory, effective.Provider.Definition.ReasoningHistory)
 	params.SystemMessages = cmp.Or(params.SystemMessages, effective.Provider.Definition.SystemMessages)
 	params.ExternalModelIDs[providerID] = binding.ModelID
