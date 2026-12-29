@@ -279,6 +279,9 @@ func RecordSessionUsage(p SessionUsageParams) {
 		ReleaseSessionTokens(p.SessionID, p.Reservation)
 		return
 	}
+	// An answer often ends after another Router recorded the session's next turn.
+	// Read that turn first, so this usage adds to its totals.
+	_, _ = GetRouterSessionSnapshot(p.SessionID, p.Timestamp)
 	s := globalRouterSessionMemory
 	defer persistRouterSessionState(p.SessionID)
 	s.mu.Lock()
@@ -294,7 +297,8 @@ func RecordSessionUsage(p SessionUsageParams) {
 		st.currentModel = p.Model
 		st.modelAt = now
 	}
-	st.lastSeen = now
+	// The turn another Router recorded can be later than this answer.
+	st.lastSeen = laterTime(st.lastSeen, now)
 	st.closeReservation(p.Reservation)
 	usage := modelpricing.Normalize(modelpricing.Usage{
 		PromptTokens:       p.PromptTokens,
@@ -358,16 +362,18 @@ func cloneCacheReceipt(receipt *modelpricing.Receipt) *modelpricing.Receipt {
 
 // GetRouterSessionSnapshot returns a clone of the router-owned session memory.
 func GetRouterSessionSnapshot(sessionID string, now time.Time) (RouterSessionSnapshot, bool) {
-	return routerSessionSnapshot(sessionID, now, true)
+	return routerSessionSnapshot(sessionID, now, true, true)
 }
 
 // PeekRouterSessionSnapshot reads the same routing state without expiring local
 // entries or hydrating shared storage into the live session cache.
 func PeekRouterSessionSnapshot(sessionID string, now time.Time) (RouterSessionSnapshot, bool) {
-	return routerSessionSnapshot(sessionID, now, false)
+	return routerSessionSnapshot(sessionID, now, false, true)
 }
 
-func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
+// routerSessionSnapshot reads the session as this Router holds it or, with
+// shared, as another Router recorded it since.
+func routerSessionSnapshot(sessionID string, now time.Time, mutate, shared bool) (RouterSessionSnapshot, bool) {
 	if sessionID == "" {
 		return RouterSessionSnapshot{}, false
 	}
@@ -376,6 +382,9 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 	st := s.sessions[sessionID]
 	if st == nil {
 		s.mu.Unlock()
+		if !shared {
+			return RouterSessionSnapshot{}, false
+		}
 		return loadSharedRouterSessionSnapshotMode(sessionID, now, mutate)
 	}
 	if now.IsZero() {
@@ -394,8 +403,10 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 	}
 	snapshot := st.snapshotLocked(idleFor)
 	s.mu.Unlock()
-	if shared, ok := newerSharedRouterSessionSnapshot(snapshot, now, mutate); ok {
-		return shared, true
+	if shared {
+		if newer, ok := newerSharedRouterSessionSnapshot(snapshot, now, mutate); ok {
+			return newer, true
+		}
 	}
 	return snapshot, true
 }
