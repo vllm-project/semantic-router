@@ -271,6 +271,7 @@ Pricing is operator-supplied deployment metadata, not a live quote. It stays on
 it must be an uppercase three-letter code. All per-million-token rates must be finite
 and non-negative. `cached_input_per_1m`, `cache_write_per_1m` and
 `cache_write_1h_per_1m` are optional. An explicit zero represents a free rate.
+Cache reads use `cached_input_per_1m`, which defaults to `prompt_per_1m`.
 Five-minute writes and writes with unknown retention use `cache_write_per_1m`,
 which defaults to `prompt_per_1m`. One-hour writes use `cache_write_1h_per_1m`
 when set and otherwise use the same rate as five-minute writes.
