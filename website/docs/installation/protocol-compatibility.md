@@ -557,11 +557,11 @@ connect late.
 names it: in an `additional_tools` item behind the result of the search, or behind
 the message that offers or defines it. A tool that nothing has named yet isn't sent.
 So the tool list stays the same, the cached prompt with it, and nobody has to accept
-a loss. This goes for GPT-6 and later on `provider: openai`. For a gateway, list
-`additional_tools` in the model's `capabilities`, but not for a GPT-5: several of
-them take the item and refuse the next request, in which the call of such a tool
-has no namespace. A tool that is taken back leaves the list, which has the prompt
-read anew once.
+a loss. This goes for GPT-5.6 and later on `provider: openai`. For a gateway, list
+`additional_tools` in the model's `capabilities`, but not for GPT-5 or a GPT-5 Codex
+model: these take the item and refuse the next request, in which the call of such a
+tool has no namespace. A tool that is taken back leaves the list, which has the
+prompt read anew once.
 
 **Any other backend** gets the tools the model can call at that point, each in
 full: tools added in the conversation behind the declared ones, a new definition

@@ -132,6 +132,24 @@ entrypoints:
 - **模型接受的 effort。** 请求保留的客户端 effort 若不被模型接受（模型家族的级别中，该模型每个提供方绑定都支持的那些），会改为低于它的最高可接受级别；没有更低的级别时改为最低级别，因为模型可能拒绝它不支持的 effort：接受 `low` 和 `medium` 的模型收到 `high` 时得到 `medium`。决策的 effort 必须是其模型家族列出的级别。
 - **可观测。** `x-vsr-trace` 的 `reasoning` 成员写明请求发送时的 effort 及其来源，例如 `on;effort=high;source=route` 或 `on;effort=low;source=client`；Router Replay 记录该 effort。
 
+## 列出后端接受的 effort {#name-the-efforts-a-backend-takes}
+
+有些后端会拒绝其模型没有的 effort。DeepSeek V4 前面的某个网关接受 `none`、`low`、`high` 和 `max`，对编码智能体默认请求的 `medium` 则返回 `400`。请在模型上列出它接受的 effort：
+
+```yaml
+providers:
+  models:
+    - name: deepseek-v4-pro
+      reasoning_efforts: [none, low, high, max]
+```
+
+- **其他任何 effort** 都会改为最近的一级，上下同样近时取较高的一级，无论由谁请求：此处 `medium` 以 `high` 发送，DeepSeek 自己的 API 也是这样处理，`xhigh` 以 `max` 发送。只有 `none` 本身会关闭思考。
+- **未列出的 `none`** 改为最低的 effort。拒绝它的后端，其模型总会思考；不带 effort 时，模型会按默认级别思考。
+- **Messages 客户端的 `thinking.type: disabled`** 会以 `none` 发给推理家族没有关闭开关或没有家族的模型。没有这个列表时，Router 会拒绝这样的请求。
+- **有推理家族时，** 列表会收窄它。家族的级别是对模型有区别的那些 effort。决策只能请求同时在两者中的 effort，Router 在加载配置时检查这一点。
+
+Messages 后端不需要为此列出：Claude 收到 `minimal` 时按 `low` 处理；收到 `none` 时，如果其家族说明可以关闭思考则关闭，否则使用 `low`。
+
 ## 先提高 effort，再换模型 {#raise-the-effort-before-the-model}
 
 `retention.move` 阶梯中，同一模型在每种推理设置下各占一个位置，因此某一级可以先在会话持有的模型上提高 effort，下一级再换模型：

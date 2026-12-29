@@ -189819,6 +189819,7 @@
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189871,6 +189872,7 @@
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189923,6 +189925,7 @@
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",

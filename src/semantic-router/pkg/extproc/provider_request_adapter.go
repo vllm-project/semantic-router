@@ -49,7 +49,7 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	if err != nil {
 		return nil, err
 	}
-	if explicitAnthropicReasoningDisabled(ctx, dispatch) &&
+	if explicitAnthropicReasoningDisabled(ctx, dispatch) && !r.turnsThinkingOffByEffort(*ctx.SemanticRequest, dispatch.effectiveBackendModel()) &&
 		(mutation == nil || !mutation.reasoningApplied) {
 		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
 			"the selected backend has no effective reasoning-off control", nil)
@@ -245,6 +245,9 @@ func (r *OpenAIRouter) projectProviderRequest(
 		return body, nil, nil
 	}
 	model := dispatch.effectiveBackendModel()
+	if explicitDisable && r.turnsThinkingOffByEffort(*ctx.SemanticRequest, model) {
+		return body, nil, nil // The request has the effort for it.
+	}
 	if dispatch.targetFormat == llmprotocol.OpenAIChatV1 && !explicitDisable && model != "" {
 		if _, hasFamily := r.Config.GetModelReasoningFamilyName(model); !hasFamily {
 			return body, nil, nil

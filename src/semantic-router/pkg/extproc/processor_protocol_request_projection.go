@@ -30,7 +30,8 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	target llmprotocol.WireFormat,
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
-	// First of all, since it decides which system messages there are.
+	request = r.fitReasoningEffort(request, model, target)
+	// First of the messages, since it decides which system messages there are.
 	projected, changeDiagnostics, err := r.projectConversationChanges(ctx, request, model, target)
 	if err != nil {
 		return request, nil, err

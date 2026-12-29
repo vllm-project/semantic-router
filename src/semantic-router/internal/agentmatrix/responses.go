@@ -12,7 +12,7 @@ import (
 // GPT-6 generation, for a client that keeps the conversation itself
 // (store: false).
 type Responses struct {
-	// Older is one of the GPT-5 generation. It takes an additional_tools item, but
+	// Older is GPT-5 or a GPT-5 Codex model. It takes an additional_tools item, but
 	// wants a call of such a tool back with the namespace it gave it.
 	Older bool
 }
@@ -83,6 +83,10 @@ func (gpt Responses) read(x *exchange) Prompt {
 		}
 	}
 	reasoning, words := object(x.members["reasoning"]), object(x.members["text"])
+	// "GPT-6.2 Astra and GPT-6.2 Sol reject requests that set reasoning.effort
+	// (Responses) or reasoning_effort (Chat Completions) to none."
+	// https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort
+	x.asks("reasoning.effort", reasoning["effort"], []string{"low", "medium", "high", "xhigh", "max"})
 	c.only("reasoning", reasoning, "effort", "summary", "context")
 	// https://developers.openai.com/api/docs/guides/prompt-caching#which-settings-affect-the-cached-prefix
 	c.prompt = append(c.prompt, Piece{

@@ -210,6 +210,35 @@ entrypoints:
   `on;effort=high;source=route` or `on;effort=low;source=client`, and Router
   Replay records the effort.
 
+## Name the efforts a backend takes
+
+Some backends refuse an effort that their model doesn't have. A gateway in front of
+DeepSeek V4 takes `none`, `low`, `high` and `max`, and answers `medium`, which
+coding agents ask for by default, with a `400`. List the efforts on the model:
+
+```yaml
+providers:
+  models:
+    - name: deepseek-v4-pro
+      reasoning_efforts: [none, low, high, max]
+```
+
+- **Any other effort** becomes the nearest one, the higher of two, whoever asks for
+  it: `medium` goes as `high` here, which is what DeepSeek's own API makes of it, and
+  `xhigh` as `max`. Only `none` itself turns thinking off.
+- **`none` that isn't listed** becomes the lowest effort. A backend that refuses it
+  has a model that always thinks, and that would think at its default without an
+  effort.
+- **A Messages client's `thinking.type: disabled`** goes as `none` to a model whose
+  reasoning family has no switch for it, or that has no family. Without the list
+  the Router refuses such a request.
+- **With a reasoning family** the list narrows it. The family's levels are the
+  efforts that make a difference to the model. A decision can only ask for one that
+  is in both, which the Router checks when it loads the configuration.
+
+A Messages backend needs no list for this: a Claude gets `low` for `minimal`, and
+for `none` its thinking turned off where its family says that it can be, else `low`.
+
 ## Raise the effort before the model
 
 A `retention.move` ladder places a model once at each reasoning setting, so a

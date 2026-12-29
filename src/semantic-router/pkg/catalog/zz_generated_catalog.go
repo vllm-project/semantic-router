@@ -189823,6 +189823,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189875,6 +189876,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189927,6 +189929,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
