@@ -101,6 +101,7 @@ export function chooseDefaultBuilderRoutingScope(ast: ASTProgram | null): string
 function hasDefaultRouting(ast: ASTProgram): boolean {
   return (
     Boolean(ast.strategy) ||
+    Boolean(ast.sessionNamespace) ||
     ast.candidateRequirements != null ||
     Object.keys(ast.modelBindings ?? {}).length > 0 ||
     (ast.signals?.length ?? 0) > 0 ||

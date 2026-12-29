@@ -373,6 +373,9 @@ type RequestContext struct {
 	contextBounds     map[contextCountKey]int
 	contextWindowKept map[string]struct{}
 	contextInBand     map[string]struct{}
+	// heldLoopModel is the model protection holds the request's tool loop on,
+	// read once, when an estimate first exceeds a window (loopRunsOn).
+	heldLoopModel *string
 	// contextTokenizers fixes the tokenizer of each model the request is
 	// counted for; contextVerdicts names the model and prompt shape pairs
 	// whose window check is logged and counted.
@@ -394,8 +397,8 @@ type RequestContext struct {
 	// turn the agent's harness wrote, reuses instead of evaluating signals
 	// (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
-	// compactionContinuity is the conversation a compacted start continues,
-	// resolved once for the request.
+	// compactionContinuity is the conversation the request goes on with,
+	// resolved once for the request (continueConversation).
 	compactionContinuity *compactionContinuity
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
@@ -419,8 +422,9 @@ type RequestContext struct {
 	// stages times the request's stages for Replay.
 	stages stageClock
 	// routingSignalsRead is whether the request read its signals to route,
-	// not only a held tool turn's guards.
+	// not only toolTurnSignals, those of a held tool turn's guards.
 	routingSignalsRead bool
+	toolTurnSignals    map[string]bool
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string

@@ -243,7 +243,10 @@ previous-model lookups then merge; protection, sticky tool state and KV
 placement do not, because a derived fingerprint never enables them. Derived
 fingerprints are not durable application identifiers either: a client that
 rewrites the start of its history, for example by compacting it, starts a new
-one.
+one. Protection recognizes the conversation behind the new start when the client
+shows that it compacted, or when the request
+[goes on with a tool loop](../tutorials/learning/protection#hold-the-decision-on-tool-turns)
+of the session.
 
 ## Privacy and stability
 

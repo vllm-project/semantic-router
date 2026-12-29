@@ -178,7 +178,7 @@ func (r *OpenAIRouter) protectionHeldCandidate(ctx *RequestContext) (config.Mode
 
 // candidateHeldUnder is the candidate protection holds under a memory key.
 func candidateHeldUnder(ctx *RequestContext, memoryKey string) (config.ModelRef, bool) {
-	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), memoryKey))
+	snapshot, ok := routerSessionSnapshotForKey(ctx, sessionStateKey(ctx, memoryKey))
 	if !ok || strings.TrimSpace(snapshot.CurrentModel) == "" {
 		return config.ModelRef{}, false
 	}
@@ -200,10 +200,10 @@ func (r *OpenAIRouter) continuedAgentKey(ctx *RequestContext, identity routerLea
 		identity.scope != config.RouterLearningScopeConversation || ctx.SemanticRequest == nil || len(ctx.SemanticRequest.Tools) == 0 {
 		return ""
 	}
-	// A compacted conversation is held under the key of the one it continues.
-	start := sessionMemoKey{scope: compactionContinuityScope(ctx, identity.sessionID), id: "start\x00" + identity.agentKey}
-	if continued, ok := routerCompactionContinuity.get(start, r.sessionMemoTTL(), time.Now()); ok && continued.value != "" {
-		return continued.value
+	// A rewritten conversation is held under the key of the one it continues.
+	start := continuedStartKey(ctx, identity.sessionID, identity.agentKey)
+	if continued, _ := readContinuedStart(start, r.sessionMemoTTL(), time.Now()); continued != "" {
+		return continued
 	}
 	return identity.agentKey
 }

@@ -66,6 +66,12 @@ func TestEvaluateCacheSwitchPricesRewriteAgainstSaving(t *testing.T) {
 		{"nothing cached means nothing to lose", "near", time.Minute, func(r *modelpricing.Receipt) {
 			r.Usage.CachedInputTokens, r.Usage.CacheWriteTokens = 0, 0
 		}, 0, false, CacheEconomicsSwitch, CacheReasonNoWarmCache},
+		{"a cold turn's write is not repeated on every remaining turn", "near", time.Minute, func(r *modelpricing.Receipt) {
+			r.Usage.CachedInputTokens, r.Usage.CacheWriteTokens = 0, 19000
+		}, 0, false, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
+		{"a reads-only backend caches the prompt of a cold turn", "near", time.Minute, func(r *modelpricing.Receipt) {
+			r.Usage.CachedInputTokens, r.Usage.CacheWriteTokens, r.CacheReadsOnly = 0, 0, true
+		}, 0, false, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
 		{"a receipt from another model is unknown", "cheap", time.Minute, func(r *modelpricing.Receipt) { r.Model = "near" }, 0, false, CacheEconomicsFallback, CacheReasonReceiptOtherModel},
 		{"unreported cache counts are unknown", "cheap", time.Minute, func(r *modelpricing.Receipt) { r.CacheReported = false }, 0, false, CacheEconomicsFallback, CacheReasonCacheNotReported},
 		{"an unpriced model is unknown", "unpriced", time.Minute, nil, 0, false, CacheEconomicsFallback, CacheReasonNoCachePrice},
@@ -96,11 +102,12 @@ func TestEvaluateCacheSwitchRecordsItsNumbers(t *testing.T) {
 		Receipt: &receipt, ReceiptAge: time.Minute, Rates: testCacheRates(),
 	})
 	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
-	// premium: 1000*3 + 18000*0.3 + 1000*3.75 + 500*15; cheap: 1000*1 + 18000*0.1 + 1000*1.25 + 500*5.
-	// The rewrite is the 19000-token prefix written at 1.25 instead of read at 0.1.
+	// The next turn reads the 19000-token prefix the receipt left warm:
+	// premium 1000*3 + 19000*0.3 + 500*15; cheap 1000*1 + 19000*0.1 + 500*5.
+	// The rewrite is that prefix written at 1.25 instead of read at 0.1.
 	if got.CachedPrefixTokens != 19000 || got.Currency != "USD" ||
-		!near(got.CurrentTurnCost, 0.01965) || !near(got.ProposedTurnCost, 0.00655) ||
-		!near(got.RewriteCost, 0.02185) || !near(got.Saving, 3*(0.01965-0.00655)) ||
+		!near(got.CurrentTurnCost, 0.0162) || !near(got.ProposedTurnCost, 0.0054) ||
+		!near(got.RewriteCost, 0.02185) || !near(got.Saving, 3*(0.0162-0.0054)) ||
 		got.RemainingTurns != 3 || got.RemainingTurnsSource != CacheTurnsSourceDefault ||
 		got.CacheTTLSeconds != 300 || got.CacheAgeSeconds != 60 {
 		t.Fatalf("economics numbers = %+v", got)
@@ -110,6 +117,38 @@ func TestEvaluateCacheSwitchRecordsItsNumbers(t *testing.T) {
 	}
 	if none := EvaluateCacheSwitch(CacheSwitchInput{Config: testCacheEconomicsConfig(), Current: "premium", Proposed: "cheap"}); none.Reason != CacheReasonNoReceipt {
 		t.Fatalf("missing receipt = %+v", none)
+	}
+}
+
+// The receipt's turn is priced as the next turn on a warm cache sees it, so
+// how that turn filled the cache does not change the price: a warm turn, a
+// cold turn that wrote the prefix, and a cold turn on a backend that reports
+// reads only all leave the same prefix and price the same.
+func TestEvaluateCacheSwitchPricesTheNextTurnWarm(t *testing.T) {
+	warm := testCacheReceipt()
+	written := testCacheReceipt()
+	written.Usage.CachedInputTokens, written.Usage.CacheWriteTokens = 0, 19000
+	readsOnly := testCacheReceipt()
+	readsOnly.Usage.CachedInputTokens, readsOnly.Usage.CacheWriteTokens, readsOnly.CacheReadsOnly = 19000, 0, true
+	coldReadsOnly := testCacheReceipt()
+	coldReadsOnly.Usage.CachedInputTokens, coldReadsOnly.Usage.CacheWriteTokens, coldReadsOnly.CacheReadsOnly = 0, 0, true
+
+	price := func(r modelpricing.Receipt) CacheSwitchEconomics {
+		return EvaluateCacheSwitch(CacheSwitchInput{
+			Config: testCacheEconomicsConfig(), Current: "premium", Proposed: "cheap",
+			Receipt: &r, ReceiptAge: time.Minute, Rates: testCacheRates(),
+		})
+	}
+	want := price(warm)
+	if got := price(written); got.CurrentTurnCost != want.CurrentTurnCost || got.Saving != want.Saving ||
+		got.CachedPrefixTokens != want.CachedPrefixTokens || got.RewriteCost != want.RewriteCost {
+		t.Fatalf("a cold turn that wrote the prefix = %+v, want the warm turn's %+v", got, want)
+	}
+	// Reads only: the whole 20000-token prompt is cached, not just what was read.
+	for name, r := range map[string]modelpricing.Receipt{"warm": readsOnly, "cold": coldReadsOnly} {
+		if got := price(r); got.CachedPrefixTokens != 20000 || got.Reason == CacheReasonNoWarmCache {
+			t.Fatalf("reads-only %s receipt = %+v", name, got)
+		}
 	}
 }
 
