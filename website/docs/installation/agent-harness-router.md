@@ -337,7 +337,7 @@ agent entrypoint. See [Model Reasoning](model-reasoning#select-reasoning-in-a-de
 ## Keep agent calls on a warm prompt cache
 
 An agent resends its conversation on every call, so a cached prefix decides
-much of a call's latency and cost. Four things lose it:
+much of a call's latency and cost. Five things lose it:
 
 - **A model change:** a cache belongs to one model. Keep each run on one model
   with session protection; the
@@ -351,6 +351,9 @@ much of a call's latency and cost. Four things lose it:
   replicas, route the model to a pool whose scheduler places requests by
   prefix, such as [llm-d](k8s/llm-d), rather than listing replicas as
   `backend_refs`.
+- **A provider's other machine:** hosted providers and gateways spread calls
+  too. The Router [names the session](protocol-compatibility#the-sessions-name-in-the-providers-cache)
+  to them, for every harness whose session it knows.
 - **Eviction:** a CPU offload tier on the backend, such as LMCache for vLLM,
   returns evicted prefixes.
 

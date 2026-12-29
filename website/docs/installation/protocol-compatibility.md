@@ -382,6 +382,30 @@ Responses: OpenAI Chat and Responses backends receive it as sent, and an
 Anthropic Messages backend gets the request without it and a `dropped`
 diagnostic. Any other value fails with `invalid_prompt_cache_retention`.
 
+### The session's name in the provider's cache
+
+A provider spreads a model's calls over many machines, and only the one that
+read a prompt has it cached. `prompt_cache_key` keeps the calls of one
+conversation together. A Messages client has no such field, and most Chat
+clients leave it out, so the Router names their session to `openai` and
+`responses` backends itself:
+
+- **The name** is a hash of the user, the session
+  [the client names](../api/session-identification#choose-the-identity-you-need)
+  and, on a subagent's calls, the agent. Every Router gives the same one, on
+  every model, after a new version of the recipe and after a compaction. A
+  request that names no session gets none.
+- **A client's own key** goes as sent, or as its hash when it is longer than the
+  64 characters OpenAI takes.
+- **A backend that refuses the field** gets none when the model's
+  [`unsupported_capabilities`](#sampling-controls-a-backend-rejects) lists
+  `prompt_cache_key`, as `provider: gemini`, `groq` and `nvidia-nim` do by
+  themselves. One that refuses it anyway gets the same request once more
+  without it, and no name from then on; the log says `prompt_cache_key_refused`.
+  Behind Envoy that first request fails, so list the field there.
+- **A decision** keeps the name from all its models with
+  `request_params.blocked_params: [prompt_cache_key]`.
+
 ### The answer after reasoning
 
 A reasoning parser, such as vLLM's `qwen3` parser, splits a model's output at

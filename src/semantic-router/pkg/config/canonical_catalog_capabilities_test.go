@@ -43,6 +43,15 @@ providers:
     - name: openai-model
       backend_refs:
         - provider: openai
+    - name: gemini-model
+      backend_refs:
+        - provider: gemini
+    - name: groq-model
+      backend_refs:
+        - provider: groq
+    - name: nvidia-model
+      backend_refs:
+        - provider: nvidia-nim
     - name: explicit-model
       unsupported_capabilities: [sampling_min_p]
       backend_refs:
@@ -66,6 +75,9 @@ recipes:
 			"request_storage", "sampling_logit_bias", "sampling_min_p", "text_verbosity",
 		}},
 		{model: "openai-model"},
+		{model: "gemini-model", want: []string{"prompt_cache_key"}},
+		{model: "groq-model", want: []string{"prompt_cache_key"}},
+		{model: "nvidia-model", want: []string{"prompt_cache_key"}},
 		{model: "explicit-model", want: []string{"sampling_min_p"}},
 		{model: "mistral-explicit-model", want: []string{
 			"sampling_min_p", "cache_isolation", "chat_template_kwargs", "developer_role", "end_user_id", "participant_names",

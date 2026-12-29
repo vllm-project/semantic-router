@@ -242,6 +242,15 @@ Chat Completions 后端也可能在任何回答之前就以 `finish_reason: cont
 
 Responses 请求的 `service_tier`、`safety_identifier`、`background: false` 和 `top_logprobs: 0` 遵循同样的规则。这些字段的其他任何值都会以 `unsupported_<field>` 失败；它的其他 Router 无法携带的顶层字段，即 `context_management`、`conversation`、`max_tool_calls`、`moderation`、`prompt` 和 `prompt_cache_options`，同样如此。
 
+### 会话在提供方缓存中的名称 {#the-sessions-name-in-the-providers-cache}
+
+提供方把一个模型的调用分散到许多机器上，只有读过某个提示的那台机器缓存了它。`prompt_cache_key` 让同一对话的调用留在一起。Messages 客户端没有这个字段，多数 Chat 客户端也不发送它，因此 Router 会自己把它们的会话告诉 `openai` 和 `responses` 后端：
+
+- **名称**是用户、[客户端给出的会话](../api/session-identification#choose-the-identity-you-need)以及（对子代理的调用）agent 的哈希。每个 Router 给出的都相同，换模型、配方更新版本和压缩之后也不变。没有给出会话的请求没有名称。
+- **客户端自己的键**原样发送；比 OpenAI 接受的 64 个字符更长时，发送它的哈希。
+- **拒绝该字段的后端**不会收到它，前提是模型的 [`unsupported_capabilities`](#sampling-controls-a-backend-rejects) 列出了 `prompt_cache_key`；`provider: gemini`、`groq` 和 `nvidia-nim` 会自行列出。未列出却仍然拒绝它的后端会再收到一次不带该字段的相同请求，此后不再收到名称；日志记为 `prompt_cache_key_refused`。在 Envoy 之后，那第一个请求会失败，因此请在那里列出该字段。
+- **决策**可以用 `request_params.blocked_params: [prompt_cache_key]` 让它的所有模型都不收到名称。
+
 ### 推理之后的答案 {#the-answer-after-reasoning}
 
 推理解析器（例如 vLLM 的 `qwen3` 解析器）会在结束思考标签处拆分模型输出，并把模型在其后写下的空行留在答案开头。Router 会去掉带推理的回复中第一段答案文本前面的空白，因此 Chat Completions、Responses 和 Messages 客户端读到的是 `Red`，而不是空行加 `Red`，缓冲和流式都一样。没有推理的回复保留原文，包括开头的空白；推理内容和工具调用不会被改动。

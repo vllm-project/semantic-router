@@ -71,6 +71,10 @@ func (r *OpenAIRouter) adaptProviderRequest(
 		if err != nil {
 			return body, err
 		}
+		body, err = r.namePromptCache(body, dispatch, ctx)
+		if err != nil {
+			return body, err
+		}
 	}
 	reportDroppedReasoningSummary(ctx, dispatch, encoded, body)
 	r.reportApproximatedReasoningDisplay(ctx, dispatch)

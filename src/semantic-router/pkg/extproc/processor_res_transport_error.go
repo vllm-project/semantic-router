@@ -27,6 +27,9 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	ctx *RequestContext,
 ) *ext_proc.ProcessingResponse {
 	r.noteUpstreamError(ctx, redactCallerCredential(ctx, body))
+	if ctx.SemanticRequest != nil && ctx.SemanticRequest.PromptCacheKey == "" {
+		r.notePromptCacheRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.UpstreamStatusCode, body, sessionPromptCacheName(ctx))
+	}
 	r.noteThinkingRefusal(ctx, body)
 	r.noteReasoningRefusal(ctx, body)
 	if r.shouldAttemptFallback(ctx) {

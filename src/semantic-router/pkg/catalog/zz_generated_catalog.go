@@ -196901,7 +196901,10 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
       ],
-      "system_messages": "first"
+      "system_messages": "first",
+      "unsupported_capabilities": [
+        "prompt_cache_key"
+      ]
     },
     {
       "auth": {
@@ -196991,6 +196994,9 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "prompt_cache_key"
       ]
     },
     {
@@ -197748,6 +197754,9 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "prompt_cache_key"
       ]
     },
     {

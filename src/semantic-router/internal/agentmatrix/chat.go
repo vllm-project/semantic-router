@@ -37,8 +37,9 @@ type Chat struct {
 
 // Strict is how a provider refuses what its API does not define.
 type Strict struct {
-	// Members are those of a request, none if the provider takes any.
-	Members []string
+	// Members are those of a request, none if the provider takes any. Refused are
+	// those a provider is known to refuse whose API doesn't list what it takes.
+	Members, Refused []string
 	// Says is the refusal, with the place of the member.
 	Says string
 	// Messages says that a message is held to its members too, and Unnamed that
@@ -128,7 +129,14 @@ func Gemini(signs Signature) Chat {
 	// 4,096 tokens for Gemini 3 and 4:
 	// https://ai.google.dev/gemini-api/docs/caching#implicit-caching
 	systems := map[Signature]Systems{SignedCall: ReadsLast, SignedID: RefusesSecond}
-	return Chat{Signs: signs, Systems: systems[signs], Cache: func() promptCache { return &prefixCache{minimum: 4096, unit: 1} }}
+	// https://github.com/sipeed/picoclaw/pull/790
+	strict := map[Signature]Strict{SignedCall: {
+		Says: `Invalid JSON payload received. Unknown name "%s": Cannot find field.`, Refused: []string{"prompt_cache_key"},
+	}}
+	return Chat{
+		Strict: strict[signs], Signs: signs, Systems: systems[signs],
+		Cache: func() promptCache { return &prefixCache{minimum: 4096, unit: 1} },
+	}
 }
 
 // OpenModel is an open model that thinks, with the efforts of DeepSeek V4, on a
@@ -154,6 +162,11 @@ type chatRequest struct {
 func (chat Chat) read(x *exchange) Prompt {
 	c := &chatRequest{exchange: x, Chat: chat}
 	c.only("", x.members, c.Strict.Members...)
+	for _, name := range c.Strict.Refused {
+		if given(x.members[name]) {
+			c.refuse(c.Strict.Says, name)
+		}
+	}
 	x.asks("reasoning_effort", x.members["reasoning_effort"], chat.Efforts)
 	c.prompt = append(c.prompt, Piece{
 		Kind: PieceSettings, At: "reasoning_effort, verbosity, parallel_tool_calls",
