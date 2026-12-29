@@ -404,6 +404,7 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.ResponseVendor = resolveResponseVendor(candidate.dispatch.profile)
 	ctx.RequestModel = candidate.model
 	ctx.VSRSelectedModel = candidate.model
+	candidate.takeOver(ctx)
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
 	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)

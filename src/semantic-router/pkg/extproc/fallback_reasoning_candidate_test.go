@@ -5,18 +5,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // thinkingFamily switches thinking on and off and defaults to on, like the
@@ -167,17 +175,37 @@ func TestFallbackCandidateOnMessagesKeepsItsThinking(t *testing.T) {
 
 // down has these models answer nothing.
 func (v *viewer) down(models ...string) {
+	v.fails(http.StatusGatewayTimeout, "The model is not available at the moment.", models...)
+}
+
+// tooLong has these models refuse every request for its length, in the words of OpenAI
+// and of Anthropic.
+func (v *viewer) tooLong(models ...string) {
+	v.fails(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"prompt is too long: 250000 tokens > 200000 maximum"}}`, models...)
+}
+
+func (v *viewer) fails(status int, says string, models ...string) {
 	v.answers = func(w http.ResponseWriter, model string, _ []byte) bool {
 		if !slices.Contains(models, model) {
 			return false
 		}
-		http.Error(w, "The model is not available at the moment.", http.StatusGatewayTimeout)
+		http.Error(w, says, status)
 		return true
 	}
 }
 
+// says is what the Router reports of the reasoning that a model was asked for.
+func (v *viewer) says(t *testing.T, call servedCall) string {
+	t.Helper()
+	record, found := v.h.router.findRouterReplayRecord(call.header.Get("x-vsr-replay-id"))
+	require.True(t, found)
+	return fmt.Sprintf("effort %q, trace %q, recorded %q %q by %q, warnings %q", call.header.Get("x-vsr-selected-reasoning-effort"), regexp.MustCompile(`reasoning=[^,]*`).FindString(call.header.Get("x-vsr-trace")),
+		record.ReasoningMode, record.ReasoningEffort, record.ReasoningEffortSource, regexp.MustCompile(`fallback;[^,]*(, )?`).ReplaceAllString(call.header.Get("x-vsr-warnings"), ""))
+}
+
 // A model gets the request that it would get as the first: what a decision wrote for
-// the one that failed is no wish of the client's.
+// the one that failed is no wish of the client's. And it is reported as the first, not
+// as the one that failed.
 func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 	type wish struct {
 		client llmprotocol.WireFormat
@@ -191,7 +219,7 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 		{responsesAPI, summary("auto")},
 		{responsesAPI, `"reasoning":{"effort":"low"}`},
 		{responsesAPI, `"reasoning":{"effort":"none"}`},
-		{chatAPI, ""},
+		{chatAPI, `"safety_identifier":"someone"`}, // which no model gets, so the client reads of it whoever answers
 		{chatAPI, `"reasoning_effort":"none"`},
 	}
 	off := []wish{{messagesAPI, thinkingOff}, {messagesAPI, thinkingOffAndEffort}}
@@ -199,6 +227,7 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 	inABudget := []func(string) string{replacing(t, "{name: other, api_format: messages, reasoning: {family: claude-effort-adaptive}",
 		"{name: other, api_format: messages, reasoning: {type: reasoning_effort, parameter: effort, levels: [medium], modes: [enabled, disabled], default_mode: enabled}")}
 	aSwitch := []func(string) string{replacing(t, "{name: open,", "{name: open, reasoning: {family: qwen3.8},"), replacing(t, "provider: deepseek", "provider: vllm")}
+	itsEfforts := []func(string) string{replacing(t, "{name: plain,", "{name: plain, reasoning_efforts: [low, high],")}
 	for _, next := range []struct {
 		ref   string
 		more  []wish // what not every model can do
@@ -212,34 +241,205 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 		{"open", nil, nil},
 		{"other" + thinks, claudes, inABudget},
 		{"open" + thinks, off, aSwitch},
+		{"plain", claudes, nil},
+		{"plain", claudes, itsEfforts},
+		{"gpt" + thinks, off, itsEfforts},
 	} {
 		for _, route := range []struct{ policy, plugins string }{
 			{"always", ""},
 			{"when_client_unset", ""},
 			{"never", ""},
+			{"always, reasoning_min_output_tokens: 5000", ""},
 			{"always", "plugins: [{type: request_params, configuration: {blocked_params: [reasoning_effort], max_tokens_limit: 2048}}], "},
 		} {
 			edits := append(slices.Clone(next.edits), replacing(t, "reasoning_effort_policy: always", "reasoning_effort_policy: "+route.policy),
-				replacing(t, "modelRefs: [", route.plugins+"modelRefs: ["), replacing(t, "{name: other,", "{name: other, capabilities: [chat, thinking_block_binding],"))
-			first := newViewer(t, "{model: "+next.ref+"}", edits...)
-			for _, failed := range []string{"claude" + thinksNot, "claude" + thinksMuch, "gpt" + thinksNot, "gpt" + thinksMuch} {
+				replacing(t, "modelRefs: [", route.plugins+"modelRefs: ["), replacing(t, "{name: other,", "{name: other, capabilities: [chat, thinking_block_binding],"),
+				replacing(t, "router: {", "router: {headers: {debug: any}, "))
+			traced := []routing.HeaderField{{Name: headers.VSRDebug, Value: "true"}}
+			type answer struct{ asked, says string }
+			want, first := map[wish]answer{}, newViewer(t, "{model: "+next.ref+"}", edits...)
+			first.headers = traced
+			for _, wish := range slices.Concat(anyone, next.more) {
+				asked, _, call := first.ask(t, wish.client, wish.asks, false)
+				want[wish] = answer{string(asked.Body), first.says(t, call)}
+				require.NotRegexp(t, `"" by "\w`, want[wish].says) // an effort that isn't there comes from nobody
+			}
+			for _, failed := range []string{"claude" + thinksNot, "claude" + thinksMuch, "gpt" + thinksNot, "gpt" + thinksMuch, "plain"} {
 				name, _, _ := strings.Cut(failed, ",")
 				if strings.HasPrefix(next.ref, name) {
 					continue
 				}
-				v := newViewer(t, "{model: "+failed+"}, {model: "+next.ref+"}", edits...)
-				v.down(name)
-				for _, wish := range slices.Concat(anyone, next.more) {
-					if name == "gpt" && strings.Contains(wish.asks, "budget") {
-						continue // The first model can't take it, so the request goes nowhere.
+				ways := []string{"is down"}
+				if name == "plain" || failed == "claude"+thinksMuch {
+					ways = append(ways, "is down behind Envoy", "has too little room")
+				}
+				for _, way := range ways {
+					v := newViewer(t, "{model: "+failed+"}, {model: "+next.ref+"}", edits...)
+					v.headers = traced
+					v.down(name)
+					switch way {
+					case "is down behind Envoy":
+						v.behindEnvoy()
+					case "has too little room":
+						v.tooLong(name)
 					}
-					t.Run(fmt.Sprintf("%s %s, %s {%s}, %s after %s", route.policy, route.plugins, wish.client, wish.asks, next.ref, failed), func(t *testing.T) {
-						want, _, _ := first.ask(t, wish.client, wish.asks, false)
-						got, _, _ := v.ask(t, wish.client, wish.asks, false)
-						require.JSONEq(t, string(want.Body), string(got.Body))
-					})
+					for _, wish := range slices.Concat(anyone, next.more) {
+						if name == "gpt" && strings.Contains(wish.asks, "budget") {
+							continue // The first model can't take it, so the request goes nowhere.
+						}
+						t.Run(fmt.Sprintf("%s %s, %s {%s}, %s, %s %s", route.policy, route.plugins, wish.client, wish.asks, next.ref, failed, way), func(t *testing.T) {
+							asked, _, call := v.ask(t, wish.client, wish.asks, false)
+							require.JSONEq(t, want[wish].asked, string(asked.Body))
+							require.Equal(t, want[wish].says, v.says(t, call))
+						})
+					}
 				}
 			}
+		}
+	}
+}
+
+// The reply to a chain that nobody answers is the first model's, and so is all that is
+// said of it.
+func TestAFallbackThatFailsTooIsNotReported(t *testing.T) {
+	for _, behindEnvoy := range []bool{false, true} {
+		says := func(models string) string {
+			v := newViewer(t, models, replacing(t, "router: {", "router: {headers: {debug: any}, "))
+			if behindEnvoy {
+				v.behindEnvoy()
+			}
+			v.down("claude", "always", "gpt")
+			call := v.h.exchange(t, "/v1/chat/completions", `{"model":"vllm-sr/auto","safety_identifier":"someone","messages":[{"role":"user","content":"Read the notes."}]}`, routing.HeaderField{Name: headers.VSRDebug, Value: "true"})
+			require.Equal(t, http.StatusGatewayTimeout, call.status)
+			require.Equal(t, "claude", call.header.Get(headers.VSRSelectedModel))
+			return v.says(t, call)
+		}
+		const first = "{model: claude, use_reasoning: true, reasoning_effort: xhigh}"
+		require.Equal(t, says(first), says(first+", {model: gpt, use_reasoning: false}"))
+		require.Equal(t, says(first), says(first+", {model: always, use_reasoning: true, reasoning_effort: medium}"))
+	}
+}
+
+// A model can stand in a decision twice, to think at one place and not at the other.
+// Each entry counts for itself.
+func TestAModelThatIsListedTwiceThinksByItsEntry(t *testing.T) {
+	yes, no := true, false
+	refs := []config.ModelRef{
+		{Model: "gpt", ModelReasoningControl: config.ModelReasoningControl{UseReasoning: &no}},
+		{Model: "gpt", ModelReasoningControl: config.ModelReasoningControl{UseReasoning: &yes}},
+	}
+	for index, says := range []string{"off", "on"} {
+		ctx := &RequestContext{VSREligibleModelRefs: refs, VSRSelectedDecision: &config.Decision{ModelRefs: refs}}
+		require.Equal(t, says == "on", (&OpenAIRouter{Config: &config.RouterConfig{}}).noteReasoningChoice(ctx, refs[index]))
+		require.Equal(t, says, ctx.VSRReasoningMode)
+	}
+}
+
+// So is a model that is asked once more, and one of another vendor after a refusal, with
+// a fallback policy or without: nothing stays of what the request became for the first try.
+func TestAModelIsAskedAgainLikeTheFirst(t *testing.T) {
+	const failover = "router: {learning: {enabled: true, adaptation: {enabled: false}, protection: {enabled: true, scope: session, session_policy: {enabled: true, failover: {enabled: true}}}}, headers: {debug: any}, "
+	const claude = "{model: claude, use_reasoning: true, reasoning_effort: xhigh}"
+	for _, tc := range []struct{ after, first, next string }{
+		{"a failure", "", "{model: other, use_reasoning: true, reasoning_effort: medium}"}, // a wait each time
+		{"a refusal", claude, "{model: gpt, use_reasoning: true, reasoning_effort: medium}"},
+		{"a refusal", claude, "{model: other, use_reasoning: false}"},
+		{"a refusal", claude, "{model: open}"},
+		{"a refusal", claude, "{model: plain}"},
+	} {
+		for _, policy := range []string{"always", "when_client_unset", "never"} {
+			for _, fallback := range []bool{true, false} {
+				eachWay(t, fmt.Sprintf("%s after %s, %s, fallback %t", tc.next, tc.after, policy, fallback), func(t *testing.T, stream bool) {
+					edits := []func(string) string{
+						replacing(t, "reasoning_effort_policy: always", "reasoning_effort_policy: "+policy),
+						replacing(t, "fallback: {enabled: true,", fmt.Sprintf("fallback: {enabled: %t,", fallback)),
+						replacing(t, "router: {", failover), replacing(t, "  - name: agent\n", "  - name: agent\n    on_refusal: switch_vendor\n"),
+						replacing(t, "  plugins:\n", "  plugins:\n    - {type: system_prompt, configuration: {system_prompt: Be brief., mode: insert}}\n"),
+					}
+					first, v := newViewer(t, tc.next, edits...), newViewer(t, strings.TrimPrefix(tc.first+", "+tc.next, ", "), edits...)
+					first.headers = []routing.HeaderField{{Name: headers.VSRDebug, Value: "true"}, {Name: "x-claude-code-session-id", Value: "one"}}
+					v.headers = first.headers
+					failed := false
+					v.answers = func(w http.ResponseWriter, model string, _ []byte) bool {
+						if failed {
+							return false
+						}
+						failed = true
+						if tc.first == "" {
+							http.Error(w, "Not now.", http.StatusServiceUnavailable)
+						} else {
+							writeAnthropicRefusal(w, stream, false)
+						}
+						return true
+					}
+					ask := func(v *viewer) (asked, says string) {
+						memories := routerRoutingMemories
+						defer func() { routerRoutingMemories = memories }()
+						routerRoutingMemories = newSessionMemo("routing-memory", sessionMemoLimit, sessionMemoBytes)
+						sessiontelemetry.ResetRouterSessionMemoryForTesting()
+						got, _, call := v.ask(t, messagesAPI, thinking("omitted"), stream)
+						require.Equal(t, 1, routerRoutingMemories.order.Len())
+						memory, err := sessionpolicy.Decode([]byte(routerRoutingMemories.order.Front().Value.(*sessionMemoEntry).value))
+						require.NoError(t, err)
+						return string(got.Body), fmt.Sprintf("%s, remembered %q %q", v.says(t, call), memory.Current.Model, memory.Current.Effort)
+					}
+					want, wantSays := ask(first)
+					got, says := ask(v)
+					require.True(t, failed)
+					require.JSONEq(t, want, got)
+					require.Equal(t, wantSays, says)
+				})
+			}
+		}
+	}
+}
+
+// What the client loses with the model that answers is counted, whatever it had lost
+// with the one that refused.
+func TestTheLossesOfAModelAskedAfterARefusalAreCounted(t *testing.T) {
+	counted := func() (total float64) {
+		series := make(chan prometheus.Metric, 1000)
+		metrics.TranslationLossyTotal.Collect(series)
+		close(series)
+		for one := range series {
+			var value dto.Metric
+			require.NoError(t, one.Write(&value))
+			if strings.Contains(value.String(), "no way is known") {
+				total += value.GetCounter().GetValue()
+			}
+		}
+		return total
+	}
+	v := newViewer(t, "{model: claude, use_reasoning: true}, {model: always, use_reasoning: true}", replacing(t, "reasoning_effort_policy: always", "reasoning_effort_policy: never"),
+		replacing(t, "  - name: agent\n", "  - name: agent\n    on_refusal: switch_vendor\n"))
+	v.answers = func(w http.ResponseWriter, model string, _ []byte) bool {
+		if model == "claude" {
+			writeAnthropicRefusal(w, false, false)
+		}
+		return model == "claude"
+	}
+	before := counted()
+	_, _, call := v.ask(t, chatAPI, `"reasoning_effort":"none"`, false)
+	require.Contains(t, call.header.Get("x-vsr-warnings"), "no way is known")
+	require.Equal(t, before+1, counted())
+}
+
+// And one that takes the request because the first has too little room for it.
+func TestAModelWithMoreRoomIsReportedLikeTheFirst(t *testing.T) {
+	asks := fmt.Sprintf(`%s,"output_config":{"effort":"high"},"system":%q`, thinking("omitted"), strings.Repeat("Read a file before you change it. ", 40))
+	for _, policy := range []string{"always", "when_client_unset", "never"} {
+		for _, next := range []string{"{model: claude, use_reasoning: false}", "{model: claude, use_reasoning: true, reasoning_effort: medium}"} {
+			edits := []func(string) string{
+				replacing(t, "{name: gpt,", "{name: gpt, context_window_size: 4200,"),
+				replacing(t, "reasoning_effort_policy: always", "reasoning_effort_policy: "+policy), replacing(t, "router: {", "router: {headers: {debug: any}, "),
+			}
+			first, v := newViewer(t, next, edits...), newViewer(t, "{model: gpt, use_reasoning: true}, "+next, edits...)
+			traced := []routing.HeaderField{{Name: headers.VSRDebug, Value: "true"}}
+			first.headers, v.headers = traced, traced
+			want, _, wantCall := first.ask(t, messagesAPI, asks, false)
+			got, _, call := v.ask(t, messagesAPI, asks, false)
+			require.JSONEq(t, string(want.Body), string(got.Body))
+			require.Equal(t, first.says(t, wantCall), v.says(t, call), "%s, %s", policy, next)
 		}
 	}
 }

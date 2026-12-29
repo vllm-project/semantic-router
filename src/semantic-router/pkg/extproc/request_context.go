@@ -693,6 +693,9 @@ type RequestContext struct {
 	// FallbackRequest preserves the input before candidate-specific compression.
 	FallbackRequest          *llmprotocol.Request
 	fallbackNeedsCompression bool
+	// firstDispatch has what the client asked for before anything was written for a
+	// model. Every model that is asked after the first one starts from that.
+	firstDispatch            *providerDispatch
 	OriginalContextHistory   *contextcompression.HistorySnapshot
 	ContextRequestIR         *contextcompression.RequestIR
 	ContextHistorySteps      []contextcompression.TransformationStep
