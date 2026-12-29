@@ -557,11 +557,13 @@ read the same on every replica:
   the next provider read the whole prompt anew.
 - **The next instruction starts from the decided model**, so a `keep`, an `up`
   or a fresh decision moves from there, as after a failover.
-- **The turn stays put** when the handoff's model cannot serve the request, when
-  the conversation holds provider state only its model reads
+- **The turn stays put** when the handoff's model cannot serve the request, which
+  includes a window that cannot hold the request's output limit beside its input,
+  when the conversation holds provider state only its model reads
   (`previous_response_id` of a provider), or when a fallback or a refusal has
-  already moved the loop. On a ladder (`retention.move`) it also stays when the
-  loop is on the handoff's rung already, or below it.
+  already moved the loop. A later turn that the model can serve is handed over.
+  On a ladder (`retention.move`) it also stays when the loop is on the handoff's
+  rung already, or below it.
 - **Pick a much cheaper model.** The price of the change is the prompt written
   once to the new model's cache. A model a little cheaper than the decided one
   rarely earns that back; one many times cheaper does within a few turns.

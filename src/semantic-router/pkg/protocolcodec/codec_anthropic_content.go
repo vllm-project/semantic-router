@@ -539,6 +539,9 @@ func anthropicRequestDiagnostics(request llmprotocol.Request, policy llmprotocol
 	if hasParticipantNames(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Messages has no participant names")
 	}
+	if hasMessagePhases(request) {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "input.phase", "Messages has no message phases")
+	}
 	if err := appendAnthropicContentDiagnostics(&diagnostics, request, policy); err != nil {
 		return diagnostics, err
 	}
@@ -665,6 +668,9 @@ func encodeAnthropicBaseRequest(request llmprotocol.Request) (anthropicRequestWi
 			// much to think to the model.
 			wire.Thinking = &anthropicThinkingWire{Type: "adaptive", Display: request.ReasoningDisplay}
 		}
+	}
+	if behavior := request.ReasoningPrefixMismatch; behavior != "" && wire.Thinking != nil {
+		wire.Thinking.BlockBinding = &anthropicBlockBindingWire{PrefixMismatchBehavior: behavior}
 	}
 	if userID := request.EndUserID; userID != "" {
 		wire.Metadata = &anthropicMetadataWire{UserID: userID}

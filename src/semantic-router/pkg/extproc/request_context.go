@@ -75,6 +75,13 @@ const (
 
 // RequestContext holds the context for processing a request.
 type RequestContext struct {
+	// sessions reads the state of the request's sessions: every read of it while
+	// the request is routed goes through this.
+	sessions sessiontelemetry.SessionReader
+	// memosRead are the memos the request asked the shared store for
+	// (getStoredFor).
+	memosRead map[string]bool
+
 	learningPreview           *routerLearningPreviewSnapshot // Request-local, read-only selection state; never used by generation.
 	AutomaticCandidateDemands map[string]selection.CandidateDemand
 	BenchmarkModelUsage       string // Router-owned bounded accounting receipt; never copied from client or cache.
@@ -172,6 +179,12 @@ type RequestContext struct {
 
 	// Request header reply held until a full-duplex body is routed.
 	fullDuplexHold *fullDuplexHeaderHold
+
+	// streamCut is what the upstream's streamed body broke off with, once it did.
+	streamCut *llmprotocol.ProtocolError
+	// passedInsideEvent: what the client has of a stream that is passed on as it
+	// comes ends inside an event.
+	passedInsideEvent bool
 
 	StreamingComplete      bool // True after neutral stream finalization runs once.
 	StreamingAborted       bool // True if the neutral stream ended abnormally.

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
@@ -63,6 +64,8 @@ func applyEffectiveModelRegistry(
 			params.Deployment = params.AuthoredModel.Deployment
 			params.Schema = params.AuthoredModel.Schema
 			params.UnsupportedCapabilities = append([]string(nil), params.AuthoredModel.UnsupportedCapabilities...)
+			params.ReasoningHistory = params.AuthoredModel.ReasoningHistory
+			params.SystemMessages = params.AuthoredModel.SystemMessages
 			params.MaxTools = params.AuthoredModel.MaxTools
 			params.Tokenizer = params.AuthoredModel.Tokenizer
 			params.PromptCache = params.AuthoredModel.PromptCache
@@ -173,6 +176,20 @@ func appendEffectiveProviderBinding(
 	return nil
 }
 
+// declares reports whether a backend is said to take an extension of its API:
+// its provider's catalog entry or the model lists the capability.
+func declares(capability string, effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
+	return slices.Contains(effective.Provider.Definition.Capabilities, capability) || slices.Contains(params.Capabilities, capability)
+}
+
+// takesExtension reports whether a backend takes an extension that came with a
+// family of models: it is declared, or the model is of the family. A gateway in
+// front of such a model can name it as it likes, but hardly without the family's
+// name.
+func takesExtension(capability, family string, effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
+	return declares(capability, effective, params) || strings.Contains(strings.ToLower(effective.Binding.ModelID), family)
+}
+
 func applyBindingAPIFormat(modelAlias string, bindingIndex int, protocol string, params *ModelParams) error {
 	apiFormat, err := apiFormatForProtocol(protocol)
 	if err != nil {
@@ -196,6 +213,16 @@ func applyBindingMetadata(
 ) (string, error) {
 	binding := effective.Binding
 	providerID := effective.Provider.Definition.ID
+	for _, capability := range effective.Provider.Definition.UnsupportedCapabilities {
+		if !slices.Contains(params.UnsupportedCapabilities, capability) {
+			params.UnsupportedCapabilities = append(params.UnsupportedCapabilities, capability)
+		}
+	}
+	params.CacheDirectives = takesExtension("cache_directives", "claude", effective, *params) || strings.EqualFold(params.Publisher, "Anthropic")
+	params.ThoughtSignatures = takesExtension("thought_signatures", "gemini", effective, *params)
+	params.ThinkingBlockBinding = declares("thinking_block_binding", effective, *params)
+	params.ReasoningHistory = cmp.Or(params.ReasoningHistory, effective.Provider.Definition.ReasoningHistory)
+	params.SystemMessages = cmp.Or(params.SystemMessages, effective.Provider.Definition.SystemMessages)
 	params.ExternalModelIDs[providerID] = binding.ModelID
 	if params.HubRepo == "" && effective.Provider.Definition.SupportTier == selfHostedSupportTier {
 		params.HubRepo = hubRepoID(binding.ModelID)

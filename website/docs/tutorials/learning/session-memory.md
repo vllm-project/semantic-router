@@ -481,6 +481,13 @@ remembers:
   selection that lands on the vendor moves to the nearest-rung candidate on
   another vendor of the decision's ladder, and an instruction held on one of
   its models is not put back on it. A hard-locked selection does not move.
+- **An answer that breaks off** has reached the client in part, so nothing
+  falls back within the request, and the client asks again. Its first try goes
+  to the same model. When the vendor breaks off a second answer, or fails
+  otherwise, within ten minutes, the session keeps off it for
+  `cooldown_seconds`, and the rest of the instruction goes to the nearest-rung
+  candidate of another vendor, its tool loop included. The log says
+  `session_handed_over`. A buffered answer that breaks off counts too.
 - **The session returns to its anchor.** A fallback that answers notes the
   model it took the instruction from: the model the instruction was held on,
   or the one it was routed to. The instruction keeps the model that answered

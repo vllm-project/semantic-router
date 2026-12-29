@@ -967,6 +967,21 @@
           },
           "type": "array"
         },
+        "reasoning_history": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "refused",
+            "required"
+          ]
+        },
+        "system_messages": {
+          "type": "string",
+          "enum": [
+            "anywhere",
+            "first"
+          ]
+        },
         "max_tools": {
           "type": "integer",
           "minimum": 0

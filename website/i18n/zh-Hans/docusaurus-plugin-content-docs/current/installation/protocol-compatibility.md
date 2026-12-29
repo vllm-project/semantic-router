@@ -164,6 +164,7 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | 多个响应候选（`n` 大于 1） | 仅非流式。流式请求会在派发之前以 `stream_multiple_choices` 失败，除非 `request_params` 的 `max_n: 1` 把它降为一个选项。Looper 决策（例如 Ratings）只有在它发出的每次模型调用都因这个原因被拒绝时，才会以同样的错误失败。如果任何调用通过了这项检查，或因其他原因失败，该决策保留自己的结果 | 不支持 | 不支持 |
 | 提示词缓存指令 | 支持 | 不支持 | 支持 |
 | 提示词缓存键（`prompt_cache_key`） | 支持 | 支持 | 不转发；报告为 `dropped` |
+| 助手消息阶段（`input[].phase`：`commentary` 或 `final_answer`） | 不转发；报告为 `dropped` | 支持 | 不转发；报告为 `dropped` |
 | 推理 token 预算 | 支持（扩展） | 不支持 | 支持 |
 | Seed 以及 frequency 或 presence 惩罚 | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
 | `top_k` 采样 | 支持（扩展） | 不转发；报告为 `dropped` | 支持非负值；`-1`（不限制，即 Messages 的默认值）不转发，报告为 `dropped` |
@@ -218,7 +219,7 @@ Chat Completions 后端也可能在任何回答之前就以 `finish_reason: cont
 | `prompt_cache_retention` | `unsupported_prompt_cache_retention` | 无 |
 | `safety_identifier` | `unsupported_safety_identifier` | 任意字符串：供提供方滥用监控使用的终端用户 ID，后端不会使用它 |
 | `service_tier` | `unsupported_service_tier` | `"auto"` 和 `"default"` |
-| `top_logprobs` | `unsupported_top_logprobs` | 无 |
+| `top_logprobs` | `unsupported_top_logprobs` | `0` |
 | `web_search_options` | `unsupported_web_search_options` | 无 |
 | `messages[].audio`，即重放历史中的输出音频 | `unsupported_output_audio` | 无 |
 | `messages[].function_call`，即历史中的旧式函数调用 | `unsupported_legacy_function_call` | 无 |
@@ -228,7 +229,7 @@ Chat Completions 后端也可能在任何回答之前就以 `finish_reason: cont
 | 类型为 `allowed_tools` 的 `tool_choice` | `unsupported_tool_choice` | 无 |
 | `text`、`json_object` 或 `json_schema` 以外的 `response_format` | `unsupported_output_format` | 无 |
 
-Responses 请求的 `service_tier` 和 `safety_identifier` 遵循同样的规则。它的其他 Router 无法携带的顶层字段，即 `background`、`context_management`、`conversation`、`max_tool_calls`、`moderation`、`prompt`、`prompt_cache_options`、`prompt_cache_retention` 和 `top_logprobs`，会以 `unsupported_<field>` 失败。
+Responses 请求的 `service_tier`、`safety_identifier`、`background: false` 和 `top_logprobs: 0` 遵循同样的规则。这些字段的其他任何值都会以 `unsupported_<field>` 失败；它的其他 Router 无法携带的顶层字段，即 `context_management`、`conversation`、`max_tool_calls`、`moderation`、`prompt` 和 `prompt_cache_options`，同样如此。
 
 ### 推理之后的答案 {#the-answer-after-reasoning}
 
@@ -245,9 +246,11 @@ Messages 客户端经由 `anthropic` 后端流式读取推理时，仍按后端�
 | `thinking.type: adaptive` | 应用后端模型的默认推理行为；保留 `output_config.effort`。 |
 | `thinking.display: omitted` | 从翻译后的响应中移除推理内容，包括流式输出。输出上限被推理用尽的回答会以没有内容块和 `max_tokens` 停止原因返回，无论非流式还是流式。 |
 | `thinking.display: summarized` 或 `updates`（Claude Code 会发送这些值） | 后端的推理以 thinking 形式返回，与不设置 display 时相同，因为 Router 无法对它做摘要。当模型有推理家族且决策没有关闭推理时，`x-vsr-warnings` 为 `thinking.display` 报告一条 `approximated` 诊断。 |
+| `thinking.block_binding` | 省略，因为只有 Anthropic 会把 thinking 与它所在的对话绑定。`x-vsr-warnings` 为 `thinking.block_binding` 报告一条 `dropped` 诊断。 |
 | `thinking.type: disabled` | 需要配置的推理家族和有效的后端推理关闭控制。无论决策如何选择，后端都在关闭推理的情况下运行，`x-vsr-trace` 的 `reasoning` 成员为 `off`。 |
 | `keep: all` 的 `context_management` 编辑 `clear_thinking_20251015` | 被省略，因为它没有效果。会改变历史的编辑会被拒绝。 |
 | 发往 Responses 后端的 `cache_control` 边界 | 被省略，因为 Responses 无法表示它们。提示词和工具结果仍会派发，`x-vsr-warnings` 为 `cache_control` 报告一条 `dropped` 诊断。 |
+| 发往 Chat Completions 后端的 `cache_control` 边界 | 后端能读取时保留：Claude 模型、`provider: openrouter` 或 `dashscope`，以及在 `capabilities` 中列出 `cache_directives` 的模型。发往其他后端时省略并报告同样的诊断，因为 OpenAI 和 Mistral 会拒绝带有该字段的请求。Chat Completions 客户端自己发送的边界也遵循这条规则。 |
 
 其他不受支持的控制会以类型化的请求错误失败。
 
@@ -328,6 +331,10 @@ providers:
 - **会被报告。** `x-vsr-warnings` 为 `tools.defer_loading` 报告一条 `dropped` 诊断。
 
 `tool_addition` 块（Claude Code 在对话中途某个延迟工具变为可用时，把它放在一条 `role: "system"` 消息中）会把它定义的工具加入请求的工具，位于已声明的工具之后，每个名称只加一次，适用于每种后端格式。该 system 消息保留其他块，不含其他内容的消息会被省略。
+
+### 前文发生变化的 thinking {#thinking-whose-prefix-changed}
+
+如果系统提示、工具或更早的消息与某个 thinking 块写成时不同，Claude Opus 5.6、Sonnet 5.6 和 Fable 5.2 会拒绝这个块。客户端可以用 `thinking.block_binding.prefix_mismatch_behavior: drop_block` 和 beta 请求头 `thinking-binding-controls-2026-08-01` 请 Anthropic 省略这样的块，OpenCode 对这些模型就是这样做的。Router 会把两者都带给 Anthropic 自己的 API（`provider: anthropic`），以及在 `capabilities` 中列出 `thinking_block_binding` 的模型。网关可能会拒绝带有这个字段的请求，因此其他 Messages 后端收到的请求不带它，`x-vsr-warnings` 为 `thinking.block_binding` 报告一条 `dropped` 诊断。参见 Anthropic 关于[前缀检查](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)的页面。
 
 ### Auto 模式的分类器上下文 {#auto-modes-classifier-context}
 
@@ -412,9 +419,31 @@ providers:
 
 ### 聊天模板拒绝的 system 消息 {#system-messages-a-chat-template-refuses}
 
-一个请求可以携带多条 system 和 developer 消息。Chat Completions 客户端可能为每条指令单独发送一条 system 消息，Responses 请求有其 `instructions` 和 developer 条目，编码 agent 会在对话中插入 system 消息。许多开源模型的聊天模板只接受一条且只能在开头的 system 消息：Qwen3.5 及之后的模型会以 “System message must be at the beginning.” 拒绝请求，gpt-oss 会丢弃这些文本。于是同一个请求能否通过，取决于决策选中的模型。
+一个请求可以携带多条 system 和 developer 消息。Chat Completions 客户端可能为每条指令单独发送一条 system 消息，Responses 请求有其 `instructions` 和 developer 条目，编码 agent 会在对话中插入 system 消息。许多开源模型的聊天模板只接受一条且只能在开头的 system 消息：Qwen3.5 及之后的模型会以 “System message must be at the beginning.” 拒绝请求，gpt-oss 会丢弃这些文本。Gemini 自己的端点接受多条，但只读取最后一条且不作任何提示，因此只要后面出现第二条 system 消息，agent 的 system 提示就会丢失。于是同一个请求能否通过，取决于决策选中的模型。
 
-对于使用这类模板提供服务的后端，请把 `messages[].role` 加入 `global.router.allow_lossy_translation`（参见[校验和失败行为](#validation-and-failure-behavior)）：
+`system_messages` 指明模型的 Chat Completions 和 Responses 后端如何处理不在开头的 system 消息：
+
+| 取值 | 后端 | Router 发送 | 已设置于 |
+| --- | --- | --- | --- |
+| `anywhere` | 在每条消息所在的位置遵循它 | 每条消息保持自己的角色和位置 | OpenAI、Azure OpenAI |
+| `first` | 只读取一条 | 一条 system 消息，位于开头；之后的消息作为用户文本 | Gemini 自己的端点 |
+| 未设置 | Router 不了解 | 由 `allow_lossy_translation` 中的 `messages[].role` 决定：列出时同 `first`，否则同 `anywhere` | 所有其他提供方 |
+
+该值由目录中的提供方条目设置。对于其他后端，请在模型上设置，它也会取代提供方的值：
+
+```yaml
+providers:
+  models:
+    - name: qwen3.5-27b
+      api_format: chat_completions
+      system_messages: first
+      backend_refs:
+        - name: qwen-pool
+          endpoint: qwen-server:8000
+          provider: vllm
+```
+
+若要把所有未设置该值的后端都按 `first` 处理，请把 `messages[].role` 加入 `global.router.allow_lossy_translation`（参见[校验和失败行为](#validation-and-failure-behavior)）：
 
 ```yaml
 global:
@@ -422,16 +451,20 @@ global:
     allow_lossy_translation: ["messages[].role"]
 ```
 
+如果使用该选项，请为每个后端能遵循之后 system 消息的模型设置 `anywhere`。作为用户文本，指令只有用户话语的分量。在工具循环中，它还会开始一个新的用户轮次，Qwen3.5 等模板随后会省略模型在此之前的推理内容。
+
+只读取一条 system 消息的后端会收到：
+
 - **一条 system 消息，位于开头。** Chat 后端把位于对话开头的 system 和 developer 消息作为一条 system 消息收到，它们的文本按顺序排列，中间以空行分隔：即 Chat 请求开头的 system 和 developer 消息，或者 Responses 请求的 `instructions` 以及开头的 developer 和 system 条目。`cache_control` 边界保留在设置它的文本末尾。只有一条开头 system 消息的请求原样到达后端。
 - **之后的消息作为用户文本。** 对话中的 system 或 developer 消息会在同一位置以用户文本的形式到达 Chat 和 Responses 后端，无论由哪种客户端协议发送：它会并入紧邻其前的用户轮次，或者在助手轮次或工具结果之后成为单独的用户轮次。位于工具调用及其结果之间的消息会先移到结果之后。
 - **会被报告。** `x-vsr-warnings` 为 `messages[].role` 报告一条 `approximated` 诊断。
-- **其他后端上的开头指令不会合并。** Responses 后端保留每条开头指令的角色，Messages 后端在 `system` 中收到它们。无论是否选择启用，Messages 后端都把之后的指令作为对话中的 system 消息收到。
+- **其他后端上的开头指令不会合并。** Responses 后端保留每条开头指令的角色，Messages 后端在 `system` 中收到它们。`system_messages` 不适用于 Messages 后端：无论是否选择启用，它都把之后的指令作为对话中的 system 消息收到。
 
-不选择启用时，Chat 和 Responses 后端按各自的角色和位置收到每条 system 和 developer 消息，但如上文所述移出工具调用区间的指令除外。
+其他 Chat 和 Responses 后端按各自的角色和位置收到每条 system 和 developer 消息，但如上文所述移出工具调用区间的指令除外。
 
 ### 后端丢弃的 developer 消息 {#developer-messages-a-backend-drops}
 
-OpenAI 把 `developer` 消息读作指令，与 `system` 消息一样。Chat Completions 客户端以 `developer` 角色发送指令，Responses 请求的 `instructions` 及其 `developer` 输入条目会以 developer 消息的形式到达 Chat 后端。vLLM 所遵循的 DeepSeek V4 编码则把 developer 消息当作单独的轮次：当模型进行思考且请求没有工具时，它会丢弃最后一条用户消息之前的所有 developer 消息，因此模型永远看不到这些指令。请在此类模型的 `unsupported_capabilities` 中列出 `developer_role`：
+OpenAI 把 `developer` 消息读作指令，与 `system` 消息一样。Chat Completions 客户端以 `developer` 角色发送指令，Responses 请求的 `instructions` 及其 `developer` 输入条目会以 developer 消息的形式到达 Chat 后端。vLLM 所遵循的 DeepSeek V4 编码则把 developer 消息当作单独的轮次：当模型进行思考且请求没有工具时，它会丢弃最后一条用户消息之前的所有 developer 消息，因此模型永远看不到这些指令。Mistral 的 API 不接受该角色，因此 `provider: mistral` 会自动设置 `developer_role`。对于其他模型，请在其 `unsupported_capabilities` 中列出它：
 
 ```yaml
 providers:
@@ -449,7 +482,7 @@ providers:
 - **会被报告。** `x-vsr-warnings` 为 `messages[].role` 报告一条 `approximated` 诊断。
 - **其他模型不受影响。** 同一决策的其他模型仍会收到 `developer` 角色。
 
-列出 `messages[].role` 时，Chat 后端会在其唯一的 system 消息中收到开头的 developer 消息（[见上文](#system-messages-a-chat-template-refuses)），请求只报告那一条诊断。
+只读取一条 system 消息的 Chat 后端会在该消息中收到开头的 developer 消息（[见上文](#system-messages-a-chat-template-refuses)），请求只报告那一条诊断。
 
 ### 用户和工具文本中的控制 token {#control-tokens-in-user-and-tool-text}
 
@@ -479,12 +512,40 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 
 同一设置可以让这些请求通过：
 
-- **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名。
+- **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名；[拒绝历史中推理内容](#reasoning-in-the-history-of-a-chat-backend)的后端除外。
 - **会被报告。** `x-vsr-warnings` 为 `reasoning.signature` 报告一条 `approximated` 诊断。
 - **Anthropic 后端不受影响。** `anthropic` 后端（无论作为决策的选择还是回退候选）仍会收到签名。
 - **Looper 决策连文本一起丢弃。** Fusion 或 ReMoM 等 Looper 决策发给其模型的对话不含 thinking 块。它为 `reasoning.signature` 报告一条 `dropped` 诊断。
 
 签名为空的 thinking 块（`"signature": ""`）不携带签名，因此无需该设置即可到达每种后端。
+
+### Chat 后端历史中的推理内容 {#reasoning-in-the-history-of-a-chat-backend}
+
+客户端会把模型之前的推理内容随对话一起发回，Chat Completions 后端以 `reasoning_content` 收到它。OpenAI 的 API 没有定义该字段，因此每个提供方都有自己的规则，会话转到另一个模型时就会遇到另一条规则。`reasoning_history` 指明是哪一条：
+
+| 取值 | 后端 | Router 发送 | 已设置于 |
+| --- | --- | --- | --- |
+| `accepted` | 有推理内容时接受它 | 客户端发来的推理内容 | 下面未列出的所有提供方，例如 vLLM 和 SGLang |
+| `refused` | 对其返回 `400` | 不含推理内容的回复 | OpenAI、Azure OpenAI、Groq、Cerebras |
+| `required` | 模型思考时，对缺少推理内容的回复返回 `400` | 推理内容；没有推理内容的回复则发送一个空格 | DeepSeek、Moonshot、Reflection |
+
+该值由目录中的提供方条目设置。对于你自己的提供方或网关，请在模型上设置。模型上的值也会取代提供方的值：
+
+```yaml
+providers:
+  models:
+    - name: deepseek-v4-pro
+      api_format: chat_completions
+      reasoning_history: required
+      backend_refs:
+        - name: gateway
+          endpoint: https://gateway.example.com/v1
+          provider: openai-compatible
+```
+
+- **去掉的推理内容会被报告。** `x-vsr-warnings` 为 `reasoning` 报告一条 `dropped` 诊断。除此之外没有其他内容的回复也会一并去掉。
+- **为什么是空格。** 当回复来自另一个模型，或客户端不把推理内容发回时（Codex 就不发回），回复会缺少推理内容。DeepSeek V4 Pro 和 Reflection 的 Beam 像拒绝缺失的字段一样拒绝空字符串，但接受空格。
+- **带签名的 thinking** 仍需先开启[上文](#signed-reasoning-from-anthropic-backends)的选项，才能到达这两类后端。
 
 ### 存储的补全 {#stored-completions}
 
@@ -621,6 +682,7 @@ providers:
 - Chat 流块可以携带多个 `index` 相同的 `tool_calls` 条目，vLLM 的工具解析器刷新调用的剩余部分时，其最后一个块就是这样。它们按顺序延续同一个调用，与 OpenAI 的 SDK 拼接它们的方式相同。索引相同但指向不同调用的条目会以 `duplicate_stream_tool_index` 失败。
 - 当请求设置了 `stream_options.include_usage` 时，Chat Completions 流在其最终用量块之前的每个块上都带有 `"usage": null`，与 OpenAI 相同，无论后端是什么格式。最终块携带合计值和 `choices: []`。Chat 后端的块保留其他字节。没有 `include_usage` 时，任何块都不带 `usage`。
 - Chat 流在 `finish_reason` 之后正常结束而没有 `data: [DONE]` 时，流视为完成，Bedrock Mantle 等部分 OpenAI 兼容提供商就会这样结束流。Responses 和 Anthropic Messages 客户端得到通常的完成事件，后端发送了用量块时也带有用量。Chat 后端的 Chat 客户端收到后端的块，设置 `include_usage` 时每个块按上文带有 `"usage": null`。后端两者都没有发送时，客户端收不到 `[DONE]`，也收不到用量块。在 `finish_reason` 之前结束的流仍以 `stream_incomplete` 失败。在帧中间结束或出现传输错误的流同样仍然失败。
+- 后端中途断开的流式回答，在已到达的内容之后以客户端自身协议的错误事件结束：Messages 的 `event: error`、Responses 的 `error`，或带有 `error` 的 Chat 块。后端关闭连接、在协议的结束事件之前结束响应体，或在模型的 `idle_timeout` 内没有发送任何内容时都是如此。没有任何事件会表示回答是完整的。参数被截断的工具调用保持未完成，因为没有人知道模型还没写出什么；只有后端自己报告输出达到上限时，Router 才会补全它。在 Envoy 之后，连接关闭或超时则会重置客户端的流。中途断开的非流式回答得到 `502`，超时则得到 `504`。
 - Anthropic 的 `model_context_window_exceeded` 停止以 `finish_reason: "length"` 到达 Chat 客户端，以原因 `max_output_tokens` 的不完整响应到达 Responses 客户端，与 vLLM 报告输出达到 `max_model_len` 的方式相同。Router 为 `response.stop_reason` 报告一条 `approximated` 诊断。对这些客户端，`pause_turn` 停止仍然失败。
 - 当 OpenAI 兼容的 Chat 提供方在成功的流中报告错误、并以整数 HTTP 状态作为其 `code` 时（vLLM 就是这样），流式客户端会收到提供方的消息：
   - **Responses 和 Anthropic Messages 客户端**收到 Router 的错误帧，Responses 中状态以字符串 `code` 给出，Messages 中为映射后的错误类型。
@@ -646,6 +708,7 @@ Codex CLI 使用 Responses 端点，并发送多个兼容性字段。Router 的�
 | `client_metadata` | 接受但不转发，因为它携带的是 Codex 遥测数据，而不是模型输入。 |
 | `input[].internal_chat_message_metadata_passthrough` | 接受但不转发。Codex CLI 0.163 把它附加到每条输入消息上，以记录该消息携带了哪些指令；它是客户端元数据，而不是模型输入。 |
 | `text.verbosity` | 转发给 `responses` 后端，对 `openai` Chat 后端映射为 `verbosity`，对 `anthropic` Messages 后端报告为 `dropped`。只接受 `low`、`medium` 和 `high`。 |
+| 助手消息上的 `phase` | OpenAI 把它的消息标记为 `commentary`（工具调用之间的文本）或 `final_answer`，Codex CLI 会随历史把这些标记发回。Responses 客户端会收到 `responses` 后端发送的标记，无论是非流式还是流式，包括只在 `output_item.done` 上发送的标记；`previous_response_id` 轮次会把存储的标记发回。如果 `output_item.done` 改变了 `output_item.added` 携带的标记，客户端和存储的回答会使用 `output_item.done` 的标记。`responses` 后端会收到客户端发送的标记。Chat Completions 和 Messages 没有这种标记：路由到 `openai` Chat 或 `anthropic` 后端时会省略它，并把 `input.phase` 报告为 `dropped`；Chat 或 Messages 客户端收到的回答不带它，并把 `output.phase` 报告为 `dropped`。只接受 `commentary` 和 `final_answer`；其他值以 `invalid_input_phase` 失败，用户、系统或开发者消息上的标记以 `unsupported_input_phase` 失败。 |
 | `strict: false` 的 `text.format` | Codex CLI 的 Approve for me 评审以这种方式请求其回答，所用的 schema 只要求部分属性。带着该标志转发给 `openai` 和 `responses` 后端。Messages 总是强制执行输出 schema，因此 `anthropic` 后端收到不带该标志的 schema，`x-vsr-warnings` 把 `output_format.strict` 报告为 `approximated`。Chat 的 `response_format` 同样如此。 |
 | 省略的 `max_output_tokens` | Codex CLI 不发送输出上限，因此路由到 `anthropic` 后端时会如上文所述得到 `max_tokens: 4096`。推理模型可能在作答之前就把它全部用完，Codex CLI 会把这报告为 `Incomplete response returned, reason: max_output_tokens`。请在把 Codex CLI 发往 `anthropic` 后端的决策上设置正整数的 `request_params.default_max_tokens`。 |
 

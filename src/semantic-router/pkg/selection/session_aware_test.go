@@ -543,14 +543,14 @@ func TestSessionAwareCacheCostPressureUsesInputCheckoutDelta(t *testing.T) {
 			Pricing: config.ModelPricing{
 				PromptPer1M:      0.20,
 				CompletionPer1M:  40.0,
-				CachedInputPer1M: 0.18,
+				CachedInputPer1M: cacheTestRate(0.18),
 			},
 		},
 		"cache-expensive": {
 			Pricing: config.ModelPricing{
 				PromptPer1M:      8.0,
 				CompletionPer1M:  1.0,
-				CachedInputPer1M: 0.50,
+				CachedInputPer1M: cacheTestRate(0.50),
 			},
 		},
 	})
@@ -571,7 +571,7 @@ func TestCacheCheckoutCostUsesConfiguredCacheWriteRate(t *testing.T) {
 	got := cacheCheckoutCost(config.ModelParams{
 		Pricing: config.ModelPricing{
 			PromptPer1M:      5,
-			CachedInputPer1M: 0.5,
+			CachedInputPer1M: cacheTestRate(0.5),
 			CacheWritePer1M:  &cacheWriteRate,
 		},
 	})

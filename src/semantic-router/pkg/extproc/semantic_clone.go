@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -41,6 +42,14 @@ func cloneSemanticRequestForReplay(request *llmprotocol.Request) (*llmprotocol.R
 	}
 	// JSON drops ToolNameOrigins' unexported fields, so copy the map itself.
 	cloned.ToolNameOrigins = maps.Clone(request.ToolNameOrigins)
+	// Nor does it carry a call's extra_content, which another candidate needs.
+	for i, message := range request.Messages {
+		for j, content := range message.Content {
+			if content.ToolCall != nil {
+				cloned.Messages[i].Content[j].ToolCall.ExtraContent = bytes.Clone(content.ToolCall.ExtraContent)
+			}
+		}
+	}
 	for i := range request.Tools {
 		if request.Tools[i].InputSchema == nil {
 			cloned.Tools[i].InputSchema = nil

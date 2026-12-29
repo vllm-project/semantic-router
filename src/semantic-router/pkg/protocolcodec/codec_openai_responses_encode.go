@@ -49,6 +49,9 @@ func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope 
 	if hasParticipantNames(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Responses has no participant names")
 	}
+	if request.ReasoningPrefixMismatch != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "thinking.block_binding", "only Anthropic binds thinking to its conversation")
+	}
 	if len(request.Safeguards) > 0 {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "safeguards", "only Anthropic reviews auto mode's classifier context")
 	}
@@ -261,7 +264,7 @@ func encodeResponsesMessage(message llmprotocol.Message, textDirection string) (
 	if message.Role == llmprotocol.RoleAssistant && !hasResponsesInputMedia(message.Content) {
 		contentDirection = "output"
 	}
-	state := responsesMessageEncodingState{messageID: message.ID, role: role, textDirection: textDirection, contentDirection: contentDirection}
+	state := responsesMessageEncodingState{messageID: message.ID, role: role, phase: message.Phase, textDirection: textDirection, contentDirection: contentDirection}
 	for _, content := range message.Content {
 		if err := state.appendContent(content); err != nil {
 			return nil, err
@@ -288,6 +291,7 @@ func hasResponsesInputMedia(contents []llmprotocol.Content) bool {
 type responsesMessageEncodingState struct {
 	messageID        string
 	role             string
+	phase            llmprotocol.MessagePhase
 	textDirection    string
 	contentDirection string
 	ordinary         []llmprotocol.Content
@@ -371,6 +375,7 @@ func (state *responsesMessageEncodingState) flushOrdinary() error {
 	item := responsesItemWire{
 		Type: "message", ID: state.itemID("message"),
 		Role: state.role, Content: content,
+		Phase: encodeResponsesPhase(state.phase),
 	}
 	if state.textDirection == "output" {
 		item.Status = "completed"

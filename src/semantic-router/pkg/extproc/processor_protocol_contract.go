@@ -377,7 +377,11 @@ func (r *OpenAIRouter) decodeClientResponse(
 		return nil, err
 	}
 	ctx.SemanticResponse = &decoded.Response
-	r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+	// A stream's replacement answer is recorded when stream settlement resumes.
+	if !ctx.StreamingComplete {
+		r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+		r.recordToolCallExtraContent(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+	}
 	r.recordLoopCalls(ctx, ctx.SemanticResponse)
 	ctx.ResponseEnvelope = decoded.Envelope
 	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||

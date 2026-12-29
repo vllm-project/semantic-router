@@ -33,25 +33,25 @@ func (r *OpenAIRouter) applySemanticReasoningMode(
 	}
 	effort, mode := semanticReasoningControls(r, family, decision, model, targetFormat, enabled)
 	mode, budget := messagesThinkingBudget(targetFormat, mode, request.ReasoningBudgetTokens)
-	display := request.ReasoningDisplay
+	display, mismatch := request.ReasoningDisplay, request.ReasoningPrefixMismatch
 	// A Messages request carries reasoning on in its mode, so another mode
 	// means thinking is off and a display mode has nothing to shape. Chat and
 	// Responses carry it in the effort, and the client's display still says
 	// whether the backend's reasoning reaches its response.
 	if targetFormat == llmprotocol.AnthropicMessagesV1 &&
 		mode != llmprotocol.ReasoningModeEnabled && mode != llmprotocol.ReasoningModeAdaptive {
-		display = ""
+		display, mismatch = "", ""
 	}
 	droppedEfforts := targetFormat == llmprotocol.AnthropicMessagesV1 &&
 		mode == llmprotocol.ReasoningModeDisabled && dropPerMessageEfforts(request)
 	if request.ReasoningEffort == effort && request.ReasoningMode == mode &&
-		request.ReasoningBudgetTokens == budget && request.ReasoningDisplay == display {
+		request.ReasoningBudgetTokens == budget && request.ReasoningDisplay == display && request.ReasoningPrefixMismatch == mismatch {
 		return droppedEfforts
 	}
 	request.ReasoningMode = mode
 	request.ReasoningEffort = effort
 	request.ReasoningBudgetTokens = budget
-	request.ReasoningDisplay = display
+	request.ReasoningDisplay, request.ReasoningPrefixMismatch = display, mismatch
 	logging.Infof("Applied reasoning controls to model %q", model)
 	return true
 }
