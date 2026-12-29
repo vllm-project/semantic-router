@@ -63,9 +63,33 @@ used vLLM 0.35.0+rocm101 and PyTorch 2.13.0+rocm10.1.0. Eos-0.8B also needs FLA
 - **Shared context:** off. The engine runs padded rows only, and
   `--enable-shared-context` fails at startup.
 
+## MOBIUS-1 Flash with `vllm serve`
+
+`vllm serve` can also run
+[MOBIUS-1 Flash](../supported-models/mobius/mobius-1-flash.md) itself, without
+the model runtime's server. Install this package in the environment of vLLM 0.36
+or later. vLLM finds the plugin in it and answers on its own `/v1/systemone`:
+
+```bash
+pip install ./src/model-runtime
+vllm serve vllm-sr/mobius-1-flash
+```
+
+The FP8 and INT4 packages are served the same way.
+
+- **Questions:** `choice`, `noul` and `score`, up to 64 a request. It has no
+  images, videos or extension types such as `box` and `span`; ask the model
+  runtime for those.
+- **GPU:** one. It was checked on one MI300X, and not yet on an NVIDIA GPU.
+- **Speed:** on AMD GPUs vLLM keeps no prefix cache for this model, so every
+  question reads the state again. The model runtime reads it once a request and
+  was faster on one MI300X.
+
 ## Records
 
 - [Answers against native](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-parity.md): on one
   H200, 1 to 5 of 400 MMLU-Pro choices change, and a rerun is identical.
 - [Speed against native](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-performance.md): on
   one H200, one request, many questions per request, and 1 to 64 concurrent clients.
+- [MOBIUS-1 Flash with `vllm serve`](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-flash-vllm.md):
+  answers and speed against the model runtime on one MI300X.
