@@ -166,7 +166,7 @@ func routerSessionSnapshotForKey(ctx *RequestContext, key string) (sessionteleme
 	if ctx.learningPreview != nil {
 		return ctx.learningPreview.session(key)
 	}
-	return sessiontelemetry.GetRouterSessionSnapshot(key, time.Now())
+	return ctx.sessions.Snapshot(key, time.Now())
 }
 
 // decisionWithStateKey is the recipe decision whose state key is key.
