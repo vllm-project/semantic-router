@@ -303,7 +303,7 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 		now = reqCtx.learningPreview.CapturedAt
 		snapshot, hasMemory = reqCtx.learningPreview.session(stateKey)
 	} else {
-		snapshot, hasMemory = sessiontelemetry.GetRouterSessionSnapshot(stateKey, now)
+		snapshot, hasMemory = reqCtx.sessions.Snapshot(stateKey, now)
 	}
 	if hasMemory {
 		if previousModel == "" {
