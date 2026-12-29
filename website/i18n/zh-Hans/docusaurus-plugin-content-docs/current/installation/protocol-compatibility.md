@@ -336,6 +336,13 @@ providers:
 
 如果系统提示、工具或更早的消息与某个 thinking 块写成时不同，Claude Opus 5.6、Sonnet 5.6 和 Fable 5.2 会拒绝这个块。客户端可以用 `thinking.block_binding.prefix_mismatch_behavior: drop_block` 和 beta 请求头 `thinking-binding-controls-2026-08-01` 请 Anthropic 省略这样的块，OpenCode 对这些模型就是这样做的。Router 会把两者都带给 Anthropic 自己的 API（`provider: anthropic`），以及在 `capabilities` 中列出 `thinking_block_binding` 的模型。网关可能会拒绝带有这个字段的请求，因此其他 Messages 后端收到的请求不带它，`x-vsr-warnings` 为 `thinking.block_binding` 报告一条 `dropped` 诊断。参见 Anthropic 关于[前缀检查](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)的页面。
 
+如果后端因此拒绝某个 thinking 块，Router 会去掉被拒绝的 thinking 和它之后的所有 thinking，把请求再向同一个模型发送一次，并在该会话之后的请求中省略同样的块。工具调用及其结果会保留。
+
+- **会被报告。** `x-vsr-warnings` 中有 `thinking_left_out`，带上块的数量和发生变化的部分：`system`、`tools`、`messages` 或 `unknown`。在该会话之后的回答中，它带的是 `remembered`，而不是发生变化的部分。`llm_thinking_left_out_total` 统计这些拒绝。
+- **不是回退。** 它不需要配置，也不占用回退的尝试次数。如果第二次发送失败，客户端会收到那次失败。
+- **由客户端决定。** 发送 `prefix_mismatch_behavior: error` 的客户端会收到该拒绝。
+- **在 Envoy 后面。** 拒绝会到达客户端，该会话的下一个请求发往后端时不带它原有的 thinking。
+
 ### Auto 模式的分类器上下文 {#auto-modes-classifier-context}
 
 处于 auto 模式的 Claude Code 会发送一个顶层 `safeguards` 数组，供 Anthropic 服务端分类器审查使用。Router 把它原样带给 Messages 后端。Chat 或 Responses 后端用不到它，因此 Router 会省略它，`x-vsr-warnings` 为 `safeguards` 报告一条 `dropped` 诊断。该数组包含 Claude Code 的工作目录、权限规则和 git 状态，因此在带有 `masking` 插件的决策上，它的字符串值会像结构化工具结果一样被脱敏，无法解码的数组会使请求被拒绝。
