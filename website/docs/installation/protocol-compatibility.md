@@ -541,6 +541,26 @@ that:
 - **Capable models are unaffected.** A model that declares `file_input`, or
   declares no capabilities, still receives the file.
 
+### Images a model can't read
+
+A coding agent opens a picture with a tool of its own, such as Codex's
+`view_image`, and resends it with every later call of the session. When no
+model of the decision declares `vision` or `image_input`, or the client names a
+model that doesn't, the model receives a line of text in place of each image:
+that it was left out, and to go on without it. This needs no setting.
+
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
+  `content.image`.
+- **An image the user sends just now** is refused with `unsupported_capability`,
+  because the user can act on that. It is one in the user's newest message, when
+  the request ends with that message. The next message goes through, with the
+  line in the image's place.
+- **A model that reads images comes first.** When the decision has one, the
+  request goes there with its images. The others are the last candidates of the
+  decision's [fallback](model-configuration#fall-back-to-another-model), for when that one
+  fails.
+- **A model that declares no capabilities** still receives the image.
+
 ### How many tools a request may declare
 
 A request may declare up to 512 tools by default. One that declares more is

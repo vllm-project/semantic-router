@@ -376,6 +376,13 @@ func TestAnOlderGPTWantsTheNamespaceOfAToolThatJoined(t *testing.T) {
 const chatOpening = `{"model":"m","tools":[{"type":"function","function":{"name":"run","description":"Runs.","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}}],
 	"messages":[{"role":"system","content":"FILLER"},{"role":"user","content":"Go on. MARK"}]}`
 
+var chatPicture = map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,iVBORw0KGgo="}}
+
+// illustrate puts a picture behind the words of a message.
+func illustrate(message map[string]any) {
+	message["content"] = []any{map[string]any{"type": "text", "text": message["content"]}, chatPicture}
+}
+
 func keepChat(request map[string]any, reply *Reply) {
 	messages := append(at(request, "messages").([]any), reply.Native[0])
 	for _, call := range reply.Calls {
@@ -394,6 +401,8 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 		startTalk(t, OpenAIChat(), chatOpening, ReadChat, keepChat).check(t, append(results,
 			rule{"a member it does not know", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "Hm." }, "Unknown parameter: 'messages[2].reasoning_content'"},
 			rule{"a long call id", func(r map[string]any) { member(r, "messages", 2, "tool_calls", 0)["id"] = strings.Repeat("c", 65) }, "is no id this provider takes"},
+			rule{"a picture of the user's", func(r map[string]any) { illustrate(member(r, "messages", 1)) }, ""},
+			rule{"a picture in a result", func(r map[string]any) { illustrate(member(r, "messages", 3)) }, "but this message with role 'tool' contains an image URL"},
 		))
 	})
 	t.Run("Mistral", func(t *testing.T) {
@@ -439,6 +448,7 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"a space for reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = " " }, ""},
 			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "System message must be at the beginning"},
 			rule{"an effort between its own", func(r map[string]any) { r["reasoning_effort"] = "medium" }, "invalid value: medium. Allowed values are: none, low, high, max."},
+			rule{"a picture", func(r map[string]any) { illustrate(member(r, "messages", 1)) }, "unknown variant `image_url`, expected `text`"},
 		))
 	})
 }
@@ -504,6 +514,18 @@ func TestDifferencesNameWhatATranslationLosesOrMakesUp(t *testing.T) {
 
 // An instruction may lose its place and be joined to another. It stays one as
 // long as the model reads it as one.
+// A picture is the same to its model in every API.
+func TestAPictureIsTheSameInEveryAPI(t *testing.T) {
+	for name, part := range map[string]string{
+		"Messages":  `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}`,
+		"Responses": `{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo=","detail":"high"}`,
+		"Chat":      Encode(chatPicture),
+	} {
+		require.Equal(t, "[picture iVBORw0KGgo=]", picture(object([]byte(part))), name)
+	}
+	require.Empty(t, picture(object([]byte(`{"type":"text","text":"image_url"}`))))
+}
+
 func TestDemotedNamesInstructionsThatBecameTheUsersWords(t *testing.T) {
 	client := Prompt{{Kind: PieceSystem, At: "system", Said: "Be brief."}, {Kind: PieceUser, Said: "Go."}, {Kind: PieceSystem, At: "messages.1", Said: "Run no command."}}
 	require.Empty(t, Demoted(client, client))

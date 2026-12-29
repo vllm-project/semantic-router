@@ -130,6 +130,7 @@ func (cell *matrixCell) step(t *testing.T, does agentmatrix.Step, inLoop bool) {
 // of the turn in progress.
 func (cell *matrixCell) checkRequest(body []byte, does agentmatrix.Step, call servedCall, got agentmatrix.Request) {
 	client := agentmatrix.Render(cell.agent.family, body)
+	cell.checkPicture(client, call, got)
 	for _, difference := range agentmatrix.Differences(client, got.Prompt) {
 		cell.fault(matrixWhole, "%s", difference)
 	}
@@ -148,6 +149,32 @@ func (cell *matrixCell) checkRequest(body []byte, does agentmatrix.Step, call se
 	}
 	if got.Remembers && does.Thinking != "" {
 		cell.thought[got.Model]++
+	}
+}
+
+// checkPicture leaves the pictures and what the Router says of them out of both
+// prompts, where the model reads them or has the Router's line in their place, and
+// the client hears of that.
+func (cell *matrixCell) checkPicture(client agentmatrix.Prompt, call servedCall, got agentmatrix.Request) {
+	const picture = "[picture " + matrixPNG + "]"
+	seen := picture
+	if cell.backend.blind() {
+		seen = imageLeftOut
+	}
+	for index := range client {
+		if !strings.Contains(client[index].Said, picture) {
+			continue
+		}
+		client[index].Said = strings.Replace(client[index].Said, picture, seen, 1)
+		if warned := strings.Contains(call.header.Get("x-vsr-warnings"), `field="content.image"`); warned != cell.backend.blind() && !cell.direct {
+			cell.fault(matrixWhole, "the client is told of a lost picture: %v", warned)
+		}
+	}
+	// A Chat result has no place for a picture, so it follows in the user's name.
+	for index := range got.Prompt {
+		for _, says := range []string{"The tool returned images, which follow in the next message.", "The tool results above returned these images."} {
+			got.Prompt[index].Said = strings.Replace(got.Prompt[index].Said, says, "", 1)
+		}
 	}
 }
 

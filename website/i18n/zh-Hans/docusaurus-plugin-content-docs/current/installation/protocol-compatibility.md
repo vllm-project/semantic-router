@@ -323,6 +323,15 @@ global:
 - **会被报告。** `x-vsr-warnings` 为 `content.file` 报告一条 `dropped` 诊断。
 - **有能力的模型不受影响。** 声明了 `file_input` 或没有声明任何能力的模型，仍会收到文件。
 
+### 模型无法读取的图片 {#images-a-model-cant-read}
+
+编程 agent 会用自己的工具（例如 Codex 的 `view_image`）打开图片，并在该会话之后的每次调用中重新发送它。如果决策中没有任何模型声明 `vision` 或 `image_input`，或者客户端指定的模型没有声明，那么每张图片的位置上会是一行文字：说明图片已被省略，请模型在没有它的情况下继续。这不需要任何设置。
+
+- **会被报告。** `x-vsr-warnings` 为 `content.image` 报告一条 `dropped` 诊断。
+- **用户刚刚发送的图片**会以 `unsupported_capability` 被拒绝，因为用户可以对此作出处理。它指请求以用户最新的消息结尾、且该消息中带有的图片。下一条消息会通过，图片的位置上是那行文字。
+- **能读取图片的模型优先。** 如果决策中有这样的模型，请求会带着图片发给它。其他模型是该决策[回退](model-configuration#fall-back-to-another-model)的最后候选，在它失败时使用。
+- **没有声明任何能力的模型**仍会收到图片。
+
 ### 请求最多可以声明多少个工具 {#how-many-tools-a-request-may-declare}
 
 默认情况下，一个请求最多可以声明 512 个工具。声明更多工具的请求会在路由之前被拒绝，返回 HTTP 400、代码 `tools_limit`，消息中写明工具数量和上限，例如 `tool limit exceeded: the request declares 600 tools, and the Router accepts at most 512`。
