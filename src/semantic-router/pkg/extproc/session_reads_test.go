@@ -18,8 +18,8 @@ import (
 )
 
 // storeCalls counts what the Router asks of the shared store and writes there,
-// by what it is: a session's state, or a memo by its name. A write of a
-// session's state reads it too, which is part of the write.
+// by what it is: a session's state, or a memo by its name. Each is one round
+// trip; any other command counts under its own name.
 type storeCalls struct {
 	mu     sync.Mutex
 	counts map[string]int
@@ -29,9 +29,7 @@ func (c *storeCalls) DialHook(next redis.DialHook) redis.DialHook { return next 
 
 func (c *storeCalls) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return func(ctx context.Context, commands []redis.Cmder) error {
-		for _, command := range commands {
-			c.count(command)
-		}
+		c.count(commands...)
 		return next(ctx, commands)
 	}
 }
@@ -43,23 +41,28 @@ func (c *storeCalls) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	}
 }
 
-func (c *storeCalls) count(command redis.Cmder) {
-	if len(command.Args()) < 2 {
-		return
-	}
-	of := "session"
-	if _, memo, found := strings.Cut(fmt.Sprint(command.Args()[1]), ":memo:"); found {
-		of, _, _ = strings.Cut(memo, ":")
-	}
+func (c *storeCalls) count(commands ...redis.Cmder) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	switch command.Name() {
-	case "get", "getex":
-		c.counts[of+" read"]++
-	case "set":
-		c.counts[of+" written"]++
-	case "watch":
-		c.counts[of+" read"]--
+	for _, command := range commands {
+		what, key := " read", 1
+		switch command.Name() {
+		case "get", "getex":
+		case "set":
+			what = " written"
+		case "evalsha":
+			what, key = " written", 3
+		case "hello", "client": // the greeting on a new connection
+			continue
+		default:
+			c.counts[command.Name()]++
+			continue
+		}
+		of := "session"
+		if _, memo, found := strings.Cut(fmt.Sprint(command.Args()[key]), ":memo:"); found {
+			of, _, _ = strings.Cut(memo, ":")
+		}
+		c.counts[of+what]++
 	}
 }
 
@@ -83,6 +86,9 @@ func TestARequestReadsItsSessionsOnce(t *testing.T) {
 	agent := newLoopAgent(t, llmprotocol.AnthropicMessagesV1, withLoopModels("claude-a", "claude-b"),
 		replacing(t, "  - name: agent\n", "  - name: agent\n    fallback: {enabled: true, max_attempts: 2}\n"),
 		replacing(t, "protection: {enabled: true,", "protection: {enabled: true, session_policy: {enabled: true, failover: {enabled: true}},"))
+	before := agent.beside() // gives the store the scripts, which it then knows
+	before.session = "before"
+	before.instruct(t, "WORK through the files")
 
 	require.Equal(t, map[string]int{
 		"session read": 5, "session written": 3, // the conversation is new, so its first decision reads it once more
