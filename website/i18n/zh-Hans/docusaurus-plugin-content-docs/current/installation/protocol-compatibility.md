@@ -219,7 +219,7 @@ Chat Completions 后端也可能在任何回答之前就以 `finish_reason: cont
 | `prompt_cache_retention` | `unsupported_prompt_cache_retention` | 无 |
 | `safety_identifier` | `unsupported_safety_identifier` | 任意字符串：供提供方滥用监控使用的终端用户 ID，后端不会使用它 |
 | `service_tier` | `unsupported_service_tier` | `"auto"` 和 `"default"` |
-| `top_logprobs` | `unsupported_top_logprobs` | 无 |
+| `top_logprobs` | `unsupported_top_logprobs` | `0` |
 | `web_search_options` | `unsupported_web_search_options` | 无 |
 | `messages[].audio`，即重放历史中的输出音频 | `unsupported_output_audio` | 无 |
 | `messages[].function_call`，即历史中的旧式函数调用 | `unsupported_legacy_function_call` | 无 |
@@ -229,7 +229,7 @@ Chat Completions 后端也可能在任何回答之前就以 `finish_reason: cont
 | 类型为 `allowed_tools` 的 `tool_choice` | `unsupported_tool_choice` | 无 |
 | `text`、`json_object` 或 `json_schema` 以外的 `response_format` | `unsupported_output_format` | 无 |
 
-Responses 请求的 `service_tier` 和 `safety_identifier` 遵循同样的规则。它的其他 Router 无法携带的顶层字段，即 `background`、`context_management`、`conversation`、`max_tool_calls`、`moderation`、`prompt`、`prompt_cache_options`、`prompt_cache_retention` 和 `top_logprobs`，会以 `unsupported_<field>` 失败。
+Responses 请求的 `service_tier`、`safety_identifier`、`background: false` 和 `top_logprobs: 0` 遵循同样的规则。这些字段的其他任何值都会以 `unsupported_<field>` 失败；它的其他 Router 无法携带的顶层字段，即 `context_management`、`conversation`、`max_tool_calls`、`moderation`、`prompt` 和 `prompt_cache_options`，同样如此。
 
 ### 推理之后的答案 {#the-answer-after-reasoning}
 

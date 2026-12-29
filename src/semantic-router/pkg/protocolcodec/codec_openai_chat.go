@@ -205,6 +205,7 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 	}
 	dropped := dropNoOpRequestFields(map[string]*json.RawMessage{
 		"service_tier": &wire.ServiceTier, "modalities": &wire.Modalities, "safety_identifier": &wire.SafetyIdentifier,
+		"top_logprobs": &wire.TopLogprobs,
 	})
 	if err := validateChatRequestWire(wire); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
