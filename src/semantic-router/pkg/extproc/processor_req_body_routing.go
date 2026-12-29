@@ -448,7 +448,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 			return nil, err
 		}
 	}
-	primary := dispatch.logicalModel
+	primary, proposed := dispatch.logicalModel, *dispatch
 	candidate, admission, err := r.prepareAdmittedDispatch(dispatch, ctx)
 	if candidate.alternate != nil {
 		commitDispatchCandidate(ctx, dispatch, candidate)
@@ -493,6 +493,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "capture fallback request: %v", err)
 		}
+		proposed.restoreCaller(snapshot)
 		ctx.FallbackRequest = snapshot
 		ctx.fallbackNeedsCompression = dispatch.compressionPending
 	} else {

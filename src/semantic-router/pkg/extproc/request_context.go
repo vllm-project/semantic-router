@@ -456,8 +456,6 @@ type RequestContext struct {
 	// before the Router changed it; "" when it set none. keptClientEffort
 	// records that the request went with it instead of its decision's.
 	clientReasoningEffort string
-	// clientReasoningDisplay is what it wants to see of the model's thinking.
-	clientReasoningDisplay string
 	// clientCarries says that the client asked for what it returns to its model:
 	// thinking on the Messages API, whatever the decision makes of that, and
 	// encrypted reasoning on the Responses API.

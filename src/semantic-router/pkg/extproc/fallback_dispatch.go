@@ -24,6 +24,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/pluginruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -403,10 +404,8 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	if callErr != nil || statusCode < 200 || statusCode >= 300 {
 		attemptOutcome.ErrorMessage = string(resBody)
 		r.noteDisplayRefusal(ctx, dispatch.effectiveBackendModel(), dispatch.targetFormat, statusCode, resBody, candidate.projectedRequest)
-		if callErr == nil {
-			r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
-			noteEscalationFailure(ctx, &attemptOutcome, resBody, true)
-		}
+		r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
+		noteEscalationFailure(ctx, &attemptOutcome, resBody, true)
 		ctx.fallbackLastFailure = failedCandidateAttempt(dispatch, statusCode, resBody, callErr)
 		evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, attemptOutcome, commit)
 		logging.ComponentWarnEvent("extproc", "fallback_candidate_attempt_failed", map[string]interface{}{
@@ -787,8 +786,6 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		return nil, fallback.EvaluationResult{CanFallback: true}, cloneErr
 	}
 	reqCopy.Model = dispatch.upstreamModel
-	// The model before may not have thought, and so have no use for it.
-	reqCopy.ReasoningDisplay = firstNonEmpty(reqCopy.ReasoningDisplay, ctx.clientReasoningDisplay)
 	if buffered {
 		reqCopy.Stream = false
 		reqCopy.StreamOptions = llmprotocol.StreamOptions{}
@@ -801,6 +798,10 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 				reqCopy, dispatch.logicalModel, dispatch.targetFormat, dispatch.useReasoning,
 				ctx.decisionForCandidate(dispatch.logicalModel),
 			)
+		}
+		// What the client asked for is back, and with it what the route limits of that.
+		if _, paramsErr := pluginruntime.ApplyRequestParams(reqCopy, r.dispatchRequestParams(ctx)); paramsErr != nil {
+			return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
 		}
 	} else {
 		if _, decisionErr := r.applyDispatchDecision(reqCopy, dispatch, ctx); decisionErr != nil {
@@ -908,7 +909,11 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	appendRequestProjectionDiagnostics(ctx, diagnostics)
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
 
+	// The adapter reads the request of its dispatch from ctx, where the failed one is.
+	failed := ctx.SemanticRequest
+	ctx.SemanticRequest = request
 	body, err := r.adaptProviderRequest(encoded.Body, dispatch, ctx)
+	ctx.SemanticRequest = failed
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}

@@ -616,7 +616,8 @@ layer first:
   its retries, ejection and health checks instead.
 - **Reasoning.** A candidate is sent with its own `modelRefs` reasoning
   settings (`use_reasoning`, `reasoning_effort`, `reasoning_mode`), written for
-  its backend the way the first attempt's are. A candidate whose model has no
+  its backend the way the first attempt's are. What was set for the model that
+  failed ends with it. A candidate whose model has no
   reasoning family keeps the request's reasoning fields as they are, such as
   Claude Code's `thinking` block, as a first attempt to that model does. A
   candidate the Router cannot

@@ -246,11 +246,18 @@ func (r *OpenAIRouter) projectProviderRequest(
 			return body, nil, nil
 		}
 	}
-	return r.projectReasoningRequest(
+	body, mutation, err := r.projectReasoningRequest(
 		body,
 		model,
 		dispatch.useReasoning && !explicitDisable,
 		ctx.decisionForBackend(dispatch.logicalModel),
 		dispatch.profile,
 	)
+	if effort := gjson.GetBytes(body, "reasoning_effort"); err == nil && effort.Exists() && dispatch.targetFormat == llmprotocol.OpenAIResponsesV1 {
+		// The Responses API has it in an object, and refuses the member of Chat Completions.
+		if body, err = sjson.DeleteBytes(body, "reasoning_effort"); err == nil {
+			body, err = sjson.SetRawBytes(body, "reasoning.effort", []byte(effort.Raw))
+		}
+	}
+	return body, mutation, err
 }

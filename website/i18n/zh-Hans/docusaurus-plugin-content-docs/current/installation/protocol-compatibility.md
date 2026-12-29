@@ -174,8 +174,8 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | 托管的图像生成生命周期 | 不支持 | 支持 | 不支持 |
 | 多个响应候选（`n` 大于 1） | 仅非流式。流式请求会在派发之前以 `stream_multiple_choices` 失败，除非 `request_params` 的 `max_n: 1` 把它降为一个选项。Looper 决策（例如 Ratings）只有在它发出的每次模型调用都因这个原因被拒绝时，才会以同样的错误失败。如果任何调用通过了这项检查，或因其他原因失败，该决策保留自己的结果 | 不支持 | 不支持 |
 | 提示词缓存指令 | 支持 | 不支持 | 支持 |
-| 提示词缓存键（`prompt_cache_key`） | 支持 | 支持 | 不转发；报告为 `dropped` |
-| 助手消息阶段（`input[].phase`：`commentary` 或 `final_answer`） | 不转发；报告为 `dropped` | 支持 | 不转发；报告为 `dropped` |
+| 提示词缓存键（`prompt_cache_key`） | 支持 | 支持 | 不转发，因为 Messages 按提示的文本查找缓存 |
+| 助手消息阶段（`input[].phase`：`commentary` 或 `final_answer`） | 不转发，因为只有 OpenAI 的模型读取它 | 支持 | 不转发，因为只有 OpenAI 的模型读取它 |
 | 推理 token 预算 | 支持（扩展） | 不支持 | 支持 |
 | Seed 以及 frequency 或 presence 惩罚 | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
 | `top_k` 采样 | 支持（扩展） | 不转发；报告为 `dropped` | 支持非负值；`-1`（不限制，即 Messages 的默认值）不转发，报告为 `dropped` |
@@ -844,7 +844,7 @@ Codex CLI 使用 Responses 端点，并发送多个兼容性字段。Router 的�
 
 | 字段 | Router 的行为 |
 | --- | --- |
-| `prompt_cache_key` | 转发给 `openai` 和 `responses` 后端。路由到 `anthropic` 后端时会省略它并报告 `dropped`，因为 Messages 没有对应字段。决策的 `request_params.blocked_params` 可以在派发之前移除它。 |
+| `prompt_cache_key` | 转发给 `openai` 和 `responses` 后端。路由到 `anthropic` 后端时会省略它，因为 Messages 按提示的文本查找缓存。决策的 `request_params.blocked_params` 可以在派发之前移除它。 |
 | `include: ["reasoning.encrypted_content"]` | 转发给 OpenAI 托管的 Responses 目标。Responses 客户端在推理条目上（包括只有密文的条目）原样收到 `encrypted_content`。对其他设置了 `sealed_reasoning: [responses]` 的模型，[由 Router 填写](#reasoning-that-the-client-carries)。其他 `include` 值仍不受支持。 |
 | `client_metadata` | 接受但不转发，因为它携带的是 Codex 遥测数据，而不是模型输入。 |
 | `input[].internal_chat_message_metadata_passthrough` | 接受但不转发。Codex CLI 0.163 把它附加到每条输入消息上，以记录该消息携带了哪些指令；它是客户端元数据，而不是模型输入。 |

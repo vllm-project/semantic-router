@@ -36,6 +36,7 @@ type responsesResponseWire struct {
 	Billing              json.RawMessage   `json:"billing,omitempty"`
 	CompletedAt          json.RawMessage   `json:"completed_at,omitempty"`
 	FrequencyPenalty     json.RawMessage   `json:"frequency_penalty,omitempty"`
+	Image                json.RawMessage   `json:"image,omitempty"`
 	Instructions         json.RawMessage   `json:"instructions"`
 	MaxOutputTokens      json.RawMessage   `json:"max_output_tokens,omitempty"`
 	MaxToolCalls         json.RawMessage   `json:"max_tool_calls,omitempty"`

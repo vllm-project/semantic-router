@@ -209,7 +209,7 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.RequestAutoStore = cloneBoolPtr(request.AutoStore)
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
-	ctx.clientReasoningEffort, ctx.clientReasoningDisplay = clientReasoningEffort(request), request.ReasoningDisplay
+	ctx.clientReasoningEffort = clientReasoningEffort(request)
 	ctx.clientCarries = request.IncludeEncryptedReasoning || request.ReasoningMode == llmprotocol.ReasoningModeEnabled || request.ReasoningMode == llmprotocol.ReasoningModeAdaptive
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)

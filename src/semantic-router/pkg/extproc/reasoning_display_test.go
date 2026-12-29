@@ -265,16 +265,29 @@ func TestAFallbackIsAskedAnew(t *testing.T) {
 	}
 }
 
-// So is the model that takes a request in place of one with too little room for it.
+// So is the model that takes a request in place of one with too little room for it, and
+// the one after that.
 func TestAModelWithMoreRoomIsAskedAnew(t *testing.T) {
-	long := fmt.Sprintf(`,"max_output_tokens":4096,"instructions":%q`, strings.Repeat("Read a file before you change it. ", 40))
-	eachWay(t, "Codex on a Claude", func(t *testing.T, stream bool) {
-		v := newViewer(t, "{model: gpt, use_reasoning: true}, {model: claude, use_reasoning: true}", replacing(t, "{name: gpt,", "{name: gpt, context_window_size: 4200,"))
-		got, reply, _ := v.ask(t, responsesAPI, summary("auto")+long, stream)
-		require.Equal(t, "claude", got.Model)
-		require.Equal(t, "summarized", gjson.GetBytes(got.Body, "thinking.display").Str)
-		require.Equal(t, thought, reply.Seen)
-	})
+	long := fmt.Sprintf("%q", strings.Repeat("Read a file before you change it. ", 40))
+	for _, tc := range []struct {
+		name, failed, answers string
+		client                llmprotocol.WireFormat
+		asks                  string
+	}{
+		{"Codex", "", "claude", responsesAPI, summary("auto") + `,"max_output_tokens":4096,"instructions":` + long},
+		{"a Messages client", "", "claude", messagesAPI, thinking("summarized") + `,"system":` + long},
+		{"a Messages client, once more", "claude", "other", messagesAPI, thinking("summarized") + `,"system":` + long},
+	} {
+		eachWay(t, tc.name, func(t *testing.T, stream bool) {
+			v := newViewer(t, "{model: gpt, use_reasoning: true}, {model: claude, use_reasoning: true}, {model: other, use_reasoning: true}",
+				replacing(t, "{name: gpt,", "{name: gpt, context_window_size: 4200,"))
+			v.down(tc.failed)
+			got, reply, _ := v.ask(t, tc.client, tc.asks, stream)
+			require.Equal(t, tc.answers, got.Model)
+			require.Equal(t, "summarized", gjson.GetBytes(got.Body, "thinking.display").Str)
+			require.Equal(t, thought, reply.Seen)
+		})
+	}
 }
 
 // Nobody sees what a shadow thinks.
