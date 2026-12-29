@@ -48,6 +48,24 @@ identity; those are embedded build metadata.
   entry only prices a custom model whose backend calls that ID on that
   provider's own host; it is never a model, so it needs no card or
   evaluations and is not listed or selectable. Credential-bearing headers are forbidden here.
+  A provider's `capabilities` declares what its API takes beyond its protocol:
+  `cache_directives` for Anthropic's `cache_control` markers in a Chat
+  Completions request, `deferred_tools` for `defer_loading` and `tool_reference`
+  in a Messages request, `mid_conversation_changes` for those and for tool changes
+  and `clear_at`, which need beta headers, `thinking_block_binding` for
+  `thinking.block_binding` in a Messages request, and `thought_signatures` for
+  the signature Gemini puts in a tool call's `extra_content` and needs back.
+  Other providers receive none of them.
+  A provider's `unsupported_capabilities` declares request fields or roles its
+  API cannot accept; models using it inherit those defaults, which their own
+  `unsupported_capabilities` list can extend.
+  A provider's `reasoning_history` says what its Chat Completions API does with
+  the `reasoning_content` of earlier replies when it does not just take it:
+  `refused` or `required`. A model's own `reasoning_history` replaces it.
+  A provider's `system_messages` says what its Chat Completions and Responses
+  APIs do with a system message that is not the first message: `anywhere` follows
+  it where it stands, `first` reads one system message alone. A model's own
+  `system_messages` replaces it.
 - `models/single/`: intrinsic facts for physical models, grouped by creator.
 - `models/virtual/`: recipe-backed logical model identities and role contracts.
 - `reasoning-families.yaml`: reusable request projections for reasoning knobs.

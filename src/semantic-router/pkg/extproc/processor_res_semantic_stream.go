@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
@@ -57,6 +58,8 @@ type semanticResponseStreamState struct {
 type semanticStreamItem struct {
 	id   string
 	role llmprotocol.Role
+	// phase is a message item's label, from its start.
+	phase llmprotocol.MessagePhase
 	// textParts are the item's text parts by content index.
 	textParts        map[int]*semanticTextPart
 	hasText          bool
@@ -193,6 +196,9 @@ type semanticStreamBuffers struct {
 	public     []byte
 	errorFrame []byte
 	streamErr  error
+	// passed is the upstream's part, which a client gets as it is when neither
+	// a rewrite nor a filter stands between them.
+	passed []byte
 	// bridged marks a body the Router rewrote from a buffered provider object
 	// into stream events, so the client keeps the codec's frames instead of the
 	// upstream bytes.
@@ -200,6 +206,7 @@ type semanticStreamBuffers struct {
 }
 
 func (buffers *semanticStreamBuffers) push(responseBody []byte, ctx *RequestContext) {
+	buffers.passed = responseBody
 	if ctx.PublicChatUsageFilter != nil {
 		// An empty final read still marks the boundary for a codec failure
 		// discovered while finalizing an unterminated frame.
@@ -231,6 +238,9 @@ func (buffers *semanticStreamBuffers) unread(ctx *RequestContext) bool {
 }
 
 func (buffers *semanticStreamBuffers) finalize(ctx *RequestContext) {
+	if ctx.streamCut != nil {
+		buffers.recordError(ctx, ctx.streamCut, false)
+	}
 	if ctx.ProtocolResponseStream != nil {
 		// A failure the Router raised, in this read or an earlier one, is not the
 		// provider's error event, so its frame stays on the abort path.
@@ -242,6 +252,9 @@ func (buffers *semanticStreamBuffers) finalize(ctx *RequestContext) {
 		}
 		observeProtocolStream(ctx, events, diagnostics)
 		buffers.recordError(ctx, err, true)
+		if !routerFailed && endedEarly(events, err) {
+			ctx.streamCut = cutStreamError(io.ErrUnexpectedEOF)
+		}
 	}
 	if ctx.PublicChatUsageFilter != nil {
 		filtered, err := ctx.PublicChatUsageFilter.Finalize()
@@ -403,13 +416,9 @@ func (buffers *semanticStreamBuffers) processingResponse(ctx *RequestContext) *e
 	if ctx.ProtocolResponseStream != nil &&
 		(requiresClientResponseRewrite(ctx) || ctx.StreamingAborted || buffers.bridged) {
 		body := buffers.translated
-		// A stream failure switches a same-format client from the public
-		// filter's bytes to the codec's frames, which carry only the failing
-		// read's output. The tool-argument frames the filter held back in
-		// earlier reads must ride along, or the client loses the accepted
-		// prefix of the call the provider went on to break.
-		if ctx.StreamingAborted && !requiresClientResponseRewrite(ctx) {
-			body = append(ctx.PublicChatUsageFilter.ReleaseHeldForAbort(), body...)
+		if ctx.passedInsideEvent && len(body) > 0 {
+			// The upstream broke off inside an event the client has the start of.
+			body = append([]byte("\n\n"), body...)
 		}
 		// A bridged answer replaces a gzip provider body, and the client's
 		// content-encoding still names that coding, so the frames carry it too.
@@ -426,6 +435,9 @@ func (buffers *semanticStreamBuffers) processingResponse(ctx *RequestContext) *e
 		return buildResponseBodyContinueResponse(&ext_proc.BodyMutation{
 			Mutation: &ext_proc.BodyMutation_Body{Body: buffers.public},
 		}, nil)
+	}
+	if len(buffers.passed) > 0 {
+		ctx.passedInsideEvent = !bytes.HasSuffix(buffers.passed, []byte("\n\n"))
 	}
 	return buildResponseBodyContinueResponse(nil, nil)
 }
@@ -550,6 +562,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 			item := state.item(event.ItemIndex)
 			item.id = event.ItemID
 			item.role = event.Role
+			item.phase = event.Phase
 			if event.ToolCall != nil {
 				call := *event.ToolCall
 				item.toolCall = &call
@@ -635,6 +648,9 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 		case llmprotocol.EventOutputItemCompleted:
 			item := state.item(event.ItemIndex)
 			item.completed = true
+			if event.Phase != "" {
+				item.phase = event.Phase
+			}
 			if event.ToolCall != nil {
 				call := *event.ToolCall
 				item.toolCall = &call
@@ -816,7 +832,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 		if itemID == "" {
 			itemID = fmt.Sprintf("item_%d", index)
 		}
-		output = append(output, llmprotocol.OutputItem{ID: itemID, Role: item.role, Content: contents})
+		output = append(output, llmprotocol.OutputItem{ID: itemID, Role: item.role, Content: contents, Phase: item.phase})
 	}
 	if state.stop == "" {
 		state.stop = llmprotocol.StopUnknown
@@ -884,10 +900,11 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 			*semanticResponse = protocolcodec.AnthropicReplyIdentifiers(source, *semanticResponse)
 		}
 		ctx.SemanticResponse = semanticResponse
-		r.recordReasoningSigners(ctx, semanticResponse, ctx.VSRSelectedModel)
 		if replace != nil && !ctx.StreamingAborted {
 			semanticResponse = replace(semanticResponse)
 		}
+		r.recordReasoningSigners(ctx, semanticResponse, ctx.VSRSelectedModel)
+		r.recordToolCallExtraContent(ctx, semanticResponse, ctx.VSRSelectedModel)
 		r.recordLoopCalls(ctx, semanticResponse)
 	} else {
 		ctx.StreamingAborted = true
@@ -960,6 +977,13 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	if ctx.LooperStreamingActive && (responseErr != nil || usage.invalid) {
 		ctx.StreamingAborted = true
 		r.finalizeRouterReplay(ctx, routerreplay.LifecycleFailed, "upstream_stream_incomplete")
+	}
+
+	if ctx.streamCut != nil {
+		_, status := brokenStream(ctx.streamCut)
+		r.noteBrokenAnswer(ctx, status)
+	} else if !ctx.StreamingAborted {
+		r.recordPrimarySuccess(ctx)
 	}
 
 	if responseErr != nil {

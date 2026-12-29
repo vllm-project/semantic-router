@@ -49,6 +49,9 @@ type sessionFallback struct {
 	// current is the candidate whose call is in flight; nil for the primary.
 	current *fallbackCandidate
 	sent    time.Time
+	// leftOut says that the call in flight has been sent again without the
+	// thinking its provider refused.
+	leftOut bool
 }
 
 // dispatchState is the part of the request context that preparing a
@@ -79,6 +82,9 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	}
 	if outcome.Failure == routing.FailureRefusal {
 		return f.refused(callCtx, outcome), nil
+	}
+	if again := f.withoutRefusedThinking(outcome); again != nil {
+		return routing.FallbackStep{Call: again, Again: true}, nil
 	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
@@ -220,7 +226,7 @@ func (f *sessionFallback) prepare(
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
 	call.Started = s.candidateStarted(candidate)
 	candidate.trackInflight(ctx)
-	f.current, f.sent = candidate, now
+	f.current, f.sent, f.leftOut = candidate, now, false
 	return routing.FallbackStep{Call: call}, prepared, nil
 }
 

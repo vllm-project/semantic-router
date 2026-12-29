@@ -259,6 +259,8 @@ curl -sS 'http://localhost:8899/openai/v1/chat/completions' \
 
 Chat Completions 接受助手消息和流式增量上的 OpenRouter `reasoning_details`。在返回响应、或在后续 Chat 请求中重放时，文本、摘要、加密和服务端工具调用块会保留其顺序、ID、格式、索引和签名。请把原始的块与工具结果一起发回；不要对它们做摘要或重新排序。非流式回复以 `reasoning_content` 携带纯推理文本。同格式的 Chat 流会透传提供方的增量并保留其字段名，对 OpenRouter 通常是 `reasoning`；由 Router 自己渲染的 Chat 流（例如缓存重放）使用 `reasoning_content`。在后续请求中，这些块优先，Router 不会再次转发 `reasoning` 或 `reasoning_content` 文本。类型相同且共享索引或 ID 的流片段会按顺序累积。同一索引下另一种类型的片段会开始一个新块，Gemini 模型为工具调用的加密签名就是这样做的。两种标识符都没有的块保持独立；Router 不会推断它们的身份。
 
+Chat Completions 还接受助手消息的工具调用上的 `extra_content`，并在非流式和流式回复中返回它。Gemini 把思考签名放在其中，即 `extra_content.google.thought_signature`；如果签名没有随调用一起返回，Gemini 3 会拒绝该工具结果。请原样发回这个对象。如果客户端丢弃了它，或者使用没有该字段的 Responses 或 Messages，Router 会从会话中恢复它。该对象会发给 Gemini 模型以及发出该调用的模型。Gemini 模型是指 `gemini` 或 `vertex-ai` 提供方的模型、后端 id 中包含 `gemini` 的模型（例如经由网关），或在 `capabilities` 中列出 `thought_signatures` 的模型。其他模型收到的调用不含该对象；如果客户端发送了它，Router 会在 `x-vsr-warnings` 中报告这个被丢弃的字段。带有此类工具调用的 Responses 或 Messages 回复不会写入响应缓存，因为缓存命中会让另一个会话得到没有签名的调用。Router 会把会话的记录（其中也包括调用由哪个模型发出）在最后一次使用之后至少保留一天。此后，只有 Gemini 模型会收到客户端发回的对象。
+
 Responses 以推理条目上的 `encrypted_content` 单独携带它自己的加密推理状态，包括没有文本的条目。发送 `include: ["reasoning.encrypted_content"]` 来请求它。非流式回复和流都会原样保留该数据块；流会在终止输出中复用条目完成事件中的密文。Router 的 Responses 存储会为 `previous_response_id` 重放保留它。
 
 在派发之前，Router 会为每个后端、回退和影子请求投影 Responses 推理。只有当模型池中的每个端点都具有提供方 `type: openai`，并且解析后的地址或配置的基础 URL 的主机恰好是 `api.openai.com` 或 `chatgpt.com`，或以 `.openai.azure.com` 结尾时，模型才算 OpenAI 托管的 Responses 目标。影子请求检查它唯一的端点。托管目标收到 `content: []` 的加密条目和该 include。对这些目标，未签名、只有明文的推理条目会被省略；签名的 thinking 仍受签名能力检查的约束。其他目标保持现有的明文行为，省略 Responses 数据块和 include，并给出翻译诊断。Looper、上下文恢复和记忆历史的内部 Chat 路径也会丢弃 Responses 数据块和 include。其他连续性格式在那里仍会失败关闭。Chat 和 Messages 客户端会省略 Responses 数据块，并给出推理连续性诊断。数据块的格式并不能证明其他账户或模型可以使用它。
@@ -504,7 +506,8 @@ Replay 生命周期取值描述记录器观察到的情况：
 | `request_processing_failed` | Router 在路由之后失败。它以自己的 `5xx` 作答，例如 RAG 检索失败、失败关闭的上下文压缩、无法提供的缓存回答、无法编码的快速响应或失败的上下文恢复后续调用；或者请求因内部错误而失败。在独立模式下，此类错误的记录保留网关的 `500`。在 Envoy 之后，由 ext_proc 过滤器的 `failure_mode_allow` 决定客户端收到什么，因此记录没有状态。 |
 | `upstream_invalid_response` | Router 无法读取或传递上游的回答，例如被截断的响应体，或者没有输出、而其停止原因也无法解释这一点的回答（以无话可说结束其轮次的回答是空补全；参见[空回答](../installation/protocol-compatibility#empty-answers)），于是以 `502` 代替上游的 `200` 作答，对于后端以单个响应体而不是流作答的流式客户端也是如此。在独立模式下，这包括后端在其声明的长度之前就关闭的响应体；在 Envoy 之后，Envoy 会在 Router 读取之前以自己的 `502` 回答这样的响应体，因此该记录以 `aborted` 结束。读到结尾、但无法从中重建回答的被保持流，也以这种方式结束，并保留其 `200`。 |
 | `upstream_error_response` | 上游以错误状态作答，或者其流携带了错误事件，此时保留流开始时的 `200`。在两种模式下，没有成功就结束的回退链都保留其最后一次尝试的回答。 |
-| `upstream_<failure>` | 没有后端作答：在独立模式下，是回退链尝试过其候选之后网关的 `503` 或 `504` 本地回复，例如 `upstream_connect_failure` 或 `upstream_reset`；在两种模式下，是最后一个候选（由 Router 自己调用）没有作答的回退链。在独立模式下，被超时中途打断的非流式回答以 `upstream_timeout` 和 Router 的 `504` 结束。在 Envoy 之后，没有得到回答的第一次尝试之后不会再有候选：客户端收到 Router 永远看不到的 Envoy 本地回复，记录以 `aborted` 结束，带有 `stream_ended_before_terminal_response` 且没有状态，与在回答开始之前离开的客户端相同。 |
+| `upstream_stream_incomplete` | 上游中途断开了流式回答：它关闭了连接，或者在协议的结束事件之前结束了响应体。客户端收到错误事件，状态保留流开始时的 `200`。在 Envoy 之后，连接关闭会重置客户端的流，Router 看不到这一点，因此该记录以 `aborted` 结束。 |
+| `upstream_<failure>` | 没有后端作答：在独立模式下，是回退链尝试过其候选之后网关的 `503` 或 `504` 本地回复，例如 `upstream_connect_failure` 或 `upstream_reset`；在两种模式下，是最后一个候选（由 Router 自己调用）没有作答的回退链。在独立模式下，被超时中途打断的回答以 `upstream_timeout` 结束：非流式回答带有 Router 的 `504`，流式回答以错误事件结束并保留其 `200`。在 Envoy 之后，没有得到回答的第一次尝试之后不会再有候选：客户端收到 Router 永远看不到的 Envoy 本地回复，记录以 `aborted` 结束，带有 `stream_ended_before_terminal_response` 且没有状态，与在回答开始之前离开的客户端相同。 |
 
 ## 应使用哪个端口？ {#which-port-should-i-use}
 

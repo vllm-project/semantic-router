@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -201,19 +202,31 @@ func projectToolCallNamespaces(source, target llmprotocol.WireFormat, response *
 		return nil
 	}
 	var diagnostics llmprotocol.Diagnostics
-	for _, item := range response.Output {
+	var output []llmprotocol.OutputItem
+	for itemIndex, item := range response.Output {
+		copied := false
 		for index := range item.Content {
 			if item.Content[index].ToolCall == nil || item.Content[index].ToolCall.Namespace == "" {
 				continue
 			}
+			if output == nil {
+				output = slices.Clone(response.Output)
+			}
+			if !copied {
+				output[itemIndex].Content = slices.Clone(item.Content)
+				copied = true
+			}
 			call := *item.Content[index].ToolCall
 			call.Namespace = ""
-			item.Content[index].ToolCall = &call
+			output[itemIndex].Content[index].ToolCall = &call
 			diagnostics = append(diagnostics, llmprotocol.Diagnostic{
 				Source: source, Target: target, Field: "output.namespace",
 				Action: llmprotocol.DiagnosticDropped, Reason: "the client format has no tool namespaces",
 			})
 		}
+	}
+	if output != nil {
+		response.Output = output
 	}
 	return diagnostics
 }

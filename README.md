@@ -70,15 +70,16 @@ Try [System Duo](https://app.vllm-sr.ai/#try): pick an example and it runs live 
 
 ## Latest News
 
+- [2026/12/28] [MOBIUS-1 Flash: the Loop Transformer that decides](https://vllm-sr.ai/blog/mobius-1-flash)
 - [2026/12/24] [MOBIUS 1.0: one read, every decision](https://vllm-sr.ai/blog/mobius-1-0-one-read-every-decision)
 - [2026/12/21] [Introducing vLLM-SR Recipes](https://vllm.ai/blog/2026-12-21-vllm-sr-recipes)
 - [2026/12/02] [vLLM Semantic Router v0.5 Ariadne](https://vllm.ai/blog/2026-12-02-v0.5-vllm-sr-ariadne-release)
 - [2026/11/26] [Semantic Router Labs launches](https://vllm.ai/blog/2026-12-02-v0.5-vllm-sr-ariadne-release#semantic-router-labs)
-- [2026/11/10] [vSR: vLLM Semantic Router Inside Claude Code](https://vllm-sr.ai/blog/vsr-claude-code/)
 
 <details>
 <summary>Earlier announcements</summary>
 
+- [2026/11/10] [vSR: vLLM Semantic Router Inside Claude Code](https://vllm-sr.ai/blog/vsr-claude-code/)
 - [2026/10/26] [Vela 3.0: name it, Vela finds it](https://vllm-sr.ai/blog/vela-3-0-name-it-vela-finds-it/)
 - [2026/10/14] [d3](https://huggingface.co/vllm-sr/d3) ranks #1 on text and vision in the [Jev Decision Index](https://huggingface.co/spaces/multimodalart/jev-decision-index), with smaller sizes on the Pareto frontier.
 - [2026/10/14] [Decision 3.0](https://huggingface.co/collections/vllm-sr/decision-30), [Decision 2.0](https://huggingface.co/collections/vllm-sr/decision-20), and [Vela 2.0](https://huggingface.co/collections/vllm-sr/vela-20) reached Hugging Face Trending Collections.

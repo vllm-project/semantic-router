@@ -539,6 +539,7 @@ def main() -> int:
         publish=args.publish,
     )
     resolve_image_sources(plan)
+    model_runtime_digest = None
     if (
         args.require_approval
         and authorization.get("authorized")
@@ -549,7 +550,7 @@ def main() -> int:
             reuse_automatic_results,
         )
 
-        reuse_automatic_results(
+        model_runtime_digest = reuse_automatic_results(
             plan,
             args.output.parent / "reused",
             authorization_sources=authorization.get("receipt_sources", []),
@@ -560,6 +561,8 @@ def main() -> int:
         with args.github_output.open("a") as stream:
             for key, value in github_outputs(plan).items():
                 stream.write(f"{key}={value}\n")
+            if model_runtime_digest:
+                stream.write(f"model_runtime_receipt_sha256={model_runtime_digest}\n")
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(summary).open("a") as stream:
             stream.write(render_plan_summary(plan))

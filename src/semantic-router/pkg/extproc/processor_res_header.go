@@ -39,7 +39,10 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 	r.observeRouterLearningProviderStatus(ctx, outcome.statusCode)
 
 	if outcome.isSuccessful {
-		r.recordPrimarySuccess(ctx)
+		// An answer with a body is a success once it is whole.
+		if v.ResponseHeaders.GetEndOfStream() {
+			r.recordPrimarySuccess(ctx)
+		}
 	} else if r.shouldAttemptFallback(ctx) {
 		// Headers that end the stream carry the whole reply: an empty body.
 		if fallbackResp := r.maybeExecuteFallback(nil, v != nil && v.ResponseHeaders.GetEndOfStream(), ctx); fallbackResp != nil {
