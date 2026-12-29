@@ -173,6 +173,24 @@ def test_parse_user_config_preserves_cache_pricing(tmp_path: Path) -> None:
     assert pricing.model_dump()["cache_write_1h_per_1m"] == 2.0
 
 
+def test_parse_user_config_keeps_missing_cache_rates_unset(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_minimal_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["providers"]["models"][0]["pricing"] = {
+        "prompt_per_1m": 2.0,
+        "completion_per_1m": 6.0,
+    }
+    config_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    pricing = parse_user_config(str(config_path)).providers.models[0].pricing
+
+    # The Router prices a missing cache rate at the prompt rate and 0 as free.
+    assert pricing is not None
+    assert pricing.cached_input_per_1m is None
+    assert pricing.cache_write_per_1m is None
+
+
 @pytest.mark.parametrize(
     "pricing, expected",
     [

@@ -152,12 +152,23 @@ func (r *OpenAIRouter) noteSentPrompt(ctx *RequestContext, dispatch *providerDis
 // session: the main agent's and each subagent's, apart from the housekeeping
 // calls the harness makes over the same conversation.
 func agentThread(ctx *RequestContext) (sessionMemoKey, bool) {
+	thread, ok := conversationThread(ctx)
+	if !ok {
+		return sessionMemoKey{}, false
+	}
+	thread.id += "\x00" + protectionSideRequestClass(ctx)
+	return thread, true
+}
+
+// conversationThread is agentThread with the housekeeping calls, which read the
+// conversation's cached prompt.
+func conversationThread(ctx *RequestContext) (sessionMemoKey, bool) {
 	scope, start := sessionMemoScope(ctx), ctx.conversationStart()
 	if scope == "" || start == "" {
 		return sessionMemoKey{}, false
 	}
 	agent, _ := protectionAgentID(ctx, ctx.protection)
-	return sessionMemoKey{scope: scope, id: start + "\x00" + agent + "\x00" + protectionSideRequestClass(ctx)}, true
+	return sessionMemoKey{scope: scope, id: start + "\x00" + agent}, true
 }
 
 // keepPromptWarm has the prompt the answer was given to read again for as long
@@ -354,7 +365,7 @@ func (r *OpenAIRouter) sendWarmRead(ctx context.Context, prompt *warmPrompt) (re
 		return responseUsageMetrics{}, err
 	}
 	reply, status, err := r.dispatchProviderHTTP(ctx, prompt.caller, dispatch, providerCall{
-		name: promptCacheKeepWarmSource, body: body, headers: warmReadHeaders(prompt.caller, dispatch.profile), timeout: warmPromptTimeout,
+		name: promptCacheKeepWarmSource, body: body, headers: fallbackRequestHeaders(prompt.caller, dispatch, nil), timeout: warmPromptTimeout,
 	})
 	if err != nil {
 		if status != 0 {
@@ -400,21 +411,6 @@ func warmReadBody(body []byte) ([]byte, error) {
 		return nil, err
 	}
 	return sjson.DeleteBytes(body, "stream")
-}
-
-// warmReadHeaders are the provider's own headers and the client's Anthropic
-// ones, which decide the features the prompt was read with.
-func warmReadHeaders(caller *RequestContext, profile *config.ProviderProfile) map[string]string {
-	out := fallbackRequestHeaders(caller, profile, nil)
-	if caller.SourceFormat != llmprotocol.AnthropicMessagesV1 {
-		return out
-	}
-	for _, name := range []string{"anthropic-version", "anthropic-beta"} {
-		if value := headerValueCI(caller, name); value != "" && out[name] == "" {
-			out[name] = value
-		}
-	}
-	return out
 }
 
 // recordWarmRead counts a read and its cost, and adds it to the record of the

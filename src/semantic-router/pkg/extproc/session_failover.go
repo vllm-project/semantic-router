@@ -1,12 +1,14 @@
 package extproc
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
 )
@@ -119,13 +121,19 @@ func sessionAvoids(ctx *RequestContext, vendor string, now time.Time) bool {
 // candidates in. After a server error, the candidates on a vendor that
 // neither failed the request nor is kept off by the session come first,
 // nearest in rung to the step that failed; the rest keep the decision's
-// order, as does every chain without a server error.
+// order, as does every chain without a server error. Among its likes, a
+// candidate whose window cannot hold the client's whole output limit comes last.
 func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.ExecutionRecord) []int {
-	refs := ctx.VSREligibleModelRefs
-	order := make([]int, len(refs))
-	for index := range order {
+	refs, decision := ctx.VSREligibleModelRefs, contextDecision(ctx)
+	limit := moveOutputLimit(ctx, decision)
+	order, crowded := make([]int, len(refs)), make([]int, len(refs))
+	for index, ref := range refs {
 		order[index] = index
+		if r.outputLimitOverruns(ctx, decision, ref.Model, limit) {
+			crowded[index] = 1
+		}
 	}
+	slices.SortStableFunc(order, func(a, b int) int { return crowded[a] - crowded[b] })
 	if _, on := r.failoverPolicy(); !on || record == nil || len(record.Attempts) == 0 {
 		return order
 	}
@@ -160,7 +168,7 @@ func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.Execu
 		case elsewhere[b] && !elsewhere[a]:
 			return 1
 		case elsewhere[a]:
-			return distance[a] - distance[b]
+			return cmp.Or(crowded[a]-crowded[b], distance[a]-distance[b])
 		}
 		return 0
 	})
@@ -185,32 +193,67 @@ func (r *OpenAIRouter) nextFallbackCandidate(
 }
 
 // noteFailedVendor keeps the session off the vendor of each attempt of the
-// chain that answered a server error the fallback policy retries. A vendor is
-// noted once a request: for the short cool-down after its first error, and
-// for the configured one when it already failed the session within the
-// failure window (sessionpolicy.Cooldown).
+// chain that answered a server error the fallback policy retries.
 func (r *OpenAIRouter) noteFailedVendor(ctx *RequestContext, record *fallback.ExecutionRecord) {
-	policy, on := r.failoverPolicy()
-	if !on || ctx.routingMemory == nil || policy.FailoverCooldown <= 0 || record == nil {
+	request := ctx.routingMemory
+	if request == nil || record == nil {
 		return
 	}
-	request := ctx.routingMemory
-	now := failoverNow()
-	noted := false
 	for _, attempt := range record.Attempts[min(request.failoverNoted, len(record.Attempts)):] {
-		vendor := attemptVendor(attempt)
-		if !serverError(attempt.StatusCode) || !attempt.Retryable || vendor == "" || request.avoidedInRequest(vendor) {
-			continue
+		if attempt.Retryable {
+			r.noteServerError(ctx, attempt, true)
 		}
-		until := now.Add(sessionpolicy.Cooldown(policy.FailoverCooldown, request.memory.FailedWithin(vendor, now)))
-		request.memory.AvoidVendor(vendor, attempt.StatusCode, now, until)
-		trace := request.failoverTrace()
-		trace.Avoided = append(trace.Avoided, sessionpolicy.Avoid{Vendor: vendor, Until: until.Unix(), Status: attempt.StatusCode, At: now.Unix()})
-		noted = true
 	}
 	request.failoverNoted = len(record.Attempts)
-	if noted {
-		request.store()
+}
+
+// noteServerError notes the vendor of an attempt that ended in a server error,
+// once a request, and keeps the session off it: for the short cool-down after
+// its first error, and for the configured one when it already failed the
+// session within the failure window (sessionpolicy.Cooldown), which it reports.
+// A first error that nothing has retried yet only counts.
+func (r *OpenAIRouter) noteServerError(ctx *RequestContext, attempt fallback.AttemptOutcome, retried bool) bool {
+	policy, on := r.failoverPolicy()
+	request, vendor := ctx.routingMemory, attemptVendor(attempt)
+	if !on || request == nil || policy.FailoverCooldown <= 0 || !serverError(attempt.StatusCode) || vendor == "" || request.avoidedInRequest(vendor) {
+		return false
+	}
+	now := failoverNow()
+	again, until := request.memory.FailedWithin(vendor, now), now
+	if again || retried {
+		until = now.Add(sessionpolicy.Cooldown(policy.FailoverCooldown, again))
+	}
+	request.memory.AvoidVendor(vendor, attempt.StatusCode, now, until)
+	if until.After(now) {
+		trace := request.failoverTrace()
+		trace.Avoided = append(trace.Avoided, sessionpolicy.Avoid{Vendor: vendor, Until: until.Unix(), Status: attempt.StatusCode, At: now.Unix()})
+	}
+	request.store()
+	return again
+}
+
+// noteBrokenAnswer counts an answer that its backend broke off as a failure of
+// that backend with status: its circuit breaker learns of it, and so does the
+// session's failover. The client has the start of the answer, so it is the
+// client that tries again. Its first try goes to the same model, as the retry
+// of a server error does; when that vendor fails the session a second time, the
+// rest of the instruction, a held tool loop included, goes to another one.
+func (r *OpenAIRouter) noteBrokenAnswer(ctx *RequestContext, status int) {
+	orch := r.fallbackOrchestratorForContext(ctx)
+	if orch == nil || !orch.Policy().Enabled || ctx.LooperRequest || ctx.Hop != nil {
+		return
+	}
+	model := cmp.Or(ctx.VSRSelectedModel, ctx.RequestModel)
+	backend := r.primaryBackendForAccounting(ctx, model)
+	orch.CircuitBreaker().RecordSessionFailure(backend, breakerSessionKey(ctx))
+	attempt := fallback.AttemptOutcome{Model: model, Backend: backend, Publisher: r.primaryPublisher(ctx, model), StatusCode: status}
+	if !r.noteServerError(ctx, attempt, false) {
+		return
+	}
+	if other := r.handOver(ctx, model, attemptVendor(attempt), false); other != nil {
+		logging.ComponentEvent("extproc", "session_handed_over", map[string]interface{}{
+			"request_id": ctx.RequestID, "reason": "broken_answer", "from": model, "to": other.Model,
+		})
 	}
 }
 

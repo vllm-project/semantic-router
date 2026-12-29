@@ -75,6 +75,13 @@ const (
 
 // RequestContext holds the context for processing a request.
 type RequestContext struct {
+	// sessions reads the state of the request's sessions: every read of it while
+	// the request is routed goes through this.
+	sessions sessiontelemetry.SessionReader
+	// memosRead are the memos the request asked the shared store for
+	// (getStoredFor).
+	memosRead map[string]bool
+
 	learningPreview           *routerLearningPreviewSnapshot // Request-local, read-only selection state; never used by generation.
 	AutomaticCandidateDemands map[string]selection.CandidateDemand
 	BenchmarkModelUsage       string // Router-owned bounded accounting receipt; never copied from client or cache.
@@ -173,6 +180,12 @@ type RequestContext struct {
 	// Request header reply held until a full-duplex body is routed.
 	fullDuplexHold *fullDuplexHeaderHold
 
+	// streamCut is what the upstream's streamed body broke off with, once it did.
+	streamCut *llmprotocol.ProtocolError
+	// passedInsideEvent: what the client has of a stream that is passed on as it
+	// comes ends inside an event.
+	passedInsideEvent bool
+
 	StreamingComplete      bool // True after neutral stream finalization runs once.
 	StreamingAborted       bool // True if the neutral stream ended abnormally.
 	ProtocolResponseStream *protocolcodec.StreamEngine
@@ -191,6 +204,9 @@ type RequestContext struct {
 	// UpstreamContentType is that reply's Content-Type, which describes an
 	// error reply the Router cannot read.
 	UpstreamContentType string
+	// upstreamRetryHint is what that reply says about sending a failed request
+	// again.
+	upstreamRetryHint retryHint
 
 	// ToolResultFailed is a request-scoped fact: the live semantic request
 	// carries a structured tool-result failure (ToolResult.IsError=true).
@@ -248,6 +264,9 @@ type RequestContext struct {
 	// providerRefusal is the provider's refusal of the request's answer and
 	// what the Router did with it, nil when no provider refused.
 	providerRefusal *providerRefusal
+	// thinkingLeftOut is the thinking the request was sent again without, nil
+	// when its provider refused none.
+	thinkingLeftOut *thinkingLeftOut
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
@@ -373,6 +392,9 @@ type RequestContext struct {
 	contextBounds     map[contextCountKey]int
 	contextWindowKept map[string]struct{}
 	contextInBand     map[string]struct{}
+	// heldLoopModel is the model protection holds the request's tool loop on,
+	// read once, when an estimate first exceeds a window (loopRunsOn).
+	heldLoopModel *string
 	// contextTokenizers fixes the tokenizer of each model the request is
 	// counted for; contextVerdicts names the model and prompt shape pairs
 	// whose window check is logged and counted.
@@ -394,8 +416,8 @@ type RequestContext struct {
 	// turn the agent's harness wrote, reuses instead of evaluating signals
 	// (hold_decision_on_tool_turns).
 	toolTurnHold *toolTurnHold
-	// compactionContinuity is the conversation a compacted start continues,
-	// resolved once for the request.
+	// compactionContinuity is the conversation the request goes on with,
+	// resolved once for the request (continueConversation).
 	compactionContinuity *compactionContinuity
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
@@ -518,6 +540,8 @@ type RequestContext struct {
 	// sentPrompt is the request as the provider of a model that keeps its
 	// prompts warm was last sent it, until the answer settles.
 	sentPrompt *sentPrompt
+	// placedEffort is where the request encoded last sets its effort.
+	placedEffort *placedEffort
 
 	// contentHold is what a stream sends its client before the model's first
 	// answer; nil until the stream's first part.
@@ -677,6 +701,7 @@ type RequestContext struct {
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.
 	ProtocolDiagnostics      llmprotocol.Diagnostics
+	replyLosses              llmprotocol.Diagnostics // what the client misses of the reply at hand if the Router renders it (appendReplyLosses)
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
 	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
@@ -723,6 +748,9 @@ type RequestContext struct {
 	// RequestAutoStore snapshots the client's memory persistence override before
 	// provider preparation removes router controls. Nil uses configured defaults.
 	RequestAutoStore *bool
+	// routeOutputLimit reports that the client named no output limit, so the
+	// one its request goes out with is the route's.
+	routeOutputLimit bool
 	// unstatedReasoningOutputLimit snapshots the output limit of a client
 	// request that states no reasoning preference, before dispatch sets the
 	// reasoning controls; see outputBudgetTurnsReasoningOff.

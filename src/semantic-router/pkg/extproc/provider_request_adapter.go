@@ -12,16 +12,22 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// maxTokensChatProviders are the catalog provider ids whose Chat Completions
-// API takes its output limit as max_tokens and documents no
-// max_completion_tokens.
+// chatMemberNames are the members of a Chat Completions request that a provider,
+// by its catalog id, knows under a name of its own.
 //
 // Ollama's OpenAI layer reads the output limit only from max_tokens:
 // https://github.com/ollama/ollama/blob/6383a0fa9cbf97494b847226e189f6e36b401a08/docs/api/openai-compatibility.mdx?plain=1#L224-L243
 //
 // The LongCat API reference lists max_tokens as its only output limit:
 // https://longcat.ai/platform/docs/api/chat
-var maxTokensChatProviders = []string{"ollama", "longcat"}
+//
+// Mistral refuses a request with a member it doesn't define, and defines neither
+// max_completion_tokens nor seed: https://docs.mistral.ai/api/endpoint/chat
+var chatMemberNames = map[string]map[string]string{
+	"ollama":  {"max_completion_tokens": "max_tokens"},
+	"longcat": {"max_completion_tokens": "max_tokens"},
+	"mistral": {"max_completion_tokens": "max_tokens", "seed": "random_seed"},
+}
 
 const vllmProviderType = "vllm"
 
@@ -43,7 +49,7 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	if err != nil {
 		return nil, err
 	}
-	if explicitAnthropicReasoningDisabled(ctx, dispatch) &&
+	if explicitAnthropicReasoningDisabled(ctx, dispatch) && !r.turnsThinkingOffByEffort(*ctx.SemanticRequest, dispatch.effectiveBackendModel()) &&
 		(mutation == nil || !mutation.reasoningApplied) {
 		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
 			"the selected backend has no effective reasoning-off control", nil)
@@ -58,7 +64,14 @@ func (r *OpenAIRouter) adaptProviderRequest(
 			dispatch.reasoningMode = ""
 		}
 		dispatch.reasoningEffort = sentReasoningEffort(body, mutation, enabled)
-		body, err = adaptMaxTokensOutputLimit(body, dispatch.targetFormat, dispatch.profile)
+		if ctx != nil && ctx.placedEffort != nil {
+			dispatch.placedEffort, dispatch.reasoningEffort = ctx.placedEffort, ctx.placedEffort.effort
+		}
+		body, err = adaptChatMemberNames(body, dispatch.targetFormat, dispatch.profile)
+		if err != nil {
+			return body, err
+		}
+		body, err = r.namePromptCache(body, dispatch, ctx)
 		if err != nil {
 			return body, err
 		}
@@ -202,23 +215,26 @@ func reportDroppedReasoningSummary(ctx *RequestContext, dispatch *providerDispat
 	}
 }
 
-// adaptMaxTokensOutputLimit moves the Chat codec's max_completion_tokens to
-// the max_tokens field these providers read, so the client's limit still caps
-// generation.
-func adaptMaxTokensOutputLimit(body []byte, format llmprotocol.WireFormat, profile *config.ProviderProfile) ([]byte, error) {
-	if format != llmprotocol.OpenAIChatV1 || profile == nil ||
-		!slices.Contains(maxTokensChatProviders, strings.ToLower(strings.TrimSpace(profile.Type))) {
+// adaptChatMemberNames gives the members of an encoded Chat request the names
+// the provider knows them by (chatMemberNames).
+func adaptChatMemberNames(body []byte, format llmprotocol.WireFormat, profile *config.ProviderProfile) ([]byte, error) {
+	if format != llmprotocol.OpenAIChatV1 || profile == nil {
 		return body, nil
 	}
-	limit := gjson.GetBytes(body, "max_completion_tokens")
-	if !limit.Exists() {
-		return body, nil
+	for ours, theirs := range chatMemberNames[strings.ToLower(strings.TrimSpace(profile.Type))] {
+		member := gjson.GetBytes(body, ours)
+		if !member.Exists() {
+			continue
+		}
+		var err error
+		if body, err = sjson.SetRawBytes(body, theirs, []byte(member.Raw)); err != nil {
+			return nil, err
+		}
+		if body, err = sjson.DeleteBytes(body, ours); err != nil {
+			return nil, err
+		}
 	}
-	body, err := sjson.SetRawBytes(body, "max_tokens", []byte(limit.Raw))
-	if err != nil {
-		return nil, err
-	}
-	return sjson.DeleteBytes(body, "max_completion_tokens")
+	return body, nil
 }
 
 // projectProviderRequest shares the exact provider dialect with dispatch while
@@ -236,6 +252,9 @@ func (r *OpenAIRouter) projectProviderRequest(
 		return body, nil, nil
 	}
 	model := dispatch.effectiveBackendModel()
+	if explicitDisable && r.turnsThinkingOffByEffort(*ctx.SemanticRequest, model) {
+		return body, nil, nil // The request has the effort for it.
+	}
 	if dispatch.targetFormat == llmprotocol.OpenAIChatV1 && !explicitDisable && model != "" {
 		if _, hasFamily := r.Config.GetModelReasoningFamilyName(model); !hasFamily {
 			return body, nil, nil

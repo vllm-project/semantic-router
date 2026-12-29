@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -67,25 +66,6 @@ func vllmPolicies() []llmprotocol.Policy {
 	return []llmprotocol.Policy{llmprotocol.DefaultPolicy(), conformancePolicy()}
 }
 
-func servingMetadataFields(diagnostics llmprotocol.Diagnostics) []string {
-	var fields []string
-	for _, diagnostic := range diagnostics {
-		if diagnostic.Reason == vllmServingMetadataReason {
-			fields = append(fields, diagnostic.Field)
-		}
-	}
-	return fields
-}
-
-func hasServingMetadataDiagnostic(diagnostics llmprotocol.Diagnostics, field string) bool {
-	for _, got := range servingMetadataFields(diagnostics) {
-		if got == field {
-			return true
-		}
-	}
-	return false
-}
-
 // translateVLLMStream streams a capture from Chat to target and returns the
 // client bytes, the diagnostics and the first error.
 func translateVLLMStream(
@@ -114,7 +94,8 @@ func translateVLLMStream(
 }
 
 // Every member of these replies is declared, so the conformance policy, which
-// rejects undeclared members, decodes them too.
+// rejects undeclared members, decodes them too. What vLLM adds about its serving
+// is no part of an answer: nobody loses it.
 func TestVLLMRepliesDecode(t *testing.T) {
 	for _, name := range vllmReplyCaptures {
 		t.Run(name, func(t *testing.T) {
@@ -124,8 +105,8 @@ func TestVLLMRepliesDecode(t *testing.T) {
 				if err != nil {
 					t.Fatalf("DecodeResponse (conformance %t): %v", policy.RejectUnknownUpstreamFields, err)
 				}
-				if DiagnosticsDroppedUnknownFields(diagnostics) {
-					t.Fatalf("undeclared members dropped: %+v", diagnostics)
+				if len(diagnostics) != 0 {
+					t.Fatalf("diagnostics = %+v, want none", diagnostics)
 				}
 				if len(response.Output) == 0 {
 					t.Fatal("no output decoded")
@@ -148,9 +129,12 @@ func TestVLLMStreamsTranslateToEveryClient(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, target := range targets {
-					out, _, err := translateVLLMStream(engine, target, body)
+					out, diagnostics, err := translateVLLMStream(engine, target, body)
 					if err != nil {
 						t.Fatalf("to %s (conformance %t): %v\n%s", target, policy.RejectUnknownUpstreamFields, err, out)
+					}
+					if len(diagnostics) != 0 {
+						t.Fatalf("to %s: diagnostics = %+v, want none", target, diagnostics)
 					}
 				}
 			}
@@ -171,41 +155,6 @@ func TestVLLMOmniThinkerAnswersSpokenQuestion(t *testing.T) {
 		vllmCapture(t, "vllm-0.33-omni-thinker-chat-audio-stream.sse"))
 	if err != nil || !strings.Contains(out, "Paris") {
 		t.Fatalf("streamed answer lost (%v):\n%s", err, out)
-	}
-}
-
-// Serving metadata that carries a value is reported once as dropped from the
-// neutral response; the defaults (null, and vLLM-Omni's empty metrics) report
-// nothing.
-func TestVLLMServingMetadataDiagnostics(t *testing.T) {
-	replies := map[string][]string{
-		"vllm-0.33-chat-text-out.json":              nil,
-		"vllm-0.33-chat-request-metrics-out.json":   {"metrics"},
-		"vllm-0.33-chat-return-extensions-out.json": {"choices.weight_versions", "prompt_text"},
-	}
-	for name, want := range replies {
-		_, _, diagnostics, err := OpenAIChatCodec{}.DecodeResponse(vllmCapture(t, name), llmprotocol.DefaultPolicy())
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if got := servingMetadataFields(diagnostics); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: serving metadata diagnostics = %v, want %v", name, got, want)
-		}
-	}
-	streams := map[string][]string{
-		"vllm-0.33-chat-text-stream.sse":              nil,
-		"vllm-0.33-chat-request-metrics-stream.sse":   {"stream.metrics"},
-		"vllm-0.33-chat-return-extensions-stream.sse": {"stream.prompt_text", "stream.choices.weight_versions"},
-		"vllm-omni-0.31-chat-text-stream.sse":         nil,
-	}
-	for name, want := range streams {
-		_, diagnostics, err := translateVLLMStream(NewBuiltinEngine(), llmprotocol.OpenAIChatV1, vllmCapture(t, name))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if got := servingMetadataFields(diagnostics); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: serving metadata diagnostics = %v, want %v", name, got, want)
-		}
 	}
 }
 

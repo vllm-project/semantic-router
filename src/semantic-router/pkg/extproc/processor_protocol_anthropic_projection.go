@@ -113,11 +113,14 @@ func noopAnthropicContextManagement(raw json.RawMessage) bool {
 	return true
 }
 
+// omitCrossFormatReasoning keeps a model's reasoning from a Messages client that
+// doesn't want to see it, or has turned thinking off for a model that always
+// thinks.
 func omitCrossFormatReasoning(ctx *RequestContext, backend llmprotocol.WireFormat) bool {
 	return ctx != nil && ctx.SemanticRequest != nil &&
 		ctx.SourceFormat == llmprotocol.AnthropicMessagesV1 &&
 		backend != "" && backend != llmprotocol.AnthropicMessagesV1 &&
-		ctx.SemanticRequest.ReasoningDisplay == "omitted"
+		(ctx.SemanticRequest.ReasoningDisplay == "omitted" || ctx.SemanticRequest.ReasoningMode == llmprotocol.ReasoningModeDisabled)
 }
 
 func explicitAnthropicReasoningDisabled(ctx *RequestContext, dispatch *providerDispatch) bool {

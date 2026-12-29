@@ -210,6 +210,22 @@ func TestPlaceCacheBreakpointsWithoutSystemMarksTheLastTool(t *testing.T) {
 	}
 }
 
+// Messages answers 400 to a breakpoint on a tool that waits to be named, and a
+// tool that a message defines isn't among those the prefix begins with.
+func TestPlaceCacheBreakpointsPassesOverToolsThatCannotCarryOne(t *testing.T) {
+	request := breakpointRequest(breakpointText(RoleUser, "Fix the failing test."))
+	request.Instructions = nil
+	request.ToolChanges = &ToolChanges{Declared: request.Tools}
+	request.Tools = append(slices.Clone(request.Tools), Tool{Name: "defined later"})
+	request.Tools[1].DeferLoading = true
+
+	marked, placed := PlaceCacheBreakpoints(request, breakpointDirective)
+	want := []string{"tool[0]", "message[0].content[0]"}
+	if got := breakpointMarks(marked); !reflect.DeepEqual(got, want) || placed != 2 {
+		t.Fatalf("breakpoints = %v (%d placed), want %v", got, placed, want)
+	}
+}
+
 func TestPlaceCacheBreakpointsLeavesTheClientsOwn(t *testing.T) {
 	for _, mark := range []func(*Request){
 		func(request *Request) { request.Tools[0].Cache = &CacheDirective{Type: "ephemeral"} },

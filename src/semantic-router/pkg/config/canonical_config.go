@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
@@ -437,6 +438,23 @@ func validateCanonicalProviderModelMetadata(model CanonicalProviderModel) error 
 	}
 	if _, err := llmprotocol.ParseUnsupportedCapabilities(model.UnsupportedCapabilities); err != nil {
 		return fmt.Errorf("providers.models[%s].unsupported_capabilities: %w", model.Name, err)
+	}
+	for _, field := range []struct {
+		name, value string
+		values      []string
+	}{
+		{"reasoning_history", model.ReasoningHistory, llmprotocol.ReasoningHistories()},
+		{"system_messages", model.SystemMessages, llmprotocol.SystemMessagesValues()},
+	} {
+		if field.value != "" && !slices.Contains(field.values, field.value) {
+			return fmt.Errorf("providers.models[%s].%s: %q is none of %s", model.Name, field.name, field.value, strings.Join(field.values, ", "))
+		}
+	}
+	for index, effort := range model.ReasoningEfforts {
+		if !slices.Contains(llmprotocol.ReasoningEfforts(), effort) || slices.Contains(model.ReasoningEfforts[:index], effort) {
+			return fmt.Errorf("providers.models[%s].reasoning_efforts: %q is given twice or is none of %s",
+				model.Name, effort, strings.Join(llmprotocol.ReasoningEfforts(), ", "))
+		}
 	}
 	if model.MaxTools < 0 {
 		return fmt.Errorf("providers.models[%s].max_tools must not be negative, got %d", model.Name, model.MaxTools)
