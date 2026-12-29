@@ -44,7 +44,10 @@ func resetReasoningSignersForTesting() {
 // reasoningSignature is the opaque part of a signed block of reasoning: a
 // thinking block's signature, a redacted block's data, or a typed detail's
 // signature or encrypted data. It is "" for unsigned reasoning and any other
-// content.
+// content, and for OpenAI's encrypted reasoning: a Responses backend leaves out
+// what its model can't use, keeps what another model of the family wrote, and
+// refuses an item whose reasoning is missing.
+// https://developers.openai.com/api/docs/guides/reasoning#reasoning-item-removal-across-requests
 func reasoningSignature(content llmprotocol.Content) string {
 	if content.Kind != llmprotocol.ContentReasoning {
 		return ""
@@ -52,7 +55,7 @@ func reasoningSignature(content llmprotocol.Content) string {
 	if content.Signature != "" {
 		return content.Signature
 	}
-	if detail := content.ReasoningDetail; detail != nil {
+	if detail := content.ReasoningDetail; detail != nil && !llmprotocol.IsResponsesReasoning(detail) {
 		if detail.Signature.Value != "" {
 			return detail.Signature.Value
 		}
@@ -69,18 +72,21 @@ func reasoningSignatureKey(signature string) string {
 // reasoningRecord is what a session's record of reasoning says for one model.
 type reasoningRecord struct {
 	scope, model string
+	scopes       []string // where a reply is recorded
 	ttl          time.Duration
 	now          time.Time
 }
 
 // reasoningRecordFor is false for a request without a session or a model.
 func (r *OpenAIRouter) reasoningRecordFor(ctx *RequestContext, model string) (reasoningRecord, bool) {
-	record := reasoningRecord{scope: sessionMemoScope(ctx), model: model, ttl: r.sessionMemoTTL(), now: time.Now()}
+	record := reasoningRecord{scope: sessionMemoScope(ctx), scopes: sessionMemoScopes(ctx), model: model, ttl: r.sessionMemoTTL(), now: time.Now()}
 	return record, record.scope != "" && model != ""
 }
 
 func (record reasoningRecord) put(id, before string) {
-	routerReasoningSigners.put(sessionMemoKey{scope: record.scope, id: id}, before, record.model, record.ttl, record.now)
+	for _, scope := range record.scopes {
+		routerReasoningSigners.put(sessionMemoKey{scope: scope, id: id}, before, record.model, record.ttl, record.now)
+	}
 }
 
 // read returns what the model wrote id after, "" when the session does not

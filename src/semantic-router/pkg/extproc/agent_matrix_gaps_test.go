@@ -27,28 +27,12 @@ type matrixGap struct {
 
 var matrixGaps = []matrixGap{
 	{
-		title: "Cache markers",
-		says: "Claude Code marks its prompt for Anthropic's cache. The Router passes the marks on to every Chat Completions backend, " +
-			"and OpenAI's and Mistral's own APIs refuse a request that has one.",
-		refused: true,
-		cells:   regexp.MustCompile(`^Claude Code/.*/gpt-chat/`),
-		faults:  regexp.MustCompile(`Unknown parameter: '.*cache_control'`),
-	},
-	{
 		title: "Gemini's thought signature",
 		says: "Gemini's own API puts a thought signature beside a tool call and refuses the next step without it. The Router leaves it out of " +
 			"what Claude Code and Codex get, and refuses the request in which OpenCode brings it back, whatever model the session goes on with.",
 		refused: true,
 		cells:   regexp.MustCompile(`/gemini/|^OpenCode/.*/from gemini/`),
 		faults:  regexp.MustCompile(`missing a thought_signature|supplied: messages\[\]\.tool_calls\[\]\.extra_content|gets its reasoning of`),
-	},
-	{
-		title: "Codex's tool-call ids",
-		says: "Some gateways put Gemini's thought signature in a tool call's id. The Router gives the client a short id for one that long and " +
-			"finds the long one again by the session, but it doesn't know Codex's session there, so the next step is refused.",
-		refused: true,
-		cells:   regexp.MustCompile(`^Codex/.*/gemini-id/`),
-		faults:  regexp.MustCompile(`missing a thought_signature|gets its reasoning of`),
 	},
 	{
 		title: "Another model's reasoning on a strict API",

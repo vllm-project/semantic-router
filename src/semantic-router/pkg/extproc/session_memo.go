@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
 	"sync"
 	"time"
 
@@ -434,13 +433,27 @@ func sessionMemoScope(ctx *RequestContext) string {
 	if ctx == nil || ctx.SessionID == "" || ctx.SessionProvenance == SessionProvenanceRequestID {
 		return ""
 	}
-	session := ctx.SessionID
-	// A headerless first response is the root of any later previous_response_id chain.
-	if root, ok := strings.CutPrefix(session, sessionTrackingStandalonePrefix); ok && ctx.SessionProvenance == SessionProvenanceResponseAPI {
-		session = sessionTrackingLineagePrefix + root
-	}
-	sum := sha256.Sum256([]byte(extractUserID(ctx) + "\x00" + session))
+	return memoScopeOf(ctx, ctx.SessionID)
+}
+
+func memoScopeOf(ctx *RequestContext, sessionID string) string {
+	sum := sha256.Sum256([]byte(extractUserID(ctx) + "\x00" + sessionID))
 	return hex.EncodeToString(sum[:16])
+}
+
+// sessionMemoScopes are the scopes a reply's entries are remembered in: its
+// session's and, when a Responses client names no session and the response is
+// stored, that of the chain it begins. Such a client may go on by sending its
+// conversation again or by the response's id.
+func sessionMemoScopes(ctx *RequestContext) []string {
+	scope := sessionMemoScope(ctx)
+	if scope == "" {
+		return nil
+	}
+	if state := ctx.ResponseObjectState; state != nil && state.ShouldStore && ctx.SessionProvenance == SessionProvenanceMessageHash {
+		return []string{scope, memoScopeOf(ctx, state.SessionTrackingID)}
+	}
+	return []string{scope}
 }
 
 // newestReply is the index of the first message of the newest reply in a

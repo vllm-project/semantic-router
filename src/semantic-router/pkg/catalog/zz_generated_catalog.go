@@ -196244,6 +196244,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "cache_directives"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "unverified"
@@ -198297,6 +198300,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "cache_directives"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",

@@ -107,6 +107,9 @@ type ModelParams struct {
 	Pricing            ModelPricing        `yaml:"pricing,omitempty"`
 	Reliability        ProviderReliability `yaml:"reliability,omitempty"`
 	ReasoningFamily    string              `yaml:"reasoning_family,omitempty"`
+	// CacheDirectives says that the model's backends read Anthropic's
+	// cache_control markers on an API that doesn't define them.
+	CacheDirectives bool `yaml:"-" json:"-"`
 	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
 	// empty when the card names none.
 	Publisher string `yaml:"-" json:"-"`
