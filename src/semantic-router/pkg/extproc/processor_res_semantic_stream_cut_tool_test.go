@@ -1,9 +1,11 @@
 package extproc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,6 +48,83 @@ func TestSemanticStreamKeepsCutToolCallOutOfCache(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// messagesOpenToolCall is a Messages stream that has reached the middle of a
+// call's arguments.
+func messagesOpenToolCall() string {
+	return messagesEvent("message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}`) +
+		messagesEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"save_note","input":{}}}`) +
+		messagesEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":""}}`) +
+		messagesEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"label\":\"tea\",\"note\":\"par"}}`)
+}
+
+func messagesEvent(name, data string) string {
+	return "event: " + name + "\ndata: " + data + "\n\n"
+}
+
+// chatClientOfMessagesReads is what a Chat client gets when the stream of a
+// Messages backend arrives in these reads.
+func chatClientOfMessagesReads(t *testing.T, reads ...string) []byte {
+	t.Helper()
+	ctx := &RequestContext{
+		SourceFormat: llmprotocol.OpenAIChatV1, TargetFormat: llmprotocol.AnthropicMessagesV1,
+		RequestModel: "public-model", TraceContext: t.Context(),
+	}
+	return []byte(answerMessagesTurn(t, &OpenAIRouter{}, ctx, "text/event-stream", reads...))
+}
+
+// A Chat client that joins the argument deltas of a cut Messages stream must get
+// the call as the Router closed it, then the length stop and [DONE]. See #7232.
+func TestChatClientGetsTheClosedToolCallWhenAMessagesStreamIsCut(t *testing.T) {
+	// The backend closes the stream: no content_block_stop, no message_stop.
+	body := chatClientOfMessagesReads(t, messagesOpenToolCall(), "")
+
+	want := []joinedChatToolCall{{"toolu_1", "function", "save_note", `{"label":"tea"}`}}
+	if got := joinChatStreamToolCalls(t, body); !slices.Equal(got, want) {
+		t.Fatalf("joined tool calls = %+v, want %+v:\n%s", got, want, body)
+	}
+	if !bytes.Contains(body, []byte(`"finish_reason":"length"`)) || !bytes.HasSuffix(body, []byte("data: [DONE]\n\n")) {
+		t.Fatalf("the stream does not end with the length stop and [DONE]:\n%s", body)
+	}
+}
+
+// A Messages stream that fails inside a call's arguments gives a Chat client the
+// fragments the backend sent and then the error, wherever the network splits it.
+func TestChatClientGetsTheToolCallBeforeAMessagesStreamError(t *testing.T) {
+	for _, failure := range []struct{ name, events, code string }{
+		{
+			"the backend reports an error",
+			messagesEvent("error", `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`),
+			"overloaded_error",
+		},
+		{
+			// The Router closes the call as it ends this stream, unless a read
+			// stops inside the event after the broken one.
+			"the Router can't read an event",
+			messagesEvent("content_block_delta", `{"type":`) + messagesEvent("ping", `{"type":"ping"}`),
+			"invalid_upstream_json",
+		},
+	} {
+		t.Run(failure.name, func(t *testing.T) {
+			stream := messagesOpenToolCall() + failure.events
+			body := chatClientOfMessagesReads(t, stream, "")
+
+			want := []joinedChatToolCall{{"toolu_1", "function", "save_note", `{"label":"tea","note":"par`}}
+			if got := joinChatStreamToolCalls(t, body); !slices.Equal(got, want) {
+				t.Fatalf("joined tool calls = %+v, want %+v:\n%s", got, want, body)
+			}
+			chunks := chatStreamChunks(t, body)
+			if failed, _ := chunks[len(chunks)-1]["error"].(map[string]interface{}); failed["code"] != failure.code {
+				t.Fatalf("the stream does not end with the error %s:\n%s", failure.code, body)
+			}
+			for at := 1; at < len(stream); at++ {
+				if got := chatClientOfMessagesReads(t, stream[:at], stream[at:]); !bytes.Equal(got, body) {
+					t.Fatalf("split at byte %d, the client gets\n%s\nwant\n%s", at, got, body)
+				}
+			}
+		})
 	}
 }
 
