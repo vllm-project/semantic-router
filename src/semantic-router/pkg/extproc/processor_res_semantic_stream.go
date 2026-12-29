@@ -61,12 +61,16 @@ type semanticStreamItem struct {
 	// phase is a message item's label, from its start.
 	phase llmprotocol.MessagePhase
 	// textParts are the item's text parts by content index.
-	textParts        map[int]*semanticTextPart
-	hasText          bool
-	refusal          string
-	reasoning        string
-	reasoningSig     string
-	reasoningScope   llmprotocol.ReasoningScope
+	textParts      map[int]*semanticTextPart
+	hasText        bool
+	refusal        string
+	reasoning      string
+	reasoningSig   string
+	reasoningScope llmprotocol.ReasoningScope
+	// thinks marks an item of reasoning, which can end with nothing that the
+	// client gets: a GPT's without a summary, whose encrypted part has no place in
+	// the client's API.
+	thinks           bool
 	toolCall         *llmprotocol.ToolCall
 	image            *llmprotocol.GeneratedImage
 	completed        bool
@@ -590,6 +594,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 						}
 					}
 				case llmprotocol.ContentReasoning:
+					item.thinks = true
 					item.reasoningSig = event.Content.Signature
 					item.reasoningScope = event.Content.Reasoning
 				case llmprotocol.ContentServerTool:
@@ -834,6 +839,9 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 		if item.image != nil {
 			image := *item.image
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentGeneratedImage, GeneratedImage: &image})
+		}
+		if len(contents) == 0 && item.thinks {
+			continue
 		}
 		if len(contents) == 0 {
 			return nil, fmt.Errorf("semantic stream output item is empty")
