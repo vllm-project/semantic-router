@@ -148,6 +148,9 @@ func (encoder *responsesStreamEncoder) responsesWireForEvent(
 
 func (encoder *responsesStreamEncoder) encodeResponsesItemStart(event llmprotocol.Event) ([][]byte, error) {
 	encoder.neutralItemIDs[event.ItemIndex] = event.ItemID
+	if event.Phase != "" {
+		encoder.itemPhases[event.ItemIndex] = event.Phase
+	}
 	if event.ToolCall != nil {
 		// A Chat stream may reveal the call ID, name, kind, and input in
 		// separate deltas. A Responses item needs the full identity at start.
@@ -202,6 +205,7 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	switch key.kind {
 	case responsesOutputMessage:
 		item.Role = "assistant"
+		item.Phase = encodeResponsesPhase(encoder.itemPhases[event.ItemIndex])
 	case responsesOutputTool:
 		item.Type = "function_call"
 		if event.ToolCall != nil {
@@ -617,6 +621,10 @@ func (encoder *responsesStreamEncoder) responsesContentWireIndex(
 func (encoder *responsesStreamEncoder) encodeCompletedResponsesItem(
 	event llmprotocol.Event,
 ) ([][]byte, llmprotocol.Diagnostics, error) {
+	if event.Phase != "" {
+		// A backend may label a message only when it completes.
+		encoder.itemPhases[event.ItemIndex] = event.Phase
+	}
 	var frames [][]byte
 	if event.ToolCall != nil {
 		progress, err := encoder.encodeResponsesToolProgress(event, event.ToolCall.Arguments)
@@ -740,6 +748,9 @@ func (encoder *responsesStreamEncoder) encodeCompletedResponsesContent(
 	item, err := marshalCompletedResponsesItem(outputKey, id, parts)
 	if err != nil {
 		return nil, nil, err
+	}
+	if outputKey.kind == responsesOutputMessage {
+		item.Phase = encodeResponsesPhase(encoder.itemPhases[event.ItemIndex])
 	}
 	// An item has one encrypted_content field. Prefer the lowest neutral content
 	// index so multiple details cannot make the replay snapshot depend on map order.
