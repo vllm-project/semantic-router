@@ -2,6 +2,8 @@ package protocolcodec
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -56,6 +58,48 @@ func TestAnthropicThinkingDisplaySurvivesSemanticMutation(t *testing.T) {
 	}
 }
 
+// Claude Code and OpenCode ask Anthropic to leave out thinking whose prefix
+// changed. A Messages backend gets the request as they wrote it, and one that
+// has no such thinking is told to nobody but x-vsr-warnings.
+func TestAnthropicBlockBindingReachesMessagesBackends(t *testing.T) {
+	engine := NewBuiltinEngine()
+	for _, behavior := range []string{"drop_block", "error"} {
+		body := `{"model":"source-model","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"` + behavior + `"}}}`
+		request, envelope, _, err := engine.DecodeRequest(llmprotocol.AnthropicMessagesV1, []byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if request.ReasoningPrefixMismatch != behavior {
+			t.Fatalf("decoded behavior = %q, want %q", request.ReasoningPrefixMismatch, behavior)
+		}
+		request.Model = "routed-model"
+		request.Generation++
+		encoded, err := engine.EncodeRequest(llmprotocol.AnthropicMessagesV1, request, envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"` + behavior + `"}}`; !strings.Contains(string(encoded.Body), want) {
+			t.Fatalf("Messages request = %s, want %s in it", encoded.Body, want)
+		}
+
+		request.ReasoningMode = "" // as the Router projects adaptive thinking for these backends
+		for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1} {
+			encoded, err := engine.EncodeRequest(target, request, envelope)
+			if err != nil {
+				t.Fatalf("%s: %v", target, err)
+			}
+			if strings.Contains(string(encoded.Body), "prefix_mismatch") {
+				t.Fatalf("%s request = %s", target, encoded.Body)
+			}
+			if !slices.ContainsFunc(encoded.Diagnostics, func(d llmprotocol.Diagnostic) bool {
+				return d.Field == "thinking.block_binding" && d.Action == llmprotocol.DiagnosticDropped
+			}) {
+				t.Fatalf("%s diagnostics = %+v, want one for thinking.block_binding", target, encoded.Diagnostics)
+			}
+		}
+	}
+}
+
 func TestAnthropicThinkingValueDomainIsExplicit(t *testing.T) {
 	engine := NewBuiltinEngine()
 	invalid := []struct {
@@ -94,6 +138,16 @@ func TestAnthropicThinkingValueDomainIsExplicit(t *testing.T) {
 			code: "invalid_reasoning_display",
 		},
 		{
+			name: "disabled carries block binding",
+			body: `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"disabled","block_binding":{"prefix_mismatch_behavior":"drop_block"}}}`,
+			code: "invalid_disabled_thinking",
+		},
+		{
+			name: "block binding enum invalid",
+			body: `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"ignore"}}}`,
+			code: "invalid_reasoning_prefix_mismatch",
+		},
+		{
 			name: "type omitted",
 			body: `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{}}`,
 			code: "thinking_type_required",
@@ -110,6 +164,8 @@ func TestAnthropicThinkingValueDomainIsExplicit(t *testing.T) {
 		`{"model":"m","max_tokens":2048,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"enabled","budget_tokens":1024,"display":"summarized"}}`,
 		`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"adaptive","display":"omitted"}}`,
 		`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"adaptive","display":"updates"}}`,
+		`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":null}}}`,
+		`{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"adaptive","block_binding":{}}}`,
 	}
 	for index, body := range valid {
 		if _, _, _, err := engine.DecodeRequest(llmprotocol.AnthropicMessagesV1, []byte(body)); err != nil {

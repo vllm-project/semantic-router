@@ -186,8 +186,8 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
 	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
-	retry := evalResult.CanFallback && bodyRead &&
-		r.sameModelRetry(ctx, orch, ctx.FallbackRecord, attemptFailure{status: ctx.UpstreamStatusCode, body: body})
+	retry := evalResult.CanFallback && r.sameModelRetry(ctx, orch, ctx.FallbackRecord,
+		attemptFailure{status: ctx.UpstreamStatusCode, body: body, unread: !bodyRead, took: primaryDuration})
 	if !retry {
 		r.noteFailedVendor(ctx, ctx.FallbackRecord)
 	}
@@ -380,7 +380,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	attemptStart := time.Now()
 
 	if r.fallbackCaller != nil {
-		extraHeaders := fallbackRequestHeaders(ctx, dispatch.profile, orch)
+		extraHeaders := fallbackRequestHeaders(ctx, dispatch, orch)
 		resBody, statusCode, callErr = r.fallbackCaller(attemptCtx, candidateModel, requestBody, extraHeaders)
 	} else {
 		resBody, statusCode, callErr = r.dispatchFallbackHTTP(attemptCtx, ctx, dispatch, requestBody, orch)
@@ -553,6 +553,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.SemanticRequest = reqCopy
 	ctx.responseGroundingRequest = candidate.projectedRequest
 	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
+	r.recordToolCallExtraContent(ctx, &candidateResponse, candidateModel)
 	r.recordLoopCalls(ctx, &candidateResponse)
 	ctx.ResponseEnvelope = translated.Envelope
 	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(translated.Diagnostics)
@@ -1024,7 +1025,7 @@ func (r *OpenAIRouter) dispatchFallbackHTTP(
 	}
 	return r.dispatchProviderHTTP(ctx, reqCtx, dispatch, providerCall{
 		name: "fallback_dispatch", body: body,
-		headers: fallbackRequestHeaders(reqCtx, dispatch.profile, orch), timeout: timeout,
+		headers: fallbackRequestHeaders(reqCtx, dispatch, orch), timeout: timeout,
 	})
 }
 

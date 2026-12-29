@@ -312,7 +312,7 @@ recipes:
 | `total_timeout` | `30s` | 从请求开始算起、仍会尝试其他候选的时间。每个候选最多得到剩余的时间，用完后不再开始新的候选。 |
 | `per_attempt_timeout` | `10s` | 第一次之后每个候选的时间。不能超过 `total_timeout`。 |
 | `retryable_status_codes` | `[502, 503, 504]` | 会转到下一个候选的状态码。 |
-| `circuit_breaker` | 3 次失败、`30s`、1 次探测 | 在冷却期内跳过持续失败的后端。仅用于全局和配方策略。 |
+| `circuit_breaker` | 3 次失败、`30s`、1 次探测 | 在冷却期内跳过持续失败的后端。如果配置重载没有改变后端和这些设置，熔断器会保持原有状态。仅用于全局和配方策略。 |
 | `forward_request_headers` | 无 | Router 自己发送的回退尝试从客户端请求中复制的请求头；参见[在回退尝试中携带客户端请求头](#carry-client-headers-on-a-fallback-attempt)。仅用于全局和配方策略。 |
 
 请求所用的策略逐字段合并，最具体的一层优先：
@@ -340,7 +340,7 @@ recipes:
 
 ### 在回退尝试中携带客户端请求头 {#carry-client-headers-on-a-fallback-attempt}
 
-在 Envoy 之后，第一次尝试经由 Envoy 发出，带着客户端的请求头。回退尝试是 Router 自己发起的调用，只携带后端的 `headers` 和凭据。要让某个客户端请求头也透传过去，例如上游网关据以归属用量的 `x-user-id`，请把它列在 `forward_request_headers` 中：
+在 Envoy 之后，第一次尝试经由 Envoy 发出，带着客户端的请求头。回退尝试是 Router 自己发起的调用，只携带后端的 `headers` 和凭据；从 Messages 客户端发往 Messages 后端时，还会带上说明如何解读请求体的 `anthropic-version` 和 `anthropic-beta`。要让其他客户端请求头也透传过去，例如上游网关据以归属用量的 `x-user-id`，请把它列在 `forward_request_headers` 中：
 
 ```yaml
 global:

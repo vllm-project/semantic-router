@@ -50,7 +50,15 @@ func heldFailoverKey(owner string) sessionMemoKey {
 // next instruction drops it on whichever Router serves that, and another
 // Router's copy must not outlive the drop.
 func readHeldFailover(key sessionMemoKey, ttl time.Duration, now time.Time) (heldFailover, bool) {
-	entry, ok := routerHeldFailovers.getStored(key, ttl, now)
+	return decodeHeldFailover(routerHeldFailovers.getStored(key, ttl, now))
+}
+
+// heldFailoverOf reads owner's note while the request is routed.
+func (r *OpenAIRouter) heldFailoverOf(ctx *RequestContext, owner string) (heldFailover, bool) {
+	return decodeHeldFailover(routerHeldFailovers.getStoredFor(ctx, heldFailoverKey(owner), r.sessionMemoTTL(), time.Now()))
+}
+
+func decodeHeldFailover(entry sessionMemoEntry, ok bool) (heldFailover, bool) {
 	if !ok {
 		return heldFailover{}, false
 	}
@@ -117,7 +125,7 @@ func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classificatio
 	owner := sessionStateKey(ctx, identity.memoryKey)
 	key := heldFailoverKey(owner)
 	ttl, now := r.sessionMemoTTL(), time.Now()
-	noted, ok := readHeldFailover(key, ttl, now)
+	noted, ok := r.heldFailoverOf(ctx, owner)
 	if !ok || noted.User != extractUserID(ctx) || noted.DecisionTurn == facts.TurnIndex+1 {
 		return
 	}

@@ -496,6 +496,9 @@ func validateReasoning(request Request, limits Limits) error {
 	if err := validateReasoningDisplay(request); err != nil {
 		return err
 	}
+	if err := validateReasoningPrefixMismatch(request); err != nil {
+		return err
+	}
 	if err := validateReasoningSummary(request); err != nil {
 		return err
 	}
@@ -528,6 +531,20 @@ func validateReasoningDisplay(request Request) error {
 	}
 	if request.ReasoningDisplay != "" && request.ReasoningMode == ReasoningModeDisabled {
 		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires reasoning that is not disabled", nil)
+	}
+	return nil
+}
+
+func validateReasoningPrefixMismatch(request Request) error {
+	switch request.ReasoningPrefixMismatch {
+	case "":
+		return nil
+	case "error", "drop_block":
+	default:
+		return NewError(ErrorInvalidRequest, "invalid_reasoning_prefix_mismatch", "reasoning prefix mismatch behavior must be error or drop_block", nil)
+	}
+	if request.ReasoningMode == ReasoningModeDisabled {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_prefix_mismatch", "reasoning prefix mismatch behavior requires reasoning that is not disabled", nil)
 	}
 	return nil
 }

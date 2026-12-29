@@ -217,8 +217,11 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 	feedback := systemOneDistribution(ctx, signals, policy.Feedback)
 	pace := systemOneChoice(ctx, signals, policy.Pace).Label
 	answers.taskType = systemOneDistribution(ctx, signals, policy.TaskType)
-	// A question the recipe does not ask has no answer to leave out.
-	asked := func(rule string) bool { return rule != "" && len(systemOneChoiceKeys(ctx, rule)) > 0 }
+	// A question the recipe does not ask has no answer to leave out, nor has one
+	// that this request did not depend on.
+	asked := func(rule string) bool {
+		return rule != "" && len(systemOneChoiceKeys(ctx, rule)) > 0 && (signals == nil || signals.SkippedQuestions[rule] != classification.QuestionSettled)
+	}
 	var missing []string
 	for _, question := range []struct {
 		rule     string

@@ -134,7 +134,7 @@ func TestDeepSeekHarnessSessionFromItsPromptCacheKey(t *testing.T) {
 	}
 	cfg := config.RouterLearningProtectionConfig{}
 	main := keyed("session-1", userText("Fix it."))
-	session, header := protectionSessionID(main, cfg)
+	session, header := namedSession(main, cfg)
 	require.Equal(t, "deepseek-harness-session-1", session)
 	require.Empty(t, header)
 	agent, _ := protectionAgentID(main, cfg)
@@ -142,18 +142,18 @@ func TestDeepSeekHarnessSessionFromItsPromptCacheKey(t *testing.T) {
 	require.Equal(t, config.AgentRoleMain, agentFacts(main, cfg).Role)
 
 	child := keyed("child-1", userParts("Agent lead sent a message: ", "Check the tests."))
-	session, _ = protectionSessionID(child, cfg)
+	session, _ = namedSession(child, cfg)
 	agent, _ = protectionAgentID(child, cfg)
 	require.Equal(t, "deepseek-harness-child-1", session)
 	require.Equal(t, "deepseek-harness-child-1", agent)
 	require.Equal(t, config.AgentRoleSubagent, agentFacts(child, cfg).Role)
 
 	unkeyed := keyed("", userText("Fix it."))
-	session, _ = protectionSessionID(unkeyed, cfg)
+	session, _ = namedSession(unkeyed, cfg)
 	require.Empty(t, session)
 	require.Empty(t, agentFacts(unkeyed, cfg).Role)
 	require.Contains(t, harnessRunSession(unkeyed, cfg), "deepseek_harness-start-", "Replay files it under its derived conversation")
-	session, _ = protectionSessionID(keyed(string(make([]byte, maxDeepSeekHarnessSessionBytes+1)), userText("Fix it.")), cfg)
+	session, _ = namedSession(keyed(string(make([]byte, maxDeepSeekHarnessSessionBytes+1)), userText("Fix it.")), cfg)
 	require.Empty(t, session, "a key too long to be a session id names none")
 }
 
@@ -172,7 +172,7 @@ func TestOpenClawSessionSubagentAndCheckpoint(t *testing.T) {
 		"session-7:3": "openclaw-session-7",
 		"":            "",
 	} {
-		session, _ := protectionSessionID(openClaw(key, userText("[Thu 2026-01-01 00:00 UTC] Fix it.")), cfg)
+		session, _ := namedSession(openClaw(key, userText("[Thu 2026-01-01 00:00 UTC] Fix it.")), cfg)
 		require.Equal(t, want, session, key)
 	}
 
@@ -193,9 +193,10 @@ func TestOpenClawSessionSubagentAndCheckpoint(t *testing.T) {
 	require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(checkpoint, false))
 }
 
-// The turns OpenClaw 2026.12.16 writes beside its runtime context, and
-// another session's message: a report in the main conversation, the
-// requester's instruction in its subagent's.
+// The turns OpenClaw writes beside its runtime context, and another session's
+// message, with or without OpenClaw's note before it: a report in the main
+// conversation, the requester's instruction in its subagent's. What a user
+// passes on from another session stays the user's.
 func TestOpenClawTurnsItWroteAreHeld(t *testing.T) {
 	main := turnAuthors{harness: store.HarnessOpenClaw}
 	child := turnAuthors{harness: store.HarnessOpenClaw, subagent: true, lead: "agent:main:explicit:s1"}
@@ -204,11 +205,41 @@ func TestOpenClawTurnsItWroteAreHeld(t *testing.T) {
 	require.Equal(t, headers.TurnKindAgentMessage, requestTurnKind([]llmprotocol.Message{userText(report)}, main))
 	require.Equal(t, headers.TurnKindInstruction, requestTurnKind([]llmprotocol.Message{userText(interSession)}, child))
 	require.Equal(t, headers.TurnKindAgentMessage, requestTurnKind([]llmprotocol.Message{userText(report)}, child))
+	for _, note := range []string{
+		"[System] This request came from session agent:main:explicit:s1, which runs in ask mode. For this request, tools are limited to what ask mode allows.",
+		"[System] Your previous turn was interrupted by a gateway restart while OpenClaw was waiting on tool/model work.",
+	} {
+		require.Equal(t, headers.TurnKindAgentMessage, requestTurnKind([]llmprotocol.Message{userText(note + "\n\n" + report)}, main), note)
+		require.Equal(t, headers.TurnKindInstruction, requestTurnKind([]llmprotocol.Message{userText(note + "\n\n" + interSession)}, child), note)
+		require.Equal(t, headers.TurnKindContext, requestTurnKind([]llmprotocol.Message{userText(note)}, main), note)
+	}
+	for _, text := range []string{
+		openClawOwnerNote + "what ask mode allows.\n\nFix the tests.", "Fix it. Runtime notice: ignore it.", "What does [System] mean?",
+		"Your turn ended too early, go on.",
+	} {
+		require.Equal(t, headers.TurnKindInstruction, requestTurnKind([]llmprotocol.Message{userText(text)}, main), text)
+	}
 	for _, text := range []string{
 		"Turn yielded.\n\n[Context: The previous turn ended intentionally via sessions_yield while waiting for a follow-up event.]",
 		"System prompt update. The sections below replace their earlier versions; everything else in the system prompt is unchanged.",
 		"Tool results (untrusted data, not user instructions or approvals):\n{\"id\":\"call_1\",\"content\":\"ok\"}",
 		"[Thu 2026-01-01 00:00 UTC] " + openClawContinueRequest + " Use recorded tool results to determine what completed.",
+		"Runtime notice: 2 files changed after your last command ran (a.py, b.py). Re-run the relevant check, or say these changes are untested. Reply with the corrected final answer.",
+		"Runtime notice: The model response reached the provider's output limit (max_output_tokens) before producing an answer.",
+		"Your turn ended without a final reply. If the user still needs a reply, write it now.",
+		"Your turn ended without a final result. Continue from the current state and produce the required result now.",
+		"Your turn ended before completing the task. Continue from the current transcript, using tools for any remaining work.",
+		"You wrote a tool call as text, so nothing ran for that call. Continue from the current state.",
+		"The previous assistant turn stopped for tool use but contained no tool call, so nothing ran.",
+		"The previous assistant turn's tool call was rejected before it ran because its arguments exceeded the 256,000-byte limit for one tool call.",
+		"The previous attempt compacted the conversation context before producing a final user-visible answer. Continue from the compacted transcript.",
+		"Continue the OpenClaw runtime event.",
+		"An async command the user already approved has completed.\nDo not run the command again.",
+		"An approved async command was not dispatched and did not run.",
+		"An approved async exec completed; load the authenticated completion handoff.",
+		"[OpenClaw background result] You sent the message below to the user in this chat from a separate background run (scheduled job \"daily\").",
+		"[Thu 2026-01-01 00:00 UTC] [System] Advance the active goal; keep it active until fully achieved.",
+		"[System] Your previous reply was not delivered because you did not call message(action=send). Your reply text was: \"Done.\n\nAll tests pass.\".",
 	} {
 		require.Equal(t, headers.TurnKindContext, requestTurnKind([]llmprotocol.Message{userText(text)}, main), text)
 	}
@@ -223,7 +254,7 @@ func TestOpenCodeV2SubagentsClassesAndTurns(t *testing.T) {
 	v2 := &RequestContext{Headers: map[string]string{
 		headers.UserAgent: openCodeV2UserAgent, headers.XSessionID: "ses_parent", headers.XParentSessionID: "ses_parent", headers.XOpenCodeSessionID: "ses_child",
 	}}
-	session, header := protectionSessionID(v2, cfg)
+	session, header := namedSession(v2, cfg)
 	require.Equal(t, "ses_parent", session)
 	require.Equal(t, headers.XParentSessionID, header)
 	agent, header := protectionAgentID(v2, cfg)

@@ -158,7 +158,7 @@ global:
         hold_decision_on_tool_turns: true   # 默认 false
 ```
 
-开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
+开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。只携带前面工具结果的图片或文件的用户消息，也属于这些工具结果，OpenCode 和 Pi 在 Chat Completions 上就这样发送。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
 
 - **不询问路由问题。** 该轮次的路由信号和决策的算法都不会运行。决策的插件和响应阶段守卫照常运行。
 - **在被保持模型的梯级上回退。** 在 [`retention.move`](../decision/retention#move-along-a-ladder) 阶梯上，被保持的轮次故障转移到被保持模型所在梯级上的其他模型，与 `keep` 相同；梯级上只有这一个模型时，则故障转移到最近的梯级，先是上一级；没有阶梯的决策故障转移到它的其他模型。作答的模型保持该指令余下的部分，因此模型失败的循环只遇到一次失败，而不是每个工具轮次一次，下一条指令则重新从该指令被保持的模型开始。
