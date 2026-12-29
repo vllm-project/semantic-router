@@ -507,9 +507,7 @@ func buildAnthropicRequestWire(
 
 func anthropicRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Policy) (llmprotocol.Diagnostics, error) {
 	var diagnostics llmprotocol.Diagnostics
-	if request.PromptCacheKey != "" {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "prompt_cache_key", "Messages does not use client cache-affinity keys")
-	}
+	// Nobody misses PromptCacheKey: Messages finds a cached prompt by its text.
 	if request.PromptCacheRetention != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "prompt_cache_retention", "Messages has no prompt-cache retention setting")
 	}
