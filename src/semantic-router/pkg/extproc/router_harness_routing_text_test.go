@@ -25,9 +25,8 @@ import (
 // behindTheInstruction is how many user messages the harness put behind the
 // instruction a recorded request works on, by the request's index. A request
 // that is not listed ends, as user messages go, with its instruction, or has
-// none: a side call's own prompt, or the summary after a compaction. OpenClaw
-// 2026.12.16 goes on from its compressed history (11 to 13), which the Router
-// doesn't know for the harness's and so reads as the instruction.
+// none: a side call's own prompt, or what the harness wrote alone after a
+// compaction.
 var behindTheInstruction = map[string]map[int]int{
 	"antigravity-1.6.1-session":                {6: 1, 7: 1, 11: 1, 12: 1},
 	"claude-code-2.1.353-session":              {5: 1},
@@ -35,7 +34,7 @@ var behindTheInstruction = map[string]map[int]int{
 	"codex-cli-0.179.0-session":                {5: 1, 8: 1, 9: 1},
 	"copilot-cli-1.0.129-session":              {21: 1},
 	"deepseek-harness-0.3.0-rc.4-session":      {0: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 2, 9: 1, 10: 1},
-	"openclaw-2026.12.16-session":              {5: 4, 6: 4, 7: 4, 8: 1, 9: 1, 11: 2, 12: 2, 13: 2},
+	"openclaw-2026.12.16-session":              {5: 4, 6: 4, 7: 4, 8: 1, 9: 1},
 	"openclaw-2026.12.23-notice-session":       {3: 1},
 	"openclaw-2026.12.23-session":              {5: 4, 6: 4, 7: 4, 8: 1, 9: 1, 10: 1, 12: 1, 13: 1, 15: 1, 17: 1},
 	"opencode-2.6.6-session":                   {6: 1},
@@ -351,6 +350,8 @@ func TestTheSummaryOfACompactionStaysBeforeTheNextInstruction(t *testing.T) {
 		{"copilot-cli-1.0.129-session", 9, copilotSummaryOpenings[1]},
 		{"copilot-cli-1.0.129-session", 17, copilotSummaryOpenings[0]},
 		{"deepseek-harness-0.3.0-rc.4-session", 11, deepSeekHarnessCheckpoint},
+		{"openclaw-2026.12.16-session", 14, openClawCompressedHistory},
+		{"openclaw-2026.12.23-session", 12, openClawCompressedHistory},
 		{"opencode-2.6.6-session", 12, openCodeCheckpoint},
 		{"pi-1.10.0-session", 7, piCompactionSummary},
 	} {
