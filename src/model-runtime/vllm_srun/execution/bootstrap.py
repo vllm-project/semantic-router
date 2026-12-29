@@ -21,7 +21,7 @@ Admission = Callable[[RankStep, Mapping[tuple[int, int], object]], bool | Refusa
 
 
 class DeviceBudgetError(RuntimeError):
-    """A post-execution memory limit breach must fence the replica."""
+    """An allocation failure or a peak-limit breach must fence the replica."""
 
 
 class DeviceGroup(Protocol):

@@ -10,7 +10,7 @@ from vllm_srun.engines.native.parallel.layout import compile_layout
 from vllm_srun.engines.native.parallel.muse import muse_layout
 from vllm_srun.engines.native.parallel.muse_memory import MuseWorkspace
 from vllm_srun.engines.native.parallel.muse_steps import MuseInput
-from vllm_srun.engines.native.parallel.muse_workers import MuseLimits, _Local
+from vllm_srun.engines.native.parallel.muse_workers import MuseLimits, _Local, _Runner
 from vllm_srun.execution.bootstrap import DeviceBudgetError
 from vllm_srun.execution.protocol import Access, RankStep, Refusal
 
@@ -84,12 +84,24 @@ def test_read_and_replay_are_priced_separately(local):
     below = replace(small, limits=replace(small.limits, limit_bytes=limit - 1))
     assert below.admits(read, states) is Refusal.LIMIT
 
-    # The old shard remains live until COMMIT, even during replacement.
+    # DROP removed the missed version. Another live prefix still costs memory.
+    other = {(2, 1): state}
     limit = fixed + state.nbytes + ws.bytes_for(data)
     larger = replace(local, limits=replace(local.limits, limit_bytes=limit))
     assert larger.admits(replay, {}) is True
-    assert larger.admits(replay, states) is False
-    assert local.admits(replay, states) is True
+    assert larger.admits(replay, other) is False
+    assert local.admits(replay, other) is True
+
+
+def test_native_allocator_failure_is_a_fatal_device_budget_error(local, monkeypatch):
+    def fail(*args, **kwargs):
+        raise torch.OutOfMemoryError("allocator details")
+
+    monkeypatch.setattr(MuseInput, "forward", fail)
+    runner = _Runner(None, local.limits, True, None, (), None)
+    step = _step(MuseInput((1,), ((2,),)), Access.NONE)
+    with pytest.raises(DeviceBudgetError, match="exhausted device memory"):
+        runner.run(step, step.rows, None)
 
 
 def test_workspace_floor_and_temporary_pressure(local):

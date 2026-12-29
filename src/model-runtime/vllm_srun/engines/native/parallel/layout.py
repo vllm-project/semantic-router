@@ -33,6 +33,7 @@ class LocalHeads:
     kv_start: int
     kv_count: int
     head_dim: int
+    kv_replicas: int  # TP ranks sharing each KV head, within one model replica
 
     @property
     def groups(self) -> int:
@@ -80,6 +81,7 @@ class Heads:
             rank * self.kv // size,
             max(1, self.kv // size),
             self.head_dim,
+            max(1, size // self.kv),
         )
 
 

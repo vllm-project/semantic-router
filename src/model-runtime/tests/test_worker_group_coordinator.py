@@ -1,5 +1,6 @@
 """Inject phase failures without relying on OS timing or a live collective."""
 
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ from vllm_srun.execution.protocol import (
 )
 from vllm_srun.execution.steps import Step
 from vllm_srun.execution.worker import Completion, Worker
+from vllm_srun.supervision.group import recv_frame, send_frame
 
 from .test_worker_group_gloo import group, pair_batch
 
@@ -222,6 +224,35 @@ def test_execution_breach_fences_group_without_commit(simulated, rank):
     with pytest.raises(RuntimeError):
         owner.check_alive()
     owner.publish_cache(lambda: pytest.fail("published after worker failure"))
+
+
+def _blocked_forward(sock, replica, rank):
+    command = Frame.decode(recv_frame(sock), replica, rank)
+    if rank == 1:
+        # A stale failure cannot take precedence over the current one.
+        stale = Frame(command.seq, Phase.RUN, RunFailure.EXECUTION.value)
+        failure = Frame(command.seq, Phase.RUN, RunFailure.MEMORY.value)
+        send_frame(sock, stale.encode(replace(replica), rank, reply=True))
+        send_frame(sock, failure.encode(replica, rank, reply=True))
+    # Rank zero is waiting in a collective, rank one in communicator teardown.
+    sock.recv(1)
+
+
+def test_fatal_run_reply_does_not_wait_for_a_stalled_lower_rank():
+    owner = group()
+    deadline = time.monotonic() + 30
+    try:
+        replica = owner.replica
+        owner._group.start(_blocked_forward, [(replica, 0), (replica, 1)], deadline)
+        owner._control.deadline = deadline
+        with pytest.raises(RuntimeError, match=r"RUN on rank 1 \(memory\)") as error:
+            owner._control._frames(Phase.RUN)
+        assert owner._group.failure is error.value
+        with pytest.raises(RuntimeError, match="failed"):
+            owner.check_alive()
+    finally:
+        owner.close(time.monotonic() + 10)
+    assert not owner._group._children
 
 
 def test_one_hard_limit_takes_precedence_over_temporary_pressure(simulated):

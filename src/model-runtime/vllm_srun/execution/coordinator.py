@@ -46,7 +46,7 @@ class Channel(Protocol):
         messages: list[bytes],
         deadline: float,
         *,
-        discard: Callable[[bytes], bool] | None = None,
+        discard: Callable[[int, bytes], bool] | None = None,
     ) -> list[bytes]: ...
 
 
@@ -61,6 +61,27 @@ class Coordinator:
         self.claim = DeviceClaim()
         self.pending = False
 
+    def _reply(self, phase: Phase, rank: int, raw: bytes) -> Frame:
+        frame = Frame.decode(raw, self.replica, rank, reply=True)
+        if (frame.seq, frame.phase) != (self.seq, phase):
+            raise ProtocolError("out-of-order worker acknowledgement")
+        if phase == Phase.RUN and frame.data in (
+            RunFailure.MEMORY.value,
+            RunFailure.EXECUTION.value,
+        ):
+            reason = RunFailure(frame.data).name.lower()
+            raise RuntimeError(f"worker failed during RUN on rank {rank} ({reason})")
+        return frame
+
+    def _discard(self, phase: Phase, rank: int, raw: bytes) -> bool:
+        if stale(raw, self.replica):
+            return True
+        if phase == Phase.RUN:
+            # A peer may already be waiting in a collective that the failed
+            # rank never entered. Fence on arrival, before waiting for all.
+            self._reply(phase, rank, raw)
+        return False
+
     def _frames(
         self, phase: Phase, controls: list[Words] | None = None, payload: bytes = b""
     ) -> list[Frame]:
@@ -71,17 +92,11 @@ class Coordinator:
             for rank, data in enumerate(controls)
         ]
         replies = self.channel.exchange(
-            messages, self.deadline, discard=partial(stale, replica=self.replica)
+            messages, self.deadline, discard=partial(self._discard, phase)
         )
         if len(replies) != self.replica.size:
             raise ProtocolError("missing worker acknowledgement")
-        result = []
-        for rank, raw in enumerate(replies):
-            frame = Frame.decode(raw, self.replica, rank, reply=True)
-            if (frame.seq, frame.phase) != (self.seq, phase):
-                raise ProtocolError("out-of-order worker acknowledgement")
-            result.append(frame)
-        return result
+        return [self._reply(phase, rank, raw) for rank, raw in enumerate(replies)]
 
     def _exchange(
         self, phase: Phase, controls: list[Words] | None = None, payload: bytes = b""
@@ -238,14 +253,6 @@ class Coordinator:
         # From the first send onward even a partial failure fences the replica.
         self.pending = True
         replies = self._frames(Phase.RUN)
-        for rank, reply in enumerate(replies):
-            if reply.data in (RunFailure.MEMORY.value, RunFailure.EXECUTION.value):
-                # Even if a peer returned valid rows, this group cannot commit
-                # or retry. The executor fences it on any non-reservation error.
-                reason = RunFailure(reply.data).name.lower()
-                raise RuntimeError(
-                    f"worker failed during RUN on rank {rank} ({reason})"
-                )
         frame = replies.pop(self.replica.output_rank)
         output = frame.data
         if (

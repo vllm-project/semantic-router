@@ -14,7 +14,11 @@ from vllm_srun.engines.native.parallel.adapters import (
     with_adapters,
 )
 from vllm_srun.engines.native.parallel.binding import bind, describe
-from vllm_srun.engines.native.parallel.index import TensorIndex, inspect_headers
+from vllm_srun.engines.native.parallel.index import (
+    TensorIndex,
+    TensorInfo,
+    inspect_headers,
+)
 from vllm_srun.engines.native.parallel.layout import (
     Heads,
     ModelLayout,
@@ -32,6 +36,56 @@ from vllm_srun.registry.artifacts import sha256_file
 from vllm_srun.testing.fixtures import save
 
 from .tp_simulation import simulate
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+@pytest.mark.parametrize("kv", [2, 4])
+def test_kv_row_reduction_requires_distinct_inputs(tmp_path, axis, kv):
+    path = tmp_path / "kv.safetensors"
+    shape = (1, kv) if axis else (kv, 1)
+    weight = torch.arange(1, kv + 1, dtype=torch.float32).reshape(shape)
+    save({"0.weight": weight}, path)
+    index = inspect_headers({"base": (path, sha256_file(path))})
+    sources = {"0.weight": index.tensors[0]}
+    projections = {"0": (Split.KV, axis)}
+
+    def model(rows, cols):
+        with torch.device("meta"):
+            return torch.nn.Sequential(torch.nn.Linear(cols, rows, bias=False))
+
+    layout = describe(model(*shape), projections, sources, Heads(4, kv, 1))
+    plan = compile_layout(layout, index, 4)
+
+    def run(group):
+        local = plan.for_rank(group.rank)
+        targets = allocate(local, torch.device("cpu"))
+        load_into(targets, index, local)
+        module = model(1, 1)
+        if axis and kv < group.size:
+            with pytest.raises(ValueError, match="distinct KV shards"):
+                bind(module, projections, local, targets, group)
+            assert module[0].weight.is_meta
+            return
+        bind(module, projections, local, targets, group)
+        x = torch.ones(1, 1)
+        if axis:
+            expected = torch.ones(1, kv) @ weight.T
+        else:
+            head = group.rank * kv // group.size
+            expected = weight[head : head + 1]
+        torch.testing.assert_close(module(x), expected)
+        assert group.calls == (["0"] if axis else [])
+
+    simulate(4, run)
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_shared_projection_cannot_be_owner_only(axis):
+    source = TensorInfo("base", "0.weight", (1, 1), torch.float32)
+    with torch.device("meta"):
+        module = torch.nn.Sequential(torch.nn.Linear(1, 1, bias=False))
+    with pytest.raises(ValueError, match="output rank"):
+        describe(module, {"0": (Split.OWNER, axis)}, {"0.weight": source})
 
 
 @pytest.mark.parametrize("axis", [0, 1])

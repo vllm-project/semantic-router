@@ -17,6 +17,7 @@ from ....distributed.collectives import MAX_TAG
 from ....distributed.topology import Replica
 from ....execution.bootstrap import (
     Candidate,
+    DeviceBudgetError,
     Loaded,
     RankMemory,
     StagedLoad,
@@ -125,7 +126,8 @@ class _Local:
             live += state.nbytes
         new = len(data.prefix) if step.access == Access.SAVE else 0
         # The coordinator may have replaced a cache read with a full replay.
-        # Price the actual PREPARE, including old and pending state until COMMIT.
+        # DROP already removed the missed version on all ranks. Other live
+        # state still competes with the pending allocation until COMMIT.
         monitor = self.device.monitor
         estimate = self.workspace.bytes_for(data)
         if monitor is not None:
@@ -217,6 +219,16 @@ class _Runner:
         return step
 
     def run(self, step: RankStep, slots: Words, state: object | None) -> Completion:
+        try:
+            return self._forward(step, slots, state)
+        except torch.OutOfMemoryError as exc:
+            # The worker protocol is framework independent. A real allocator
+            # failure after dispatch must fence the group just like a peak breach.
+            raise DeviceBudgetError("native worker exhausted device memory") from exc
+
+    def _forward(
+        self, step: RankStep, slots: Words, state: object | None
+    ) -> Completion:
         data = MuseInput.from_bytes(step.payload)
         if step.rows != slots:
             raise ValueError("inconsistent Muse readout slots")

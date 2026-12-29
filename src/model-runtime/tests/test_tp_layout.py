@@ -29,6 +29,7 @@ def test_local_head_identity(kv, size):
             )
         assert local.head_dim == 16
         assert local.kv_count == max(kv // size, 1)
+        assert local.kv_replicas == max(size // kv, 1)
 
 
 def test_resolve_head_width_before_sharding():

@@ -50,6 +50,8 @@ def _partition(name: str, projections: Projections) -> tuple[Split, int]:
     if path not in projections:
         return Split.REPLICATE, 0
     split, axis = projections[path]
+    if split is Split.OWNER:
+        raise ValueError("a shared projection cannot run only on the output rank")
     if field == "weight":
         return split, axis
     if field == "bias":
@@ -117,6 +119,14 @@ def bind(
             or spec.copies[0].split is not split
         ):
             raise ValueError(f"incompatible local parameter: {name}")
+        # Replicated KV outputs are valid for local attention. Summing the
+        # same input shard on several ranks would also multiply its LoRA delta.
+        if (
+            axis == 1
+            and split is Split.KV
+            and (plan.heads is None or plan.heads.kv_replicas != 1)
+        ):
+            raise ValueError(f"row reduction requires distinct KV shards: {name}")
         state[name] = targets[name]
     module.requires_grad_(False)
     module.load_state_dict(state, assign=True)
