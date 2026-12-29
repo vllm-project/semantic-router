@@ -399,13 +399,19 @@ func (c *claudeRequest) block(block claudeBlock, role PieceKind) {
 				continue
 			}
 			c.only(at, object(raw), "type", "text", "source", "cache_control")
-			if inner := object(raw); text(inner["type"]) == "text" {
+			switch inner := object(raw); text(inner["type"]) {
+			case "text":
 				piece.Said += text(inner["text"])
-			} else {
+			case "image":
+				piece.Said += picture(inner)
+			default:
 				piece.Said += Ordered(inner["source"])
 			}
 		}
 		piece.Text = fmt.Sprintf("\n[result %s%s] %s", piece.ID, map[bool]string{true: ", failed"}[string(block.members["is_error"]) == "true"], piece.Said)
+	case "image":
+		piece.Said = picture(block.members)
+		piece.Text = "\n" + piece.Said
 	default:
 		piece.Said = Ordered(block.members["source"])
 		piece.Text = fmt.Sprintf("\n[%s] %s", block.kind, piece.Said)

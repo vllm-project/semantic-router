@@ -101,6 +101,9 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 			return routing.FallbackStep{Call: again, Again: true}, nil
 		}
 	}
+	if again := f.withoutRefusedDisplay(outcome); again != nil {
+		return routing.FallbackStep{Call: again, Again: true}, nil
+	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
 	orch := r.fallbackOrchestratorForContext(ctx)
@@ -322,7 +325,7 @@ func (f *sessionFallback) end() routing.FallbackStep {
 // request-graph hop follows its resolved policy too.
 func nativeFallbackApplies(orch *fallback.Orchestrator, ctx *RequestContext) bool {
 	return orch != nil && orch.Policy().Enabled && ctx.SemanticRequest != nil &&
-		len(ctx.VSREligibleModelRefs) > 1
+		ctx.hasOtherCandidates()
 }
 
 // totalTimeoutSpent ends the chain once the policy's total budget is spent,

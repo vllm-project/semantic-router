@@ -116,7 +116,7 @@ func (r *OpenAIRouter) shouldAttemptFallback(ctx *RequestContext) bool {
 	if ctx.LooperRequest || ctx.LooperStreamingActive || ctx.ResponseHeadersContinued || ctx.fallbackExecutedByCaller {
 		return false
 	}
-	return len(ctx.VSREligibleModelRefs) > 1
+	return ctx.hasOtherCandidates()
 }
 
 func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, model string) *fallback.ExecutionRecord {
@@ -402,6 +402,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 
 	if callErr != nil || statusCode < 200 || statusCode >= 300 {
 		attemptOutcome.ErrorMessage = string(resBody)
+		r.noteDisplayRefusal(ctx, dispatch.effectiveBackendModel(), dispatch.targetFormat, statusCode, resBody, candidate.projectedRequest)
 		if callErr == nil {
 			r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
 			noteEscalationFailure(ctx, &attemptOutcome, resBody, true)
@@ -448,6 +449,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return r.buildFallbackImmediateResponse(resBody, protocolcodec.SpeechResponseMediaType(reqCopy), ctx), evalResult, nil
 	}
 
+	ctx.responseGroundingRequest = candidate.projectedRequest
 	responseEngine, engineErr := r.protocolEngineForReply(ctx, resolveResponseVendor(dispatch.profile), reqCopy)
 	if engineErr != nil {
 		attemptOutcome.Error = engineErr
@@ -553,7 +555,6 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	// is rendered with its own stream options.
 	reqCopy.Stream, reqCopy.StreamOptions = origSemanticRequest.Stream, origSemanticRequest.StreamOptions
 	ctx.SemanticRequest = reqCopy
-	ctx.responseGroundingRequest = candidate.projectedRequest
 	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
 	r.recordToolCallExtraContent(ctx, &candidateResponse, candidateModel)
 	r.recordLoopCalls(ctx, &candidateResponse)
@@ -786,6 +787,8 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		return nil, fallback.EvaluationResult{CanFallback: true}, cloneErr
 	}
 	reqCopy.Model = dispatch.upstreamModel
+	// The model before may not have thought, and so have no use for it.
+	reqCopy.ReasoningDisplay = firstNonEmpty(reqCopy.ReasoningDisplay, ctx.clientReasoningDisplay)
 	if buffered {
 		reqCopy.Stream = false
 		reqCopy.StreamOptions = llmprotocol.StreamOptions{}

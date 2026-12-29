@@ -258,7 +258,7 @@ model is never passed over for one (see
 | Strict JSON Schema output | Supported | Supported | Supported |
 | Buffered and streaming responses | Supported | Supported | Supported |
 | Reasoning content and effort | Supported, signed thinking blocks only with an opt-in | Supported, signed thinking blocks only with an opt-in | Supported |
-| Reasoning summary requests (`reasoning.summary`) | Not forwarded; reported as `dropped` | Supported; reported as `dropped` if the provider uses `chat_template_kwargs` for reasoning controls | Not forwarded; reported as `dropped` |
+| Reasoning summary requests (`reasoning.summary`) | Not forwarded, since the backend returns its reasoning without being asked | Supported; reported as `dropped` if the provider uses `chat_template_kwargs` for reasoning controls | Supported as [`thinking.display`](#what-a-client-sees-of-the-reasoning) |
 | JSON object mode without a schema | Supported | Supported | Not supported |
 | Audio input | Supported | Not supported | Not supported |
 | Hosted image-generation lifecycle | Not supported | Supported | Not supported |
@@ -428,7 +428,7 @@ backend:
 | --- | --- |
 | `thinking.type: adaptive` | The backend model's default reasoning behavior applies; `output_config.effort` is kept. |
 | `thinking.display: omitted` | Reasoning is removed from the translated response, including streaming output. An answer whose output limit went to reasoning comes back with no content blocks and the `max_tokens` stop reason, buffered or streamed. |
-| `thinking.display: summarized` or `updates` (Claude Code sends these) | The backend's reasoning comes back as thinking, as it does with no display, since the Router can't summarize it. `x-vsr-warnings` reports an `approximated` diagnostic for `thinking.display` when the model has a reasoning family and the decision doesn't turn reasoning off. |
+| `thinking.display: summarized` or `updates` (Claude Code sends these) | A Responses backend is [asked for a summary](#what-a-client-sees-of-the-reasoning), a Chat Completions backend returns its reasoning without being asked, and either comes back as thinking. |
 | `thinking.block_binding` | Omitted, since only Anthropic binds thinking to its conversation. `x-vsr-warnings` reports a `dropped` diagnostic for `thinking.block_binding`. |
 | `thinking.type: disabled` | Needs a configured reasoning family and an effective backend reasoning-off control. The backend runs with reasoning off whatever the decision chose, and the `reasoning` member of `x-vsr-trace` reads `off`. |
 | A `context_management` edit `clear_thinking_20251015` with `keep: all` | Omitted, since it has no effect. Edits that would change history are rejected. |
@@ -540,6 +540,26 @@ that:
   `content.file`.
 - **Capable models are unaffected.** A model that declares `file_input`, or
   declares no capabilities, still receives the file.
+
+### Images a model can't read
+
+A coding agent opens a picture with a tool of its own, such as Codex's
+`view_image`, and resends it with every later call of the session. When no
+model of the decision declares `vision` or `image_input`, or the client names a
+model that doesn't, the model receives a line of text in place of each image:
+that it was left out, and to go on without it. This needs no setting.
+
+- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
+  `content.image`.
+- **An image the user sends just now** is refused with `unsupported_capability`,
+  because the user can act on that. It is one in the user's newest message, when
+  the request ends with that message. The next message goes through, with the
+  line in the image's place.
+- **A model that reads images comes first.** When the decision has one, the
+  request goes there with its images. The others are the last candidates of the
+  decision's [fallback](model-configuration#fall-back-to-another-model), for when that one
+  fails.
+- **A model that declares no capabilities** still receives the image.
 
 ### How many tools a request may declare
 
@@ -1185,37 +1205,48 @@ model. So the Router leaves it out:
 No setting turns this on or off, since such a backend accepts that reasoning
 in no form.
 
-### A GPT's reasoning with Claude Code
+### Reasoning that the client carries
 
-A GPT wants its reasoning back while its turn goes on. Without it the model starts
-each step of a tool loop from nothing. OpenAI gives the reasoning out encrypted, in
-an item for which only the Responses API has a place, so a Claude Code session on a
-GPT goes without it. With `sealed_reasoning` on the model, the client carries it:
+A GPT and a Claude want their reasoning back while their turn goes on. Without it the
+model starts each step of a tool loop from nothing. OpenAI gives it out encrypted and
+Anthropic signed, in a form for which only their own API has a place. So a Claude Code
+session on a GPT goes without it, and an OpenCode session on either. With
+`sealed_reasoning` on the model, the client carries it:
 
 ```yaml
 providers:
   models:
     - name: gpt-6.2-sol
       api_format: responses
-      sealed_reasoning: [messages]
+      sealed_reasoning: [messages, chat]
       backend_refs:
         - provider: openai
+    - name: claude-sonnet-5-6
+      api_format: messages
+      sealed_reasoning: [chat]
+      backend_refs:
+        - provider: anthropic
 ```
 
-- **How it travels:** in the signature of a thinking block, which a Messages client
-  sends back as it got it. In the next request the model has its item again, before
-  the call it led to. The Router keeps nothing of it.
-- **For whom:** a Messages client that asks for thinking. The model has to take
-  encrypted reasoning: OpenAI's own endpoints do, and behind a gateway one that
-  lists [`reasoning_continuity`](#codex-cli).
-- **When the session goes to another model,** the words of the thinking go along
-  as before, and what was sealed stays out. No provider ever gets it. The GPT reads
+| Value | Clients | Carry it in | Of |
+| --- | --- | --- | --- |
+| `messages` | Claude Code, and any other that asks for thinking | the signature of a thinking block | a GPT |
+| `chat` | OpenCode 2, Pi, and any other that returns `reasoning_details`, as OpenRouter asks for | an entry of `reasoning_details` with the format `vsr1` | a GPT or a Claude |
+
+- **How it travels:** the client sends the field back as it got it. In the next request
+  the model has its reasoning again where it stood, such as before the call it led to.
+  The Router keeps nothing of it.
+- **For whom:** a GPT has to take encrypted reasoning. OpenAI's own endpoints do, and
+  behind a gateway one that lists [`reasoning_continuity`](#codex-cli). Every Chat client
+  gets the entry, and one that doesn't know the field leaves it alone.
+- **When the session goes to another model,** the words of the reasoning go along
+  as before, and what was sealed stays out. No provider ever gets it. The model reads
   it again when the session comes back.
-- **What it costs:** the client sends the encrypted reasoning along with every
-  request, some 18 bytes for each token of it. A block of more than 64 KB, and what
-  goes past 1 MB in one reply, isn't sealed.
+- **What it costs:** the client sends it along with every request, for a GPT some 18
+  bytes for each token of a long thought, for a Claude some 3. What goes past 1 MB in one
+  reply isn't sealed, nor is an item of more than 64 KB for a Messages client.
 - **Before you turn it on,** update every Router that shares the sessions. An older
-  one takes a sealed block for a Claude's and would send it to one.
+  one takes what is sealed for a provider's own and would send it to one.
 
 A provider can lose the key to it, as when a gateway changes its account. The session
 then goes on [without the old reasoning](#encrypted-reasoning-a-backend-cant-read).
@@ -1288,18 +1319,43 @@ provider's default reasoning behavior applies after the budget is removed.
 This also applies when an Anthropic Messages request is routed to a non-vLLM
 Chat provider.
 
-### Chat reasoning display
+### What a client sees of the reasoning
 
-A Chat client can ask to see a model's reasoning with `reasoning_display`,
-Anthropic's thinking display: `summarized` or `omitted`. It is a preference,
-not a requirement:
+Claude and GPT models return none of their reasoning unless the request asks for
+a summary. Each API has its own words for that, and the Router puts a client's
+wish into those of the backend:
 
-- A Messages backend gets it as `thinking.display`, with adaptive thinking when
-  the request sets no budget, so a Claude model returns its thinking, which a
-  Chat client reads as `reasoning_content`.
-- A Chat or Responses backend has no display control and gets the request
-  without it, so the decision's candidates stay as they are, as they do for an
-  Anthropic Messages client's `thinking.display`.
+| Client | Its wish |
+| --- | --- |
+| Messages | `thinking.display: summarized`, or `updates`, which Claude Code sends |
+| Responses | `reasoning.summary: auto`, `concise` or `detailed`; Codex and GitHub Copilot CLI send `auto` |
+| Chat Completions | `reasoning_display: summarized`, a field of the Router's own |
+
+| Backend | The Router sends | What comes back |
+| --- | --- | --- |
+| Responses | `reasoning.summary: auto`, or a Responses client's own value | The summary |
+| Messages | `thinking.display: summarized`, or a Messages client's own value | The summary |
+| Chat Completions | Nothing, since the API can't be asked | What the model returns by itself |
+
+A Messages client reads it as thinking and a Chat client as
+`reasoning_content`. A Responses client reads a summary in the `summary` of a
+reasoning item, where Codex shows it, and any other reasoning in its `content`,
+which Codex hides.
+
+- **Which models are asked.** Those with a reasoning family that reason in this
+  request, so none when the decision or the client turns reasoning off. A model
+  on the Messages API is asked when its family has the mode `adaptive`. A Claude
+  model that thinks by default then gets `thinking.type: adaptive` with the
+  display. One that thinks only when told to is not told by this.
+- **A preference.** No model is passed over for it, each fallback candidate is
+  asked in the words of its own API, and a shadow model isn't asked. There is no
+  warning where a backend needs no asking. With `omitted`, or without a wish,
+  nothing is asked.
+- **A backend that refuses.** OpenAI gives no summaries to an organization it
+  hasn't verified and answers 400. Such a backend gets the same request once more
+  without the wish and isn't asked from then on. `x-vsr-warnings` reports the wish
+  as `dropped`, and the log says `reasoning_summary_refused`. Behind Envoy that
+  first request fails.
 
 ### Responses state, custom tools and verbosity
 
@@ -1404,7 +1460,8 @@ not a requirement:
   `response.content_part.added` and `response.content_part.done` with a
   `reasoning_text` part bracket its `response.reasoning_text.delta` and
   `response.reasoning_text.done` events, whatever the backend format. A
-  reasoning summary keeps its own `response.reasoning_summary_part.added` and
+  reasoning summary, a Claude model's as well, has its own
+  `response.reasoning_summary_part.added` and
   `response.reasoning_summary_part.done` events.
 
 ### Structured output with tools
@@ -1783,7 +1840,7 @@ The Router handles them as follows:
 | `input[].internal_chat_message_metadata_passthrough` | Accepted and not forwarded. Codex CLI 0.163 attaches it to every input message to record which instructions the message carries; it is client metadata, not model input. |
 | `text.verbosity` | Forwarded to `responses` backends, mapped to `verbosity` for `openai` Chat backends, and reported as `dropped` for `anthropic` Messages backends. The only accepted values are `low`, `medium`, and `high`. |
 | `reasoning.context` | Forwarded to `responses` backends. Chat Completions and Messages can't choose which turns' reasoning a model reads, so a route to an `openai` Chat or `anthropic` backend omits it and reports `dropped`. The accepted values are `auto`, `current_turn`, and `all_turns`. Codex CLI sends it in [Responses lite mode](#responses-lite-additional_tools). |
-| `phase` on assistant messages | OpenAI labels its messages `commentary` (text between tool calls) or `final_answer`, and Codex CLI sends the labels back with its history. A Responses client receives the label a `responses` backend sent, buffered or streamed, including a label sent only on `output_item.done`, and a `previous_response_id` turn sends the stored label back. When `output_item.done` changes the label `output_item.added` carried, the client and the stored reply get the label from `output_item.done`. A `responses` backend receives the label the client sent. A Chat or Messages client has none to send, so the Router sets it for OpenAI and for a model that lists `reasoning_continuity`: `commentary` for text beside a tool call, else `final_answer`. Chat Completions and Messages have no such label: a route to an `openai` Chat or `anthropic` backend omits it and reports `input.phase` as `dropped`, and a Chat or Messages client receives a reply without it. The accepted values are `commentary` and `final_answer`; any other fails with `invalid_input_phase`, and a label on a user, system or developer message fails with `unsupported_input_phase`. |
+| `phase` on assistant messages | OpenAI labels its messages `commentary` (text between tool calls) or `final_answer`, and Codex CLI sends the labels back with its history. A Responses client receives the label a `responses` backend sent, buffered or streamed, including a label sent only on `output_item.done`, and a `previous_response_id` turn sends the stored label back. When `output_item.done` changes the label `output_item.added` carried, the client and the stored reply get the label from `output_item.done`. A `responses` backend receives the label the client sent. A Chat or Messages client has none to send, so the Router sets it for OpenAI and for a model that lists `reasoning_continuity`: `commentary` for text beside a tool call, else `final_answer`. Chat Completions and Messages have no such label: a route to an `openai` Chat or `anthropic` backend omits it, without a warning, since only a GPT reads it, and a Chat or Messages client receives a reply without it. The accepted values are `commentary` and `final_answer`; any other fails with `invalid_input_phase`, and a label on a user, system or developer message fails with `unsupported_input_phase`. |
 | `configuration_update` input items | Another reasoning effort from there on. Kept in place for a model that takes [another effort in the conversation](model-reasoning#change-the-effort-in-a-conversation), as a per-message effort toward an `anthropic` backend. Any other model gets the last one as the request's own effort, unless the decision sets one. An item that changes `text` or `tools` is rejected. |
 | `additional_tools` input items | Accepted. Codex CLI declares its tools in one in [Responses lite mode](#responses-lite-additional_tools). |
 | `text.format` with `strict: false` | Codex CLI's Approve for me review asks for its answer this way, with a schema that requires only some of its properties. Forwarded with the flag to `openai` and `responses` backends. Messages always enforces an output schema, so an `anthropic` backend receives the schema without the flag, and `x-vsr-warnings` reports `output_format.strict` as `approximated`. The same applies to a Chat `response_format`. |
@@ -1863,10 +1920,10 @@ Sent one message per item, a backend such as vLLM would render each item as its
 own turn. The model, seeing turns that end in text with no call, could then end
 its own turn the same way, which ends the Codex run.
 
-- **Reasoning summaries.** The Router forwards `reasoning.summary` to a
-  Responses backend. A Chat Completions or Messages backend can't request a
-  summary, so the Router accepts the turn and reports the dropped setting in
-  `x-vsr-warnings`.
+- **Reasoning summaries.** Codex shows the summary of a model's reasoning. The
+  Router [asks a Responses or Messages backend for
+  it](#what-a-client-sees-of-the-reasoning). The reasoning of a Chat Completions
+  backend is no summary: Codex shows it with `show_raw_agent_reasoning = true`.
 - **Unsupported:** hosted web search. Disable it in the Codex `config.toml`
   that points at the Router:
 

@@ -30,6 +30,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	if ctx.SemanticRequest != nil && ctx.SemanticRequest.PromptCacheKey == "" {
 		r.notePromptCacheRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.UpstreamStatusCode, body, sessionPromptCacheName(ctx))
 	}
+	r.noteDisplayRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.TargetFormat, ctx.UpstreamStatusCode, body, ctx.responseGroundingRequest)
 	r.noteThinkingRefusal(ctx, body)
 	r.noteReasoningRefusal(ctx, body)
 	if r.shouldAttemptFallback(ctx) {

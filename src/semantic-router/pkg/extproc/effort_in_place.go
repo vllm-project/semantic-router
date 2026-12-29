@@ -130,7 +130,7 @@ func (known placedEfforts) place(request llmprotocol.Request, target llmprotocol
 	for index := range places {
 		places[index].effort = known.at(places[index])
 	}
-	if known.inForce(places) != wanted {
+	if known.current(places) != wanted {
 		here := newest
 		if places[newest].answered && target == llmprotocol.OpenAIResponsesV1 {
 			here = len(places) - 1
@@ -147,7 +147,7 @@ func (known placedEfforts) place(request llmprotocol.Request, target llmprotocol
 				places[index].effort = ""
 			}
 		}
-		if known.inForce(places) != wanted {
+		if known.current(places) != wanted {
 			places[here].effort = wanted
 		}
 	}
@@ -174,8 +174,8 @@ func (known placedEfforts) at(place effortPlace) string {
 	return ""
 }
 
-// inForce is the effort behind all places.
-func (known placedEfforts) inForce(places []effortPlace) string {
+// current is the effort behind all places.
+func (known placedEfforts) current(places []effortPlace) string {
 	for _, place := range slices.Backward(places) {
 		if place.effort != "" {
 			return place.effort

@@ -69,7 +69,7 @@ func (s sealedSession) loop(t *testing.T, model string, read int, tries ...int) 
 // gets what they got before, and the GPT isn't asked for what nobody would carry. The
 // words and their seal are one block.
 func TestWhoCarriesAGPTsReasoning(t *testing.T) {
-	off := replacing(t, ", additional_tools, mid_conversation_effort], sealed_reasoning: [messages]", ", additional_tools, mid_conversation_effort]")
+	off := replacing(t, ", additional_tools, mid_conversation_effort], sealed_reasoning: [messages, chat]", ", additional_tools, mid_conversation_effort], sealed_reasoning: [chat]")
 	for name, tc := range map[string]struct {
 		edits         []func(string) string
 		thinking      string
@@ -95,7 +95,7 @@ func TestWhoCarriesAGPTsReasoning(t *testing.T) {
 				if !strings.Contains(tc.thinking, "adaptive") {
 					delete(s.agent.settings, "output_config") // which Claude Code sends with it alone
 				}
-				read, words := -1, tc.words && form.shown
+				read, words := -1, tc.words && (form.shown || strings.Contains(tc.thinking, "updates"))
 				if tc.sealed {
 					read = 0
 				}

@@ -68,17 +68,6 @@ func encodeResponsesPhase(phase llmprotocol.MessagePhase) json.RawMessage {
 	return encoded
 }
 
-// hasMessagePhases reports a history label that a Chat or Messages backend
-// cannot receive.
-func hasMessagePhases(request llmprotocol.Request) bool {
-	for _, message := range request.Messages {
-		if message.Phase != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // messagePhaseDiagnostics reports the label of a streamed item that the Router
 // does not know, and that no client will see.
 func (decoder *responsesStreamDecoder) messagePhaseDiagnostics(body json.RawMessage) llmprotocol.Diagnostics {
