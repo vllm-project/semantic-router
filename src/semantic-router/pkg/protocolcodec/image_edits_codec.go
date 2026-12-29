@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/textproto"
+	"strconv"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -46,9 +48,17 @@ type imageEditJSONRequestWire struct {
 	ResponseFormat string `json:"response_format,omitempty"`
 }
 
-// DecodeRequest accepts a JSON-framed image-edit request (image data URL or
-// url + prompt) into the neutral request IR with ImageGeneration{Action: edit}.
+// DecodeRequest accepts a multipart/form-data image-edit request (the wire
+// OpenAI SDKs send to POST /v1/images/edits) or a JSON-framed one (image data
+// URL or url + prompt) into the neutral request IR with
+// ImageGeneration{Action: edit}.
 func (ImageEditsCodec) DecodeRequest(body []byte, _ llmprotocol.Policy) (llmprotocol.Request, llmprotocol.Envelope, llmprotocol.Diagnostics, error) {
+	if request, matched, err := decodeImageEditsMultipart(body); matched {
+		if err != nil {
+			return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, invalidRequestTranslation(err)
+		}
+		return request, llmprotocol.Envelope{}, nil, nil
+	}
 	var wire imageEditJSONRequestWire
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, invalidRequestTranslation(err)
@@ -63,8 +73,12 @@ func (ImageEditsCodec) DecodeRequest(body []byte, _ llmprotocol.Policy) (llmprot
 	if src == "" {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, invalidRequestTranslation(fmt.Errorf("image edit input image is required"))
 	}
+	image, imageErr := imageEditImageContent(src)
+	if imageErr != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, invalidRequestTranslation(imageErr)
+	}
 	content := []llmprotocol.Content{
-		{Kind: llmprotocol.ContentImage, URL: src},
+		image,
 		{Kind: llmprotocol.ContentText, Text: wire.Prompt},
 	}
 	req := llmprotocol.Request{
@@ -80,6 +94,132 @@ func (ImageEditsCodec) DecodeRequest(body []byte, _ llmprotocol.Policy) (llmprot
 		req.CandidateCount = llmprotocol.Int64(int64(*wire.N))
 	}
 	return req, llmprotocol.Envelope{}, nil, nil
+}
+
+// decodeImageEditsMultipart reads a multipart/form-data image edit: the
+// prompt, the model and optional size, n and url fields, and one or more image
+// file parts (image, image[] or image[N]). It reports false for a body that is
+// not multipart.
+func decodeImageEditsMultipart(body []byte) (llmprotocol.Request, bool, error) {
+	if !bytes.HasPrefix(body, []byte("--")) {
+		return llmprotocol.Request{}, false, nil
+	}
+	lineEnd := bytes.Index(body, []byte("\r\n"))
+	if lineEnd < 2 {
+		return llmprotocol.Request{}, false, nil
+	}
+	boundary := strings.TrimSpace(string(body[2:lineEnd]))
+	if boundary == "" {
+		return llmprotocol.Request{}, false, nil
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), boundary)
+	var prompt, model, size, url string
+	var candidates *int
+	var images []llmprotocol.Content
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return llmprotocol.Request{}, true, fmt.Errorf("invalid multipart image edit: %w", err)
+		}
+		name := part.FormName()
+		raw, readErr := io.ReadAll(part)
+		_ = part.Close()
+		if readErr != nil {
+			return llmprotocol.Request{}, true, fmt.Errorf("read multipart field %q: %w", name, readErr)
+		}
+		switch name {
+		case "prompt":
+			prompt = string(raw)
+		case "model":
+			model = strings.TrimSpace(string(raw))
+		case "size":
+			size = strings.TrimSpace(string(raw))
+		case "url":
+			url = strings.TrimSpace(string(raw))
+		case "n":
+			value, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if convErr != nil {
+				return llmprotocol.Request{}, true, fmt.Errorf("image edit n must be an integer: %w", convErr)
+			}
+			candidates = &value
+		default:
+			if !isImageEditImageField(name) {
+				continue
+			}
+			contentType := strings.TrimSpace(part.Header.Get("Content-Type"))
+			if len(raw) == 0 {
+				continue
+			}
+			if part.FileName() == "" && (contentType == "" || strings.HasPrefix(contentType, "text/")) {
+				image, imageErr := imageEditImageContent(string(raw))
+				if imageErr != nil {
+					return llmprotocol.Request{}, true, imageErr
+				}
+				images = append(images, image)
+				continue
+			}
+			if contentType == "" {
+				contentType = "image/png"
+			}
+			images = append(images, llmprotocol.Content{
+				Kind:      llmprotocol.ContentImage,
+				MediaType: contentType,
+				Data:      base64.StdEncoding.EncodeToString(raw),
+			})
+		}
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return llmprotocol.Request{}, true, fmt.Errorf("image edit prompt is required")
+	}
+	if len(images) == 0 && url != "" {
+		image, imageErr := imageEditImageContent(url)
+		if imageErr != nil {
+			return llmprotocol.Request{}, true, imageErr
+		}
+		images = append(images, image)
+	}
+	if len(images) == 0 {
+		return llmprotocol.Request{}, true, fmt.Errorf("image edit input image is required")
+	}
+	content := make([]llmprotocol.Content, 0, len(images)+1)
+	content = append(content, images...)
+	content = append(content, llmprotocol.Content{Kind: llmprotocol.ContentText, Text: prompt})
+	request := llmprotocol.Request{
+		Generation: 1,
+		Model:      model,
+		Messages:   []llmprotocol.Message{{Role: llmprotocol.RoleUser, Content: content}},
+		ImageGeneration: &llmprotocol.ImageGenerationOptions{
+			Action: "edit",
+			Size:   size,
+		},
+	}
+	if candidates != nil {
+		request.CandidateCount = llmprotocol.Int64(int64(*candidates))
+	}
+	return request, true, nil
+}
+
+// isImageEditImageField reports whether a multipart field name carries an
+// input image: image, image[], image[0] or any indexed image field.
+func isImageEditImageField(name string) bool {
+	return name == "image" || name == "image[]" || strings.HasPrefix(name, "image[")
+}
+
+// imageEditImageContent reads an input image reference from a form field or
+// JSON request: an inline data URL becomes neutral inline media, any other
+// value stays a URL the validator requires to be absolute HTTP(S).
+func imageEditImageContent(src string) (llmprotocol.Content, error) {
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return llmprotocol.Content{}, fmt.Errorf("image edit input image is required")
+	}
+	if mediaType, data, inline := decodeDataURL(src); inline {
+		return llmprotocol.Content{Kind: llmprotocol.ContentImage, MediaType: mediaType, Data: data}, nil
+	}
+	return llmprotocol.Content{Kind: llmprotocol.ContentImage, URL: src}, nil
 }
 
 // EncodeRequest renders a neutral image-edit request as RFC 2046

@@ -1,10 +1,13 @@
 package store
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/projectiontrace"
 )
 
 // TestPostgresInsertQueryColumnArgsAlignment pins the three-way invariant
@@ -71,6 +74,128 @@ func TestPostgresInsertSelectColumnAlignment(t *testing.T) {
 	row := postgresRecordRow{}
 	if got := len(row.scanDestinations()); got != len(selectCols) {
 		t.Errorf("scanDestinations() returns %d destinations for %d selected columns", got, len(selectCols))
+	}
+}
+
+func TestMarshalReplayOptionalJSONTypedNil(t *testing.T) {
+	for _, value := range []interface{}{
+		nil,
+		(*ToolTrace)(nil),
+		([]Outcome)(nil),
+		(map[string]interface{})(nil),
+		(func())(nil),
+		(chan int)(nil),
+	} {
+		encoded, err := marshalReplayOptionalJSON(value)
+		if err != nil {
+			t.Fatalf("marshalReplayOptionalJSON(%T): unexpected error %v", value, err)
+		}
+		if encoded != nil {
+			t.Fatalf("marshalReplayOptionalJSON(%T) = %q, want nil", value, encoded)
+		}
+	}
+
+	// Non-nil empty slices, maps, and structs still marshal to valid JSON.
+	for _, tc := range []struct {
+		name  string
+		value interface{}
+		want  string
+	}{
+		{"empty slice", []Outcome{}, "[]"},
+		{"empty map", map[string]interface{}{}, "{}"},
+		{"non-nil pointer", &ToolTrace{Flow: "client"}, `{"flow":"client"}`},
+		{"struct value", ToolTrace{Flow: "client"}, `{"flow":"client"}`},
+	} {
+		encoded, err := marshalReplayOptionalJSON(tc.value)
+		if err != nil {
+			t.Fatalf("marshalReplayOptionalJSON(%s): %v", tc.name, err)
+		}
+		if string(encoded) != tc.want {
+			t.Fatalf("marshalReplayOptionalJSON(%s) = %q, want %q", tc.name, encoded, tc.want)
+		}
+	}
+
+	if nullableJSONArg(nil) != nil || nullableJSONArg([]byte{}) != nil {
+		t.Fatal("nullableJSONArg must map empty or nil slices to untyped nil")
+	}
+	if got, ok := nullableJSONArg([]byte("{}")).([]byte); !ok || string(got) != "{}" {
+		t.Fatalf("nullableJSONArg({}) = %#v, want []byte(\"{}\")", got)
+	}
+
+	nilCache, nilCost, err := marshalPostgresUsageCostJSON(UsageCost{})
+	if err != nil || nilCache != nil || nilCost != nil || nullableJSONArg(nilCache) != nil || nullableJSONArg(nilCost) != nil {
+		t.Fatalf("marshalPostgresUsageCostJSON(empty) = (%q, %q, %v), want nil bytes", nilCache, nilCost, err)
+	}
+	cacheJSON, costJSON, err := marshalPostgresUsageCostJSON(UsageCost{
+		ProviderCache:  &ProviderCacheAccounting{State: "complete\x00"},
+		CostAccounting: &CostAccounting{PricingSource: PricingSourceConfigured, UnpricedReason: "ok\x00"},
+	})
+	if err != nil || strings.Contains(string(cacheJSON), `\u0000`) || strings.Contains(string(costJSON), `\u0000`) || !json.Valid(cacheJSON) || !json.Valid(costJSON) {
+		t.Fatalf("marshalPostgresUsageCostJSON(populated) = (%q, %q, %v), want sanitized valid JSON", cacheJSON, costJSON, err)
+	}
+}
+
+func TestPostgresInsertOptionalJSONTypedNilArgs(t *testing.T) {
+	optionalCols := []string{
+		"tool_trace",
+		"projection_trace",
+		"session_policy",
+		"route_diagnostics",
+		"learning",
+		"outcomes",
+		"provider_cache",
+		"review",
+		"cost_accounting",
+	}
+
+	nilBuilt, err := newPostgresInsertRecord(Record{
+		ID:        "nil-optional",
+		Timestamp: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("newPostgresInsertRecord(nil optional): %v", err)
+	}
+	nilArgs := nilBuilt.args()
+	for _, col := range optionalCols {
+		idx := columnIndex(t, col)
+		if nilArgs[idx] != nil {
+			t.Errorf("column %q arg = %#v (%T), want untyped nil for SQL NULL", col, nilArgs[idx], nilArgs[idx])
+		}
+	}
+
+	populatedBuilt, err := newPostgresInsertRecord(Record{
+		ID:               "populated-optional",
+		Timestamp:        time.Now().UTC(),
+		ToolTrace:        &ToolTrace{Flow: "client", OfferedTools: []string{"read"}},
+		ProjectionTrace:  &projectiontrace.Trace{},
+		SessionPolicy:    map[string]interface{}{},
+		RouteDiagnostics: &RouteDiagnostics{SessionAction: "keep"},
+		Learning:         &LearningDiagnostics{},
+		Outcomes:         []Outcome{{Source: "agent", Target: "model", Verdict: "good_fit"}},
+		ProviderCache:    &ProviderCacheAccounting{State: "complete"},
+		Review:           &Review{Status: ReviewStatusPending},
+		CostAccounting:   &CostAccounting{PricingSource: PricingSourceConfigured},
+	})
+	if err != nil {
+		t.Fatalf("newPostgresInsertRecord(populated optional): %v", err)
+	}
+	populatedArgs := populatedBuilt.args()
+	for _, col := range optionalCols {
+		idx := columnIndex(t, col)
+		raw, ok := populatedArgs[idx].([]byte)
+		if !ok || len(raw) == 0 || string(raw) == "null" || !json.Valid(raw) {
+			t.Errorf("column %q arg = %#v, want non-null JSON bytes", col, populatedArgs[idx])
+		}
+	}
+}
+
+func TestPostgresAppendOutcomeHandlesJSONBNull(t *testing.T) {
+	if strings.Contains(postgresAppendOutcomeQueryTemplate, "COALESCE(outcomes") {
+		t.Fatalf("AppendOutcome must not use COALESCE on outcomes (fails on 'null'::jsonb): %s", postgresAppendOutcomeQueryTemplate)
+	}
+	want := "CASE WHEN jsonb_typeof(outcomes) = 'array' THEN outcomes ELSE '[]'::jsonb END || $2::jsonb"
+	if !strings.Contains(postgresAppendOutcomeQueryTemplate, want) {
+		t.Fatalf("AppendOutcome query missing %q: %s", want, postgresAppendOutcomeQueryTemplate)
 	}
 }
 

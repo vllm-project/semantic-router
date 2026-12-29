@@ -76,6 +76,13 @@ type StoredResponse struct {
 	// Instructions used
 	Instructions string `json:"instructions,omitempty"`
 
+	// RequestEcho is the JSON object of the request members the Responses
+	// object repeats, captured at ingress before routing mutation. The
+	// retrieval path overlays it on the response-object defaults so a stored
+	// response returns the settings echoed at creation. Private to the Router:
+	// it is never a client-visible member of the stored record itself.
+	RequestEcho json.RawMessage `json:"router_request_echo,omitempty"`
+
 	// Metadata from the request
 	Metadata map[string]string `json:"metadata,omitempty"`
 

@@ -136,6 +136,74 @@ func TestRuntimeMetricsNeverResurrectsUnavailableCandidates(t *testing.T) {
 	}
 }
 
+func TestRuntimeMetricsKeepsHealthyPDPoolWithoutRegularLoad(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"pd":      {HealthyPool: true},
+		"regular": {HealthyReplicas: 1, Load: 10},
+	})
+	input := &SelectionContext{CandidateModels: candidates("pd", "regular")}
+	result, err := s.Select(t.Context(), input)
+	if err != nil || result.SelectedModel != "pd" || !strings.Contains(result.Reasoning, "load=unknown_pd") {
+		t.Fatalf("healthy PD pool was not retained without regular load ranking: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsPDPoolDisablesLexicographicLoadPriority(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"pd":      {HealthyPool: true},
+		"regular": {HealthyReplicas: 1, Load: 5},
+	})
+	s.config.Objective = MultiFactorObjective{
+		Strategy: config.MultiFactorObjectiveLexicographic,
+		Priorities: []MultiFactorPriority{
+			{Factor: config.MultiFactorFactorLoad},
+			{Factor: config.MultiFactorFactorQuality},
+		},
+	}
+	s.InitializeFromConfig(map[string]config.ModelParams{
+		"pd":      modelParamsWithTestQuality(.2),
+		"regular": modelParamsWithTestQuality(.9),
+	})
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("pd", "regular")})
+	if err != nil || result.SelectedModel != "regular" {
+		t.Fatalf("unknown PD load overrode available quality: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsIgnoresLoadUnknownForRejectedPDPool(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"pd":   {HealthyPool: true, Pressure: runtimemetrics.Pressure{KVUsage: f64Ptr(0.99)}},
+		"busy": {HealthyReplicas: 1, Load: 10},
+		"idle": {HealthyReplicas: 1, Load: 0},
+	})
+	result, err := s.Select(t.Context(), &SelectionContext{
+		CandidateModels: candidates("pd", "busy", "idle"),
+		InputTokens:     512,
+	})
+	if err != nil || result.SelectedModel != "idle" || strings.Contains(result.Reasoning, "load=unknown_pd") {
+		t.Fatalf("rejected PD load disabled regular load ranking: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsIgnoresLoadUnknownAfterQualityExclusion(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"pd":   {HealthyPool: true},
+		"busy": {HealthyReplicas: 1, Load: 10},
+		"idle": {HealthyReplicas: 1, Load: 0},
+	})
+	s.config.Weights = MultiFactorWeights{Quality: 1, Load: 1}
+	s.config.QualityIndex = testIntelligenceIndex
+	s.config.QualityOnMissing = config.QualityEvidenceOnMissingExclude
+	s.InitializeFromConfig(map[string]config.ModelParams{
+		"busy": modelParamsWithTestQuality(.9),
+		"idle": modelParamsWithTestQuality(.9),
+	})
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("pd", "busy", "idle")})
+	if err != nil || result.SelectedModel != "idle" || strings.Contains(result.Reasoning, "load=unknown_pd") {
+		t.Fatalf("quality-excluded PD load disabled regular load ranking: %+v %v", result, err)
+	}
+}
+
 func TestRuntimeMetricsFailureIsExplicitAndDoesNotSwallowCancellation(t *testing.T) {
 	s := runtimeSelector(nil)
 	s.config.RuntimeMetrics = metricsSourceFunc(func(context.Context) (runtimemetrics.Snapshot, error) {

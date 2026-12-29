@@ -244,6 +244,13 @@ providers:
       prompt_cache:
         automatic: true
         ttl: 5m
+        # While the client runs tools, read the prompt again shortly before
+        # the provider drops it, up to max_reads times after one answer (4 by
+        # default), when at least min_prompt_tokens of it are cached (20000).
+        keep_warm:
+          enabled: true
+          max_reads: 4
+          min_prompt_tokens: 20000
       backend_refs:
         - name: large-primary
           provider: anthropic-compatible
@@ -2272,6 +2279,15 @@ recipes:
             rung: 1
         retention:
           move: up
+        # Once two tool turns of the instruction's loop have edited the work
+        # and something ran since, the rest of the loop goes to a cheaper model
+        # of the decision, no sooner than after_tool_turns tool turns, and comes
+        # back once when return_after_failures results in a row fail there (0
+        # never returns).
+        handoff:
+          to: qwen3-8b
+          after_tool_turns: 10
+          return_after_failures: 3
         # What an instruction this decision matches is worth to the session
         # policy when solved first time; without it, the policy's value_usd.
         # fresh_gate turns the session policy's fresh gate on for the
