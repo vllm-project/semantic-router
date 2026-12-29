@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import struct
+from contextlib import nullcontext
 from dataclasses import dataclass
 from itertools import chain
 
 import torch
 
 from ..models.branch import Branches, Context
+from ..models.branch_lora import Route
 from ..models.muse_glimmer import MuseGlimmerBackbone
 
 _HEADER = struct.Struct("!4sIII")
 _MAGIC = b"MUS1"
-# Bounds for this CPU codec, independent of scheduler and per-rank memory limits.
+_ROUTED = b"MUS2"
+# Bounds for this host codec, independent of scheduler and per-rank memory limits.
 _MAX_TOKENS = 65_536
 _MAX_BLOCKS = 4_096
-_MAX_BYTES = _HEADER.size + 4 * (_MAX_TOKENS + _MAX_BLOCKS)
+_MAX_BYTES = _HEADER.size + 4 * (_MAX_TOKENS + 2 * _MAX_BLOCKS)
 _ID_LIMIT = 1 << 32
 
 
@@ -27,6 +30,8 @@ class MuseInput:
     prefix: tuple[int, ...]
     blocks: tuple[tuple[int, ...], ...]
     context_length: int = 0
+    # One-based adapter indices in the agreed plan. Zero leaves a block plain.
+    routes: tuple[int, ...] = ()
 
     max_tokens = _MAX_TOKENS
     max_blocks = _MAX_BLOCKS
@@ -42,6 +47,9 @@ class MuseInput:
             or not isinstance(self.blocks, tuple)
             or not 0 < len(self.blocks) <= _MAX_BLOCKS
             or any(not isinstance(b, tuple) or not b for b in self.blocks)
+            or not isinstance(self.routes, tuple)
+            or (self.routes and len(self.routes) != len(self.blocks))
+            or any(type(r) is not int or not 0 <= r < _ID_LIMIT for r in self.routes)
             or type(self.context_length) is not int
             or self.context_length < 0
             or bool(self.prefix) == bool(self.context_length)
@@ -56,18 +64,27 @@ class MuseInput:
     def to_bytes(self) -> bytes:
         self.validate(_ID_LIMIT)
         header = _HEADER.pack(
-            _MAGIC, self.context_length, len(self.prefix), len(self.blocks)
+            _ROUTED if self.routes else _MAGIC,
+            self.context_length,
+            len(self.prefix),
+            len(self.blocks),
         )
-        words = chain(map(len, self.blocks), self.prefix, *self.blocks)
-        return header + struct.pack(f"!{len(self.blocks) + self.token_count}I", *words)
+        words = chain(map(len, self.blocks), self.routes, self.prefix, *self.blocks)
+        n = len(self.blocks) + len(self.routes) + self.token_count
+        return header + struct.pack(f"!{n}I", *words)
 
     @classmethod
     def from_bytes(cls, data: bytes) -> MuseInput:
         if not _HEADER.size <= len(data) <= _MAX_BYTES:
             raise ValueError("invalid Muse payload length")
         magic, kept, prefix, count = _HEADER.unpack_from(data)
-        offset = _HEADER.size + 4 * count
-        if magic != _MAGIC or not 0 < count <= _MAX_BLOCKS or offset > len(data):
+        end = _HEADER.size + 4 * count
+        offset = end + (4 * count if magic == _ROUTED else 0)
+        if (
+            magic not in (_MAGIC, _ROUTED)
+            or not 0 < count <= _MAX_BLOCKS
+            or offset > len(data)
+        ):
             raise ValueError("invalid Muse payload header")
         lengths = struct.unpack_from(f"!{count}I", data, _HEADER.size)
         total = prefix + sum(lengths)
@@ -83,16 +100,42 @@ class MuseInput:
         for length in lengths:
             blocks.append(ids[start : start + length])
             start += length
-        result = cls(ids[:prefix], tuple(blocks), kept)
+        routes = struct.unpack_from(f"!{count}I", data, end) if end != offset else ()
+        result = cls(ids[:prefix], tuple(blocks), kept, routes)
         result.validate(_ID_LIMIT)
         return result
 
+    def adapter_rows(
+        self, names: tuple[str, ...], device: torch.device
+    ) -> dict[str, torch.Tensor]:
+        # A resumed prefix contributes no physical rows to this forward.
+        if not self.routes:
+            return {}
+        rows: dict[str, list[int]] = {}
+        start = len(self.prefix)
+        for route, block in zip(self.routes, self.blocks, strict=True):
+            end = start + len(block)
+            if route:
+                rows.setdefault(names[route - 1], []).extend(range(start, end))
+            start = end
+        return {
+            name: torch.tensor(indices, device=device) for name, indices in rows.items()
+        }
+
     @torch.no_grad()
     def forward(
-        self, model: MuseGlimmerBackbone, *, context: object | None, save: bool
+        self,
+        model: MuseGlimmerBackbone,
+        *,
+        context: object | None,
+        save: bool,
+        route: Route | None = None,
+        names: tuple[str, ...] = (),
     ) -> tuple[torch.Tensor, Context | None]:
         """Return the last hidden row of each block and any *new* prefix KV."""
         self.validate(model.embed_tokens.num_embeddings)
+        if self.routes and (route is None or max(self.routes) > len(names)):
+            raise ValueError("unbound Muse adapter route")
         contexts: list[Context] = []
         if self.context_length:
             if (
@@ -126,12 +169,18 @@ class MuseInput:
         ids = list(chain(self.prefix, *self.blocks))
         embeds = model.embed(torch.tensor([ids], device=device))
         pending = model.new_context(prefix, prefix, embeds.dtype) if save else None
-        hidden = model.forward_branches(
-            embeds,
-            torch.tensor([positions], device=device),
-            branches,
-            rows=branches.last,
-            contexts=contexts,
-            keep=[pending] if pending is not None else [],
+        routing = (
+            route.on(self.adapter_rows(names, device), self.token_count)
+            if route is not None
+            else nullcontext()
         )
+        with routing:
+            hidden = model.forward_branches(
+                embeds,
+                torch.tensor([positions], device=device),
+                branches,
+                rows=branches.last,
+                contexts=contexts,
+                keep=[pending] if pending is not None else [],
+            )
         return hidden[0].float(), pending

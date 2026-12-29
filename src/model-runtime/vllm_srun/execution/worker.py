@@ -1,4 +1,4 @@
-"""One CPU worker. No request parsing, scheduling or collective decisions here."""
+"""One replica member. No request parsing, scheduling or collective decisions here."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any, Protocol
 from ..distributed.groups import cpu_group
 from ..distributed.topology import Replica
 from ..supervision.group import recv_frame, send_frame
-from .bootstrap import Admission, StagedLoad
+from .bootstrap import Admission, Loaded, StagedLoad
 from .payload import Rows, pack_rows
 from .protocol import Access, Frame, Phase, ProtocolError, RankStep, Words
 
@@ -79,9 +79,9 @@ class Worker:
         payload = b""
         if not active and phase == Phase.CLEAR:
             self.states.clear()
-        elif not active and phase == Phase.TRAFFIC:
+        elif not active and phase in (Phase.TRAFFIC, Phase.MEMORY):
             if self.states:
-                raise ProtocolError("unreleased reference state")
+                raise ProtocolError("unreleased worker state")
         elif not active and phase in (Phase.PROBE, Phase.DROP):
             if len(data) != _PAIR or min(data) <= 0:
                 raise ProtocolError("invalid probe")
@@ -168,7 +168,16 @@ def worker_main(
     timeout: float,
     factory: RunnerFactory | StagedLoad,
 ) -> None:
-    with cpu_group(replica, rank, rendezvous, timeout) as group:
+    backend = factory.backend if isinstance(factory, StagedLoad) else None
+    if backend is not None:
+        for phase in (Phase.DISCOVER, Phase.CONNECT):
+            if Frame.decode(recv_frame(sock), replica, rank) != Frame(0, phase):
+                raise ProtocolError("invalid placement handshake")
+            words = backend.discover(replica, rank) if phase == Phase.DISCOVER else ()
+            send_frame(sock, Frame(0, phase, words).encode(replica, rank, reply=True))
+    open_group = cpu_group if backend is None else backend.open
+    loaded: Loaded | None = None
+    with open_group(replica, rank, rendezvous, timeout) as group:
         output = rank == replica.output_rank
         if isinstance(factory, StagedLoad):
             loaded = factory.activate(sock, replica, rank, group)
@@ -182,4 +191,9 @@ def worker_main(
                 return
             command = Frame.decode(raw, replica, rank)
             reply = worker.accept(command)
+            if command.phase == Phase.MEMORY:
+                if loaded is None or loaded.memory is None:
+                    raise ProtocolError("worker has no memory reporter")
+                stats = loaded.memory(worker.states)
+                reply = Frame(reply.seq, reply.phase, stats.words())
             send_frame(sock, reply.encode(replica, rank, reply=True))

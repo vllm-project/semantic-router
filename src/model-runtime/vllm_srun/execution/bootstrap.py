@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import socket
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from contextlib import AbstractContextManager
+from dataclasses import astuple, dataclass
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ..distributed.topology import Replica
 from ..supervision.group import recv_frame, send_frame
@@ -17,11 +18,63 @@ if TYPE_CHECKING:
 Admission = Callable[[RankStep, Mapping[tuple[int, int], object]], bool]
 
 
+class DeviceGroup(Protocol):
+    @property
+    def accelerator(self) -> str: ...
+
+    @property
+    def devices(self) -> tuple[int, ...]: ...
+
+    def discover(self, replica: Replica, rank: int) -> Words: ...
+
+    def open(
+        self, replica: Replica, rank: int, rendezvous: str, timeout: float
+    ) -> AbstractContextManager[Any]: ...
+
+
+@dataclass(frozen=True)
+class RankMemory:
+    """Worker-side allocator peaks and the most recent live state, in bytes."""
+
+    rank: int
+    device: int
+    weight_bytes: int
+    initialized_bytes: int
+    loaded_bytes: int
+    peak_allocated: int
+    peak_reserved: int
+    peak_kv_bytes: int
+    live_kv_bytes: int
+
+    def words(self) -> Words:
+        return astuple(self)
+
+    @classmethod
+    def parse(cls, data: Words, rank: int, device: int) -> RankMemory:
+        if (
+            len(data) != len(cls.__annotations__)
+            or min(data) < 0
+            or data[:2] != (rank, device)
+        ):
+            raise ProtocolError("invalid worker memory report")
+        report = cls(*data)
+        if not (
+            report.weight_bytes
+            <= report.loaded_bytes
+            <= report.peak_allocated
+            <= report.peak_reserved
+            and report.live_kv_bytes <= report.peak_kv_bytes
+        ):
+            raise ProtocolError("inconsistent worker memory peaks")
+        return report
+
+
 @dataclass(frozen=True)
 class Loaded:
     runner: RankRunner
     receipt: Words
     admits: Admission
+    memory: Callable[[Mapping[tuple[int, int], object]], RankMemory] | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +92,7 @@ class StagedLoad:
     receipts: tuple[Words, ...]
     precision: str
     max_batch_rows: int
+    backend: DeviceGroup | None = None
 
     def activate(
         self, sock: socket.socket, replica: Replica, rank: int, group: Any

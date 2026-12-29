@@ -42,6 +42,9 @@ class Phase(IntEnum):
     DROP = 9
     INSPECT = 10
     LOAD = 11
+    MEMORY = 12
+    DISCOVER = 13
+    CONNECT = 14
 
 
 class Access(IntEnum):

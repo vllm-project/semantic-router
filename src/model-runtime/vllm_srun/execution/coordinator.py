@@ -8,9 +8,10 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Protocol
 
+from ..distributed.ownership import DeviceClaim
 from ..distributed.topology import Replica
 from ..plugins.execution import BatchRejectedError
-from .bootstrap import StagedLoad
+from .bootstrap import RankMemory, StagedLoad
 from .payload import RowValue, unpack_rows
 from .protocol import Access, Frame, Phase, ProtocolError, RankStep, Words, stale
 from .steps import Step, StepResult, execute_ordered
@@ -47,6 +48,7 @@ class Coordinator:
         self.seq = 0
         self.deadline = 0.0
         self.capacity = 0
+        self.claim = DeviceClaim()
         self.pending = False
 
     def _frames(
@@ -83,6 +85,13 @@ class Coordinator:
     def start(self, deadline: float, load: StagedLoad | None = None) -> None:
         self.deadline = deadline
         if load is not None:
+            if load.backend is not None:
+                self.claim.acquire(
+                    load.backend.accelerator,
+                    load.backend.devices,
+                    self._exchange(Phase.DISCOVER),
+                )
+                self._ack(Phase.CONNECT)
             if tuple(self._exchange(Phase.INSPECT)) != load.identities:
                 raise ProtocolError("inconsistent shard plans")
             if tuple(self._exchange(Phase.LOAD)) != load.receipts:
@@ -96,6 +105,15 @@ class Coordinator:
         self.seq += 1
         self.deadline = time.monotonic() + self.timeout
         self._ack(phase)
+
+    def memory_stats(self, devices: tuple[int, ...]) -> tuple[RankMemory, ...]:
+        self.seq += 1
+        self.deadline = time.monotonic() + self.timeout
+        reports = self._exchange(Phase.MEMORY)
+        return tuple(
+            RankMemory.parse(data, rank, devices[rank])
+            for rank, data in enumerate(reports)
+        )
 
     def begin_traffic(self) -> None:
         self._barrier(Phase.TRAFFIC)
