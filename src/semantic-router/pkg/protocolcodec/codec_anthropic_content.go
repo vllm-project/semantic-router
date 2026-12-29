@@ -292,7 +292,7 @@ func decodeAnthropicTypedContent(
 		}
 		return llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: block.Thinking, Signature: block.Signature,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinkingScope(policy),
 		}, nil
 	case "redacted_thinking":
 		// The data is opaque continuity state. Carry it verbatim in Signature
@@ -321,6 +321,14 @@ func decodeAnthropicTypedContent(
 	default:
 		return llmprotocol.Content{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic content type "+strconv.Quote(typeName)+" is unsupported", nil)
 	}
+}
+
+// thinkingScope is what a thinking block holds.
+func thinkingScope(policy llmprotocol.Policy) llmprotocol.ReasoningScope {
+	if policy.SummarizedThinking {
+		return llmprotocol.ReasoningScopeSummary
+	}
+	return llmprotocol.ReasoningScopeText
 }
 
 func decodeAnthropicCacheControl(cache *anthropicCacheControlWire) *llmprotocol.CacheDirective {
@@ -505,17 +513,11 @@ func anthropicRequestDiagnostics(request llmprotocol.Request, policy llmprotocol
 	if request.PromptCacheRetention != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "prompt_cache_retention", "Messages has no prompt-cache retention setting")
 	}
-	if request.ReasoningSummary != "" {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.summary", "Messages cannot request a reasoning summary")
-	}
 	if request.ReasoningContext != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Messages cannot choose which turns' reasoning a model reads")
 	}
 	if llmprotocol.HasParticipantNames(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Messages has no participant names")
-	}
-	if hasMessagePhases(request) {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "input.phase", "Messages has no message phases")
 	}
 	if err := appendAnthropicContentDiagnostics(&diagnostics, request, policy); err != nil {
 		return diagnostics, err

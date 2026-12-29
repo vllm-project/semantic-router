@@ -168,7 +168,7 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | 严格 JSON Schema 输出 | 支持 | 支持 | 支持 |
 | 非流式和流式响应 | 支持 | 支持 | 支持 |
 | 推理内容和推理强度 | 支持，签名的 thinking 块仅在选择启用时 | 支持，签名的 thinking 块仅在选择启用时 | 支持 |
-| 推理摘要请求（`reasoning.summary`） | 不转发；报告为 `dropped` | 支持；如果提供方用 `chat_template_kwargs` 控制推理，则报告为 `dropped` | 不转发；报告为 `dropped` |
+| 推理摘要请求（`reasoning.summary`） | 不转发，因为后端无需请求就会返回推理 | 支持；如果提供方用 `chat_template_kwargs` 控制推理，则报告为 `dropped` | 以 [`thinking.display`](#what-a-client-sees-of-the-reasoning) 支持 |
 | 不带 schema 的 JSON 对象模式 | 支持 | 支持 | 不支持 |
 | 音频输入 | 支持 | 不支持 | 不支持 |
 | 托管的图像生成生命周期 | 不支持 | 支持 | 不支持 |
@@ -265,7 +265,7 @@ Messages 客户端经由 `anthropic` 后端流式读取推理时，仍按后端�
 | --- | --- |
 | `thinking.type: adaptive` | 应用后端模型的默认推理行为；保留 `output_config.effort`。 |
 | `thinking.display: omitted` | 从翻译后的响应中移除推理内容，包括流式输出。输出上限被推理用尽的回答会以没有内容块和 `max_tokens` 停止原因返回，无论非流式还是流式。 |
-| `thinking.display: summarized` 或 `updates`（Claude Code 会发送这些值） | 后端的推理以 thinking 形式返回，与不设置 display 时相同，因为 Router 无法对它做摘要。当模型有推理家族且决策没有关闭推理时，`x-vsr-warnings` 为 `thinking.display` 报告一条 `approximated` 诊断。 |
+| `thinking.display: summarized` 或 `updates`（Claude Code 会发送这些值） | Router [向 Responses 后端请求摘要](#what-a-client-sees-of-the-reasoning)；Chat Completions 后端无需请求就会返回推理。两者都以 thinking 形式返回。 |
 | `thinking.block_binding` | 省略，因为只有 Anthropic 会把 thinking 与它所在的对话绑定。`x-vsr-warnings` 为 `thinking.block_binding` 报告一条 `dropped` 诊断。 |
 | `thinking.type: disabled` | 需要配置的推理家族和有效的后端推理关闭控制。无论决策如何选择，后端都在关闭推理的情况下运行，`x-vsr-trace` 的 `reasoning` 成员为 `off`。 |
 | `keep: all` 的 `context_management` 编辑 `clear_thinking_20251015` | 被省略，因为它没有效果。会改变历史的编辑会被拒绝。 |
@@ -681,12 +681,27 @@ Router 把 Chat 的 `reasoning_budget_tokens` 映射为 vLLM 的 `thinking_token
 
 在 `global.router.allow_lossy_translation` 中列出 `reasoning_budget_tokens` 时，非 vLLM 的 Chat 请求会不带预算发送，并在 `x-vsr-warnings` 中报告一条 `dropped` 诊断。Router 保留 `reasoning_effort` 和其他请求字段。如果源请求使用了 `thinking.type: enabled`，移除预算后适用提供方的默认推理行为。Anthropic Messages 请求被路由到非 vLLM 的 Chat 提供方时同样如此。
 
-### Chat 推理展示 {#chat-reasoning-display}
+### 客户端能看到的推理 {#what-a-client-sees-of-the-reasoning}
 
-Chat 客户端可以用 `reasoning_display`（即 Anthropic 的 thinking display：`summarized` 或 `omitted`）要求查看模型的推理过程。这是一项偏好，而不是硬性要求：
+除非请求要求摘要，Claude 和 GPT 模型不会返回任何推理内容。每种 API 都有自己的说法，Router 会把客户端的意愿换成后端 API 的说法：
 
-- Messages 后端以 `thinking.display` 收到它；请求没有设置预算时还会启用自适应 thinking，因此 Claude 模型会返回其 thinking，Chat 客户端以 `reasoning_content` 读取。
-- Chat 或 Responses 后端没有展示控制，收到的请求不带这一项，因此决策的候选保持不变，与 Anthropic Messages 客户端的 `thinking.display` 相同。
+| 客户端 | 它的意愿 |
+| --- | --- |
+| Messages | `thinking.display: summarized`，或 Claude Code 发送的 `updates` |
+| Responses | `reasoning.summary: auto`、`concise` 或 `detailed`；Codex 和 GitHub Copilot CLI 发送 `auto` |
+| Chat Completions | `reasoning_display: summarized`，这是 Router 自己的字段 |
+
+| 后端 | Router 发送的内容 | 返回的内容 |
+| --- | --- | --- |
+| Responses | `reasoning.summary: auto`，或 Responses 客户端自己的值 | 摘要 |
+| Messages | `thinking.display: summarized`，或 Messages 客户端自己的值 | 摘要 |
+| Chat Completions | 无，因为该 API 无法请求 | 模型自行返回的内容 |
+
+Messages 客户端以 thinking 读取它，Chat 客户端以 `reasoning_content` 读取。Responses 客户端在推理条目的 `summary` 中读到摘要，Codex 会显示它；其他推理则在 `content` 中，Codex 会隐藏它。
+
+- **向哪些模型请求。** 有推理家族、并且在这次请求中进行推理的模型；决策或客户端关闭推理时不请求。对 Messages API 上的模型，只有其家族具有 `adaptive` 模式时才请求。默认就会思考的 Claude 模型此时会随 display 收到 `thinking.type: adaptive`；只在被要求时才思考的模型不会因此被要求思考。
+- **这是一项偏好。** 不会因为它而跳过任何模型；每个回退候选都按自己 API 的说法收到请求，影子模型不会收到。后端无需请求时没有警告。设为 `omitted` 或没有提出意愿时，什么也不请求。
+- **拒绝它的后端。** OpenAI 不向未经验证的组织提供摘要，并返回 400。这样的后端会再收到一次不带该意愿的相同请求，此后不再向它请求。`x-vsr-warnings` 把该意愿报告为 `dropped`，日志记为 `reasoning_summary_refused`。在 Envoy 之后，那第一个请求会失败。
 
 ### Responses 状态、自定义工具和详略程度 {#responses-state-custom-tools-and-verbosity}
 
@@ -699,7 +714,7 @@ Chat 客户端可以用 `reasoning_display`（即 Anthropic 的 thinking display
 - **详略程度。** Responses 的 `text.verbosity` 映射为 Chat 的 `verbosity` 字段。Messages 没有对应字段，因此 Router 会丢弃这一提示，并在 `x-vsr-warnings` 中报告 `text.verbosity`。
 - **响应对象。** 响应对象（非流式，以及每个流式 `response.*` 事件中的）按客户端发送的原样重复请求的 `instructions`、`tools`、`tool_choice`、`parallel_tool_calls`、`max_output_tokens`、`temperature`、`top_p`、`text`、`reasoning`、`metadata`、`truncation`、`user` 和 `prompt_cache_key`，无论路由为后端做了什么改动。请求省略或设为 `null` 的成员保持其默认值。`created_at` 是后端的创建时间；后端没有报告时（Messages 后端就不报告）为 Router 的时间。当输出上限结束回答时，其消息条目为 `incomplete`，体现在 `response.output_item.done` 和终止响应中。
 - **流式条目。** 流在下一个输出条目开始之前关闭当前条目，与 OpenAI 的流相同：条目的 `response.output_text.done` 或 `response.reasoning_text.done`、它的 `response.content_part.done` 和 `response.output_item.done` 都出现在下一个 `response.output_item.added` 之前，`response.completed` 或 `response.incomplete` 包含每个条目。Chat Completions 后端只在其流结束时才结束各个输出，因此当后端转向另一个条目时，Router 会关闭当前条目：从推理转到回答、从回答转到函数调用、从一个调用转到下一个。参数尚未构成 JSON 对象的函数调用会保持打开，直到构成为止，因此交错输出多个调用的后端仍能以流式发送它们；回到已关闭条目的内容（例如在其后的推理之后出现的回答文本）会进入同类的新条目。Responses 和 Messages 后端自己结束每个条目，并保持其顺序。
-- **推理文本。** 推理文本是其推理条目的一个内容部分：无论后端是什么格式，带有 `reasoning_text` 部分的 `response.content_part.added` 和 `response.content_part.done` 都包围着它的 `response.reasoning_text.delta` 和 `response.reasoning_text.done` 事件。推理摘要保留自己的 `response.reasoning_summary_part.added` 和 `response.reasoning_summary_part.done` 事件。
+- **推理文本。** 推理文本是其推理条目的一个内容部分：无论后端是什么格式，带有 `reasoning_text` 部分的 `response.content_part.added` 和 `response.content_part.done` 都包围着它的 `response.reasoning_text.delta` 和 `response.reasoning_text.done` 事件。推理摘要（包括 Claude 模型的）有自己的 `response.reasoning_summary_part.added` 和 `response.reasoning_summary_part.done` 事件。
 
 ### 结构化输出与工具 {#structured-output-with-tools}
 
@@ -827,7 +842,7 @@ Codex CLI 使用 Responses 端点，并发送多个兼容性字段。Router 的�
 | `client_metadata` | 接受但不转发，因为它携带的是 Codex 遥测数据，而不是模型输入。 |
 | `input[].internal_chat_message_metadata_passthrough` | 接受但不转发。Codex CLI 0.163 把它附加到每条输入消息上，以记录该消息携带了哪些指令；它是客户端元数据，而不是模型输入。 |
 | `text.verbosity` | 转发给 `responses` 后端，对 `openai` Chat 后端映射为 `verbosity`，对 `anthropic` Messages 后端报告为 `dropped`。只接受 `low`、`medium` 和 `high`。 |
-| 助手消息上的 `phase` | OpenAI 把它的消息标记为 `commentary`（工具调用之间的文本）或 `final_answer`，Codex CLI 会随历史把这些标记发回。Responses 客户端会收到 `responses` 后端发送的标记，无论是非流式还是流式，包括只在 `output_item.done` 上发送的标记；`previous_response_id` 轮次会把存储的标记发回。如果 `output_item.done` 改变了 `output_item.added` 携带的标记，客户端和存储的回答会使用 `output_item.done` 的标记。`responses` 后端会收到客户端发送的标记。Chat 或 Messages 客户端无法发送标记，因此对 OpenAI 以及列出 `reasoning_continuity` 的模型，Router 会自行设置：工具调用旁的文本为 `commentary`，其他为 `final_answer`。Chat Completions 和 Messages 没有这种标记：路由到 `openai` Chat 或 `anthropic` 后端时会省略它，并把 `input.phase` 报告为 `dropped`；Chat 或 Messages 客户端收到的回答不带它。只接受 `commentary` 和 `final_answer`；其他值以 `invalid_input_phase` 失败，用户、系统或开发者消息上的标记以 `unsupported_input_phase` 失败。 |
+| 助手消息上的 `phase` | OpenAI 把它的消息标记为 `commentary`（工具调用之间的文本）或 `final_answer`，Codex CLI 会随历史把这些标记发回。Responses 客户端会收到 `responses` 后端发送的标记，无论是非流式还是流式，包括只在 `output_item.done` 上发送的标记；`previous_response_id` 轮次会把存储的标记发回。如果 `output_item.done` 改变了 `output_item.added` 携带的标记，客户端和存储的回答会使用 `output_item.done` 的标记。`responses` 后端会收到客户端发送的标记。Chat 或 Messages 客户端无法发送标记，因此对 OpenAI 以及列出 `reasoning_continuity` 的模型，Router 会自行设置：工具调用旁的文本为 `commentary`，其他为 `final_answer`。Chat Completions 和 Messages 没有这种标记：路由到 `openai` Chat 或 `anthropic` 后端时会省略它，且不发出警告，因为只有 GPT 会读取它；Chat 或 Messages 客户端收到的回答不带它。只接受 `commentary` 和 `final_answer`；其他值以 `invalid_input_phase` 失败，用户、系统或开发者消息上的标记以 `unsupported_input_phase` 失败。 |
 | `strict: false` 的 `text.format` | Codex CLI 的 Approve for me 评审以这种方式请求其回答，所用的 schema 只要求部分属性。带着该标志转发给 `openai` 和 `responses` 后端。Messages 总是强制执行输出 schema，因此 `anthropic` 后端收到不带该标志的 schema，`x-vsr-warnings` 把 `output_format.strict` 报告为 `approximated`。Chat 的 `response_format` 同样如此。 |
 | 省略的 `max_output_tokens` | Codex CLI 不发送输出上限，因此路由到 `anthropic` 后端时会如上文所述得到 `max_tokens: 4096`。推理模型可能在作答之前就把它全部用完，Codex CLI 会把这报告为 `Incomplete response returned, reason: max_output_tokens`。请在把 Codex CLI 发往 `anthropic` 后端的决策上设置正整数的 `request_params.default_max_tokens`。 |
 
@@ -841,7 +856,7 @@ Codex 把其历史的每一步作为单独的条目发送：推理、助手消�
 
 如果每个条目发送一条消息，vLLM 等后端会把每个条目渲染为单独的轮次。模型看到以文本结尾、却没有调用的轮次，就可能以同样的方式结束自己的轮次，从而结束 Codex 的运行。
 
-- **推理摘要。** Router 把 `reasoning.summary` 转发给 Responses 后端。Chat Completions 或 Messages 后端无法请求摘要，因此 Router 接受该轮次，并在 `x-vsr-warnings` 中报告被丢弃的设置。
+- **推理摘要。** Codex 会显示模型推理的摘要。Router 会[向 Responses 或 Messages 后端请求它](#what-a-client-sees-of-the-reasoning)。Chat Completions 后端的推理不是摘要：设置 `show_raw_agent_reasoning = true` 后 Codex 才会显示它。
 - **不支持：** 托管的网页搜索。请在指向 Router 的 Codex `config.toml` 中关闭它：
 
 ```toml

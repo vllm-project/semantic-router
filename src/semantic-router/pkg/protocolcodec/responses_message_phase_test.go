@@ -207,14 +207,16 @@ func TestResponsesHistoryPhaseReachesAResponsesBackend(t *testing.T) {
 	requireNoDiagnosticField(t, reencoded.Diagnostics, "input.phase")
 }
 
-func TestResponsesHistoryPhaseIsDroppedForOtherBackends(t *testing.T) {
+// Only a GPT reads the label. Another model lacks nothing without it, and the client
+// brings it back to the GPT.
+func TestResponsesHistoryPhaseIsLeftOutForOtherBackends(t *testing.T) {
 	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
 		t.Run(string(target), func(t *testing.T) {
 			translated, err := NewBuiltinEngine().TranslateRequest(llmprotocol.OpenAIResponsesV1, target, []byte(phasedResponsesHistory), nil)
 			require.NoError(t, err)
 			require.NotContains(t, string(translated.Body), "phase")
 			require.Contains(t, string(translated.Body), "Four.")
-			requireDroppedField(t, translated.Diagnostics, "input.phase")
+			requireNoDiagnosticField(t, translated.Diagnostics, "input.phase")
 		})
 	}
 }
