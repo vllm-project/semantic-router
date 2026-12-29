@@ -15,7 +15,9 @@ from ..plugins.base import ItemT
 from ..plugins.binding import ExecutionReport
 from ..plugins.execution import BatchInput, RunControl
 from ..supervision.group import GroupSupervisor
+from .bootstrap import StagedLoad
 from .coordinator import Coordinator, ReservationError, Work
+from .payload import RowValue
 from .protocol import MAX_ROWS
 from .steps import Step
 from .worker import RunnerFactory, worker_main
@@ -27,7 +29,7 @@ class WorkerGroupExecutor(Generic[ItemT]):
     def __init__(
         self,
         plan: Callable[[BatchInput[ItemT]], Generator[Step[Work], int | None, None]],
-        runner: RunnerFactory,
+        runner: RunnerFactory | StagedLoad,
         *,
         replica_id: int,
         size: int,
@@ -58,6 +60,8 @@ class WorkerGroupExecutor(Generic[ItemT]):
 
     @property
     def max_batch_rows(self) -> int:
+        if isinstance(self._runner, StagedLoad):
+            return min(self._runner.max_batch_rows, MAX_ROWS)
         return MAX_ROWS
 
     def set_failure_handler(self, handler: Callable[[Exception], None]) -> None:
@@ -101,8 +105,10 @@ class WorkerGroupExecutor(Generic[ItemT]):
     ) -> ExecutionReport:
         if self._closed or self._directory is not None or self._failure is not None:
             raise RuntimeError("worker group cannot be restarted")
-        if accelerator != "cpu" or precision != "int64":
-            raise ValueError("this worker backend supports CPU int64 only")
+        load = self._runner if isinstance(self._runner, StagedLoad) else None
+        expected = load.precision if load is not None else "int64"
+        if accelerator != "cpu" or precision != expected:
+            raise ValueError(f"this worker backend supports CPU {expected} only")
         deadline = time.monotonic() + self._startup_timeout
         self._directory = tempfile.TemporaryDirectory(prefix="srun-replica-")
         url = (Path(self._directory.name).absolute() / "store").as_uri()
@@ -121,7 +127,7 @@ class WorkerGroupExecutor(Generic[ItemT]):
                 ],
                 deadline,
             )
-            self._control.start(deadline)
+            self._control.start(deadline, load)
             self.check_alive()
         except BaseException as exc:
             self._abort(exc)
@@ -140,7 +146,7 @@ class WorkerGroupExecutor(Generic[ItemT]):
             self._abort(exc)
             raise
 
-    def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[int]:
+    def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[RowValue]:
         self.check_alive()
         if control.nested or batch.shared_prefix:
             raise ValueError("nested or shared forwards are unsupported by CPU workers")
@@ -150,7 +156,7 @@ class WorkerGroupExecutor(Generic[ItemT]):
             raise RuntimeError("concurrent dispatch on one replica")
         try:
 
-            def execute() -> list[int]:
+            def execute() -> list[RowValue]:
                 return self._control.execute(len(batch.items), self._plan(batch))
 
             result = control.wrap(execute)()

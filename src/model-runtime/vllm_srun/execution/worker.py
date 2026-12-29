@@ -10,6 +10,8 @@ from typing import Any, Protocol
 from ..distributed.groups import cpu_group
 from ..distributed.topology import Replica
 from ..supervision.group import recv_frame, send_frame
+from .bootstrap import Admission, StagedLoad
+from .payload import Rows, pack_rows
 from .protocol import Access, Frame, Phase, ProtocolError, RankStep, Words
 
 _PAIR = 2
@@ -17,7 +19,7 @@ _PAIR = 2
 
 @dataclass(frozen=True)
 class Completion:
-    rows: tuple[tuple[int, int], ...] = ()
+    rows: Rows = ()
     feedback: int | None = None
     state: object | None = None
 
@@ -43,7 +45,10 @@ RunnerFactory = Callable[[Replica, int, Any], RankRunner]
 class Worker:
     """One batch owns the state table. Only COMMIT makes staged values visible."""
 
-    def __init__(self, runner: RankRunner, *, output: bool) -> None:
+    def __init__(
+        self, runner: RankRunner, *, output: bool, admits: Admission | None = None
+    ) -> None:
+        self.admits = admits
         self.runner = runner
         self.output = output
         self.states: dict[tuple[int, int], object] = {}
@@ -56,6 +61,8 @@ class Worker:
 
     def accept(self, frame: Frame) -> Frame:
         seq, phase, data = frame.seq, frame.phase, frame.data
+        if frame.payload and phase != Phase.PREPARE:
+            raise ProtocolError("unexpected worker payload")
         if self.phase is None:
             if seq != 0 or phase != Phase.START or data:
                 raise ProtocolError("missing worker handshake")
@@ -69,6 +76,7 @@ class Worker:
             raise ProtocolError("unexpected worker sequence")
         self.seq = seq
         reply: Words = ()
+        payload = b""
         if not active and phase == Phase.CLEAR:
             self.states.clear()
         elif not active and phase == Phase.TRAFFIC:
@@ -84,11 +92,11 @@ class Worker:
                 self.pinned = ref
                 reply = (int(ref in self.states),)
         elif phase == Phase.PREPARE and (not active or self.phase == Phase.PROBE):
-            reply = self._prepare(data)
+            reply = self._prepare(data, frame.payload)
         elif phase == Phase.ABORT and self.phase in (Phase.PREPARE, Phase.PROBE):
             self._reset()
         elif phase == Phase.RUN and self.phase == Phase.PREPARE and self.prepared:
-            reply = self._run(self.prepared)
+            reply, payload = self._run(self.prepared)
         elif phase == Phase.COMMIT and self.phase == Phase.RUN and self.prepared:
             step = self.prepared
             key = (step.key, step.version)
@@ -102,7 +110,7 @@ class Worker:
         else:
             raise ProtocolError("invalid worker transition")
         self.phase = phase
-        return Frame(seq, phase, reply)
+        return Frame(seq, phase, reply, payload)
 
     def _reset(self) -> None:
         self.prepared = None
@@ -110,8 +118,8 @@ class Worker:
         self.slots = ()
         self.pinned = None
 
-    def _prepare(self, data: Words) -> Words:
-        step, self.slots = RankStep.unpack(data)
+    def _prepare(self, data: Words, payload: bytes) -> Words:
+        step, self.slots = RankStep.unpack(data, payload)
         key = (step.key, step.version)
         if step.access in (Access.READ, Access.RELEASE):
             if self.pinned != key or key not in self.states:
@@ -121,6 +129,8 @@ class Worker:
         ):
             raise ProtocolError("invalid state reservation")
         if step.units > self.runner.capacity:
+            return (0,)
+        if self.admits is not None and not self.admits(step, self.states):
             return (0,)
         actual = self.runner.prepare(step)
         if actual is None:
@@ -132,7 +142,7 @@ class Worker:
         self.prepared = actual
         return (1, actual.units, *actual.rows)
 
-    def _run(self, step: RankStep) -> Words:
+    def _run(self, step: RankStep) -> tuple[Words, bytes]:
         value = self.states[self.pinned] if self.pinned is not None else None
         result = self.runner.run(step, self.slots, value)
         if (result.state is not None) != (step.access == Access.SAVE):
@@ -143,12 +153,11 @@ class Worker:
         if not self.output:
             if result.rows or result.feedback is not None:
                 raise ProtocolError("only the output rank may return rows or feedback")
-            return ()
-        return (
-            int(result.feedback is not None),
-            0 if result.feedback is None else result.feedback,
-            *(word for pair in result.rows for word in pair),
-        )
+            return (), b""
+        words, payload = pack_rows(result.rows, self.slots, step.width)
+        feedback = result.feedback
+        value_word = 0 if feedback is None else feedback
+        return (int(feedback is not None), value_word, *words), payload
 
 
 def worker_main(
@@ -157,12 +166,15 @@ def worker_main(
     rank: int,
     rendezvous: str,
     timeout: float,
-    factory: RunnerFactory,
+    factory: RunnerFactory | StagedLoad,
 ) -> None:
     with cpu_group(replica, rank, rendezvous, timeout) as group:
-        worker = Worker(
-            factory(replica, rank, group), output=rank == replica.output_rank
-        )
+        output = rank == replica.output_rank
+        if isinstance(factory, StagedLoad):
+            loaded = factory.activate(sock, replica, rank, group)
+            worker = Worker(loaded.runner, output=output, admits=loaded.admits)
+        else:
+            worker = Worker(factory(replica, rank, group), output=output)
         while True:
             try:
                 raw = recv_frame(sock)

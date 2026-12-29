@@ -10,6 +10,8 @@ from typing import Protocol
 
 from ..distributed.topology import Replica
 from ..plugins.execution import BatchRejectedError
+from .bootstrap import StagedLoad
+from .payload import RowValue, unpack_rows
 from .protocol import Access, Frame, Phase, ProtocolError, RankStep, Words, stale
 from .steps import Step, StepResult, execute_ordered
 
@@ -47,14 +49,14 @@ class Coordinator:
         self.capacity = 0
         self.pending = False
 
-    def _exchange(
-        self, phase: Phase, payloads: list[Words] | None = None
-    ) -> list[Words]:
-        if payloads is None:
-            payloads = [()] * self.replica.size
+    def _frames(
+        self, phase: Phase, controls: list[Words] | None = None, payload: bytes = b""
+    ) -> list[Frame]:
+        if controls is None:
+            controls = [()] * self.replica.size
         messages = [
-            Frame(self.seq, phase, data).encode(self.replica, rank)
-            for rank, data in enumerate(payloads)
+            Frame(self.seq, phase, data, payload).encode(self.replica, rank)
+            for rank, data in enumerate(controls)
         ]
         replies = self.channel.exchange(
             messages, self.deadline, discard=partial(stale, replica=self.replica)
@@ -66,15 +68,25 @@ class Coordinator:
             frame = Frame.decode(raw, self.replica, rank, reply=True)
             if (frame.seq, frame.phase) != (self.seq, phase):
                 raise ProtocolError("out-of-order worker acknowledgement")
-            result.append(frame.data)
+            result.append(frame)
         return result
+
+    def _exchange(
+        self, phase: Phase, controls: list[Words] | None = None, payload: bytes = b""
+    ) -> list[Words]:
+        return [f.data for f in self._frames(phase, controls, payload)]
 
     def _ack(self, phase: Phase) -> None:
         if any(self._exchange(phase)):
             raise ProtocolError("unexpected acknowledgement payload")
 
-    def start(self, deadline: float) -> None:
+    def start(self, deadline: float, load: StagedLoad | None = None) -> None:
         self.deadline = deadline
+        if load is not None:
+            if tuple(self._exchange(Phase.INSPECT)) != load.identities:
+                raise ProtocolError("inconsistent shard plans")
+            if tuple(self._exchange(Phase.LOAD)) != load.receipts:
+                raise ProtocolError("incomplete shard loading")
         reports = self._exchange(Phase.START)
         if any(len(r) != 1 or r[0] <= 0 for r in reports):
             raise ProtocolError("invalid worker capacity")
@@ -93,13 +105,17 @@ class Coordinator:
     ) -> RankStep:
         if len(ranks) != self.replica.size:
             raise ProtocolError("expected one input per rank")
+        for rank in ranks:
+            rank.validate(slots)
         first = ranks[0]
-        if recompute and first.access != Access.NONE:
+        if recompute and first.access not in (Access.NONE, Access.SAVE):
             raise ProtocolError("recomputation must be self-contained")
         for rank in ranks[1:]:
             if (
                 rank.operation != first.operation
                 or rank.rows != first.rows
+                or rank.payload != first.payload
+                or rank.width != first.width
                 or rank.access != first.access
                 or (rank.key, rank.version) != (first.key, first.version)
             ):
@@ -107,10 +123,9 @@ class Coordinator:
         # A plan can expand one scheduler item into many rows. Decline before
         # consuming a sequence number or pinning state, including on a retry.
         if not first.fits_frame(slots):
-            for rank in ranks:
-                rank.validate(slots)
             raise ReservationError(
-                "worker step exceeds frame row limit", exceeds_limit=True
+                "worker step exceeds frame row limit or payload budget",
+                exceeds_limit=True,
             )
         return first
 
@@ -127,6 +142,23 @@ class Coordinator:
                 raise ProtocolError("invalid state probe")
             if (0,) in probes:
                 self._ack(Phase.ABORT)
+                fallback = step.payload.recompute
+                if fallback is None:
+                    raise ReservationError(
+                        "missing worker state and no recomputation plan"
+                    )
+                # The old read must not be consumed by a self-contained retry.
+                # A replacement can be staged for subsequent steps.
+                if (
+                    fallback
+                    and fallback[0].access == Access.SAVE
+                    and (
+                        first.access != Access.READ
+                        or fallback[0].key != first.key
+                        or fallback[0].version <= first.version
+                    )
+                ):
+                    raise ProtocolError("invalid replacement state")
                 # Discard a partial hit on *all* members before re-budgeting.
                 self.seq += 1
                 if any(
@@ -135,19 +167,16 @@ class Coordinator:
                     )
                 ):
                     raise ProtocolError("unexpected eviction acknowledgement")
-                fallback = step.payload.recompute
-                if fallback is None:
-                    raise ReservationError(
-                        "missing worker state and no recomputation plan"
-                    )
-                self._validate(fallback, step.slots, recompute=True)
+                retry = self._validate(fallback, step.slots, recompute=True)
+                if retry.width != first.width:
+                    raise ProtocolError("recomputation changed result shape")
                 ranks = fallback
                 self.seq += 1
 
         # The declared peak includes live state, inputs and temporary space.
         # Members may still decline based on their live resource availability.
-        payloads = [r.pack(step.slots) for r in ranks]
-        ready = self._exchange(Phase.PREPARE, payloads)
+        controls = [r.pack(step.slots) for r in ranks]
+        ready = self._exchange(Phase.PREPARE, controls, ranks[0].payload)
         for rank, reply in zip(ranks, ready, strict=True):
             if reply not in ((0,), (1, rank.units, *rank.rows)):
                 raise ProtocolError("incompatible prepared layout")
@@ -158,20 +187,23 @@ class Coordinator:
                 "insufficient worker capacity", exceeds_limit=exceeds
             )
 
-    def _dispatch(self, step: Step[Work]) -> StepResult[int, int | None]:
+    def _dispatch(self, step: Step[Work]) -> StepResult[RowValue, int | None]:
         self._reserve(step)
         # From the first send onward even a partial failure fences the replica.
         self.pending = True
-        replies = self._exchange(Phase.RUN)
-        output = replies.pop(self.replica.output_rank)
+        replies = self._frames(Phase.RUN)
+        frame = replies.pop(self.replica.output_rank)
+        output = frame.data
         if (
-            any(replies)
-            or len(output) != _PAIR + _PAIR * len(step.slots)
+            any(r.data or r.payload for r in replies)
+            or len(output) < _PAIR
             or output[0] not in (0, 1)
             or (not output[0] and output[1] != 0)
         ):
             raise ProtocolError("invalid worker output")
-        rows = tuple(zip(output[2::2], output[3::2], strict=True))
+        rows = unpack_rows(
+            output[_PAIR:], frame.payload, step.slots, step.payload.ranks[0].width
+        )
         return StepResult(rows, output[1] if output[0] else None)
 
     def _commit(self) -> None:
@@ -180,7 +212,7 @@ class Coordinator:
 
     def execute(
         self, count: int, plan: Generator[Step[Work], int | None, None]
-    ) -> list[int]:
+    ) -> list[RowValue]:
         try:
             results = execute_ordered(count, plan, self._dispatch, self._commit)
         except ReservationError:

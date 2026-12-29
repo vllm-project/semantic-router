@@ -136,9 +136,8 @@ def _copy(
     )
 
 
-def _verify(plan: RankPlan, receipt: Receipt) -> None:
-    if receipt.rank != plan.rank or receipt.digest != plan.digest:
-        raise ValueError("wrong rank or plan digest")
+def expected_receipt(plan: RankPlan) -> Receipt:
+    """Derive the complete write set before any rank loads weights."""
     expected = []
     for w in plan.weights:
         cursor = 0
@@ -159,6 +158,13 @@ def _verify(plan: RankPlan, receipt: Receipt) -> None:
             cursor += copy.length
         if cursor != w.shape[w.axis]:
             raise ValueError(f"unfilled destination: {w.name}")
+    return Receipt(plan.rank, plan.digest, tuple(expected))
+
+
+def _verify(plan: RankPlan, receipt: Receipt) -> None:
+    if receipt.rank != plan.rank or receipt.digest != plan.digest:
+        raise ValueError("wrong rank or plan digest")
+    expected = expected_receipt(plan).writes
     if len(receipt.writes) != len(expected) or set(receipt.writes) != set(expected):
         raise ValueError("unexpected or missing checkpoint writes")
 
