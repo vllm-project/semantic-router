@@ -143,6 +143,14 @@ func (session *Session) Strict() {
 	session.strict = true
 }
 
+// Forget has the providers not know the state they gave out so far, as when a
+// gateway goes on with another account.
+func (session *Session) Forget() {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	session.sealed = map[string]seal{}
+}
+
 // Script has the models of the session do these steps next, one a request.
 func (session *Session) Script(steps ...Step) {
 	session.mu.Lock()

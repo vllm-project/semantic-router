@@ -368,6 +368,12 @@ Responses 客户端的 `defer_loading` 始终需要该选项。
 - **由客户端决定。** 发送 `prefix_mismatch_behavior: error` 的客户端会收到该拒绝。
 - **在 Envoy 后面。** 拒绝会到达客户端，该会话的下一个请求发往后端时不带它原有的 thinking。
 
+### 后端无法读取的加密推理 {#encrypted-reasoning-a-backend-cant-read}
+
+GPT 的加密推理只能在写成它的地方读取。如果网关把一个模型分布在 OpenAI 和 Amazon Bedrock 上，或者客户端把别处的会话带过来，后端就可能收到它无法读取的加密推理。后端会返回 `400`，例如 `invalid_encrypted_content`；网关则可能返回 `503`，说明对话所绑定的部署不可用。该会话之后的每个请求都会如此。
+
+Router 会去掉加密推理，把这样的请求再向同一个模型发送一次，并在该对话之后的请求中省略同样的项。模型此后写出的推理会照常回到它那里。其余行为与[前文发生变化的 thinking](#thinking-whose-prefix-changed) 相同，`thinking_left_out` 中发生变化的部分为 `provider`。
+
 ### Auto 模式的分类器上下文 {#auto-modes-classifier-context}
 
 处于 auto 模式的 Claude Code 会发送一个顶层 `safeguards` 数组，供 Anthropic 服务端分类器审查使用。Router 把它原样带给 Messages 后端。Chat 或 Responses 后端用不到它，因此 Router 会省略它，`x-vsr-warnings` 为 `safeguards` 报告一条 `dropped` 诊断。该数组包含 Claude Code 的工作目录、权限规则和 git 状态，因此在带有 `masking` 插件的决策上，它的字符串值会像结构化工具结果一样被脱敏，无法解码的数组会使请求被拒绝。
