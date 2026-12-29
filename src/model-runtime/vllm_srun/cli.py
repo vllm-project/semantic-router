@@ -213,6 +213,18 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--merge-lora",
+        metavar="ADAPTER[,ADAPTER...]",
+        type=lambda value: tuple(name for name in value.split(",") if name),
+        default=ENGINE_DEFAULTS.merge_lora,
+        help=(
+            "fold these adapter networks' LoRA into their weights at load, so "
+            "their forwards run no adapter matmuls; each keeps its own copy of "
+            "the weights; moves answers by rounding; CPU and FP32 only "
+            "(default: none)"
+        ),
+    )
+    parser.add_argument(
         "--media-workers",
         type=int,
         default=SERVE_DEFAULTS.media_workers,
@@ -334,6 +346,7 @@ def _engine_args(args: argparse.Namespace) -> EngineArgs:
             max_model_len=args.max_model_len,
             layer_yield_tokens=args.layer_yield_tokens,
             batch_invariant=args.batch_invariant,
+            merge_lora=args.merge_lora,
         )
     except ValueError as exc:
         raise SystemExit(f"--{str(exc).replace('_', '-')}") from exc

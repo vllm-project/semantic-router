@@ -87,6 +87,7 @@ a frontend attaches to, or for direct runtime development:
 | `--dtype` | `auto` | `auto` (the precision the model was published in), `float32`, `bfloat16` or `float16` (GPUs only). |
 | `--enable-shared-context`, `--no-enable-shared-context` | the family's | Compute the shared state of a multi-question decision request once. On by default for Decision 2.0 only. |
 | `--batch-invariant`, `--no-batch-invariant` | off | Answer every row the same alone or in any batch: the kernels' invariant variants where the device has them, else each row alone. Needs `--dtype auto` and no shared context. |
+| `--merge-lora ADAPTER[,ADAPTER...]` | none | Fold the named adapter networks' LoRA into their weights at load, so their forwards run no adapter matmuls. Each keeps its own copy of the weights; answers move by rounding; CPU and FP32 only. |
 | `--max-model-len` | the package's limit | Most input tokens one question of a Decision model may have, at most the package's limit; a longer question fails with `max_length_exceeded`. Decision models only. See [Engine arguments](../deploy/engine-args.md#input-limit). |
 | `--layer-yield-tokens` | `0` (off) | A batch of more tokens than this pauses between its layers, so waiting requests expected to finish first run before it continues. See [Engine arguments](../deploy/engine-args.md#layer-yields). |
 | `--max-request-bytes` | `33554432` | Largest request body. |
@@ -141,5 +142,5 @@ Each entry takes `model` (required), `revision`, `name`, `device`, `engine`,
 takes `max_scan_tokens`, its [scan budget](./http-api.md#long-inputs)) and the
 [engine arguments](../deploy/engine-args.md) `max_num_seqs`,
 `max_num_batched_tokens`, `batch_window_ms`, `dtype`,
-`enable_shared_context`, `max_model_len`, `layer_yield_tokens` and `batch_invariant`; an entry that leaves one out takes the process's
+`enable_shared_context`, `max_model_len`, `layer_yield_tokens`, `batch_invariant` and `merge_lora`; an entry that leaves one out takes the process's
 command-line value. The Router writes this file for the processes it manages.

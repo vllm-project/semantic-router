@@ -3,7 +3,9 @@
 ``result = base(x) + B(A(x)) * scaling`` in the adapter's dtype, cast back
 to the base result's dtype, exactly as PEFT's LoRA Linear computes it in
 evaluation mode (dropout is the identity). Merging into BF16 weights changes
-answers, so the adapter always stays separate on the exact path.
+answers, so the adapter always stays separate on the exact path; the
+``merge_lora`` engine argument merges the adapter networks it names in FP32 on
+a CPU (``merge_into_weights``).
 """
 
 from __future__ import annotations
@@ -80,6 +82,38 @@ def fold_scaling(module: nn.Module) -> int:
         layer.scaling = 1.0
         folded += 1
     return folded
+
+
+def merge_into_weights(module: nn.Module) -> int:
+    """Replace every LoRA layer with a Linear of its own weight ``W + s * B @ A``; returns the layers merged.
+
+    The bias stays the base layer's object; the base weight is left as it was,
+    for the networks that share it.
+    """
+    merged = 0
+    for name, layer in list(module.named_modules()):
+        if not isinstance(layer, LoRALinear):
+            continue
+        base, factors = layer.base_layer, (layer.lora_A, layer.lora_B)
+        if not all(type(m) is nn.Linear for m in (base, *factors)):
+            raise TypeError(f"{name}: only plain Linear LoRA layers merge")
+        with torch.no_grad():
+            weight = base.weight + layer.scaling * (
+                layer.lora_B.weight @ layer.lora_A.weight
+            ).to(base.weight.dtype)
+        linear = nn.Linear(
+            base.in_features,
+            base.out_features,
+            bias=False,
+            device=weight.device,
+            dtype=weight.dtype,
+        )
+        linear.weight = nn.Parameter(weight, requires_grad=False)
+        linear.bias = base.bias
+        parent, _, child = name.rpartition(".")
+        setattr(module.get_submodule(parent), child, linear)
+        merged += 1
+    return merged
 
 
 def attach(

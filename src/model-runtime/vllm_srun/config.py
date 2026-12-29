@@ -67,7 +67,10 @@ class EngineArgs:
     answers every row the same alone or in any batch: the kernels run their
     ``invariant`` variants where the device has them, and a model that still
     answers a row differently in a batch runs each row alone. It runs at
-    ``dtype`` auto without shared context.
+    ``dtype`` auto without shared context. ``merge_lora`` names the adapter
+    networks whose LoRA is folded into their weights at load (``W + s * B @ A``),
+    so their forwards run no adapter matmuls; each keeps its own copy of the
+    weights, answers move by rounding, and it runs on a CPU in FP32 only.
     """
 
     max_num_seqs: int | None = None
@@ -78,6 +81,7 @@ class EngineArgs:
     max_model_len: int | None = None
     layer_yield_tokens: int = 0
     batch_invariant: bool = False
+    merge_lora: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.max_num_seqs is not None:
@@ -129,6 +133,13 @@ class EngineArgs:
             raise ValueError("batch_invariant runs without enable_shared_context")
         if self.batch_invariant and self.dtype != "auto":
             raise ValueError("batch_invariant runs at dtype auto only")
+        if not isinstance(self.merge_lora, tuple | list) or not all(
+            isinstance(name, str) and name for name in self.merge_lora
+        ):
+            raise ValueError("merge_lora must be a list of adapter names")
+        object.__setattr__(self, "merge_lora", tuple(self.merge_lora))
+        if self.merge_lora and self.dtype not in ("auto", "float32"):
+            raise ValueError("merge_lora runs at dtype auto or float32 only")
 
     def describe(self, shared_context: bool) -> dict[str, Any]:
         """The arguments as ``/v1/models`` reports them, with shared context resolved."""
@@ -141,6 +152,7 @@ class EngineArgs:
             "max_model_len": self.max_model_len,
             "layer_yield_tokens": self.layer_yield_tokens,
             "batch_invariant": self.batch_invariant,
+            "merge_lora": list(self.merge_lora),
         }
 
 
@@ -190,6 +202,7 @@ class ModelConfig:
     max_model_len: int | None = None
     layer_yield_tokens: int | None = None
     batch_invariant: bool | None = None
+    merge_lora: tuple[str, ...] | None = None
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""
