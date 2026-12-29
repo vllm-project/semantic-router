@@ -102,6 +102,8 @@ func exerciseStoredResponseOrigins(t *testing.T, cfg responsestore.StoreConfig) 
 
 	object("GET", created.ID, "", "", 401)
 	object("GET", created.ID, "/input_items/?limit=1", "wrong", 401)
+	object("GET", created.ID, "/input_items?limit=0", "wrong", 401)
+	object("GET", created.ID, "/input_items?limit=0", "first", 400)
 	object("DELETE", created.ID, "", "wrong", 401)
 	object("GET", created.ID, "", "first", 200)
 	object("GET", created.ID, "/input_items", "first", 200)

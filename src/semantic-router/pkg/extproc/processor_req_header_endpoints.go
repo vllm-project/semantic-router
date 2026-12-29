@@ -31,6 +31,7 @@ func (r *OpenAIRouter) handleResponseAPIRequestHeaders(
 	path string,
 	ctx *RequestContext,
 ) (*ext_proc.ProcessingResponse, error) {
+	_, query, _ := strings.Cut(path, "?")
 	path = normalizeRequestPath(path)
 	if !strings.HasPrefix(path, "/v1/responses") && !isAzureResponsesCollection(path) {
 		return nil, nil
@@ -47,7 +48,7 @@ func (r *OpenAIRouter) handleResponseAPIRequestHeaders(
 
 	switch method {
 	case "GET":
-		return r.handleResponseAPIGet(path, ctx)
+		return r.handleResponseAPIGet(path, query, ctx)
 	case "DELETE":
 		return r.handleResponseAPIDelete(path, ctx)
 	case "POST":
@@ -63,12 +64,12 @@ func (r *OpenAIRouter) handleResponseAPIRequestHeaders(
 }
 
 func (r *OpenAIRouter) handleResponseAPIGet(
-	path string,
+	path, query string,
 	ctx *RequestContext,
 ) (*ext_proc.ProcessingResponse, error) {
 	if responseID := extractResponseIDFromInputItemsPath(path); responseID != "" {
 		logResponseAPIOperation(ctx, "GET", path, "get_input_items", responseID)
-		return r.getStoredInputItems(ctx, responseID)
+		return r.getStoredInputItems(ctx, responseID, query)
 	}
 	responseID := extractResponseIDFromPath(path)
 	if responseID == "" {

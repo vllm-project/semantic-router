@@ -128,7 +128,7 @@ func (s *inputItemsReadOnlyStore) DeleteResponse(context.Context, string) error 
 
 func getInputItemsList(t *testing.T, filter *ResponseAPIFilter, id string) responseapi.InputItemsListResponse {
 	t.Helper()
-	response, err := (&OpenAIRouter{ResponseAPIFilter: filter}).getStoredInputItems(&RequestContext{TraceContext: t.Context()}, id)
+	response, err := (&OpenAIRouter{ResponseAPIFilter: filter}).getStoredInputItems(&RequestContext{TraceContext: t.Context()}, id, "order=asc")
 	require.NoError(t, err)
 	require.EqualValues(t, 200, response.GetImmediateResponse().GetStatus().GetCode())
 	var list responseapi.InputItemsListResponse
