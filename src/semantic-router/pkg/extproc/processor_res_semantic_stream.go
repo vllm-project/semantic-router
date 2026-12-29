@@ -952,7 +952,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	if state := ctx.SemanticStreamState; state != nil {
 		responseModel = state.model
 	}
-	observeUpstreamResponse(ctx, responseModel, usage)
+	observeUpstreamResponse(ctx, responseModel, upstreamSpanUsage(ctx, usage))
 	if responseErr == nil {
 		// The stream's answer, or the second call's that replaced it.
 		r.recordReplayUpstream(ctx, semanticResponse)

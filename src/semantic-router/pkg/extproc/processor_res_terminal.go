@@ -9,7 +9,21 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 	if r == nil || ctx == nil || ctx.SemanticResponse == nil {
 		return invalidResponseTerminalUsage("authoritative_usage_missing")
 	}
-	usage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
+	return neutralResponseUsage(ctx, ctx.SemanticResponse.Usage)
+}
+
+// upstreamSpanUsage is the usage the upstream span reports for usage, the
+// request's settled usage: a structured output pass that replaced the answer
+// made a second call, which the first call's span does not own.
+func upstreamSpanUsage(ctx *RequestContext, usage responseUsageMetrics) responseUsageMetrics {
+	if ctx == nil || ctx.structuredOutputPass == nil || !ctx.structuredOutputPass.answered {
+		return usage
+	}
+	return neutralResponseUsage(ctx, ctx.structuredOutputPass.firstUsage)
+}
+
+func neutralResponseUsage(ctx *RequestContext, semanticUsage llmprotocol.Usage) responseUsageMetrics {
+	usage := responseUsageFromSemanticUsage(semanticUsage)
 	if ctx.LooperStreamingActive && !usage.invalid {
 		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
 		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)

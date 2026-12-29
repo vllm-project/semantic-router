@@ -31,6 +31,9 @@ type structuredOutputPass struct {
 	deadline time.Time
 	// answered reports that the second call's answer replaced the first.
 	answered bool
+	// firstUsage is the first call's own usage, which the answer's usage
+	// no longer separates from the second call's once answered.
+	firstUsage llmprotocol.Usage
 }
 
 // structuredOutputCallError is a second call that no backend answered, or
@@ -127,6 +130,7 @@ func (r *OpenAIRouter) structuredOutputAnswer(
 	// The upstream bytes carry the second call's usage alone.
 	second.Generation++
 	pass.answered = true
+	pass.firstUsage = first.Usage
 	if ctx.BenchmarkInferenceCalls > 0 {
 		ctx.BenchmarkInferenceCalls++
 	}
