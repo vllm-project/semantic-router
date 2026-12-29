@@ -221,9 +221,10 @@ recipes:
 	}
 }
 
-// A tool that joins in the middle of a conversation needs a model that takes it
-// on a provider with a place for it. Of a gateway only the operator knows.
-func TestAModelTakesAdditionalTools(t *testing.T) {
+// A tool that joins in the middle of a conversation, and another effort there,
+// need a model that takes them on a provider with a place for them. Of a gateway
+// only the operator knows.
+func TestAModelTakesChangesInItsConversation(t *testing.T) {
 	cfg, err := ParseYAMLBytes([]byte(`
 version: v0.5
 providers:
@@ -231,18 +232,23 @@ providers:
     - {name: astra, catalog: openai/gpt-6-astra, backend_refs: [{provider: openai}]}
     - {name: sol, catalog: openai/gpt-5.6-sol, backend_refs: [{provider: openai}]}
     - {name: older, catalog: openai/gpt-5.5, backend_refs: [{provider: openai}]}
+    - {name: opus, catalog: anthropic/claude-opus-5.5, backend_refs: [{provider: anthropic}]}
     - {name: elsewhere, catalog: openai/gpt-6-astra, backend_refs: [{provider: openrouter}]}
+    - {name: own-name, backend_refs: [{provider: openai}]}
     - {name: gateway, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
-    - {name: said, capabilities: [additional_tools], backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: said, capabilities: [additional_tools, mid_conversation_effort], backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
 recipes:
   - name: default
 `))
 	if err != nil {
 		t.Fatalf("ParseYAMLBytes returned error: %v", err)
 	}
-	for model, want := range map[string]bool{"astra": true, "sol": true, "older": false, "elsewhere": false, "gateway": false, "said": true} {
-		if got := cfg.ModelConfig[model].AdditionalTools; got != want {
-			t.Errorf("%s: %t, want %t", model, got, want)
+	for model, want := range map[string]struct{ tools, effort bool }{
+		"astra": {true, true}, "sol": {true, false}, "older": {}, "opus": {false, true}, "elsewhere": {}, "own-name": {}, "gateway": {}, "said": {true, true},
+	} {
+		params := cfg.ModelConfig[model]
+		if got := (struct{ tools, effort bool }{params.AdditionalTools, params.MidConversationEffort}); got != want {
+			t.Errorf("%s: %+v, want %+v", model, got, want)
 		}
 	}
 }

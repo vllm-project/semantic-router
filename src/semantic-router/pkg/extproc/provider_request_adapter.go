@@ -64,6 +64,9 @@ func (r *OpenAIRouter) adaptProviderRequest(
 			dispatch.reasoningMode = ""
 		}
 		dispatch.reasoningEffort = sentReasoningEffort(body, mutation, enabled)
+		if ctx != nil && ctx.placedEffort != nil {
+			dispatch.placedEffort, dispatch.reasoningEffort = ctx.placedEffort, ctx.placedEffort.effort
+		}
 		body, err = adaptChatMemberNames(body, dispatch.targetFormat, dispatch.profile)
 		if err != nil {
 			return body, err

@@ -857,6 +857,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	}
 
 	r.noteSentPrompt(ctx, dispatch, requestBody)
+	notePlacedEffort(dispatch)
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
 		engine: engine, projectedRequest: projected,
@@ -895,7 +896,7 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	}
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
 	r.requestClientStore(ctx, dispatch.targetFormat, &projected)
-	r.applyAutomaticPromptCache(&projected, ctx, dispatch.targetFormat, model)
+	r.keepPromptCached(&projected, ctx, dispatch.targetFormat, model)
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err

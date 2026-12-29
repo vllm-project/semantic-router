@@ -126,6 +126,10 @@ type ModelParams struct {
 	// AdditionalTools says that a Responses backend takes an additional_tools item
 	// anywhere in the input, where such a tool then joins.
 	AdditionalTools bool `yaml:"-" json:"-"`
+	// MidConversationEffort says that they take another effort in the middle of a
+	// conversation, which leaves the prompt before it cached: OpenAI's
+	// configuration_update, Anthropic's per-message output_config.
+	MidConversationEffort bool `yaml:"-" json:"-"`
 	// ReasoningHistory is what the model's Chat Completions backends do with the
 	// reasoning of earlier replies (llmprotocol.ReasoningHistory).
 	ReasoningHistory string `yaml:"reasoning_history,omitempty"`

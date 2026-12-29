@@ -35,7 +35,12 @@ var (
 		"function_call":        {"type", "id", "call_id", "name", "namespace", "arguments", "status"},
 		"function_call_output": {"type", "id", "call_id", "output", "status"},
 		"additional_tools":     {"type", "id", "role", "tools"},
+		"configuration_update": {"type", "id", "reasoning"},
 	}
+	// "GPT-6.2 Astra and GPT-6.2 Sol reject requests that set reasoning.effort
+	// (Responses) or reasoning_effort (Chat Completions) to none."
+	// https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort
+	responsesEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 	// responsesPrefixes are what the ids of a model's own items begin with. The
 	// API refuses another: "Invalid 'input[2].id': 'call_1'. Expected an ID that
 	// begins with 'fc'."
@@ -83,14 +88,14 @@ func (gpt Responses) read(x *exchange) Prompt {
 		}
 	}
 	reasoning, words := object(x.members["reasoning"]), object(x.members["text"])
-	// "GPT-6.2 Astra and GPT-6.2 Sol reject requests that set reasoning.effort
-	// (Responses) or reasoning_effort (Chat Completions) to none."
-	// https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort
-	x.asks("reasoning.effort", reasoning["effort"], []string{"low", "medium", "high", "xhigh", "max"})
+	c.Effort = text(reasoning["effort"])
+	x.asks("reasoning.effort", reasoning["effort"], responsesEfforts)
 	c.only("reasoning", reasoning, "effort", "summary", "context")
 	// https://developers.openai.com/api/docs/guides/prompt-caching#which-settings-affect-the-cached-prefix
 	c.prompt = append(c.prompt, Piece{
-		Kind: PieceSettings, At: "reasoning, text, parallel_tool_calls",
+		// "Common reason to change prefix": "Changing reasoning effort".
+		// https://developers.openai.com/api/docs/guides/keep-prefix-unchanged
+		Kind: PieceSettings, At: "reasoning, text, parallel_tool_calls", binds: true,
 		Text: fmt.Sprintf("[effort %s, text %s, parallel %s]", text(reasoning["effort"]), Sorted(x.members["text"]), string(x.members["parallel_tool_calls"])),
 	})
 	c.only("text", words, "format", "verbosity")
@@ -181,6 +186,8 @@ func (c *responsesRequest) input() {
 				c.tool(fmt.Sprintf("%s.tools[%d]", item.at, index), "", object(raw))
 				c.joined[text(object(raw)["name"])] = true
 			}
+		case "configuration_update":
+			c.updated(item, index)
 		}
 	}
 	for _, id := range c.open {
@@ -309,6 +316,19 @@ func (c *responsesRequest) sealed(item responsesItem, index int) {
 	}
 	c.thinking = state
 	c.prompt = append(c.prompt, Piece{Kind: PieceThinking, At: item.at, ID: state, Text: "\n[reasoning] " + state})
+}
+
+// updated reads a change of the effort, which counts from its place on:
+// https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation
+func (c *responsesRequest) updated(item responsesItem, index int) {
+	reasoning := object(item.members["reasoning"])
+	c.only(item.at+".reasoning", reasoning, "effort")
+	c.asks(item.at+".reasoning.effort", reasoning["effort"], responsesEfforts)
+	if index > 0 && c.items[index-1].kind == item.kind {
+		c.refuse("Invalid '%s': a 'configuration_update' item cannot directly follow another one.", item.at)
+	}
+	c.Effort = text(reasoning["effort"])
+	c.prompt = append(c.prompt, Piece{Kind: PieceSettings, At: item.at, Text: "\n[effort " + c.Effort + "]", binds: true})
 }
 
 func (c *responsesRequest) call(item responsesItem) {

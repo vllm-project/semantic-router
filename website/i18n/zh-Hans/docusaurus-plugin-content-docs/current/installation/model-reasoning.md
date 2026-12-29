@@ -163,7 +163,22 @@ retention:
   move: up
 ```
 
-从第一级 `move: up` 时仍是 Claude Sonnet，并以 `high` 发送请求：会话持有同一模型，不计为模型切换，保留其提示缓存，protection 记录这次移动。下一次 `move: up` 才到 Claude Opus；越过最高一级后，Opus 继续升到其家族接受的下一级 effort。`move: down` 先降低 effort 再换模型，`move: next_model` 直接换到下一个模型，keep 让模型保持会话持有的 effort；参见[沿阶梯移动](../tutorials/decision/retention#move-along-a-ladder)。
+从第一级 `move: up` 时仍是 Claude Sonnet，并以 `high` 发送请求：会话持有同一模型，不计为模型切换，protection 记录这次移动。如果模型支持[在对话中改变 effort](#change-the-effort-in-a-conversation)，提示缓存也会保留。下一次 `move: up` 才到 Claude Opus；越过最高一级后，Opus 继续升到其家族接受的下一级 effort。`move: down` 先降低 effort 再换模型，`move: next_model` 直接换到下一个模型，keep 让模型保持会话持有的 effort；参见[沿阶梯移动](../tutorials/decision/retention#move-along-a-ladder)。
+
+## 在对话中改变 effort {#change-the-effort-in-a-conversation}
+
+决策可以让对话的下一条指令使用另一个 effort。如果写在请求自身的设置里，整个提示缓存都会失效，OpenAI 还会去掉模型之前的推理。OpenAI 和 Anthropic 都允许把这种变更放在对话里面。只要模型支持，Router 就这样做：
+
+- **OpenAI：** Responses API 上的 [`configuration_update` 项](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation)，适用于 GPT-6 及之后的模型。
+- **Anthropic：** [逐消息 effort](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)，所需的 beta 头由 Router 添加。
+
+变更位于用户的新消息之前。如果 effort 在工具循环中途改变，对 OpenAI 则位于最后一个工具结果之后。请求自身的设置保持对话开始时的值。Router 按对话和模型记住这两者；有共享状态存储时，记在共享存储中。
+
+**启用方式：** `provider: openai` 或 `provider: anthropic` 上的目录模型无需设置。对于网关，或使用自定义名称的模型，请先确认后端接受这种变更，再在该模型的 `capabilities` 中列出 `mid_conversation_effort`。Claude 前面的网关必须转发 `anthropic-beta` 头。
+
+**以下情况下 effort 仍写在请求自身的设置中：** 其他任何模型；对话的第一条指令；harness 压缩历史之后；以及在 Claude 上于工具循环中途改变时，因为 Claude 只在用户的下一条消息处读取新的 effort。
+
+**客户端也可以在自己的对话中改变 effort。** 在支持的模型上，它的 `configuration_update` 或逐消息的 `output_config.effort` 留在原处，并优先于决策的 effort 生效。在其他模型上以决策的 effort 为准；决策没有设置时，使用客户端当前要求的 effort。模型不接受的 effort 会像请求自身的 effort 一样，改为模型接受的级别。
 
 ## 查看请求使用的 effort {#see-the-effort-a-request-ran-at}
 
@@ -171,7 +186,7 @@ retention:
 
 | 位置 | 内容 |
 | --- | --- |
-| `x-vsr-selected-reasoning-effort` | 请求发往所选模型时的 effort，例如 `high` |
+| `x-vsr-selected-reasoning-effort` | 所选模型回答时使用的 effort，例如 `high`，无论请求把它写在哪里 |
 | `x-vsr-ladder-move` | 在 Router Learning protection 下，请求沿阶梯做了什么：`effort_up`、`effort_down`、`model_up`、`model_down`、`keep`、`end`、`hold`、`handoff`、`return` 或 `fresh` |
 | `x-vsr-reasoning-tokens` | 缓冲响应中用于推理的输出 token：OpenAI 的 `completion_tokens_details.reasoning_tokens` 或 `output_tokens_details.reasoning_tokens`，Anthropic 的 `output_tokens_details.thinking_tokens` |
 | Router Replay | `reasoning_effort`、`reasoning_effort_source`（`route` 或 `client`）、`ladder_move` 和 `cost_accounting.reasoning_tokens` |

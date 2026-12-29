@@ -41,9 +41,9 @@ func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope 
 		return nil, diagnostics, err
 	}
 	for _, message := range request.Messages {
-		if message.ReasoningEffort != "" {
+		if message.ReasoningEffort != "" && !request.KeepMessageEfforts {
 			appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat,
-				"messages[].output_config.effort", "Responses cannot apply Anthropic per-message effort")
+				"messages[].output_config.effort", "the backend is not known to take a change of the effort in the conversation")
 		}
 	}
 	if llmprotocol.HasParticipantNames(request) {
@@ -159,7 +159,7 @@ func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWi
 	items = placer.afterMessages(items, 0)
 	for index, message := range request.Messages {
 		var err error
-		if items, err = appendResponsesRequestMessage(items, message, callKinds); err != nil {
+		if items, err = appendResponsesRequestMessage(items, request, message, callKinds); err != nil {
 			return nil, err
 		}
 		items = placer.afterMessages(appendJoiningTools(items, request, message), index+1)
@@ -167,11 +167,19 @@ func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWi
 	return placer.rest(items), nil
 }
 
-func appendResponsesRequestMessage(items []responsesItemWire, message llmprotocol.Message, callKinds map[string]llmprotocol.ToolKind) ([]responsesItemWire, error) {
+func appendResponsesRequestMessage(
+	items []responsesItemWire,
+	request llmprotocol.Request,
+	message llmprotocol.Message,
+	callKinds map[string]llmprotocol.ToolKind,
+) ([]responsesItemWire, error) {
 	for _, content := range message.Content {
 		if content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil {
 			callKinds[content.ToolCall.ID] = content.ToolCall.Kind
 		}
+	}
+	if message.ReasoningEffort != "" && request.KeepMessageEfforts {
+		items = append(items, encodeResponsesConfigurationUpdate(message))
 	}
 	if len(message.Content) == 0 && message.ReasoningEffort != "" {
 		return items, nil

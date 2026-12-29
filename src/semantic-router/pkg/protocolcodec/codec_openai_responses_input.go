@@ -29,6 +29,12 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 			}
 			continue
 		}
+		if responsesItemType(itemBody) == responsesConfigurationUpdateItem {
+			if err := decodeResponsesConfigurationUpdate(itemBody, request, policy); err != nil {
+				return err
+			}
+			continue
+		}
 		item, err := decodeResponsesItemWire(itemBody, policy, false)
 		if err != nil {
 			return err

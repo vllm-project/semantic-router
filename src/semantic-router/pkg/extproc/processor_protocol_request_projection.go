@@ -30,7 +30,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	target llmprotocol.WireFormat,
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
-	request = r.fitReasoningEffort(request, model, target)
+	request = r.fitReasoningEffort(r.projectMessageEfforts(ctx, request, model, target), model, target)
 	// First of the messages, since it decides which system messages there are.
 	projected, changeDiagnostics, err := r.projectConversationChanges(ctx, request, model, target)
 	if err != nil {
@@ -98,6 +98,30 @@ func (r *OpenAIRouter) projectConversationChanges(
 		}
 	}
 	return llmprotocol.ProjectConversationChanges(request, target, takes, r.acceptedLosses(ctx))
+}
+
+// projectMessageEfforts leaves the efforts a client sets in its conversation in
+// their places for a backend that takes them there, and makes the last one the
+// request's own for any other. Each becomes a level of model's reasoning family
+// first, as the effort of the client's request does (keepClientEffort).
+func (r *OpenAIRouter) projectMessageEfforts(ctx *RequestContext, request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
+	if r != nil && !r.passesReasoningThrough(ctx) {
+		request = llmprotocol.WithMessageEfforts(request, func(effort string) string {
+			return effortTheModelAccepts(r.acceptedEfforts(model), effort)
+		})
+	}
+	return llmprotocol.ProjectMessageEfforts(request, target, r.takesMessageEfforts(request, model, target))
+}
+
+// takesMessageEfforts reports whether model's backend takes the efforts a client
+// sets in its conversation: one that is said to
+// (config.ModelParams.MidConversationEffort), and a Messages backend of a
+// Messages client, which asks for the feature itself.
+func (r *OpenAIRouter) takesMessageEfforts(request llmprotocol.Request, model string, target llmprotocol.WireFormat) bool {
+	if target == llmprotocol.AnthropicMessagesV1 && request.Trusted.SourceFormat == target {
+		return true
+	}
+	return r != nil && r.Config != nil && r.Config.ModelConfig[model].MidConversationEffort
 }
 
 // refuseConversationChanges refuses deferred tools before anything is routed,

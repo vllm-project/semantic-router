@@ -297,7 +297,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 	}
 	requestBackendStreamUsage(format, &dispatchRequest)
 	r.requestClientStore(ctx, format, &dispatchRequest)
-	r.applyAutomaticPromptCache(&dispatchRequest, ctx, format, model)
+	r.keepPromptCached(&dispatchRequest, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
