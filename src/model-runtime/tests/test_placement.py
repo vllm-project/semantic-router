@@ -668,7 +668,7 @@ def test_cgroup_limit_subtracts_current_usage(tmp_path, monkeypatch):
     assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - used
     monkeypatch.setattr(gpu, "_host_mem_available_bytes", lambda: int(60.0 * GIB))
     assert (
-        gpu._integrated_free_bytes(
+        gpu.host_free_bytes(
             int(120.0 * GIB), cgroup_root=str(tmp_path), proc_path=str(proc)
         )
         == limit - used

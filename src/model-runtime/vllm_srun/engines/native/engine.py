@@ -18,6 +18,7 @@ from torch import nn
 from ...accel import onednn, zentorch
 from ...accel.kernels import CONTIGUOUS
 from ...accel.transposed_linear import TransposedLinear
+from ...accel.widened_linear import hold_stored
 from ...plugins.base import (
     Accelerator,
     BackboneSpec,
@@ -305,6 +306,9 @@ class NativeEngineModel(EngineModel):
                 nvfp4.append(layer)
         self.fast: dict[str, Any] = {"lora_folded": folded} if folded else {}
         self.linear = self.kernels.select("linear")
+        self.keeps_stored = options.keep_stored
+        if self.keeps_stored:
+            self.fast["linear_weights"] = "bfloat16, widened to float32"
         if self._lays_out_linears:
             laid: dict[tuple[int, int | None], nn.Module] = (
                 {}
@@ -2217,7 +2221,9 @@ class NativeEngineModel(EngineModel):
     def _lays_out_linears(self) -> bool:
         """A variant, or an approximate linear the model consents to, lays the weights
         out once at load; the reference keeps ``nn.Linear``."""
-        return self.linear.variant is not None or not self.linear.exact
+        return not self.keeps_stored and (
+            self.linear.variant is not None or not self.linear.exact
+        )
 
     def _laid_out(
         self,
@@ -2421,6 +2427,8 @@ class NativeEngine(Engine):
             quantized.install(
                 backbone, backbone_spec.quantized, backbone_spec.weight_prefix
             )
+        if options.keep_stored:
+            lay_out_linears(backbone, hold_stored)
         load_backbone(
             backbone,
             backbone_spec.weight_files,
@@ -2471,6 +2479,8 @@ class NativeEngine(Engine):
             if held:
                 cast_parameters(module, dtype)
                 continue
+            if options.keep_stored and module is backbone:
+                continue  # read in FP32 but for the weights it keeps
             module.float()
             if target.type != "cpu" and spec.dtype.bf16_resident:
                 residency = keep_linear_bf16(module)
