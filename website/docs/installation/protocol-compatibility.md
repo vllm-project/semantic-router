@@ -659,15 +659,34 @@ requests. Tool calls and their results stay.
 A GPT's encrypted reasoning can be read only where it was written. A gateway that
 spreads a model over OpenAI and Amazon Bedrock, or a client that brings its session
 from elsewhere, can send a backend some that it can't read. The backend answers with
-a `400`, such as `invalid_encrypted_content`, or a gateway with a `503` that the
-conversation's pinned deployment is unavailable, and would do so for every later
-request of the session.
+a `400`, such as `invalid_encrypted_content`, and would do so for every later request
+of the session.
 
 The Router sends such a request to the same model once more without encrypted
 reasoning, and leaves the same items out of the conversation's later requests. What
 the model writes from then on comes back to it. All else is as for
 [thinking whose prefix changed](#thinking-whose-prefix-changed), and
 `thinking_left_out` names `provider` as the part that changed.
+
+### Item ids and a gateway's deployments
+
+The items of a GPT's reply have ids, such as `msg_…`, `rs_…` and `fc_…`, and come back
+with the conversation. A gateway in front of many deployments can take a conversation to
+the one that its ids come from. When the session goes on with another GPT, that
+deployment doesn't have it, and the gateway answers this request and every later one
+with a `503` that the conversation's pinned deployment is unavailable.
+
+So the Router sends an item's id only to the model that gave it. Another model gets the
+same items without their ids, encrypted reasoning included, and misses nothing: a backend
+that gets the whole conversation needs no id. That holds for the history a Responses
+client sends and for a conversation the Router stores. The `id` a Chat client returns with
+a message goes to no Responses backend. Hosted tool calls and generated images keep
+theirs, which the API requires.
+
+When the Router doesn't know where an id comes from, as in a session from elsewhere, it
+goes along. If the gateway then refuses the request, the Router sends it once more
+without any, leaves the same ids out of the session's later requests, and logs
+`item_ids_left_out`.
 
 ### Auto mode's classifier context
 

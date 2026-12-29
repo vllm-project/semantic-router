@@ -38,6 +38,7 @@ type matrixCell struct {
 	direct bool
 
 	harder bool // the next instruction needs more effort
+	silent bool // the model answers without a thought
 
 	// The turn in progress: the model it is routed to, by which decision and at
 	// which effort, and the user's words that began it.
@@ -78,6 +79,9 @@ func (cell *matrixCell) loop(t *testing.T, backend matrixBackend, calls int) {
 func (cell *matrixCell) does(calls int) agentmatrix.Step {
 	cell.replies++
 	step := agentmatrix.Step{Thinking: fmt.Sprintf("Thought %d: the notes come first.", cell.replies), Text: fmt.Sprintf("Reply %d: I read the notes.", cell.replies)}
+	if cell.silent {
+		step.Thinking = ""
+	}
 	for _, tool := range []matrixTool{cell.agent.shell, cell.agent.other}[:calls] {
 		step.Calls = append(step.Calls, agentmatrix.Call{Tool: tool.name, Arguments: tool.arguments})
 	}

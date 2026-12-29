@@ -379,9 +379,17 @@ Responses 客户端的 `defer_loading` 始终需要该选项。
 
 ### 后端无法读取的加密推理 {#encrypted-reasoning-a-backend-cant-read}
 
-GPT 的加密推理只能在写成它的地方读取。如果网关把一个模型分布在 OpenAI 和 Amazon Bedrock 上，或者客户端把别处的会话带过来，后端就可能收到它无法读取的加密推理。后端会返回 `400`，例如 `invalid_encrypted_content`；网关则可能返回 `503`，说明对话所绑定的部署不可用。该会话之后的每个请求都会如此。
+GPT 的加密推理只能在写成它的地方读取。如果网关把一个模型分布在 OpenAI 和 Amazon Bedrock 上，或者客户端把别处的会话带过来，后端就可能收到它无法读取的加密推理。后端会返回 `400`，例如 `invalid_encrypted_content`，该会话之后的每个请求都会如此。
 
 Router 会去掉加密推理，把这样的请求再向同一个模型发送一次，并在该对话之后的请求中省略同样的项。模型此后写出的推理会照常回到它那里。其余行为与[前文发生变化的 thinking](#thinking-whose-prefix-changed) 相同，`thinking_left_out` 中发生变化的部分为 `provider`。
+
+### 条目 ID 与网关的部署 {#item-ids-and-a-gateways-deployments}
+
+GPT 回复中的条目带有 ID，例如 `msg_…`、`rs_…` 和 `fc_…`，并随对话一起发回。网关后面有多个部署时，可能会把对话送到这些 ID 所来自的部署。会话换成另一个 GPT 后，那个部署上没有这个模型，网关就会对这个请求以及之后的每个请求返回 `503`，说明对话所绑定的部署不可用。
+
+因此，Router 只把条目的 ID 发给给出它的那个模型。其他模型收到同样的条目，包括加密推理，只是不带 ID，也不会缺少任何内容：收到完整对话的后端不需要 ID。Responses 客户端发来的历史和 Router 存储的对话都是如此。Chat 客户端随消息发回的 `id` 不会发给任何 Responses 后端。托管工具调用和生成的图像保留各自的 ID，因为 API 要求提供。
+
+如果 Router 不知道某个 ID 来自哪里，例如会话来自别处，该 ID 会照常发送。如果网关因此拒绝请求，Router 会去掉所有 ID 再发送一次，在该会话之后的请求中省略同样的 ID，并记录日志 `item_ids_left_out`。
 
 ### Auto 模式的分类器上下文 {#auto-modes-classifier-context}
 
