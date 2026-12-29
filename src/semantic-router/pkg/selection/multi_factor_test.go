@@ -625,3 +625,39 @@ func TestMultiFactor_NormalizeMinEqualsMax(t *testing.T) {
 		t.Errorf("when min==max, normalizeInverted should be 0.5, got %.4f", got)
 	}
 }
+
+func TestMultiFactorDecimalCostCeiling(t *testing.T) {
+	cfg := DefaultMultiFactorConfig()
+	output := 16
+	cfg.ExpectedOutputTokens = &output
+	cfg.SLO.MaxCostPer1M = 0.20
+	cfg.OnNoCandidates = "fail"
+	for _, tc := range []struct {
+		name       string
+		input      int
+		completion float64
+		wantFail   bool
+	}{
+		{"below", 33, 0.40, false},
+		{"equal", 32, 0.40, false},
+		{"above", 31, 0.40, true},
+		{"just above", 32, 0.4000000000000001, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selector := buildMFSelector(cfg, map[string]config.ModelParams{
+				"a": {Pricing: config.ModelPricing{PromptPer1M: 0.10, CompletionPer1M: tc.completion}},
+				"b": {Pricing: config.ModelPricing{PromptPer1M: 1, CompletionPer1M: 1}},
+			}, nil, nil, nil)
+			result, err := selector.Select(t.Context(), &SelectionContext{CandidateModels: candidates("a", "b"), InputTokens: tc.input})
+			if tc.wantFail {
+				if !errors.Is(err, ErrNoEligibleCandidates) {
+					t.Fatalf("got %v, %v, want no eligible candidates", result, err)
+				}
+				return
+			}
+			if err != nil || result.SelectedModel != "a" {
+				t.Fatalf("got %v, %v, want a", result, err)
+			}
+		})
+	}
+}

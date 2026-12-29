@@ -69,7 +69,11 @@ class WorkItem(Protocol):
     ``ids`` (its token IDs) bound admission and batches. An item may also
     carry ``cost``, the tokens it costs a forward when it has no token IDs
     (images, audio), and ``cache_key``, a content hash of everything its
-    result depends on; both are optional attributes.
+    result depends on. Items of a plan that share a ``cache_group`` are answered
+    from the cache only if all of them are cached; otherwise all of them run
+    (one that was cached keeps its value if the run expires), so a grouped item
+    must stay runnable (no ``SurfacePlan.cache_lookups`` hit).
+    All three are optional attributes.
     """
 
     @property
@@ -398,7 +402,10 @@ class ModelSpec:
     device that lacks one. ``towers`` are a multimodal model's other
     backbones by name (an image or audio encoder next to the text backbone),
     each its own architecture and weights; an encoder batch runs one with
-    ``EncoderBatch.tower``.
+    ``EncoderBatch.tower``. ``static_media`` lays branched states with images
+    out as text states are, in the static layout whose graphs replay; where
+    it is off, such a forward runs eagerly in the layout of its own sizes,
+    which a family's records may have been read in.
     """
 
     name: str
@@ -412,6 +419,7 @@ class ModelSpec:
     graph_spin_us: Mapping[str, int] = field(default_factory=dict)
     requires: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     towers: Mapping[str, BackboneSpec] = field(default_factory=dict)
+    static_media: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +502,9 @@ class ImageInputs:
     S/patch)`` per frame (tile or global view). ``features``, when given, are
     those features already computed (``EngineModel.tower_features``) and
     ``pixel_values`` is not read; ``videos`` are the rows' video inputs
-    (decoder batches only).
+    (decoder batches only). With ``levels`` ``[256]``, ``pixel_values`` holds
+    uint8 levels, a quarter of the bytes to copy, and the tower reads
+    ``levels[pixel_values]``.
     """
 
     pixel_values: torch.Tensor | None
@@ -503,6 +513,7 @@ class ImageInputs:
     tower: str = "vision"
     features: torch.Tensor | None = None
     videos: VideoInputs | None = None
+    levels: torch.Tensor | None = None
 
 
 @dataclass
@@ -654,7 +665,7 @@ class BranchBatch:
     state_reads: list[tuple[int, ...] | None] | None = None
     # Per state, a key that names everything its encoding depends on: an engine that ``keeps_contexts`` keeps the
     # encoded state under it, and a later batch naming it branches its blocks without encoding it again. None:
-    # not kept.
+    # not kept. Keeping a state changes no answer of the batch that encodes it.
     keys: list[Hashable | None] | None = None
 
 
@@ -666,6 +677,29 @@ class BranchReads:
 
     blocks: torch.Tensor
     states: list[torch.Tensor | None]
+
+
+@dataclass
+class SegmentBatch:
+    """Segments of tokens that continue from one another (``EngineModel.segments``).
+
+    Segment ``i`` holds the tokens ``ids[i]`` and continues from segment
+    ``parents[i]``, which comes before it; without one it is a root: a state,
+    read from nothing. It sees its ancestors and its own tokens, both ways,
+    and nothing else, and its positions follow its parent's.
+    """
+
+    ids: list[list[int]]
+    parents: list[int | None]
+    # Per segment, the positions in it whose final hidden states are returned.
+    reads: list[tuple[int, ...]]
+    # Per segment, the branch adapter its rows run and the first layer that adapts them; None: the backbone alone.
+    adapters: list[tuple[str, int] | None] | None = None
+    # Per root, its image (and video) inputs.
+    media: list[ImageInputs | None] | None = None
+    # Per root, a key as ``BranchBatch.keys`` holds them: a state kept under it takes no rows, and one that is not
+    # is encoded and kept. A key names the root's reads and adapter too.
+    keys: list[Hashable | None] | None = None
 
 
 class EngineModel(ABC):
@@ -695,9 +729,16 @@ class EngineModel(ABC):
         """Whether a branched batch's states may be kept for later batches (``BranchBatch.keys``)."""
         return False
 
+    def release(self, keys: Sequence[Hashable]) -> None:  # noqa: B027 - optional hook
+        """Forget the states kept under ``keys``, which no later batch names."""
+
     @property
     def replays_graphs(self) -> bool:
         """Whether decoder forwards replay captured device graphs."""
+        return False
+
+    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
+        """Whether a decoder forward of this shape replays a captured graph or may still capture one."""
         return False
 
     @property
@@ -738,6 +779,15 @@ class EngineModel(ABC):
     def branch_reads(self, batch: BranchBatch) -> BranchReads:
         """``branch``, with the batch's branch adapters routed and its states' ``state_reads`` returned too."""
         raise NotImplementedError(f"{type(self).__name__} reads no state rows")
+
+    @property
+    def supports_segments(self) -> bool:
+        """Whether ``segments`` runs (the backbone's forward allows it)."""
+        return False
+
+    def segments(self, batch: SegmentBatch) -> list[torch.Tensor]:
+        """Each segment's read positions, ``[len(reads[i]), hidden]`` (backbones with a segmented forward)."""
+        raise NotImplementedError(f"{type(self).__name__} runs no segments")
 
     @property
     def supports_packed(self) -> bool:
@@ -1107,12 +1157,16 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     ``assets`` as the client sent them, with its own asset types, members and
     limits: the runtime then leaves them unchecked (``assets.prepare`` reads
     image assets only).
+    ``request_options`` names the request options that ``plan_surface`` reads
+    beside the surface's own (``runtime.SURFACE_OPTIONS``); the runtime refuses
+    every other one.
     """
 
     info: ModelInfo
     engine_model: EngineModel
     device_thread: ClassVar[bool] = True
     reads_assets: ClassVar[bool] = False
+    request_options: ClassVar[frozenset[str]] = frozenset()
     shared_context_default: ClassVar[bool] = False
     merges_shared_batches: ClassVar[bool] = False
     splits_forwards: ClassVar[bool] = False

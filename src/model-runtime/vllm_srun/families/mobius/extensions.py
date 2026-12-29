@@ -21,10 +21,16 @@ do:
   scores every state-text token against it, and the release's functions
   decode spans and values from those scores.
 
+A package of format ``d4-ext/2``, on a base that runs segments, says itself
+where its rows stand (``extension_layout.py``); its heads, questions, decoding
+and answers are the same.
+
 Box and track packages (``mobius_ext_boxes``) read images instead: their
 branches read a state of their own, the request's image or a window of a
 video's frames, and a box branch reads its four edges, each over the first
-128 codes of the package's readout (``family._box_plan``).
+128 codes of the package's readout (``family._box_plan``). A ``d4-ext/2`` box
+continues from the core's own read of the image, and a ``d4-ext/2`` track
+reads every moment of a window in one block (``family._video_reads``).
 """
 
 from __future__ import annotations
@@ -34,10 +40,10 @@ import json
 import math
 import struct
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -46,7 +52,13 @@ from . import mobius_box_release as BX
 from . import mobius_boxes as boxes
 from . import mobius_ext_release as R
 from . import mobius_values
-from .prompt import PromptEncoder, describe, options
+from .extension_layout import FORMAT as SEGMENTED_FORMAT
+from .extension_layout import POINTING, Design, Units, place
+from .places import sentences, settle
+from .prompt import describe, options
+
+if TYPE_CHECKING:
+    from .bases import Encoder
 
 FORMAT = "d4-ext/1"
 # The types this runtime answers through a package; a package of another type is left unloaded.
@@ -70,6 +82,8 @@ FILES = ("extension.json", "adapter.safetensors", "heads.safetensors")
 HEADS = ("readout.weight", "pointer.U", "pointer.V", "pointer.s", "pointer.b")
 # ``mobius_ext_serve.predict_request``'s threshold: span and value decoding without a package decode.
 THRESHOLD = 0.5
+# What a verify package's ``returns`` may say of its marks (``predictions``); without one the first.
+RETURNS = ("as_marked", "consistent")
 # A box calibration knot: [raw, calibrated].
 KNOT_SIZE = 2
 NEG_INF = -1e9
@@ -83,15 +97,28 @@ class Package:
     kind: str
     root: Path
     spec: dict[str, Any]
+    design: Design | None = None
 
     @property
     def adapter(self) -> str | None:
+        """The adapter's name in the engine. Packages of ``d4-ext/2`` that hold one adapter hold one digest of it."""
         name = self.spec.get("adapter")
-        return None if name is None else str(name)
+        if name is None:
+            return None
+        if self.design is None:
+            return str(name)
+        return f"{name}-{str(self.spec.get('adapter_sha256'))[:16]}"
 
     @property
     def fork(self) -> int:
         return int(self.spec.get("fork_k") or 0)
+
+    @property
+    def read_key(self) -> Hashable:
+        """What two packages must agree on to share a read of their own; a package without one shares no header."""
+        if self.design is None or not self.design.fork:
+            return self.kind
+        return (self.adapter, self.design)
 
     def files(self) -> list[str]:
         """The package's files, relative to the model package."""
@@ -122,10 +149,18 @@ def tensors_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def read(root: Path, layers: int) -> dict[str, Package]:
+def read(
+    root: Path,
+    layers: int,
+    core: str | None = CORE_FINGERPRINT,
+    segmented: bool = False,
+) -> dict[str, Package]:
     """The packages under ``root/extensions`` whose type this runtime serves, checked as
-    ``mobius_ext_package.load`` checks them, and their tensors against ``extension.json``'s digests.
+    ``mobius_ext_package.load`` checks them, and their tensors against ``extension.json``'s digests. ``core`` is
+    the fingerprint of the core they must have been trained on; ``segmented`` says whether they are ``d4-ext/2``
+    packages.
     """
+    wanted = SEGMENTED_FORMAT if segmented else FORMAT
     base = root / "extensions"
     if not base.is_dir():
         return {}
@@ -137,24 +172,29 @@ def read(root: Path, layers: int) -> dict[str, Package]:
             spec = json.loads((folder / "extension.json").read_text())
         except (OSError, ValueError) as exc:
             raise PackageError(f"extensions/{name}/extension.json is not JSON") from exc
-        if not isinstance(spec, dict) or spec.get("format") != FORMAT:
-            raise PackageError(f"extensions/{name} is not a {FORMAT} package")
+        if not isinstance(spec, dict) or spec.get("format") != wanted:
+            raise PackageError(f"extensions/{name} is not a {wanted} package")
         kind = spec.get("type")
         if kind not in SERVED:
             continue
-        if spec.get("core_fingerprint") != CORE_FINGERPRINT:
+        if core is None or spec.get("core_fingerprint") != core:
             raise PackageError(f"extensions/{name} was trained on another core")
-        package = Package(name, str(kind), folder, spec)
+        design = Design.of(name, spec, layers) if segmented else None
+        package = Package(name, str(kind), folder, spec, design)
         if not 0 <= package.fork <= layers:
             raise PackageError(
                 f"extensions/{name}: fork_k {package.fork} is not 0 to {layers}"
             )
-        if package.fork and kind not in ("span", "extract"):
+        if design is None and package.fork and kind not in ("span", "extract"):
             raise PackageError(
                 f"extensions/{name}: only span and extract packages fork"
             )
         options = spec.get("adapter_spec")
-        if isinstance(options, dict) and int(options.get("fork") or 0) != package.fork:
+        if (
+            design is None
+            and isinstance(options, dict)
+            and int(options.get("fork") or 0) != package.fork
+        ):
             raise PackageError(
                 f"extensions/{name}: fork_k {package.fork} is not its adapter's fork"
             )
@@ -188,6 +228,10 @@ def read(root: Path, layers: int) -> dict[str, Package]:
             )
         if kind in BOXES:
             _check_boxes(name, spec)
+        if spec.get("returns", RETURNS[0]) not in RETURNS:
+            raise PackageError(
+                f"extensions/{name}: its returns is not one of {RETURNS}"
+            )
         found[name] = package
     kinds = [p.kind for p in found.values()]
     if len(set(kinds)) != len(kinds):
@@ -198,7 +242,7 @@ def read(root: Path, layers: int) -> dict[str, Package]:
 def _check_boxes(name: str, spec: Mapping[str, Any]) -> None:
     """A box or track package's layout is the one this runtime reads, and its calibration knots are pairs."""
     layout = spec.get("layout")
-    if layout is not None and layout != LAYOUT:
+    if spec.get("format") == FORMAT and layout is not None and layout != LAYOUT:
         raise PackageError(
             f"extensions/{name}: its layout is not the release's ({LAYOUT})"
         )
@@ -269,6 +313,33 @@ class Heads:
             out: list[float] = torch.softmax(logits[0, :count].float(), -1).tolist()
         return out
 
+    def read(self, rows: torch.Tensor, counts: Sequence[int]) -> torch.Tensor:
+        """The softmax of each row's readout over its own first codes, in FP32 on the host: ``probabilities`` and
+        ``distributions`` of many branches in one product and one copy; the codes past a row's own are 0.
+        """
+        with torch.inference_mode():
+            logits = torch.nn.functional.linear(rows.float(), self.readout)
+            if self.multiplier != 1.0:
+                logits = logits * self.multiplier
+            if self.softcap:
+                logits = torch.tanh(logits / self.softcap) * self.softcap
+            if self.temperature is not None:
+                logits = logits / self.temperature
+            own = torch.tensor(list(counts), device=logits.device)[:, None]
+            codes = torch.arange(logits.shape[1], device=logits.device)[None]
+            return torch.softmax(
+                logits.masked_fill(codes >= own, float("-inf")), -1
+            ).cpu()
+
+    def points(self, states: torch.Tensor, lasts: torch.Tensor) -> list[list[float]]:
+        """``pointer`` of every branch of ``lasts`` ``[branches, hidden]`` over the same state-text tokens."""
+        with torch.inference_mode():
+            h = torch.nn.functional.normalize(states.float(), dim=-1) @ self.U
+            q = torch.nn.functional.normalize(lasts.float(), dim=-1) @ self.V
+            scores = self.s[0] * (q @ h.T) / math.sqrt(self.U.shape[1]) + self.b[0]
+            out: list[list[float]] = torch.sigmoid(scores).cpu().tolist()
+        return out
+
     def distributions(
         self, rows: torch.Tensor, counts: Sequence[int]
     ) -> list[torch.Tensor]:
@@ -330,7 +401,10 @@ def question(
             "type": "span",
             "instructions": asked.get("instructions"),
             "criteria": asked["criteria"],
-            "threshold": asked.get("threshold", 0.5),
+            # A package with a design of its own may say how likely a label must be.
+            "threshold": span_gate(
+                asked, spec.get("decode") if spec.get("design") else None
+            ),
         }
     if kind == "relation":
         types = spec.get("relations")
@@ -383,6 +457,10 @@ class Encoded:
     state_ids: tuple[int, ...]
     text: StateText
     state: Any = None
+    # How the pointer's probabilities, one per word unit, reach the text's tokens; None: it reads every token.
+    units: Units | None = None
+    # What stands between the state and the branches, once for all of them (``extension_layout.py``).
+    preamble: tuple[int, ...] = ()
 
 
 def plan_of(
@@ -408,7 +486,7 @@ def plan_of(
 
 
 def encode(
-    encoder: PromptEncoder,
+    encoder: Encoder,
     state: Any,
     items: Sequence[dict[str, Any]],
     word_targets: bool = False,
@@ -422,7 +500,6 @@ def encode(
         raise ValueError("a request needs at least one question")
     rows = encoder.rows(body, [asked for *_, asked in planned], [])
     head = rows.state
-    first_text = encoder.text(body, planned[0][3], [])
     branches: list[Branch] = []
     for (index, kind, label, asked), block in zip(planned, rows.blocks, strict=True):
         qtype = items[index]["type"]
@@ -434,20 +511,54 @@ def encode(
         )
     text = StateText(body)
     if any(b.pointer for b in branches):
-        end = (
-            first_text.find("State:\n" + body + "\n\nQuestion:\n")
-            + len("State:\n")
-            + len(body)
-        )
-        start = end - len(body)
-        offsets = encoder.tokenizer.encode(first_text, add_special_tokens=False).offsets
-        for i, (a, b) in enumerate(offsets[: len(head)]):
-            if a >= start and b <= end and b > a:
+        for i, a, b in encoder.state_spans(body, branches[0].question):
+            if i < len(head):
                 text.span_pos.append(i)
-                text.span_chars.append((a - start, b - start))
+                text.span_chars.append((a, b))
         if word_targets:
             text.unit_of, text.unit_first = R.word_units(text.body, text.span_chars)
     return Encoded(branches, head, text, state)
+
+
+def segments(
+    encoder: Any,
+    package: Package,
+    state: Any,
+    items: Sequence[dict[str, Any]],
+    core: Sequence[dict[str, Any]],
+    listed: Sequence[dict[str, Any]],
+) -> Encoded:
+    """``encode`` for a package that says where its rows stand (``extension_layout.place``); ``encoder`` is the
+    layout's, ``core`` the core questions of the state it continues from and ``listed`` its own read's header.
+    """
+    design = package.design
+    assert design is not None
+    plan = plan_of(state, items)
+    placed = place(
+        encoder,
+        state,
+        [asked for *_, asked in plan],
+        design,
+        core=core,
+        listed=listed,
+        target=items[0].get("target"),
+        points=package.kind in POINTING,
+    )
+    branches = [
+        Branch(
+            index,
+            kind,
+            label,
+            asked,
+            list(block),
+            len(option_keys(asked)),
+            kind in ("found", "label", "unsupported"),
+        )
+        for (index, kind, label, asked), block in zip(plan, placed.blocks, strict=True)
+    ]
+    units = placed.units
+    text = StateText(units.body, units.rows, units.chars)
+    return Encoded(branches, placed.state, text, state, units, placed.preamble)
 
 
 def option_keys(question: Mapping[str, Any]) -> list[str]:
@@ -456,14 +567,31 @@ def option_keys(question: Mapping[str, Any]) -> list[str]:
     return keys
 
 
+def span_gate(asked: Mapping[str, Any], decode: Mapping[str, Any] | None) -> float:
+    """How likely a label must be for its mentions to count: the question's ``threshold``, else the package's."""
+    own = (decode or {}).get("gate")
+    return float(asked.get("threshold", THRESHOLD if own is None else own))
+
+
 def predictions(
     kind: str,
     items: Sequence[dict[str, Any]],
     encoded: Encoded,
     reads: Sequence[tuple[list[float], list[float] | None]],
     decode: Mapping[str, Any] | None,
+    returns: str = RETURNS[0],
+    gates: bool = False,
 ) -> dict[int, dict[str, Any]]:
-    """Each question's prediction from its branches' reads, as ``mobius_ext_serve.predict_request`` builds it."""
+    """Each question's prediction from its branches' reads, as ``mobius_ext_serve.predict_request`` builds it; a
+    ``d4-ext/2`` package's spans at their places in an object state (``places.py``).
+
+    A verify's two branches may disagree. With ``returns`` ``as_marked`` its marks count where the marking branch
+    finds any at all; with ``consistent`` its decision rules: no marks where it supports the part, else whatever the
+    decode marks, and if that is nothing the sentence that holds the word it doubts most.
+
+    ``gates``: a span question's own ``threshold`` replaces the package's (``span_gate``).
+    """
+    consistent = returns == "consistent"
     rec = dict(decode or {})
     high, low = rec.get("high", THRESHOLD), rec.get("low", THRESHOLD)
     span_cfg = {**rec, "high": high, "low": low}
@@ -471,7 +599,9 @@ def predictions(
     preds: dict[int, dict[str, Any]] = defaultdict(dict)
     for branch, (p, tokens) in zip(encoded.branches, reads, strict=True):
         tok_p = tokens
-        if tok_p is not None and text.unit_first:
+        if tok_p is not None and encoded.units is not None:
+            tok_p = encoded.units.spread(tok_p)
+        elif tok_p is not None and text.unit_first:
             tok_p = [
                 tok_p[text.unit_first[u]] if u >= 0 else tok_p[j]
                 for j, u in enumerate(text.unit_of)
@@ -490,7 +620,9 @@ def predictions(
             d["p_supported"] = p[1]
         elif branch.kind == "unsupported":
             d["p_unsupported_spans"] = p[1]
-            on = tok_p and p[1] >= THRESHOLD
+            on = tok_p and (consistent or p[1] >= THRESHOLD)
+            if tok_p and consistent:
+                d["_doubted"] = max(range(len(tok_p)), key=tok_p.__getitem__)
             d["spans"] = (
                 R.in_target(
                     R._spans(R.SP, tok_p, text, high, low),
@@ -510,10 +642,34 @@ def predictions(
         probs = d.pop("_probs", None)
         if probs:
             present = {lab: v["p"] for lab, v in d["labels"].items()}
-            for lab, spans in R.span_decode(text, probs, present, span_cfg).items():
+            gate = {"gate": span_gate(items[index], span_cfg)} if gates else {}
+            cfg = {**span_cfg, **gate}
+            for lab, spans in R.span_decode(text, probs, present, cfg).items():
                 d["labels"][lab]["spans"] = spans
         out[index] = d
+    if encoded.units is not None:
+        settle(out, items, encoded.state, text.body)
+    if consistent:
+        for index, d in out.items():
+            _agree(d, items[index], encoded)
     return out
+
+
+def _agree(d: dict[str, Any], asked: Mapping[str, Any], encoded: Encoded) -> None:
+    """A verify's marks as its decision has them (``predictions``: ``consistent``)."""
+    doubted = d.pop("_doubted", None)
+    if d.get("p_supported", 1.0) >= asked.get("threshold", THRESHOLD):
+        d["spans"] = []
+    elif not d.get("spans") and doubted is not None:
+        start, end = encoded.text.span_chars[doubted]
+        state, target = encoded.state, asked.get("target", "answer")
+        part = state[target] if isinstance(state, Mapping) else state
+        held = (
+            [a, b]
+            for a, b in R.target_offsets(state, target, sentences(part))
+            if start < b and a < end
+        )
+        d["spans"] = [next(held, [start, end])]
 
 
 def span_part(

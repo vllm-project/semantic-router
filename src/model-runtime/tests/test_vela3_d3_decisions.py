@@ -126,9 +126,10 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
 
     ``describe()`` sees no device, so the policy carries the scope and the
     engine applies it: on any other accelerator the CUDA and ROCm approximate
-    kernels (``cuda-fused-approximate.md``) keep the base's consent, which is
-    off -- no GPU record covers this family. The decision3 base consents only
-    on ascend910_93 (``npu-fla-chunk-ascend910_93.md``), so vela3_d3's npu-wide
+    kernels keep the base's consent, which is off -- on CUDA they change span
+    answers of vela3-lite and a decision of vela3-mini
+    (``cuda-fused-approximate.md``). The decision3 base consents only on
+    ascend910_93 (``npu-fla-chunk-ascend910_93.md``), so vela3_d3's npu-wide
     scope widens it to every measured SoC. The scope leaves the CPU consent
     alone: zentorch's FP32 linear, which ``cpu-zentorch-d3.md`` measured on
     these sizes.
@@ -416,3 +417,59 @@ def test_packed_unified_decision_and_span_forward_matches_separate_passes(
                 adapter=AdapterGate(token_spans=(("decision", 0, 1),)),
             )
         )
+
+
+def test_packed_variable_length_mixed_adapters_without_spans_matches_exact(
+    runtimes, monkeypatch
+) -> None:
+    """Variable-length decision rows across base + multiple gated adapters pack into one pass."""
+    model = runtimes[0].lookup(None).model
+    short_state = {"user": "Hello?"}
+    medium_state = {
+        "user": "Please compare Python async generators and Go channels with concrete examples."
+    }
+    long_state = {
+        "user": (
+            "Write a detailed engineering checklist for deploying an Envoy ExtProc routing service "
+            "with circuit breaking, health checks, graceful shutdown, TLS rotation, and latency SLOs. "
+        )
+        * 3
+    }
+    # Mix base (reasoning -> None) and three distinct gated adapters across different row lengths.
+    items = [
+        *model.plan(short_state, {"attack": NOUL}).items,
+        *model.plan(medium_state, {"reasoning": NOUL, "domain": CHOICE}).items,
+        *model.plan(long_state, {"hazard:weapons": NOUL}).items,
+    ]
+    exact = model.run(items)
+
+    monkeypatch.setattr(model.engine_model, "packed_reason", None)
+    monkeypatch.setattr(model.spans.reader, "_allows_batching", lambda: True)
+
+    seen: list[ForwardBatch] = []
+    forward = model.engine_model.forward
+
+    def spy(batch: ForwardBatch):
+        seen.append(batch)
+        return forward(batch)
+
+    monkeypatch.setattr(model.engine_model, "forward", spy)
+    packed_out = model.run_approximate(items)
+
+    assert len(seen) == 1
+    batch = seen[0]
+    assert batch.packed is True
+    assert max(batch.lengths) > min(batch.lengths)
+    assert batch.adapter is not None and batch.adapter.token_spans is not None
+    spans = batch.adapter.token_spans
+    assert [name for name, _, _ in spans] == [
+        "decision",
+        "decision_df",
+        "decision_hz",
+    ]
+    # Base row (None adapter) occupies [0, base_len) untouched before the gated spans.
+    base_len = len(items[1].ids)
+    assert spans[0][1] == base_len
+    assert spans[-1][2] == batch.input_ids.shape[-1]
+    for want, got in zip(exact, packed_out, strict=True):
+        assert torch.allclose(torch.tensor(got), torch.tensor(want), atol=1e-4)

@@ -419,8 +419,9 @@ type RequestContext struct {
 	// stages times the request's stages for Replay.
 	stages stageClock
 	// routingSignalsRead is whether the request read its signals to route,
-	// not only a held tool turn's guards.
+	// not only toolTurnSignals, those of a held tool turn's guards.
 	routingSignalsRead bool
+	toolTurnSignals    map[string]bool
 	// dispatchReasoningMode and dispatchReasoningEffort are the reasoning the
 	// request's provider dispatch carried; empty while nothing was sent.
 	dispatchReasoningMode   string
@@ -481,6 +482,7 @@ type RequestContext struct {
 	VSRSignalConfidences      map[string]float64
 	VSRSignalValues           map[string]float64
 	VSRSignalDeployments      map[string]string
+	VSRSignalErrorDeployments map[string]string
 	VSRSignalErrors           map[string]string
 	VSRSignalErrorMatches     map[string]bool
 	// VSRGuardOverload are the rules ("type:name") unread on an overloaded

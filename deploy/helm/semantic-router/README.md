@@ -255,6 +255,7 @@ the locked chart dependencies.
 | livenessProbe.initialDelaySeconds | int | `30` | Initial delay seconds |
 | livenessProbe.periodSeconds | int | `30` | Period seconds |
 | livenessProbe.timeoutSeconds | int | `10` | Timeout seconds |
+| modelDownload.hfEndpoint | string | `""` | Endpoint the Router's startup model download uses, rendered as the single HF_ENDPOINT container variable. Empty, the Router keeps its own https://huggingface.co default and the chart renders no variable; an HF_ENDPOINT entry in `env` or `extraEnv` is rejected only when this value sets one, so the pod never carries a duplicate key. |
 | nameOverride | string | `""` | Override the name of the chart |
 | nodeSelector | object | `{}` |  |
 | observability.alerts.enabled | bool | `false` | Render a PrometheusRule for Semantic Router alerts. Requires Prometheus Operator or another controller that watches PrometheusRule. |
@@ -302,7 +303,7 @@ the locked chart dependencies.
 | service.metrics.enabled | bool | `true` | Enable metrics service |
 | service.metrics.port | int | `9190` | Metrics port number |
 | service.metrics.protocol | string | `"TCP"` | Metrics protocol |
-| service.metrics.targetPort | int | `9190` | Metrics target port |
+| service.metrics.targetPort | int | `9190` | Metrics target port. The chart passes it to the Router as `-metrics-port`, so the Router serves metrics where the Service sends scrapes. |
 | service.type | string | `"ClusterIP"` | Service type. In standalone mode the Service also exposes every port in `config.listeners`. |
 | serviceAccount.annotations | object | `{}` | Annotations to add to the service account |
 | serviceAccount.create | bool | `true` | Specifies whether a service account should be created |
@@ -455,7 +456,9 @@ The chart passes the mode to the Router (`-gateway=standalone` or
 `-gateway=extproc`); `vllm-sr serve --target kubernetes --gateway ...` writes
 the same value. In extproc mode the chart also passes
 `-port=<service.grpc.targetPort>`, so `args` that set a different `-port` fail
-the render: set `service.grpc.targetPort` instead.
+the render: set `service.grpc.targetPort` instead. In both modes the chart
+passes `-metrics-port=<service.metrics.targetPort>`, and a different
+`-metrics-port` in `args` fails the same way.
 
 The primary Service rejects duplicate port and protocol pairs, including an
 overlap between `service.api.port` and a standalone listener or the ext_proc

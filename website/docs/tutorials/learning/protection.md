@@ -356,7 +356,11 @@ the last user message item.
 
 - **No routing question.** The turn's routing signals and the decision's
   algorithm do not run. The decision's plugins and its response-stage guards
-  run as on any request.
+  run as on any request, so a request signal that a condition of its
+  [`response_guard`](../plugin/response-guard) reads, such as `fact_check`,
+  runs on the held turn too. A projection, a partitioned domain or an `authz`
+  role there takes the recipe's other signals, which then run as well; the
+  turn keeps the hold either way.
 - **Fallback on the held model's rung.** On a
   [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
   turn fails over to the other models of the held model's rung, as a `keep`
@@ -381,7 +385,15 @@ the last user message item.
   over tool results are the one change on held turns: a held turn used to
   skip them.
 - **A new instruction is a new decision.** A request whose user message is new
-  is evaluated as usual, and its decision can differ from the last one.
+  is evaluated as usual, and its decision can differ from the last one. Claude
+  Code sends some of the user's messages with a tool result: one written while
+  the agent works comes at the end of the result, or beside it when it has a
+  picture, and one written after interrupting a tool call comes beside that
+  call's result. Signals, guards and protection read them as user messages
+  sent after the tool results. As for any user message there, the tool loop is
+  still active, so a
+  [`retention.move`](../decision/retention#move-along-a-ladder) of `up`,
+  `down` or `next_model` does not apply to them.
 - **A compaction's continuation is held too.** The first request of an
   OpenCode, OpenClaw, Pi, DeepSeek Harness or Copilot CLI conversation that a
   compaction rewrote, when it carries the instruction in flight again or goes
@@ -462,11 +474,12 @@ before:
 | The held model can serve the request: its context window, its capabilities and the recipe's candidate requirements | a loop that outgrows its model is evaluated again, and can move to a decision that fits it |
 | No request-stage rule the recipe's decisions use routes by tool results: a `systemone` rule with `input.tool_results`, or a guard rule with it that a condition reads by `predicate` or `label`, or a projection reads | a route that depends on tool output is decided again on every tool turn |
 
-A held turn runs only its tool-result guards. Its matched-signal headers and
-Replay's signal fields show what that pass read: the guards' answers, and
-every keyword rule's match when a keyword guard runs. They stay empty on a
-recipe without guards. Its answer is not written to the response cache, whose
-PII check did not run. The recipe's `authz` bindings still run.
+A held turn runs only its tool-result guards and the signals its
+`response_guard` reads. Its matched-signal headers and Replay's signal fields
+show what that pass read: those signals' answers, and every keyword rule's
+match when a keyword rule runs. They stay empty on a turn with neither. Its
+answer is not written to the response cache, whose PII check did not run. The
+recipe's `authz` bindings still run.
 
 ### Hand the rest of a tool loop over
 
@@ -794,9 +807,9 @@ global:
 
 | Number | What it is |
 | --- | --- |
-| prefix | The last response's cache reads plus cache writes: what the next request on the current model would read. |
-| current turn cost | The last response priced at the current model's rates, its cached tokens at the cache-read rate. |
-| proposed turn cost | The same response priced at the proposed model's rates, once its cache holds the prefix. |
+| prefix | The last response's cache reads plus cache writes: what the next request on the current model would read. A backend that reports cache reads but no write count (a self-hosted engine, for example) shows only what was already cached; once it has shown a cache read on that model in the session, the prefix is the last response's whole prompt. |
+| current turn cost | The next turn on the current model, priced at its rates: the last response's input and output, with the prefix read from the cache at the cache-read rate. A response that wrote the prefix, or read only part of it, is priced as warm, as the next turn would read it. |
+| proposed turn cost | The same warm turn priced at the proposed model's rates, once its cache holds the prefix. |
 | rewrite cost | prefix × (proposed cache-write rate − proposed cache-read rate): the proposed model's first request writes the prefix instead of reading it. The 1-hour write rate applies when the last response wrote 1-hour entries. |
 | saving | (current turn cost − proposed turn cost) × remaining turns. |
 
@@ -814,12 +827,13 @@ The switch goes ahead when:
 Otherwise protection keeps the current model (`switch_does_not_pay`). For
 example, with 19,000 tokens cached on a model priced $3 input, $0.30 cache
 read, $3.75 cache write and $15 output per million tokens, a last response with
-1,000 uncached input tokens and 500 output tokens costs $0.01965:
+1,000 uncached input tokens and 500 output tokens prices the next turn at
+$0.0162, whether that response read the 19,000 tokens or wrote some of them:
 
-- A model at a third of those prices costs $0.00655 for the same turn, saves
-  $0.0393 over 3 turns and rewrites the prefix for $0.02185: the switch goes
+- A model at a third of those prices costs $0.0054 for the same turn, saves
+  $0.0324 over 3 turns and rewrites the prefix for $0.02185: the switch goes
   ahead.
-- A model at 90% of them saves $0.0059 over 3 turns but rewrites the prefix for
+- A model at 90% of them saves $0.00486 over 3 turns but rewrites the prefix for
   $0.0590: the current model is kept.
 
 Cache lifetime:
@@ -870,10 +884,10 @@ each priced candidate in `session_policy.candidate_traces.<model>.cache_economic
   "cache_ttl_seconds": 300,
   "remaining_turns": 3,
   "remaining_turns_source": "default",
-  "current_turn_cost": 0.01965,
-  "proposed_turn_cost": 0.017685,
+  "current_turn_cost": 0.0162,
+  "proposed_turn_cost": 0.01458,
   "rewrite_cost": 0.058995,
-  "saving": 0.005895
+  "saving": 0.00486
 }
 ```
 
