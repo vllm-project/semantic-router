@@ -7,7 +7,7 @@ This does not implement the package's decision heads or public serving API.
 from __future__ import annotations
 
 from collections.abc import Generator, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -44,10 +44,10 @@ from .budget import StepMemory
 from .devices import MemoryMonitor, NativeBackend, RankDevice
 from .index import TensorIndex
 from .layout import RankPlan, compile_layout
-from .muse import build_muse, muse_layout
+from .muse import load_muse, muse_layout
 from .muse_memory import MuseWorkspace
 from .muse_steps import MuseInput
-from .weights import Receipt, allocate, expected_receipt, load_into
+from .weights import expected_receipt, receipt_digest
 
 
 @dataclass(frozen=True)
@@ -66,22 +66,6 @@ class MuseQuestion:
 
 def _identity(config: Mapping[str, Any], plan: RankPlan) -> Words:
     return tuple(bytes.fromhex(sha256_json({"config": config, "rank": plan.digest})))
-
-
-def _receipt(report: Receipt) -> Words:
-    # The loader may visit files in a different order from the destination plan.
-    ordered = sorted(report.writes, key=lambda w: (w.target, w.offset))
-    return tuple(
-        bytes.fromhex(
-            sha256_json(
-                {
-                    "rank": report.rank,
-                    "digest": report.digest,
-                    "writes": [asdict(w) for w in ordered],
-                }
-            )
-        )
-    )
 
 
 @dataclass(frozen=True)
@@ -164,24 +148,23 @@ class _Local:
         )
 
     def load(self, index: TensorIndex) -> Loaded:
-        weights = allocate(self.plan, self.device.device)
-        receipt = load_into(weights, index, self.plan)
-        route = Route()
-        model = build_muse(self.config, self.plan, weights, self.device.tp, route)
+        bound = load_muse(
+            self.config, index, self.plan, self.device.device, self.device.tp
+        )
         monitor = self.device.monitor
         if monitor is not None:
             monitor.loaded()
         runner = _Runner(
-            model,
+            bound.model,
             self.limits,
             self.plan.rank == self.plan.output_rank,
-            route,
+            bound.route,
             tuple(sorted({b.adapter for b in self.plan.branches})),
             monitor,
         )
         return Loaded(
             runner,
-            _receipt(receipt),
+            receipt_digest(bound.receipt),
             self.admits,
             self.report if monitor is not None else None,
         )
@@ -417,7 +400,7 @@ def muse_executor(
     load = StagedLoad(
         _Loader(config, plan.ranks, limits, index, backend),
         tuple(_identity(config, rank) for rank in plan.ranks),
-        tuple(_receipt(expected_receipt(rank)) for rank in plan.ranks),
+        tuple(receipt_digest(expected_receipt(rank)) for rank in plan.ranks),
         "float32",
         rows,
         backend.placement,

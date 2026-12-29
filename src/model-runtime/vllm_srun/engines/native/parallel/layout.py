@@ -179,10 +179,18 @@ class ShardPlan:
     ranks: tuple[RankPlan, ...]
     digest: str
 
+    def validate(self) -> None:
+        if self.digest != _shard_digest(self.ranks):
+            raise ValueError("shard plan changed after compilation")
+
     def for_rank(self, rank: int) -> RankPlan:
         if type(rank) is not int or not 0 <= rank < len(self.ranks):
             raise ValueError("rank outside TP group")
         return self.ranks[rank]
+
+
+def _shard_digest(ranks: tuple[RankPlan, ...]) -> str:
+    return sha256_json({"version": 1, "ranks": [r.digest for r in ranks]})
 
 
 def _digest(plan: RankPlan) -> str:
@@ -353,5 +361,5 @@ def compile_layout(
                 layout.branches,
             )
         )
-    digest = sha256_json({"version": 1, "ranks": [r.digest for r in ranks]})
-    return ShardPlan(tuple(ranks), digest)
+    local_plans = tuple(ranks)
+    return ShardPlan(local_plans, _shard_digest(local_plans))

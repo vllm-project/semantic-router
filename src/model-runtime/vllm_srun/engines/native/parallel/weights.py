@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from itertools import pairwise
 
 import torch
 
+from ....registry.artifacts import sha256_json
 from .index import TensorIndex, TensorSlice
 from .layout import CopySpec, LocalWeight, RankPlan, ShardPlan
 
@@ -29,6 +30,19 @@ class Receipt:
     rank: int
     digest: str
     writes: tuple[Write, ...]
+
+
+def receipt_digest(report: Receipt) -> tuple[int, ...]:
+    """Canonical wire identity independent of file traversal order."""
+    ordered = sorted(report.writes, key=lambda w: (w.target, w.offset))
+    digest = sha256_json(
+        {
+            "rank": report.rank,
+            "digest": report.digest,
+            "writes": [asdict(w) for w in ordered],
+        }
+    )
+    return tuple(bytes.fromhex(digest))
 
 
 def allocate(plan: RankPlan, device: torch.device) -> dict[str, torch.Tensor]:

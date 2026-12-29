@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 import torch
@@ -11,9 +12,10 @@ from ..models.branch_lora import Route
 from ..models.muse_glimmer import MuseGlimmerBackbone
 from .adapters import BranchAdapter, with_adapters
 from .binding import attention_heads, bind, describe, local_config
-from .index import TensorInfo
+from .index import TensorIndex, TensorInfo
 from .layout import ModelLayout, RankPlan, Split
 from .linear import TPGroup
+from .weights import Receipt, allocate, load_into
 
 _PROJECTIONS = {
     "self_attn.q_proj": (Split.QUERY, 0),
@@ -73,3 +75,30 @@ def build_muse(
     module.computed_buffers()
     module.inv_freq = module.inv_freq.to(module.embed_tokens.weight.device)
     return module.eval()
+
+
+@dataclass(frozen=True)
+class LoadedMuse:
+    model: MuseGlimmerBackbone
+    route: Route
+    outputs: Mapping[str, torch.Tensor]
+    receipt: Receipt
+
+
+def load_muse(
+    config: Mapping[str, Any],
+    index: TensorIndex,
+    plan: RankPlan,
+    device: torch.device,
+    group: TPGroup,
+) -> LoadedMuse:
+    """Write once, then give each binder only the targets it owns."""
+    targets = allocate(plan, device)
+    receipt = load_into(targets, index, plan)
+    # OWNER tensors are readouts. Keep them in the full receipt and budget,
+    # but never relax the exact parameter check in the backbone binder.
+    shared = tuple(w for w in plan.weights if w.copies[0].split != Split.OWNER)
+    tensors = {name: targets.pop(name) for w in shared for name in (w.name, *w.aliases)}
+    route = Route()
+    model = build_muse(config, replace(plan, weights=shared), tensors, group, route)
+    return LoadedMuse(model, route, targets, receipt)

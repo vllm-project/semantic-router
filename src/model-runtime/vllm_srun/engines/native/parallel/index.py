@@ -87,6 +87,12 @@ class TensorIndex:
     tensors: tuple[TensorInfo, ...]
     _sources: tuple[_Source, ...]
 
+    def revalidate(self) -> None:
+        """Reject changed files on each worker before authorizing any allocation."""
+        for source in self._sources:
+            with source.path.open("rb") as stream:
+                source.check(stream.fileno())
+
     @contextmanager
     def open(self, file: str) -> Iterator[SliceReader]:
         """Open one indexed file for copying slices within this scope."""
