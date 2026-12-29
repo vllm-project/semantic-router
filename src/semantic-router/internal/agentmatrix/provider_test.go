@@ -263,6 +263,10 @@ func startResponsesTalk(t *testing.T) *talk {
 }
 
 func TestResponsesTakesARequestByItsRules(t *testing.T) {
+	clock := map[string]any{"type": "function", "name": "clock", "parameters": map[string]any{"type": "object"}}
+	joins := func(role string) map[string]any {
+		return map[string]any{"type": "additional_tools", "role": role, "tools": []any{clock}}
+	}
 	// The input is: developer, user, reasoning, message, call, call, output,
 	// output, and the second reply.
 	startResponsesTalk(t).check(t, []rule{
@@ -282,7 +286,30 @@ func TestResponsesTakesARequestByItsRules(t *testing.T) {
 			member(r, "input", 0, "content", 0)["cache_control"] = map[string]any{"type": "ephemeral"}
 		}, "Unknown parameter: 'input[0].content[0].cache_control'"},
 		{"a sampling control", func(r map[string]any) { r["temperature"] = 0.5 }, "'temperature' is not supported with this model"},
+		{"a tool more", func(r map[string]any) { r["tools"] = append(at(r, "tools").([]any), clock) }, "reasoning removed, prefix_mismatch"},
+		{"a tool that joins at the end", func(r map[string]any) { r["input"] = append(at(r, "input").([]any), joins("developer")) }, ""},
+		{"a tool that joins for the user", func(r map[string]any) { r["input"] = append(at(r, "input").([]any), joins("user")) }, "Supported values are: 'developer'"},
 	})
+}
+
+// A GPT-5 takes a tool that joins later. The call of one comes back without its
+// namespace from every client of another API, and that it refuses.
+func TestAnOlderGPTWantsTheNamespaceOfAToolThatJoined(t *testing.T) {
+	clock := map[string]any{"type": "function", "name": "clock", "parameters": map[string]any{"type": "object"}}
+	for _, older := range []bool{false, true} {
+		for _, namespace := range []string{"", "tools"} {
+			providers := &Providers{Models: map[string]Family{"m": Responses{Older: older}}}
+			session, mark := providers.Session("s")
+			talk := &talk{providers: providers, session: session, header: http.Header{}}
+			got := talk.send(t, map[string]any{"model": "m", "store": false, "input": []any{
+				map[string]any{"type": "message", "role": "user", "content": "What time is it? " + mark},
+				map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{clock}},
+				map[string]any{"type": "function_call", "call_id": "call_1", "name": "clock", "namespace": namespace, "arguments": "{}"},
+				map[string]any{"type": "function_call_output", "call_id": "call_1", "output": "Noon."},
+			}}, Step{Text: "Noon."})
+			require.Equal(t, older && namespace == "", strings.Contains(strings.Join(got.Refusals, "\n"), "Missing namespace for function_call 'clock'"), got.Refusals)
+		}
+	}
 }
 
 const chatOpening = `{"model":"m","tools":[{"type":"function","function":{"name":"run","description":"Runs.","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}}],

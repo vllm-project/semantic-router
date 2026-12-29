@@ -182,6 +182,16 @@ func declares(capability string, effective modelcatalog.EffectiveModelProvider, 
 	return slices.Contains(effective.Provider.Definition.Capabilities, capability) || slices.Contains(params.Capabilities, capability)
 }
 
+// modelTakes reports whether a backend takes what only some of a provider's
+// models do: the provider declares it, and so does the model's card. Of anything
+// else, such as a gateway in front of the model, only the operator can say so.
+func modelTakes(capability string, effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
+	if authored := params.AuthoredModel; authored != nil && slices.Contains(authored.Capabilities, capability) {
+		return true
+	}
+	return slices.Contains(effective.Provider.Definition.Capabilities, capability) && slices.Contains(params.Capabilities, capability)
+}
+
 // takesExtension reports whether a backend takes an extension that came with a
 // family of models: it is declared, or the model is of the family. A gateway in
 // front of such a model can name it as it likes, but hardly without the family's
@@ -223,6 +233,7 @@ func applyBindingMetadata(
 	params.ThinkingBlockBinding = declares("thinking_block_binding", effective, *params)
 	params.MidConversationChanges = declares("mid_conversation_changes", effective, *params)
 	params.DeferredTools = params.MidConversationChanges || declares("deferred_tools", effective, *params)
+	params.AdditionalTools = modelTakes("additional_tools", effective, *params)
 	params.ReasoningHistory = cmp.Or(params.ReasoningHistory, effective.Provider.Definition.ReasoningHistory)
 	params.SystemMessages = cmp.Or(params.SystemMessages, effective.Provider.Definition.SystemMessages)
 	params.ExternalModelIDs[providerID] = binding.ModelID

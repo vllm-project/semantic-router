@@ -162,7 +162,7 @@ func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWi
 		if items, err = appendResponsesRequestMessage(items, message, callKinds); err != nil {
 			return nil, err
 		}
-		items = placer.afterMessages(items, index+1)
+		items = placer.afterMessages(appendJoiningTools(items, request, message), index+1)
 	}
 	return placer.rest(items), nil
 }

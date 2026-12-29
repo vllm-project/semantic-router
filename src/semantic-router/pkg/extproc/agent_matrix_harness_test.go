@@ -32,9 +32,10 @@ type matrixHarness struct {
 	shell, other matrixTool
 	conversation func(*matrixAgent) matrixConversation
 	// reminds says that the harness puts instructions of its own between the
-	// steps of the model, and late is a tool it can come by in the meantime.
-	reminds bool
-	late    matrixTool
+	// steps of the model, and late is a tool it can come by in the meantime, such
+	// as by its tool search.
+	reminds      bool
+	late, search matrixTool
 }
 
 // matrixTool is a tool of a harness and arguments a model writes for it, in an
@@ -74,7 +75,8 @@ var matrixHarnesses = []matrixHarness{
 			`{"limit": 40, "file_path": "/workspace/a \"quoted\" <name> & more.go"}`,
 		},
 		conversation: newClaudeCodeConversation, reminds: true,
-		late: matrixTool{"mcp__docs__search", `{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}`, `{"query": "notes & plans"}`},
+		late:   matrixTool{"mcp__docs__search", `{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}`, `{"query": "notes & plans"}`},
+		search: matrixTool{"ToolSearch", "", `{"query": "select:mcp__docs__search", "max_results": 5}`},
 	},
 	{
 		name: "Codex", recording: "codex-cli-0.179.0-session", family: agentmatrix.Responses{}, read: agentmatrix.ReadResponses,
@@ -168,7 +170,24 @@ func (agent *matrixAgent) tools() json.RawMessage {
 		described := strings.Replace(rest, none, tool.schema, 1)
 		tools = strings.Replace(tools, rest, described, 1)
 	}
-	return json.RawMessage(tools)
+	// Claude Code keeps one tool that always waits, "never call this tool". The
+	// recordings leave the flag out.
+	const placeholder = `"name":"DeferredToolPlaceholder"`
+	return json.RawMessage(strings.Replace(tools, placeholder, placeholder+`,"defer_loading":true`, 1))
+}
+
+// find has the harness's tool search bring its late tool. The result names it,
+// and from the next request on the harness declares it among those that wait, in
+// front of its last tool, as Claude Code 2.1.358 does.
+func (agent *matrixAgent) find() {
+	history := agent.history.(*claudeCodeConversation)
+	result := history.messages[len(history.messages)-1]["content"].([]any)[0].(map[string]any)
+	result["content"] = []any{map[string]any{"type": "tool_reference", "tool_name": agent.late.name}}
+	var tools []json.RawMessage // The others keep their bytes.
+	_ = json.Unmarshal(agent.settings["tools"], &tools)
+	found := fmt.Sprintf(`{"name":%q,"description":"Searches the docs.","input_schema":%s,"defer_loading":true}`, agent.late.name, agent.late.schema)
+	agent.settings["tools"] = json.RawMessage(agentmatrix.Encode(slices.Insert(tools, len(tools)-1, json.RawMessage(found))))
+	agent.shell = agent.late
 }
 
 // offer adds the harness's late tool, of an MCP server that connects only now.

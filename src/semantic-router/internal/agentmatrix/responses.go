@@ -11,7 +11,11 @@ import (
 // Responses is OpenAI's Responses API in front of a reasoning model of the
 // GPT-6 generation, for a client that keeps the conversation itself
 // (store: false).
-type Responses struct{}
+type Responses struct {
+	// Older is one of the GPT-5 generation. It takes an additional_tools item, but
+	// wants a call of such a tool back with the namespace it gave it.
+	Older bool
+}
 
 func (Responses) cache() promptCache {
 	return &endingCache{held: map[[32]byte]bool{}, minimum: 1024}
@@ -30,6 +34,7 @@ var (
 		"reasoning":            {"type", "id", "summary", "content", "encrypted_content", "status"},
 		"function_call":        {"type", "id", "call_id", "name", "namespace", "arguments", "status"},
 		"function_call_output": {"type", "id", "call_id", "output", "status"},
+		"additional_tools":     {"type", "id", "role", "tools"},
 	}
 	// responsesPrefixes are what the ids of a model's own items begin with. The
 	// API refuses another: "Invalid 'input[2].id': 'call_1'. Expected an ID that
@@ -50,6 +55,8 @@ type responsesRequest struct {
 	*exchange
 	prompt Prompt
 	items  []responsesItem
+	older  bool
+	joined map[string]bool // the tools of additional_tools items
 	calls  map[string]bool // the call ids the input has a call for
 	open   []string        // calls without their output
 	// reasoning are the ids of the reasoning items since the last input of the
@@ -62,8 +69,8 @@ type responsesItem struct {
 	members      map[string]json.RawMessage
 }
 
-func (Responses) read(x *exchange) Prompt {
-	c := &responsesRequest{exchange: x, calls: map[string]bool{}, reasoning: map[string]bool{}}
+func (gpt Responses) read(x *exchange) Prompt {
+	c := &responsesRequest{exchange: x, older: gpt.Older, joined: map[string]bool{}, calls: map[string]bool{}, reasoning: map[string]bool{}}
 	c.only("", x.members, "model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls", "max_output_tokens",
 		"max_tool_calls", "metadata", "previous_response_id", "prompt_cache_key", "prompt_cache_options", "prompt_cache_retention",
 		"reasoning", "safety_identifier", "service_tier", "store", "stream", "stream_options", "temperature", "text", "top_logprobs",
@@ -160,6 +167,16 @@ func (c *responsesRequest) input() {
 			c.call(item)
 		case "function_call_output":
 			c.output(item, index)
+		case "additional_tools":
+			// The tools join from here on:
+			// https://developers.openai.com/api/docs/guides/keep-prefix-unchanged
+			if role := text(item.members["role"]); role != "" && role != "developer" {
+				c.refuse("Invalid value: '%s'. Supported values are: 'developer'.", role)
+			}
+			for index, raw := range list(item.members["tools"]) {
+				c.tool(fmt.Sprintf("%s.tools[%d]", item.at, index), "", object(raw))
+				c.joined[text(object(raw)["name"])] = true
+			}
 		}
 	}
 	for _, id := range c.open {
@@ -298,6 +315,9 @@ func (c *responsesRequest) call(item responsesItem) {
 	c.calls[id] = true
 	c.open = append(c.open, id)
 	arguments, name := text(item.members["arguments"]), text(item.members["name"])
+	if c.older && c.joined[name] && text(item.members["namespace"]) == "" {
+		c.refuse("Missing namespace for function_call '%s'", name)
+	}
 	c.prompt.turn("assistant", item.at)
 	c.prompt = append(c.prompt, Piece{
 		Kind: PieceCall, At: item.at, ID: id, Name: name, Said: arguments,

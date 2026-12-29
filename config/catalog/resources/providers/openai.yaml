@@ -13,6 +13,9 @@ default_protocol: openai/chat-completions@1
 reasoning_history: refused
 # "append a new developer message at the end": https://developers.openai.com/api/docs/guides/keep-prefix-unchanged
 system_messages: anywhere
+# https://developers.openai.com/api/docs/guides/keep-prefix-unchanged
+capabilities:
+- additional_tools
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models
