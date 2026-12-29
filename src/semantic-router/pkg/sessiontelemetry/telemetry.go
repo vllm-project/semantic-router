@@ -346,7 +346,7 @@ func logSessionTurn(
 	if p.Pricing.IsConfigured() {
 		fields["pricing_prompt_per_1m"] = p.Pricing.PromptPer1M
 		fields["pricing_completion_per_1m"] = p.Pricing.CompletionPer1M
-		fields["pricing_cached_input_per_1m"] = p.Pricing.CachedInputPer1M
+		fields["pricing_cached_input_per_1m"] = p.Pricing.EffectiveCachedInputPer1M()
 		fields["pricing_cache_write_per_1m"] = p.Pricing.EffectiveCacheWritePer1M()
 		fields["pricing_cache_write_1h_per_1m"] = p.Pricing.EffectiveCacheWrite1hPer1M()
 	}

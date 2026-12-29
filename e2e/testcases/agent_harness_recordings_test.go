@@ -19,7 +19,7 @@ import (
 const agentHarnessRouterCopies = "../../src/semantic-router/pkg/extproc/testdata/harness_sessions"
 
 var (
-	agentHarnessIDs       = []string{"claude_code", "codex", "opencode", "openclaw", "antigravity", "deepseek_harness", "pi"}
+	agentHarnessIDs       = []string{"claude_code", "codex", "opencode", "openclaw", "antigravity", "deepseek_harness", "pi", "copilot_cli"}
 	agentHarnessRoles     = []string{"", "main", "subagent"}
 	agentHarnessClasses   = []string{"main", "subagent", "compaction", "auxiliary"}
 	agentHarnessTurnKinds = []string{"", "instruction", "tool", "agent_message", "command", "context", "interrupt"}
@@ -44,7 +44,9 @@ var (
 )
 
 // The recordings hold no credentials, local paths, addresses or personal data,
-// stay small, and label every request with values the replay understands.
+// stay small, and label every request with values the replay understands. Those
+// of a harness together hold its tool loop, a turn it writes, a compaction and
+// a subagent.
 func TestAgentHarnessRecordingsAreSanitizedAndLabelled(t *testing.T) {
 	names, err := fs.Glob(agentHarnessRecordingFiles, "testdata/agent_clients/sessions/*.json")
 	if err != nil {
@@ -73,10 +75,14 @@ func TestAgentHarnessRecordingsAreSanitizedAndLabelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]bool{}
+	type labels struct{ holds, classes, roles map[string]bool }
+	recorded := map[string]labels{}
 	for _, recording := range recordings {
-		seen[recording.Client] = true
-		holds, classes, roles := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		of, ok := recorded[recording.Client]
+		if !ok {
+			of = labels{map[string]bool{}, map[string]bool{}, map[string]bool{}}
+			recorded[recording.Client] = of
+		}
 		for index, call := range recording.Requests {
 			expect := call.Expect
 			if expect.Harness != recording.Client || !slices.Contains(agentHarnessIDs, expect.Harness) ||
@@ -84,27 +90,29 @@ func TestAgentHarnessRecordingsAreSanitizedAndLabelled(t *testing.T) {
 				!slices.Contains(agentHarnessTurnKinds, expect.TurnKind) || !slices.Contains(agentHarnessHolds, expect.Hold) {
 				t.Errorf("%s request %d has labels the replay does not know: %+v", recording.Name, index, expect)
 			}
-			holds[expect.Hold], classes[expect.RequestClass], roles[expect.Role] = true, true, true
+			of.holds[expect.Hold], of.classes[expect.RequestClass], of.roles[expect.Role] = true, true, true
 			var body map[string]json.RawMessage
 			if err := json.Unmarshal(call.Body, &body); err != nil || body["messages"] == nil && body["input"] == nil {
 				t.Errorf("%s request %d is not a Chat Completions, Messages or Responses body: %v", recording.Name, index, err)
 			}
 		}
-		for _, hold := range []string{"tool_loop", "harness_turn", "compaction"} {
-			if !holds[hold] && (hold != "harness_turn" || !slices.Contains(agentHarnessesWithoutTrailingTurns, recording.Client)) {
-				t.Errorf("%s has no request held as %s", recording.Name, hold)
-			}
-		}
-		if !classes["compaction"] {
-			t.Errorf("%s records no compaction", recording.Name)
-		}
-		if !roles["subagent"] && !slices.Contains(agentHarnessesWithoutSubagents, recording.Client) {
-			t.Errorf("%s records no subagent", recording.Name)
-		}
 	}
 	for _, harness := range agentHarnessIDs {
-		if !seen[harness] {
+		of, ok := recorded[harness]
+		if !ok {
 			t.Errorf("no recording of %s", harness)
+			continue
+		}
+		for _, hold := range []string{"tool_loop", "harness_turn", "compaction"} {
+			if !of.holds[hold] && (hold != "harness_turn" || !slices.Contains(agentHarnessesWithoutTrailingTurns, harness)) {
+				t.Errorf("no recording of %s has a request held as %s", harness, hold)
+			}
+		}
+		if !of.classes["compaction"] {
+			t.Errorf("no recording of %s has a compaction", harness)
+		}
+		if !of.roles["subagent"] && !slices.Contains(agentHarnessesWithoutSubagents, harness) {
+			t.Errorf("no recording of %s has a subagent", harness)
 		}
 	}
 }

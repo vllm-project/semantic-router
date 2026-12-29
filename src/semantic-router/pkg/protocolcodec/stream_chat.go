@@ -42,11 +42,12 @@ type chatStreamEncoder struct {
 
 // chatStreamToolCall is what a Chat client already holds of one call. Clients
 // join the string fields of a call's deltas, so each identity field goes out
-// once: the ID and type with the first delta, the name with the first delta
-// that knows it.
+// once: the ID and type with the first delta, the name and extra_content with
+// the first delta that knows them.
 type chatStreamToolCall struct {
 	index                          int
 	announced, named, hasArguments bool
+	hasExtraContent                bool
 }
 
 func (OpenAIChatCodec) NewDecoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamDecoder {
@@ -196,6 +197,8 @@ type chatChunkToolCallWire struct {
 	Type     string               `json:"type,omitempty"`
 	Function chatFunctionCallWire `json:"function,omitzero"`
 	Custom   *chatCustomCallWire  `json:"custom,omitempty"`
+	// Gemini's thought signature, as on a buffered call.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 func (decoder *chatStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
@@ -302,6 +305,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 	if err := decoder.observeProviderIdentity(chunk.ID, chunk.Model); err != nil {
 		return nil, diagnostics, err
 	}
+	decoder.observeReportedProvider(chunk.Provider)
 	if chunk.Error != nil {
 		events, failureErr := decoder.nextAfterHeld(chatStreamFailureEvent(chunk.Error))
 		return events, diagnostics, failureErr
@@ -356,7 +360,7 @@ func (decoder *chatStreamDecoder) opensWithoutOrder(chunk chatChunkWire) bool {
 	choice := chunk.Choices[0]
 	_, textStarted := decoder.contentIndexes[chatContentKey{item: choice.Index, kind: llmprotocol.ContentText}]
 	return choice.Index == 0 && choice.FinishReason == nil && !textStarted &&
-		chatDeltaHasText(choice) && chatDeltaReasoning(choice) != nil
+		chatDeltaHasText(choice) && chatDeltaReasoning(choice) != ""
 }
 
 // The held choice needs an event for its item and each text part, and two
@@ -378,7 +382,7 @@ func (decoder *chatStreamDecoder) releaseHeld(next *chatChunkWire) ([]llmprotoco
 	}
 	decoder.heldChoice = nil
 	decoder.answerFirst = next != nil && len(next.Choices) == 1 &&
-		chatDeltaReasoning(next.Choices[0]) != nil && !chatDeltaHasText(next.Choices[0])
+		chatDeltaReasoning(next.Choices[0]) != "" && !chatDeltaHasText(next.Choices[0])
 	defer func() { decoder.answerFirst = false }()
 	return decoder.decodeChoice(*held)
 }
@@ -783,14 +787,27 @@ func (decoder *chatStreamDecoder) decodeChoiceTextEvents(choice chatChunkChoiceW
 
 func chatChoiceNeedsItem(choice chatChunkChoiceWire) bool {
 	return chatDeltaHasText(choice) || len(choice.Delta.Annotations) > 0 ||
-		chatDeltaReasoning(choice) != nil || len(choice.Delta.ReasoningDetails) > 0 || choice.Delta.Refusal != nil
+		chatDeltaReasoning(choice) != "" || len(choice.Delta.ReasoningDetails) > 0 || chatDeltaRefusal(choice) != ""
 }
 
-func chatDeltaReasoning(choice chatChunkChoiceWire) *string {
-	if choice.Delta.Reasoning != nil {
-		return choice.Delta.Reasoning
+// TensorRT-LLM sends "reasoning_content":"" beside answer text and tool calls.
+// Like empty content, it carries no output, so it must not open or resume a
+// reasoning part, nor hide text in the other reasoning field.
+func chatDeltaReasoning(choice chatChunkChoiceWire) string {
+	if choice.Delta.Reasoning != nil && *choice.Delta.Reasoning != "" {
+		return *choice.Delta.Reasoning
 	}
-	return choice.Delta.AlternateReasoning
+	if choice.Delta.AlternateReasoning != nil {
+		return *choice.Delta.AlternateReasoning
+	}
+	return ""
+}
+
+func chatDeltaRefusal(choice chatChunkChoiceWire) string {
+	if choice.Delta.Refusal == nil {
+		return ""
+	}
+	return *choice.Delta.Refusal
 }
 
 // Ollama sends "content":"" beside reasoning and tool call deltas. An empty
@@ -896,30 +913,31 @@ func (decoder *chatStreamDecoder) decodeReasoningDelta(choice chatChunkChoiceWir
 		return nil, err
 	}
 	reasoning := chatDeltaReasoning(choice)
-	if reasoning == nil {
+	if reasoning == "" {
 		return events, nil
 	}
 	decoder.lastWasReasoning = true
 	content := llmprotocol.Content{
-		Kind: llmprotocol.ContentReasoning, Text: *reasoning, Reasoning: llmprotocol.ReasoningScopeText,
+		Kind: llmprotocol.ContentReasoning, Text: reasoning, Reasoning: llmprotocol.ReasoningScopeText,
 	}
 	event, err := decoder.next(llmprotocol.Event{
 		Type: llmprotocol.EventReasoningDelta, ItemIndex: choice.Index,
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentReasoning),
-		Delta:        *reasoning, Content: &content,
+		Delta:        reasoning, Content: &content,
 	})
 	return append(events, event), err
 }
 
 func (decoder *chatStreamDecoder) decodeRefusalDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
-	if choice.Delta.Refusal == nil {
+	refusal := chatDeltaRefusal(choice)
+	if refusal == "" {
 		return nil, nil
 	}
-	content := llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: *choice.Delta.Refusal}
+	content := llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: refusal}
 	event, err := decoder.next(llmprotocol.Event{
 		Type: llmprotocol.EventOutputTextDelta, ItemIndex: choice.Index,
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentRefusal),
-		Delta:        *choice.Delta.Refusal, Content: &content,
+		Delta:        refusal, Content: &content,
 	})
 	return []llmprotocol.Event{event}, err
 }
@@ -1111,9 +1129,8 @@ func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, l
 		completed, err := decoder.completeResponse()
 		return append(events, completed...), diagnostics, err
 	}
-	terminalEvents, finalizeDiagnostics, err := decoder.finalize(reason)
+	terminalEvents, err := decoder.finalize(reason)
 	events = append(events, terminalEvents...)
-	diagnostics = appendDiagnostics(diagnostics, finalizeDiagnostics, decoder.policy.Limits.Diagnostics)
 	return events, diagnostics, err
 }
 
@@ -1264,7 +1281,9 @@ func (encoder *chatStreamEncoder) applyToolCallDelta(event llmprotocol.Event, ch
 	}
 	state := encoder.toolCall(event.ToolCall.ID)
 	call := encodeChatToolCall(*event.ToolCall)
-	delta := chatChunkToolCallWire{Index: state.index, Function: call.Function, Custom: call.Custom}
+	delta := chatChunkToolCallWire{
+		Index: state.index, Function: call.Function, Custom: call.Custom, ExtraContent: state.takeExtraContent(*event.ToolCall),
+	}
 	if !state.announced {
 		delta.ID, delta.Type = call.ID, call.Type
 	}

@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -169,6 +170,9 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	if err == nil {
 		err = llmprotocol.RefuseUnansweredToolCalls(request)
 	}
+	if err == nil {
+		err = r.refuseConversationChanges(ctx, request)
+	}
 	if err != nil {
 		return nil, r.ingressDecodeErrorResponse(ctx, err)
 	}
@@ -187,6 +191,10 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 			return nil, r.createErrorResponse(503, "retained response history is unavailable")
 		}
 		ctx.ResponseObjectState = state
+		// Snapshot the request echo with the rest of the ingress state: the
+		// envelope is replaced on later looper/retry paths, and a stored
+		// response must keep the settings the client sent at creation.
+		state.RequestEcho = append(json.RawMessage(nil), envelope.ResponseRender.RequestEcho...)
 	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
@@ -372,7 +380,12 @@ func (r *OpenAIRouter) decodeClientResponse(
 		return nil, err
 	}
 	ctx.SemanticResponse = &decoded.Response
-	r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+	// A stream's replacement answer is recorded when stream settlement resumes.
+	if !ctx.StreamingComplete {
+		r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+		r.recordToolCallExtraContent(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+	}
+	r.recordLoopCalls(ctx, ctx.SemanticResponse)
 	ctx.ResponseEnvelope = decoded.Envelope
 	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||
 		decoded.Envelope.Generation != 0 && decoded.Response.Generation != decoded.Envelope.Generation // the mutation changed the reply

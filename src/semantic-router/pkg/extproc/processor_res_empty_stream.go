@@ -153,7 +153,7 @@ func (r *OpenAIRouter) unstreamedAnswer(ctx *RequestContext) (*llmprotocol.Respo
 	if err != nil {
 		return nil, err
 	}
-	headers := fallbackRequestHeaders(ctx, dispatch.profile, r.fallbackOrchestratorForContext(ctx))
+	headers := fallbackRequestHeaders(ctx, dispatch, r.fallbackOrchestratorForContext(ctx))
 	var body []byte
 	var status int
 	if r.fallbackCaller != nil {

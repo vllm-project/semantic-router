@@ -61,6 +61,26 @@
   max-height: none;
 }
 
+/* A themed figure's images carry their own card in each theme (rounded, transparent outside), so the frame adds
+ * nothing; the theme shows one of the two. */
+.figure.themedFigure .imageLink {
+  overflow: visible;
+  border: 0;
+  background: transparent;
+}
+
+.figure.themedFigure .imageLink .image {
+  max-height: none;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-theme='dark'] .imageLink .lightOnly,
+html:not([data-theme='dark']) .imageLink .darkOnly {
+  display: none;
+}
+
 .caption {
   margin-top: 0.85rem;
   color: var(--site-muted-bright);

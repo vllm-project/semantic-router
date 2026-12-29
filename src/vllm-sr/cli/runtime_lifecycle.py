@@ -688,14 +688,28 @@ def _log_runtime_commands(dashboard_disabled: bool, *, envoy: bool = True) -> No
     fields(commands)
 
 
-def _example_model(config: dict | None) -> str:
+def _example_model(config: dict | None, listener) -> str:
+    apis = listener.get("apis") or {}
+    chat = next(
+        (
+            value
+            for name, value in apis.items()
+            if ALIASES.get(name, name) == "chat_completions"
+        ),
+        None,
+    )
+    allowed = (chat or {}).get("models") or []
+    preferred = "vllm-sr/auto"
     for entrypoint in (config or {}).get("entrypoints") or []:
         if entrypoint.get("api") == "systemone":
             continue
         names = entrypoint.get("model_names") or []
         if names:
-            return names[0]
-    return "vllm-sr/auto"
+            preferred = names[0]
+            break
+    if allowed and preferred not in allowed:
+        return allowed[0]
+    return preferred
 
 
 def _routing_disabled(config: dict | None) -> bool:
@@ -776,7 +790,7 @@ def _print_curl_example(
 
     echo()
     heading("Try it")
-    model = _example_model(config)
+    model = _example_model(config, listener)
     needs_key = requires_client_key(config, model)
     if needs_key:
         echo("  Set VLLM_SR_API_KEY to a key permitted by this entrypoint.")

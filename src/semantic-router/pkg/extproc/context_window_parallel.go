@@ -75,7 +75,7 @@ func (r *OpenAIRouter) startContextAdmission(originalModel string, ctx *RequestC
 		}
 		widest = max(widest, window)
 	}
-	if requestContextByteBound(ctx, nil) < widest || requestCarriesMedia(ctx.SemanticRequest) {
+	if requestContextByteBound(ctx, nil, false) < widest || requestCarriesMedia(ctx.SemanticRequest) {
 		return
 	}
 	admission := &contextAdmission{

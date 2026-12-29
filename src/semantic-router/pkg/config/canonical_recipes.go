@@ -40,6 +40,11 @@ type CanonicalEntrypoint struct {
 type CanonicalRecipe struct {
 	Name        string `yaml:"name"`
 	Description string `yaml:"description,omitempty"`
+	// SessionNamespace lets the versions of one recipe share the state of
+	// their sessions: recipes with one value hold a session on the same
+	// decision and model. Unset, a recipe keeps that state under its own name,
+	// which another recipe can give here.
+	SessionNamespace string `yaml:"session_namespace,omitempty"`
 	// ModelBindings override global.model_catalog.bindings for this recipe.
 	ModelBindings map[string]ModelBinding `yaml:"model_bindings,omitempty"`
 	// Plugins override global.plugins of the same type, field by field, and a
@@ -118,6 +123,7 @@ func routingRecipeFromCanonical(defaults RoutingDefaults, recipe CanonicalRecipe
 		Name:        RecipeName(recipe.Name),
 		Description: recipe.Description,
 		Profile: RoutingProfile{
+			SessionNamespace:      RecipeName(recipe.SessionNamespace),
 			ModelBindings:         cloneModelMap(recipe.ModelBindings),
 			CandidateRequirements: recipe.CandidateRequirements.Clone(),
 			Plugins:               copyDecisionPlugins(recipe.Plugins),
@@ -137,6 +143,7 @@ func routingRecipeFromCanonical(defaults RoutingDefaults, recipe CanonicalRecipe
 // routing fields, which single-profile read sites use.
 func (c *RouterConfig) mirrorDefaultRecipe() {
 	profile := c.DefaultRecipe().Profile
+	c.SessionNamespace = profile.SessionNamespace
 	c.ModelBindings = cloneModelMap(profile.ModelBindings)
 	c.CandidateRequirements = profile.CandidateRequirements.Clone()
 	c.Plugins = copyDecisionPlugins(profile.Plugins)
@@ -180,6 +187,9 @@ func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) err
 			return fmt.Errorf("%s: duplicate recipe name", path)
 		}
 		seen[name] = struct{}{}
+		if strings.TrimSpace(recipe.SessionNamespace) != recipe.SessionNamespace {
+			return fmt.Errorf("%s.session_namespace must not contain surrounding whitespace", path)
+		}
 
 		if err := recipe.CandidateRequirements.Validate(); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
@@ -201,6 +211,9 @@ func validateCanonicalRecipes(cfg *RouterConfig, canonical *CanonicalConfig) err
 		defaults, err := layerPlugins(cfg.GlobalPlugins, recipe.Plugins)
 		if err != nil {
 			return fmt.Errorf("%s.plugins: %w", path, err)
+		}
+		if err := validateCanonicalDomainModelScores(path, recipe.Signals, aliases, cards); err != nil {
+			return err
 		}
 		if err := validateCanonicalDecisions(path, recipe.Decisions, aliases, cards, canonicalProviderDefaults(canonical.Providers).DefaultModel, defaults); err != nil {
 			return err
@@ -384,6 +397,7 @@ func CanonicalRecipeFromRouting(recipe RoutingRecipe) CanonicalRecipe {
 	return CanonicalRecipe{
 		Name:                  string(recipe.Name),
 		Description:           recipe.Description,
+		SessionNamespace:      string(recipe.Profile.SessionNamespace),
 		ModelBindings:         cloneModelMap(recipe.Profile.ModelBindings),
 		Plugins:               copyDecisionPlugins(recipe.Profile.Plugins),
 		Signals:               canonicalSignalsFromSignals(recipe.Profile.Signals),

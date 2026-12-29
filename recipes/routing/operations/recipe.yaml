@@ -23,7 +23,6 @@ decision_model:
   default:
     cpu: vllm-sr/vela3.1-fast
     gpu: vllm-sr/d3-flash
-  judgment: agent-turn-reading
 ladder:
   - {model: free}
   - {model: fast, failover: [fast.1]}

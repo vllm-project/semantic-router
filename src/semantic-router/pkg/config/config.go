@@ -355,6 +355,7 @@ type InlineModels struct {
 
 // IntelligentRouting captures user-facing signal and decision configuration.
 type IntelligentRouting struct {
+	SessionNamespace      RecipeName              `yaml:"session_namespace,omitempty"`
 	CandidateRequirements *CandidateRequirements  `yaml:"candidate_requirements,omitempty"`
 	ModelBindings         map[string]ModelBinding `yaml:"model_bindings,omitempty"`
 	// Plugins are the recipe's declared plugins, the layer between

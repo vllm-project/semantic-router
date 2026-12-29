@@ -20,7 +20,7 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr benchmark`](#vllm-sr-benchmark) | Prepare, run, inspect, and compare sr-bench 1.0 evaluations. |
 | [`vllm-sr benchmark cancel`](#vllm-sr-benchmark-cancel) | Cancel remaining work while retaining all existing evidence. |
 | [`vllm-sr benchmark candidate-plan`](#vllm-sr-benchmark-candidate-plan) | Reuse a terminal baseline's frozen protocol without repeating its requests. |
-| [`vllm-sr benchmark catalog`](#vllm-sr-benchmark-catalog) | Show the nine benchmark adapters and evaluation profiles. |
+| [`vllm-sr benchmark catalog`](#vllm-sr-benchmark-catalog) | Show benchmark adapters, diagnostics, and evaluation profiles. |
 | [`vllm-sr benchmark compare`](#vllm-sr-benchmark-compare) | Compare matched cases against the best observed single model. |
 | [`vllm-sr benchmark comparison-options`](#vllm-sr-benchmark-comparison-options) | List eligible baselines, or comparable live runs for BASELINE; no model calls. |
 | [`vllm-sr benchmark dataset`](#vllm-sr-benchmark-dataset) | Prepare reproducible fixed benchmark case sets. |
@@ -81,6 +81,10 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr connect sessions`](#vllm-sr-connect-sessions) | List the sessions --launch started and what is left of their worktrees. |
 | [`vllm-sr connect status`](#vllm-sr-connect-status) | Show what connect manages for each harness now, and whether it still holds. |
 | [`vllm-sr dashboard`](#vllm-sr-dashboard) | Open the dashboard in your default web browser. |
+| [`vllm-sr estimate`](#vllm-sr-estimate) | Estimate next-call length and time. Results stay in observe mode. |
+| [`vllm-sr estimate eval`](#vllm-sr-estimate-eval) | Evaluate observe estimates on the two open agent traces. |
+| [`vllm-sr estimate eval-plugin`](#vllm-sr-estimate-eval-plugin) | Check the estimator on plugin-backed Codex or Claude Code traces. |
+| [`vllm-sr estimate labels`](#vllm-sr-estimate-labels) | Collect LLM labels from replay and tool labels from harness plugins. |
 | [`vllm-sr instance`](#vllm-sr-instance) | Inspect the serving state of an existing local instance. |
 | [`vllm-sr instance models`](#vllm-sr-instance-models) | Print actual native model cards for readiness checks, without inference. |
 | [`vllm-sr instance status`](#vllm-sr-instance-status) | Print desired/observed mode and durable operation state. |
@@ -202,7 +206,7 @@ questions and settings. This does not qualify their measurements for Compare.
 Usage: vllm-sr benchmark catalog [OPTIONS]
 ```
 
-Show the nine benchmark adapters and evaluation profiles.
+Show benchmark adapters, diagnostics, and evaluation profiles.
 
 | Parameter | Description |
 | --- | --- |
@@ -1270,6 +1274,65 @@ vllm-sr dashboard --no-open
 | `--container-runtime CHOICE` | Container runtime: docker, podman. Equivalent to setting CONTAINER_RUNTIME=&lt;runtime&gt;. Choices: docker, podman. |
 | `--help` | Show this message and exit. Default: false. |
 
+## `vllm-sr estimate` {#vllm-sr-estimate}
+
+```text
+Usage: vllm-sr estimate [OPTIONS] COMMAND [ARGS]...
+```
+
+Estimate next-call length and time. Results stay in observe mode.
+
+| Parameter | Description |
+| --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate eval` {#vllm-sr-estimate-eval}
+
+```text
+Usage: vllm-sr estimate eval [OPTIONS]
+```
+
+Evaluate observe estimates on the two open agent traces.
+
+| Parameter | Description |
+| --- | --- |
+| `--lmcache PATH` | [required] |
+| `--tracelab PATH` | [required] |
+| `--tracelab-tools PATH` | — |
+| `--out PATH` | Write the report JSON here. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate eval-plugin` {#vllm-sr-estimate-eval-plugin}
+
+```text
+Usage: vllm-sr estimate eval-plugin [OPTIONS]
+```
+
+Check the estimator on plugin-backed Codex or Claude Code traces.
+
+| Parameter | Description |
+| --- | --- |
+| `--llm PATH` | [required] May be repeated. |
+| `--tools PATH` | May be repeated. |
+| `--plugin-events PATH` | — |
+| `--out PATH` | Write the report JSON here. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate labels` {#vllm-sr-estimate-labels}
+
+```text
+Usage: vllm-sr estimate labels [OPTIONS]
+```
+
+Collect LLM labels from replay and tool labels from harness plugins.
+
+| Parameter | Description |
+| --- | --- |
+| `--replay PATH` | Replay records JSON or JSONL. |
+| `--plugin-events PATH` | Codex or Claude Code plugin tool-event batches, JSON or JSONL. |
+| `--json` | Print the labels as JSON. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
 ## `vllm-sr instance` {#vllm-sr-instance}
 
 ```text
@@ -1365,10 +1428,11 @@ Analyze replay and outcomes to produce recipe-learning artifacts.
 | `--endpoint TEXT` | Router management base URL (origin or /api/v1). Defaults to http://localhost:8080, with VLLM_SR_PORT_OFFSET added to the port, when --replay-file is omitted. Uses VSR_MGMT_TOKEN for bearer auth when set. |
 | `--cases-file FILE` | Optional eval cases JSON with replay_id/request_id plus expected_decision or expected_model. |
 | `--recipe-file FILE` | Optional current recipe YAML used to materialize complete candidate recipe variants. |
-| `--limit INTEGER` | Replay records to fetch from the endpoint.  [default: 100] |
+| `--limit INTEGER` | Replay records to fetch from the endpoint, in pages of 100. Defaults to 100, or with --value-per-success to every record up to 100000, so runs are not cut short. |
 | `--output-dir DIRECTORY` | Directory for metrics/findings/patch/seed-pack artifacts. |
 | `--json` | Print the full recipe-learning artifact. Default: false. |
 | `--report-only` | Compute metrics and findings without generating recipe patches. Default: false. |
+| `--value-per-success FLOAT` | Value of one successful run (an agent task whose outcome was reported), in the replay cost currency. Repeat to compare several. Enables default-model recommendations from run outcomes and realized run cost. May be repeated. |
 | `--timeout INTEGER` | HTTP request timeout in seconds.  [default: 15] |
 | `--help` | Show this message and exit. Default: false. |
 

@@ -266,7 +266,7 @@ The `store_backend` field controls where response and conversation history is pe
 
 A configuration that names no store gets `redis` when its `redis` block names a server (`address`, `cluster_addresses` or `config_path`), as configurations written when `redis` was the default do, and `memory` otherwise, so the Responses API works without another service. `vllm-sr serve` runs Redis for its stack and selects it when the configuration names no store.
 
-The `redis` store needs `redis.address` (or `cluster_addresses` in cluster mode). When the store cannot start, the router still starts, logs `response_api_store_init_failed`, and answers every `/v1/responses` request with 503 and code `response_store_unavailable`. Set `enabled: false` to serve no Responses API at all, which answers 404.
+The `redis` store needs `redis.address` (or `cluster_addresses` in cluster mode). When the store cannot start, the router still starts, logs `response_api_store_init_failed`, and answers every `/v1/responses` request with 503 and code `response_store_unavailable`. When the store is set up but has not answered since the router loaded its configuration, only what needs it gets that answer: a response that is kept (`store` is `true` or left out), one with a `previous_response_id`, and reading or deleting a kept one. A request with `store: false` that carries its whole conversation, as Codex sends it, is served. At `/ready` a starting router waits until the store has answered once; after that it stays ready, even if a configuration is loaded while the store is away. Set `enabled: false` to serve no Responses API at all, which answers 404.
 
 A config reload that keeps the store's settings keeps every stored response, in either backend, so a `previous_response_id` chain goes on across it.
 
@@ -329,7 +329,8 @@ Common Prometheus metric families:
 | Backend dispatch and error events | `llm_model_requests_total`, `llm_request_errors_total` (not a completed-client-request denominator) |
 | Latency | `llm_model_completion_latency_seconds`, `llm_model_first_response_observation_seconds`, `llm_model_response_duration_per_output_token_seconds`, `llm_model_routing_latency_seconds` |
 | Tokens and cost | `llm_model_tokens_total`, `llm_model_prompt_tokens_total`, `llm_model_completion_tokens_total`, `llm_model_cost_total` |
-| Provider prompt-cache writes | `llm_provider_cache_write_tokens_total`, `llm_provider_cache_write_cost_total` |
+| Provider prompt cache | `llm_provider_cache_read_tokens_total`, `llm_provider_cache_responses_total` (by `state`), `llm_provider_cache_write_tokens_total`, `llm_provider_cache_write_cost_total` (both by `retention`) |
+| Prompts kept cached while tools run | `llm_prompt_cache_warm_reads_total` |
 | Routing | `llm_model_routing_modifications_total`, `llm_routing_reason_codes_total` |
 | Selection | `llm_model_selection_total`, `llm_model_selection_duration_seconds`, `llm_model_inflight_requests` |
 | Looper | `llm_looper_attempts_total`, `llm_looper_attempt_duration_seconds`, `llm_looper_attempt_first_byte_seconds`, `llm_looper_attempt_tokens_total`, `llm_looper_attempt_cost_total`, `llm_looper_execution_duration_seconds` |
@@ -338,7 +339,7 @@ Common Prometheus metric families:
 | RAG | `rag_retrieval_attempts_total`, `rag_retrieval_latency_seconds`, `rag_cache_hits_total`, `rag_cache_misses_total` |
 | Router Memory | `llm_memory_retrieval_total` (`backend`, `status`), `llm_memory_retrieval_latency_seconds`, `llm_memory_retrieval_results`, `llm_memory_store_operations_total`, `llm_memory_cache_hits_total`, `llm_memory_cache_misses_total`, `llm_memory_extraction_total` |
 | Session | `llm_session_model_transitions_total`, `llm_session_turn_prompt_tokens`, `llm_session_turn_completion_tokens`, `llm_session_turn_cost` |
-| Translation and request-parameter policy | `llm_translation_lossy_total` (by `reason`, with any count in it written as `N`), `sr_request_params_blocked_total` |
+| Translation and request-parameter policy | `llm_translation_lossy_total` (by `reason`, with any count in it written as `N`), `llm_thinking_left_out_total` (by `model` and `changed`), from [thinking whose prefix changed](../../installation/protocol-compatibility#thinking-whose-prefix-changed), `sr_request_params_blocked_total` |
 | Signals | `llm_signal_extraction_total`, `llm_signal_match_total`, `llm_signal_extraction_latency_seconds` |
 | Configuration lifecycle | `llm_config_updates_total` (`source`, `result`, `stage`), `llm_config_update_duration_seconds`, `llm_config_active_version`, `llm_config_active_info` (`version`, `hash`), `llm_config_last_rejection_timestamp_seconds` |
 | Remote model calls | `llm_remote_connector_requests_total` (by `operation`, `outcome`), `llm_remote_connector_request_duration_seconds`, `llm_remote_connector_retries_total` |
@@ -349,19 +350,21 @@ Common Prometheus metric families:
 | Projections | `llm_projection_score` (by configured recipe and projection name) |
 | Trace export | `llm_trace_export_spans_total` (by exporter batch result) |
 
-Provider prompt-cache counters split writes by `model` and `retention`
-(`5m` or `1h`). The cost counter also has a `currency` label. This query compares hourly
-write costs within each currency.
+Provider prompt-cache counters split writes by `model` and `retention`: `5m`,
+`1h`, or `unknown` when the provider reports no tier, as in OpenAI Chat and
+Responses usage. The cost counter also has a `currency` label. This query
+compares hourly write costs within each currency.
 
 ```promql
 sum by (model, retention, currency) (increase(llm_provider_cache_write_cost_total[1h]))
 ```
 
-Each request contributes its known tiers once, using the same breakdown as
-[Replay](../../api/router#provider-prompt-cache-breakdown). An unpriced tier
-contributes tokens only. Aggregate-only writes and Router response-cache hits
-contribute no tier samples. A streaming Looper request also omits tier samples
-because the final call only describes part of the request.
+Each request counts once, using the same breakdown as
+[Replay](../../api/router#provider-prompt-cache-breakdown). Tokens that no known
+tier covers count as `unknown`, so the `retention` values of a model add up to
+its reported cache writes. An unpriced write contributes tokens only. Router
+response-cache hits contribute no samples. A streaming Looper request also omits
+them because the final call only describes part of the request.
 
 Router Memory counters use bounded labels only. See the [Router Memory Prometheus label release note](../../release-notes/router-memory-prometheus-labels).
 

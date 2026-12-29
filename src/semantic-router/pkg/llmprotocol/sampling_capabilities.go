@@ -1,16 +1,16 @@
 package llmprotocol
 
-import "strconv"
+import (
+	"slices"
+	"strconv"
+)
 
 // optionalSamplingControls are the controls that shape only how a model
 // samples its answer, each with the request fields that carry it. A model
 // that cannot take one is sent the request without it rather than passed
 // over: Messages has no seed, and a vLLM backend that runs speculative
 // decoding rejects min_p and logit_bias.
-var optionalSamplingControls = []struct {
-	capability Capability
-	fields     []string
-}{
+var optionalSamplingControls = []optionalFields{
 	{CapabilitySamplingSeed, []string{"seed"}},
 	{CapabilitySamplingTopK, []string{"top_k"}},
 	{CapabilitySamplingPenalties, []string{"frequency_penalty", "presence_penalty"}},
@@ -19,12 +19,34 @@ var optionalSamplingControls = []struct {
 	{CapabilitySamplingLogitBias, []string{"logit_bias"}},
 }
 
-// ProjectUnsupportedSampling leaves out of the request each sampling control
-// the selected model declares it lacks and reports a dropped diagnostic for
-// it. The caller projects per candidate, so a model that supports a control
-// still receives it.
-func ProjectUnsupportedSampling(request Request, unsupported CapabilitySet, target WireFormat) (Request, Diagnostics) {
-	return dropSamplingFields(request, target, func(capability Capability, field string) string {
+// optionalRequestOptions are the other fields that no answer depends on: who
+// asks, what the provider keeps, how it caches, and how long the answer should
+// be. A backend whose API doesn't define one can refuse the whole request for
+// it, as Mistral's does for user.
+var optionalRequestOptions = []optionalFields{
+	{CapabilityEndUserID, []string{"user"}},
+	{CapabilityRequestMetadata, []string{"metadata"}},
+	{CapabilityRequestStorage, []string{"store"}},
+	{CapabilityPromptCacheKey, []string{"prompt_cache_key"}},
+	{CapabilityPromptCacheRetention, []string{"prompt_cache_retention"}},
+	{CapabilityCacheIsolation, []string{"cache_salt"}},
+	{CapabilityTextVerbosity, []string{"verbosity"}},
+	{CapabilityChatTemplateKwargs, []string{"chat_template_kwargs"}},
+}
+
+// optionalFields are the request fields that carry a capability a backend may
+// lack.
+type optionalFields struct {
+	capability Capability
+	fields     []string
+}
+
+// ProjectUnsupportedFields leaves out of the request each optional field the
+// selected model declares it lacks and reports a dropped diagnostic for it. The
+// caller projects per candidate, so a model that supports a field still receives
+// it.
+func ProjectUnsupportedFields(request Request, unsupported CapabilitySet, target WireFormat) (Request, Diagnostics) {
+	return dropOptionalFields(request, target, slices.Concat(optionalSamplingControls, optionalRequestOptions), func(capability Capability, field string) string {
 		if !unsupported.Supports(capability) {
 			return ""
 		}
@@ -39,7 +61,7 @@ func ProjectUnsupportedSampling(request Request, unsupported CapabilitySet, targ
 // then never passed over for an optional sampling control its API lacks.
 func ProjectSamplingForFormat(request Request, available CapabilitySet, target WireFormat) (Request, Diagnostics) {
 	required := RequiredCapabilities(request)
-	return dropSamplingFields(request, target, func(capability Capability, field string) string {
+	return dropOptionalFields(request, target, optionalSamplingControls, func(capability Capability, field string) string {
 		switch {
 		case required.Supports(capability) && !available.Supports(capability):
 			return target.APIName() + " has no " + field + " control"
@@ -50,18 +72,22 @@ func ProjectSamplingForFormat(request Request, available CapabilitySet, target W
 	})
 }
 
-// dropSamplingFields leaves out each field of an optional sampling control
-// that reason gives a reason for, with that reason in its diagnostic.
-func dropSamplingFields(request Request, target WireFormat, reason func(Capability, string) string) (Request, Diagnostics) {
+// dropOptionalFields leaves out each of the fields that reason gives a reason
+// for, with that reason in its diagnostic. store: false asks for nothing, so
+// nothing is lost with it.
+func dropOptionalFields(request Request, target WireFormat, optional []optionalFields, reason func(Capability, string) string) (Request, Diagnostics) {
 	projected := request
+	changed := false
 	var diagnostics Diagnostics
-	for _, control := range optionalSamplingControls {
-		for _, field := range control.fields {
-			why := reason(control.capability, field)
+	for _, option := range optional {
+		for _, field := range option.fields {
+			why := reason(option.capability, field)
 			if why == "" {
 				continue
 			}
-			if dropped, _ := BlockRequestField(&projected, field); dropped {
+			dropped, _ := BlockRequestField(&projected, field)
+			changed = changed || dropped
+			if dropped && (field != "store" || *request.Store) {
 				diagnostics = append(diagnostics, Diagnostic{
 					Source: request.Trusted.SourceFormat, Target: target, Field: field,
 					Action: DiagnosticDropped, Reason: why,
@@ -69,7 +95,7 @@ func dropSamplingFields(request Request, target WireFormat, reason func(Capabili
 			}
 		}
 	}
-	if len(diagnostics) == 0 {
+	if !changed {
 		return request, nil
 	}
 	projected.Generation++ // The source envelope still carries the dropped fields.

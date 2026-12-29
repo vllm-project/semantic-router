@@ -137,12 +137,13 @@ def test_runtime_example_matches_what_its_listener_serves(capsys):
                 "name": "secure",
                 "port": 8899,
                 "tls": {"cert_file": "c.pem", "key_file": "k.pem"},
-                "apis": {"openai": {}},
+                "apis": {"openai": {"models": ["protected"]}},
             },
         ],
         resolve_runtime_stack(),
         {
             "entrypoints": [
+                {"model_names": ["public"], "recipe": "default"},
                 {
                     "model_names": ["protected"],
                     "recipe": "default",
@@ -150,7 +151,7 @@ def test_runtime_example_matches_what_its_listener_serves(capsys):
                         "type": "bearer_api_key",
                         "api_key_envs": ["CLIENT_KEY"],
                     },
-                }
+                },
             ]
         },
     )

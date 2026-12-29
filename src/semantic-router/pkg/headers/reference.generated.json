@@ -126,7 +126,7 @@
       "sensitivity": "none",
       "owner": "router_learning",
       "version": "v0.5",
-      "doc": "What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn, or a turn the agent's harness wrote, held on its instruction's step) or `fresh` (a fresh choice of the decision that matched)."
+      "doc": "What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn, or a turn the agent's harness wrote, held on its instruction's step), `handoff` (a tool turn that gave its loop to the decision's handoff model), `return` (one that gave it back) or `fresh` (a fresh choice of the decision that matched)."
     },
     {
       "name": "x-vsr-turn-kind",
@@ -1432,6 +1432,10 @@
     {
       "code": "signal_failed",
       "doc": "One or more routing signals failed or timed out at runtime during request classification; per-signal details stay in the replay record."
+    },
+    {
+      "code": "thinking_left_out",
+      "doc": "Blocks of thinking in the request's history are bound to another conversation, so the model answered without them, with the number of `blocks`. When the provider refused the request for them and the Router sent it again, `changed` names the part that differs from when they were written: `system`, `tools`, `messages` or `unknown`. The session's later answers have `remembered` in its place."
     },
     {
       "code": "fallback",

@@ -172,7 +172,7 @@ func (r *OpenAIRouter) sendStructuredOutputCall(ctx *RequestContext, pass *struc
 	body, status, err := r.dispatchProviderHTTP(callCtx, ctx, dispatch, providerCall{
 		name:    "structured_output_pass",
 		body:    pass.body,
-		headers: fallbackRequestHeaders(ctx, dispatch.profile, r.fallbackOrchestratorForContext(ctx)),
+		headers: fallbackRequestHeaders(ctx, dispatch, r.fallbackOrchestratorForContext(ctx)),
 		timeout: r.structuredOutputTimeout(ctx, dispatch),
 	})
 	if err != nil || status < http.StatusOK || status >= http.StatusMultipleChoices {

@@ -166,18 +166,22 @@ function TopologyCanvas() {
   const [flowReady, setFlowReady] = React.useState(false)
 
   // `?scope=` deep links select a recipe once the scopes are known; without one the page opens on the recipe
-  // chosen last in this browser, when it still exists.
+  // chosen last in this browser, when it still exists. Each request applies once, because the router updates the URL
+  // in a transition and `?scope=` still names the previous recipe right after a switch.
   const requestedScope = params.get('scope')
   const [recent, setRecent] = React.useState(readRecentRecipes)
   const openedRemembered = React.useRef(false)
+  const appliedScope = React.useRef('')
   React.useEffect(() => {
     if (!routingScopes.length) return
     const exists = (id: string) => routingScopes.some((scope) => scope.id === id)
     const wanted =
       requestedScope || (openedRemembered.current ? '' : lastExistingRecipe(recent, exists))
     openedRemembered.current = true
-    if (wanted && wanted !== selectedScopeId && exists(wanted)) setSelectedScopeId(wanted)
-  }, [recent, requestedScope, routingScopes, selectedScopeId, setSelectedScopeId])
+    const available = exists(wanted) ? wanted : ''
+    if (available && available !== appliedScope.current) setSelectedScopeId(available)
+    appliedScope.current = available
+  }, [recent, requestedScope, routingScopes, setSelectedScopeId])
 
   const changeScope = (scopeId: string) => {
     setRecent((current) => rememberRecipe(scopeId, current))

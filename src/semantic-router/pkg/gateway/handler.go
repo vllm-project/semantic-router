@@ -176,7 +176,14 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request, x *exchan
 	}
 	defer release()
 	r = withAPIPath(r, serving.APIPath)
-	listing := r.Method == http.MethodGet && r.URL.Path == "/v1/models"
+	// A trailing slash names the same path everywhere else in the request
+	// path, so the listing is not sent to the listener's API gate as an
+	// unknown path.
+	listing := isModelsListing(r.Method, r.URL.Path)
+	if listing {
+		// Both the routing core and System One must see the canonical listing path.
+		r = withAPIPath(r, func(string) string { return "/v1/models" })
+	}
 	models := serving.Models
 	if serving.Gate != nil && !listing {
 		allowed, detail, served := serving.Gate(r.URL.Path)
@@ -218,6 +225,12 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request, x *exchan
 		route = serving.UnservedRoute(r.URL.Path)
 	}
 	h.serveRouted(w, r, serving, x, models, route)
+}
+
+// isModelsListing reports whether the request asks for the model list, with
+// or without the trailing slash a base URL may contribute.
+func isModelsListing(method, path string) bool {
+	return method == http.MethodGet && strings.TrimSuffix(path, "/") == "/v1/models"
 }
 
 // isSystemOnePath reports whether a path is one of the System One API's.
