@@ -20,7 +20,9 @@ Agent harness 仍然负责自己的 agent 循环、工具和任务状态；Route
 export VLLM_SR_API_KEY='<your entrypoint key>'
 ```
 
-为 Claude Code 或 Codex 配置 vSR 插件时，`connect` 还会检查所选 listener 发布的第一个 System One 模型。即使 Chat 入口公开，该模型受保护时也需要密钥。Codex 插件可以单独使用 `VSR_RUNTIME_TOKEN`。缺少所需密钥时，`connect` 会在写入设置前停止。使用 `--no-vsr` 可跳过插件设置。插件无法运行 `--key-command`，使用该选项也会跳过插件设置。
+为 Claude Code 或 Codex 配置 vSR 插件时，`connect` 还会检查插件将调用的本地 System One 模型，默认是所选 listener 发布的第一个模型。即使 Chat 入口公开，该模型受保护时也需要密钥。缺少所需密钥时，`connect` 会在写入设置前停止。使用 `--no-vsr` 可跳过插件设置。插件无法运行 `--key-command`，使用该选项也会跳过插件设置。
+
+Codex 插件优先使用 `VSR_RUNTIME_TOKEN`。如果设置了 `VSR_RUNTIME_MODEL`，`connect codex` 会检查该模型，同时保留 `vsr.json` 中的默认模型。如果运行 `connect` 时 `VSR_RUNTIME_URL` 指向其他服务，`connect` 会跳过本地模型的密钥检查，并清除插件对网关密钥变量的引用。该服务需要密钥时，请为插件设置 `VSR_RUNTIME_TOKEN`。更改运行时地址或模型后，请重新运行 `connect codex`。
 
 ## 从配方开始 {#start-from-a-recipe}
 

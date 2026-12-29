@@ -22,9 +22,9 @@ you'd rather write them by hand. For the walkthrough, see
 2. **It checks the selected entrypoint.** If a local entrypoint requires a
    key through `client_auth`, set `VLLM_SR_API_KEY` or use a supported key
    helper. When setting up the vSR plugin for Claude Code or Codex, connect
-   also checks the first System One model published by the selected listener.
-   If that model is protected, provide a key it accepts even when Chat is
-   public. Codex can use a separate `VSR_RUNTIME_TOKEN` for the plugin.
+   also checks the local System One model the plugin will call. By default
+   this is the first one published by the selected listener. If that model
+   is protected, provide a key it accepts even when Chat is public.
    Without the required key, connect stops before writing settings.
    Use `--no-vsr` to skip plugin setup. The plugin cannot run `--key-command`,
    so that option also skips plugin setup.
@@ -59,6 +59,12 @@ keeps each file's mode, and changes only the keys it owns.
 | DeepSeek Harness | The profile's `~/.dsh/profiles/<profile>/cordis.patch.yml` | `apiKeyEnv: VLLM_SR_API_KEY` | `contextWindow`, `maxTokens` |
 | Antigravity | `gateway` and `models` in `~/.gemini/config/config.json`, and a hook in `hooks.json` | In the file, readable by you only | `maxTokens`, `maxOutputTokens` |
 
+- **Codex vSR plugin.** The plugin prefers `VSR_RUNTIME_TOKEN` over the gateway
+  key. If you set `VSR_RUNTIME_MODEL`, `connect codex` checks that model and keeps
+  the listener default in `vsr.json`. When `VSR_RUNTIME_URL` selects a different
+  endpoint, connect skips the local System One key check and removes the
+  plugin's reference to the gateway key. Set `VSR_RUNTIME_TOKEN` if that endpoint
+  requires a key. Rerun connect when you change the runtime URL or model.
 - **Context window:** the smallest `context_window_size` of the models the
   entrypoint can reach; a catalog model without one takes its card's limit.
   When a model states none, connect names it and sets none. `--context-window`

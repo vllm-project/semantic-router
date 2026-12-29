@@ -2111,6 +2111,8 @@ class FakeCodexPlugins:
 
 
 def _codex_env(tmp_path, monkeypatch, codex):
+    for name in ("VSR_RUNTIME_MODEL", "VSR_RUNTIME_URL", "VSR_RUNTIME_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
     command = importlib.import_module("cli.commands.connect")
     monkeypatch.setattr(command, "_probe", lambda *args: None)
     monkeypatch.chdir(tmp_path)
@@ -2257,6 +2259,73 @@ def test_connect_checks_only_the_system_one_model_the_plugin_will_use(
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
     assert "native/public" in result.output
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["", "http://localhost:8899/v1/decisions", "http://127.0.0.1:8899/v1/decisions/"],
+)
+def test_codex_checks_the_protected_runtime_override_before_writing(
+    tmp_path, monkeypatch, url
+):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("VSR_RUNTIME_MODEL", "native/private")
+    monkeypatch.setenv("VSR_RUNTIME_URL", url)
+    (tmp_path / "config.yaml").write_text(
+        PROTECTED_SYSTEM_ONE.replace(
+            "[native/private, native/public]", "[native/public, native/private]"
+        )
+    )
+    result = CliRunner().invoke(main, ["connect", "codex", "--yes"])
+    assert result.exit_code == 1, result.output
+    assert "native/private" in result.output and "VSR_RUNTIME_TOKEN" in result.output
+    for name in ("vllm-sr.config.toml", "vsr.json", hc.MANIFEST):
+        assert not (tmp_path / name).exists()
+
+
+def test_codex_public_runtime_override_leaves_the_saved_default_alone(
+    tmp_path, monkeypatch
+):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("VSR_RUNTIME_MODEL", "native/public")
+    (tmp_path / "config.yaml").write_text(PROTECTED_SYSTEM_ONE)
+    result = CliRunner().invoke(main, ["connect", "codex", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "VSR_RUNTIME_MODEL" in result.output
+    assert (
+        json.loads((tmp_path / "vsr.json").read_text())["runtimeModel"]
+        == "native/private"
+    )
+
+
+@pytest.mark.parametrize("with_chat_key", [False, True])
+def test_codex_external_runtime_does_not_inherit_local_policy_or_chat_key(
+    tmp_path, monkeypatch, with_chat_key
+):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    (tmp_path / "config.yaml").write_text(PROTECTED_SYSTEM_ONE)
+    args = ["connect", "codex", "--yes"]
+    if with_chat_key:
+        # Reconnecting must clear a previously saved gateway key reference.
+        monkeypatch.setenv("VLLM_SR_API_KEY", "chat-only-fixture")
+        assert CliRunner().invoke(main, args).exit_code == 0
+        assert "runtimeTokenEnv" in (tmp_path / "vsr.json").read_text()
+    monkeypatch.setenv(
+        "VSR_RUNTIME_URL", "http://localhost:8790/v1/decisions?probe=fixture"
+    )
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    held = (tmp_path / "vsr.json").read_text()
+    assert json.loads(held)["runtimeUrl"] == "http://localhost:8899/v1/decisions"
+    assert "runtimeTokenEnv" not in held
+    assert "VSR_RUNTIME_URL" in result.output and "VSR_RUNTIME_TOKEN" in result.output
+    assert "probe=fixture" not in result.output + held
+    assert "chat-only-fixture" not in result.output + held
+    if with_chat_key:
+        assert "VLLM_SR_API_KEY" in (tmp_path / "vllm-sr.config.toml").read_text()
 
 
 def test_codex_plugin_can_use_its_own_runtime_token(tmp_path, monkeypatch):

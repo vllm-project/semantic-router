@@ -379,7 +379,8 @@ def claude_code(
     options, plugin_id, state = _vsr_claude_start(
         env, gateway, doc, vsr, from_env, api_key_env, key_command
     )
-    _require_vsr_key(doc, base_url, options, api_key_env, from_env)
+    if options and not base_url and not from_env:
+        _require_vsr_key(doc, options["runtimeModel"], f"${api_key_env}")
     install = _installs("claude", vsr_source) if options and not plugin_id else []
     plan = _vsr_claude_plan(
         options, plugin_id, install, api_key_env if from_env else None
@@ -692,13 +693,23 @@ def codex(
     if options and shutil.which("codex") is None:
         warning("vSR is not set up: codex is not on PATH.")
         options = None
-    _require_vsr_key(
-        doc,
-        base_url,
-        options,
-        api_key_env,
-        from_env or bool(env.get("VSR_RUNTIME_TOKEN")),
-    )
+    # The Codex hook applies these overrides after reading vsr.json. Keep the
+    # listener defaults in the file, but check the target the hook will use.
+    runtime_key_env = key_env
+    if options:
+        runtime_url = env.get("VSR_RUNTIME_URL")
+        if runtime_url and not _same_vsr_endpoint(runtime_url, options["runtimeUrl"]):
+            runtime_key_env = None
+            warning(
+                "VSR_RUNTIME_URL selects a different endpoint. If it requires a key,"
+                " set $VSR_RUNTIME_TOKEN. The plugin will not use the gateway key."
+            )
+        elif not base_url and not from_env and not env.get("VSR_RUNTIME_TOKEN"):
+            _require_vsr_key(
+                doc,
+                env.get("VSR_RUNTIME_MODEL") or options["runtimeModel"],
+                f"$VSR_RUNTIME_TOKEN or ${api_key_env}",
+            )
     install = (
         []
         if not options or _vsr_codex_installed(env)
@@ -710,7 +721,7 @@ def codex(
         # The turn line reads each turn's records from the management API.
         options = {
             **options,
-            "runtimeTokenEnv": key_env,
+            "runtimeTokenEnv": runtime_key_env,
             "managementUrl": _management_url(gateway, doc),
         }
     if options:
@@ -753,11 +764,21 @@ def codex(
         lambda: [_must(argv, env) for argv in install], plan
     )
     if vsr_set_up:
-        success(
-            f"vSR: the Codex plugin asks {options['runtimeModel']} at {options['runtimeUrl']}."
-        )
+        runtime_overrides = [
+            name for name in ("VSR_RUNTIME_MODEL", "VSR_RUNTIME_URL") if env.get(name)
+        ]
+        if runtime_overrides:
+            success(
+                f"vSR: the Codex plugin uses {', '.join(runtime_overrides)}"
+                " in preference to its saved settings."
+            )
+        else:
+            success(
+                f"vSR: the Codex plugin asks {options['runtimeModel']} at {options['runtimeUrl']}."
+            )
     if from_env:
-        reader = "Codex and its vSR plugin read" if options else "Codex reads"
+        shared = options and runtime_key_env and not env.get("VSR_RUNTIME_TOKEN")
+        reader = "Codex and its vSR plugin read" if shared else "Codex reads"
         echo(f"{reader} the key from ${api_key_env}; keep it set when you start it.")
     if key_command:
         echo(_key_note("codex", key_command))
@@ -1809,15 +1830,31 @@ def _vsr_claude_start(env, gateway, doc, vsr, from_env, key_env, key_command=Non
     return options, plugin_id, state
 
 
-def _require_vsr_key(doc, base_url, options, api_key_env, has_key: bool) -> None:
-    """Check the selected local System One alias before writing either configuration."""
-    if not options or base_url or has_key:
-        return
-    model = options["runtimeModel"]
+def _same_vsr_endpoint(override: str, configured: str) -> bool:
+    """Compare runtime endpoints without resolving names or exposing URL parameters."""
+
+    def endpoint(value: str):
+        url = urllib.parse.urlsplit(value)
+        host = url.hostname
+        if host in ("127.0.0.1", "::1"):
+            host = "localhost"
+        port = (
+            url.port if url.port is not None else (443 if url.scheme == "https" else 80)
+        )
+        return url.scheme, host, port, url.path.rstrip("/")
+
+    try:
+        return endpoint(override) == endpoint(configured)
+    except ValueError:
+        raise click.ClickException("Invalid VSR_RUNTIME_URL.") from None
+
+
+def _require_vsr_key(doc: dict | None, model: str, key_sources: str) -> None:
+    """Refuse a protected local System One alias when no plugin key is available."""
     if requires_client_key(doc, model, "systemone"):
         raise click.ClickException(
             f"The vSR plugin needs a key for System One model {model}. "
-            f"Set ${api_key_env} or use --no-vsr to skip plugin setup."
+            f"Set {key_sources} or use --no-vsr to skip plugin setup."
         )
 
 
