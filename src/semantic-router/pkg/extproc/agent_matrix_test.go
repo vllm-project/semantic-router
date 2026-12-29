@@ -61,7 +61,7 @@ type matrixBackend struct {
 
 var matrixBackends = []matrixBackend{
 	{"claude", "Claude", agentmatrix.Claude{}, "api_format: messages, prompt_cache: {automatic: true}", "anthropic"},
-	{"gpt", "GPT (Responses)", agentmatrix.Responses{}, "api_format: responses, capabilities: [chat, tools, reasoning, reasoning_continuity]", "openai"},
+	{"gpt", "GPT (Responses)", agentmatrix.Responses{}, "api_format: responses, capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools]", "openai"},
 	{"gpt-chat", "GPT (Chat)", agentmatrix.OpenAIChat(), "api_format: openai", "openai"},
 	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini"},
 	{"gemini-id", "Gemini behind a gateway", agentmatrix.Gemini(agentmatrix.SignedID), "api_format: openai", "openai-compatible"},
@@ -117,6 +117,23 @@ var matrixEvents = []matrixEvent{
 			}
 		},
 		run: func(t *testing.T, cell *matrixCell) {
+			cell.loop(t, cell.backend, 1)
+			cell.loop(t, cell.backend, 1) // which calls it
+		},
+	},
+	{
+		// On any other API a tool found stands in front of the conversation.
+		name: "a search finds a tool",
+		fits: func(harness matrixHarness, backend matrixBackend) bool {
+			return harness.search.name != "" && (backend.model == "claude" || backend.model == "gpt")
+		},
+		between: func(cell *matrixCell) {
+			if cell.agent.shell == cell.agent.search {
+				cell.agent.find()
+			}
+		},
+		run: func(t *testing.T, cell *matrixCell) {
+			cell.agent.shell = cell.agent.search
 			cell.loop(t, cell.backend, 1)
 			cell.loop(t, cell.backend, 1) // which calls it
 		},

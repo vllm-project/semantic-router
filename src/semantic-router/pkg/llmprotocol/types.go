@@ -188,10 +188,14 @@ type Message struct {
 	// Router added. It is not a wire field.
 	SourcePosition int `json:",omitempty"`
 	// ToolChanges are the tool_addition and tool_removal blocks of an Anthropic
-	// system message, as sent: this one's own, or those of a system message with
-	// nothing else in it, which stood right after this message
+	// system message: this one's own, or those of a system message with nothing
+	// else in it, which stood right after this message
 	// (ProjectConversationChanges).
-	ToolChanges []json.RawMessage `json:",omitempty"`
+	ToolChanges []ToolChange `json:",omitempty"`
+	// JoiningTools names those of Request.Tools that join the conversation right
+	// after this message, for a Responses backend that takes an additional_tools
+	// item there (ConversationForms.AdditionalTools). A backend projection sets it.
+	JoiningTools []string `json:",omitempty"`
 	// ClearAt is when a turn-scoped Anthropic system message stops being read:
 	// next_user_message, or never.
 	ClearAt string `json:",omitempty"`

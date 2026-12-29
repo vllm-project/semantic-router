@@ -221,6 +221,31 @@ recipes:
 	}
 }
 
+// A tool that joins in the middle of a conversation needs a model that takes it
+// on a provider with a place for it. Of a gateway only the operator knows.
+func TestAModelTakesAdditionalTools(t *testing.T) {
+	cfg, err := ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - {name: astra, catalog: openai/gpt-6-astra, backend_refs: [{provider: openai}]}
+    - {name: older, catalog: openai/gpt-5.6-sol, backend_refs: [{provider: openai}]}
+    - {name: elsewhere, catalog: openai/gpt-6-astra, backend_refs: [{provider: openrouter}]}
+    - {name: gateway, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: said, capabilities: [additional_tools], backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+recipes:
+  - name: default
+`))
+	if err != nil {
+		t.Fatalf("ParseYAMLBytes returned error: %v", err)
+	}
+	for model, want := range map[string]bool{"astra": true, "older": false, "elsewhere": false, "gateway": false, "said": true} {
+		if got := cfg.ModelConfig[model].AdditionalTools; got != want {
+			t.Errorf("%s: %t, want %t", model, got, want)
+		}
+	}
+}
+
 func TestOperatorModelCardCapabilitiesAreDeclared(t *testing.T) {
 	cfg, err := ParseYAMLBytes([]byte(`
 version: v0.5

@@ -49,6 +49,8 @@ identity; those are embedded build metadata.
   provider's own host; it is never a model, so it needs no card or
   evaluations and is not listed or selectable. Credential-bearing headers are forbidden here.
   A provider's `capabilities` declares what its API takes beyond its protocol:
+  `additional_tools` for an `additional_tools` item anywhere in a Responses input,
+  for models whose card lists it too,
   `cache_directives` for Anthropic's `cache_control` markers in a Chat
   Completions request, `deferred_tools` for `defer_loading` and `tool_reference`
   in a Messages request, `mid_conversation_changes` for those and for tool changes

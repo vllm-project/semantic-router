@@ -16,7 +16,7 @@ func changedRequest() Request {
 			Offered:  []string{"docs"}, Names: []string{"read", "clock", "docs"}, Blocks: 1,
 		},
 		Messages: []Message{
-			{Role: RoleUser, Content: text("Hi."), ToolChanges: []json.RawMessage{json.RawMessage(`{}`)}},
+			{Role: RoleUser, Content: text("Hi."), ToolChanges: []ToolChange{{Raw: json.RawMessage(`{}`)}}},
 			{Role: RoleSystem, Content: text("Be brief."), ClearAt: "next_user_message"},
 			{Role: RoleSystem, Content: text("Be exact.")},
 		},
@@ -127,7 +127,7 @@ func TestAReferenceToAToolTakenBackStays(t *testing.T) {
 		Messages: []Message{
 			{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{
 				CallID: "call", Content: []Content{{Kind: ContentText, Text: "clock", ToolReference: "clock"}},
-			}}}, ToolChanges: []json.RawMessage{json.RawMessage(`{}`)}},
+			}}}, ToolChanges: []ToolChange{{Raw: json.RawMessage(`{}`)}}},
 		},
 	}
 	projected, _, err := ProjectConversationChanges(request, AnthropicMessagesV1, wholeForms, nil)

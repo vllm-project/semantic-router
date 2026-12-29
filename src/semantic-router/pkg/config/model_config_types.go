@@ -123,6 +123,9 @@ type ModelParams struct {
 	// (llmprotocol.ConversationForms). Anthropic's own API takes all of them.
 	DeferredTools          bool `yaml:"-" json:"-"`
 	MidConversationChanges bool `yaml:"-" json:"-"`
+	// AdditionalTools says that a Responses backend takes an additional_tools item
+	// anywhere in the input, where such a tool then joins.
+	AdditionalTools bool `yaml:"-" json:"-"`
 	// ReasoningHistory is what the model's Chat Completions backends do with the
 	// reasoning of earlier replies (llmprotocol.ReasoningHistory).
 	ReasoningHistory string `yaml:"reasoning_history,omitempty"`
