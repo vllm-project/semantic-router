@@ -1436,6 +1436,16 @@ tools or error translation.
   stream that ends before its `finish_reason` still fails with
   `stream_incomplete`. A stream that ends inside a frame or with a transport
   error also still fails.
+- A streamed answer that its backend breaks off ends with an error event of the
+  client's own protocol, after what came before: Messages' `event: error`,
+  Responses' `error`, or a Chat chunk with an `error`. That holds when the
+  backend closes the connection, ends the body before its protocol's end, or
+  sends nothing for the model's `idle_timeout`. No event says that the answer is
+  whole. A tool call whose arguments were cut stays open, since nobody can tell
+  what the model left out; it is closed only when the backend itself reports
+  that the output limit ended it. Behind Envoy, a closed connection or a timeout
+  resets the client's stream instead. A buffered answer that breaks off gets a
+  `502`, or a `504` after a timeout.
 - An Anthropic `model_context_window_exceeded` stop reaches Chat clients as
   `finish_reason: "length"` and Responses clients as an incomplete response
   with reason `max_output_tokens`, as vLLM reports output that reaches

@@ -1126,9 +1126,8 @@ func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, l
 		completed, err := decoder.completeResponse()
 		return append(events, completed...), diagnostics, err
 	}
-	terminalEvents, finalizeDiagnostics, err := decoder.finalize(reason)
+	terminalEvents, err := decoder.finalize(reason)
 	events = append(events, terminalEvents...)
-	diagnostics = appendDiagnostics(diagnostics, finalizeDiagnostics, decoder.policy.Limits.Diagnostics)
 	return events, diagnostics, err
 }
 
