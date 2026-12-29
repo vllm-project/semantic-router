@@ -259,6 +259,18 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"a long call id", func(r map[string]any) { member(r, "messages", 2, "tool_calls", 0)["id"] = strings.Repeat("c", 65) }, "is no id this provider takes"},
 		))
 	})
+	t.Run("Mistral", func(t *testing.T) {
+		startTalk(t, Mistral(), chatOpening, ReadChat, keepChat).check(t, append(results,
+			rule{"who asks", func(r map[string]any) { r["user"] = "u-1" }, "body.user: Extra inputs are not permitted"},
+			rule{"OpenAI's output limit", func(r map[string]any) { r["max_completion_tokens"] = 9 }, "body.max_completion_tokens"},
+			rule{"a cache mark", func(r map[string]any) { member(r, "tools", 0)["cache_control"] = map[string]any{} }, "body.tools[0].cache_control"},
+			rule{"a developer", func(r map[string]any) { member(r, "messages", 0)["role"] = "developer" }, "Input tag 'developer'"},
+			rule{"an instruction behind a result", func(r map[string]any) {
+				r["messages"] = append(at(r, "messages").([]any), map[string]any{"role": "system", "content": "Be brief."})
+			}, "Unexpected role 'system' after role 'tool'"},
+			rule{"another model's reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "Hm." }, ""},
+		))
+	})
 	t.Run("Gemini, signature in the id", func(t *testing.T) {
 		startTalk(t, Gemini(SignedID), chatOpening, ReadChat, keepChat).check(t, append(results,
 			rule{"another id", func(r map[string]any) {

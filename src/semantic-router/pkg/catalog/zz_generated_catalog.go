@@ -197516,7 +197516,15 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1#list_models"
       ],
       "unsupported_capabilities": [
-        "developer_role"
+        "cache_isolation",
+        "chat_template_kwargs",
+        "developer_role",
+        "end_user_id",
+        "prompt_cache_retention",
+        "request_storage",
+        "sampling_logit_bias",
+        "sampling_min_p",
+        "text_verbosity"
       ]
     },
     {

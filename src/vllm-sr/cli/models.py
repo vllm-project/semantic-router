@@ -3063,8 +3063,11 @@ class Model(ModelFacts):
         default=None,
         description="Request capabilities the model's backends reject: optional "
         "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
-        "repetition_penalty, sampling_min_p, sampling_logit_bias), which the "
-        "Router leaves out of this model's requests, or developer_role.",
+        "repetition_penalty, sampling_min_p, sampling_logit_bias) and options no "
+        "answer depends on (end_user_id, request_metadata, request_storage, "
+        "prompt_cache_key, prompt_cache_retention, cache_isolation, text_verbosity, "
+        "chat_template_kwargs), which the Router leaves out of this model's "
+        "requests, or developer_role.",
     )
     reasoning_history: Optional[Literal["accepted", "refused", "required"]] = Field(
         default=None,

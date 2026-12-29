@@ -21,8 +21,11 @@ type matrixHarness struct {
 	name, recording string
 	// request is the index of the main agent's first request in the recording.
 	request int
-	family  agentmatrix.Family
-	read    func(body []byte, stream bool) *agentmatrix.Reply
+	// also are members of its requests that the recording leaves out, because
+	// they name a machine or are of no use to it.
+	also   map[string]string
+	family agentmatrix.Family
+	read   func(body []byte, stream bool) *agentmatrix.Reply
 	// shell is the tool the matrix's models call, with its schema as the
 	// harness declares it, since the recordings leave schemas out. other is the
 	// tool of a second call beside it.
@@ -54,6 +57,7 @@ type matrixConversation interface {
 var matrixHarnesses = []matrixHarness{
 	{
 		name: "Claude Code", recording: "claude-code-2.1.353-session", family: agentmatrix.Claude{}, read: agentmatrix.ReadMessages,
+		also: map[string]string{"metadata": `{"user_id":"{\"device_id\":\"0f\",\"account_uuid\":\"\",\"session_id\":\"` + recordedSessionID + `\"}"}`},
 		// sdk-tools.d.ts in @anthropic-ai/claude-code 2.1.112, the last version
 		// published as source.
 		shell: matrixTool{
@@ -87,6 +91,7 @@ var matrixHarnesses = []matrixHarness{
 	},
 	{
 		name: "OpenCode", recording: "opencode-2.6.6-session", request: 1, family: agentmatrix.OpenAIChat(), read: agentmatrix.ReadChat,
+		also: map[string]string{"max_completion_tokens": "32000"},
 		// packages/core/src/tool/plugin/shell.ts and read.ts at v2.6.6.
 		shell: matrixTool{
 			"shell", `{"type":"object","properties":{"command":{"type":"string","description":"Shell command string to execute"},` +
@@ -140,6 +145,9 @@ func newMatrixAgent(t *testing.T, harness matrixHarness, recordings []harnessRec
 	require.NoError(t, err)
 	body := strings.NewReplacer(recordedSessionID, session, shortenedPrompt, string(filled[1:len(filled)-1])).Replace(string(recorded.Body))
 	require.NoError(t, json.Unmarshal([]byte(body), &agent.settings))
+	for member, value := range harness.also {
+		agent.settings[member] = json.RawMessage(strings.ReplaceAll(value, recordedSessionID, session))
+	}
 	agent.settings["tools"] = agent.tools()
 	agent.settings["stream"] = json.RawMessage(fmt.Sprint(stream))
 	if !stream {

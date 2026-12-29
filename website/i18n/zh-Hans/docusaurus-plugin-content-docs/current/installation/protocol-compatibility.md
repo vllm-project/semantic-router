@@ -404,7 +404,7 @@ providers:
 
 ### 后端拒绝的采样控制 {#sampling-controls-a-backend-rejects}
 
-有些后端会拒绝其线路格式定义的某个采样控制。例如，运行推测解码的 vLLM 后端会对任何携带 `min_p` 或 `logit_bias` 的请求返回 HTTP 400。请在模型的 `unsupported_capabilities` 中列出这类控制：
+有些后端会拒绝其线路格式定义的某个采样控制或其他可选字段。例如，运行推测解码的 vLLM 后端会对任何携带 `min_p` 或 `logit_bias` 的请求返回 HTTP 400；Mistral 的 API 对其未定义的字段（例如 `user`）返回 HTTP 422。请在模型的 `unsupported_capabilities` 中列出这类字段：
 
 ```yaml
 providers:
@@ -422,7 +422,29 @@ providers:
 - **会被报告。** `x-vsr-warnings` 为每个被省略的字段报告一条 `dropped` 诊断，原因为 `the selected model does not support min_p`。
 - **其他模型不受影响。** 同一决策的其他模型仍会收到这些字段。
 
-该列表接受各项可选的采样控制，即 `sampling_seed`、`sampling_top_k`、`sampling_penalties`（两种惩罚）、`repetition_penalty`、`sampling_min_p` 和 `sampling_logit_bias`，以及 `developer_role`（[见下文](#developer-messages-a-backend-drops)）；其他任何名称都会在加载时失败。例如，位于拒绝 `seed` 的模型前面的 Chat Completions 网关会列出 `sampling_seed`。网关会把模型的请求分散到它的各个 `backend_refs`，因此只要其中任何一个拒绝某个控制，就应列出它。要为决策路由到的每个模型移除某个控制，请改为在决策的 [`request_params`](../tutorials/plugin/request-params) `blocked_params` 中列出它。
+该列表接受以下名称，其他任何名称都会在加载时失败。
+
+| 名称 | 省略的字段 |
+| --- | --- |
+| `sampling_seed` | `seed` |
+| `sampling_top_k` | `top_k` |
+| `sampling_penalties` | `frequency_penalty`、`presence_penalty` |
+| `repetition_penalty` | `repetition_penalty` |
+| `sampling_min_p` | `min_p` |
+| `sampling_logit_bias` | `logit_bias` |
+| `end_user_id` | `user`；Messages 客户端的 `metadata.user_id` 以该字段到达 Chat 或 Responses 后端 |
+| `request_metadata` | `metadata` |
+| `request_storage` | `store` |
+| `prompt_cache_key` | `prompt_cache_key` |
+| `prompt_cache_retention` | `prompt_cache_retention` |
+| `cache_isolation` | `cache_salt` |
+| `text_verbosity` | `verbosity` |
+| `chat_template_kwargs` | `chat_template_kwargs` |
+| `developer_role` | 无：developer 消息会[作为 system 消息发送](#developer-messages-a-backend-drops) |
+
+- **`provider: mistral`** 会自行列出 Mistral 的 API 未定义的字段，并以 `max_tokens` 收到输出上限，以 `random_seed` 收到 `seed`。对于网关后面的 Mistral 模型，请在模型上列出这些字段。
+- **多个后端。** 网关会把模型的请求分散到它的各个 `backend_refs`，因此只要其中任何一个拒绝某个字段，就应列出它。
+- **整个决策。** 要为决策路由到的每个模型移除某个字段，请改为在决策的 [`request_params`](../tutorials/plugin/request-params) `blocked_params` 中列出它。
 
 ### 聊天模板拒绝的 system 消息 {#system-messages-a-chat-template-refuses}
 
