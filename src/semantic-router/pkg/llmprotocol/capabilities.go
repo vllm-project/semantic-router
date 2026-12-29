@@ -71,6 +71,12 @@ const (
 	// operation (POST /v1/audio/speech). It is not interchangeable with
 	// audio input or audio output.
 	CapabilitySpeechGeneration
+	// The rest are optional fields of a Chat request, which backends only
+	// declare unsupported. No request requires them.
+	CapabilityEndUserID
+	CapabilityPromptCacheKey
+	CapabilityPromptCacheRetention
+	CapabilityChatTemplateKwargs
 )
 
 // CapabilitySet is an immutable value bitset.
@@ -163,6 +169,10 @@ func (set CapabilitySet) Names() []string {
 		{CapabilityDeveloperRole, "developer_role"},
 		{CapabilityServerTools, "server_tools"},
 		{CapabilitySpeechGeneration, "speech_generation"},
+		{CapabilityEndUserID, "end_user_id"},
+		{CapabilityPromptCacheKey, "prompt_cache_key"},
+		{CapabilityPromptCacheRetention, "prompt_cache_retention"},
+		{CapabilityChatTemplateKwargs, "chat_template_kwargs"},
 	}
 	names := make([]string, 0, len(known))
 	for _, item := range known {
@@ -557,6 +567,11 @@ func ParseCapabilities(names []string) (CapabilitySet, error) {
 		"reasoning_continuity":  CapabilityReasoningContinuity,
 		"developer_role":        CapabilityDeveloperRole,
 		"server_tools":          CapabilityServerTools,
+
+		"end_user_id":            CapabilityEndUserID,
+		"prompt_cache_key":       CapabilityPromptCacheKey,
+		"prompt_cache_retention": CapabilityPromptCacheRetention,
+		"chat_template_kwargs":   CapabilityChatTemplateKwargs,
 	}
 	var set CapabilitySet
 	for _, name := range names {

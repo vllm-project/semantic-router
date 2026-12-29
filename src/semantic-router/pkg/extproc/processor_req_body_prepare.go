@@ -180,7 +180,14 @@ func (r *OpenAIRouter) respondRoutingRejected(
 	if errors.As(routingErr, &budgetError) {
 		status = http.StatusBadRequest
 		terminalReason = "request_budget_exceeded"
-		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, budgetError.Code, budgetError.Message, routingErr)
+		message := budgetError.Message
+		if ctx.SourceFormat == llmprotocol.AnthropicMessagesV1 && isFinalContextOverflow(routingErr) {
+			// Messages errors carry no code. Agents know a prompt to compact by
+			// these words of Anthropic's own error.
+			message = "prompt is too long: " + message
+		}
+		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, budgetError.Code, message, routingErr)
+		noteEscalationOverflow(ctx, routingErr)
 		resp = r.createErrorResponse(status, routingErr.Error())
 		logRoutingFailure(ctx, terminalReason, budgetError.Code, routingErr)
 	} else {

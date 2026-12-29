@@ -141,6 +141,42 @@ func TestExecuteReturnsThePrimaryFailureWholeWhenTheChainEnds(t *testing.T) {
 	}
 }
 
+// answeringInTurn gives each call the next status, with a body that names it.
+func answeringInTurn(statuses ...int) http.HandlerFunc {
+	var calls atomic.Int64
+	return func(w http.ResponseWriter, r *http.Request) {
+		status := statuses[calls.Add(1)-1]
+		answering(status, http.StatusText(status))(w, r)
+	}
+}
+
+// A call that is sent again takes the failed one's place, whichever of them
+// the client gets in the end.
+func TestExecuteReturnsTheLastOfACallThatWasSentAgain(t *testing.T) {
+	again := func(route string) routing.FallbackStep {
+		return routing.FallbackStep{Call: plannedCall(route, nil), Again: true}
+	}
+	candidate := routing.FallbackStep{Call: plannedCall("candidate", nil)}
+	for name, tc := range map[string]struct {
+		steps              []routing.FallbackStep
+		primary, candidate []int
+		want               string
+	}{
+		"it answers":                {steps: []routing.FallbackStep{again("primary")}, primary: []int{400, 200}, want: "OK"},
+		"it fails otherwise":        {steps: []routing.FallbackStep{again("primary")}, primary: []int{400, 409}, want: "Conflict"},
+		"no candidate answers":      {steps: []routing.FallbackStep{again("primary"), candidate}, primary: []int{400, 409}, candidate: []int{403}, want: "Conflict"},
+		"it was a candidate's call": {steps: []routing.FallbackStep{candidate, again("candidate")}, primary: []int{409}, candidate: []int{400, 403}, want: "Conflict"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set := fallbackSet(t, answeringInTurn(tc.primary...), answeringInTurn(tc.candidate...))
+			result := execute(t, set, plannedCall("primary", &scriptedFallback{steps: tc.steps}))
+			if body, _ := readAll(t, result.Response); body != tc.want || result.Hops != len(tc.primary)+len(tc.candidate) {
+				t.Fatalf("body = %q after %d hops, want %q", body, result.Hops, tc.want)
+			}
+		})
+	}
+}
+
 // The response-phase fallback accepts only a 2xx from a candidate, so a
 // candidate's redirect is a failed attempt, not an answer.
 func TestExecuteTreatsACandidatesRedirectAsAFailure(t *testing.T) {
