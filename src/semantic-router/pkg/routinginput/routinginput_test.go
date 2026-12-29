@@ -196,6 +196,45 @@ func TestAWalkRoutesOnTheLastUserMessageWhenRoutingInputLeavesNone(t *testing.T)
 			routed:   []string{"a summary", "a reminder"},
 			want:     Outcome{MessageIndex: 1},
 		},
+		"nothing but the harness's, and routing_input skips the last": {
+			messages: []UserText{
+				{Index: 0, Text: "a summary", TextOnly: true, Writer: Summary},
+				{Index: 1, Text: "a notice", TextOnly: true, Writer: Harness},
+				{Index: 2, Text: "Client context: b", TextOnly: true, Writer: Harness},
+			},
+			routed: []string{"a summary", "a notice", ""},
+			want: Outcome{
+				SkippedMessages: 1, MessageIndex: 1, ExcludedPrior: []string{"a summary"},
+				ExcludedCurrent: []string{"Client context: b"}, Harness: []string{"Client context: b"},
+			},
+		},
+		"nothing but the harness's, and routing_input skips it all": {
+			messages: []UserText{
+				{Index: 0, Text: "Client context: a", TextOnly: true, Writer: Harness},
+				{Index: 1, Text: "<m>memory</m>", TextOnly: true, Writer: Harness},
+				{Index: 2}, // a picture alone
+			},
+			routed: []string{"", "<m>memory</m>", ""},
+			want:   Outcome{SkippedMessages: 1, MessageIndex: 1, ExcludedPrior: []string{"Client context: a"}},
+		},
+		"a harness's message with a picture is not left out": {
+			messages: []UserText{
+				{Index: 0, Text: "question", TextOnly: true},
+				{Index: 1, Text: "a summary", TextOnly: true, Writer: Summary},
+				{Index: 2, Text: "a report", Writer: Harness},
+			},
+			routed: []string{"question", "a summary", "a report"},
+			want:   Outcome{MessageIndex: 2},
+		},
+		"nor is one that routing_input matches": {
+			messages: []UserText{
+				{Index: 0, Text: "question", TextOnly: true},
+				{Index: 1, Text: "a summary", TextOnly: true, Writer: Summary},
+				{Index: 2, Text: "Client context: b"},
+			},
+			routed: []string{"question", "a summary", "Client context: b"},
+			want:   Outcome{MessageIndex: 2},
+		},
 		"a summary behind the question": {
 			messages: []UserText{{Index: 0, Text: "question", TextOnly: true}, {Index: 1, Text: "a summary", TextOnly: true, Writer: Summary}},
 			routed:   []string{"question", ""},
