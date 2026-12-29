@@ -1208,3 +1208,14 @@ def test_fault_receipt_rejects_unverifiable_metadata(raw: str | None) -> None:
         headers[FAULT_RECEIPT_HEADER] = raw
     with pytest.raises(CallFailure, match="fault receipt"):
         fault_receipt(headers)
+
+
+def test_fault_summary_orders_planned_cases():
+    """Planned case ids are a set, so the report must not follow its hash order."""
+    ids = {f"case-{i}" for i in range(20)}
+    results = [
+        {"target_id": "t", "case_id": cid, "status": "completed", "correct": True}
+        for cid in ids
+    ]
+    summary = fault_summary(results, [], len(ids), planned_case_ids=ids)
+    assert summary["unfaulted_tasks"]["case_ids"] == sorted(ids)

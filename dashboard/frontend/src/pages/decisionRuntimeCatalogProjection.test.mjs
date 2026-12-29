@@ -23,6 +23,7 @@ const sources = [
   'registry/tables/vela3_pico.py',
   'registry/tables/vela1.py',
   'registry/tables/omni.py',
+  'registry/tables/mobius.py',
   'families/vela2/request.py',
   'families/vela2/family.py',
   'families/vela2/package.py',
@@ -36,6 +37,7 @@ const sources = [
   'families/vela3/vision_model.py',
   'families/vela3_d3/family.py',
   'families/vela3_pico/family.py',
+  'families/mobius/family.py',
 ].map((path) => runtime + path)
 
 function copyFixture() {
@@ -56,6 +58,33 @@ function copyFixture() {
     'raise AssertionError("runtime import forbidden")\n',
   )
   return fixture
+}
+
+// Loads the generator as a module and reads one editorial file with it, as the projection does.
+function readEditorial(yaml) {
+  const directory = mkdtempSync(join(tmpdir(), 'decision-catalog-editorial-'))
+  try {
+    const file = join(directory, 'supported_models.yaml')
+    writeFileSync(file, yaml)
+    const script = [
+      'import importlib.util, json, pathlib, sys',
+      'spec = importlib.util.spec_from_file_location("generator", sys.argv[1])',
+      'module = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(module)',
+      'module.EDITORIAL = pathlib.Path(sys.argv[2])',
+      'print(json.dumps(module.editorial()))',
+    ].join('\n')
+    const run = spawnSync('python3', ['-c', script, join(root, generator), file], {
+      encoding: 'utf8',
+    })
+    return {
+      status: run.status,
+      stderr: run.stderr,
+      value: run.status === 0 ? JSON.parse(run.stdout) : null,
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 }
 
 describe('Decision catalog generation boundary', () => {
@@ -155,4 +184,59 @@ describe('Decision catalog generation boundary', () => {
       rmSync(fixture, { recursive: true, force: true })
     }
   }, 30_000)
+
+  it('reads an editorial summary in any YAML style, and refuses one it cannot read', () => {
+    const read = readEditorial(`families:
+  x:
+    label: 'It''s X'
+models:
+  a/folded:
+    summary: >-
+      One two
+      three.
+  a/plain:
+    summary: One two
+      three.
+  a/single:
+    summary: 'The smallest model: two
+      questions.'
+  a/double:
+    summary: "Say \\"hi\\"
+      twice."
+  a/block-list:
+    page: a
+    records:
+    - one.md
+    - two.md
+    summary: After a block list.
+  a/flow-list:
+    records: [one.md, two.md]
+    summary: After a flow list.
+`)
+    expect(read.status, read.stderr).toBe(0)
+    const [families, models] = read.value
+    expect(families.x.label).toBe("It's X")
+    expect(
+      Object.fromEntries(Object.entries(models).map(([id, entry]) => [id, entry.summary])),
+    ).toEqual({
+      'a/folded': 'One two three.',
+      'a/plain': 'One two three.',
+      'a/single': 'The smallest model: two questions.',
+      'a/double': 'Say "hi" twice.',
+      'a/block-list': 'After a block list.',
+      'a/flow-list': 'After a flow list.',
+    })
+    // A summary the reader cannot read stops the run; it never becomes a cut-off one.
+    for (const summary of [
+      "'Never closed",
+      '"Never closed',
+      "'Closed' and more",
+      '|\n      literal',
+      '[a, b]',
+    ]) {
+      const refused = readEditorial(`models:\n  a/bad:\n    summary: ${summary}\n`)
+      expect(refused.status, summary).not.toBe(0)
+      expect(refused.stderr, summary).toContain('summary')
+    }
+  })
 })

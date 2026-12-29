@@ -489,6 +489,88 @@ def test_bad_inputs_fail_in_place(model):
         model.plan_surface("embeddings", request({"input": "hello", "layer": 3}))
 
 
+def test_only_still_png_jpeg_and_webp_images_are_embedded(model):
+    from PIL import Image
+
+    rng = np.random.default_rng(3)
+    first, second = (
+        Image.fromarray(rng.integers(0, 256, (32, 32, 3), dtype=np.uint8))
+        for _ in range(2)
+    )
+
+    def encoded(format: str, *frames, **options) -> bytes:
+        buffer = io.BytesIO()
+        if len(frames) > 1:
+            options.update(save_all=True, append_images=list(frames[1:]))
+        frames[0].save(buffer, format=format, **options)
+        return buffer.getvalue()
+
+    def part(media_type: str, data: bytes) -> dict:
+        url = f"data:{media_type};base64,{base64.b64encode(data).decode()}"
+        return {"type": "image_url", "image_url": {"url": url}}
+
+    still = encoded("PNG", first)
+    _, body = serve(
+        model,
+        {
+            "input": [
+                part("image/png", encoded("PNG", first, second, duration=100)),
+                part("image/webp", encoded("WEBP", first, second, lossless=True)),
+                part("image/gif", encoded("GIF", first)),
+                part("image/png", encoded("GIF", first)),
+                part("text/plain", still),
+                part("image/png", still),
+                part("image/webp", encoded("WEBP", first, lossless=True)),
+                part("image/jpg", encoded("JPEG", first)),
+                part("image/jpeg", still),
+                part("image/jpeg", encoded("MPO", first, second)),
+            ]
+        },
+    )
+    errors = [entry.get("error") for entry in body["data"]]
+    assert errors == ["invalid_input"] * 5 + [None] * 5
+
+
+def test_a_malformed_data_url_fails_the_request_and_undecodable_content_its_entry(
+    tmp_path,
+):
+    import httpx
+    from vllm_srun.api.app import create_app
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.runtime import Runtime
+
+    source = {"repo_id": "example/omni-fixture", "revision": "0" * 40}
+    bundle = omni.write_bundle(tmp_path / "omni", source=source)
+    served = ModelConfig(model=str(bundle), name="omni", device="cpu")
+    runtime = Runtime(ServeConfig(models=(served,)))
+    valid = f"data:image/png;base64,{base64.b64encode(png(32, 32)).decode()}"
+
+    async def post(url: str) -> httpx.Response:
+        parts = [
+            {"type": "image_url", "image_url": {"url": each}} for each in (valid, url)
+        ]
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)),
+            base_url="http://localhost",
+        ) as client:
+            return await client.post(
+                "/v1/embeddings", json={"model": "omni", "input": parts}
+            )
+
+    runtime.start(background=False)
+    try:
+        malformed = asyncio.run(post("data:image/png,abc"))
+        undecodable = asyncio.run(post("data:image/png;base64,%%%"))
+    finally:
+        runtime.stop()
+    assert malformed.status_code == 400
+    assert malformed.json()["error"]["code"] == "invalid_request"
+    assert undecodable.status_code == 200
+    first, second = undecodable.json()["data"]
+    assert "embedding" in first and "error" not in first
+    assert second["error"] == "invalid_input"
+
+
 def test_images_of_any_mode_and_size_become_normalized_channels_first_pixels(nano):
     from PIL import Image
 

@@ -71,7 +71,12 @@ func (c *Classifier) sendFailoverAttempt(ctx context.Context, deployment string,
 		defer done()
 		ctx = modelservice.Unbundled(ctx)
 	}
-	if !call.rules[0].rule.FullCoverage() {
+	switch {
+	case call.rules[0].rule.FullCoverage():
+	case len(call.sections) > 0:
+		limit, headShare := c.routingViewBudget(deployment, sectionTexts(call.sections)...)
+		request.State = boundedTextState(call.sections, limit, headShare)
+	default:
 		limit, headShare := c.routingViewBudget(deployment, stateTexts(request)...)
 		request = boundedState(request, limit, headShare)
 	}

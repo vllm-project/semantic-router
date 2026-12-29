@@ -49,7 +49,7 @@ type modelState struct {
 }
 
 // sync.Mutex, not sync.RWMutex: every exported method (SetMaxAge, Begin,
-// End, Get, Snapshot, Reset) takes the write lock, and Get/Snapshot mutate
+// Move, End, Get, Snapshot, Reset) takes the write lock, and Get/Snapshot mutate
 // map state via evictAndCount, so no production read path exists. An RWMutex
 // would pay reader-count maintenance on every Begin and End — the two hottest
 // calls on the request path, since load-aware selection consults Get per
@@ -85,6 +85,10 @@ func Begin(model string) uint64 {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	return beginLocked(model, time.Now())
+}
+
+func beginLocked(model string, start time.Time) uint64 {
 	if nextTokenID == ^uint64(0) {
 		panic("inflight: request token space exhausted")
 	}
@@ -97,8 +101,35 @@ func Begin(model string) uint64 {
 	// cannot make a late or duplicate End match a newer request.
 	nextTokenID++
 	id := nextTokenID
-	st.entries[id] = entry{id: id, start: time.Now()}
+	st.entries[id] = entry{id: id, start: start}
 	return id
+}
+
+// Move atomically transfers a request to another model without resetting its
+// age. Changing models gives the caller a fresh token so a late End cannot
+// clear a later visit to the same model. An empty destination ends the
+// request. A released or evicted token stays gone.
+func Move(from, to string, token uint64) uint64 {
+	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+	mu.Lock()
+	defer mu.Unlock()
+	st := states[from]
+	if st == nil {
+		return 0
+	}
+	e, ok := st.entries[token]
+	if !ok {
+		return 0
+	}
+	if from == to {
+		return token
+	}
+	var next uint64
+	if to != "" {
+		next = beginLocked(to, e.start)
+	}
+	endLocked(from, token)
+	return next
 }
 
 // End clears the in-flight entry identified by (model, token). Calling End
@@ -111,6 +142,10 @@ func End(model string, token uint64) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	endLocked(model, token)
+}
+
+func endLocked(model string, token uint64) {
 	st, ok := states[model]
 	if !ok {
 		return

@@ -114,8 +114,6 @@ func (c *MilvusCache) LookupSimilarWithThreshold(ctx context.Context, model stri
 
 // LookupSimilar returns the entries most similar to query, with their
 // responses, from one search.
-//
-//nolint:cyclop,funlen
 func (c *MilvusCache) LookupSimilar(ctx context.Context, model string, query string, bounds SimilarityBounds) (SimilarEntries, error) {
 	start := time.Now()
 
@@ -135,6 +133,22 @@ func (c *MilvusCache) LookupSimilar(ctx context.Context, model string, query str
 		return SimilarEntries{}, fmt.Errorf("failed to generate embedding: %w", err)
 	}
 
+	return c.lookupSimilarWithEmbedding(ctx, model, query, queryEmbedding, bounds, start)
+}
+
+// lookupSimilarWithEmbedding is LookupSimilar over an embedding the caller
+// already holds, so a hybrid lookup that embedded the query once does not pay
+// for a second embedding to reach Milvus.
+//
+//nolint:cyclop,funlen
+func (c *MilvusCache) lookupSimilarWithEmbedding(
+	ctx context.Context,
+	model string,
+	query string,
+	queryEmbedding []float32,
+	bounds SimilarityBounds,
+	start time.Time,
+) (SimilarEntries, error) {
 	searchResult, err := c.milvusSearchSimilarVectors(ctx, model, queryEmbedding, bounds.fetch(c.config.Search.TopK))
 	if err != nil {
 		logging.Debugf("MilvusCache.LookupSimilar: search failed: %v", err)
