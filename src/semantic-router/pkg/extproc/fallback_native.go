@@ -63,13 +63,24 @@ type dispatchState struct {
 	diagnostics llmprotocol.Diagnostics
 }
 
+// inFlight is where the request of the call in flight is kept, as it was made for
+// its model.
+func (f *sessionFallback) inFlight() **llmprotocol.Request {
+	if f.current != nil {
+		return &f.current.projectedRequest
+	}
+	return &f.session.ctx.responseGroundingRequest
+}
+
 func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
+	ctx := f.session.ctx
 	// A length refusal changes which model windows are eligible, even when
-	// the status itself is retryable. Keep inspecting these bodies.
-	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
+	// the status itself is retryable, and one of where the conversation comes
+	// from is no overload. Keep inspecting these bodies.
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge ||
+		status == http.StatusServiceUnavailable && (sentEncryptedReasoning(ctx) || sentItemIDs(ctx)) {
 		return false
 	}
-	ctx := f.session.ctx
 	orch := f.session.router.fallbackOrchestratorForContext(ctx)
 	return nativeFallbackApplies(orch, ctx) && slices.Contains(orch.Policy().RetryableStatusCodes, status)
 }
@@ -83,7 +94,14 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if outcome.Failure == routing.FailureRefusal {
 		return f.refused(callCtx, outcome), nil
 	}
-	if again := f.withoutRefusedThinking(outcome); again != nil {
+	for _, without := range []func(routing.Outcome) *routing.Call{
+		f.withoutRefusedThinking, f.withoutPinningIDs, f.withoutRefusedReasoning, f.withoutRefusedName,
+	} {
+		if again := without(outcome); again != nil {
+			return routing.FallbackStep{Call: again, Again: true}, nil
+		}
+	}
+	if again := f.withoutRefusedDisplay(outcome); again != nil {
 		return routing.FallbackStep{Call: again, Again: true}, nil
 	}
 	r, ctx := f.session.router, f.session.ctx
@@ -307,7 +325,7 @@ func (f *sessionFallback) end() routing.FallbackStep {
 // request-graph hop follows its resolved policy too.
 func nativeFallbackApplies(orch *fallback.Orchestrator, ctx *RequestContext) bool {
 	return orch != nil && orch.Policy().Enabled && ctx.SemanticRequest != nil &&
-		len(ctx.VSREligibleModelRefs) > 1
+		ctx.hasOtherCandidates()
 }
 
 // totalTimeoutSpent ends the chain once the policy's total budget is spent,

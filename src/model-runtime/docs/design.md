@@ -1245,9 +1245,11 @@ rows and `base(x)` itself on the others, so a forward with every adapter off
 is the base's. Fused layers call each gated Linear, so they keep the gate. Its
 graphs are captured per adapter and number of its rows (every adapter off
 included) and read the gated rows from device buffers each replay rewrites;
-d3-turbo's branched forwards, which run with every adapter off, replay their own.
-On a noncausal base (d3-lite, -mini and -flash), a span pass is a forward of the
-base's own layout, so its windows replay these graphs too.
+d3-turbo's branched forwards, which run with every adapter off, replay their own,
+and so do its noncausal forwards (vela3-turbo's replay rows and span windows),
+under the noncausal masks. On a noncausal base (d3-lite, -mini and -flash), a
+span pass is a forward of the base's own layout, so its windows replay these
+graphs too.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |

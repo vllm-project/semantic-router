@@ -28,12 +28,18 @@ type boundSession struct {
 
 func newBoundSession(t *testing.T, stream bool) *boundSession {
 	t.Helper()
+	return newStrictSession(t, matrixHarnesses[0], matrixBackends[0], stream)
+}
+
+// newStrictSession is a harness's session with a provider that refuses what the
+// real one does, on the matrix's document with edits.
+func newStrictSession(t *testing.T, harness matrixHarness, backend matrixBackend, stream bool, edits ...func(string) string) *boundSession {
+	t.Helper()
 	providers, server := matrixProviders(t)
 	resetReasoningSigners(t)
 	resetToolCallIDsForTesting()
-	h := newServedModelHarness(t, func(string) string { return matrixDocument(strings.TrimPrefix(server.URL, "http://")) })
-	claude := matrixBackends[0]
-	cell := newMatrixCell(t, matrixPlace{harness: matrixHarnesses[0], backend: claude, from: claude, stream: stream}, 1, loadHarnessRecordings(t), providers)
+	h := newServedModelHarness(t, append([]func(string) string{func(string) string { return matrixDocument(strings.TrimPrefix(server.URL, "http://")) }}, edits...)...)
+	cell := newMatrixCell(t, matrixPlace{harness: harness, backend: backend, from: backend, stream: stream}, 1, loadHarnessRecordings(t), providers)
 	cell.session.Strict()
 	return &boundSession{matrixCell: cell, h: h}
 }
@@ -65,7 +71,7 @@ func thoughtsIn(prompt agentmatrix.Prompt) (count int) {
 }
 
 func (s *boundSession) instruct() {
-	s.agent.history.instruct(s.mark + " ON claude: go on.")
+	s.agent.history.instruct(s.mark + " ON " + s.backend.model + ": go on.")
 }
 
 // send sends the client's history for the model to think, say a word and make

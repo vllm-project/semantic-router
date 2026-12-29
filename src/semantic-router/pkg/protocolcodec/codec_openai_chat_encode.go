@@ -80,14 +80,8 @@ func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Poli
 				"messages[].output_config.effort", "Chat Completions cannot apply Anthropic per-message effort")
 		}
 	}
-	if request.ReasoningSummary != "" {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.summary", "Chat Completions cannot request a reasoning summary")
-	}
 	if request.ReasoningContext != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Chat Completions cannot choose which turns' reasoning a model reads")
-	}
-	if hasMessagePhases(request) {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "input.phase", "Chat Completions has no message phases")
 	}
 	if request.ReasoningPrefixMismatch != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "thinking.block_binding", "only Anthropic binds thinking to its conversation")

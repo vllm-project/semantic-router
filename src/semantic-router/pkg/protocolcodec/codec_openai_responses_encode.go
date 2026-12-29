@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -41,9 +42,9 @@ func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope 
 		return nil, diagnostics, err
 	}
 	for _, message := range request.Messages {
-		if message.ReasoningEffort != "" {
+		if message.ReasoningEffort != "" && !request.KeepMessageEfforts {
 			appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat,
-				"messages[].output_config.effort", "Responses cannot apply Anthropic per-message effort")
+				"messages[].output_config.effort", "the backend is not known to take a change of the effort in the conversation")
 		}
 	}
 	if llmprotocol.HasParticipantNames(request) {
@@ -159,7 +160,7 @@ func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWi
 	items = placer.afterMessages(items, 0)
 	for index, message := range request.Messages {
 		var err error
-		if items, err = appendResponsesRequestMessage(items, message, callKinds); err != nil {
+		if items, err = appendResponsesRequestMessage(items, request, message, callKinds); err != nil {
 			return nil, err
 		}
 		items = placer.afterMessages(appendJoiningTools(items, request, message), index+1)
@@ -167,11 +168,19 @@ func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWi
 	return placer.rest(items), nil
 }
 
-func appendResponsesRequestMessage(items []responsesItemWire, message llmprotocol.Message, callKinds map[string]llmprotocol.ToolKind) ([]responsesItemWire, error) {
+func appendResponsesRequestMessage(
+	items []responsesItemWire,
+	request llmprotocol.Request,
+	message llmprotocol.Message,
+	callKinds map[string]llmprotocol.ToolKind,
+) ([]responsesItemWire, error) {
 	for _, content := range message.Content {
 		if content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil {
 			callKinds[content.ToolCall.ID] = content.ToolCall.Kind
 		}
+	}
+	if message.ReasoningEffort != "" && request.KeepMessageEfforts {
+		items = append(items, encodeResponsesConfigurationUpdate(message))
 	}
 	if len(message.Content) == 0 && message.ReasoningEffort != "" {
 		return items, nil
@@ -315,6 +324,11 @@ func (state *responsesMessageEncodingState) appendContent(content llmprotocol.Co
 		if err := state.flushOrdinary(); err != nil {
 			return err
 		}
+		if content.ReasoningDetail != nil && slices.ContainsFunc(state.reasoning, hasReasoningDetail) {
+			if err := state.flushReasoning(); err != nil { // Each state has an item of its own.
+				return err
+			}
+		}
 		state.reasoning = append(state.reasoning, content)
 	case llmprotocol.ContentGeneratedImage:
 		if err := state.flushPending(); err != nil {
@@ -420,6 +434,8 @@ func (state *responsesMessageEncodingState) appendToolResult(result *llmprotocol
 	state.items = append(state.items, item)
 	return nil
 }
+
+func hasReasoningDetail(content llmprotocol.Content) bool { return content.ReasoningDetail != nil }
 
 func (state *responsesMessageEncodingState) flushReasoning() error {
 	if len(state.reasoning) == 0 {

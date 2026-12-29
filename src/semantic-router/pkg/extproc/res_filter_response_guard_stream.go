@@ -119,6 +119,7 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 		return r.endUnreadStream(ctx, responseGuardIncomplete, heldStreamFailure(ctx, buffers.streamErr), heldStreamFailureReason(ctx, clean))
 	}
 	if passErr == nil && ctx.structuredOutputPass != nil && ctx.structuredOutputPass.answered {
+		appendReplyLosses(ctx, ctx.replyLosses)
 		hold.frames, passErr = r.encodeClientStream(ctx, *semanticResponse)
 	}
 	if passErr != nil {
@@ -320,7 +321,7 @@ func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmproto
 		Context: ctx.TraceContext, Source: format, Target: format,
 		Options: clientStreamOptions(ctx), ResponseRender: responseObjectRender(ctx),
 	})
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
+	appendReplyLosses(ctx, diagnostics)
 	return body, err
 }
 

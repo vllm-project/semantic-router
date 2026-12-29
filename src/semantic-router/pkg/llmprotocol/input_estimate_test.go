@@ -2,6 +2,7 @@ package llmprotocol
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -74,8 +75,38 @@ func TestInputEstimateIncludesReasoningContinuityHistory(t *testing.T) {
 		{Kind: ContentReasoning, ReasoningDetail: &ReasoningDetail{Type: ReasoningDetailEncrypted, Data: OptionalString{Present: true, Value: "opaque-state"}}},
 	}
 	after := EstimateInput(&request)
-	if after.TextBytes-before.TextBytes != 8 || after.StructuredBytes-before.StructuredBytes != 18 || after.Tokens-before.Tokens != 20 || !after.HasNonText {
+	if after.TextBytes-before.TextBytes != 8 || after.StructuredBytes-before.StructuredBytes != 6 || after.Tokens-before.Tokens != 9 || !after.HasNonText {
 		t.Fatalf("continuity history was not reserved: before=%+v after=%+v", before, after)
+	}
+}
+
+// Items that GPTs sent, and the tokens they were counted as. A byte a token made a
+// Codex session look many times as long as it was.
+func TestEncryptedReasoningIsEstimatedNearWhatItCosts(t *testing.T) {
+	for _, thought := range []struct {
+		items  []int
+		tokens int
+	}{
+		{[]int{2680}, 29},
+		{[]int{3000}, 67},
+		{[]int{4364}, 187},
+		{[]int{7308, 7032, 7268, 3300}, 1616},
+		{[]int{8548, 9380, 8780, 5752, 8804, 9464, 9848, 8824, 9612, 8932, 8076, 9720, 8228, 9804, 8548, 9420, 9804, 9188, 8484, 3704}, 9608},
+	} {
+		request := Request{Messages: []Message{{Role: RoleAssistant}}}
+		before := EstimateInput(&request)
+		for _, size := range thought.items {
+			request.Messages[0].Content = append(request.Messages[0].Content, Content{Kind: ContentReasoning, ReasoningDetail: &ReasoningDetail{
+				Type: ReasoningDetailEncrypted, Data: OptionalString{Present: true, Value: strings.Repeat("g", size)},
+			}})
+		}
+		after := EstimateInput(&request)
+		if got := after.Tokens - before.Tokens; got < thought.tokens || got > 2*thought.tokens+200 {
+			t.Errorf("%d items of %d tokens are estimated at %d", len(thought.items), thought.tokens, got)
+		}
+		if after.Tokens-after.ReserveTokens != before.Tokens {
+			t.Errorf("a refusal rests on the estimate of encrypted reasoning: %+v", after)
+		}
 	}
 }
 

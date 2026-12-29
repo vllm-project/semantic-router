@@ -148,10 +148,7 @@ func (f *sessionFallback) withoutRefusedThinking(outcome routing.Outcome) *routi
 		return nil
 	}
 	f.leftOut = true
-	request := &ctx.responseGroundingRequest
-	if f.current != nil {
-		request = &f.current.projectedRequest
-	}
+	request := f.inFlight()
 	*request = r.keepThinkingOut(ctx, f.model(), *request, func(signature string) bool { return slices.Contains(signatures, signature) })
 	ctx.thinkingLeftOut = &thinkingLeftOut{blocks: len(signatures), changed: refusal.changed}
 	metrics.RecordThinkingLeftOut(f.model(), refusal.changed)
@@ -226,7 +223,7 @@ func thinkingWarnings(ctx *RequestContext) []headers.Item {
 	if left := ctx.thinkingLeftOut; left != nil {
 		return []headers.Item{warning.With("blocks", headers.Integer(int64(left.blocks))).With("changed", headers.String(left.changed))}
 	}
-	if blocks := thinkingKeptOut(ctx); blocks > 0 {
+	if blocks := thinkingKeptOut(ctx) + reasoningKeptOut(ctx); blocks > 0 {
 		return []headers.Item{warning.With("blocks", headers.Integer(int64(blocks))).With("remembered", headers.Boolean(true))}
 	}
 	return nil

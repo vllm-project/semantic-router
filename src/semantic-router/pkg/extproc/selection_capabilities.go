@@ -118,6 +118,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 	considered := make([]config.ModelRef, 0, len(input.CandidateModels))
 	var unsupported *llmprotocol.ProtocolError
 	onlyUnsupported := true
+	var withoutImages []config.ModelRef
 	// Context, budget, and hard-policy filters can narrow the decision before
 	// this stage. A wire mismatch in the remainder is not the sole exclusion.
 	if ctx.VSRSelectedDecision != nil {
@@ -137,6 +138,9 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		}
 		considered = append(considered, ref)
 		if err := r.candidateCapabilityMismatch(ctx, ref, request, ctx.VSRSelectedDecision, requirements, ctx.AutomaticCandidateDemands, contextReservesCounted(ctx)); err != nil {
+			if r.servesIfChosen(ctx, request, ref) {
+				withoutImages = append(withoutImages, ref)
+			}
 			var protocolErr *llmprotocol.ProtocolError
 			if !errors.As(err, &protocolErr) || protocolErr.Category != llmprotocol.ErrorUnsupportedFeature {
 				onlyUnsupported = false
@@ -170,7 +174,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 	if err := validateMinimumEligibleDecisionModels(decision, eligible, ctx.VSRContextTokenCount); err != nil {
 		return nil, fmt.Errorf("%w: %s", selection.ErrNoEligibleCandidates, err.Error())
 	}
-	ctx.VSREligibleModelRefs = cloneModelRefs(eligible)
+	ctx.VSREligibleModelRefs, ctx.withoutImages = cloneModelRefs(eligible), withoutImages
 	filtered := *input
 	filtered.CandidateModels = eligible
 	return &filtered, nil

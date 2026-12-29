@@ -56,8 +56,9 @@ build. Then install the extra and serve with `--device rocm:0`. The MI300X check
 used vLLM 0.35.0+rocm101 and PyTorch 2.13.0+rocm10.1.0. Eos-0.8B also needs FLA
 0.5.2 for its recorded kernel choices.
 
-- **Memory:** the engine reserves half of the GPU's memory for the weights and
-  vLLM's cache.
+- **Memory:** the engine takes the memory that placement estimates for the model,
+  about 4.2 GiB for Kai-0.6B, for the weights and vLLM's cache. The rest of the
+  GPU stays free for other models.
 - **First start:** vLLM compiles the backbone and caches the result per GPU
   under `VLLM_CACHE_ROOT` (default `~/.cache/vllm`); later starts reuse it.
 - **Shared context:** off. The engine runs padded rows only, and

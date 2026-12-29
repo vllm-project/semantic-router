@@ -201,7 +201,7 @@ func validateRequestMessage(
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort requires a system message", nil)
 		}
 		switch message.ReasoningEffort {
-		case "low", "medium", "high", "xhigh", "max":
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort is invalid", nil)
 		}
@@ -815,9 +815,6 @@ func validateTextContent(content Content, limits Limits) error {
 		case "", ReasoningScopeText, ReasoningScopeSummary, ReasoningScopeRedacted:
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_reasoning_scope", "reasoning content scope is unsupported", nil)
-		}
-		if content.Reasoning == ReasoningScopeSummary && content.Signature != "" {
-			return NewError(ErrorInvalidRequest, "invalid_reasoning_signature", "reasoning summaries cannot carry a private reasoning signature", nil)
 		}
 		if content.Reasoning == ReasoningScopeRedacted && (content.Signature == "" || content.Text != "") {
 			return NewError(ErrorInvalidRequest, "invalid_reasoning_signature", "redacted reasoning requires an opaque signature and no text", nil)

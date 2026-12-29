@@ -356,6 +356,10 @@ type RequestContext struct {
 	// request contracts. Loopers consume this exact set; broader Router Learning
 	// candidate sets must independently apply the same request contracts.
 	VSREligibleModelRefs []config.ModelRef
+	// withoutImages are the candidates that the request's images alone keep from
+	// VSREligibleModelRefs, where others read them. The fallback goes to them last
+	// (goOnWithoutImages).
+	withoutImages []config.ModelRef
 	// VSRPolicyEligibleModelRefs is a selector's hard eligibility envelope.
 	// Unlike context-only filtering, it also constrains tier/global learning.
 	VSRPolicyEligibleModelRefs []config.ModelRef
@@ -452,7 +456,11 @@ type RequestContext struct {
 	// before the Router changed it; "" when it set none. keptClientEffort
 	// records that the request went with it instead of its decision's.
 	clientReasoningEffort string
-	keptClientEffort      bool
+	// clientCarries says that the client asked for what it returns to its model:
+	// thinking on the Messages API, whatever the decision makes of that, and
+	// encrypted reasoning on the Responses API.
+	clientCarries    bool
+	keptClientEffort bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams
@@ -540,6 +548,8 @@ type RequestContext struct {
 	// sentPrompt is the request as the provider of a model that keeps its
 	// prompts warm was last sent it, until the answer settles.
 	sentPrompt *sentPrompt
+	// placedEffort is where the request encoded last sets its effort.
+	placedEffort *placedEffort
 
 	// contentHold is what a stream sends its client before the model's first
 	// answer; nil until the stream's first part.
@@ -699,6 +709,7 @@ type RequestContext struct {
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.
 	ProtocolDiagnostics      llmprotocol.Diagnostics
+	replyLosses              llmprotocol.Diagnostics // what the client misses of the reply at hand if the Router renders it (appendReplyLosses)
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
 	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
@@ -745,6 +756,9 @@ type RequestContext struct {
 	// RequestAutoStore snapshots the client's memory persistence override before
 	// provider preparation removes router controls. Nil uses configured defaults.
 	RequestAutoStore *bool
+	// routeOutputLimit reports that the client named no output limit, so the
+	// one its request goes out with is the route's.
+	routeOutputLimit bool
 	// unstatedReasoningOutputLimit snapshots the output limit of a client
 	// request that states no reasoning preference, before dispatch sets the
 	// reasoning controls; see outputBudgetTurnsReasoningOff.
