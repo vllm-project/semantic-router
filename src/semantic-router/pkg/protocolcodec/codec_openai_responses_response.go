@@ -140,58 +140,16 @@ func (OpenAIResponsesCodec) DecodeResponse(body []byte, policy llmprotocol.Polic
 	unknownFields = append(unknownFields, responsesOutputUnknownFields(wire.Output, policy)...)
 	var diagnostics llmprotocol.Diagnostics
 	appendUnknownFieldDiagnostics(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, unknownFields)
-	diagnostics = appendDiagnostics(diagnostics, responsesResponseMetadataDiagnostics(wire, policy), policy.Limits.Diagnostics)
+	if carriesValue(wire.Moderation) {
+		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, "moderation", answerExtrasReason)
+	}
 	response, err := decodeResponsesResponseResource(wire, policy, &diagnostics)
 	if err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
 	}
-	return response, responseEnvelope(llmprotocol.OpenAIResponsesV1, body, response.Generation, wire.Status, policy), diagnostics, nil
-}
-
-func responsesResponseMetadataDiagnostics(wire responsesResponseWire, policy llmprotocol.Policy) llmprotocol.Diagnostics {
-	var diagnostics llmprotocol.Diagnostics
-	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, map[string]bool{
-		"background": len(wire.Background) > 0, "completed_at": len(wire.CompletedAt) > 0,
-		"conversation": len(wire.Conversation) > 0, "conversation_id": wire.ConversationID != "",
-		"instructions": len(wire.Instructions) > 0, "max_output_tokens": len(wire.MaxOutputTokens) > 0,
-		"max_tool_calls": len(wire.MaxToolCalls) > 0, "metadata": len(wire.Metadata) > 0,
-		"moderation": len(wire.Moderation) > 0, "output_text": len(wire.OutputText) > 0,
-		"parallel_tool_calls":  len(wire.ParallelToolCalls) > 0,
-		"previous_response_id": wire.PreviousResponseID != "", "reasoning": len(wire.Reasoning) > 0,
-		"prompt": len(wire.Prompt) > 0, "prompt_cache_key": len(wire.PromptCacheKey) > 0,
-		"prompt_cache_options":   len(wire.PromptCacheOptions) > 0,
-		"prompt_cache_retention": len(wire.PromptCacheRetention) > 0,
-		"safety_identifier":      len(wire.SafetyIdentifier) > 0,
-		"service_tier":           len(wire.ServiceTier) > 0,
-		"store":                  len(wire.Store) > 0, "temperature": len(wire.Temperature) > 0,
-		"text": len(wire.Text) > 0, "tool_choice": len(wire.ToolChoice) > 0,
-		"tools": len(wire.Tools) > 0, "top_logprobs": len(wire.TopLogprobs) > 0,
-		"top_p":      len(wire.TopP) > 0,
-		"truncation": len(wire.Truncation) > 0, "user": len(wire.User) > 0,
-	}, "response request-echo metadata is not model output")
-	diagnostics = appendDiagnostics(diagnostics, responsesProviderDecorationDiagnostics(wire, policy, ""), policy.Limits.Diagnostics)
-	return diagnostics
-}
-
-func responsesProviderDecorationDiagnostics(wire responsesResponseWire, policy llmprotocol.Policy, prefix string) llmprotocol.Diagnostics {
-	var diagnostics llmprotocol.Diagnostics
-	fields := map[string]bool{
-		prefix + "access_programs":   rawJSONNonNull(wire.AccessPrograms),
-		prefix + "billing":           rawJSONNonNull(wire.Billing),
-		prefix + "frequency_penalty": rawJSONNonNull(wire.FrequencyPenalty),
-		prefix + "presence_penalty":  rawJSONNonNull(wire.PresencePenalty),
-		prefix + "tool_usage":        rawJSONNonNull(wire.ToolUsage),
-	}
-	for _, field := range responsesProviderDefaults(wire) {
-		fields[prefix+field.path] = rawJSONNonNull(field.value)
-	}
-	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, fields,
-		"provider response decoration has no protocol-neutral representation")
-	return diagnostics
-}
-
-func rawJSONNonNull(raw json.RawMessage) bool {
-	return len(raw) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+	envelope := responseEnvelope(llmprotocol.OpenAIResponsesV1, body, response.Generation, wire.Status, policy)
+	envelope.UndeclaredMembers = len(unknownFields) > 0
+	return response, envelope, diagnostics, nil
 }
 
 func decodeResponsesResponseResource(
@@ -201,7 +159,8 @@ func decodeResponsesResponseResource(
 ) (llmprotocol.Response, error) {
 	response := llmprotocol.Response{
 		Generation: 1, ID: wire.ID, Model: wire.Model, CreatedAt: responsesCreatedTime(wire.CreatedAt),
-		Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Usage:    llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Reported: llmprotocol.ReportedIdentity{Model: wire.Model},
 	}
 	if wire.Error != nil {
 		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Code), Code: wire.Error.Code, Message: wire.Error.Message, ProviderFramed: true}
@@ -217,9 +176,6 @@ func decodeResponsesResponseResource(
 		if err != nil {
 			return llmprotocol.Response{}, err
 		}
-		appendProviderFieldOmissions(diagnostics, policy, llmprotocol.OpenAIResponsesV1, map[string]bool{
-			"usage.compute_units": len(wire.Usage.ComputeUnits) > 0,
-		}, "compute-unit accounting has no protocol-neutral token representation")
 	}
 	if response.Error == nil {
 		response.StopReason = llmprotocol.StopEndTurn
@@ -301,14 +257,13 @@ func decodeResponsesOutput(
 
 const responsesItemMetadataReason = "response item metadata has no protocol-neutral representation"
 
-// responsesItemMetadataFields names the output item metadata that the neutral
-// contract cannot carry. Buffered and streamed replies drop the same set.
+// responsesItemMetadataFields names what the neutral contract cannot carry of
+// how a call was made: in the background, or by a program. Buffered and streamed
+// replies drop the same set.
 func responsesItemMetadataFields(item responsesItemWire) map[string]bool {
 	return map[string]bool{
-		"output.async":  len(item.Async) > 0,
-		"output.caller": len(item.Caller) > 0,
-		"output.phase":  len(item.Phase) > 0,
-		"output.status": item.Status != "" && item.Type != "image_generation_call" && !isResponsesHostedToolItem(item.Type),
+		"output.async":  carriesValue(item.Async),
+		"output.caller": carriesValue(item.Caller),
 	}
 }
 
@@ -380,6 +335,7 @@ func decodeResponsesMessageOutput(
 		appendProviderFieldOmission(diagnostics, policy, llmprotocol.OpenAIResponsesV1, "output.content.logprobs", "token log probabilities have no protocol-neutral representation")
 	}
 	output.Role, output.Content = role, content
+	output.Phase = decodeResponsesOutputPhase(item, policy, diagnostics)
 	return output, nil
 }
 
@@ -413,7 +369,7 @@ func responsesContentFieldPresent(raw json.RawMessage, field string) bool {
 		return false
 	}
 	for _, part := range parts {
-		if value, present := part[field]; present && len(value) > 0 {
+		if carriesValue(part[field]) {
 			return true
 		}
 	}
@@ -464,7 +420,6 @@ func (OpenAIResponsesCodec) EncodeResponse(response llmprotocol.Response, envelo
 			return nil, diagnostics, err
 		}
 	}
-	appendResponsesCacheCreationOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	wire, err := encodeResponsesSuccessResource(response, envelope)
 	if err != nil {
 		return nil, diagnostics, err
@@ -587,7 +542,7 @@ func encodeResponsesOutputText(items []llmprotocol.OutputItem) json.RawMessage {
 }
 
 func encodeResponsesOutputItem(item llmprotocol.OutputItem) ([]responsesItemWire, error) {
-	message := llmprotocol.Message{ID: item.ID, Role: item.Role, Content: item.Content}
+	message := llmprotocol.Message{ID: item.ID, Role: item.Role, Content: item.Content, Phase: item.Phase}
 	return encodeResponsesMessage(message, "output")
 }
 

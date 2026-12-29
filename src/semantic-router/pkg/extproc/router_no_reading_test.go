@@ -17,7 +17,7 @@ import (
 
 // noReadingConfig routes an instruction by its role: plan to top, work to
 // mid, and, when the decision model reads that the user wants it faster, to
-// small. Anything else matches the catch-all implement, on mid. policy is
+// small, or deeper, one model up from the one the session holds. Anything else matches the catch-all implement, on mid. policy is
 // the recipe's no_reading block, empty for none.
 func noReadingConfig(policy string) string {
 	return `version: v0.5
@@ -31,6 +31,8 @@ providers:
       backend_refs: [{endpoint: 127.0.0.1:8001, provider: vllm}]
     - name: top
       backend_refs: [{endpoint: 127.0.0.1:8003, provider: vllm}]
+    - name: spare
+      backend_refs: [{endpoint: 127.0.0.1:8004, provider: vllm}]
 recipes:
   - name: default
     signals:
@@ -52,6 +54,11 @@ recipes:
         priority: 300
         rules: {operator: AND, on_unknown: no_match, conditions: [{type: systemone, name: role, label: plan}]}
         modelRefs: [{model: top}]
+      - name: deeper
+        priority: 260
+        rules: {operator: AND, on_unknown: no_match, conditions: [{type: systemone, name: pace, label: deeper}]}
+        modelRefs: [{model: small, rung: 0}, {model: mid, rung: 1}, {model: top, rung: 2}, {model: spare, rung: 2}]
+        retention: {move: up}
       - name: faster
         priority: 250
         rules: {operator: AND, on_unknown: no_match, conditions: [{type: systemone, name: pace, label: faster}]}
@@ -76,7 +83,8 @@ recipes:
 // readingScript answers each decision call with its next step: a role the
 // model reads surely, "unsure:<role>" for one below the threshold, "no-role"
 // for an answer that leaves the role out, or "timeout" for a call that runs
-// out of time. The pace reads normal on every answered call.
+// out of time. The pace reads normal on every answered call but a "faster" or
+// "deeper" one, which reads as asking.
 type readingScript struct {
 	mu    sync.Mutex
 	steps []string
@@ -97,6 +105,9 @@ func (s *readingScript) Decide(_ context.Context, _ string, _ modelservice.Reque
 	switch {
 	case step == "timeout":
 		return modelservice.Response{}, fmt.Errorf("decision model: %w", context.DeadlineExceeded)
+	case step == "faster", step == "deeper":
+		answers[classification.SystemOneQuestionID("pace")] = modelservice.Answer{Type: "choice", Choice: step, Probabilities: map[string]float64{step: 1}}
+		answers[classification.SystemOneQuestionID("role")] = modelservice.Answer{Type: "choice", Choice: "ask", Probabilities: map[string]float64{"ask": 1}}
 	case step == "no-role":
 	case strings.HasPrefix(step, "unsure:"):
 		role := strings.TrimPrefix(step, "unsure:")
@@ -176,6 +187,26 @@ func TestAnInstructionWithNoReadingKeepsItsSessionsStep(t *testing.T) {
 	require.Equal(t, "mid", read.model)
 	require.Equal(t, "work", read.decision)
 	require.Empty(t, read.ctx.noReadingCause)
+}
+
+// A session that a decision moved up keeps the step it reached when the
+// decision model gives its next instruction no reading. The decision's own
+// move goes one step further up, to a rung that does not hold the session's
+// model, so taking it for the held step refused the instruction with 503.
+func TestAnInstructionWithNoReadingKeepsTheStepAMoveReached(t *testing.T) {
+	router, _ := noReadingRouter(t, "    no_reading: {action: hold, rules: [role]}\n", "faster", "deeper", "timeout", "deeper")
+	history := []map[string]any{agentUserText("Quickly, what does the cache do?")}
+	require.Equal(t, "small", routeAgentTurn(t, router, "s1", history).model)
+	history = append(history, agentAssistantText("It keeps entries."), agentUserText("Think harder about it."))
+	moved := routeAgentTurn(t, router, "s1", history)
+	require.Equal(t, "mid", moved.model)
+	require.Equal(t, "deeper", moved.decision)
+
+	history = append(history, agentAssistantText("It keeps entries until they expire."), agentUserText("And who evicts them?"))
+	requireNoReadingHold(t, routeAgentTurn(t, router, "s1", history), "deeper", "mid", "systemone_timeout")
+
+	history = append(history, agentAssistantText("A sweeper."), agentUserText("Think harder about that too."))
+	require.Equal(t, "top", routeAgentTurn(t, router, "s1", history).model, "a reading moves the session on again")
 }
 
 // Without the policy, or with action route, an instruction with no reading

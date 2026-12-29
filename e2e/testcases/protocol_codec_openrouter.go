@@ -80,14 +80,15 @@ func testProtocolCodecOpenRouterReply(ctx context.Context, client *kubernetes.Cl
 				if err := clientContract.validateBuffered(result.Body, openRouterReplyAnswer); err != nil {
 					return fmt.Errorf("%s response: %w", cell, err)
 				}
+				// Who served a reply and what it cost is no loss.
 				warnings := result.Headers.Get(warningsHeader)
 				for _, field := range []string{
 					"provider", "choices.native_finish_reason", "usage.cost", "usage.is_byok",
 					"usage.cost_details", "usage.server_tool_use", "usage.prompt_tokens_details.video_tokens",
 					"usage.completion_tokens_details.image_tokens",
 				} {
-					if !hasProtocolFieldDiagnostic(warnings, "dropped", field) {
-						return fmt.Errorf("%s omitted %s without a diagnostic: %q", cell, field, warnings)
+					if hasProtocolFieldDiagnostic(warnings, "dropped", field) {
+						return fmt.Errorf("%s reported %s as a loss: %q", cell, field, warnings)
 					}
 				}
 			}

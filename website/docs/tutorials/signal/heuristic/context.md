@@ -109,7 +109,11 @@ that a backend accepts the resulting prompt. Prose starts at about four bytes
 per token. An image sent inline as base64 PNG, JPEG, GIF or WebP counts about
 one token per 28 by 28 pixels of its size, at least 4 and at most 16,384,
 which is close to what the vision encoders of open models read; an image the
-Router cannot size (a link, a file ID, another format) counts 8,192. The
+Router cannot size (a link, a file ID, another format) counts 8,192. A PDF sent
+inline counts 3,000 tokens a page, for the page's text and its picture, and a
+text file about one per four bytes; any other file, and a PDF whose pages the
+Router cannot count, one per 16 bytes, at most 300,000. Encrypted reasoning,
+which Codex sends back with every request, counts one per 12 bytes. The
 Router then learns the ratio from provider-reported prompt
 usage, but only for requests with at least 4 KiB of text. On shorter requests
 the chat-template overhead dominates the reported count. Keep model-card context windows

@@ -355,6 +355,35 @@ func TestLooperStreamingResponse_AuthoritativeUsageSettlement(t *testing.T) {
 	require.Equal(t, 55, usage.totalTokens)      // 40 + 15
 }
 
+func TestLooperStreamingResponse_UsageIncludesIntermediateCacheTokens(t *testing.T) {
+	router := &OpenAIRouter{}
+	count := func(v int64) llmprotocol.TokenCount {
+		return llmprotocol.TokenCount{Value: replayInt64Ptr(v), Provenance: llmprotocol.UsageAuthoritative}
+	}
+	reqCtx := &RequestContext{
+		LooperStreamingActive: true,
+		LooperIntermediateUsage: looper.TokenUsage{
+			PromptTokens: 100, CompletionTokens: 15, TotalTokens: 115,
+			CachedInputTokens: 50, CacheWriteTokens: 10,
+		},
+		SemanticResponse: &llmprotocol.Response{
+			Usage: llmprotocol.Usage{
+				State:      llmprotocol.UsageAvailable,
+				InputTotal: count(100), OutputTotal: count(5), Total: count(105),
+				InputCacheRead: count(30), InputCacheWrite: count(5),
+			},
+		},
+	}
+
+	usage := router.takeNeutralResponseUsage(reqCtx)
+	require.False(t, usage.invalid)
+	require.Equal(t, 200, usage.promptTokens)
+	require.Equal(t, 80, usage.cachedPromptTokens)
+	require.True(t, usage.cachedPromptTokensReported)
+	require.Equal(t, 15, usage.cacheWriteTokens)
+	require.True(t, usage.cacheWriteTokensReported)
+}
+
 func TestLooperStreamingResponse_ClientCancelledEstimatedSettlement(t *testing.T) {
 	coreObs, observedLogs := observer.New(zapcore.InfoLevel)
 	restoreLogger := zap.ReplaceGlobals(zap.New(coreObs))
@@ -733,7 +762,7 @@ func TestLooperStreamingTokenCalibration_UsesPhysicalTargetModelNeverAlias(t *te
 			stop:       llmprotocol.StopEndTurn,
 			terminal:   true,
 			items: map[int]*semanticStreamItem{
-				0: {role: llmprotocol.RoleAssistant, text: "synthesized", completed: true},
+				0: {role: llmprotocol.RoleAssistant, textParts: map[int]*semanticTextPart{0: {text: "synthesized"}}, completed: true},
 			},
 			order: []int{0},
 			usage: llmprotocol.Usage{
@@ -1085,7 +1114,7 @@ func TestFinalizeSemanticStreamingResponse_AbnormalStreamSetsLifecycleFailed(t *
 			stop:       llmprotocol.StopEndTurn,
 			terminal:   true,
 			items: map[int]*semanticStreamItem{
-				0: {completed: true, text: "completed text"},
+				0: {completed: true, textParts: map[int]*semanticTextPart{0: {text: "completed text"}}},
 			},
 			order: []int{0},
 			usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
@@ -1160,6 +1189,9 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 
 	fusionDecision := &config.Decision{
 		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmFusion},
+	}
+	remomDecision := &config.Decision{
+		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmReMoM},
 	}
 	escalateDecision := &config.Decision{
 		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmEscalate},
@@ -1255,6 +1287,15 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
 			request:   &llmprotocol.Request{Stream: true},
 			decision:  fusionDecision,
+			want:      true,
+		},
+		{
+			name:      "remom enabled and eligible returns true",
+			router:    routerEnabled,
+			ownership: eligible,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  remomDecision,
 			want:      true,
 		},
 	}

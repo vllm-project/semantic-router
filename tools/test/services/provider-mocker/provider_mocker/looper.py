@@ -20,6 +20,7 @@ router = APIRouter()
 
 PACED_STREAM_MARKER = "__LOOPER_STREAM_PACED__"
 OUTPUT_CONTRACT_MARKER = "__LOOPER_OUTPUT_CONTRACT_PROBE__"
+REMOM_OUTPUT_CONTRACT_MARKER = "__LOOPER_REMOM_OUTPUT_CONTRACT_PROBE__"
 PACED_DELAY_SECONDS = 0.25
 
 RESPONSES = {
@@ -60,8 +61,10 @@ def judge_content(prompt: str) -> str:
                 "blind_spots": [],
             }
         )
-    if OUTPUT_CONTRACT_MARKER in prompt:
+    if OUTPUT_CONTRACT_MARKER in prompt or REMOM_OUTPUT_CONTRACT_MARKER in prompt:
         return "B"
+    if "Reference Responses:" in prompt and "Original Problem:" in prompt:
+        return "remom-synthesized-answer"
     for marker, answer in (
         ("Compare the panel responses", "fusion-one-call-answer"),
         ("Synthesize a final answer directly", "fusion-none-answer"),

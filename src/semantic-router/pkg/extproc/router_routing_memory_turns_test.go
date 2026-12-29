@@ -221,7 +221,7 @@ func TestAReplayRunLinksItsRoutingMemory(t *testing.T) {
 // priced as before.
 func TestTheRoutingMemoryCountsNoSpendForAResponseCacheHit(t *testing.T) {
 	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
-		"sonnet": {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: 1, CachedInputPer1M: 0.1, CompletionPer1M: 1000}},
+		"sonnet": {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: 1, CachedInputPer1M: extprocFloat64Ptr(0.1), CompletionPer1M: 1000}},
 	}}}}
 	tokens := func(n int) *int { return &n }
 	free, start := 0.0, time.Now().Add(-time.Minute).UTC()

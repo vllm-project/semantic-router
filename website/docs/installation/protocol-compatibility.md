@@ -97,6 +97,25 @@ verifies both the server certificate chain and its DNS hostname:
   validation fails when that trust store is missing, rather than silently
   disabling verification.
 
+### What a warning means
+
+A translation warning says that a client or a backend didn't get something the
+other sent, or got it changed. The Router counts it in
+`llm_translation_lossy_total`, logs it at debug level, and lists it in the
+`x-vsr-warnings` of a buffered reply. A stream has sent its headers before its
+own losses are known, so those are only counted and logged, once a reply.
+
+A plain question, its tools and its answer carry no warning, whichever formats
+the client and the backend use. The Router doesn't warn of:
+
+- a reply that reaches its client as the backend sent it;
+- a field that is `null` or empty, or a request field that asks for what a
+  backend does without it, such as `service_tier: auto`;
+- what only describes a reply: who served it and how fast, what the request
+  had set, how its `usage` splits;
+- what a client's library sends for itself, such as Codex CLI's
+  `client_metadata`.
+
 ### Response fields the Router does not model
 
 Providers and gateways add fields of their own to replies: a gateway's trace
@@ -130,9 +149,9 @@ providers:
   `api_format` does not define still succeeds. A client that uses the
   backend's format receives the reply unchanged, field included. A client of
   another format receives the translated reply without the field.
-- Each such field is reported as a `dropped` diagnostic. It is counted in
-  `llm_translation_lossy_total` and logged at debug level, and buffered
-  replies list it in `x-vsr-warnings`.
+- The translated reply reports each such field that carries a value as
+  `dropped`, except one inside `usage`. See
+  [What a warning means](#what-a-warning-means).
 - Fields the Router models are still validated: their types and values, the
   usage totals, the rule that a streamed usage counter never decreases, and
   the rule that no counter is negative. A field the Router does not model
@@ -141,6 +160,11 @@ providers:
 - When a Chat Completions reply names its usage counters `input_tokens` and
   `output_tokens`, as some relays in front of Anthropic models do, the Router
   reads them as `prompt_tokens` and `completion_tokens`.
+- Router Replay records the model a reply names, and the provider OpenRouter
+  names in its `provider` field, in the record's
+  `route_diagnostics.upstream.reported`, beside the backend the Router called.
+  This changes no client's reply. A provider a gateway names is its claim, not
+  proof of where the call ran.
 - Error bodies in a provider's own shape are decoded by the backend's
   `provider`: `cloudflare-workers-ai`, `openrouter`, and `snowflake-cortex`.
 - A Chat reply that carries `fusion`, `flow`, or `reasoning_mom_responses` is
@@ -242,6 +266,7 @@ model is never passed over for one (see
 | Prompt-cache directives | Supported | Not supported | Supported |
 | Prompt cache key (`prompt_cache_key`) | Supported | Supported | Not forwarded; reported as `dropped` |
 | Prompt cache retention (`prompt_cache_retention`: `in_memory` or `24h`) | Supported | Supported | Not forwarded; reported as `dropped` |
+| Assistant message phase (`input[].phase`: `commentary` or `final_answer`) | Not forwarded; reported as `dropped` | Supported | Not forwarded; reported as `dropped` |
 | Reasoning token budget | Supported extension | Not supported | Supported |
 | Seed and frequency or presence penalties | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | `top_k` sampling | Supported extension | Not forwarded; reported as `dropped` | Supported for nonnegative values; `-1` (no limit, the Messages default) is not forwarded and is reported as `dropped` |
@@ -250,7 +275,7 @@ model is never passed over for one (see
 | Token logit bias (`logit_bias`) | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | Stop sequences | Supported | Not supported | Supported |
 | Native response or conversation state fields | Not supported | Supported | Not supported |
-| Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full |
+| Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Supported toward `anthropic` backends and, in OpenAI's form, GPTs on `responses` backends; elsewhere opt-in sends tools in full |
 | Anthropic server tools, their result blocks and citations | Not supported | Not supported | Supported toward an `anthropic` or `anthropic-compatible` backend |
 
 This table describes codec representation, not model capability. For example,
@@ -319,10 +344,9 @@ answer already reached the client is never sent again, so it ends
 The Router fails closed on a Chat Completions field it can't carry to every
 backend: the request gets `400` with the code below and reaches no backend. A
 value that asks for nothing a backend wouldn't do without the field is
-accepted instead. The backend receives the request without the field, and
-`x-vsr-warnings` reports a `dropped` diagnostic for it. A `null` value counts
-as no field, and `logprobs: false` asks for the default, so neither is
-reported.
+accepted instead, and the backend receives the request without the field. Of
+these, `x-vsr-warnings` reports only `safety_identifier` as `dropped`, since
+the provider would have used it. A `null` value counts as no field.
 
 | Field | Code | Accepted |
 | --- | --- | --- |
@@ -336,7 +360,7 @@ reported.
 | `prompt_cache_options` | `unsupported_prompt_cache_options` | None |
 | `safety_identifier` | `unsupported_safety_identifier` | Any string: an end-user ID for the provider's abuse monitoring, which a backend doesn't use |
 | `service_tier` | `unsupported_service_tier` | `"auto"` and `"default"` |
-| `top_logprobs` | `unsupported_top_logprobs` | None |
+| `top_logprobs` | `unsupported_top_logprobs` | `0` |
 | `web_search_options` | `unsupported_web_search_options` | None |
 | `messages[].audio`, output audio in replayed history | `unsupported_output_audio` | None |
 | `messages[].function_call`, a legacy function call in history | `unsupported_legacy_function_call` | None |
@@ -346,17 +370,41 @@ reported.
 | `tool_choice` of type `allowed_tools` | `unsupported_tool_choice` | None |
 | A `response_format` other than `text`, `json_object` or `json_schema` | `unsupported_output_format` | None |
 
-A Responses request's `service_tier` and `safety_identifier` follow the same
-rule. Its other top-level fields the Router can't carry, `background`,
-`context_management`, `conversation`, `max_tool_calls`, `moderation`,
-`prompt`, `prompt_cache_options` and `top_logprobs`, fail with
-`unsupported_<field>`.
+A Responses request's `service_tier`, `safety_identifier`, `background: false`
+and `top_logprobs: 0` follow the same rule. Any other value of those fields
+fails with `unsupported_<field>`, as do its other top-level fields the Router
+can't carry: `context_management`, `conversation`, `max_tool_calls`,
+`moderation`, `prompt` and `prompt_cache_options`.
 
 `prompt_cache_retention`, a prompt-cache retention hint (`in_memory` or
 `24h`), is carried like `prompt_cache_key` in both Chat Completions and
 Responses: OpenAI Chat and Responses backends receive it as sent, and an
 Anthropic Messages backend gets the request without it and a `dropped`
 diagnostic. Any other value fails with `invalid_prompt_cache_retention`.
+
+### The session's name in the provider's cache
+
+A provider spreads a model's calls over many machines, and only the one that
+read a prompt has it cached. `prompt_cache_key` keeps the calls of one
+conversation together. A Messages client has no such field, and most Chat
+clients leave it out, so the Router names their session to `openai` and
+`responses` backends itself:
+
+- **The name** is a hash of the user, the session
+  [the client names](../api/session-identification#choose-the-identity-you-need)
+  and, on a subagent's calls, the agent. Every Router gives the same one, on
+  every model, after a new version of the recipe and after a compaction. A
+  request that names no session gets none.
+- **A client's own key** goes as sent, or as its hash when it is longer than the
+  64 characters OpenAI takes.
+- **A backend that refuses the field** gets none when the model's
+  [`unsupported_capabilities`](#sampling-controls-a-backend-rejects) lists
+  `prompt_cache_key`, as `provider: gemini`, `groq` and `nvidia-nim` do by
+  themselves. One that refuses it anyway gets the same request once more
+  without it, and no name from then on; the log says `prompt_cache_key_refused`.
+  Behind Envoy that first request fails, so list the field there.
+- **A decision** keeps the name from all its models with
+  `request_params.blocked_params: [prompt_cache_key]`.
 
 ### The answer after reasoning
 
@@ -381,9 +429,11 @@ backend:
 | `thinking.type: adaptive` | The backend model's default reasoning behavior applies; `output_config.effort` is kept. |
 | `thinking.display: omitted` | Reasoning is removed from the translated response, including streaming output. An answer whose output limit went to reasoning comes back with no content blocks and the `max_tokens` stop reason, buffered or streamed. |
 | `thinking.display: summarized` or `updates` (Claude Code sends these) | The backend's reasoning comes back as thinking, as it does with no display, since the Router can't summarize it. `x-vsr-warnings` reports an `approximated` diagnostic for `thinking.display` when the model has a reasoning family and the decision doesn't turn reasoning off. |
+| `thinking.block_binding` | Omitted, since only Anthropic binds thinking to its conversation. `x-vsr-warnings` reports a `dropped` diagnostic for `thinking.block_binding`. |
 | `thinking.type: disabled` | Needs a configured reasoning family and an effective backend reasoning-off control. The backend runs with reasoning off whatever the decision chose, and the `reasoning` member of `x-vsr-trace` reads `off`. |
 | A `context_management` edit `clear_thinking_20251015` with `keep: all` | Omitted, since it has no effect. Edits that would change history are rejected. |
 | `cache_control` boundaries, toward a Responses backend | Omitted, since Responses can't represent them. The prompt and tool result still dispatch, and `x-vsr-warnings` reports a `dropped` diagnostic for `cache_control`. |
+| `cache_control` boundaries, toward a Chat Completions backend | Kept where the backend reads them: a Claude model, `provider: openrouter` or `dashscope`, and a model that lists `cache_directives` in its `capabilities`. Omitted with the same diagnostic anywhere else, since OpenAI and Mistral refuse a request that has one. A Chat Completions client's own boundaries follow the same rule. |
 
 Other unsupported controls fail with a typed request error.
 
@@ -522,27 +572,121 @@ providers:
 
 ### Deferred tool loading
 
-`tools[].defer_loading` asks the provider's tool search to load a tool on
-demand. The Messages format carries it, but the Router's protocol-neutral
-request has no field for it, so the Router rejects it at ingress with
-`unsupported_tools_defer_loading` whatever the backend format, Messages
-included. Claude Code sets it on its first call, retries without it, and then
-sends every tool definition on every call.
+A Messages client can change its request in the middle of a conversation
+without touching its start, which keeps the prompt cache and the model's earlier
+thinking valid:
 
-Listing `tools.defer_loading` in `global.router.allow_lossy_translation` keeps
-tool search on:
+- **`tools[].defer_loading`** declares a tool that the model doesn't see yet. A
+  `tool_reference` in the result of a tool search shows it to the model.
+- **`tool_addition` and `tool_removal`** blocks in a `role: "system"` message
+  offer a tool, by name or with its definition, or take one back.
+- **`clear_at: next_user_message`** ends a system message with the user's next
+  message.
 
-- **Tools in full.** The Router sends each deferred tool in full.
-- **References by name.** A `tool_reference` block in a tool result reaches the
-  backend as the tool's name.
-- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
-  `tools.defer_loading`.
+Claude Code uses the first two for its tool search and for MCP servers that
+connect late.
 
-A `tool_addition` block, which Claude Code puts in a `role: "system"` message
-when a deferred tool becomes available mid-conversation, adds the tool it
-defines to the request's tools, after the declared ones and once per name, on
-every backend format. The system message keeps its other blocks, and a message
-that held nothing else is left out.
+**A backend that takes them** gets them as the client sent them. That is
+`provider: anthropic`. For a gateway in front of Claude, say what it takes in the
+`capabilities` of the model:
+
+- `deferred_tools`: `defer_loading` and `tool_reference`. They need no beta header.
+- `mid_conversation_changes`: those, `tool_addition`, `tool_removal` and `clear_at`.
+  Anthropic refuses the tool changes without their beta header, so the gateway has
+  to pass on the client's `anthropic-beta`.
+
+**A GPT on the Responses API** gets a tool that waits where the conversation first
+names it: in an `additional_tools` item behind the result of the search, or behind
+the message that offers or defines it. A tool that nothing has named yet isn't sent.
+So the tool list stays the same, the cached prompt with it, and nobody has to accept
+a loss. This goes for GPT-5.6 and later on `provider: openai`. For a gateway, list
+`additional_tools` in the model's `capabilities`, but not for GPT-5 or a GPT-5 Codex
+model: these take the item and refuse the next request, in which the call of such a
+tool has no namespace. A tool that is taken back leaves the list, which has the
+prompt read anew once.
+
+**Any other backend** gets the tools the model can call at that point, each in
+full: tools added in the conversation behind the declared ones, a new definition
+in place of an earlier one, removed tools not at all. Sending deferred tools in
+full costs the context that deferring saves, so it needs the operator's consent:
+
+- **Without it,** the Router rejects a request with `defer_loading` with
+  `unsupported_tools_defer_loading`. If no model of the configuration takes
+  deferred tools, it does so before routing. Claude Code then retries without
+  the field and sends every tool definition on every call.
+- **With `tools.defer_loading` in `global.router.allow_lossy_translation`,** tool
+  search stays on. A `tool_reference` reaches the backend as the tool's name, and
+  `x-vsr-warnings` reports a `dropped` diagnostic for `tools.defer_loading`.
+
+A backend that can't end a system message keeps it in force, and
+`x-vsr-warnings` reports an `approximated` diagnostic for
+`messages[].clear_at`.
+
+A Responses client's `defer_loading` always needs the opt-in.
+
+### Thinking whose prefix changed
+
+Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 refuse a thinking block when the
+system prompt, the tools or an earlier message isn't what it was when the block
+was written. A client can ask Anthropic to leave such blocks out with
+`thinking.block_binding.prefix_mismatch_behavior: drop_block` and the beta
+header `thinking-binding-controls-2026-08-01`, as OpenCode does for these
+models. The Router carries both to Anthropic's own API (`provider: anthropic`)
+and to a model that lists `thinking_block_binding` in its `capabilities`. A
+gateway can refuse a request that has the field, so any other Messages backend
+gets the request without it, and `x-vsr-warnings` reports a `dropped` diagnostic
+for `thinking.block_binding`. See Anthropic's page on
+[prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks).
+
+When a backend refuses a thinking block for this reason, the Router sends the
+request to the same model once more, without the refused thinking and all
+thinking after it. It leaves the same blocks out of the session's later
+requests. Tool calls and their results stay.
+
+- **Reported.** `x-vsr-warnings` has `thinking_left_out` with the number of
+  blocks and the part that changed: `system`, `tools`, `messages` or `unknown`.
+  On the session's later answers it has `remembered` in place of the part.
+  `llm_thinking_left_out_total` counts the refusals.
+- **Not a fallback.** It needs no configuration and uses up no fallback
+  attempt. If the second try fails, the client gets that failure.
+- **Up to the client.** A client that sends `prefix_mismatch_behavior: error`
+  gets the refusal.
+- **Behind Envoy.** The refusal reaches the client, and the session's next
+  request goes to the backend without the thinking it had.
+
+### Encrypted reasoning a backend can't read
+
+A GPT's encrypted reasoning can be read only where it was written. A gateway that
+spreads a model over OpenAI and Amazon Bedrock, or a client that brings its session
+from elsewhere, can send a backend some that it can't read. The backend answers with
+a `400`, such as `invalid_encrypted_content`, and would do so for every later request
+of the session.
+
+The Router sends such a request to the same model once more without encrypted
+reasoning, and leaves the same items out of the conversation's later requests. What
+the model writes from then on comes back to it. All else is as for
+[thinking whose prefix changed](#thinking-whose-prefix-changed), and
+`thinking_left_out` names `provider` as the part that changed.
+
+### Item ids and a gateway's deployments
+
+The items of a GPT's reply have ids, such as `msg_…`, `rs_…` and `fc_…`, and come back
+with the conversation. A gateway in front of many deployments can take a conversation to
+the one that its ids come from. When the session goes on with another GPT, that
+deployment doesn't have it, and the gateway answers this request and every later one
+with a `503` that the conversation's pinned deployment is unavailable.
+
+So the Router sends an item's id only to the model that gave it. Another model gets the
+same items without their ids, encrypted reasoning included, and misses nothing: a backend
+that gets the whole conversation needs no id. That holds for the history a Responses
+client sends and for a conversation the Router stores. The `id` a Chat client returns with
+a message goes to no Responses backend. Hosted tool calls and generated images keep
+theirs, which the API requires.
+
+When the Router doesn't know where an id comes from, as in a session from elsewhere, it
+goes along. If the gateway then refuses the request, the Router sends it once more
+without any, leaves the same ids out of the session's later requests, and logs
+`item_ids_left_out`.
 
 ### Auto mode's classifier context
 
@@ -765,10 +909,11 @@ images, and the context window still decide which models can serve a request.
 
 ### Sampling controls a backend rejects
 
-Some backends reject a sampling control their wire format defines. A vLLM
-backend that runs speculative decoding, for example, answers any request that
-carries `min_p` or `logit_bias` with HTTP 400. List such controls in the
-model's `unsupported_capabilities`:
+Some backends reject a sampling control or another optional field that their
+wire format defines. A vLLM backend that runs speculative decoding, for example,
+answers any request that carries `min_p` or `logit_bias` with HTTP 400, and
+Mistral's API answers a field it doesn't define, such as `user`, with HTTP 422.
+List such fields in the model's `unsupported_capabilities`:
 
 ```yaml
 providers:
@@ -789,16 +934,36 @@ providers:
 - **Other models are unaffected.** Another model of the same decision still
   receives the fields.
 
-The list accepts the optional sampling controls, `sampling_seed`,
-`sampling_top_k`, `sampling_penalties` (both penalties),
-`repetition_penalty`, `sampling_min_p` and `sampling_logit_bias`, and
-`developer_role` ([below](#developer-messages-a-backend-drops)); any other
-name fails at load. A Chat Completions gateway in front of a model that
-rejects `seed`, for example, lists `sampling_seed`. The gateway spreads a model's requests across its
-`backend_refs`, so list a control when any of them rejects it. To remove a
-control for every model a decision routes to, list it in the decision's
-[`request_params`](../tutorials/plugin/request-params) `blocked_params`
-instead.
+The list accepts these names. Any other fails at load.
+
+| Name | Fields left out |
+| --- | --- |
+| `sampling_seed` | `seed` |
+| `sampling_top_k` | `top_k` |
+| `sampling_penalties` | `frequency_penalty`, `presence_penalty` |
+| `repetition_penalty` | `repetition_penalty` |
+| `sampling_min_p` | `min_p` |
+| `sampling_logit_bias` | `logit_bias` |
+| `end_user_id` | `user`, as which a Messages client's `metadata.user_id` reaches a Chat or Responses backend |
+| `participant_names` | `name` of a Chat message |
+| `request_metadata` | `metadata` |
+| `request_storage` | `store` |
+| `prompt_cache_key` | `prompt_cache_key` |
+| `prompt_cache_retention` | `prompt_cache_retention` |
+| `cache_isolation` | `cache_salt` |
+| `text_verbosity` | `verbosity` |
+| `chat_template_kwargs` | `chat_template_kwargs` |
+| `developer_role` | none: developer messages are [sent as system messages](#developer-messages-a-backend-drops) |
+
+- **`provider: mistral`** lists what Mistral's API doesn't define by itself, and
+  gets the output limit as `max_tokens` and `seed` as `random_seed`. For a
+  Mistral model behind a gateway, list the fields on the model.
+- **Several backends.** The gateway spreads a model's requests across its
+  `backend_refs`, so list a field when any of them rejects it.
+- **A whole decision.** To remove a field for every model a decision routes to,
+  list it in the decision's
+  [`request_params`](../tutorials/plugin/request-params) `blocked_params`
+  instead.
 
 ### System messages a chat template refuses
 
@@ -808,11 +973,37 @@ Responses request has its `instructions` and developer items, and coding
 agents insert system messages inside the conversation. Many open-model chat
 templates accept one system message, only first: Qwen3.5 and later reject the
 request with "System message must be at the beginning.", and gpt-oss drops
-the text. The same request then passes or fails with the model the decision
+the text. Gemini's own endpoint takes several, reads the last one and says
+nothing, so an agent's system prompt is lost as soon as a second system message
+follows. The same request then passes or fails with the model the decision
 picks.
 
-For backends served with such a template, add `messages[].role` to
-`global.router.allow_lossy_translation` (see
+`system_messages` says what a model's Chat Completions and Responses backends do
+with a system message that is not the first message:
+
+| Value | The backend | The Router sends | Set for |
+| --- | --- | --- | --- |
+| `anywhere` | follows each one where it stands | each one in its own role and place | OpenAI, Azure OpenAI |
+| `first` | reads only one | one system message, first, and later ones as user text | Gemini's own endpoint |
+| not set | is not known to the Router | what `messages[].role` in `allow_lossy_translation` says: as for `first` when it is listed, else as for `anywhere` | every other provider |
+
+The provider's entry in the catalog sets the value. For other backends, set it
+on the model, which also replaces the provider's value:
+
+```yaml
+providers:
+  models:
+    - name: qwen3.5-27b
+      api_format: chat_completions
+      system_messages: first
+      backend_refs:
+        - name: qwen-pool
+          endpoint: qwen-server:8000
+          provider: vllm
+```
+
+To have all backends without a value treated as `first`, add `messages[].role`
+to `global.router.allow_lossy_translation` (see
 [Validation and failure behavior](#validation-and-failure-behavior)):
 
 ```yaml
@@ -820,6 +1011,13 @@ global:
   router:
     allow_lossy_translation: ["messages[].role"]
 ```
+
+If you use the opt-in, set `anywhere` on every model whose backend follows
+later system messages. As user text, an instruction only has the weight of the
+user's words. Inside a tool loop it also starts a new user turn, and templates
+such as Qwen3.5's then leave out the model's reasoning from before it.
+
+A backend that reads only one system message receives this:
 
 - **One system message, first.** A Chat backend receives the system and
   developer messages that lead the conversation as one system message, their
@@ -838,8 +1036,8 @@ global:
 - **Leading instructions on other backends are not merged.** Responses
   backends keep each leading instruction's role, and Messages backends receive
   them in `system`.
-- **Messages backends take later instructions where Anthropic does.** A
-  later instruction reaches a Messages backend as a system message inside
+- **Messages backends take later instructions where Anthropic does.**
+  `system_messages` doesn't apply to them, only the opt-in does. A later instruction reaches a Messages backend as a system message inside
   the conversation where Anthropic takes one: right after a user turn or tool
   results, or after an assistant turn that ends in a server tool's result,
   and right before an assistant turn or at the end. A system message that
@@ -853,9 +1051,9 @@ global:
   on every turn, so the cached prefix holds. Without the opt-in, it reaches
   the backend where the client put it, and Anthropic refuses the request.
 
-Without the opt-in, Chat and Responses backends receive each system and
-developer message in its own role and position, except for instructions moved
-out of a tool call's span as described above.
+Any other Chat or Responses backend receives each system and developer message
+in its own role and position, except for instructions moved out of a tool
+call's span as described above.
 
 ### Developer messages a backend drops
 
@@ -865,8 +1063,9 @@ request's `instructions`, and its `developer` input items, reach a Chat backend
 as developer messages. DeepSeek V4's encoding, which vLLM follows, treats a
 developer message as a turn of its own instead: when the model thinks and the
 request has no tools, it drops every developer message before the last user
-message, so the model never sees those instructions. List `developer_role` in
-such a model's `unsupported_capabilities`:
+message, so the model never sees those instructions. Mistral's API
+refuses the role, so `provider: mistral` sets `developer_role` by itself. For
+other models, list it in `unsupported_capabilities`:
 
 ```yaml
 providers:
@@ -888,10 +1087,9 @@ providers:
 - **Other models are unaffected.** Another model of the same decision still
   receives the `developer` role.
 
-With `messages[].role` listed, a Chat backend receives the leading developer
-messages in its one system message
-([above](#system-messages-a-chat-template-refuses)), and the request reports
-that diagnostic alone.
+A Chat backend that reads only one system message receives the leading
+developer messages in it ([above](#system-messages-a-chat-template-refuses)),
+and the request reports that diagnostic alone.
 
 ### Control tokens in user and tool text
 
@@ -952,11 +1150,15 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 The same setting lets these requests through:
 
 - **Text kept.** Such a backend receives each thinking block's text without
-  its signature.
+  its signature, unless it [refuses reasoning in a
+  history](#reasoning-in-the-history-of-a-chat-backend).
 - **Reported.** `x-vsr-warnings` reports an `approximated` diagnostic for
   `reasoning.signature`.
 - **Anthropic backends are unaffected.** An `anthropic` backend, as the
   decision's choice or as a fallback candidate, still receives the signature.
+- **Looper decisions drop the text too.** A Looper decision such as Fusion or
+  ReMoM sends its models the conversation without the thinking blocks. It
+  reports a `dropped` diagnostic for `reasoning.signature` instead.
 
 A thinking block whose signature is empty, `"signature": ""`, carries none, so
 it reaches Chat Completions and Responses backends without the setting.
@@ -982,6 +1184,78 @@ model. So the Router leaves it out:
 
 No setting turns this on or off, since such a backend accepts that reasoning
 in no form.
+
+### A GPT's reasoning with Claude Code
+
+A GPT wants its reasoning back while its turn goes on. Without it the model starts
+each step of a tool loop from nothing. OpenAI gives the reasoning out encrypted, in
+an item for which only the Responses API has a place, so a Claude Code session on a
+GPT goes without it. With `sealed_reasoning` on the model, the client carries it:
+
+```yaml
+providers:
+  models:
+    - name: gpt-6.2-sol
+      api_format: responses
+      sealed_reasoning: [messages]
+      backend_refs:
+        - provider: openai
+```
+
+- **How it travels:** in the signature of a thinking block, which a Messages client
+  sends back as it got it. In the next request the model has its item again, before
+  the call it led to. The Router keeps nothing of it.
+- **For whom:** a Messages client that asks for thinking. The model has to take
+  encrypted reasoning: OpenAI's own endpoints do, and behind a gateway one that
+  lists [`reasoning_continuity`](#codex-cli).
+- **When the session goes to another model,** the words of the thinking go along
+  as before, and what was sealed stays out. No provider ever gets it. The GPT reads
+  it again when the session comes back.
+- **What it costs:** the client sends the encrypted reasoning along with every
+  request, some 18 bytes for each token of it. A block of more than 64 KB, and what
+  goes past 1 MB in one reply, isn't sealed.
+- **Before you turn it on,** update every Router that shares the sessions. An older
+  one takes a sealed block for a Claude's and would send it to one.
+
+A provider can lose the key to it, as when a gateway changes its account. The session
+then goes on [without the old reasoning](#encrypted-reasoning-a-backend-cant-read).
+
+### Reasoning in the history of a Chat backend
+
+A client sends a model's earlier reasoning back with the conversation, and a
+Chat Completions backend gets it as `reasoning_content`. OpenAI's API doesn't
+define that field, so every provider has a rule of its own, and a session meets
+another one when it moves to another model. `reasoning_history` names the rule:
+
+| Value | The backend | The Router sends | Set for |
+| --- | --- | --- | --- |
+| `accepted` | takes the reasoning where there is any | the reasoning the client sent | every provider not named below, such as vLLM and SGLang |
+| `refused` | answers it with a `400` | the replies without their reasoning | OpenAI, Azure OpenAI, Groq, Cerebras |
+| `required` | answers a reply without it with a `400` while its model thinks | the reasoning, and a space for a reply that has none | DeepSeek, Moonshot, Reflection |
+
+The provider's entry in the catalog sets it. For a provider of your own or a
+gateway, set it on the model. The model's value also replaces the provider's:
+
+```yaml
+providers:
+  models:
+    - name: deepseek-v4-pro
+      api_format: chat_completions
+      reasoning_history: required
+      backend_refs:
+        - name: gateway
+          endpoint: https://gateway.example.com/v1
+          provider: openai-compatible
+```
+
+- **Reasoning left out is reported.** `x-vsr-warnings` reports a `dropped`
+  diagnostic for `reasoning`. A reply that held nothing else goes too.
+- **Why a space.** The reasoning of a reply is missing when another model gave
+  the reply, or when the client doesn't send it back, as Codex doesn't. DeepSeek
+  V4 Pro and Reflection's Beam refuse an empty string as they do a missing
+  field, and take a space.
+- **Signed thinking** still needs the opt-in
+  [above](#signed-reasoning-from-anthropic-backends) before it reaches either.
 
 ### Stored completions
 
@@ -1264,17 +1538,15 @@ tools or error translation.
   to the assistant messages they replay: LiteLLM's `provider_specific_fields`,
   which holds the reply fields its message type lacks, and `parsed` and
   `tool_calls[].function.parsed_arguments`, the openai SDK's own parse
-  results. One that carries a value is reported as `dropped`. Like the other
-  Responses input items, a reasoning item may carry `status`, which the openai
-  SDK's stream helper sets.
+  results. Like the other Responses input items, a reasoning item may carry
+  `status`, which the openai SDK's stream helper sets.
 - A function tool whose `parameters` is `null`, which typed OpenAI clients
   send for a tool that takes no arguments, is read like a tool without
   `parameters`, in Responses `tools[]` and Chat `tools[].function` alike:
   every backend receives the schema `{"type":"object"}` in place of the
   `null`.
 - Backend replies are decoded into the same contract. A reply field that its
-  `api_format` does not define is dropped and reported instead of failing the
-  reply; see
+  `api_format` does not define never fails the reply; see
   [Response fields the Router does not model](#response-fields-the-router-does-not-model).
 - Cross-protocol requests preserve shared semantics. Target-specific features
   that cannot be represented return a typed protocol error. A
@@ -1334,11 +1606,9 @@ tools or error translation.
   or not, is also recorded without its text in the record's
   `route_diagnostics.upstream_error`.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
-  interpreted as null with a bounded compatibility diagnostic. This applies to
-  buffered Messages, `message_start.message`, and `message_delta.delta`.
-  Explicit null needs no diagnostic; a `stop_sequence` stop reason still
-  requires a non-empty matched sequence, and terminal deltas still require
-  `stop_reason`.
+  read as null. This applies to buffered Messages, `message_start.message`,
+  and `message_delta.delta`. A `stop_sequence` stop reason still requires a
+  non-empty matched sequence, and terminal deltas still require `stop_reason`.
 - When an OpenAI-compatible Chat provider names the matched stop string in
   `choices[].stop_reason`, as vLLM does, Anthropic Messages clients receive a
   `stop_sequence` stop reason with that sequence. Chat and Responses clients
@@ -1352,9 +1622,8 @@ tools or error translation.
   commit and parallel layout; the Router has no stable fingerprint of its own
   to send instead, and `x-vsr-config-version` names the configuration that
   served. A Chat client of a Chat backend receives the rest of the reply as
-  the backend sent it, buffered and streamed. A metadata value other than null
-  or empty is reported as `dropped`. In a vLLM-Omni stream, a chunk whose
-  `modality` is not `text` fails with `unsupported_upstream_audio` (or
+  the backend sent it, buffered and streamed. In a vLLM-Omni stream, a chunk
+  whose `modality` is not `text` fails with `unsupported_upstream_audio` (or
   `unsupported_upstream_modality`), because its `delta.content` carries
   encoded media, not answer text.
 - A request whose `tool_choice` is `none` reaches a Chat Completions backend
@@ -1426,6 +1695,16 @@ tools or error translation.
   stream that ends before its `finish_reason` still fails with
   `stream_incomplete`. A stream that ends inside a frame or with a transport
   error also still fails.
+- A streamed answer that its backend breaks off ends with an error event of the
+  client's own protocol, after what came before: Messages' `event: error`,
+  Responses' `error`, or a Chat chunk with an `error`. That holds when the
+  backend closes the connection, ends the body before its protocol's end, or
+  sends nothing for the model's `idle_timeout`. No event says that the answer is
+  whole. A tool call whose arguments were cut stays open, since nobody can tell
+  what the model left out; it is closed only when the backend itself reports
+  that the output limit ended it. Behind Envoy, a closed connection or a timeout
+  resets the client's stream instead. A buffered answer that breaks off gets a
+  `502`, or a `504` after a timeout.
 - An Anthropic `model_context_window_exceeded` stop reaches Chat clients as
   `finish_reason: "length"` and Responses clients as an incomplete response
   with reason `max_output_tokens`, as vLLM reports output that reaches
@@ -1504,6 +1783,8 @@ The Router handles them as follows:
 | `input[].internal_chat_message_metadata_passthrough` | Accepted and not forwarded. Codex CLI 0.163 attaches it to every input message to record which instructions the message carries; it is client metadata, not model input. |
 | `text.verbosity` | Forwarded to `responses` backends, mapped to `verbosity` for `openai` Chat backends, and reported as `dropped` for `anthropic` Messages backends. The only accepted values are `low`, `medium`, and `high`. |
 | `reasoning.context` | Forwarded to `responses` backends. Chat Completions and Messages can't choose which turns' reasoning a model reads, so a route to an `openai` Chat or `anthropic` backend omits it and reports `dropped`. The accepted values are `auto`, `current_turn`, and `all_turns`. Codex CLI sends it in [Responses lite mode](#responses-lite-additional_tools). |
+| `phase` on assistant messages | OpenAI labels its messages `commentary` (text between tool calls) or `final_answer`, and Codex CLI sends the labels back with its history. A Responses client receives the label a `responses` backend sent, buffered or streamed, including a label sent only on `output_item.done`, and a `previous_response_id` turn sends the stored label back. When `output_item.done` changes the label `output_item.added` carried, the client and the stored reply get the label from `output_item.done`. A `responses` backend receives the label the client sent. A Chat or Messages client has none to send, so the Router sets it for OpenAI and for a model that lists `reasoning_continuity`: `commentary` for text beside a tool call, else `final_answer`. Chat Completions and Messages have no such label: a route to an `openai` Chat or `anthropic` backend omits it and reports `input.phase` as `dropped`, and a Chat or Messages client receives a reply without it. The accepted values are `commentary` and `final_answer`; any other fails with `invalid_input_phase`, and a label on a user, system or developer message fails with `unsupported_input_phase`. |
+| `configuration_update` input items | Another reasoning effort from there on. Kept in place for a model that takes [another effort in the conversation](model-reasoning#change-the-effort-in-a-conversation), as a per-message effort toward an `anthropic` backend. Any other model gets the last one as the request's own effort, unless the decision sets one. An item that changes `text` or `tools` is rejected. |
 | `additional_tools` input items | Accepted. Codex CLI declares its tools in one in [Responses lite mode](#responses-lite-additional_tools). |
 | `text.format` with `strict: false` | Codex CLI's Approve for me review asks for its answer this way, with a schema that requires only some of its properties. Forwarded with the flag to `openai` and `responses` backends. Messages always enforces an output schema, so an `anthropic` backend receives the schema without the flag, and `x-vsr-warnings` reports `output_format.strict` as `approximated`. The same applies to a Chat `response_format`. |
 | Omitted `max_output_tokens` | Codex CLI sends no output limit, so a route to an `anthropic` backend gets `max_tokens: 4096` as described above. A reasoning model can spend all of it before it answers, which Codex CLI reports as `Incomplete response returned, reason: max_output_tokens`. Set a positive integer `request_params.default_max_tokens` on the decisions that send Codex CLI to an `anthropic` backend. |
@@ -1546,8 +1827,9 @@ The Router's `previous_response_id` store retains the ciphertext with the item.
 A blob's format does not establish its account or model provenance; replay still
 requires a compatible provider context.
 
-Each accepted but unforwarded field appears as a `dropped` entry in
-`x-vsr-warnings`.
+Each accepted field that a backend doesn't get appears as a `dropped` entry in
+`x-vsr-warnings`, except the two that no backend reads: `client_metadata` and
+`internal_chat_message_metadata_passthrough`.
 
 In Responses output, `usage.input_tokens_details.cached_tokens` is always an
 integer, as the Responses schema requires: a backend that reports no cache-read
@@ -1573,7 +1855,9 @@ can go on with a model on the ChatGPT backend.
 Codex sends each step of its history as separate items: reasoning, the
 assistant message and every call. Toward Chat and Messages backends, the
 Router joins adjacent items in that order into one assistant turn, as those
-formats represent a step.
+formats represent a step. The messages carry no item ids: neither format has a
+field for one, and Chat providers such as Fireworks, Groq and Mistral refuse a
+message with a field they don't define.
 
 Sent one message per item, a backend such as vLLM would render each item as its
 own turn. The model, seeing turns that end in text with no call, could then end

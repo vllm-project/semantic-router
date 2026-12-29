@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -200,7 +201,7 @@ func validateRequestMessage(
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort requires a system message", nil)
 		}
 		switch message.ReasoningEffort {
-		case "low", "medium", "high", "xhigh", "max":
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort is invalid", nil)
 		}
@@ -496,6 +497,9 @@ func validateReasoning(request Request, limits Limits) error {
 	if err := validateReasoningDisplay(request); err != nil {
 		return err
 	}
+	if err := validateReasoningPrefixMismatch(request); err != nil {
+		return err
+	}
 	if err := validateReasoningSummary(request); err != nil {
 		return err
 	}
@@ -505,13 +509,16 @@ func validateReasoning(request Request, limits Limits) error {
 	return validateReasoningMode(request)
 }
 
+// ReasoningEfforts are the efforts a request can ask for, lowest first.
+func ReasoningEfforts() []string {
+	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+}
+
 func validateReasoningEffort(request Request, limits Limits) error {
 	if exceeds(request.ReasoningEffort, limits.ReasoningEffortBytes) {
 		return NewError(ErrorInvalidRequest, "reasoning_effort_limit", "reasoning effort exceeds the configured limit", nil)
 	}
-	switch request.ReasoningEffort {
-	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
-	default:
+	if request.ReasoningEffort != "" && !slices.Contains(ReasoningEfforts(), request.ReasoningEffort) {
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_effort", "reasoning effort is invalid", nil)
 	}
 	if request.ReasoningBudgetTokens != nil && *request.ReasoningBudgetTokens <= 0 {
@@ -528,6 +535,20 @@ func validateReasoningDisplay(request Request) error {
 	}
 	if request.ReasoningDisplay != "" && request.ReasoningMode == ReasoningModeDisabled {
 		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires reasoning that is not disabled", nil)
+	}
+	return nil
+}
+
+func validateReasoningPrefixMismatch(request Request) error {
+	switch request.ReasoningPrefixMismatch {
+	case "":
+		return nil
+	case "error", "drop_block":
+	default:
+		return NewError(ErrorInvalidRequest, "invalid_reasoning_prefix_mismatch", "reasoning prefix mismatch behavior must be error or drop_block", nil)
+	}
+	if request.ReasoningMode == ReasoningModeDisabled {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_prefix_mismatch", "reasoning prefix mismatch behavior requires reasoning that is not disabled", nil)
 	}
 	return nil
 }

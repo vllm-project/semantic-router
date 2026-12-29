@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/shopspring/decimal"
+
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
@@ -138,6 +140,9 @@ type MultiFactorSelector struct {
 	getLoad     func(model string) float64
 	getTPOT     func(model string, percentile int) (float64, bool)
 	getTTFT     func(model string, percentile int) (float64, bool)
+
+	runtimeLoadUnknown         func(model string) bool
+	runtimeLoadRankingDisabled bool
 }
 
 // NewMultiFactorSelector builds a selector with the given config and the
@@ -264,6 +269,8 @@ func (s *MultiFactorSelector) selectWithinSLO(
 	if len(kept) == 0 {
 		return noCandidates(selCtx, "quality_evidence", qualityExcluded)
 	}
+	restoreRuntimeLoadRanking := s.applyRuntimeLoadRanking(kept)
+	defer restoreRuntimeLoadRanking()
 	applied := estimated != nil
 	if applied {
 		applyEstimatedSignals(signals, estimated)
@@ -525,8 +532,8 @@ func (s *MultiFactorSelector) exceedsSLO(model string, selCtx *SelectionContext)
 	}
 	if slo.MaxCostPer1M > 0 {
 		if params, ok := s.modelParams[model]; ok {
-			if rate, available := effectiveCostPer1M(params.Pricing, s.costContext(model, selCtx)); available && rate > slo.MaxCostPer1M {
-				return fmt.Sprintf("cost=$%.2f>$%.2f per 1M", rate, slo.MaxCostPer1M), true
+			if reason, over := exceedsCostPer1M(params.Pricing, s.costContext(model, selCtx), slo.MaxCostPer1M); over {
+				return reason, true
 			}
 		}
 	}
@@ -613,22 +620,38 @@ func estimatedRequestCost(pricing config.ModelPricing, selCtx *SelectionContext)
 	return 0, true
 }
 
-func effectiveCostPer1M(pricing config.ModelPricing, selCtx *SelectionContext) (float64, bool) {
+// Compare the weighted sum with the cost of the same tokens at the ceiling.
+// Decimal prices such as 0.10 and 0.40 can otherwise average to just above
+// 0.20 in binary. Rounding to cents would admit genuinely higher rates.
+func exceedsCostPer1M(pricing config.ModelPricing, selCtx *SelectionContext, ceiling float64) (string, bool) {
 	if !modelPricingConfigured(pricing) {
-		return 0, false
+		return "", false
 	}
-	inputTokens, outputTokens := selectionTokenCounts(selCtx)
-	if total := inputTokens + outputTokens; total > 0 {
-		rate := (float64(inputTokens)*pricing.PromptPer1M +
-			float64(outputTokens)*pricing.CompletionPer1M) / float64(total)
-		return rate, true
+	input, output := selectionTokenCounts(selCtx)
+	total := input + output
+	if total == 0 {
+		rate, _ := estimatedRequestCost(pricing, nil)
+		if rate > ceiling {
+			return fmt.Sprintf("cost=$%g>$%g per 1M", rate, ceiling), true
+		}
+		return "", false
 	}
-	return estimatedRequestCost(pricing, nil)
+	if pricing.PromptPer1M <= ceiling && pricing.CompletionPer1M <= ceiling {
+		return "", false
+	}
+	prompt := decimal.NewFromFloat(pricing.PromptPer1M).Mul(decimal.NewFromInt(int64(input)))
+	completion := decimal.NewFromFloat(pricing.CompletionPer1M).Mul(decimal.NewFromInt(int64(output)))
+	cost := prompt.Add(completion)
+	tokens := decimal.NewFromInt(int64(total))
+	if cost.GreaterThan(decimal.NewFromFloat(ceiling).Mul(tokens)) {
+		return fmt.Sprintf("cost=$%s/%d>$%g per 1M", cost, total, ceiling), true
+	}
+	return "", false
 }
 
 func modelPricingConfigured(pricing config.ModelPricing) bool {
 	return strings.TrimSpace(pricing.Currency) != "" || pricing.PromptPer1M != 0 ||
-		pricing.CompletionPer1M != 0 || pricing.CachedInputPer1M != 0 || pricing.CacheWritePer1M != nil ||
+		pricing.CompletionPer1M != 0 || pricing.CachedInputPer1M != nil || pricing.CacheWritePer1M != nil ||
 		pricing.CacheWrite1hPer1M != nil
 }
 

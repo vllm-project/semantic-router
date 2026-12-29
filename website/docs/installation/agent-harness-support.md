@@ -4,6 +4,7 @@ sidebar_label: Harness support
 description: The twelve checks an agent harness passes to be Supported, where each harness stands today, and how to add a harness.
 ---
 
+import AgentMatrix from './_agent-matrix.md';
 import Matrix from './_harness-support-matrix.md';
 
 # Agent harness support
@@ -47,6 +48,38 @@ versions behind it.
 
 <Matrix />
 
+## Which models a harness works on
+
+Two providers with the same API still differ in what they take: one refuses a
+field another needs. `TestAgentMatrix`, in `src/semantic-router/pkg/extproc`,
+runs sessions of a harness on each kind of provider and checks every request
+and reply:
+
+- the provider takes the request;
+- the harness can read the reply;
+- nothing is lost on the way and nothing is made up;
+- a tool loop stays on the model it began on;
+- the provider can read the prompt from its cache.
+
+A session is one instruction with its tool calls, an instruction with parallel
+calls, two instructions, or two of which another model takes the second, each
+streamed and not. The harnesses are simulated from their
+recordings and their source, and the providers from their documentation and
+from errors they are known to return, so no model is called.
+
+<AgentMatrix />
+
+"Gemini behind a gateway" has its thought signature in the tool call's id. "Open
+model" is one that shows its reasoning, such as DeepSeek or Kimi, by the rules
+of its own API.
+
+The numbers are known gaps. The test fails when a new one opens, and when one
+of these closes. To update the table, run this in `src/semantic-router`:
+
+```bash
+go test ./pkg/extproc -run TestAgentMatrixTable -update-agent-matrix
+```
+
 ## Add a harness
 
 A new harness, or a new version of one, takes the same steps.
@@ -61,6 +94,12 @@ A new harness, or a new version of one, takes the same steps.
    what the Router must read from it, and add the file beside the other
    recordings in `e2e/testcases/testdata/agent_clients/sessions/`, with its
    copy for the Router's unit tests. That folder's README gives the format.
+   A login can live outside the home: Copilot CLI reads one from the desktop
+   keyring, so run without a session bus and check the harness's log for an
+   account. Add the harness id to `agentHarnessIDs` in
+   `e2e/testcases/agent_harness_recordings_test.go`, and its housekeeping,
+   subagent and call decisions to the `agent-harnesses` profile's
+   `values.yaml`.
 2. **Make the Router read it (checks 4–9).** In `src/semantic-router/pkg/extproc`,
    `TestRecordedHarnessSessionsAreRecognized` checks each request's harness,
    role, class, turn kind, session and agent, and

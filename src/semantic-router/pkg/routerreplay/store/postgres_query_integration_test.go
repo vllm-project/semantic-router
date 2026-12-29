@@ -180,7 +180,7 @@ func TestPostgresQueryRunIntegration(t *testing.T) {
 		}
 		record.Timestamp = start.Add(time.Duration(2-index) * time.Second)
 		record.RequestBody, record.ResponseBody, record.Prompt, record.ToolDefinitions = large, large, large, large
-		record.ToolTrace = &ToolTrace{Flow: "client", ToolNames: []string{"read"}, Steps: []ToolTraceStep{
+		record.ToolTrace = &ToolTrace{Flow: "client", ToolNames: []string{"read"}, OfferedTools: []string{"read", "bash"}, Steps: []ToolTraceStep{
 			{Type: "assistant_tool_call", Source: "request", ToolName: "read", ToolCallID: "call-1", Arguments: large},
 			{Type: "client_tool_result", Source: "request", ToolName: "read", ToolCallID: "call-1", Status: "failed", Output: large, Text: large},
 		}}
@@ -211,8 +211,9 @@ func TestPostgresQueryRunIntegration(t *testing.T) {
 		{Type: "client_tool_result", Source: "request", ToolName: "read", ToolCallID: "call-1", Status: "failed"},
 	}
 	if record.ToolTrace == nil || !reflect.DeepEqual(record.ToolTrace.Steps, want) ||
-		record.ToolTrace.Flow != "client" || !reflect.DeepEqual(record.ToolTrace.ToolNames, []string{"read"}) {
-		t.Fatalf("tool trace = %+v, want the steps without their payloads", record.ToolTrace)
+		record.ToolTrace.Flow != "client" || !reflect.DeepEqual(record.ToolTrace.ToolNames, []string{"read"}) ||
+		!reflect.DeepEqual(record.ToolTrace.OfferedTools, []string{"read", "bash"}) {
+		t.Fatalf("tool trace = %+v, want the steps without their payloads and offered_tools preserved", record.ToolTrace)
 	}
 
 	// A plain API call belongs to no session: has_session leaves it out of the page and its count.
@@ -420,9 +421,11 @@ func TestPostgresRoutingMemoryScanIntegration(t *testing.T) {
 	}
 }
 
-// The runs list's scan reads a record as the metadata scan does but without
-// its provider cache or session policy, and a run's task comes from the
-// prompt column alone.
+// The runs list's scan reads a record as the metadata scan does without its
+// provider cache or session policy, adds the lean tool trace, route
+// diagnostics and outcomes projections, and both scans project the four guard
+// booleans directly in SQL; AppendOutcome cleanly handles both SQL NULL and
+// legacy 'null'::jsonb rows without prepending a phantom null element.
 //
 // StorageIntegration: postgres
 func TestPostgresRunListIntegration(t *testing.T) {
@@ -434,8 +437,31 @@ func TestPostgresRunListIntegration(t *testing.T) {
 		record := postgresMetadataFixture()
 		record.ID, record.SelectedModel, record.Timestamp = id, "qwen", now.Add(-age)
 		record.Prompt = "task of " + id
-		record.ProviderCache = &ProviderCacheAccounting{State: "complete"}
-		record.SessionPolicy = map[string]interface{}{"utility": map[string]interface{}{"chosen": "keep"}}
+		record.Outcomes = nil
+		if id == "recent" {
+			record.ProviderCache = &ProviderCacheAccounting{State: "complete"}
+			record.SessionPolicy = map[string]interface{}{"utility": map[string]interface{}{"chosen": "keep"}}
+			record.PIIBlocked, record.PIIDetected, record.JailbreakDetected, record.HallucinationDetected = true, true, true, true
+			record.ToolTrace = &ToolTrace{
+				Flow: "client", ToolNames: []string{"read"}, OfferedTools: []string{"read", "bash"},
+				Steps: []ToolTraceStep{
+					{Type: "assistant_tool_call", Source: "request", ToolName: "read", ToolCallID: "call-1", Arguments: `{"path":"a.go"}`},
+					{Type: "client_tool_result", Source: "request", ToolName: "read", ToolCallID: "call-1", Status: "failed", Output: "boom", Text: "boom"},
+					{Type: "assistant_final_response", Source: "response", Text: "done"},
+				},
+			}
+			record.RouteDiagnostics = &RouteDiagnostics{
+				SessionAction: "switch", SessionReason: "complexity rose", DecisionReason: "matched",
+				Looper: &LooperDiagnostics{
+					Version: 1, Algorithm: "escalate",
+					Attempts: []LooperAttempt{
+						{Ordinal: 1, Stage: "primary", Model: "small", Status: "rejected"},
+						{Ordinal: 2, Stage: "escalate", Model: "qwen", Status: "accepted", Selected: true},
+					},
+				},
+				Annotations: map[string]interface{}{"bulky": "drop"},
+			}
+		}
 		if id == "no-session" {
 			record.SessionID = ""
 		}
@@ -443,8 +469,83 @@ func TestPostgresRunListIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	// 1. Add and UpdateUsageCost must persist SQL NULL (never 'null'::jsonb) for nil optional JSONB columns,
+	// and AppendOutcome after nil Add must not prepend a phantom null outcome.
+	var addAllNull bool
+	//nolint:gosec // tableName is validated by openPostgresReviewStore
+	if err := postgres.db.QueryRowContext(ctx,
+		`SELECT tool_trace IS NULL AND projection_trace IS NULL AND session_policy IS NULL AND
+		        route_diagnostics IS NULL AND learning IS NULL AND outcomes IS NULL AND
+		        provider_cache IS NULL AND review IS NULL AND cost_accounting IS NULL
+		 FROM `+postgres.tableName+` WHERE id = $1`, "old").Scan(&addAllNull); err != nil || !addAllNull {
+		t.Fatalf("Add wrote non-NULL optional JSONB column(s) for nil fields: allNull=%v err=%v", addAllNull, err)
+	}
+	var recentOutcomesNull bool
+	//nolint:gosec // tableName is validated by openPostgresReviewStore
+	if err := postgres.db.QueryRowContext(ctx, "SELECT outcomes IS NULL FROM "+postgres.tableName+" WHERE id = $1", "recent").Scan(&recentOutcomesNull); err != nil || !recentOutcomesNull {
+		t.Fatalf("Add wrote non-NULL outcomes for nil slice: isNull=%v err=%v", recentOutcomesNull, err)
+	}
+	if err := postgres.UpdateUsageCost(ctx, "no-session", UsageCost{
+		ProviderCache:  &ProviderCacheAccounting{State: "complete"},
+		CostAccounting: &CostAccounting{PricingSource: PricingSourceConfigured},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := postgres.UpdateUsageCost(ctx, "no-session", UsageCost{}); err != nil {
+		t.Fatal(err)
+	}
+	var usageNull bool
+	//nolint:gosec // tableName is validated by openPostgresReviewStore
+	if err := postgres.db.QueryRowContext(ctx,
+		"SELECT provider_cache IS NULL AND cost_accounting IS NULL FROM "+postgres.tableName+" WHERE id = $1",
+		"no-session").Scan(&usageNull); err != nil || !usageNull {
+		t.Fatalf("UpdateUsageCost(empty) wrote non-NULL provider_cache/cost_accounting: isNull=%v err=%v", usageNull, err)
+	}
+	primaryOutcome := Outcome{
+		Source: "primary_response", Target: "model", Verdict: "completed",
+		Metadata: map[string]string{"stop_reason": "end_turn", "execution_record": `{"bulky":true}`},
+	}
+	if err := postgres.AppendOutcome(ctx, "recent", primaryOutcome); err != nil {
+		t.Fatal(err)
+	}
+	gotRecent, found, err := postgres.Get(ctx, "recent")
+	if err != nil || !found {
+		t.Fatalf("Get(recent) found=%v err=%v", found, err)
+	}
+	if len(gotRecent.Outcomes) != 1 || gotRecent.Outcomes[0].Source != "primary_response" ||
+		gotRecent.Outcomes[0].Metadata["stop_reason"] != "end_turn" {
+		t.Fatalf("AppendOutcome after nil Add produced %+v, want single outcome with no phantom null", gotRecent.Outcomes)
+	}
+	fallbackOutcome := Outcome{
+		Source: OutcomeSourceFallback, Target: "request", TargetRef: "qwen", Verdict: "completed", Reason: "succeeded",
+		Metadata: map[string]string{"attempts": "2", "execution_record": `{"attempts":[1,2]}`},
+	}
+	if err = postgres.AppendOutcome(ctx, "recent", fallbackOutcome); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. A legacy row forced to outcomes = 'null'::jsonb must cleanly append without a phantom null.
+	//nolint:gosec // tableName is validated by openPostgresReviewStore
+	if _, err = postgres.db.ExecContext(ctx, "UPDATE "+postgres.tableName+" SET outcomes = 'null'::jsonb WHERE id = $1", "old"); err != nil {
+		t.Fatal(err)
+	}
+	if err = postgres.AppendOutcome(ctx, "old", Outcome{Source: "agent", Target: "model", Verdict: "good_fit", Reason: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	gotOld, found, err := postgres.Get(ctx, "old")
+	if err != nil || !found {
+		t.Fatalf("Get(old) found=%v err=%v", found, err)
+	}
+	if len(gotOld.Outcomes) != 1 || gotOld.Outcomes[0].Source != "agent" || gotOld.Outcomes[0].Verdict != "good_fit" {
+		t.Fatalf("AppendOutcome on legacy 'null'::jsonb produced %+v, want single outcome with no phantom null", gotOld.Outcomes)
+	}
+
+	// 3. ScanRunList returns lean ToolTrace (with OfferedTools & stripped payloads), lean RouteDiagnostics,
+	// lean Outcomes (with stop_reason/attempts and without execution_record), and the 4 guard booleans,
+	// while keeping ProviderCache, SessionPolicy, and Prompt empty/nil.
 	var ids []string
-	err := postgres.ScanRunList(ctx, QueryFilters{HasSession: true, Since: now.Add(-90 * time.Minute)}, func(record Record) error {
+	err = postgres.ScanRunList(ctx, QueryFilters{HasSession: true, Since: now.Add(-90 * time.Minute)}, func(record Record) error {
 		ids = append(ids, record.ID)
 		if record.ProviderCache != nil || record.SessionPolicy != nil || record.Prompt != "" {
 			return fmt.Errorf("record %s: the runs scan read the provider cache, session policy or prompt", record.ID)
@@ -452,17 +553,127 @@ func TestPostgresRunListIntegration(t *testing.T) {
 		if record.SelectedModel != "qwen" || record.SessionID != "metadata-session" || !record.Timestamp.Equal(now) {
 			return fmt.Errorf("record %s: the runs scan left out what the list reads: %+v", record.ID, record)
 		}
+		if !record.PIIBlocked || !record.PIIDetected || !record.JailbreakDetected || !record.HallucinationDetected {
+			return fmt.Errorf("record %s: the runs scan lost guard booleans: pii_blocked=%v pii_detected=%v jailbreak=%v hallucination=%v",
+				record.ID, record.PIIBlocked, record.PIIDetected, record.JailbreakDetected, record.HallucinationDetected)
+		}
+		wantSteps := []ToolTraceStep{
+			{Type: "assistant_tool_call", Source: "request", ToolName: "read", ToolCallID: "call-1"},
+			{Type: "client_tool_result", Source: "request", ToolName: "read", ToolCallID: "call-1", Status: "failed"},
+			{Type: "assistant_final_response", Source: "response"},
+		}
+		if record.ToolTrace == nil || !reflect.DeepEqual(record.ToolTrace.OfferedTools, []string{"read", "bash"}) ||
+			!reflect.DeepEqual(record.ToolTrace.Steps, wantSteps) {
+			return fmt.Errorf("record %s: unexpected lean tool trace: %+v", record.ID, record.ToolTrace)
+		}
+		if record.RouteDiagnostics == nil || record.RouteDiagnostics.SessionAction != "switch" ||
+			record.RouteDiagnostics.SessionReason != "complexity rose" || record.RouteDiagnostics.Looper == nil ||
+			len(record.RouteDiagnostics.Looper.Attempts) != 2 || record.RouteDiagnostics.Annotations != nil {
+			return fmt.Errorf("record %s: unexpected lean route diagnostics: %+v", record.ID, record.RouteDiagnostics)
+		}
+		if len(record.Outcomes) != 2 ||
+			!reflect.DeepEqual(record.Outcomes[0].Metadata, map[string]string{"stop_reason": "end_turn"}) ||
+			!reflect.DeepEqual(record.Outcomes[1].Metadata, map[string]string{"attempts": "2"}) {
+			return fmt.Errorf("record %s: unexpected lean outcomes: %+v", record.ID, record.Outcomes)
+		}
 		return nil
 	})
 	if err != nil || !reflect.DeepEqual(ids, []string{"recent"}) {
 		t.Fatalf("runs scan = %v, %v; want the window's record with a session", ids, err)
 	}
+
+	// 4. ScanMetadata returns the 4 guard booleans while leaving ToolTrace, RouteDiagnostics, and Outcomes nil,
+	// and defensively yields false when safety_evidence is 'null'::jsonb or hallucination_detected is NULL.
+	//nolint:gosec // tableName is validated by openPostgresReviewStore
+	if _, err = postgres.db.ExecContext(ctx, "UPDATE "+postgres.tableName+" SET safety_evidence = 'null'::jsonb, hallucination_detected = NULL WHERE id = $1", "no-session"); err != nil {
+		t.Fatal(err)
+	}
+	metaSeen := map[string]Record{}
+	if err = postgres.ScanMetadata(ctx, QueryFilters{Since: now.Add(-90 * time.Minute)}, func(record Record) error {
+		if record.ToolTrace != nil || record.RouteDiagnostics != nil || record.Outcomes != nil {
+			return fmt.Errorf("record %s: metadata scan must leave tool_trace, route_diagnostics, and outcomes nil", record.ID)
+		}
+		metaSeen[record.ID] = record
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recentMeta, ok := metaSeen["recent"]
+	if !ok || !recentMeta.PIIBlocked || !recentMeta.PIIDetected || !recentMeta.JailbreakDetected || !recentMeta.HallucinationDetected {
+		t.Fatalf("metadata scan recent guard booleans = %+v (found=%v), want all true", recentMeta, ok)
+	}
+	if recentMeta.ProviderCache == nil || recentMeta.SessionPolicy == nil {
+		t.Fatalf("metadata scan lost provider_cache or session_policy: %+v", recentMeta)
+	}
+	nullSafetyMeta, ok := metaSeen["no-session"]
+	if !ok || nullSafetyMeta.PIIBlocked || nullSafetyMeta.PIIDetected || nullSafetyMeta.JailbreakDetected || nullSafetyMeta.HallucinationDetected {
+		t.Fatalf("metadata scan on 'null'::jsonb safety_evidence = %+v (found=%v), want all false", nullSafetyMeta, ok)
+	}
+
 	prompts, err := postgres.RecordPrompts(ctx, []string{"recent", "old", "missing"})
 	if err != nil || !reflect.DeepEqual(prompts, map[string]string{"recent": "task of recent", "old": "task of old"}) {
 		t.Fatalf("prompts = %v, %v", prompts, err)
 	}
 	if prompts, err = postgres.RecordPrompts(ctx, nil); err != nil || len(prompts) != 0 {
 		t.Fatalf("no ids read %v, %v", prompts, err)
+	}
+
+	// 5. ScanRunList and ScanMetadata tolerate SQL NULL, 'null'::jsonb, '[]'::jsonb, '{}'::jsonb,
+	// legacy '[null, {...}]'::jsonb outcomes, and non-boolean safety_evidence values without cast errors.
+	edgeCases := []struct {
+		id         string
+		sqlUpdate  string
+		wantLength int
+	}{
+		{"edge-sql-null", "tool_trace = NULL, route_diagnostics = NULL, outcomes = NULL, safety_evidence = NULL, hallucination_detected = NULL", 0},
+		{"edge-json-null", "tool_trace = 'null'::jsonb, route_diagnostics = 'null'::jsonb, outcomes = 'null'::jsonb, safety_evidence = 'null'::jsonb", 0},
+		{"edge-empty-array", "outcomes = '[]'::jsonb, safety_evidence = '{}'::jsonb", 0},
+		{"edge-object-outcomes", `outcomes = '{}'::jsonb, safety_evidence = '{"pii_blocked":"true","pii_detected":"","jailbreak_detected":2}'::jsonb`, 0},
+		{"edge-corrupt-outcomes", `outcomes = '[null, {"source":"agent","target":"model","verdict":"good_fit","reason":"ok","metadata":{"stop_reason":"end_turn","execution_record":"drop"}}]'::jsonb, safety_evidence = '{"pii_blocked":{},"pii_detected":[],"jailbreak_detected":"unknown"}'::jsonb`, 1},
+	}
+	for _, tc := range edgeCases {
+		if _, err = postgres.Add(ctx, Record{ID: tc.id, RequestID: tc.id, SessionID: "edge-session", SelectedModel: "qwen", Timestamp: now}); err != nil {
+			t.Fatal(err)
+		}
+		//nolint:gosec // tableName is validated by openPostgresReviewStore and sqlUpdate is a test literal
+		if _, err = postgres.db.ExecContext(ctx, "UPDATE "+postgres.tableName+" SET "+tc.sqlUpdate+" WHERE id = $1", tc.id); err != nil {
+			t.Fatalf("%s update: %v", tc.id, err)
+		}
+	}
+	edgeRunSeen := map[string]Record{}
+	if err = postgres.ScanRunList(ctx, QueryFilters{SessionID: "edge-session"}, func(record Record) error {
+		edgeRunSeen[record.ID] = record
+		return nil
+	}); err != nil {
+		t.Fatalf("ScanRunList on edge JSONB states failed: %v", err)
+	}
+	edgeMetaSeen := map[string]Record{}
+	if err = postgres.ScanMetadata(ctx, QueryFilters{SessionID: "edge-session"}, func(record Record) error {
+		edgeMetaSeen[record.ID] = record
+		return nil
+	}); err != nil {
+		t.Fatalf("ScanMetadata on edge JSONB states failed: %v", err)
+	}
+	for _, tc := range edgeCases {
+		runRec, ok := edgeRunSeen[tc.id]
+		if !ok {
+			t.Fatalf("ScanRunList missed edge record %s", tc.id)
+		}
+		if runRec.ToolTrace != nil || runRec.RouteDiagnostics != nil ||
+			runRec.PIIBlocked || runRec.PIIDetected || runRec.JailbreakDetected || runRec.HallucinationDetected {
+			t.Fatalf("ScanRunList %s = %+v, want nil trace/diagnostics and false guard booleans", tc.id, runRec)
+		}
+		if len(runRec.Outcomes) != tc.wantLength {
+			t.Fatalf("ScanRunList %s outcomes = %+v, want len %d", tc.id, runRec.Outcomes, tc.wantLength)
+		}
+		if tc.wantLength == 1 && (runRec.Outcomes[0].Source != "agent" || !reflect.DeepEqual(runRec.Outcomes[0].Metadata, map[string]string{"stop_reason": "end_turn"})) {
+			t.Fatalf("ScanRunList %s corrupt outcome cleanup = %+v", tc.id, runRec.Outcomes[0])
+		}
+		metaRec, ok := edgeMetaSeen[tc.id]
+		if !ok || metaRec.ToolTrace != nil || metaRec.RouteDiagnostics != nil || metaRec.Outcomes != nil ||
+			metaRec.PIIBlocked || metaRec.PIIDetected || metaRec.JailbreakDetected || metaRec.HallucinationDetected {
+			t.Fatalf("ScanMetadata %s = %+v (found=%v), want nil lean fields and false guard booleans", tc.id, metaRec, ok)
+		}
 	}
 }
 

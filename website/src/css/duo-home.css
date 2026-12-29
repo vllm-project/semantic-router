@@ -38,7 +38,7 @@ html.duo-home body {
 }
 
 html.duo-home ::selection {
-  background: rgba(217, 68, 31, 0.22);
+  background: rgba(36, 98, 232, 0.22);
   color: var(--ink);
 }
 
@@ -139,17 +139,6 @@ html.duo-home .navbar.navbar-sidebar--show {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-}
-
-html.duo-home .navbar__item.navbar__link.nav-dashboard-cta {
-  border-radius: 999px;
-  transition: opacity 0.4s var(--ease), transform 0.5s var(--ease), background-color 0.2s;
-}
-
-html[data-js].duo-home:not([data-duo-cta]) .navbar__items--right > .navbar__item.navbar__link.nav-dashboard-cta {
-  opacity: 0;
-  transform: translateY(-6px);
-  pointer-events: none;
 }
 
 @media (max-width: 600px) {

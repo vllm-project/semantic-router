@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -169,6 +170,9 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	if err == nil {
 		err = llmprotocol.RefuseUnansweredToolCalls(request)
 	}
+	if err == nil {
+		err = r.refuseConversationChanges(ctx, request)
+	}
 	if err != nil {
 		return nil, r.ingressDecodeErrorResponse(ctx, err)
 	}
@@ -187,6 +191,10 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 			return nil, r.createErrorResponse(503, "retained response history is unavailable")
 		}
 		ctx.ResponseObjectState = state
+		// Snapshot the request echo with the rest of the ingress state: the
+		// envelope is replaced on later looper/retry paths, and a stored
+		// response must keep the settings the client sent at creation.
+		state.RequestEcho = append(json.RawMessage(nil), envelope.ResponseRender.RequestEcho...)
 	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
@@ -199,6 +207,7 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
 	ctx.clientReasoningEffort = clientReasoningEffort(request)
+	ctx.clientThinks = request.ReasoningMode == llmprotocol.ReasoningModeEnabled || request.ReasoningMode == llmprotocol.ReasoningModeAdaptive
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
@@ -289,7 +298,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 	}
 	requestBackendStreamUsage(format, &dispatchRequest)
 	r.requestClientStore(ctx, format, &dispatchRequest)
-	r.applyAutomaticPromptCache(&dispatchRequest, ctx, format, model)
+	r.keepPromptCached(&dispatchRequest, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
@@ -366,18 +375,24 @@ func (r *OpenAIRouter) decodeClientResponse(
 		return nil, err
 	}
 	source, target := responseWireFormats(ctx)
-	mutation := clientResponseMutationWithIDs(ctx, source, r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }))
+	mutation := clientResponseMutationWithIDs(ctx, source,
+		r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }), r.reasoningSealer(ctx, source, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)))
 	decoded, err := engine.TranslateResponse(source, target, body, mutation)
 	if err != nil {
 		return nil, err
 	}
 	ctx.SemanticResponse = &decoded.Response
-	r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+	// A stream's replacement answer is recorded when stream settlement resumes.
+	if !ctx.StreamingComplete {
+		r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+		r.recordToolCallExtraContent(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+	}
+	r.recordLoopCalls(ctx, ctx.SemanticResponse)
 	ctx.ResponseEnvelope = decoded.Envelope
 	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||
 		decoded.Envelope.Generation != 0 && decoded.Response.Generation != decoded.Envelope.Generation // the mutation changed the reply
-	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(decoded.Diagnostics)
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, decoded.Diagnostics...)
+	ctx.ResponseUnknownFields = decoded.Envelope.UndeclaredMembers
+	ctx.replyLosses = decoded.Diagnostics
 	return ctx.SemanticResponse, nil
 }
 
@@ -454,7 +469,7 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 	}
 	if ctx != nil {
 		ctx.SemanticResponse = &encoded.Response
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
+		appendReplyLosses(ctx, encoded.Diagnostics)
 		// Encoding replayed the envelope's upstream bytes rather than
 		// rendering them fresh from the neutral response when the body
 		// matches what went in: a pristine forward, or an in-place patch such
