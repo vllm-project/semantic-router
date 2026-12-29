@@ -33,15 +33,9 @@ import (
 // signature.
 var routerReasoningSigners = newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
 
-const (
-	// reasoningMadeFirst stands for the block before when the model had none
-	// of its own in view.
-	reasoningMadeFirst = "first"
-	// reasoningRecordMinTTL keeps the record of a block for a day after its
-	// last use at least. The client sends the block for as long as it keeps
-	// the conversation, which people leave overnight.
-	reasoningRecordMinTTL = 24 * time.Hour
-)
+// reasoningMadeFirst stands for the block before when the model had none of its
+// own in view.
+const reasoningMadeFirst = "first"
 
 func resetReasoningSignersForTesting() {
 	routerReasoningSigners = newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
@@ -81,7 +75,7 @@ type reasoningRecord struct {
 
 // reasoningRecordFor is false for a request without a session or a model.
 func (r *OpenAIRouter) reasoningRecordFor(ctx *RequestContext, model string) (reasoningRecord, bool) {
-	record := reasoningRecord{scope: sessionMemoScope(ctx), model: model, ttl: max(r.sessionMemoTTL(), reasoningRecordMinTTL), now: time.Now()}
+	record := reasoningRecord{scope: sessionMemoScope(ctx), model: model, ttl: r.sessionMemoTTL(), now: time.Now()}
 	return record, record.scope != "" && model != ""
 }
 
