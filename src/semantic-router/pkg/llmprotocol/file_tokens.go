@@ -32,7 +32,7 @@ const (
 )
 
 var (
-	pdfPageTree     = regexp.MustCompile(`/Type\s*/Pages\b`)
+	pdfTreeToken    = regexp.MustCompile(`<<|>>|/Type\s*/Pages\b|/Parent\b|/Count\s+\d+`)
 	pdfPageCount    = regexp.MustCompile(`/Count\s+(\d+)`)
 	pdfLinearized   = regexp.MustCompile(`/Linearized\b[^<>]*/N\s+(\d+)`)
 	pdfObjectStream = regexp.MustCompile(`/ObjStm\b[^<>]*>>\s*stream\r?\n`)
@@ -82,15 +82,50 @@ func pdfPages(head, tail []byte) int {
 // pdfRootPages is the count of a page tree's root in objects. A node with a
 // parent counts only the pages below it.
 func pdfRootPages(objects []byte) int {
+	if !bytes.Contains(objects, []byte("/Pages")) {
+		return 0
+	}
+	// Keep the fields of each dictionary together across nested resources.
+	// Only a complete dictionary can contribute a root count.
+	type node struct {
+		tree, parent bool
+		count        int
+	}
+	var stack [64]node
+	depth := 0
 	pages := 0
-	for _, at := range pdfPageTree.FindAllIndex(objects, -1) {
-		end := bytes.IndexAny(objects[at[1]:], "<>")
-		if end < 0 {
+	for {
+		at := pdfTreeToken.FindIndex(objects)
+		if at == nil {
+			break
+		}
+		token := objects[at[0]:at[1]]
+		objects = objects[at[1]:]
+		if token[0] == '<' {
+			// Bound scratch space even for a run of unmatched delimiters.
+			if depth == len(stack) {
+				return pages
+			}
+			stack[depth] = node{}
+			depth++
 			continue
 		}
-		node := objects[bytes.LastIndexAny(objects[:at[0]], "<>")+1 : at[1]+end]
-		if !bytes.Contains(node, []byte("/Parent")) {
-			pages = max(pages, pdfNumber(pdfPageCount, node))
+		if depth == 0 {
+			continue
+		}
+		top := &stack[depth-1]
+		switch {
+		case bytes.HasPrefix(token, []byte("/Type")):
+			top.tree = true
+		case bytes.Equal(token, []byte("/Parent")):
+			top.parent = true
+		case bytes.HasPrefix(token, []byte("/Count")):
+			top.count = pdfNumber(pdfPageCount, token)
+		case token[0] == '>':
+			if top.tree && !top.parent {
+				pages = max(pages, top.count)
+			}
+			depth--
 		}
 	}
 	return pages

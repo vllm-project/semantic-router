@@ -45,6 +45,10 @@ func TestInlineFileTokensFollowThePagesNotTheBytes(t *testing.T) {
 		{"pictures first, root last", pdf(picture(5000), outline, "2 0 obj\n<< /Type /Pages\n/Kids [\n3 0 R\n]\n/Count 12\n>>\nendobj"), 12 * InputFilePageTokens},
 		{"count before type", pdf("2 0 obj << /Count 12 /Kids [ 3 0 R ] /Type /Pages >> endobj"), 12 * InputFilePageTokens},
 		{"resources in the root", pdf("2 0 obj <</Resources<</Font<<>>>>/Type/Pages/Count 12>> endobj"), 12 * InputFilePageTokens},
+		{"resources before count", pdf("2 0 obj <</Type/Pages/Resources<</Font<<>>>>/Count 12>> endobj"), 12 * InputFilePageTokens},
+		{"nested count", pdf("2 0 obj <</Count 12/Resources<</Count 99>>/Type/Pages>> endobj"), 12 * InputFilePageTokens},
+		{"parent before resources", pdf("40 0 obj <</Parent 2 0 R/Resources<<>>/Type/Pages/Count 6>> endobj", picture(160)), 160 * 1024 / InputFileBytesPerToken},
+		{"nested count only", pdf("2 0 obj <</Type/Pages/Resources<</Count 99>>>> endobj", picture(160)), 160 * 1024 / InputFileBytesPerToken},
 		{"a branch beside the root", pdf(root, "40 0 obj<</Type/Pages/Parent 2 0 R/Count 6/Kids[]>>endobj"), 12 * InputFilePageTokens},
 		{"root in an object stream", pdf(picture(1000), objectStream(t, "2 0 40 60 <</Type/Pages/Count 12/Kids[40 0 R]>><</Type/Pages/Parent 2 0 R/Count 6>>")), 12 * InputFilePageTokens},
 		{"root in a stream before the pictures", pdf(objectStream(t, "2 0 <</Type/Pages/Count 12/Kids[40 0 R]>>"), picture(1000)), 12 * InputFilePageTokens},
@@ -72,7 +76,7 @@ func TestInlineFileTokensFollowThePagesNotTheBytes(t *testing.T) {
 // A file in the conversation counts the same wherever it is, all of it reserve,
 // which no refusal rests on.
 func TestInputEstimateCountsAnInlineFileAsReserve(t *testing.T) {
-	report := Content{Kind: ContentFile, MediaType: "application/pdf", Data: pdf("2 0 obj<</Type/Pages/Count 12>>endobj", strings.Repeat("\x00", 750_000))}
+	report := Content{Kind: ContentFile, MediaType: "application/pdf", Data: pdf("2 0 obj<</Type/Pages/Resources<<>>/Count 12>>endobj", strings.Repeat("\x00", 750_000))}
 	text := Content{Kind: ContentText, Text: "12345678"}
 	bare := EstimateInput(&Request{Messages: []Message{{Role: RoleUser, Content: []Content{text}}}})
 	for name, content := range map[string][]Content{
