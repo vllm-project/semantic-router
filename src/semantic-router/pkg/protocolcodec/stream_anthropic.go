@@ -584,6 +584,11 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicItemStartEvent(
 	if event.Content.Kind != "" {
 		kind = event.Content.Kind
 	}
+	// Reasoning starts with its words or its signature. An item that has neither,
+	// such as a GPT's without a summary, gets no block (completeAnthropicItem).
+	if kind == llmprotocol.ContentReasoning && event.Content.Text == "" && event.Content.Signature == "" {
+		return nil, nil, nil
+	}
 	frames, key, err := encoder.ensureAnthropicBlockStarted(event, kind)
 	if err == nil {
 		frames, err = encodeAnthropicServerToolStart(frames, encoder.blockIndexes[key], event.Content)
