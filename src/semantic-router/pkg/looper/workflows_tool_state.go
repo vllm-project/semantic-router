@@ -740,6 +740,27 @@ func (l *WorkflowsLooper) claimWorkflowToolState(
 	return claim, nil
 }
 
+// followTurnToolChoice gives the stored requests the tool choice of the turn
+// that brings the results. A client that forced the call on the first turn
+// stops forcing it here; kept, the first choice makes every later call one
+// more tool call. A stored request without tools takes no choice.
+func followTurnToolChoice(state *workflowPendingToolState, turn *openai.ChatCompletionNewParams) {
+	if turn == nil {
+		return
+	}
+	for _, stored := range []*openai.ChatCompletionNewParams{state.OriginalRequest, state.StepRequest, state.AgentRequest} {
+		if stored == nil {
+			continue
+		}
+		if len(stored.Tools) > 0 {
+			stored.ToolChoice = turn.ToolChoice
+		}
+		if len(stored.Functions) > 0 {
+			stored.FunctionCall = turn.FunctionCall
+		}
+	}
+}
+
 func (l *WorkflowsLooper) resumeWorkflowToolCallWithState(
 	ctx context.Context,
 	req *Request,
@@ -757,6 +778,7 @@ func (l *WorkflowsLooper) resumeWorkflowToolCallWithState(
 		return nil, false, false, err
 	}
 	state.Streaming = req.IsStreaming
+	followTurnToolChoice(state, req.OriginalRequest)
 	resumeCtx := newWorkflowResumeRequestContext(req, state)
 	if validateErr := validateWorkflowResumeState(state, workerModels, cfg, req.DecisionName, req.RecipeName); validateErr != nil {
 		return nil, false, false, validateErr
