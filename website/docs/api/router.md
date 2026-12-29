@@ -271,6 +271,7 @@ Pricing is operator-supplied deployment metadata, not a live quote. It stays on
 it must be an uppercase three-letter code. All per-million-token rates must be finite
 and non-negative. `cached_input_per_1m`, `cache_write_per_1m` and
 `cache_write_1h_per_1m` are optional. An explicit zero represents a free rate.
+Cache reads use `cached_input_per_1m`, which defaults to `prompt_per_1m`.
 Five-minute writes and writes with unknown retention use `cache_write_per_1m`,
 which defaults to `prompt_per_1m`. One-hour writes use `cache_write_1h_per_1m`
 when set and otherwise use the same rate as five-minute writes.
@@ -538,7 +539,7 @@ decision, or request content:
 | `model_not_found` | 404 | `invalid_request_error` | The request names a model this Router does not serve on any listener: no entrypoint name, provider model or LoRA adapter. The message is OpenAI's, ``The model `x` does not exist or you do not have access to it.``, which OpenAI SDKs read as an unknown model. Anthropic Messages clients get `not_found_error`. |
 | `model_not_allowed` | 403 | `permission_error` | The listener's [model allow-list](../installation/gateway-modes#model-allow-list) leaves out a model the Router serves on other listeners. The message names the model. |
 | `no_route` | 400 | `invalid_request_error` | No decision matched, and no default model applies. A recipe entrypoint falls back to `providers.defaults.model` when it is configured. Looper entrypoints follow the same recipe rules; their names do not select an algorithm. |
-| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
+| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. A tool loop that outgrew [the model it is held on](../tutorials/learning/protection#guards) gets it with that model's window, though its decision lists a wider one. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | The requested output exceeds the configured model limit. See [request budget errors](#request-budget-errors). |
 | `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance#when-the-decision-model-is-overloaded). |
 | `decision_unresolved` | 503 | `server_error` | A decision could not be evaluated because a signal it needs was unavailable, and its `rules.on_unknown` is `fail_request`. The `on_unknown` member of `x-vsr-trace` names the decision. |
@@ -582,6 +583,10 @@ only the budget check, it returns HTTP 400:
 | --- | --- |
 | `context_length_exceeded` | The prepared input and requested output do not fit. |
 | `max_output_tokens_exceeded` | The requested output exceeds the configured model limit. |
+
+Anthropic's error envelope has no code field, so there the message of
+`context_length_exceeded` starts with `prompt is too long:`, the words agents
+compact on.
 
 Before dispatch, the router checks the prepared input and its output reserve against the selected model's window. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
 

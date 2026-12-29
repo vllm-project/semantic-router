@@ -129,11 +129,9 @@ func RecordTurnOutcome(sessionID string, outcome TurnOutcome, timestamp time.Tim
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	now := s.nowFn()
-	_, known := s.sessions[sessionID]
 	s.mu.Unlock()
-	if !known {
-		_, _ = loadSharedRouterSessionSnapshotMode(sessionID, now, true)
-	}
+	// As in RecordSessionUsage, add to the turn another Router recorded since.
+	_, _ = GetRouterSessionSnapshot(sessionID, now)
 	s.mu.Lock()
 	size, windowTTL := s.sessions[sessionID].windowPolicy()
 	if now.Sub(ts) > windowTTL || ts.After(now) {

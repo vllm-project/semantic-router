@@ -51,7 +51,10 @@ def packet(tmp_path, rows):
                         "decision": decision,
                         "duration_ms": 10,
                         "signals": [],
-                        "signal_values": {"systemone:depth": score},
+                        "signal_values": {
+                            "systemone:depth": score,
+                            "systemone:tools_intent": 0.0,
+                        },
                         "projections": [],
                     }
                     for index, (score, decision) in enumerate(rows, start=1)
@@ -67,7 +70,17 @@ def test_read_scores_keeps_unique_normalized_systemone_values(tmp_path):
     scores = semantic_space.read_scores(
         packet(tmp_path, [(0.5, "fast"), (0.5, "fast"), (0.8, "fast")])
     )
-    assert scores == {"depth": [0.5, 0.8]}
+    assert scores == {"depth": [0.5, 0.8], "tools_intent": [0.0]}
+
+
+def test_cutoffs_use_only_scoped_replay_ids(tmp_path):
+    path = packet(tmp_path, [(0.2, "fast"), (0.8, "fast"), (0.99, "fast")])
+    data = json.loads(path.read_bytes())
+    data["requests"][0]["replay_id"] = "dev"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    scores = semantic_space.read_scores(path, scope={"dev": "a", "r2": "b"})
+    assert scores["depth"] == [0.2, 0.8]
+    assert semantic_space.read_scores(path, scope={}) == {}
 
 
 def test_classes_are_midpoints_and_skip_the_current_cutoff():

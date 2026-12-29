@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import socket
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -387,6 +390,31 @@ def test_restart_shared_and_unknown_stores_isolate_repeated_trials(
     assert first["candidate_tag"] == stale["candidate_tag"]
     assert first["request_tag"] != stale["request_tag"]
     assert stale["replay_failures"][0]["replay_count"] == 0
+
+
+def test_patch_ports_handles_immediate_port_reuse(tmp_path, monkeypatch):
+    # Model a kernel that immediately recycles the lowest released port.
+    held = set()
+
+    @contextmanager
+    def socket_factory(*_args):
+        port = next(p for p in range(9000, 9004) if p not in held)
+        held.add(port)
+        try:
+            yield SimpleNamespace(
+                bind=lambda _addr: None, getsockname=lambda: ("127.0.0.1", port)
+            )
+        finally:
+            held.remove(port)
+
+    monkeypatch.setattr(socket, "socket", socket_factory)
+    cfg = tmp_path / "candidate.yaml"
+    cfg.write_text("listeners: [{port: 8899}, {port: 8900}]")
+    patched, primary, management = _patch_ports(cfg, tmp_path, backend_port=9000)
+    listeners = yaml.safe_load(patched.read_text())["listeners"]
+    assert primary == listeners[0]["port"]
+    assert {management, *(item["port"] for item in listeners)} == {9001, 9002, 9003}
+    assert not held
 
 
 def test_patch_ports_assigns_per_trial_ports(tmp_path):

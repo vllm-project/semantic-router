@@ -162,6 +162,9 @@ type Message struct {
 	Content         []Content
 	ReasoningEffort string // Anthropic per-message output_config.effort.
 	Name            string // Chat Completions participant name; formats without one drop it.
+	// Phase is the Responses label of an assistant message: commentary or
+	// final_answer. Formats without one drop it.
+	Phase MessagePhase `json:",omitempty"`
 	// WithToolResults marks user content the client sent in the same message
 	// as tool results, which decoding splits into a message of its own: text
 	// next to an Anthropic tool_result block. Decoding also sets it on a
@@ -581,6 +584,22 @@ type OutputItem struct {
 	ID      string
 	Role    Role
 	Content []Content
+	// Phase is the Responses label of an output message, as Message.Phase.
+	Phase MessagePhase `json:",omitempty"`
+}
+
+// MessagePhase is how OpenAI's Responses API labels an assistant message:
+// commentary for text between tool calls, final_answer for the answer. OpenAI
+// asks clients to send the label back, since a model can do worse without it.
+type MessagePhase string
+
+const (
+	PhaseCommentary  MessagePhase = "commentary"
+	PhaseFinalAnswer MessagePhase = "final_answer"
+)
+
+func (phase MessagePhase) Valid() bool {
+	return phase == PhaseCommentary || phase == PhaseFinalAnswer
 }
 
 func Int64(value int64) *int64       { return &value }

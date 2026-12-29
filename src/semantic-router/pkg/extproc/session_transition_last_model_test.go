@@ -63,7 +63,7 @@ func TestRecordSessionTurnUsesAuthoritativeCacheBreakdown(t *testing.T) {
 		promptTokens: 1000, cachedPromptTokens: 400, cachedPromptTokensReported: true,
 		completionTokens: 100,
 	}, sessiontelemetry.TurnPricing{
-		Currency: "USD", PromptPer1M: 10, CachedInputPer1M: 1, CompletionPer1M: 20,
+		Currency: "USD", PromptPer1M: 10, CachedInputPer1M: extprocFloat64Ptr(1), CompletionPer1M: 20,
 	})
 	snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot("pinned", time.Now())
 	if !ok || snapshot.CumulativePromptTokens != 1000 || snapshot.CumulativeCachedTokens != 400 ||

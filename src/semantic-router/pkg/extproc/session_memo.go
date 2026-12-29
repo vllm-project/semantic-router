@@ -9,14 +9,15 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // A session memo is what the Router remembers of the replies it handed a
 // session's client, so that the client's later requests reach each provider as
 // that provider needs them: the provider ids behind short tool-call ids, and
-// the model that signed each block of reasoning. It is process memory, and
+// the model that signed each block of reasoning. It also keeps where the
+// session's requests belong when their histories do not say it, such as the
+// loop of each tool call (tool_loop_calls.go). It is process memory, and
 // with a shared learning state store (Redis) every entry is written there
 // too, so a request another Router serves reads what this one remembered.
 const (
@@ -25,9 +26,15 @@ const (
 	// first.
 	sessionMemoLimit = 1 << 16
 	sessionMemoBytes = 64 << 20
-	// sessionMemoTTLWithoutIdleTimeout keeps the entries of sessions that
-	// never idle out, as protection with idle_timeout_seconds: 0 holds them.
-	sessionMemoTTLWithoutIdleTimeout = 24 * time.Hour
+	// sessionMemoMinTTL keeps an entry for a day after its last use at least.
+	// A tool can run for hours, or wait overnight for a person to approve it,
+	// and the loop it belongs to then needs what the Router remembers of the
+	// call. A client also sends its history for as long as it keeps the
+	// conversation, which people leave overnight.
+	sessionMemoMinTTL = 24 * time.Hour
+	// sessionMemoRewrite is how soon an entry the shared store failed to take
+	// is written there again: until then no other Router knows it.
+	sessionMemoRewrite = time.Minute
 )
 
 type sessionMemoKey struct {
@@ -40,6 +47,9 @@ type sessionMemoEntry struct {
 	value   string // what the Router keeps for it
 	model   string // the model whose reply carried it
 	expires time.Time
+	// since is when a Router remembered the value: this one, or the one that
+	// wrote it to the shared state store.
+	since time.Time
 	// shared is when the shared state store last took the entry's copy or
 	// kept it for another ttl. A renewal counts from when it is queued, and
 	// keepAgain takes that back when the store fails it.
@@ -47,6 +57,9 @@ type sessionMemoEntry struct {
 	// absent marks a key the shared state store has nothing for. Only getHeld
 	// leaves one.
 	absent bool
+	// unwritten marks an entry whose write the shared state store failed, so a
+	// miss there says nothing about it.
+	unwritten bool
 }
 
 func (entry *sessionMemoEntry) size() int {
@@ -84,17 +97,22 @@ func newSessionMemo(name string, limit, budget int) *sessionMemo {
 type sharedSessionMemo struct {
 	Value string `json:"v"`
 	Model string `json:"m,omitempty"`
+	// Since is when the Router that wrote it remembered it, in Unix
+	// microseconds.
+	Since int64 `json:"t,omitempty"`
 }
 
 func (key sessionMemoKey) shared() string {
 	return key.scope + "\x00" + key.id
 }
 
-// put remembers value for key, here and in the shared state store.
+// put remembers value for key, here and in the shared state store. When the
+// store fails the write, a later read of the entry has it written again.
 func (memo *sessionMemo) put(key sessionMemoKey, value, model string, ttl time.Duration, now time.Time) {
 	memo.putLocal(key, value, model, ttl, now)
-	if encoded, err := json.Marshal(sharedSessionMemo{Value: value, Model: model}); err == nil {
-		sessiontelemetry.PutSessionMemo(memo.name, key.shared(), encoded, ttl)
+	encoded, err := json.Marshal(sharedSessionMemo{Value: value, Model: model, Since: now.UnixMicro()})
+	if err == nil && sessiontelemetry.PutSessionMemo(memo.name, key.shared(), encoded, ttl) {
+		memo.keepAgain(sessionMemoRenewal{entry: sessionMemoEntry{key: key, unwritten: true}, ttl: ttl, at: now})
 	}
 }
 
@@ -112,13 +130,14 @@ func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, 
 			return
 		}
 		memo.bytes -= entry.size()
-		entry.value, entry.model, entry.expires, entry.shared, entry.absent = value, model, now.Add(ttl), now, false
+		entry.value, entry.model, entry.absent, entry.unwritten = value, model, false, false
+		entry.expires, entry.since, entry.shared = now.Add(ttl), now, now
 		memo.bytes += entry.size()
 		memo.order.MoveToFront(element)
 	} else if expected != "" {
 		return
 	} else {
-		entry := &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl), shared: now}
+		entry := &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl), since: now, shared: now}
 		memo.entries[key] = memo.order.PushFront(entry)
 		memo.bytes += entry.size()
 	}
@@ -172,8 +191,18 @@ func (memo *sessionMemo) lookup(key sessionMemoKey, ttl time.Duration, now time.
 	if !found || json.Unmarshal(encoded, &shared) != nil {
 		return sessionMemoEntry{}, false, answered
 	}
+	return memo.putShared(key, shared, ttl, now), true, true
+}
+
+// putShared keeps an entry of the shared state store here too, and returns it.
+func (memo *sessionMemo) putShared(key sessionMemoKey, shared sharedSessionMemo, ttl time.Duration, now time.Time) sessionMemoEntry {
 	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
-	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true, true
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	if element, ok := memo.entries[key]; ok && shared.Since > 0 {
+		element.Value.(*sessionMemoEntry).since = time.UnixMicro(shared.Since)
+	}
+	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}
 }
 
 // putAbsent remembers here that the shared state store has nothing for key,
@@ -200,7 +229,8 @@ func (memo *sessionMemo) keepShared(entry sessionMemoEntry, ttl time.Duration, n
 	if !ok || now.Sub(element.Value.(*sessionMemoEntry).shared) < ttl/2 {
 		return // dropped, or another request of the session was first
 	}
-	element.Value.(*sessionMemoEntry).shared = now
+	stored := element.Value.(*sessionMemoEntry)
+	stored.shared, stored.unwritten = now, false
 	memo.due = append(memo.due, sessionMemoRenewal{entry: entry, ttl: ttl, at: now})
 	if !memo.keeping {
 		memo.keeping = true
@@ -220,17 +250,24 @@ func (memo *sessionMemo) keepDue() {
 		next := memo.due[0]
 		memo.due = memo.due[1:]
 		memo.mu.Unlock()
-		encoded, err := json.Marshal(sharedSessionMemo{Value: next.entry.value, Model: next.entry.model})
-		if err == nil && sessiontelemetry.KeepSessionMemo(memo.name, next.entry.key.shared(), encoded, next.ttl) {
+		if memo.keep(next.entry, next.ttl) {
 			memo.keepAgain(next)
 		}
 	}
 }
 
-// keepAgain makes a renewal the shared state store failed due again after an
-// eighth of the ttl. The store's copy has up to half a ttl left, so it gets
-// three more tries before it runs out, and a store that stays down is not
-// asked for every key of a long history at every request.
+// keep has the shared state store keep its copy of entry for another ttl, or
+// take the entry when it has none. failed is as KeepSessionMemo reports it.
+func (memo *sessionMemo) keep(entry sessionMemoEntry, ttl time.Duration) (failed bool) {
+	encoded, err := json.Marshal(sharedSessionMemo{Value: entry.value, Model: entry.model, Since: entry.since.UnixMicro()})
+	return err == nil && sessiontelemetry.KeepSessionMemo(memo.name, entry.key.shared(), encoded, entry.since, ttl)
+}
+
+// keepAgain makes a write or renewal the shared state store failed due again:
+// a renewal after an eighth of the ttl, since the store's copy has up to half a
+// ttl left and so gets three more tries before it runs out, and a first write
+// after sessionMemoRewrite. A store that stays down is not asked for every key
+// of a long history at every request.
 func (memo *sessionMemo) keepAgain(failed sessionMemoRenewal) {
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
@@ -240,7 +277,12 @@ func (memo *sessionMemo) keepAgain(failed sessionMemoRenewal) {
 	}
 	// An entry written since then has a newer copy in the store.
 	if entry := element.Value.(*sessionMemoEntry); entry.shared.Equal(failed.at) {
-		entry.shared = failed.at.Add(failed.ttl/8 - failed.ttl/2)
+		again := failed.ttl / 8
+		if failed.entry.unwritten {
+			again = min(again, sessionMemoRewrite)
+		}
+		entry.shared = failed.at.Add(again - failed.ttl/2)
+		entry.unwritten = failed.entry.unwritten
 	}
 }
 
@@ -263,16 +305,29 @@ func (memo *sessionMemo) getLatest(key sessionMemoKey, ttl time.Duration, now ti
 	if !found {
 		return sessionMemoEntry{}, false
 	}
-	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
-	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
+	return memo.putShared(key, shared, ttl, now), true
 }
+
+// storedFirst has getLatest return the shared state store's entry when there
+// is one, for a memo whose entry another Router may change. This Router's own
+// stands in for an entry the store does not have or cannot give.
+func storedFirst(string, string) bool { return false }
 
 // getStored returns the entry for key as the shared state store holds it, for
 // a memo whose entry another Router may change or drop: when a store answers,
-// its entry is the memo's, and its miss forgets this Router's copy too. Only
-// without a store's answer does this Router read its own copy.
+// its entry is the memo's, and its miss forgets this Router's copy too. A copy
+// whose write the store failed is first written again, unless another Router
+// stored or dropped the entry since. Only without a store's answer does this
+// Router read its own copy.
 func (memo *sessionMemo) getStored(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
 	encoded, found, answered := sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
+	if answered && !found {
+		if local, ok := memo.peekLocal(key, now); ok && local.unwritten {
+			if answered = !memo.keep(local, ttl); answered {
+				encoded, found, answered = sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
+			}
+		}
+	}
 	if !answered {
 		return memo.getLocal(key, ttl, now)
 	}
@@ -281,8 +336,7 @@ func (memo *sessionMemo) getStored(key sessionMemoKey, ttl time.Duration, now ti
 		memo.dropLocal(key)
 		return sessionMemoEntry{}, false
 	}
-	memo.putLocal(key, shared.Value, shared.Model, ttl, now)
-	return sessionMemoEntry{key: key, value: shared.Value, model: shared.Model, expires: now.Add(ttl)}, true
+	return memo.putShared(key, shared, ttl, now), true
 }
 
 func (memo *sessionMemo) getLocal(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
@@ -321,17 +375,24 @@ func (memo *sessionMemo) peekLocal(key sessionMemoKey, now time.Time) (sessionMe
 
 // drop forgets the entry for key, here and in the shared state store.
 func (memo *sessionMemo) drop(key sessionMemoKey) {
-	memo.dropLocal(key)
-	sessiontelemetry.DropSessionMemo(memo.name, key.shared())
+	since, ok := memo.dropLocal(key)
+	if !ok {
+		since = time.Now()
+	}
+	sessiontelemetry.DropSessionMemo(memo.name, key.shared(), since)
 }
 
-// dropLocal forgets this Router's entry for key.
-func (memo *sessionMemo) dropLocal(key sessionMemoKey) {
+// dropLocal forgets this Router's entry for key, and returns when it was
+// remembered.
+func (memo *sessionMemo) dropLocal(key sessionMemoKey) (since time.Time, ok bool) {
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
-	if element, ok := memo.entries[key]; ok {
-		memo.remove(element)
+	element, ok := memo.entries[key]
+	if !ok {
+		return time.Time{}, false
 	}
+	memo.remove(element)
+	return element.Value.(*sessionMemoEntry).since, true
 }
 
 func (memo *sessionMemo) remove(element *list.Element) {
@@ -366,15 +427,13 @@ func newestReply(messages []llmprotocol.Message) int {
 	return index
 }
 
-// sessionMemoTTL is how long a session keeps an entry unused: protection's
-// idle timeout, the time a session's state lives.
+// sessionMemoTTL is how long a session keeps an entry unused: a day, as its
+// protection state lives, or protection's idle timeout when that is longer.
+// The idle timeout says when a session's next instruction weighs its model
+// anew, not when its loops are over.
 func (r *OpenAIRouter) sessionMemoTTL() time.Duration {
-	seconds := selection.DefaultSessionAwareConfig().IdleTimeoutSeconds
-	if r != nil && r.Config != nil && r.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds != nil {
-		seconds = *r.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds
+	if r == nil || r.Config == nil || r.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds == nil {
+		return sessionMemoMinTTL
 	}
-	if seconds <= 0 {
-		return sessionMemoTTLWithoutIdleTimeout
-	}
-	return time.Duration(seconds) * time.Second
+	return max(sessionMemoMinTTL, time.Duration(*r.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds)*time.Second)
 }

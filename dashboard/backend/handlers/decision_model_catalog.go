@@ -44,6 +44,7 @@ type catalogSystemOne struct {
 	hash        [sha256.Size]byte
 	deployments []decisionModelDeployment
 	catalog     map[string]routerconfig.ModelDeployment
+	models      map[string]string
 	remote      *modelservice.RemoteSystemOne
 	// unknown names the fields of a newer Router's config this build does
 	// not know, which the catalog was read without.
@@ -130,7 +131,7 @@ func (c *catalogSystemOne) load(configPath string) ([]decisionModelDeployment, *
 	if c.remote != nil {
 		_ = c.remote.Close()
 	}
-	c.loaded, c.hash, c.deployments, c.remote, c.err = true, hash, nil, nil, nil
+	c.loaded, c.hash, c.deployments, c.models, c.remote, c.err = true, hash, nil, nil, nil, nil
 	readable, unknown := readableRouterConfig(data)
 	c.unknown = unknown
 	cfg, err := routerconfig.ParseGlobalYAMLBytesWithoutEnvExpansion(readable)
@@ -140,9 +141,13 @@ func (c *catalogSystemOne) load(configPath string) ([]decisionModelDeployment, *
 	}
 	c.deployments = catalogSystemOneDeployments(cfg)
 	c.catalog = map[string]routerconfig.ModelDeployment{}
+	c.models = map[string]string{}
 	for name, deployment := range cfg.ModelDeployments {
 		if deployment.IsSystemOne() {
 			c.catalog[name] = deployment
+		}
+		if name != "" && deployment.Model != "" {
+			c.models[name] = deployment.Model
 		}
 	}
 	if len(c.deployments) > 0 {
@@ -165,6 +170,16 @@ func (c *catalogSystemOne) catalogDeployments() map[string]routerconfig.ModelDep
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.catalog
+}
+
+// configuredModels maps every configured deployment alias with a served model
+// (both external System One and attached model_runtime deployments) to its
+// model name.
+func (c *catalogSystemOne) configuredModels(configPath string) map[string]string {
+	_, _, _ = c.load(configPath)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.models
 }
 
 func catalogSystemOneDeployments(cfg *routerconfig.RouterConfig) []decisionModelDeployment {
