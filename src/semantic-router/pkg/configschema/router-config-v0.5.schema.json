@@ -1091,6 +1091,9 @@
         "description": {
           "type": "string"
         },
+        "session_namespace": {
+          "type": "string"
+        },
         "model_bindings": {
           "additionalProperties": {
             "oneOf": [

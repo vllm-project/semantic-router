@@ -64,7 +64,8 @@ type CacheSwitchEconomics struct {
 	Currency      string
 
 	// CachedPrefixTokens is what the current model's cache holds after the
-	// receipt: its cache reads plus its cache writes.
+	// receipt: its cache reads plus its cache writes, or the whole prompt when
+	// the backend reports reads only.
 	CachedPrefixTokens   int
 	CacheAgeSeconds      float64
 	CacheTTLSeconds      float64
@@ -72,7 +73,8 @@ type CacheSwitchEconomics struct {
 	RemainingTurnsSource string
 
 	// CurrentTurnCost and ProposedTurnCost price the receipt's turn on each
-	// model with its cache warm; RewriteCost is the proposed model's first
+	// model with its cache warm: the cached prefix read, not written, so a
+	// cold turn's one-off write is not counted once per remaining turn; RewriteCost is the proposed model's first
 	// request writing the prefix instead of reading it, and Saving is the
 	// turn-cost difference over the remaining turns.
 	CurrentTurnCost  float64
@@ -102,18 +104,35 @@ func EvaluateCacheSwitch(in CacheSwitchInput) CacheSwitchEconomics {
 		out.CacheTTLSeconds = math.Max(out.CacheTTLSeconds, oneHourCacheTTLSeconds)
 	}
 	out.Currency = current.Currency
-	out.CachedPrefixTokens = usage.CachedInputTokens + usage.CacheWriteTokens
+	warm := warmTurnUsage(in.Receipt)
+	out.CachedPrefixTokens = warm.CachedInputTokens
 	out.CacheAgeSeconds = math.Max(in.ReceiptAge.Seconds(), 0)
 	out.RemainingTurns, out.RemainingTurnsSource = float64(in.Config.DefaultRemainingTurns), CacheTurnsSourceDefault
 	if in.RemainingTurnsKnown {
 		out.RemainingTurns, out.RemainingTurnsSource = math.Max(in.RemainingTurns, 1), CacheTurnsSourcePrior
 	}
-	out.CurrentTurnCost = modelpricing.Cost(in.Receipt.Usage, current)
-	out.ProposedTurnCost = modelpricing.Cost(in.Receipt.Usage, proposed)
+	out.CurrentTurnCost = modelpricing.Cost(warm, current)
+	out.ProposedTurnCost = modelpricing.Cost(warm, proposed)
 	out.RewriteCost = float64(out.CachedPrefixTokens) * math.Max(writeRate-math.Max(proposed.CachedInputPer1M, 0), 0) / 1_000_000
 	out.Saving = out.RemainingTurns * (out.CurrentTurnCost - out.ProposedTurnCost)
 	out.Decision, out.Reason = cacheSwitchVerdict(out)
 	return out
+}
+
+// warmTurnUsage is the receipt's turn as the next turn on a warm cache sees
+// it: the same prompt and output, with the prefix the receipt left in the
+// cache read instead of written.
+func warmTurnUsage(receipt *modelpricing.Receipt) modelpricing.Usage {
+	usage := modelpricing.Normalize(receipt.Usage)
+	cached := usage.CachedInputTokens + usage.CacheWriteTokens
+	if receipt.CacheReadsOnly {
+		cached = usage.PromptTokens
+	}
+	return modelpricing.Usage{
+		PromptTokens:      usage.PromptTokens,
+		CachedInputTokens: cached,
+		CompletionTokens:  usage.CompletionTokens,
+	}
 }
 
 func cacheSwitchVerdict(e CacheSwitchEconomics) (string, string) {

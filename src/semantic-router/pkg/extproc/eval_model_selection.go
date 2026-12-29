@@ -256,6 +256,7 @@ func (r *OpenAIRouter) selectEvalCandidate(
 		Query:               input.Query,
 		DecisionName:        decision.Name,
 		RecipeName:          input.Recipe,
+		SessionScope:        requestContext.Routing.SessionScope(),
 		CategoryName:        input.Category,
 		CandidateModels:     decision.ModelRefs,
 		CandidateIterations: decision.CandidateIterations,

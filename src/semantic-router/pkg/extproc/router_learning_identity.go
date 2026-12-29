@@ -104,7 +104,7 @@ func (r *OpenAIRouter) resolveResponseThreadObservationKey(ctx *RequestContext) 
 	if class := protectionSideRequestClass(ctx); class != "" {
 		parts = append(parts, "class", class)
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), parts...)
+	return sessionKey(ctx, ctx.Routing.SessionScope(), parts...)
 }
 
 // codexConversationThread is the thread a Codex request names, which is its
