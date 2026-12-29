@@ -441,7 +441,6 @@ func (f *ResponseAPIFilter) buildInputItemsList(stored *responseapi.StoredRespon
 const (
 	sessionTrackingConversationPrefix = "respapi:conversation:"
 	sessionTrackingLineagePrefix      = "respapi:lineage:"
-	sessionTrackingStandalonePrefix   = "respapi:standalone:"
 )
 
 // determineSessionTrackingID computes the Router-internal correlation key
@@ -451,7 +450,9 @@ const (
 // be inferred from lineage.
 //
 // The lineage case (previous_response_id only, no explicit conversation_id)
-// keys on the chain root's response ID. This is best-effort: two independent
+// keys on the chain root's response ID, and a request that starts a chain on
+// that of its own response, the root of whatever continues it. This is
+// best-effort: two independent
 // previous_response_id-only continuations of the same parent (a lineage
 // fork) share this key today, which can borrow cache-warmth/model state
 // across branches that don't actually share generation history. Full branch
@@ -466,7 +467,7 @@ func determineSessionTrackingID(explicit string, history []*responseapi.StoredRe
 	if len(history) > 0 && history[0] != nil && history[0].ID != "" {
 		return sessionTrackingLineagePrefix + history[0].ID
 	}
-	return sessionTrackingStandalonePrefix + generatedResponseID
+	return sessionTrackingLineagePrefix + generatedResponseID
 }
 
 // createResponseAPIError creates an error response in OpenAI format.

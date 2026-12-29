@@ -8,31 +8,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
-// protectionSessionID is the session id protection keys on and the header it
-// came from: identity.headers.session when configured, else the session id
-// the request pins, else the session a supported harness sends. An OpenCode
-// subagent's call belongs to the session that spawned it unless the request
-// pins one in x-vsr-session-id. Antigravity, OpenClaw and DeepSeek Harness
-// name their session in the request body (harnessDeclaredSession), so no
-// header carries it.
-func protectionSessionID(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string) {
-	if cfg.HeaderName("session") == "" {
-		if sessionID, header := pinnedSessionID(ctx); sessionID != "" {
-			if parent, _, _ := openCodeSubagentSessions(ctx); parent != "" && header != headers.VSRSessionID {
-				return parent, headers.XParentSessionID
-			}
-			return sessionID, header
-		}
-		if sessionID := harnessDeclaredSession(ctx); sessionID != "" {
-			return sessionID, ""
-		}
-		if sessionID, header := harnessHeaderSession(ctx); sessionID != "" {
-			return sessionID, header
-		}
-	}
-	return protectionIdentityHeader(ctx, cfg, "session", ctx.AgentTurn.SessionID)
-}
-
 // harnessDeclaredSession is the session a harness names in the request body
 // rather than in a header: the conversation Antigravity names in its system
 // prompt, or the session OpenClaw, and DeepSeek Harness with the provider
@@ -98,7 +73,7 @@ func (r *OpenAIRouter) resolveResponseThreadObservationKey(ctx *RequestContext) 
 	if cfg.HeaderName("agent") == "" {
 		return ""
 	}
-	sessionID, _ := protectionSessionID(ctx, cfg)
+	sessionID, _ := namedSession(ctx, cfg)
 	threadID, _ := protectionIdentityHeader(ctx, cfg, "agent", "")
 	parts := []string{sessionID, threadID}
 	if class := protectionSideRequestClass(ctx); class != "" {
