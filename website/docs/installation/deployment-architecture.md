@@ -126,6 +126,48 @@ routing configuration it activates.
   [Backend Target Compatibility](backend-target-compatibility) instead of
   being lost.
 
+## Update a standalone backend through IntelligentPool
+
+With `global.router.config_source: kubernetes` and a standalone Router, put
+an HTTP model Service reference in `IntelligentPool.spec.models`. The Service
+must be in the pool's namespace. The `IntelligentRoute` decision refers to the
+model by `name`.
+
+```yaml
+apiVersion: vllm.ai/v1alpha1
+kind: IntelligentPool
+metadata:
+  name: inference
+spec:
+  defaultModel: qwen
+  models:
+    - name: qwen
+      providerModelId: root/qwen3-0.6b-full
+      backend:
+        type: service
+        service:
+          name: qwen-workload
+          port: 8000
+```
+
+`providerModelId` defaults to the model's `name` and supplies the model ID
+sent to the Service. A pool entry without a `backend` continues to use
+static transport configuration. If both the pool and the static config declare
+the transport for the same model, the Router rejects the candidate, even if
+the targets match.
+
+After updating the pool or route, check the `Ready` condition for the current
+generation and send a request to verify delivery. To remove a backend, first
+update any affected route and default model references, wait for that
+generation to activate, and then remove the pool backend. A running Router
+keeps serving its previous configuration if validation or activation fails.
+Service deletion and endpoint health are handled as upstream availability
+issues. A Ready configuration does not guarantee Service availability.
+
+Upgrade the installed IntelligentPool CRD before applying the new fields.
+Helm upgrades do not automatically update CRDs in the chart's `crds/`
+directory.
+
 ## API versioning, compatibility, and deprecation
 
 - **CRDs are alpha.** Both families publish a single version, `v1alpha1`,

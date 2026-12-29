@@ -61,6 +61,7 @@ type Reconciler struct {
 // ReconcilerConfig holds configuration for the reconciler
 type ReconcilerConfig struct {
 	Namespace      string
+	GatewayMode    config.GatewayMode
 	Kubeconfig     string // Optional: if empty, uses in-cluster config
 	StaticConfig   *config.RouterConfig
 	OnConfigUpdate func(context.Context, *config.RouterConfig) error
@@ -112,7 +113,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 		scheme:         scheme,
 		runtimeManager: mgr,
 		namespace:      cfg.Namespace,
-		converter:      NewCRDConverter(),
+		converter:      &CRDConverter{gatewayMode: cfg.GatewayMode, serviceDNSSuffix: serviceDNSSuffix()},
 		staticConfig:   cfg.StaticConfig,
 		onConfigUpdate: cfg.OnConfigUpdate,
 	}
@@ -312,6 +313,13 @@ func (r *Reconciler) validateAndUpdate(ctx context.Context, pool *v1alpha1.Intel
 	canonicalCfg, err := r.converter.Convert(pool, route, &canonicalBase)
 	if err != nil {
 		return r.rejectInvalidCandidate(ctx, pool, route, fmt.Errorf("failed to convert CRDs to canonical config: %w", err))
+	}
+
+	r.mu.RLock()
+	previousPool := r.lastPool
+	r.mu.RUnlock()
+	if err = validateRemovedPoolBackends(previousPool, canonicalCfg); err != nil {
+		return r.rejectInvalidCandidate(ctx, pool, route, err)
 	}
 
 	canonicalBytes, err := yamlv3.Marshal(canonicalCfg)

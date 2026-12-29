@@ -415,7 +415,7 @@ func runRouterServing(
 	}
 	if cfg.ConfigSource == config.ConfigSourceKubernetes {
 		components = append(components, func(ctx context.Context) error {
-			return startKubernetesController(ctx, cfg, opts.kubeconfig, opts.namespace, routerServer, startupWriter)
+			return startKubernetesController(ctx, cfg, opts.kubeconfig, opts.namespace, opts.gateway, routerServer, startupWriter)
 		})
 	}
 	lifecycle := startServingComponents(ctx, components...)
@@ -487,6 +487,7 @@ func startKubernetesController(
 	staticConfig *config.RouterConfig,
 	kubeconfig,
 	namespace string,
+	gatewayMode config.GatewayMode,
 	routerServer *extproc.Server,
 	startupWriter startupstatus.StatusWriter,
 ) error {
@@ -498,6 +499,7 @@ func startKubernetesController(
 	activated := false
 	controller, err := k8s.NewController(k8s.ControllerConfig{
 		Namespace:    namespace,
+		GatewayMode:  gatewayMode,
 		Kubeconfig:   kubeconfig,
 		StaticConfig: staticConfig,
 		OnConfigUpdate: func(updateCtx context.Context, newConfig *config.RouterConfig) error {
