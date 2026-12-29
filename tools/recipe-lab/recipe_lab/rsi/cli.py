@@ -63,6 +63,8 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
 
     from recipe_lab.rsi.live.backend import NotEnoughReplay
 
+    path = Path(args.intent)
+    seen, started = path.stat().st_mtime, _load_intent(path)
     try:
         _print(orch.ensure_bootstrap())
     except WorkdirBusy as e:
@@ -80,17 +82,15 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
         "dir": Path(args.workdir),
     }
     rounds = itertools.count() if args.forever else range(args.rounds)
-    path = Path(args.intent)
-    seen = path.stat().st_mtime
-    _loaded(orch)
     for i in rounds:
-        if path.stat().st_mtime != seen:
-            seen = path.stat().st_mtime
-            try:
-                _print(_reload_intent(orch, _load_intent(path)))
-            except (SystemExit, ValueError, yaml.YAMLError) as e:
-                # a half-written or broken intent keeps the one the loop runs
-                _print({"intent": "not reloaded", "detail": str(e)})
+        try:
+            saved = path.stat().st_mtime
+            if saved != seen:
+                seen = saved
+                _print(_reload_intent(orch, _load_intent(path), started))
+        except (SystemExit, Exception) as e:
+            # a missing, half-written or broken intent keeps the one the loop runs
+            _print({"intent": "not reloaded", "detail": f"{type(e).__name__}: {e}"})
         try:
             res = orch.run_once().to_dict()
         except NotEnoughReplay as e:
@@ -122,22 +122,16 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
     return 0
 
 
-def _reload_intent(orch: RSIOrchestrator, new: IntentSpec) -> dict:
-    """Take what the saved intent changed into the running loop."""
+def _reload_intent(orch: RSIOrchestrator, new: IntentSpec, started: IntentSpec) -> dict:
+    """Take what the saved intent changed into the running loop. started is the
+    file as the loop first read it, since building the loop fills in models."""
     old = orch.intent
     orch.intent = dataclasses.replace(old, **{f: getattr(new, f) for f in RELOADED})
     out: dict = {"intent": "reloaded", "autonomy": orch.intent.autonomy.value}
-    changed = [f for f in RESTART if getattr(new, f) != getattr(_loaded(orch), f)]
+    changed = [f for f in RESTART if getattr(new, f) != getattr(started, f)]
     if changed:
         out["restart_needed"] = f"{', '.join(changed)} changed; they apply on a restart"
     return out
-
-
-def _loaded(orch: RSIOrchestrator) -> IntentSpec:
-    """The intent the loop was built with, which RESTART compares with."""
-    if not hasattr(orch, "_built_intent"):
-        orch._built_intent = orch.intent  # type: ignore[attr-defined]
-    return orch._built_intent  # type: ignore[attr-defined]
 
 
 def _persist_autonomy(path: Path, mode: str) -> None:

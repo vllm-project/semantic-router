@@ -91,11 +91,11 @@ python -m recipe_lab.rsi.cli autotune \
 # intent or `set-autonomy` (which writes its mode into the file, dropping YAML
 # comments) applies on the next round. Runtime bindings, the inventory,
 # redlines and proposers apply on a restart, which the loop says, and a file
-# that does not parse leaves the running intent as it was. Shadow days count
-# the time since shadowing first passed, and the daily promotion limit counts
-# the UTC day's promotions in the ledger, from every process. One process works
-# in a workdir at a time: a second, such as Run Once beside the loop, gets
-# status busy.
+# that is missing or broken leaves the running intent as it was. Shadow days
+# count the time since shadowing first passed, and the daily promotion limit
+# counts the UTC day's promotions in the ledger, from every process. One
+# process works in a workdir at a time: a second, such as Run Once beside the
+# loop, gets status busy.
 
 # 4. Roll back to the previous active version at any time
 python -m recipe_lab.rsi.cli rollback \

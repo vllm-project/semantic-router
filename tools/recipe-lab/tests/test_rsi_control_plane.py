@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
+import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -251,11 +254,12 @@ def test_a_running_loop_takes_the_saved_intent(tmp_path: Path):
     path = tmp_path / "intent.yaml"
     path.write_text(yaml.safe_dump(orch.intent.to_dict()))
     _persist_autonomy(path, "shadow")
+    started = orch.intent
     saved = IntentSpec.from_mapping(yaml.safe_load(path.read_text()))
-    out = _reload_intent(orch, saved)
+    out = _reload_intent(orch, saved, started)
     assert orch.intent.autonomy == AutonomyMode.SHADOW and "restart_needed" not in out
     saved.runtime_bindings = {"router_mgmt_url": "http://other:8080"}
-    assert "restart_needed" in _reload_intent(orch, saved)
+    assert "restart_needed" in _reload_intent(orch, saved, started)
 
 
 def test_promotions_another_process_made_count_today(tmp_path: Path):
@@ -277,14 +281,53 @@ def test_an_older_shadow_state_keeps_its_days(tmp_path: Path):
     assert orch.graduation_state.shadow_since
 
 
-def test_a_reload_names_what_needs_a_restart_and_survives_a_broken_file(tmp_path):
+def test_a_reload_names_what_needs_a_restart(tmp_path):
     from recipe_lab.rsi.cli import _persist_autonomy, _reload_intent
 
     orch = _promoting(tmp_path)
     changed = IntentSpec.from_mapping(orch.intent.to_dict())
     changed.redlines.never_route = ["qwen/32b"]
-    assert "redlines" in _reload_intent(orch, changed)["restart_needed"]
+    out = _reload_intent(orch, changed, orch.intent)
+    assert "redlines" in out["restart_needed"]
     path = tmp_path / "intent.yaml"
     path.write_text("metadata: {name: t}\nspec:\n  autonomy:\n")
     _persist_autonomy(path, "canary")
     assert yaml.safe_load(path.read_text())["spec"]["autonomy"] == {"mode": "canary"}
+
+
+def test_autotune_outlives_a_broken_intent_and_asks_for_no_needless_restart(
+    tmp_path, monkeypatch, capsys
+):
+    """The intent the Dashboard writes has a base config and no models. The loop
+    fills them in, which is no change to the file."""
+    from recipe_lab.rsi.cli import main
+
+    base = tmp_path / "base.yaml"
+    base.write_text(yaml.safe_dump({"providers": {"models": [{"name": "small"}]}}))
+    intent = {
+        "metadata": {"name": "t"},
+        "spec": {"runtime_bindings": {"base_config": str(base)}, "autonomy": "canary"},
+    }
+    broken = yaml.safe_dump(intent)
+    intent["spec"]["autonomy"] = {"mode": "shadow"}
+    good = yaml.safe_dump(intent)
+    path = tmp_path / "intent.yaml"
+    path.write_text(good)
+    saves = iter([broken, None, good, good])
+
+    def round_then_save(orch):
+        text = next(saves)
+        path.unlink(missing_ok=True)
+        if text:
+            path.write_text(text)
+            os.utime(path, (0, next(clock)))
+        return SimpleNamespace(to_dict=lambda: {"status": "shadowed"})
+
+    clock = itertools.count(1)
+    monkeypatch.setattr(RSIOrchestrator, "ensure_bootstrap", lambda self: {})
+    monkeypatch.setattr(RSIOrchestrator, "run_once", round_then_save)
+    argv = ["autotune", "--intent", str(path), "--workdir", str(tmp_path / "rsi")]
+    assert main([*argv, "--rounds", "4"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("not reloaded") == 2
+    assert out.count('"reloaded"') == 1 and "restart_needed" not in out
