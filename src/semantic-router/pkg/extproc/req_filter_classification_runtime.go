@@ -117,10 +117,12 @@ func decisionChoice(ctx *RequestContext, candidates []config.Decision) *classifi
 	return choice
 }
 
-// responseStageInput is what the request gives its response-stage rules.
+// responseStageInput is what the request gives its response-stage rules. The
+// answer goes on from the instruction and from what the harness wrote after it.
 func responseStageInput(signalInput signalEvaluationInput) classification.ResponseInput {
+	answered := append([]string{signalInput.currentUserText}, signalInput.requestFacts.RoutingInput.Harness...)
 	return classification.ResponseInput{
-		Request: signalInput.currentUserText, PriorUserMessages: signalInput.priorUserMessages,
+		Request: strings.Join(answered, "\n\n"), PriorUserMessages: signalInput.priorUserMessages,
 		Turns: signalInput.requestFacts.Turns, ToolResultTexts: signalInput.toolResultTexts,
 		ToolResultsIncomplete: signalInput.toolResultScanIncomplete,
 		Images:                signalInput.requestFacts.Images, Videos: signalInput.requestFacts.Videos,

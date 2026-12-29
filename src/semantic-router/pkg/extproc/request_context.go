@@ -121,8 +121,9 @@ type RequestContext struct {
 	RequestModel      string
 	RequestQuery      string
 	CacheRequestModel string
-	// RoutingInput records what global.router.routing_input changed in this
-	// request; UserContent holds the routing text it selected.
+	// RoutingInput records what the routing text of this request leaves out,
+	// as the agent's harness wrote it or global.router.routing_input names it;
+	// UserContent holds that text.
 	RoutingInput routinginput.Outcome
 	// CacheQuery is the semantic-cache lookup key (may include user scope); empty means fall back to RequestQuery.
 	CacheQuery                    string
