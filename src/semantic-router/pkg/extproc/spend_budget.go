@@ -180,13 +180,8 @@ func (r *OpenAIRouter) reserveDispatchSpend(ctx *RequestContext, model string, r
 		}
 		spend.add(0, 1)
 	}
-	more := estimate
-	if spend.refusedHold != nil {
-		more = max(estimate-spend.refusedHold.Estimate(), 0)
-	}
-	hold, refusal := spendbudget.Process().Reserve(spend.limits, more)
+	hold, refusal := spend.reserve(estimate)
 	if refusal != nil {
-		refusal.Estimate = estimate
 		return spend.refused(refusal)
 	}
 	spend.hold, spend.estimate = hold, estimate
@@ -428,6 +423,15 @@ func (s *requestSpend) settle(actual float64, settlement string) {
 	}
 	s.report.Settlement = settlement
 	s.updateReport(status)
+}
+
+// reserve takes estimate from the request's budgets, or what it may cost
+// beyond the refused call the request pays for unless this one answers.
+func (s *requestSpend) reserve(estimate float64) (*spendbudget.Hold, *spendbudget.Refusal) {
+	if s.refusedHold != nil {
+		return spendbudget.Process().ReserveBeyond(s.refusedHold, estimate)
+	}
+	return spendbudget.Process().Reserve(s.limits, estimate)
 }
 
 // setRefusedAside keeps the reservation of the request's refused call while

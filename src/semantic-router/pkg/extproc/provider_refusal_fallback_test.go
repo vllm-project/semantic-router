@@ -317,6 +317,31 @@ func TestAnAnswerInPlaceOfARefusalIsChargedAlone(t *testing.T) {
 	}
 }
 
+// The refused call's reservation is room for a retry that costs no more, also
+// when it took the last of the budget.
+func TestARefusalsReservationIsRoomForItsRetry(t *testing.T) {
+	for _, models := range []string{"{model: refuse-msg}, {model: other-chat}", "{model: fail-msg}, {model: refuse-msg}, {model: other-chat}"} {
+		for _, price := range []int{500, 1000} {
+			eachDeployment(t, func(t *testing.T, h *servedModelHarness) {
+				ask := func(onRefusal string) servedCall {
+					for index := range h.router.Config.Decisions {
+						h.router.Config.Decisions[index].OnRefusal = onRefusal
+					}
+					return h.send(t, "/v1/messages", messagesBody(t, false, agentUserText("REFUSEDFALLBACK explain the check")), newSession())
+				}
+				refused := ask(config.OnRefusalPass).record.CostAccounting.Budget
+				h.router.Config.Budgets.Run.Limit = refused.Estimate
+				call := ask(config.OnRefusalSwitchVendor)
+				require.Contains(t, string(call.body), "ok from chat-only")
+				budget := call.record.CostAccounting.Budget
+				require.NotNil(t, budget.Charged)
+				require.InDelta(t, *call.record.ActualCost, *budget.Charged, 1e-9)
+				require.InDelta(t, refused.Estimate-*budget.Charged, budget.Remaining, 1e-9, "a reservation outlived its call")
+			}, withRefusedFallback(models, switchVendor), withRunBudget(price))
+		}
+	}
+}
+
 // chainBreaker is the circuit breaker h's fallback asks.
 func chainBreaker(h *servedModelHarness) *fallback.BackendCircuitBreaker {
 	if recipe := h.router.RecipeFallbackOrchestrators["agent"]; recipe != nil {
