@@ -20,20 +20,32 @@ var ErrMemoryUpdateConflict = errors.New("memory update conflict")
 
 var errMilvusUpdateUnconfirmed = errors.New("milvus memory upsert outcome unknown")
 
-// Key the claims collection by the physical collection ID so aliases share
-// the same claims. Keep these short-lived rows out of memory searches.
-func (m *MilvusStore) ensureUpdateClaims(ctx context.Context) error {
-	if m.updateClaims != "" {
-		return nil
-	}
+func milvusUpdateClaimsName(collectionID int64) string {
+	return fmt.Sprintf("sr_memory_updates_%d", collectionID)
+}
+
+// Resolve the alias once per Update under mutationMu. The same description
+// supplies the physical name for both row operations and the ID for claims.
+// Only cache initialization of the claims collection, never the alias binding.
+func (m *MilvusStore) prepareUpdate(ctx context.Context) (string, error) {
 	collection, err := m.client.DescribeCollection(ctx, m.collectionName)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if collection == nil || collection.ID <= 0 {
-		return fmt.Errorf("missing Milvus collection ID for %q", m.collectionName)
+	if collection == nil || collection.ID <= 0 || collection.Name == "" {
+		return "", fmt.Errorf("missing Milvus physical collection name or ID for %q", m.collectionName)
 	}
-	name := fmt.Sprintf("sr_memory_updates_%d", collection.ID)
+	name := milvusUpdateClaimsName(collection.ID)
+	if name != m.updateClaims {
+		if err := m.ensureUpdateClaims(ctx, name); err != nil {
+			return "", err
+		}
+		m.updateClaims = name
+	}
+	return collection.Name, nil
+}
+
+func (m *MilvusStore) ensureUpdateClaims(ctx context.Context, name string) error {
 	// Milvus 2.3 requires an indexed vector even for scalar-only queries.
 	// Repeating index creation also repairs interrupted initialization.
 	ensureIndex := func(ctx context.Context) error {
@@ -46,7 +58,7 @@ func (m *MilvusStore) ensureUpdateClaims(ctx context.Context) error {
 	create := func(ctx context.Context) error {
 		schema := entity.NewSchema().WithName(name).
 			WithField(entity.NewField().WithName("claim_id").WithDataType(entity.FieldTypeVarChar).WithMaxLength(36).WithIsPrimaryKey(true)).
-			WithField(entity.NewField().WithName("memory_id").WithDataType(entity.FieldTypeVarChar).WithMaxLength(64)).
+			WithField(entity.NewField().WithName("memory_id").WithDataType(entity.FieldTypeVarChar).WithMaxLength(milvusMemoryIDMaxLength)).
 			WithField(entity.NewField().WithName("vector").WithDataType(entity.FieldTypeFloatVector).WithDim(2))
 		// An expired claim would allow a paused writer to overwrite its successor.
 		if err := m.client.CreateCollection(ctx, schema, 1, client.WithCollectionProperty("collection.ttl.seconds", "0")); err != nil {
@@ -54,11 +66,7 @@ func (m *MilvusStore) ensureUpdateClaims(ctx context.Context) error {
 		}
 		return ensureIndex(ctx)
 	}
-	if err := milvuslifecycle.EnsureCollectionLoadedWithHooksRetry(ctx, m.client, name, create, ensureIndex, milvuslifecycle.CollectionRetryOptions{}); err != nil {
-		return err
-	}
-	m.updateClaims = name
-	return nil
+	return milvuslifecycle.EnsureCollectionLoadedWithHooksRetry(ctx, m.client, name, create, ensureIndex, milvuslifecycle.CollectionRetryOptions{})
 }
 
 func newMilvusUpdateClaim() *entity.ColumnVarChar {

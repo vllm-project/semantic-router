@@ -195,7 +195,10 @@ collection schema, embedding model, and dimension with the backup.
 
 ## Router Memory updates across replicas
 
-On the first `MilvusStore.Update`, the Router creates or loads a separate
+Each `MilvusStore.Update` resolves the configured collection name or alias
+once. The Router reads and writes the same physical collection even if the
+alias moves during the update. The next update follows the new binding.
+For each physical collection, the Router creates or loads a separate
 `sr_memory_updates_<collection ID>` collection in the same Milvus database.
 Give each writer permission to describe the memory collection and to create,
 index, load, insert, query and delete rows in the claims collection. Upgrade
@@ -206,6 +209,14 @@ record. If another claim is present, the caller receives
 `memory.ErrMemoryUpdateConflict` and can retry the original patch with backoff.
 Claims coordinate calls to `Update`. Direct Milvus writes and deletes from
 other replicas can still race with an update.
+
+The Router sends the merged row once. If the write times out or the reply
+is lost, the Router retains the claim because the write may still complete.
+Custom Go clients wrapping the Milvus SDK must implement
+`memory.MilvusUpdateWriter` to support single-attempt updates.
+For collections configured with session consistency, Router Memory uses
+strong reads so the writer can see its own changes. Other collection
+defaults are unchanged.
 
 Claims have no expiry because a paused writer could resume after a timeout.
 A crashed writer, an unconfirmed upsert, or a failed cleanup can leave a

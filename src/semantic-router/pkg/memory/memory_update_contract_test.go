@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/milvus-io/milvus-proto/go-api/v2/milvuspb"
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 	"github.com/stretchr/testify/require"
@@ -49,39 +50,82 @@ func TestMilvusUpdateContract(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = milvus.Close() })
 	collection := fmt.Sprintf("memory_update_%d", time.Now().UnixNano())
-	t.Cleanup(func() { _ = milvus.DropCollection(context.Background(), collection) })
-	store, err := NewMilvusStore(MilvusStoreOptions{
-		Client: milvus, CollectionName: collection, Enabled: true,
-		EmbeddingConfig: reinforcementEmbeddingConfig(),
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		if store.updateClaims != "" {
-			_ = milvus.DropCollection(context.Background(), store.updateClaims)
-		}
-	})
+	store := newMilvusContractStore(t, milvus, collection)
 	assertMemoryUpdateContract(t, store)
 	t.Run("overlapping replica updates", func(t *testing.T) {
 		assertMilvusReplicaUpdates(t, store, address)
 	})
+	t.Run("overlapping replica updates after alias change", func(t *testing.T) {
+		assertMilvusAliasUpdates(t, store, address)
+	})
+}
+
+func newMilvusContractStore(t *testing.T, milvus client.Client, name string) *MilvusStore {
+	t.Helper()
+	t.Cleanup(func() { _ = milvus.DropCollection(context.Background(), name) })
+	store, err := NewMilvusStore(MilvusStoreOptions{
+		Client: milvus, CollectionName: name, Enabled: true,
+		EmbeddingConfig: reinforcementEmbeddingConfig(),
+	})
+	require.NoError(t, err)
+	// An alias can move before cleanup. Track claims by physical collection
+	// even when only the alias subtest runs.
+	collection, err := milvus.DescribeCollection(t.Context(), name)
+	require.NoError(t, err)
+	claims := milvusUpdateClaimsName(collection.ID)
+	t.Cleanup(func() { _ = milvus.DropCollection(context.Background(), claims) })
+	return store
+}
+
+func assertMilvusAliasUpdates(t *testing.T, original *MilvusStore, address string) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	milvus := original.client
+	alias, replacement := original.collectionName+"_alias", original.collectionName+"_next"
+	newMilvusContractStore(t, milvus, replacement)
+	require.NoError(t, milvus.CreateAlias(ctx, original.collectionName, alias))
+	t.Cleanup(func() { _ = milvus.DropAlias(context.Background(), alias) })
+
+	// Rebind while embedding the new content, after the strong read and
+	// before the full-row write. The in-flight edit belongs to the old row.
+	cfg := reinforcementEmbeddingConfig()
+	provider, err := embedding.NewFuncProvider("switch-alias", cfg.Dimension, func(ctx context.Context, text string) ([]float32, error) {
+		if swapErr := milvus.AlterAlias(ctx, replacement, alias); swapErr != nil {
+			return nil, swapErr
+		}
+		return storageMemoryVectors().Embed(ctx, text)
+	})
+	require.NoError(t, err)
+	cfg.Provider = provider
+	warm, err := NewMilvusStore(MilvusStoreOptions{
+		Client: milvus, CollectionName: alias, Enabled: true, EmbeddingConfig: cfg,
+	})
+	require.NoError(t, err)
+	require.NoError(t, warm.Update(ctx, "memory-update", &Memory{Content: "before-swap"}))
+	got, err := original.get(ctx, original.collectionName, "memory-update", client.WithSearchQueryConsistencyLevel(entity.ClStrong))
+	require.NoError(t, err)
+	require.Equal(t, "before-swap", got.Content)
+
+	// The warm store must now contend with a fresh replica on the new target.
+	assertMilvusReplicaUpdates(t, warm, address)
 }
 
 // Pause the replacement after the read and merge, at the last possible point
 // before the RPC. Even a second read immediately before Upsert would be stale.
 type pausedMemoryUpsert struct {
-	client.Client
+	*client.GrpcClient
 	once    sync.Once
 	entered chan struct{}
 	resume  chan struct{}
 }
 
-func (c *pausedMemoryUpsert) Upsert(ctx context.Context, collection, partition string, cols ...entity.Column) (entity.Column, error) {
+func (c *pausedMemoryUpsert) UpsertOnce(ctx context.Context, collection string, cols ...entity.Column) (*milvuspb.MutationResult, error) {
 	c.once.Do(func() { close(c.entered) })
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-c.resume:
-		return c.Client.Upsert(ctx, collection, partition, cols...)
+		return sendMilvusUpsert(ctx, c.Service, collection, cols)
 	}
 }
 
@@ -91,7 +135,9 @@ func assertMilvusReplicaUpdates(t *testing.T, first *MilvusStore, address string
 	other, err := client.NewClient(ctx, client.Config{Address: address})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = other.Close() })
-	paused := &pausedMemoryUpsert{Client: other, entered: make(chan struct{}), resume: make(chan struct{})}
+	sdk, ok := other.(*client.GrpcClient)
+	require.True(t, ok)
+	paused := &pausedMemoryUpsert{GrpcClient: sdk, entered: make(chan struct{}), resume: make(chan struct{})}
 	second, err := NewMilvusStore(MilvusStoreOptions{
 		Client: paused, CollectionName: first.collectionName, Enabled: true,
 		EmbeddingConfig: reinforcementEmbeddingConfig(),
@@ -119,7 +165,7 @@ func assertMilvusReplicaUpdates(t *testing.T, first *MilvusStore, address string
 	require.ErrorIs(t, conflict, ErrMemoryUpdateConflict)
 	require.Equal(t, &Memory{ProjectID: "new-project"}, patch)
 	require.NoError(t, first.Update(ctx, id, patch))
-	got, err := first.get(ctx, id, client.WithSearchQueryConsistencyLevel(entity.ClStrong))
+	got, err := first.get(ctx, first.collectionName, id, client.WithSearchQueryConsistencyLevel(entity.ClStrong))
 	require.NoError(t, err)
 	require.Equal(t, "new-source", got.Source)
 	require.Equal(t, "new-project", got.ProjectID)

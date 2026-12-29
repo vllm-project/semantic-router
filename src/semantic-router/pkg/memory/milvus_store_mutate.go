@@ -39,7 +39,8 @@ func (m *MilvusStore) Update(ctx context.Context, id string, memory *Memory) (er
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = m.ensureUpdateClaims(ctx); err != nil {
+	collection, err := m.prepareUpdate(ctx)
+	if err != nil {
 		return fmt.Errorf("prepare Milvus memory update claims: %w", err)
 	}
 	claim := newMilvusUpdateClaim()
@@ -56,7 +57,7 @@ func (m *MilvusStore) Update(ctx context.Context, id string, memory *Memory) (er
 
 	// Upsert can insert a new row. Read with strong consistency so even a
 	// just-committed update or deletion is visible to this merge.
-	existing, err := m.get(ctx, id, client.WithSearchQueryConsistencyLevel(entity.ClStrong))
+	existing, err := m.get(ctx, collection, id, client.WithSearchQueryConsistencyLevel(entity.ClStrong))
 	if err != nil {
 		return err
 	}
@@ -64,7 +65,7 @@ func (m *MilvusStore) Update(ctx context.Context, id string, memory *Memory) (er
 	if err != nil {
 		return err
 	}
-	if err = m.upsert(ctx, merged); err != nil {
+	if err = m.upsert(ctx, collection, merged); err != nil {
 		return err
 	}
 	setMemoryUpdateResult(memory, merged)
@@ -194,6 +195,7 @@ func (m *MilvusStore) forgetByScopeWithQuery(ctx context.Context, scope MemorySc
 			[]string{},
 			filterExpr,
 			outputFields,
+			preserveMilvusSession,
 		)
 		return retryErr
 	})

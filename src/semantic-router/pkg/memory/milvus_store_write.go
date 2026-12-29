@@ -2,12 +2,15 @@ package memory
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	grpcretry "github.com/grpc-ecosystem/go-grpc-middleware/retry"
+	"github.com/milvus-io/milvus-proto/go-api/v2/milvuspb"
+	"github.com/milvus-io/milvus-sdk-go/v2/client"
+	"github.com/milvus-io/milvus-sdk-go/v2/entity"
+	"github.com/milvus-io/milvus-sdk-go/v2/merr"
+	"google.golang.org/grpc"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
@@ -72,7 +75,7 @@ func (m *MilvusStore) Store(ctx context.Context, memory *Memory) error {
 	return nil
 }
 
-func (m *MilvusStore) upsert(ctx context.Context, memory *Memory) error {
+func (m *MilvusStore) upsert(ctx context.Context, collection string, memory *Memory) error {
 	metadataJSON, err := memoryMetadataJSON(memory)
 	if err != nil {
 		return fmt.Errorf("failed to marshal metadata: %w", err)
@@ -83,19 +86,12 @@ func (m *MilvusStore) upsert(ctx context.Context, memory *Memory) error {
 	}
 
 	cols := newMemoryRowColumns(memory, memory.Embedding, string(metadataJSON))
-	err = m.retryWithBackoff(ctx, func() error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		_, upsertErr := m.client.Upsert(ctx, m.collectionName, "", cols.insertArgs()...)
-		// A lost reply can leave the original RPC in flight. Replaying it and
-		// releasing the claim could let it land after the next writer.
-		if milvusUpsertUnconfirmed(upsertErr) {
-			return fmt.Errorf("%w: %w", errMilvusUpdateUnconfirmed, upsertErr)
-		}
-		return upsertErr
-	})
-	if err != nil {
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	// A lost reply can leave the first RPC in flight. Replaying a full row
+	// and releasing its claim could let that RPC overwrite the next writer.
+	if err = upsertMemoryOnce(ctx, m.client, collection, cols.insertArgs()); err != nil {
 		return fmt.Errorf("milvus upsert failed: %w", err)
 	}
 
@@ -103,16 +99,42 @@ func (m *MilvusStore) upsert(ctx context.Context, memory *Memory) error {
 	return nil
 }
 
-func milvusUpsertUnconfirmed(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return true
+// The SDK's high-level Upsert does not accept per-call gRPC options. Use
+// its existing service stub for this single fixed-schema row. Disable the
+// SDK's rate-limit and transport retries and gRPC's own replay buffer.
+func upsertMemoryOnce(ctx context.Context, c client.Client, collection string, cols []entity.Column) error {
+	if writer, ok := c.(MilvusUpdateWriter); ok {
+		return checkMilvusUpsert(writer.UpsertOnce(ctx, collection, cols...))
 	}
-	switch status.Code(err) {
-	case codes.Canceled, codes.DeadlineExceeded, codes.Unavailable:
-		return true
-	default:
-		return false
+	sdk, ok := c.(*client.GrpcClient)
+	if !ok {
+		return fmt.Errorf("milvus client %T does not support single-attempt updates", c)
 	}
+	if sdk.Service == nil {
+		return client.ErrClientNotReady
+	}
+	return checkMilvusUpsert(sendMilvusUpsert(ctx, sdk.Service, collection, cols))
+}
+
+func sendMilvusUpsert(ctx context.Context, service milvuspb.MilvusServiceClient, collection string, cols []entity.Column) (*milvuspb.MutationResult, error) {
+	req := &milvuspb.UpsertRequest{CollectionName: collection, NumRows: 1}
+	for _, col := range cols {
+		req.FieldsData = append(req.FieldsData, col.FieldData())
+	}
+	ctx = context.WithValue(ctx, client.RetryOnRateLimit, false)
+	return service.Upsert(ctx, req, grpcretry.Disable(), grpc.MaxRetryRPCBufferSize(0))
+}
+
+// A transport error can occur while receiving a reply to a committed write.
+// Only a Milvus response can confirm the outcome, including a rejection.
+func checkMilvusUpsert(resp *milvuspb.MutationResult, err error) error {
+	if err != nil {
+		return fmt.Errorf("%w: %w", errMilvusUpdateUnconfirmed, err)
+	}
+	if resp.GetStatus() == nil {
+		return fmt.Errorf("%w: %w", errMilvusUpdateUnconfirmed, client.ErrStatusNil)
+	}
+	return merr.Error(resp.GetStatus())
 }
 
 func memoryEmbedding(ctx context.Context, memory *Memory, cfg EmbeddingConfig) ([]float32, error) {
