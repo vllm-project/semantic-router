@@ -1,8 +1,6 @@
 package extproc
 
 import (
-	"time"
-
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
@@ -128,7 +126,7 @@ func (r *OpenAIRouter) planHandoff(ctx *RequestContext, owner string, facts clas
 	if decision.Handoff == nil || hold.refusal || hold.continuation || hold.harness {
 		return
 	}
-	noted, handed := readHeldFailover(heldFailoverKey(owner), r.sessionMemoTTL(), time.Now())
+	noted, handed := r.heldFailoverOf(ctx, owner)
 	handed = handed && noted.User == extractUserID(ctx) && noted.DecisionTurn == facts.TurnIndex+1
 	var next config.ModelRef
 	var plan plannedHandoff

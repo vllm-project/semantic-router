@@ -30,24 +30,20 @@ func TestStatelessResponsesKeepThreadRoutingObservations(t *testing.T) {
 		"id":"call_weather","type":"function","function":{"name":"get_weather","arguments":"{}"}}]},"finish_reason":"tool_calls"`
 
 	for _, mode := range []string{"disabled", "apply"} {
-		for _, pin := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/pinned=%t", mode, pin), func(t *testing.T) {
-				f := newThreadObservationFixture(t, mode, pin)
+		for _, configured := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/configured=%t", mode, configured), func(t *testing.T) {
+				f := newThreadObservationFixture(t, mode, configured)
 				first := f.send(t, observationTurn{thread: f.run, model: "model-a", fields: prompt + tools, toolCall: toolCall})
 				second := f.send(t, observationTurn{thread: f.run, model: "model-a", previous: "model-a", fields: continuation + tools})
-				if !pin {
-					require.Equal(t, SessionProvenanceResponseAPI, first.SessionProvenance)
-					require.NotEqual(t, first.SessionID, second.SessionID, "each stateless call has its own tracking ID")
-				}
+				require.Equal(t, SessionProvenanceHeader, first.SessionProvenance)
+				require.Equal(t, first.SessionID, second.SessionID, "both calls name their session")
 				f.send(t, observationTurn{thread: f.run, model: "model-a", previous: "model-a", fields: `"input":"Resume from the summary"`})
 				rootFinished := time.Now()
 				// A child thread is a subagent, which routes in a session of
 				// its own: its selection reads none of the root's models
 				// (start checks what the selector saw), and it moves none.
 				child := f.send(t, observationTurn{thread: "review", model: "model-b"})
-				if pin {
-					require.Equal(t, sessiontelemetry.RoutingSessionKey("codex", f.run, "agent", "review"), routingSessionStateKey(child))
-				}
+				require.Equal(t, sessiontelemetry.RoutingSessionKey("codex", f.run, "agent", "review"), routingSessionStateKey(child))
 				if mode == "apply" {
 					require.NotEmpty(t, child.VSRLearningSessionID)
 					require.False(t, child.protectionKeyApart, "the child thread's usage is not its own session's")
@@ -116,13 +112,15 @@ type threadObservationFixture struct {
 	run      string
 }
 
-func newThreadObservationFixture(t *testing.T, mode string, pinSession bool) *threadObservationFixture {
+// newThreadObservationFixture names Codex's headers in the configuration, or
+// leaves them to the Router.
+func newThreadObservationFixture(t *testing.T, mode string, configured bool) *threadObservationFixture {
 	t.Helper()
 	t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
 	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
-	headers := ""
-	if pinSession {
-		headers = "headers: {session_id_headers: [session-id]}"
+	headers, identity := "", "{}"
+	if configured {
+		headers, identity = "headers: {session_id_headers: [session-id]}", "{headers: {session: session-id, agent: thread-id}}"
 	}
 	enabled := mode != "disabled"
 	if !enabled {
@@ -166,15 +164,14 @@ global:
       adaptation: {enabled: false}
       protection:
         enabled: %t
-        identity:
-          headers: {session: session-id, agent: thread-id}
+        identity: %s
   services:
     response_api: {enabled: true, store_backend: memory}
     router_replay: {store_backend: memory}
   plugins:
     - type: router_replay
       configuration: {enabled: true}
-`, mode, headers, enabled, enabled)))
+`, mode, headers, enabled, enabled, identity)))
 	require.NoError(t, err)
 	router := newParityRouter(t, cfg)
 	router.CredentialResolver = newTestCredentialResolver(cfg)

@@ -69,7 +69,11 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 		r.recordRoutingMemoryInstruction(ctx, decisionName, selectedModel, signals, signalInput.conversationFacts)
 	}()
 
-	result, defaultModel, err := r.runDecisionEngine(originalModel, ctx, signals, candidates)
+	open := candidates
+	if signals.Open != nil {
+		open = signals.Open
+	}
+	result, defaultModel, err := r.runDecisionEngine(originalModel, ctx, signals, open)
 	if err != nil {
 		return "", 0, entropy.ReasoningDecision{}, "", err
 	}
@@ -303,7 +307,7 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 		now = reqCtx.learningPreview.CapturedAt
 		snapshot, hasMemory = reqCtx.learningPreview.session(stateKey)
 	} else {
-		snapshot, hasMemory = sessiontelemetry.GetRouterSessionSnapshot(stateKey, now)
+		snapshot, hasMemory = reqCtx.sessions.Snapshot(stateKey, now)
 	}
 	if hasMemory {
 		if previousModel == "" {
