@@ -85,7 +85,7 @@ vllm = "vllm_srun.engines.vllm.engine:VllmEngine"
 
 # Read by vLLM, where this package is installed beside it.
 [project.entry-points."vllm.general_plugins"]
-mobius_flash = "vllm_srun.vllm_plugin:register"
+mobius = "vllm_srun.vllm_plugin:register"
 
 [project.entry-points."vllm_srun.accelerators"]
 cpu = "vllm_srun.accel.cpu:CPUAccelerator"

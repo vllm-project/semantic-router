@@ -992,7 +992,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
             # A list that would take the request past what the model reads is left out.
             core = [question for _, question in groups[0]]
             whole = self.encoder.rows(text, core, self.encoder.listed(core), images)
-            lists = _fits(whole)
+            lists = fits(whole)
         listed = [question for _, question in groups[0]] if groups and lists else []
         items: list[MobiusItem] = []
         tokens = 0
@@ -1946,7 +1946,7 @@ def _counted(items: Sequence[MobiusItem]) -> list[MobiusItem]:
     return [replace(item, state=states[item.state.key]) for item in items]
 
 
-def _fits(rows: Rows) -> bool:
+def fits(rows: Rows) -> bool:
     """Whether the model reads a state with its blocks (``_check_tokens``)."""
     blocks = [len(block) for block in rows.blocks]
     longest, tokens = len(rows.state) + max(blocks), len(rows.state) + sum(blocks)

@@ -60,24 +60,36 @@ extra 会装上 vLLM 默认的 CUDA 构建。然后安装 extra，并用 `--devi
   （默认 `~/.cache/vllm`）下；之后的启动会复用它。
 - **共享上下文：** 关闭。引擎只运行填充后的行，`--enable-shared-context` 会在启动时失败。
 
-## 用 `vllm serve` 运行 MOBIUS-1 Flash {#mobius-1-flash-with-vllm-serve}
+## 用 `vllm serve` 运行 MOBIUS-1 {#mobius-1-with-vllm-serve}
 
-`vllm serve` 也可以直接运行 [MOBIUS-1 Flash](../supported-models/mobius/mobius-1-flash)，
-不需要模型运行时的服务器。请把本软件包安装到 vLLM 0.36 或更高版本所在的环境中。vLLM 会找到其中的
-插件，并在自己的 `/v1/systemone` 上回答：
+`vllm serve` 也可以直接运行 [MOBIUS-1](../supported-models/mobius/mobius-1) 和
+[MOBIUS-1 Flash](../supported-models/mobius/mobius-1-flash)，不需要模型运行时的服务器。请把本软件包安装到
+vLLM 0.36.0 所在的环境中。vLLM 会找到其中的插件，并在自己的 `/v1/systemone` 和 `/v1/decisions` 上回答：
 
 ```bash
 pip install ./src/model-runtime
 vllm serve vllm-sr/mobius-1-flash
 ```
 
-FP8 和 INT4 软件包的启动方式相同。
+| | MOBIUS-1 | MOBIUS-1 Flash |
+| --- | --- | --- |
+| 软件包 | BF16 | BF16、FP8 和 INT4 |
+| vLLM | 0.36.0 | 0.36 或更高版本 |
+| 检查环境 | 一块 NVIDIA GB10 和一块 MI300X，使用 vLLM 的 Triton attention | 一块 MI300X，以及一块 NVIDIA GB10 上的 BF16 和 FP8 |
 
-- **问题：** `choice`、`noul` 和 `score`，每个请求最多 64 个。它不支持图像、视频，也不支持 `box`、
-  `span` 等扩展类型；这些请交给模型运行时。
-- **GPU：** 一块。它的记录来自一块 MI300X。
-- **速度：** 在 AMD GPU 上，vLLM 不为这个模型保留前缀缓存，所以每个问题都会重新读取状态。模型运行时
-  每个请求只读取一次，在一块 MI300X 上更快。
+- **问题：** `choice`、`noul` 和 `score`。`/v1/systemone` 每个请求最多 4,096 个，与模型运行时相同；
+  `/v1/decisions` 最多 200 个，这是 vLLM 自己的限制；
+  [问题太多可能会降低准确率](../supported-models/mobius/many-questions)。它不支持图像、视频，也不支持 `box`、
+  `span` 等扩展类型；这些请交给模型运行时。只要有一个问题无效，整个请求就会被拒绝。
+- **置信度：** 答案的 `confidence` 是所选选项的概率，这是 vLLM 对其决策模型的规则。模型运行时会重新缩放它，
+  让各选项概率相等时为 0，所以阈值不能直接沿用。
+- **长度：** 最多 65,536 个 token，其中一个留给答案。vLLM 会按最长的提示预留内存，所以 `--max-model-len`
+  不要设得比需要的更高；仅 MOBIUS-1 的权重就占 50 GiB。问题不超过 128 个（MOBIUS-1）或 64 个（Flash）时，
+  提示还会列出这些问题；放不下时就省略这个列表，所以上限较低时，长请求的答案可能与模型运行时不同。
+- **GPU：** 一块。
+- **速度：** 不使用 FlashInfer 的内核时，vLLM 0.36.0 会为 MOBIUS-1 Flash 关闭前缀缓存，所以在 AMD GPU 上每个问题都会重新读取状态。模型运行时
+  读取一次状态就能供许多问题共用，在一块 MI300X 上更快。一个有 4,096 个问题的 Flash 请求，每个问题前约有 7,000 个 token，
+  在一块 NVIDIA GB10 上用了 10 分钟。在 MI300X 上会更久，所以在 AMD GPU 上问题很多时请使用模型运行时。
 
 ## 记录 {#records}
 
@@ -86,4 +98,6 @@ FP8 和 INT4 软件包的启动方式相同。
 - [与 native 的速度对比](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-performance.md)：在一块 H200 上，
   单个请求、每个请求多个问题，以及 1 到 64 个并发客户端。
 - [用 `vllm serve` 运行 MOBIUS-1 Flash](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-flash-vllm.md)：在一块 MI300X 上，
+  与模型运行时的答案和速度对比，以及[一块 NVIDIA GB10 上的答案](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-mobius-1-flash-vllm.md)。
+- [用 `vllm serve` 运行 MOBIUS-1](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-mobius-1-vllm.md)：在一块 NVIDIA GB10 上，
   与模型运行时的答案和速度对比。
