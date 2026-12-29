@@ -21,6 +21,7 @@ func TestReadersNameWhatAnSDKFailsOn(t *testing.T) {
 			{"a cut event", "data: {\"type\":\"message_stop\"}\n\n", "data: {\"type\":\"mess", "breaks off inside an event"},
 			{"a delta for a closed block", `"index":1,"type":"content_block_delta"`, `"index":0,"type":"content_block_delta"`, "a delta for block 0, which is not open"},
 			{"a delta of another kind", `"type":"signature_delta"`, `"type":"text_delta"`, "a text_delta in a block of type thinking"},
+			{"a signature at the start", `"signature":"","thinking":"","type":"thinking"`, `"signature":"s","thinking":"","type":"thinking"`, "doesn't start empty"},
 			{"broken arguments", `"partial_json":"{\"cmd\"`, `"partial_json":"\"cmd\"`, "are no JSON object"},
 			{"another stop reason", `"stop_reason":"tool_use"`, `"stop_reason":"end_turn"`, `stop_reason "end_turn" with 2 tool calls`},
 			{"no usage", `"cache_read_input_tokens"`, `"cache_read"`, "usage has no cache_read_input_tokens"},
