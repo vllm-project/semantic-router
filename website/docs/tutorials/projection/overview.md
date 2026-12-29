@@ -1,5 +1,7 @@
 ---
+title: Projections
 sidebar_position: 1
+description: Projections sit between signals and decisions, resolving competing signals and combining them into scores and named outputs.
 ---
 
 # Projections

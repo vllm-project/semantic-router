@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 基准测试
+description: 使用 sr-bench 1.0 在可复用的冻结题目上比较实际 MoM 入口与单模型。
 ---
 
 # 基准测试 {#benchmarking}

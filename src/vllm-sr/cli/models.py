@@ -2555,9 +2555,35 @@ class ProviderReliability(BaseModel):
         return 0 if self.retry_on else DEFAULT_RETRY_COUNT
 
 
+class PromptCacheKeepWarm(BaseModel):
+    """How the Router keeps a prompt cached while the client runs tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        default=False,
+        description="Read a prompt sent over Anthropic Messages again shortly "
+        "before the provider drops it, for as long as the client runs the "
+        "tools its answer asked for.",
+    )
+    max_reads: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=12,
+        description="How many times a prompt is read again after one answer; "
+        "omitted or 0, 4.",
+    )
+    min_prompt_tokens: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The smallest cached prompt worth reading again; omitted "
+        "or 0, 20000 tokens.",
+    )
+
+
 class ModelPromptCache(BaseModel):
     """How the Router marks prompt-cache breakpoints in the requests it sends
-    one provider model."""
+    one provider model, and whether it keeps those prompts cached."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -2572,6 +2598,11 @@ class ModelPromptCache(BaseModel):
         default=None,
         description="How long the provider keeps what the breakpoints mark; "
         "omitted, 5m.",
+    )
+    keep_warm: Optional[PromptCacheKeepWarm] = Field(
+        default=None,
+        description="Whether the Router reads a prompt again while the client "
+        "runs tools, so the provider still holds it when they end.",
     )
 
 

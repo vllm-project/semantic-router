@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -217,6 +217,7 @@ def evaluate_probes(
     selected_probe_ids: Iterable[str] | None = None,
     *,
     scope: str = "deployment",
+    before_next_probe: Callable[[dict[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     if scope not in EVALUATION_SCOPES:
         raise ValueError(f"unknown evaluation scope {scope!r}")
@@ -248,20 +249,33 @@ def evaluate_probes(
         return result
 
     if settings.concurrency == 1:
-        results = [evaluate_one(probe) for probe in probe_list]
+        results = []
+        for probe in probe_list:
+            # A serial Preview may need to wait between requests. Keep that
+            # time out of both probes' latencies and never replay a probe.
+            if results and before_next_probe and not before_next_probe(results[-1]):
+                break
+            results.append(evaluate_one(probe))
     else:
         with ThreadPoolExecutor(max_workers=settings.concurrency) as executor:
             # executor.map preserves manifest order, so result IDs and failure
             # reports remain deterministic even when requests finish out of order.
             results = list(executor.map(evaluate_one, probe_list))
 
-    return summarize_evaluation(
+    evaluation = summarize_evaluation(
         results,
         manifest,
         router_url,
         scope=scope,
         wall_time_seconds=time.perf_counter() - started,
     )
+    if len(results) < len(probe_list):
+        # Scores describe only requests actually made. A passing prefix
+        # cannot satisfy acceptance for the selected batch.
+        evaluation["passed"] = False
+        for summary in evaluation["scopes"].values():
+            summary["passed"] = False
+    return evaluation
 
 
 def summarize_evaluation(

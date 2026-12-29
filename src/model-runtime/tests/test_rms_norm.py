@@ -7,6 +7,7 @@ import torch
 import torch.nn.functional as F
 from vllm_srun.accel.cuda import CUDAAccelerator
 from vllm_srun.accel.kernels import INVARIANT, rms_norm_ref
+from vllm_srun.accel.rocm import ROCmAccelerator
 from vllm_srun.engines.native.models.common import (
     GatedRMSNorm,
     RMSNorm,
@@ -49,14 +50,19 @@ def test_the_reference_slot_keeps_each_norms_answers(kind, dtype):
 @pytest.mark.parametrize("columns", [128, 256, 1024, 1025, 1500, 2048, 4096, 5120])
 @pytest.mark.parametrize("strided", [False, True])
 def test_the_invariant_variant_answers_each_row_the_same_in_any_batch(columns, strided):
-    accelerator = CUDAAccelerator()
+    accelerator = ROCmAccelerator() if torch.version.hip else CUDAAccelerator()
     if not accelerator.available():
-        pytest.skip("needs a CUDA GPU")
+        pytest.skip("needs a CUDA or ROCm GPU")
+    pytest.importorskip("triton")
     device = accelerator.devices()[0]
+    if device.accelerator == "rocm" and device.arch != "gfx942":
+        pytest.skip("needs gfx942 on ROCm")
     kernels = accelerator.kernels(device)
+    assert kernels.select("rms_norm").source == "torch-reference"
     kernels.use_variants({"rms_norm": INVARIANT})
-    if kernels.select("rms_norm").source != "triton":
+    if device.accelerator == "cuda" and kernels.select("rms_norm").source != "triton":
         pytest.skip("needs Triton on Ampere or newer")
+    assert kernels.select("rms_norm").source == "triton"
     normalize = kernels("rms_norm")
     generator = torch.Generator().manual_seed(0)
     full = torch.randn(8192, columns * (2 if strided else 1), generator=generator)

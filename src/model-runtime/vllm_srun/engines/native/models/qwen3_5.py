@@ -9,13 +9,15 @@ positions of ``rope_index``. A state-once config (``attention_mode``
 ``prefix_bidir``, ``prefix_causal`` or ``causal`` with a state block per
 row) never lets a state token see a question: its requests run branched
 (``forward_branches``, ``branch.py``), and ``forward_rows`` runs each row alone
-under the same mask.
+under the same mask. A config with ``recurrence`` runs blocks of layers more
+than once (``recurrence.py``), in both.
 """
 
 from __future__ import annotations
 
 import copy
 import itertools
+from collections.abc import Callable
 from typing import Any, TypeVar, cast
 
 import torch
@@ -27,8 +29,11 @@ from ....accel.kernels import (
     causal_conv1d_update_ref,
     recurrent_gated_delta_rule_ref,
 )
+from ....recurrence import Recurrence
 from ....scheduler import yielding
 from ....split import Split
+from ..encoder import is_stream_capturing
+from ..quantized import project
 from .branch import (
     LAYOUTS,
     Branches,
@@ -36,6 +41,8 @@ from .branch import (
     branch_gated_delta,
     is_branches,
     is_static,
+    question_attention,
+    question_gated_delta,
     state_once_mask,
 )
 from .common import (
@@ -51,6 +58,8 @@ from .common import (
 )
 from .forest import Forest, ForestShape, forest_attention, forest_gated_delta
 from .packed import Packed, is_packed, packed_gated_delta
+from .recurrence import Memory, Record, damped
+from .segments import Keeper, Kept, Level, Pass, StaticKeeper, Store
 from .tree import Tree, is_tree, tree_gated_delta
 
 MODEL_TYPE = "qwen3_5_text"
@@ -271,15 +280,16 @@ class GatedAttention(nn.Module):
     ) -> torch.Tensor:
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
+        qp, kp, vp = project(hidden_states, self.q_proj, self.k_proj, self.v_proj)
         query, gate = torch.chunk(
-            self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2),
+            qp.view(*input_shape, -1, self.head_dim * 2),
             2,
             dim=-1,
         )
         gate = gate.reshape(*input_shape, -1)
         query = self.q_norm(query.view(hidden_shape)).transpose(1, 2)
-        key = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
-        value = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        key = self.k_norm(kp.view(hidden_shape)).transpose(1, 2)
+        value = vp.view(hidden_shape).transpose(1, 2)
         cos, sin = rotary
         query, key = apply_partial_rotary(query, key, cos, sin)
         output = attention(
@@ -287,6 +297,36 @@ class GatedAttention(nn.Module):
         )
         output = output.reshape(*input_shape, -1).contiguous()
         output = output * torch.sigmoid(gate)
+        out: torch.Tensor = self.o_proj(output)
+        return out
+
+    def forward_questions(
+        self,
+        hidden_states: torch.Tensor,
+        rotary: tuple[torch.Tensor, torch.Tensor],
+        branches: Branches | StaticBranches,
+        memory: Memory,
+    ) -> torch.Tensor:
+        """``forward`` over a branched layout's block rows alone, their states' keys and values from ``memory``."""
+        input_shape = hidden_states.shape[:-1]
+        hidden_shape = (*input_shape, -1, self.head_dim)
+        qp, kp, vp = project(hidden_states, self.q_proj, self.k_proj, self.v_proj)
+        query, gate = torch.chunk(qp.view(*input_shape, -1, self.head_dim * 2), 2, -1)
+        query = self.q_norm(query.view(hidden_shape)).transpose(1, 2)
+        key = self.k_norm(kp.view(hidden_shape)).transpose(1, 2)
+        value = vp.view(hidden_shape).transpose(1, 2)
+        query, key = apply_partial_rotary(query, key, *rotary)
+        output = question_attention(
+            query,
+            key,
+            value,
+            branches,
+            memory,
+            groups=self.groups,
+            scaling=self.scaling,
+        )
+        output = output.reshape(*input_shape, -1).contiguous()
+        output = output * torch.sigmoid(gate.reshape(*input_shape, -1))
         out: torch.Tensor = self.o_proj(output)
         return out
 
@@ -372,6 +412,30 @@ class Qwen3_5Layer(nn.Module):
         out: torch.Tensor = residual + self.mlp(hidden_states)
         return out
 
+    def forward_questions(
+        self,
+        hidden_states: torch.Tensor,
+        rotary: tuple[torch.Tensor, torch.Tensor],
+        branches: Branches | StaticBranches,
+        memory: Memory,
+        kernels: KernelSet,
+    ) -> torch.Tensor:
+        """The layer over a branched layout's block rows alone (``[1, Tq, hidden]``, their ``rotary`` tables): each
+        block reads what ``memory`` kept of its state in this layer (``recurrence.py``).
+        """
+        normed = self.input_layernorm(hidden_states)
+        if self.kind == "linear_attention":
+            mixed = question_gated_delta(
+                self.linear_attn, normed, branches, memory, kernels
+            )
+        else:
+            mixed = self.self_attn.forward_questions(normed, rotary, branches, memory)
+        hidden_states = hidden_states + mixed
+        out: torch.Tensor = hidden_states + self.mlp(
+            self.post_attention_layernorm(hidden_states)
+        )
+        return out
+
     def forward_cached(
         self,
         hidden_states: torch.Tensor,
@@ -425,6 +489,12 @@ class Qwen3_5Layer(nn.Module):
         return prefix, blocks
 
 
+# Cap the initial text RoPE table so typical and graph-captured lengths fit in
+# one ~1 MiB allocation without pre-allocating a full 256K context table;
+# longer requests double the table on demand.
+_TEXT_CACHE_INIT_CAP = 4096
+
+
 class Qwen3_5Rotary(nn.Module):
     """Interleaved multimodal RoPE; text positions are equal across its three sections."""
 
@@ -445,6 +515,64 @@ class Qwen3_5Rotary(nn.Module):
         inv_freq = 1.0 / (base ** (torch.arange(0, dim, 2, dtype=torch.float) / dim))
         self.register_buffer("inv_freq", inv_freq, persistent=False)
         self.mrope_section = rope.get("mrope_section", [11, 11, 10])
+        max_pos = config.get("max_position_embeddings")
+        self._init_text_cap = (
+            min(max_pos, _TEXT_CACHE_INIT_CAP)
+            if isinstance(max_pos, int) and max_pos > 0
+            else _TEXT_CACHE_INIT_CAP
+        )
+        self._text_caches: dict[
+            tuple[torch.device, torch.dtype], tuple[torch.Tensor, torch.Tensor]
+        ] = {}
+        # Keep replaced tables alive for the module's lifetime so captured device
+        # graphs replaying an earlier table address never read freed storage.
+        self._retired_text_caches: list[tuple[torch.Tensor, torch.Tensor]] = []
+
+    @torch.no_grad()
+    def _text_table(
+        self, min_len: int, device: torch.device, dtype: torch.dtype
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Cached ``[max_len, rot_dim]`` cos/sin table for standard text positions ``0..max_len-1``."""
+        key = (device, dtype)
+        cached = self._text_caches.get(key)
+        if cached is not None and cached[0].shape[0] >= min_len:
+            return cached
+        cap = max(min_len, self._init_text_cap)
+        if cached is not None:
+            cap = max(cap, cached[0].shape[0] * 2)
+        pos = torch.arange(cap, device=device, dtype=torch.float32)
+        with torch.autocast(device_type=device.type, enabled=False):
+            freqs = torch.outer(
+                pos, self.inv_freq.to(device=device, dtype=torch.float32)
+            )
+            cos = torch.cat((freqs.cos(), freqs.cos()), dim=-1).to(dtype=dtype)
+            sin = torch.cat((freqs.sin(), freqs.sin()), dim=-1).to(dtype=dtype)
+        cos = cos.contiguous()
+        sin = sin.contiguous()
+        if not is_stream_capturing(device):
+            if cached is not None:
+                self._retired_text_caches.append(cached)
+            self._text_caches[key] = (cos, sin)
+        return cos, sin
+
+    @torch.no_grad()
+    def forward_range(
+        self, x: torch.Tensor, batch: int, length: int
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Rotary tables for uniform text positions ``0..length-1`` across ``batch`` rows."""
+        cos_tab, sin_tab = self._text_table(length, x.device, x.dtype)
+        return (
+            cos_tab[:length][None].expand(batch, -1, -1),
+            sin_tab[:length][None].expand(batch, -1, -1),
+        )
+
+    @torch.no_grad()
+    def forward_positions(
+        self, x: torch.Tensor, positions: torch.Tensor, max_length: int
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Rotary tables for text ``positions`` (``[B, L]``) in ``[0, max_length)``."""
+        cos_tab, sin_tab = self._text_table(max_length, x.device, x.dtype)
+        return cos_tab[positions], sin_tab[positions]
 
     @torch.no_grad()
     def forward(
@@ -561,6 +689,29 @@ def noncausal_masks(
     return full, attention_mask if padded and attention_mask.shape[1] > 1 else None
 
 
+def pauses(last: int) -> Callable[[int, torch.Tensor], None]:
+    """What a branched forward calls after each layer but the ``last``: where it may yield (``scheduler.yielding``).
+
+    A forward that may yield waits for the layer before the one just launched, so the host stays one layer ahead;
+    the hook settles the last one before other work runs.
+    """
+    pausing = yielding.active()
+    launched: torch.cuda.Event | None = None
+
+    def pause(index: int, hidden: torch.Tensor) -> None:
+        nonlocal launched
+        if not pausing or index == last:
+            return
+        if hidden.device.type == "cuda":
+            if launched is not None:
+                launched.synchronize()
+            launched = torch.cuda.Event()  # type: ignore[no-untyped-call]  # torch leaves Event's constructor unannotated
+            launched.record()
+        yielding.between_layers(launched.synchronize if launched else None)
+
+    return pause
+
+
 def to_device(value: Any, source: torch.device, target: torch.device) -> Any:
     """``value`` with what it holds on ``source`` on ``target``: tensors, tuples of them and the layer masks.
 
@@ -602,6 +753,7 @@ class Qwen3_5Backbone(nn.Module):
         self.noncausal = self.layout == NONCAUSAL
         # No state token attends to a question: a request's state runs once (``forward_branches``).
         self.state_once = self.layout in LAYOUTS
+        self.recurrence = Recurrence.read(config.get("recurrence"), len(kinds))
         self.embed_tokens = nn.Embedding(config["vocab_size"], config["hidden_size"])
         self.layers = nn.ModuleList([Qwen3_5Layer(config, kind) for kind in kinds])
         self.norm = ZeroCenteredRMSNorm(config["hidden_size"], config["rms_norm_eps"])
@@ -609,9 +761,14 @@ class Qwen3_5Backbone(nn.Module):
         self.kernels: KernelSet | None = None
         self.split: Split | None = None
 
+    def _runs_once(self, what: str) -> None:
+        if self.recurrence is not None:
+            raise ValueError(f"{what} runs no recurrent depth")
+
     def split_across(self, split: Split) -> None:
         """Each layer on its device of ``split``: the embeddings and rotary tables on the towers' device, the
         final norm on the last layer's."""
+        self._runs_once("a split model")
         if len(split.layers) != len(self.layers):
             raise ValueError(
                 f"the split places {len(split.layers)} layers; the backbone has {len(self.layers)}"
@@ -664,11 +821,6 @@ class Qwen3_5Backbone(nn.Module):
         from ``attention_mask``, which read the mask back to the host."""
         hidden_states = self.embed_tokens(input_ids)
         batch, length = hidden_states.shape[:2]
-        position_ids = (
-            torch.arange(length, device=hidden_states.device)
-            .view(1, 1, -1)
-            .expand(4, batch, -1)
-        )
         if masks is not None:
             full_mask = masks["full"]
             linear_mask = cast(torch.Tensor | None, masks["linear"])
@@ -680,20 +832,30 @@ class Qwen3_5Backbone(nn.Module):
         else:
             full_mask = causal_mask(attention_mask, length)
             linear_mask = recurrent_mask(attention_mask, length)
-        return self.forward_embeds(
-            hidden_states, position_ids[1:], full_mask, linear_mask
-        )
+        rotary = self.rotary_emb.forward_range(hidden_states, batch, length)
+        return self._forward_with_rotary(hidden_states, rotary, full_mask, linear_mask)
 
-    def forward_embeds(
+    def _forward_with_rotary(
         self,
         hidden_states: torch.Tensor,
-        rope_positions: torch.Tensor,
+        rotary: tuple[torch.Tensor, torch.Tensor],
         full_mask: torch.Tensor | Tree | Packed | AllKeys | None,
         linear_mask: torch.Tensor | Tree | Packed | None,
+        questions: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Every layer and the final norm over input embeddings, with rotary positions ``[3, B, L]``."""
         assert self.kernels is not None, "bind kernels before running the backbone"
-        rotary = self.rotary_emb(hidden_states, rope_positions)
+        if self.recurrence is not None:
+
+            def run(index: int, x: torch.Tensor) -> torch.Tensor:
+                out: torch.Tensor = self.layers[index](
+                    x, rotary, full_mask, linear_mask, self.kernels
+                )
+                return out
+
+            looped: torch.Tensor = self.norm(
+                self._recurrent_rows(hidden_states, run, questions)
+            )
+            return looped
         for index, layer in enumerate(self.layers):
             hidden_states, rotary, full_mask, linear_mask = self._stage(
                 index, (hidden_states, rotary, full_mask, linear_mask)
@@ -703,6 +865,66 @@ class Qwen3_5Backbone(nn.Module):
             )
         normed: torch.Tensor = self.norm(hidden_states)
         return self._home(normed)
+
+    def forward_embeds(
+        self,
+        hidden_states: torch.Tensor,
+        rope_positions: torch.Tensor,
+        full_mask: torch.Tensor | Tree | Packed | AllKeys | None,
+        linear_mask: torch.Tensor | Tree | Packed | None,
+        questions: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Every layer and the final norm over input embeddings, with rotary positions ``[3, B, L]``.
+
+        ``questions`` (``[B, L, 1]``, True on the question blocks' tokens) is
+        what a question-only recurrence needs to know of the rows.
+        """
+        assert self.kernels is not None, "bind kernels before running the backbone"
+        rotary = self.rotary_emb(hidden_states, rope_positions)
+        return self._forward_with_rotary(
+            hidden_states, rotary, full_mask, linear_mask, questions
+        )
+
+    def _recurrent_rows(
+        self,
+        x: torch.Tensor,
+        run: Callable[[int, torch.Tensor], torch.Tensor],
+        questions: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """The layers over whole rows with their recurrence, each pass over every row.
+
+        A question-only pass gives each layer the state rows it was given in
+        the state's one pass and keeps the question rows of its output. That
+        is the definition ``forward_branches`` reaches without state rows.
+        """
+        recurrence = self.recurrence
+        assert recurrence is not None
+        if recurrence.questions_only and questions is None:
+            raise ValueError("a question-only recurrence needs each row's state block")
+        for start, stop, looped in recurrence.stages(len(self.layers)):
+            if not looped:
+                for index in range(start, stop):
+                    x = run(index, x)
+                continue
+            once = x
+            given: list[torch.Tensor] = []
+            for number, step in enumerate(recurrence.steps):
+                y = x
+                for index in range(start, stop):
+                    if recurrence.questions_only:
+                        assert questions is not None
+                        if number:
+                            y = torch.where(questions, y, given[index - start])
+                        else:
+                            given.append(y)
+                    y = run(index, y)
+                if not recurrence.questions_only:
+                    x = damped(x, y, step)
+                    continue
+                assert questions is not None
+                once = once if number else y
+                x = torch.where(questions, damped(x, y, step), once)
+        return x
 
     def embed(
         self,
@@ -760,7 +982,16 @@ class Qwen3_5Backbone(nn.Module):
             raise ValueError(f"attention mode {self.layout!r} has no state blocks")
         full_mask = state_once_mask(attention_mask, states, self.layout)
         linear_mask = attention_mask if padded and attention_mask.shape[1] > 1 else None
-        return self.forward_embeds(embeds, positions, full_mask, linear_mask)
+        questions = None
+        if self.recurrence is not None and self.recurrence.questions_only:
+            length = attention_mask.shape[1]
+            counts = torch.tensor(states, device=attention_mask.device)
+            begin = length - attention_mask.sum(1) + counts
+            questions = (
+                torch.arange(length, device=attention_mask.device) >= begin[:, None]
+            )
+            questions = questions[..., None]
+        return self.forward_embeds(embeds, positions, full_mask, linear_mask, questions)
 
     def forward_branches(
         self,
@@ -768,44 +999,184 @@ class Qwen3_5Backbone(nn.Module):
         positions: torch.Tensor,
         branches: Branches | StaticBranches,
         rows: torch.Tensor | None = None,
+        keeper: Keeper | StaticKeeper | None = None,
     ) -> torch.Tensor:
         """A packed ``Branches`` row (``[1, T, hidden]`` embeddings, ``[3, T]`` positions) through every layer;
-        with ``rows``, the final norm of those rows only (``[1, len(rows), hidden]``).
+        with ``rows``, the final norm of those rows only (``[1, len(rows), hidden]``). ``keeper`` takes what its
+        states leave in every layer and pass, for ``forward_level``; no row is computed otherwise for it.
         """
         if not self.state_once:
             raise ValueError(f"attention mode {self.layout!r} cannot branch")
-        if self.split is not None:
-            raise ValueError("a split model runs no branched forward")
         assert self.kernels is not None, "bind kernels before running the backbone"
         rotary = self.rotary_emb(embeds, positions[:, None])
         hidden_states = embeds
         last = len(self.layers) - 1
-        # A forward that may yield (``scheduler.yielding``) waits for the layer before the one just
-        # launched, so the host stays one layer ahead; the hook settles the last one before work runs.
-        pausing = yielding.active()
-        launched: torch.cuda.Event | None = None
-        for index, layer in enumerate(self.layers):
-            mask = branches
-            if rows is not None and index == last and is_static(branches):
-                mask = branches.reading(rows)
-            hidden_states = layer(hidden_states, rotary, mask, mask, self.kernels)
-            if pausing and index != last:
-                if hidden_states.device.type == "cuda":
-                    if launched is not None:
-                        launched.synchronize()
-                    launched = torch.cuda.Event()  # type: ignore[no-untyped-call]  # torch leaves Event's constructor unannotated
-                    launched.record()
-                yielding.between_layers(launched.synchronize if launched else None)
-        if rows is not None and not is_static(branches):
+        recurrence = self.recurrence
+        # The last layer of a static layout computes only the rows read, unless a loop needs them all.
+        reads = rows is not None and is_static(branches) and branches.trims_last
+        if recurrence is not None and recurrence.blocks[-1][1] > last:
+            reads = False
+        pause = pauses(last)
+
+        def run(
+            index: int,
+            hidden: torch.Tensor,
+            mask: Branches | StaticBranches,
+            number: int = 0,
+        ) -> torch.Tensor:
+            if index == last and reads:
+                assert rows is not None and is_static(mask)
+                mask = mask.reading(rows)
+            if keeper is not None:
+                mask = cast(Any, mask).keeping(keeper.at(index, number))
+            if is_static(mask):
+                mask = mask.behind((index, number))
+            out: torch.Tensor = self.layers[index](
+                hidden, rotary, mask, mask, self.kernels
+            )
+            pause(index, out)
+            return out
+
+        stages = (
+            [(0, last + 1, False)]
+            if recurrence is None
+            else recurrence.stages(last + 1)
+        )
+        for start, stop, looped in stages:
+            if not looped:
+                for index in range(start, stop):
+                    hidden_states, rotary, branches, rows = self._stage(
+                        index, (hidden_states, rotary, branches, rows)
+                    )
+                    hidden_states = run(index, hidden_states, branches)
+                continue
+            assert recurrence is not None
+            if recurrence.questions_only:
+                hidden_states = self._question_passes(
+                    hidden_states, rotary, branches, (start, stop), run, pause
+                )
+                continue
+            for number, step in enumerate(recurrence.steps):
+                y = hidden_states
+                for index in range(start, stop):
+                    y = run(index, y, branches, number)
+                hidden_states = damped(hidden_states, y, step)
+        if rows is not None and not reads:
             hidden_states = hidden_states[:, rows]
         normed: torch.Tensor = self.norm(hidden_states)
-        return normed
+        return self._home(normed)
+
+    def _question_passes(
+        self,
+        hidden_states: torch.Tensor,
+        rotary: tuple[torch.Tensor, torch.Tensor],
+        branches: Branches | StaticBranches,
+        block: tuple[int, int],
+        run: Callable[..., torch.Tensor],
+        pause: Callable[[int, torch.Tensor], None],
+    ) -> torch.Tensor:
+        """A looped block whose states run once: the first pass over the whole packed row, each layer keeping what
+        its states leave their questions, then every later pass over the block rows alone.
+        """
+        assert self.recurrence is not None and self.kernels is not None
+        split = branches.state_tokens
+        first, *later = self.recurrence.steps
+        memories = [Memory() for _ in range(*block)]
+        y = hidden_states
+        for index, memory in zip(range(*block), memories, strict=True):
+            y = run(index, y, branches.remembering(memory))
+        states = y[:, :split]
+        questions = damped(hidden_states[:, split:], y[:, split:], first)
+        tables = (rotary[0][:, split:], rotary[1][:, split:])
+        with branches.question_pass():
+            for step in later:
+                y = questions
+                for index, memory in zip(range(*block), memories, strict=True):
+                    layer = cast(Qwen3_5Layer, self.layers[index])
+                    y = layer.forward_questions(
+                        y, tables, branches, memory, self.kernels
+                    )
+                    pause(index, y)
+                questions = damped(questions, y, step)
+        return torch.cat([states, questions], dim=1)
+
+    def forward_level(
+        self,
+        embeds: torch.Tensor,
+        positions: torch.Tensor,
+        level: Level,
+        kept: Kept,
+        rows: torch.Tensor,
+    ) -> tuple[torch.Tensor, Kept]:
+        """One level of segments (``segments.py``) through every layer, behind what ``kept`` holds: the final norm
+        of ``rows`` (``[len(rows), hidden]``), and ``kept`` with the level's segments that have children.
+
+        A looped block runs a segment as it runs its parent: with ``all``, each pass reads what the parent left in
+        the same pass; with ``questions``, a root makes the one plain pass of a state, and every pass of a later
+        segment reads what the parent left in its first.
+        """
+        if not self.state_once or self.split is not None:
+            raise ValueError("only a state-once model on one device runs segments")
+        assert self.kernels is not None, "bind kernels before running the backbone"
+        rotary = self.rotary_emb(embeds, positions[:, None])
+        last = len(self.layers) - 1
+        recurrence = self.recurrence
+        first_only = recurrence is not None and recurrence.questions_only
+        plain = recurrence is None or (first_only and level.parents is None)
+        pause = pauses(last)
+        kernels = self.kernels
+        if kernels is None:
+            raise RuntimeError("the backbone has no kernels yet")
+        stores: dict[Pass, Store] = {}
+
+        def run(index: int, hidden: torch.Tensor, number: int = 0) -> torch.Tensor:
+            source = (index, 0 if first_only else number)
+            store = kept.stores.get(source, Store())
+            record = Record() if level.continued and source not in stores else None
+            layer = cast(Qwen3_5Layer, self.layers[index])
+            out = layer.forward_questions(
+                hidden,
+                rotary,
+                level.recording(record),
+                level.memory_of(store),
+                kernels,
+            )
+            if record is not None:
+                stores[source] = store.extended(level.left(record))
+            pause(index, out)
+            return out
+
+        x = embeds
+        stages = (
+            [(0, last + 1, False)]
+            if plain or recurrence is None
+            else recurrence.stages(last + 1)
+        )
+        for start, stop, looped in stages:
+            if not looped or recurrence is None:
+                for index in range(start, stop):
+                    x = run(index, x)
+                continue
+            for number, step in enumerate(recurrence.steps):
+                y = x
+                for index in range(start, stop):
+                    y = run(index, y, number)
+                x = damped(x, y, step)
+        normed: torch.Tensor = self.norm(x[0, rows])
+        if not level.continued:
+            return normed, kept
+        after = [*kept.after, *(level.after[i] for i in level.continued)]
+        return normed, Kept(
+            stores, [*kept.rows, *level.new_rows], after, level.new_total
+        )
 
     def forward_packed(self, input_ids: torch.Tensor, packed: Packed) -> torch.Tensor:
         """Packed text rows (``[1, T]`` ids, ``packed.py``) through every layer; ``[1, T, hidden]``."""
         embeds = self.embed_tokens(input_ids)
-        positions = packed.positions[None, None].expand(3, 1, -1)
-        return self.forward_embeds(embeds, positions, packed, packed)
+        rotary = self.rotary_emb.forward_positions(
+            embeds, packed.positions[None], packed.max_length
+        )
+        return self._forward_with_rotary(embeds, rotary, packed, packed)
 
     def forward_images_packed(
         self,
@@ -846,8 +1217,9 @@ class Qwen3_5Backbone(nn.Module):
         the final-normed states of both, ``[B, Lp, hidden]`` and ``[N, Lb, hidden]``.
         """
         assert self.kernels is not None, "bind kernels before running the backbone"
-        rows, width = prefix_ids.shape
-        count, block_width = block_ids.shape
+        self._runs_once("a forest forward")
+        width = prefix_ids.shape[1]
+        block_width = block_ids.shape[1]
         device = prefix_ids.device
         prefix_positions = (prefix_mask.cumsum(1) - 1).clamp(min=0)
         block_positions = (
@@ -857,9 +1229,9 @@ class Qwen3_5Backbone(nn.Module):
         prefix = self.embed_tokens(prefix_ids)
         blocks = self.embed_tokens(block_ids)
         rotary = (
-            self.rotary_emb(prefix, prefix_positions[None].expand(3, rows, width)),
-            self.rotary_emb(
-                blocks, block_positions[None].expand(3, count, block_width)
+            self.rotary_emb.forward_positions(prefix, prefix_positions, width),
+            self.rotary_emb.forward_positions(
+                blocks, block_positions, width + block_width
             ),
         )
         forest = Forest(prefix_mask, block_mask, owner, shape)
@@ -874,10 +1246,13 @@ class Qwen3_5Backbone(nn.Module):
 
     def forward_tree(self, input_ids: torch.Tensor, tree: Tree) -> torch.Tensor:
         """The packed shared-context row ([1, L] ids) through every layer; [1, L, hidden]."""
+        self._runs_once("a tree forward")
         assert self.kernels is not None, "bind kernels before running the backbone"
         hidden_states = self.embed_tokens(input_ids)
-        rope_positions = tree.positions[None].expand(4, 1, -1)[1:]
-        rotary = self.rotary_emb(hidden_states, rope_positions)
+        max_len = tree.prefix + max(tree.lengths, default=0)
+        rotary = self.rotary_emb.forward_positions(
+            hidden_states, tree.positions, max_len
+        )
         for index, layer in enumerate(self.layers):
             hidden_states, rotary, tree = self._stage(
                 index, (hidden_states, rotary, tree)

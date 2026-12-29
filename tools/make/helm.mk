@@ -149,6 +149,7 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 			exit 1; \
 		fi; \
 	done
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_model_download_endpoint.py -v
 	@helm template backend-target-release $(HELM_CHART_PATH) \
 		-f "$(HELM_BACKEND_TARGET_VALUES)" \
 		--namespace $(HELM_NAMESPACE) > "$(HELM_BACKEND_TARGET_OUTPUT)"
@@ -181,6 +182,7 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_router_rollout.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_router_hpa_selector.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_model_ready_timeout.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_key_secret.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_semantic_cache_dimension.py -v

@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -55,6 +56,47 @@ func TestTheDefaultGuardsSignalsAreEvaluatedForRouting(t *testing.T) {
 	}
 	if !(&Classifier{Config: cfg}).getUsedSignals()["pii:personal_data"] {
 		t.Fatal("the default guard reads pii(personal_data), and routing does not evaluate it")
+	}
+}
+
+// A response guard's request conditions can be read alone, whatever case
+// their rules' names have, unless one takes the profile's other signals or the
+// request's identity to read. Its conditions on the answer are not among them.
+func TestResponseGuardSignalsAreItsConditionsOnTheRequest(t *testing.T) {
+	cfg := &config.RouterConfig{}
+	cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack"}, {Name: "unsafe_completion", Stage: config.SystemOneStageResponse}}
+	cfg.Projections = config.Projections{
+		Partitions: []config.ProjectionPartition{{Name: "subject", Members: []string{"law", "other"}}},
+		Scores:     []config.ProjectionScore{{Name: "risk", Inputs: []config.ProjectionScoreInput{{Type: "jailbreak", Name: "attack", Weight: 1}}}},
+		Mappings:   []config.ProjectionMapping{{Name: "band", Source: "risk", Outputs: []config.ProjectionMappingOutput{{Name: "Risky"}}}},
+	}
+	classifier := &Classifier{Config: cfg}
+	for _, test := range []struct {
+		conditions []config.RuleNode
+		want       []string
+		alone      bool
+	}{
+		{nil, nil, true},
+		{[]config.RuleNode{{Type: "jailbreak", Name: "unsafe_completion"}}, nil, true},
+		{[]config.RuleNode{{Type: "keyword", Name: "Regulated"}, {Type: "hallucination", Name: "ungrounded"}}, []string{"keyword:regulated"}, true},
+		{[]config.RuleNode{{Type: "projection", Name: "Risky"}}, []string{"projection:risky", "jailbreak:attack"}, false},
+		{[]config.RuleNode{{Type: "projection", Name: "Risky"}, {Type: "jailbreak", Name: "attack"}}, []string{"projection:risky", "jailbreak:attack"}, false},
+		{[]config.RuleNode{{Type: "domain", Name: "law"}}, []string{"domain:law", "domain:other"}, false},
+		{[]config.RuleNode{{Type: "authz", Name: "premium"}}, []string{"authz:premium"}, false},
+	} {
+		var plugins []config.DecisionPlugin
+		if len(test.conditions) > 0 {
+			plugins = []config.DecisionPlugin{{Type: config.DecisionPluginResponseGuard, Configuration: config.MustStructuredPayload(config.ResponseGuardPluginConfig{
+				Rules: []config.ResponseGuardRule{{When: config.RuleNode{Operator: "AND", Conditions: test.conditions}, Action: config.ResponseGuardBlock}},
+			})}}
+		}
+		want := map[string]bool{}
+		for _, key := range test.want {
+			want[key] = true
+		}
+		if got, alone := classifier.ResponseGuardSignals(plugins); !maps.Equal(got, want) || alone != test.alone {
+			t.Errorf("ResponseGuardSignals(%+v) = %v, %v; want %v, %v", test.conditions, got, alone, want, test.alone)
+		}
 	}
 }
 

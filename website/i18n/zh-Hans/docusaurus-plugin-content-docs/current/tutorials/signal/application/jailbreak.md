@@ -1,4 +1,6 @@
 ---
+title: 越狱信号
+description: jailbreak 在路由之前的请求中、或在模型的答案中检测提示注入和越狱企图。
 is_mtpe: false
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

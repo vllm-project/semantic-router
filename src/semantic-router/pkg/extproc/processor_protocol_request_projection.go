@@ -43,6 +43,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 		return projected, nil, err
 	}
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, target)
+	projected, metadataDiagnostics := llmprotocol.ProjectResponsesMetadataForMessages(projected, target)
 	projected, samplingDiagnostics := r.projectSamplingForFormat(projected, target)
 	projected, toolChoiceDiagnostics := llmprotocol.ProjectToolChoiceNone(projected, target)
 	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
@@ -52,14 +53,41 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	if err != nil {
 		return projected, nil, err
 	}
+	projected, customToolDiagnostics, err := r.projectCustomToolsForBackend(ctx, projected, target)
+	if err != nil {
+		return projected, nil, err
+	}
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
 	projected = projectReasoningDisplay(projected, target)
 	projected = r.projectControlTokens(projected, model)
 	projected = r.projectToolCallIDs(ctx, projected, model)
-	projected = r.projectReasoningSigners(ctx, projected, model)
+	projected = r.projectReasoningSigners(ctx, projected, model, target)
 	return projected, slices.Concat(systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, budgetDiagnostics, verbosityDiagnostics,
-		samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		otherDiagnostics), err
+		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
+		customToolDiagnostics, otherDiagnostics), err
+}
+
+// projectCustomToolsForBackend sends a Messages backend each custom tool as a
+// function with one string input (llmprotocol.ProjectCustomToolsAsFunctions),
+// and the calls it makes back to the client as custom calls
+// (requestCustomTools). A grammar, which Messages cannot enforce, goes only
+// where the operator accepts tools.custom.format; elsewhere the request is
+// refused, naming that setting.
+func (r *OpenAIRouter) projectCustomToolsForBackend(
+	ctx *RequestContext,
+	request llmprotocol.Request,
+	target llmprotocol.WireFormat,
+) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
+	if target != llmprotocol.AnthropicMessagesV1 {
+		return request, nil, nil
+	}
+	field := llmprotocol.LossyFieldCustomToolFormat
+	if llmprotocol.CustomToolGrammars(request.Tools) > 0 && !slices.Contains(r.acceptedLosses(ctx), field) {
+		return request, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "lossy_translation",
+			"translation would lose "+field+llmprotocol.OptInHint(field), nil)
+	}
+	projected, diagnostics := llmprotocol.ProjectCustomToolsAsFunctions(request, target)
+	return projected, diagnostics, nil
 }
 
 // projectSamplingForFormat sends a backend the request without the optional

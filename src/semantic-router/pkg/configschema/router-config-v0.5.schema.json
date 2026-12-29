@@ -57,7 +57,8 @@
             "cursor",
             "openclaw",
             "antigravity",
-            "pi"
+            "pi",
+            "copilot_cli"
           ]
         },
         "types": {
@@ -630,7 +631,8 @@
               "reasoning.signature",
               "reasoning_budget_tokens",
               "store",
-              "tools.web_search"
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -1215,7 +1217,8 @@
               "reasoning.signature",
               "reasoning_budget_tokens",
               "store",
-              "tools.web_search"
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -1970,6 +1973,9 @@
             "switch_vendor"
           ]
         },
+        "handoff": {
+          "$ref": "#/$defs/DecisionHandoff"
+        },
         "plugins": {
           "items": {
             "$ref": "#/$defs/DecisionPlugin"
@@ -2056,6 +2062,26 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "DecisionHandoff": {
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "after_tool_turns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "return_after_failures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "to"
+      ]
     },
     "DecisionLearningAdaptationConfig": {
       "properties": {
@@ -4695,6 +4721,9 @@
             "5m",
             "1h"
           ]
+        },
+        "keep_warm": {
+          "$ref": "#/$defs/PromptCacheKeepWarm"
         }
       },
       "additionalProperties": false,
@@ -5473,6 +5502,24 @@
         },
         "miss": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PromptCacheKeepWarm": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_reads": {
+          "type": "integer",
+          "maximum": 12,
+          "minimum": 0
+        },
+        "min_prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false,
