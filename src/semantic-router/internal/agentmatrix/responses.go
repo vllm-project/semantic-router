@@ -201,16 +201,16 @@ func (c *responsesRequest) opening() {
 	}
 }
 
-// identity checks an item's id: its length, what it begins with, and that the
-// reasoning which produced the item comes with it. The last is #9028: "Item
-// 'msg_…' of type 'message' was provided without its required 'reasoning'
-// item: 'rs_…'."
+// identity checks an item's id: its length, what it begins with, which counts
+// for a user's message as well, and that the reasoning which produced the item
+// comes with it. The last is #9028: "Item 'msg_…' of type 'message' was
+// provided without its required 'reasoning' item: 'rs_…'."
 func (c *responsesRequest) identity(item responsesItem) {
 	if len(item.id) > 64 {
 		c.refuse("Invalid '%s.id': string too long. Expected a string with maximum length 64, but got a string with length %d instead.", item.at, len(item.id))
 	}
 	made := item.kind != "message" || text(item.members["role"]) == "assistant"
-	if prefix := responsesPrefixes[item.kind]; made && item.id != "" && !strings.HasPrefix(item.id, prefix) {
+	if prefix := responsesPrefixes[item.kind]; item.id != "" && !strings.HasPrefix(item.id, prefix) {
 		c.refuse("Invalid '%s.id': '%s'. Expected an ID that begins with '%s'.", item.at, item.id, prefix)
 	}
 	if source := c.session.sealed[item.id].id; item.kind != "reasoning" && item.id != "" && source != "" && !c.reasoning[source] {
