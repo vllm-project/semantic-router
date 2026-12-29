@@ -2,6 +2,7 @@ package looper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 )
 
 func validateWorkflowStepResumeState(state *workflowPendingToolState) error {
@@ -68,6 +70,9 @@ func clearReportedUsage(state *workflowPendingToolState) {
 	}
 }
 
+// callWorkflowAgentAfterTool returns the tool results to the agent that asked
+// for them. It keeps the role the agent had when it made the call. When the
+// model call itself fails, the request that was sent comes back with the error.
 func (l *WorkflowsLooper) callWorkflowAgentAfterTool(
 	ctx context.Context,
 	req *Request,
@@ -84,9 +89,13 @@ func (l *WorkflowsLooper) callWorkflowAgentAfterTool(
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := l.callWorkflowModel(ctx, agentReq, cfg, state.Model, llmprotocol.TrustedStageCandidate, true, state.Iteration+1, req)
+	stage := llmprotocol.TrustedStageCandidate
+	if workflowToolPhase(state) == workflowToolPhaseFinal {
+		stage = llmprotocol.TrustedStageFinal
+	}
+	resp, err := l.callWorkflowModel(ctx, agentReq, cfg, state.Model, stage, true, state.Iteration+1, req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("workflow tool resume failed for model %q: %w", state.Model, err)
+		return nil, agentReq, fmt.Errorf("workflow tool resume failed for model %q: %w", state.Model, err)
 	}
 	state.ToolTrajectory = append(state.ToolTrajectory, workflowAgentToolTurnFromState(state, toolMessages))
 	return resp, agentReq, nil
@@ -119,20 +128,40 @@ func cloneWorkflowMessages(messages []map[string]interface{}) []map[string]inter
 	return cloned
 }
 
+// workflowSkipsResumedAgent reports whether a step goes on without the agent
+// whose call failed after its tool results. on_error decides, as on a first
+// turn. A turn that was cancelled or is out of hops never goes on.
+func workflowSkipsResumedAgent(ctx context.Context, cfg workflowsExecutionConfig, state *workflowPendingToolState, err error) bool {
+	return workflowToolPhase(state) == workflowToolPhaseStep &&
+		cfg.OnError != config.WorkflowOnErrorFail &&
+		ctx.Err() == nil &&
+		!errors.Is(err, graph.ErrHopLimit)
+}
+
+// finishCurrentWorkflowStepAfterResume runs the rest of the step whose agent
+// just got its tool results. agentErr is that agent's failure, when the step
+// goes on without it.
 func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 	ctx context.Context,
 	req *Request,
 	cfg workflowsExecutionConfig,
 	state *workflowPendingToolState,
 	firstResp *ModelResponse,
+	agentErr error,
 	originalRequest *openai.ChatCompletionNewParams,
 ) ([]workflowStepResult, *workflowToolCallInterrupt, error) {
 	step, err := workflowCurrentStep(state)
 	if err != nil {
 		return nil, nil, err
 	}
-	currentResponses := append(append([]*ModelResponse(nil), state.CurrentStepResponses...), firstResp)
+	currentResponses := append([]*ModelResponse(nil), state.CurrentStepResponses...)
 	currentFailed := append([]FusionFailedModel(nil), state.CurrentStepFailed...)
+	lastErr := agentErr
+	if agentErr != nil {
+		currentFailed = append(currentFailed, FusionFailedModel{Model: state.Model, Error: modelFailureReason(agentErr)})
+	} else {
+		currentResponses = append(currentResponses, firstResp)
+	}
 	currentToolTrajectories := workflowStepToolTrajectoriesWithAgent(
 		state.CurrentStepToolTrajectories,
 		state.AgentID,
@@ -145,8 +174,15 @@ func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 		nextResp, callErr := l.callWorkflowModel(ctx, state.StepRequest, cfg, modelName, llmprotocol.TrustedStageCandidate, true, workflowResumeModelIteration(state, modelIndex), req)
 		if callErr != nil {
 			currentFailed = append(currentFailed, FusionFailedModel{Model: modelName, Error: modelFailureReason(callErr)})
+			if errors.Is(callErr, graph.ErrHopLimit) {
+				return nil, nil, callErr
+			}
 			if cfg.OnError == config.WorkflowOnErrorFail {
 				return nil, nil, fmt.Errorf("workflow step %q failed for model %q: %w", step.ID, modelName, callErr)
+			}
+			lastErr = callErr
+			if ctx.Err() != nil && len(currentResponses) > 0 {
+				break
 			}
 			continue
 		}
@@ -155,6 +191,9 @@ func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 			return nil, &workflowToolCallInterrupt{resp: nextResp, state: nextState}, nil
 		}
 		currentResponses = append(currentResponses, nextResp)
+	}
+	if len(currentResponses) == 0 {
+		return nil, nil, fmt.Errorf("workflow step %q failed: all models failed: %w", step.ID, lastErr)
 	}
 
 	results = append(results, workflowStepResult{
