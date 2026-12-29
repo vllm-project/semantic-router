@@ -252,7 +252,7 @@ describe('Builder mutations of blocks whose strings or comments contain braces',
     )
   })
 
-  // Each Builder mutation finds its block with findBlock or, to insert after it, findBlockFromIndex.
+  // Each Builder mutation finds its block with findBlock or, to insert after it, the last block of a kind.
   type Operation = [string, string, (source: string) => string, (block: string) => string]
   const fields = { description: 'saved' }
   const saved = (header: string) => `${header} {\n  description: "saved"\n}\n`
@@ -363,7 +363,7 @@ describe('Builder mutations of blocks whose strings or comments contain braces',
     })
   })
 
-  // findBlockFromIndex scans from the start of the header, not from its opening brace.
+  // The last block is closed from its header's own brace, past braces in its description.
   it.each(['close } here', 'open { here'])(
     'inserts a route after a last route whose description is "%s"',
     (description) => {
