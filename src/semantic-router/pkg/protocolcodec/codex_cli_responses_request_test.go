@@ -47,7 +47,9 @@ func TestCodexToolLoopDecodesUnderEitherLossyPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("lossy=%s turn %d: Codex request rejected: %v", lossy, turn+1, err)
 			}
-			assertDroppedFields(t, diagnostics, "client_metadata")
+			if len(diagnostics) != 0 {
+				t.Fatalf("lossy=%s turn %d: diagnostics = %+v, want none: no backend reads Codex's bookkeeping", lossy, turn+1, diagnostics)
+			}
 		}
 	}
 }
@@ -100,7 +102,7 @@ func TestCodexToolLoopDispatchDropsPromptCacheKeyOnlyForMessages(t *testing.T) {
 	}
 }
 
-func TestResponsesClientMetadataReportedDroppedIsNotReplayed(t *testing.T) {
+func TestResponsesClientMetadataIsNotReplayed(t *testing.T) {
 	engine := NewBuiltinEngine()
 	item := `{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}],"` +
 		codexItemMetadataField + `":{"turn_id":"t1"}}`
@@ -112,13 +114,15 @@ func TestResponsesClientMetadataReportedDroppedIsNotReplayed(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", field, err)
 		}
-		assertDroppedFields(t, diagnostics, field)
+		if len(diagnostics) != 0 {
+			t.Fatalf("%s: diagnostics = %+v, want none: no backend reads it", field, diagnostics)
+		}
 		encoded, err := engine.EncodeRequest(llmprotocol.OpenAIResponsesV1, request, envelope)
 		if err != nil {
 			t.Fatalf("%s: %v", field, err)
 		}
 		if bytes.Contains(encoded.Body, []byte(strings.TrimPrefix(field, "input[]."))) {
-			t.Fatalf("%s is reported dropped but reached the backend: %s", field, encoded.Body)
+			t.Fatalf("%s reached the backend: %s", field, encoded.Body)
 		}
 	}
 }

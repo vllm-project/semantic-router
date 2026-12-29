@@ -97,6 +97,25 @@ verifies both the server certificate chain and its DNS hostname:
   validation fails when that trust store is missing, rather than silently
   disabling verification.
 
+### What a warning means
+
+A translation warning says that a client or a backend didn't get something the
+other sent, or got it changed. The Router counts it in
+`llm_translation_lossy_total`, logs it at debug level, and lists it in the
+`x-vsr-warnings` of a buffered reply. A stream has sent its headers before its
+own losses are known, so those are only counted and logged, once a reply.
+
+A plain question, its tools and its answer carry no warning, whichever formats
+the client and the backend use. The Router doesn't warn of:
+
+- a reply that reaches its client as the backend sent it;
+- a field that is `null` or empty, or a request field that asks for what a
+  backend does without it, such as `service_tier: auto`;
+- what only describes a reply: who served it and how fast, what the request
+  had set, how its `usage` splits;
+- what a client's library sends for itself, such as Codex CLI's
+  `client_metadata`.
+
 ### Response fields the Router does not model
 
 Providers and gateways add fields of their own to replies: a gateway's trace
@@ -130,9 +149,9 @@ providers:
   `api_format` does not define still succeeds. A client that uses the
   backend's format receives the reply unchanged, field included. A client of
   another format receives the translated reply without the field.
-- Each such field is reported as a `dropped` diagnostic. It is counted in
-  `llm_translation_lossy_total` and logged at debug level, and buffered
-  replies list it in `x-vsr-warnings`.
+- The translated reply reports each such field that carries a value as
+  `dropped`, except one inside `usage`. See
+  [What a warning means](#what-a-warning-means).
 - Fields the Router models are still validated: their types and values, the
   usage totals, the rule that a streamed usage counter never decreases, and
   the rule that no counter is negative. A field the Router does not model
@@ -325,10 +344,9 @@ answer already reached the client is never sent again, so it ends
 The Router fails closed on a Chat Completions field it can't carry to every
 backend: the request gets `400` with the code below and reaches no backend. A
 value that asks for nothing a backend wouldn't do without the field is
-accepted instead. The backend receives the request without the field, and
-`x-vsr-warnings` reports a `dropped` diagnostic for it. A `null` value counts
-as no field, and `logprobs: false` asks for the default, so neither is
-reported.
+accepted instead, and the backend receives the request without the field. Of
+these, `x-vsr-warnings` reports only `safety_identifier` as `dropped`, since
+the provider would have used it. A `null` value counts as no field.
 
 | Field | Code | Accepted |
 | --- | --- | --- |
@@ -1427,17 +1445,15 @@ tools or error translation.
   to the assistant messages they replay: LiteLLM's `provider_specific_fields`,
   which holds the reply fields its message type lacks, and `parsed` and
   `tool_calls[].function.parsed_arguments`, the openai SDK's own parse
-  results. One that carries a value is reported as `dropped`. Like the other
-  Responses input items, a reasoning item may carry `status`, which the openai
-  SDK's stream helper sets.
+  results. Like the other Responses input items, a reasoning item may carry
+  `status`, which the openai SDK's stream helper sets.
 - A function tool whose `parameters` is `null`, which typed OpenAI clients
   send for a tool that takes no arguments, is read like a tool without
   `parameters`, in Responses `tools[]` and Chat `tools[].function` alike:
   every backend receives the schema `{"type":"object"}` in place of the
   `null`.
 - Backend replies are decoded into the same contract. A reply field that its
-  `api_format` does not define is dropped and reported instead of failing the
-  reply; see
+  `api_format` does not define never fails the reply; see
   [Response fields the Router does not model](#response-fields-the-router-does-not-model).
 - Cross-protocol requests preserve shared semantics. Target-specific features
   that cannot be represented return a typed protocol error. A
@@ -1497,11 +1513,9 @@ tools or error translation.
   or not, is also recorded without its text in the record's
   `route_diagnostics.upstream_error`.
 - For Anthropic-compatible providers, an absent nullable `stop_sequence` is
-  interpreted as null with a bounded compatibility diagnostic. This applies to
-  buffered Messages, `message_start.message`, and `message_delta.delta`.
-  Explicit null needs no diagnostic; a `stop_sequence` stop reason still
-  requires a non-empty matched sequence, and terminal deltas still require
-  `stop_reason`.
+  read as null. This applies to buffered Messages, `message_start.message`,
+  and `message_delta.delta`. A `stop_sequence` stop reason still requires a
+  non-empty matched sequence, and terminal deltas still require `stop_reason`.
 - When an OpenAI-compatible Chat provider names the matched stop string in
   `choices[].stop_reason`, as vLLM does, Anthropic Messages clients receive a
   `stop_sequence` stop reason with that sequence. Chat and Responses clients
@@ -1515,9 +1529,8 @@ tools or error translation.
   commit and parallel layout; the Router has no stable fingerprint of its own
   to send instead, and `x-vsr-config-version` names the configuration that
   served. A Chat client of a Chat backend receives the rest of the reply as
-  the backend sent it, buffered and streamed. A metadata value other than null
-  or empty is reported as `dropped`. In a vLLM-Omni stream, a chunk whose
-  `modality` is not `text` fails with `unsupported_upstream_audio` (or
+  the backend sent it, buffered and streamed. In a vLLM-Omni stream, a chunk
+  whose `modality` is not `text` fails with `unsupported_upstream_audio` (or
   `unsupported_upstream_modality`), because its `delta.content` carries
   encoded media, not answer text.
 - A request whose `tool_choice` is `none` reaches a Chat Completions backend
@@ -1721,8 +1734,9 @@ The Router's `previous_response_id` store retains the ciphertext with the item.
 A blob's format does not establish its account or model provenance; replay still
 requires a compatible provider context.
 
-Each accepted but unforwarded field appears as a `dropped` entry in
-`x-vsr-warnings`.
+Each accepted field that a backend doesn't get appears as a `dropped` entry in
+`x-vsr-warnings`, except the two that no backend reads: `client_metadata` and
+`internal_chat_message_metadata_passthrough`.
 
 In Responses output, `usage.input_tokens_details.cached_tokens` is always an
 integer, as the Responses schema requires: a backend that reports no cache-read

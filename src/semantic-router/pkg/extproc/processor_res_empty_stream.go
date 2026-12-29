@@ -180,6 +180,8 @@ func (r *OpenAIRouter) unstreamedAnswer(ctx *RequestContext) (*llmprotocol.Respo
 	if err != nil {
 		return nil, err
 	}
+	ctx.replyLosses = translated.Diagnostics // not those of the filtered stream, which nobody gets
+	reportStreamLosses(ctx, ctx.replyLosses)
 	answer := translated.Response
 	answer.ID = heldStreamResponseID(ctx)
 	if answer.Model == "" {

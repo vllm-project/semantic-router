@@ -701,6 +701,7 @@ type RequestContext struct {
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.
 	ProtocolDiagnostics      llmprotocol.Diagnostics
+	replyLosses              llmprotocol.Diagnostics // what the client misses of the reply at hand if the Router renders it (appendReplyLosses)
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
 	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse

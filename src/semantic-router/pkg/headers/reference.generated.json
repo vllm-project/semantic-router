@@ -1443,7 +1443,7 @@
     },
     {
       "code": "protocol",
-      "doc": "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."
+      "doc": "Protocol translation changed or dropped part of the request or of the reply, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."
     },
     {
       "code": "truncated",

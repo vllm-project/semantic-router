@@ -237,13 +237,7 @@
             }
           ],
           "model": "routed-model"
-        },
-        "diagnostics": [
-          {
-            "field": "modalities",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -480,13 +474,7 @@
             }
           ],
           "model": "routed-model"
-        },
-        "diagnostics": [
-          {
-            "field": "service_tier",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {

@@ -7,17 +7,7 @@
         "error": {
           "category": "unsupported_feature",
           "code": "lossy_translation"
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.logprobs",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -96,13 +86,7 @@
               "event": "error"
             }
           ]
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -112,13 +96,7 @@
         "error": {
           "category": "unsupported_feature",
           "code": "lossy_translation"
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
