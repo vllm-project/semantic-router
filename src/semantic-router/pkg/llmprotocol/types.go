@@ -6,6 +6,7 @@ package llmprotocol
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -216,6 +217,33 @@ type ToolCall struct {
 	// of the conversation, so whatever serializes a neutral request or response,
 	// such as a cache identity or a token count, leaves it out.
 	ExtraContent json.RawMessage `json:"-"`
+}
+
+// HasExtraContent reports whether ExtraContent says anything. A stream can open
+// a call with an empty object, {} or {"google":{}}, and bring the signature in
+// a later chunk, and a client can keep the empty one.
+func (call ToolCall) HasExtraContent() bool {
+	var object map[string]any
+	return len(call.ExtraContent) > 0 && json.Unmarshal(call.ExtraContent, &object) == nil && saysAnything(object)
+}
+
+func saysAnything(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return false
+	case string:
+		return value != ""
+	case map[string]any:
+		for _, member := range value {
+			if saysAnything(member) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		return slices.ContainsFunc(value, saysAnything)
+	}
+	return true
 }
 
 type ToolResult struct {

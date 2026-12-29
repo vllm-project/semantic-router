@@ -17,27 +17,15 @@ import (
 // model gets the call without it, since a backend may refuse a member it does
 // not know.
 
-const (
-	geminiProviderType   = "gemini"
-	vertexAIProviderType = "vertex-ai"
-)
-
 // routerToolCallExtraContent keeps, per session, the extra_content of each
 // tool call by the id the client holds, with the model that made the call.
 var routerToolCallExtraContent = newSessionMemo("tool-call-extra-content", sessionMemoLimit, sessionMemoBytes)
 
-// toolCallExtraContentTTL keeps the object as long as the record of a block of
-// reasoning, since the client sends the call for as long as it keeps the
-// conversation.
-func (r *OpenAIRouter) toolCallExtraContentTTL() time.Duration {
-	return max(r.sessionMemoTTL(), reasoningRecordMinTTL)
-}
-
 // recordToolCallExtraContent remembers the extra_content of the tool calls in
 // a reply of model that the session's client receives.
 func (r *OpenAIRouter) recordToolCallExtraContent(ctx *RequestContext, response *llmprotocol.Response, model string) {
-	scope := sessionMemoScope(ctx)
-	if scope == "" || response == nil || model == "" {
+	scopes := sessionMemoScopes(ctx)
+	if len(scopes) == 0 || response == nil || model == "" {
 		return
 	}
 	received := *response
@@ -45,13 +33,15 @@ func (r *OpenAIRouter) recordToolCallExtraContent(ctx *RequestContext, response 
 		source, _ := responseWireFormats(ctx)
 		received = protocolcodec.AnthropicReplyIdentifiers(source, received)
 	}
-	ttl, now := r.toolCallExtraContentTTL(), time.Now()
+	ttl, now := r.sessionMemoTTL(), time.Now()
 	for _, items := range append([][]llmprotocol.OutputItem{received.Output}, received.Alternatives...) {
 		for _, item := range items {
 			for _, content := range item.Content {
-				if call := content.ToolCall; call != nil && call.ID != "" && len(call.ExtraContent) != 0 {
-					key := sessionMemoKey{scope: scope, id: issuedShortToolCallID(call.ID)}
-					routerToolCallExtraContent.put(key, string(call.ExtraContent), model, ttl, now)
+				if call := content.ToolCall; call != nil && call.ID != "" && call.HasExtraContent() {
+					for _, scope := range scopes {
+						key := sessionMemoKey{scope: scope, id: issuedShortToolCallID(call.ID)}
+						routerToolCallExtraContent.put(key, string(call.ExtraContent), model, ttl, now)
+					}
 				}
 			}
 		}
@@ -65,7 +55,7 @@ func losesToolCallExtraContent(ctx *RequestContext) bool {
 		return false
 	}
 	signed := func(content llmprotocol.Content) bool {
-		return content.ToolCall != nil && len(content.ToolCall.ExtraContent) != 0
+		return content.ToolCall != nil && content.ToolCall.HasExtraContent()
 	}
 	for _, items := range append([][]llmprotocol.OutputItem{ctx.SemanticResponse.Output}, ctx.SemanticResponse.Alternatives...) {
 		if slices.ContainsFunc(items, func(item llmprotocol.OutputItem) bool { return slices.ContainsFunc(item.Content, signed) }) {
@@ -86,13 +76,13 @@ func (r *OpenAIRouter) projectToolCallExtraContent(
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics) {
 	chat := target == llmprotocol.OpenAIChatV1
-	gemini := chat && r.servesGemini(model)
-	scope, ttl, now, newest := sessionMemoScope(ctx), r.toolCallExtraContentTTL(), time.Now(), newestReply(request.Messages)
+	gemini := chat && r != nil && r.Config != nil && r.Config.ModelConfig[model].ThoughtSignatures
+	scope, ttl, now, newest := sessionMemoScope(ctx), r.sessionMemoTTL(), time.Now(), newestReply(request.Messages)
 	project := func(index int, call llmprotocol.ToolCall) llmprotocol.ToolCall {
 		var remembered sessionMemoEntry
-		if chat && scope != "" && call.ID != "" && (!gemini || len(call.ExtraContent) == 0) {
+		if chat && scope != "" && call.ID != "" && (!gemini || !call.HasExtraContent()) {
 			key := sessionMemoKey{scope: scope, id: issuedShortToolCallID(call.ID)}
-			if !gemini && len(call.ExtraContent) == 0 {
+			if !gemini && !call.HasExtraContent() {
 				// A gateway may have signed the call locally even if the client dropped the object.
 				remembered, _ = routerToolCallExtraContent.getLocal(key, ttl, now)
 			} else {
@@ -102,7 +92,7 @@ func (r *OpenAIRouter) projectToolCallExtraContent(
 		switch {
 		case !gemini && (remembered.model == "" || remembered.model != model):
 			call.ExtraContent = nil
-		case len(call.ExtraContent) == 0 && remembered.value != "":
+		case !call.HasExtraContent() && remembered.value != "":
 			call.ExtraContent = []byte(remembered.value)
 		}
 		return call
@@ -141,10 +131,4 @@ func (r *OpenAIRouter) projectToolCallExtraContent(
 		Source: request.Trusted.SourceFormat, Target: target, Field: "tool_calls.extra_content",
 		Action: llmprotocol.DiagnosticDropped, Reason: "only Gemini and the model that made a tool call receive its extra_content",
 	}}
-}
-
-// servesGemini reports whether one of Google's Gemini APIs serves model.
-func (r *OpenAIRouter) servesGemini(model string) bool {
-	provider, err := r.providerTypeForModel(model)
-	return err == nil && (provider == geminiProviderType || provider == vertexAIProviderType)
 }

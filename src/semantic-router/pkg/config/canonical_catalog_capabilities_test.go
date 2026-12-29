@@ -108,6 +108,32 @@ recipes:
 	}
 }
 
+// A model gets the thought signatures of its tool calls back when its provider or
+// its own entry declares them, or when it is a Gemini behind a gateway.
+func TestThoughtSignaturesAreForGeminis(t *testing.T) {
+	cfg, err := ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - {name: google, provider_model_id: flash, backend_refs: [{provider: gemini}]}
+    - {name: vertex, provider_model_id: flash, backend_refs: [{provider: vertex-ai, endpoint: "https://vertex.example.com/v1"}]}
+    - {name: gateway, provider_model_id: google/Gemini-3.8-flash, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: declared, provider_model_id: fast, capabilities: [chat, tools, thought_signatures], backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: other, provider_model_id: fast, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: gemma, provider_model_id: google/gemma-4-31b, backend_refs: [{provider: vllm, endpoint: "http://127.0.0.1:8000/v1"}]}
+recipes:
+  - name: default
+`))
+	if err != nil {
+		t.Fatalf("ParseYAMLBytes returned error: %v", err)
+	}
+	for model, want := range map[string]bool{"google": true, "vertex": true, "gateway": true, "declared": true, "other": false, "gemma": false} {
+		if got := cfg.ModelConfig[model].ThoughtSignatures; got != want {
+			t.Errorf("%s gets thought signatures: %t, want %t", model, got, want)
+		}
+	}
+}
+
 func TestOperatorModelCardCapabilitiesAreDeclared(t *testing.T) {
 	cfg, err := ParseYAMLBytes([]byte(`
 version: v0.5

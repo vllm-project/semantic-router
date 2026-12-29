@@ -133,7 +133,7 @@ func (state *streamState) mergeStreamToolIdentity(current, incoming llmprotocol.
 		}
 		current.Namespace = incoming.Namespace
 	}
-	if hasStreamExtraContent(incoming.ExtraContent) && !hasStreamExtraContent(current.ExtraContent) {
+	if incoming.HasExtraContent() && !current.HasExtraContent() {
 		current.ExtraContent = incoming.ExtraContent
 	}
 	return current, nil

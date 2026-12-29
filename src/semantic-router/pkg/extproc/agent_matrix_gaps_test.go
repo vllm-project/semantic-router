@@ -27,17 +27,9 @@ type matrixGap struct {
 
 var matrixGaps = []matrixGap{
 	{
-		title: "Gemini's thought signature",
-		says: "Gemini's own API puts a thought signature beside a tool call and refuses the next step without it. The Router leaves it out of " +
-			"what Claude Code and Codex get, and refuses the request in which OpenCode brings it back, whatever model the session goes on with.",
-		refused: true,
-		cells:   regexp.MustCompile(`/gemini/|^OpenCode/.*/from gemini/`),
-		faults:  regexp.MustCompile(`missing a thought_signature|supplied: messages\[\]\.tool_calls\[\]\.extra_content|gets its reasoning of`),
-	},
-	{
 		title: "Another model's reasoning on a strict API",
 		says: "A session that comes from a model whose reasoning the client could read takes it along as `reasoning_content`. " +
-			"That is no part of OpenAI's API, and Groq, Mistral and Cerebras refuse it.",
+			"That is no part of OpenAI's API, and Groq and Cerebras refuse it.",
 		refused: true,
 		cells: regexp.MustCompile(`^Claude Code/.*/gpt-chat/from ((other-)?claude|open)/|^Claude Code/.*/gpt-chat/from (other-)?gpt/streamed|` +
 			`^Codex/.*/gpt-chat/from (other-)?gpt/|^OpenCode/.*/gpt-chat/from open/`),
@@ -48,15 +40,14 @@ var matrixGaps = []matrixGap{
 		says: "DeepSeek's, Kimi's and Reflection's own APIs refuse a history in which a reply has no `reasoning_content`. Another model's " +
 			"replies have none, and Codex doesn't send back what it was shown. An open model on your own vLLM takes the request.",
 		refused: true,
-		cells:   regexp.MustCompile(`^Codex/.*/open/|^Claude Code/.*/open/from |^OpenCode/.*/open/from ((other-)?claude|(other-)?gpt|gpt-chat|gemini-id)/`),
+		cells:   regexp.MustCompile(`^Codex/.*/open/|^(Claude Code|OpenCode)/.*/open/from `),
 		faults:  regexp.MustCompile("The `reasoning_content` in the thinking mode must be passed back"),
 	},
 	{
 		title: "The model's own reasoning in a tool loop",
 		says: "Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send " +
 			"back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before.",
-		cells: regexp.MustCompile(`^Claude Code/.*/gpt/|^Codex/.*/claude/|^OpenCode/.*/(claude|gpt)/(from ((other-)?claude|(other-)?gpt|gpt-chat|gemini-id|open)/)?(streamed|whole)|` +
-			`^Codex/.*/open/`),
+		cells:  regexp.MustCompile(`^Claude Code/.*/gpt/|^Codex/.*/(claude|open)/|^OpenCode/.*/(claude|gpt)/`),
 		faults: regexp.MustCompile(`gets its reasoning of|the phase of a message of the model's own`),
 	},
 }

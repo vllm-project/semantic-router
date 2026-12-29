@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -67,7 +68,10 @@ func extraContentRouter() *OpenAIRouter {
 		{"claude", "anthropic", config.APIFormatAnthropic},
 		{"gpt-responses", "openai", config.APIFormatResponses},
 	} {
-		cfg.ModelConfig[backend.model] = config.ModelParams{PreferredEndpoints: []string{backend.model}, APIFormat: backend.format}
+		cfg.ModelConfig[backend.model] = config.ModelParams{
+			PreferredEndpoints: []string{backend.model}, APIFormat: backend.format,
+			ThoughtSignatures: backend.model == "gemini" || backend.model == "vertex",
+		}
 		cfg.VLLMEndpoints = append(cfg.VLLMEndpoints, config.VLLMEndpoint{
 			Name: backend.model, Address: "127.0.0.1", Port: 8001 + port, ProviderProfileName: backend.model,
 		})
@@ -180,18 +184,25 @@ func forBufferedAndStreamed(t *testing.T, test func(t *testing.T, streamed bool)
 }
 
 // A Chat client receives extra_content on the call that carries it and Gemini
-// gets it back unchanged, whether the client keeps the field or drops it.
+// gets it back unchanged, whether the client keeps the field, drops it, or
+// keeps an empty object that came before it.
 func TestChatToolCallExtraContentReturnsToGemini(t *testing.T) {
 	for _, id := range []string{geminiSignedCallID, gatewaySignedToolCallID} {
-		for _, keeps := range []bool{true, false} {
-			t.Run(fmt.Sprintf("id=%d/clientKeeps=%t", len(id), keeps), func(t *testing.T) {
+		for _, keeps := range []string{geminiExtraContent, "", `{"google":{}}`} {
+			t.Run(fmt.Sprintf("id=%d/clientKeeps=%s", len(id), keeps), func(t *testing.T) {
 				forBufferedAndStreamed(t, func(t *testing.T, streamed bool) {
 					router := extraContentRouter()
 					calls := receivedChatCalls(t, extraContentReply(t, router, llmprotocol.OpenAIChatV1, "gemini", id, streamed), streamed)
 					require.JSONEq(t, geminiExtraContent, cmpRaw(gjson.Get(calls, "0.extra_content")), calls)
 					require.False(t, gjson.Get(calls, "1.extra_content").Exists(), calls)
-					if !keeps {
+					switch keeps {
+					case "":
 						calls = withoutExtraContent(t, calls)
+					case geminiExtraContent:
+					default:
+						kept, err := sjson.SetRaw(calls, "0.extra_content", keeps)
+						require.NoError(t, err)
+						calls = kept
 					}
 					dispatched, ctx := dispatchExtraContent(t, router, llmprotocol.OpenAIChatV1, chatFollowUp(calls), "gemini")
 					requireGeminiAccepts(t, dispatched)

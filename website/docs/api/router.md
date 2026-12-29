@@ -478,14 +478,16 @@ signature there, as `extra_content.google.thought_signature`, and Gemini 3
 refuses a tool result when the signature does not come back with its call. Send
 the object back unchanged. If a client drops it, or uses Responses or Messages,
 which have no such field, the Router restores it from the session. The object
-goes to `gemini` and `vertex-ai` providers and to the model that made the call.
-Other models receive the call without it, and the Router reports the dropped
-field in `x-vsr-warnings` when the client sent one.
+goes to Gemini models and to the model that made the call. A Gemini model is one
+of a `gemini` or `vertex-ai` provider, one whose id at its backend contains
+`gemini`, as behind a gateway, or one that lists `thought_signatures` in its
+`capabilities`. Other models receive the call without it, and the Router reports
+the dropped field in `x-vsr-warnings` when the client sent one.
 A Responses or Messages reply with such a tool call is not stored in the response
 cache, since a hit would give another session the call without its signature.
 The Router keeps the session's record, which also says which model made a call,
-for at least a day after its last use. After that, only these two provider types
-receive an object the client sends back.
+for at least a day after its last use. After that, only a Gemini model receives
+an object the client sends back.
 
 Responses separately carries its own encrypted reasoning state as
 `encrypted_content` on reasoning items, including items with no text. Send

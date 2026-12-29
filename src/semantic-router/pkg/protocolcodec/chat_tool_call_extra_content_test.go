@@ -85,6 +85,11 @@ func TestChatStreamSendsExtraContentOnce(t *testing.T) {
 			`{"index":0,"id":"call_a","type":"function","extra_content":{},"function":{"name":"f","arguments":"{}"}}`,
 			`{"index":0,` + extra + `}`,
 		},
+		"object that says nothing first": {
+			`{"index":0,"id":"call_a","type":"function","extra_content":{"google":{}},"function":{"name":"f","arguments":"{}"}}`,
+			`{"index":0,"extra_content":{"google":{"thought_signature":""}}}`,
+			`{"index":0,` + extra + `}`,
+		},
 		"later different object": {
 			`{"index":0,"id":"call_a","type":"function",` + extra + `,"function":{"name":"f","arguments":"{}"}}`,
 			`{"index":0,"extra_content":{"google":{"thought_signature":"S2"}}}`,

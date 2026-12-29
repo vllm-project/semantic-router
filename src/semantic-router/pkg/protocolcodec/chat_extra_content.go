@@ -17,12 +17,6 @@ func chatExtraContent(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
-// An empty object in a stream can precede the call's actual extra_content.
-func hasStreamExtraContent(raw json.RawMessage) bool {
-	raw = chatExtraContent(raw)
-	return len(raw) > 2 && len(bytes.TrimSpace(raw[1:len(raw)-1])) != 0
-}
-
 // validateChatExtraContent refuses a client's extra_content that is not an
 // object. A null means the call has none.
 func validateChatExtraContent(raw json.RawMessage) error {
@@ -47,7 +41,7 @@ func chatCallsHaveNullExtraContent(messages []chatMessageWire) bool {
 // takeExtraContent returns the call's extra_content the first time and nothing
 // after: a client would join the strings of a second copy to the first.
 func (state *chatStreamToolCall) takeExtraContent(call llmprotocol.ToolCall) json.RawMessage {
-	if state.hasExtraContent || !hasStreamExtraContent(call.ExtraContent) {
+	if state.hasExtraContent || !call.HasExtraContent() {
 		return nil
 	}
 	state.hasExtraContent = true
