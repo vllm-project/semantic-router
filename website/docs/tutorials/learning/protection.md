@@ -115,7 +115,8 @@ sends ahead of it in the same message; Pi's summary (`The conversation history b
 this point was compacted into the following summary:`); or DeepSeek Harness's
 checkpoint (`This is an automatically generated checkpoint condensing an
 earlier span of the conversation to free up context.`). It must come within
-ten minutes of the session's last main request. It keeps the conversation's
+ten minutes of the session's last main request, or whenever the tools end that
+the reply to that request called. It keeps the conversation's
 key, as the requests after it do. When it carries the instruction in flight
 again, as OpenCode's prompt to continue and a checkpoint that ends the request
 do, or OpenClaw goes on with it, or Claude Code goes on from its summary with
