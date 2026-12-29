@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
@@ -158,6 +159,36 @@ func candidateSelectionDemand(ctx *RequestContext, decision *config.Decision) se
 		demand = demand.WithoutReserves()
 	}
 	return demand
+}
+
+func candidateOutputBudgets(
+	request *llmprotocol.Request,
+	decision *config.Decision,
+	refs []config.ModelRef,
+) map[string]int {
+	if request == nil || len(refs) == 0 {
+		return nil
+	}
+	budgets := make(map[string]int, len(refs))
+	for i := range refs {
+		ref := &refs[i]
+		if strings.TrimSpace(ref.Model) == "" {
+			continue
+		}
+		view, err := selection.EffectiveCandidateRequestForRef(request, decision, ref)
+		if err != nil || view == nil {
+			continue
+		}
+		output := 0
+		if view.Sampling.MaxOutputTokens != nil && *view.Sampling.MaxOutputTokens > 0 {
+			output = int(*view.Sampling.MaxOutputTokens)
+		}
+		budgets[ref.Model] = output
+	}
+	if len(budgets) == 0 {
+		return nil
+	}
+	return budgets
 }
 
 // minimumContextCandidates is how many candidates a decision needs to keep

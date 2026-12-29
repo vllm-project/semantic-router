@@ -128,10 +128,12 @@ type SelectionContext struct {
 	// InputTokens is the request-context token estimate available before model
 	// selection. ExpectedOutputTokens is the output limit the backend receives
 	// when there is one: the caller's limit after the decision's
-	// request_params. Cost-aware selectors use both to compare request-shaped
-	// estimated cost.
-	InputTokens          int
-	ExpectedOutputTokens int
+	// request_params. CandidateOutputTokens overrides ExpectedOutputTokens when
+	// a candidate's ModelRef request_params sets its own output limit.
+	// Cost-aware selectors use both to compare request-shaped estimated cost.
+	InputTokens           int
+	ExpectedOutputTokens  int
+	CandidateOutputTokens map[string]int
 	// CandidateDemands contains provider-rendered budgets for automatic output.
 	CandidateDemands map[string]CandidateDemand
 

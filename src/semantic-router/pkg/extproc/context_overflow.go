@@ -104,15 +104,15 @@ func (r *OpenAIRouter) prepareDecisionContextOverflow(ctx *RequestContext, origi
 	} else if !r.requestModelActsAsAuto(originalModel) {
 		refs = []config.ModelRef{{Model: originalModel}}
 	}
-	demand, err := selection.EffectiveCandidateDemand(ctx.SemanticRequest, decision)
-	if err != nil {
-		return err
-	}
-	// Retain capability, codec, known-limit and output-limit admission. Only
-	// the input-budget question is answered after the configured transformation.
-	demand.InputTokens = 0
 	model, available := "", 0
 	for _, ref := range refs {
+		demand, err := selection.EffectiveCandidateDemandForRef(ctx.SemanticRequest, decision, &ref)
+		if err != nil {
+			return err
+		}
+		// Retain capability, codec, known-limit and output-limit admission. Only
+		// the input-budget question is answered after the configured transformation.
+		demand.InputTokens = 0
 		if err := r.validateModelDemand(r.candidateRequirements(ctx), ref.Model, demand); err != nil {
 			continue
 		}

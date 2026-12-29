@@ -118,7 +118,15 @@ func (r *OpenAIRouter) renderAutomaticCandidates(ctx *RequestContext, refs []con
 			return nil, nil, err
 		}
 		if !view.Sampling.AutomaticOutput {
-			demand := selection.DemandForRequest(view)
+			format, formatErr := wireFormatForModel(r.Config.GetModelAPIFormat(ref.Model))
+			if formatErr != nil {
+				continue
+			}
+			projected, projErr := r.projectCandidateRequest(ctx, ref, view, ctx.VSRSelectedDecision, format)
+			if projErr != nil {
+				continue
+			}
+			demand := selection.DemandForRequest(&projected)
 			if demandErr := r.validateModelDemand(r.candidateRequirements(ctx), ref.Model, demand); demandErr != nil {
 				continue
 			}

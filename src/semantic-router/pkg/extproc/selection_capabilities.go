@@ -47,6 +47,30 @@ func (r *OpenAIRouter) selectionCapabilityRequest(ctx *RequestContext) (*llmprot
 	return &request, nil
 }
 
+// projectCandidateRequest projects a candidate request view through the same
+// reasoning and backend rules as candidateCapabilityMismatch.
+func (r *OpenAIRouter) projectCandidateRequest(
+	ctx *RequestContext,
+	ref config.ModelRef,
+	candidateReq *llmprotocol.Request,
+	decision *config.Decision,
+	format llmprotocol.WireFormat,
+) (llmprotocol.Request, error) {
+	preview := *candidateReq
+	if decision != nil && !preserveExplicitAnthropicReasoningOff(&preview, format) {
+		if format != llmprotocol.OpenAIChatV1 {
+			if family := r.getModelReasoningFamily(ref.Model); family != nil {
+				exact := *decision
+				exact.ModelRefs = []config.ModelRef{ref}
+				enabled := ref.UseReasoning != nil && *ref.UseReasoning
+				preview.ReasoningEffort, preview.ReasoningMode = semanticReasoningControls(r, family, &exact, ref.Model, format, enabled)
+				preview.ReasoningMode, preview.ReasoningBudgetTokens = messagesThinkingBudget(format, preview.ReasoningMode, preview.ReasoningBudgetTokens)
+			}
+		}
+	}
+	return r.projectRequestForBackend(ctx, preview, ref.Model, format)
+}
+
 // candidateCapabilityMismatch uses the same capability contract as final
 // dispatch. Unannotated models retain the existing wire-only qualification.
 // Without countReserves, the known-limits check uses the input estimate
@@ -63,19 +87,7 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 	if err != nil {
 		return err
 	}
-	preview := *candidateReq
-	if decision != nil && !preserveExplicitAnthropicReasoningOff(&preview, format) {
-		if format != llmprotocol.OpenAIChatV1 {
-			if family := r.getModelReasoningFamily(ref.Model); family != nil {
-				exact := *decision
-				exact.ModelRefs = []config.ModelRef{ref}
-				enabled := ref.UseReasoning != nil && *ref.UseReasoning
-				preview.ReasoningEffort, preview.ReasoningMode = semanticReasoningControls(r, family, &exact, ref.Model, format, enabled)
-				preview.ReasoningMode, preview.ReasoningBudgetTokens = messagesThinkingBudget(format, preview.ReasoningMode, preview.ReasoningBudgetTokens)
-			}
-		}
-	}
-	preview, err = r.projectRequestForBackend(ctx, preview, ref.Model, format)
+	preview, err := r.projectCandidateRequest(ctx, ref, candidateReq, decision, format)
 	if err != nil {
 		return err
 	}

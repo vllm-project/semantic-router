@@ -8,6 +8,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 )
 
 func (r *OpenAIRouter) candidateRequirements(ctx *RequestContext) *config.CandidateRequirements {
@@ -200,10 +201,10 @@ func (r *OpenAIRouter) validateDispatchRequirements(request *llmprotocol.Request
 	return r.validateModelDemand(requirements, model, selection.DemandForRequest(request).WithoutReserves())
 }
 
-func (r *OpenAIRouter) strictRouteActionDestination(decision *config.Decision, demand selection.CandidateDemand, requirements *config.CandidateRequirements) (string, error) {
+func (r *OpenAIRouter) strictRouteActionDestination(input *services.EvalModelSelectionInput, decision *config.Decision, requirements *config.CandidateRequirements) (string, error) {
 	refs := []config.ModelRef{{Model: strings.TrimSpace(decision.Action.Destination)}}
 	refs = append(refs, decision.ModelRefs...)
-	eligible, err := r.eligibleDemandModelRefs(requirements, refs, &demand, 1)
+	eligible, err := r.evalDemandEligibleRefs(requirements, decision, refs, 1, input)
 	if err != nil {
 		return "", err
 	}

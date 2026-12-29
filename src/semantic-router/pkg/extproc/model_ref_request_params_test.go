@@ -13,10 +13,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/gateway"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
 
@@ -326,10 +329,12 @@ recipes:
               temperature: 0.2
           - model: model-b
             request_params:
+              blocked_params: []
               temperature: 0.9
         plugins:
           - type: request_params
             configuration:
+              blocked_params: [top_p]
               temperature: 0.7
 entrypoints: [{model_names: [auto], recipe: default, default: true}]
 `, strings.TrimPrefix(srvA.URL, "http://"), strings.TrimPrefix(srvB.URL, "http://"))
@@ -364,8 +369,9 @@ entrypoints: [{model_names: [auto], recipe: default, default: true}]
 			require.NotNil(t, callsB[0].Sampling.Temperature)
 			require.InDelta(t, 0.9, *callsB[0].Sampling.Temperature, 1e-6)
 
-			// 2. Caller explicitly sets temperature: 0 -> both Ratings hops preserve explicit 0.
-			req2 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"auto","temperature":0,"messages":[{"role":"user","content":"compare"}]}`))
+			// 2. Caller explicitly sets temperature: 0 and top_p: 0.8 -> both Ratings hops preserve explicit temperature: 0,
+			// while model-a inherits decision blocked_params ([top_p]) and model-b clears blocked_params ([]) so top_p: 0.8 survives.
+			req2 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"auto","temperature":0,"top_p":0.8,"messages":[{"role":"user","content":"compare"}]}`))
 			req2.Header.Set("Content-Type", "application/json")
 			w2 := httptest.NewRecorder()
 			handler.ServeHTTP(w2, req2)
@@ -375,11 +381,258 @@ entrypoints: [{model_names: [auto], recipe: default, default: true}]
 			require.Len(t, callsA2, 1)
 			require.NotNil(t, callsA2[0].Sampling.Temperature)
 			require.InDelta(t, 0.0, *callsA2[0].Sampling.Temperature, 1e-6)
+			require.Nil(t, callsA2[0].Sampling.TopP)
 
 			callsB2 := backendB.ownCalls()
 			require.Len(t, callsB2, 1)
 			require.NotNil(t, callsB2[0].Sampling.Temperature)
 			require.InDelta(t, 0.0, *callsB2[0].Sampling.Temperature, 1e-6)
+			require.NotNil(t, callsB2[0].Sampling.TopP)
+			require.InDelta(t, 0.8, *callsB2[0].Sampling.TopP, 1e-6)
 		})
 	}
+}
+
+func TestModelRefRequestParamsPreviewAndMixedAutoProjectCandidateBeforeDemand(t *testing.T) {
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+		if req.URL.Path == "/v1/chat/completions/render" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":           body["model"],
+				"token_ids":       make([]int, 100),
+				"features":        nil,
+				"sampling_params": map[string]any{"max_tokens": 1024},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      "chatcmpl-auto",
+			"object":  "chat.completion",
+			"created": 1700000000,
+			"model":   body["model"],
+			"choices": []map[string]any{{"index": 0, "message": map[string]any{"role": "assistant", "content": "ok"}, "finish_reason": "stop"}},
+		})
+	}))
+	t.Cleanup(first.Close)
+
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      "chatcmpl-fixed",
+			"object":  "chat.completion",
+			"created": 1700000000,
+			"model":   body["model"],
+			"choices": []map[string]any{{"index": 0, "message": map[string]any{"role": "assistant", "content": "ok"}, "finish_reason": "stop"}},
+		})
+	}))
+	t.Cleanup(second.Close)
+
+	doc := fmt.Sprintf(`version: v0.5
+listeners: [{name: public, address: 127.0.0.1, port: 8899}]
+providers:
+  defaults: {model: no-files}
+  models:
+    - name: no-files
+      capabilities: [chat, tools]
+      context_window_size: 4096
+      max_output_tokens: 1024
+      backend_refs: [{name: primary, endpoint: %q, protocol: http, provider: vllm}]
+    - name: auto-wide
+      capabilities: [chat, tools]
+      context_window_size: 4096
+      max_output_tokens: 1024
+      backend_refs: [{name: secondary, endpoint: %q, protocol: http, provider: vllm}]
+recipes:
+  - name: default
+    candidate_requirements:
+      capabilities: declared
+      context: known_limits
+    decisions:
+      - name: chat
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs:
+          - model: no-files
+            request_params:
+              max_tokens_limit: 64
+          - model: auto-wide
+            request_params:
+              default_max_tokens: auto
+entrypoints: [{model_names: [auto], recipe: default, default: true}]
+`, strings.TrimPrefix(second.URL, "http://"), strings.TrimPrefix(first.URL, "http://"))
+
+	cfg, err := config.ParseYAMLBytes([]byte(doc))
+	require.NoError(t, err)
+	cfg.AllowLossyTranslation = []string{llmprotocol.LossyFieldUnreadableFile}
+	router := newLooperRouter(t, cfg)
+	classifier, err := classification.NewClassifier(router.Config)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = classifier.Close() })
+	router.Classifier = classifier
+
+	service := services.NewClassificationService(classifier, router.Config)
+	service.SetEvalModelSelector(router)
+
+	// 1. Preview strict candidate filter projects no-files's request before DemandForRequest:
+	// with LossyFieldUnreadableFile enabled, the file part in the tool result is projected to text,
+	// so no-files (capabilities: [chat], without file_input) qualifies on its projected view.
+	defaultMax64 := config.FixedOutputTokenDefault(64)
+	previewDecision := &config.Decision{
+		Name:      "preview-only",
+		Priority:  1,
+		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmStatic},
+		ModelRefs: []config.ModelRef{
+			{Model: "no-files", RequestParams: &config.RequestParamsPluginConfig{DefaultMaxTokens: defaultMax64}},
+		},
+	}
+	fileReq := &llmprotocol.Request{
+		Model: "auto",
+		Messages: []llmprotocol.Message{
+			{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "read the report"}}},
+			{Role: llmprotocol.RoleTool, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolResult, ToolResult: &llmprotocol.ToolResult{
+				CallID:  "call_1",
+				Content: []llmprotocol.Content{{Kind: llmprotocol.ContentFile, MediaType: "application/pdf", Data: "JVBERi0="}},
+			}}}},
+		},
+	}
+	evalSel := router.SelectModelForEval(services.EvalModelSelectionInput{
+		Context:         context.Background(),
+		SemanticRequest: fileReq,
+		Recipe:          "default",
+		Decision:        previewDecision,
+		Query:           "read the report",
+	})
+	require.Equal(t, services.EvalSelectionSelected, evalSel.Status, evalSel.Reason)
+	require.Equal(t, "no-files", evalSel.SelectedModel)
+
+	// 2. Mixed auto-output decision: no-files has fixed default_max_tokens: 64 while auto-wide uses default_max_tokens: auto.
+	// With an unreadable file on the request and LossyFieldUnreadableFile enabled, renderAutomaticCandidates must project
+	// no-files's fixed-output view before DemandForRequest so no-files stays eligible and is selected as first candidate.
+	mixedDecision := &config.Decision{
+		Name:      "mixed-auto",
+		Priority:  1,
+		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmStatic},
+		ModelRefs: []config.ModelRef{
+			{Model: "no-files", RequestParams: &config.RequestParamsPluginConfig{DefaultMaxTokens: defaultMax64}},
+			{Model: "auto-wide", RequestParams: &config.RequestParamsPluginConfig{DefaultMaxTokens: &config.OutputTokenDefault{Auto: true}}},
+		},
+	}
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, fileReq)
+	ctx.Routing.SelectRecipe(&router.Config.Recipes[0])
+	ctx.VSRSelectedDecision = mixedDecision
+	ctx.TraceContext = context.Background()
+	require.NoError(t, router.prepareDecisionContextOverflow(ctx, "auto"))
+	require.Contains(t, ctx.AutomaticCandidateDemands, "no-files")
+}
+
+func TestModelRefRequestParamsMultiFactorPerCandidateOutputPricingAndSLO(t *testing.T) {
+	doc := `version: v0.5
+listeners: [{name: public, address: 127.0.0.1, port: 8899}]
+providers:
+  defaults: {model: expensive-capped}
+  models:
+    - name: expensive-Uncapped
+      context_window_size: 8192
+      max_output_tokens: 4096
+      pricing: {prompt_per_1m: 1, completion_per_1m: 100}
+      backend_refs: [{name: primary, endpoint: 127.0.0.1:18080, protocol: http, provider: vllm}]
+    - name: expensive-capped
+      context_window_size: 8192
+      max_output_tokens: 4096
+      pricing: {prompt_per_1m: 1, completion_per_1m: 50}
+      backend_refs: [{name: secondary, endpoint: 127.0.0.1:18081, protocol: http, provider: vllm}]
+recipes:
+  - name: default
+    decisions:
+      - name: cost-routed
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        algorithm:
+          type: multi_factor
+          multi_factor:
+            on_no_candidates: fail
+            slo:
+              max_cost_per_1m: 5.0
+            weights:
+              cost: 1.0
+        modelRefs:
+          - model: expensive-Uncapped
+            request_params:
+              default_max_tokens: 1000
+          - model: expensive-capped
+            request_params:
+              max_tokens_limit: 1
+entrypoints: [{model_names: [auto], recipe: default, default: true}]
+`
+	cfg, err := config.ParseYAMLBytes([]byte(doc))
+	require.NoError(t, err)
+	router := newLooperRouter(t, cfg)
+	classifier, err := classification.NewClassifier(router.Config)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = classifier.Close() })
+	router.Classifier = classifier
+
+	decisionCfg := &router.Config.Decisions[0]
+	req := testNeutralRequest("auto", strings.Repeat("word ", 200))
+	req.Sampling.MaxOutputTokens = llmprotocol.Int64(1000)
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, req)
+	ctx.VSRSelectedDecision = decisionCfg
+	ctx.TraceContext = context.Background()
+
+	// Live selection: expensive-Uncapped has 1000 output tokens (exceeds max_cost_per_1m: 5.0),
+	// whereas expensive-capped caps output to 1 token via ModelRef request_params.max_tokens_limit
+	// and stays under the SLO ceiling.
+	_, _, _, selectedModel, err := router.finalizeDecisionEvaluation(
+		&decision.DecisionResult{Decision: decisionCfg, Confidence: 1},
+		"auto",
+		req.Messages[0].Content[0].Text,
+		ctx,
+	)
+	require.NoError(t, err)
+	require.Equal(t, "expensive-capped", selectedModel)
+
+	// Preview selection must make the same per-ModelRef cost & SLO decision.
+	service := services.NewClassificationService(classifier, router.Config)
+	service.SetEvalModelSelector(router)
+	preview, err := service.ClassifyIntentForEval(context.Background(), services.IntentRequest{
+		Model:     "auto",
+		MaxTokens: json.RawMessage(`1000`),
+		Messages: []services.IntentMessage{
+			{Role: "user", Content: json.RawMessage(fmt.Sprintf("%q", req.Messages[0].Content[0].Text))},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, services.EvalSelectionSelected, preview.SelectionStatus, preview.SelectionReason)
+	require.Equal(t, "expensive-capped", preview.SelectedModel)
+}
+
+func TestModelRefRequestParamsContextOverflowUsesCandidateDemandAndBudget(t *testing.T) {
+	original := "HEAD instruction\n" + strings.Repeat(" padding", 5000) + "\nTAIL instruction"
+	r, ctx := overflowFixture(t, original)
+	model := ctx.VSRSelectedDecision.ModelRefs[0].Model
+	params := r.Config.ModelConfig[model]
+	params.ContextWindowSize = 4096
+	params.MaxOutputTokens = 1024
+	r.Config.ModelConfig[model] = params
+
+	// Caller omits max_tokens, while the ModelRef sets default_max_tokens: 512.
+	// prepareDecisionContextOverflow must validate and compute the input budget
+	// using the candidate's 512-token output reserve rather than failing on an absent decision limit.
+	ctx.SemanticRequest.Sampling.MaxOutputTokens = nil
+	ctx.VSRSelectedDecision.ModelRefs[0].RequestParams = &config.RequestParamsPluginConfig{
+		DefaultMaxTokens: config.FixedOutputTokenDefault(512),
+	}
+
+	name, _, _, selected, err := r.finalizeDecisionEvaluation(
+		&decision.DecisionResult{Decision: ctx.VSRSelectedDecision, Confidence: 1},
+		"vllm-sr/auto",
+		original,
+		ctx,
+	)
+	require.NoError(t, err)
+	require.Equal(t, ctx.VSRSelectedDecision.Name, name)
+	require.Equal(t, model, selected)
+	require.Contains(t, ctx.SemanticRequest.Messages[0].Content[0].Text, "context omitted by route compression")
 }

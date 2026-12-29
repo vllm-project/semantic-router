@@ -55,7 +55,7 @@ func (r *OpenAIRouter) SelectModelForEval(
 	requirements := r.candidateRequirements(requestContext)
 	strict := selection.CandidateRequirementsEnabled(requirements)
 	if strict && decision.Action != nil && decision.Action.Type == config.DecisionActionRoute && strings.TrimSpace(decision.Action.Destination) != "" {
-		model, err := r.strictRouteActionDestination(decision, input.Demand, requirements)
+		model, err := r.strictRouteActionDestination(&input, decision, requirements)
 		if err != nil {
 			return evalSelectionUnavailable(err.Error())
 		}
@@ -124,14 +124,37 @@ func (r *OpenAIRouter) evalDemandEligibleModelRefs(
 	decision *config.Decision,
 	input *services.EvalModelSelectionInput,
 ) ([]config.ModelRef, error) {
+	return r.evalDemandEligibleRefs(requirements, decision, decision.ModelRefs, minimumContextCandidates(decision), input)
+}
+
+func (r *OpenAIRouter) evalDemandEligibleRefs(
+	requirements *config.CandidateRequirements,
+	decision *config.Decision,
+	refs []config.ModelRef,
+	minimum int,
+	input *services.EvalModelSelectionInput,
+) ([]config.ModelRef, error) {
 	if input.SemanticRequest == nil {
-		return r.eligibleDemandModelRefs(requirements, decision.ModelRefs, &input.Demand, minimumContextCandidates(decision))
+		return r.eligibleDemandModelRefs(requirements, refs, &input.Demand, minimum)
 	}
-	eligible, dropped, err := eligibleModelRefsWithReserveFallback(decision.ModelRefs, minimumContextCandidates(decision), func(ref config.ModelRef, countReserves bool) error {
-		demand, demandErr := selection.EffectiveCandidateDemandForRef(input.SemanticRequest, decision, &ref)
+	ctx, ctxErr := r.newEvalRequestContext(*input, decision)
+	if ctxErr != nil {
+		return nil, ctxErr
+	}
+	eligible, dropped, err := eligibleModelRefsWithReserveFallback(refs, minimum, func(ref config.ModelRef, countReserves bool) error {
+		format, formatErr := wireFormatForModel(r.Config.GetModelAPIFormat(ref.Model))
+		if formatErr != nil {
+			return formatErr
+		}
+		candidateReq, demandErr := selection.EffectiveCandidateRequestForRef(input.SemanticRequest, decision, &ref)
 		if demandErr != nil {
 			return demandErr
 		}
+		projected, projErr := r.projectCandidateRequest(ctx, ref, candidateReq, decision, format)
+		if projErr != nil {
+			return projErr
+		}
+		demand := selection.DemandForRequest(&projected)
 		if !countReserves {
 			demand = demand.WithoutReserves()
 		}
@@ -329,6 +352,7 @@ func (r *OpenAIRouter) selectEvalCandidate(
 		if input.Demand.MaxOutputTokens != nil && *input.Demand.MaxOutputTokens > 0 {
 			selectionContext.ExpectedOutputTokens = int(*input.Demand.MaxOutputTokens)
 		}
+		selectionContext.CandidateOutputTokens = candidateOutputBudgets(input.SemanticRequest, decision, decision.ModelRefs)
 	}
 	selector := r.selectorForDecisionMethod(method, decision.Algorithm, requestContext)
 	if selector == nil {
