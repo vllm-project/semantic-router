@@ -36,7 +36,7 @@ ReMoM 编排多轮并行模型调用：
 3. **第 2 轮**：按 `breadth_schedule[1]` 发起调用，并把压缩后的响应作为上下文。
 4. **最终合成**：最后一次调用将所有中间结果合成连贯答案。
 
-ReMoM 后端子请求是非流式的，以便每轮收到完整输出。仅在最终合成之后，才向流式客户端发出响应。
+ReMoM 候选轮次的子请求是非流式的，以便后续每一轮都能收到完整输出。当 `global.integrations.looper.streaming.enabled` 为 `true` 时，符合条件的 OpenAI Chat Completions 或 Anthropic Messages 请求会在最终合成调用生成时以流式返回。需要对完整响应做转换的请求（包括带 `output_contract` 的请求）会有意保持缓冲。
 
 带宽调度控制每轮调用次数。例如 `[32, 4]` 表示第 1 轮 32 次调用、第 2 轮 4 次调用，然后是 1 次最终合成调用。
 

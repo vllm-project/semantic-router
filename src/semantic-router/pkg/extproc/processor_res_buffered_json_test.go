@@ -89,6 +89,20 @@ func TestBufferedResponsesAnswerArrivesBeforeTrailers(t *testing.T) {
 	}
 }
 
+// An object that is no answer ends the read as well: the client gets a 502, as
+// it does without trailers, and not an empty stream.
+func TestBufferedErrorArrivesBeforeTrailers(t *testing.T) {
+	ctx := &RequestContext{
+		SourceFormat: llmprotocol.OpenAIResponsesV1, TargetFormat: llmprotocol.OpenAIResponsesV1,
+		RequestModel: "public-model", TraceContext: context.Background(),
+		SemanticRequest: &llmprotocol.Request{Generation: 1, Model: "public-model", Stream: true},
+	}
+	reply := runBufferedReplyFrame(t, &OpenAIRouter{}, ctx, 200, []byte(`{"error":{"message":"overloaded"}}`), "", false)
+	if status := reply.body.GetImmediateResponse().GetStatus().GetCode(); status != 502 {
+		t.Fatalf("status = %d, want 502: %v", status, reply.body)
+	}
+}
+
 // A gzip provider body reaches the bridge compressed, because a streaming
 // response leaves content coding to the client. It is decoded to recognize the
 // object and encoded again under the header the client already has.

@@ -55,6 +55,7 @@ type messagesStreamEvent struct {
 	Index   int    `json:"index"`
 	Message struct {
 		ID    string `json:"id"`
+		Model string `json:"model"`
 		Usage struct {
 			InputTokens int64 `json:"input_tokens"`
 		} `json:"usage"`
@@ -65,12 +66,19 @@ type messagesStreamEvent struct {
 		Signature *string `json:"signature"`
 	} `json:"content_block"`
 	Delta struct {
-		Type      string  `json:"type"`
-		Signature *string `json:"signature"`
+		Type        string  `json:"type"`
+		Signature   *string `json:"signature"`
+		Text        string  `json:"text"`
+		PartialJSON string  `json:"partial_json"`
+		StopReason  string  `json:"stop_reason"`
 	} `json:"delta"`
 	Usage struct {
-		InputTokens int64 `json:"input_tokens"`
+		InputTokens  int64 `json:"input_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
 	} `json:"usage"`
+	Error struct {
+		Message string `json:"message"`
+	} `json:"error"`
 }
 
 func messagesOfChatBackendRouter(t *testing.T) *OpenAIRouter {
