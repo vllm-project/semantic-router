@@ -122,6 +122,9 @@ func parseSimpleResults(page string, maxResults int) []Result {
 // (//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com) or returns a direct
 // http(s) link unchanged. Anything else yields "".
 func extractActualURL(ddgURL string) string {
+	// The href is captured from raw HTML, so attribute entities such as &amp;
+	// must be decoded before the URL is parsed or returned.
+	ddgURL = html.UnescapeString(ddgURL)
 	if strings.Contains(ddgURL, "uddg=") {
 		if parsed, err := url.Parse(ddgURL); err == nil {
 			if uddg := parsed.Query().Get("uddg"); uddg != "" {
