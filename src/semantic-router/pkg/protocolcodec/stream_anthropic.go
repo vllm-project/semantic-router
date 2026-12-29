@@ -189,9 +189,7 @@ func (decoder *anthropicStreamDecoder) decodeAnthropicWireFrame(
 	if err != nil {
 		return events, diagnostics, err
 	}
-	presenceDiagnostics, err := anthropicStreamStopSequenceDiagnostics(data, wire.Type, decoder.policy)
-	diagnostics = appendDiagnostics(diagnostics, presenceDiagnostics, decoder.policy.Limits.Diagnostics)
-	return events, diagnostics, err
+	return events, diagnostics, nil
 }
 
 func isSupportedAnthropicEvent(eventType string) bool {
@@ -211,25 +209,11 @@ func (decoder *anthropicStreamDecoder) decodeEvent(
 ) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
 	switch wire.Type {
 	case "message_start":
-		var startDiagnostics llmprotocol.Diagnostics
-		event := decoder.decodeAnthropicMessageStart(wire, &startDiagnostics)
-		events, diagnostics, err := decoder.emitAnthropicEvent(event)
-		diagnostics = appendDiagnostics(startDiagnostics, diagnostics, decoder.policy.Limits.Diagnostics)
-		if wire.Message != nil && len(wire.Message.Diagnostics) > 0 && !bytes.Equal(bytes.TrimSpace(wire.Message.Diagnostics), []byte("null")) {
-			appendProviderFieldOmission(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-				"stream.message.diagnostics", "prompt-cache miss diagnostics have no neutral representation")
-		}
-		if wire.Message != nil && wire.Message.Usage != nil && len(wire.Message.Usage.Iterations) > 0 {
-			appendProviderFieldOmission(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-				"stream.message.usage.iterations", "per-iteration usage has no neutral accounting bucket")
-		}
-		if wire.Message != nil && wire.Message.Usage != nil {
-			usage := wire.Message.Usage
+		events, diagnostics, err := decoder.emitAnthropicEvent(decodeAnthropicMessageStart(wire))
+		if wire.Message != nil {
 			appendProviderFieldOmissions(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
-				"stream.message.usage.inference_geo": usage.InferenceGeo != "",
-				"stream.message.usage.service_tier":  usage.ServiceTier != "",
-				"stream.message.usage.speed":         usage.Speed != "",
-			}, anthropicUsageMetadataReason)
+				"stream.message.diagnostics": carriesValue(wire.Message.Diagnostics),
+			}, anthropicReplyMetadataReason)
 		}
 		return events, diagnostics, err
 	case "content_block_start":
@@ -271,14 +255,14 @@ func (decoder *anthropicStreamDecoder) decodeAnthropicMessageStop() ([]llmprotoc
 	})
 }
 
-func (decoder *anthropicStreamDecoder) decodeAnthropicMessageStart(wire anthropicEventWire, diagnostics *llmprotocol.Diagnostics) llmprotocol.Event {
+func decodeAnthropicMessageStart(wire anthropicEventWire) llmprotocol.Event {
 	event := llmprotocol.Event{Type: llmprotocol.EventResponseStarted}
 	if wire.Message == nil {
 		return event
 	}
 	event.ResponseID, event.Model = wire.Message.ID, wire.Message.Model
 	if wire.Message.Usage != nil {
-		usage := decodeAnthropicMessageStartUsage(*wire.Message.Usage, decoder.policy, diagnostics)
+		usage := decodeAnthropicMessageStartUsage(*wire.Message.Usage)
 		event.Usage = &usage
 	}
 	return event
@@ -291,16 +275,11 @@ func (decoder *anthropicStreamDecoder) decodeAnthropicMessageDelta(
 		return nil, nil, err
 	}
 	diagnostics := decoder.anthropicMessageDeltaDiagnostics(wire.Delta)
-	if len(wire.ContextManagement) > 0 && !bytes.Equal(bytes.TrimSpace(wire.ContextManagement), []byte("null")) {
-		appendProviderFieldOmission(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-			"stream.context_management", "applied context edits have no protocol-neutral representation")
-	}
+	appendProviderFieldOmissions(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
+		"stream.context_management": carriesValue(wire.ContextManagement),
+	}, anthropicReplyMetadataReason)
 	if wire.Usage == nil {
 		return nil, diagnostics, nil
-	}
-	if len(wire.Usage.Iterations) > 0 {
-		appendProviderFieldOmission(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-			"stream.usage.iterations", "per-iteration usage has no neutral accounting bucket")
 	}
 	usage := decodeAnthropicMessageDeltaUsage(*wire.Usage)
 	events, eventDiagnostics, err := decoder.emitAnthropicEvent(llmprotocol.Event{Type: llmprotocol.EventUsageUpdated, Usage: &usage})
@@ -331,13 +310,10 @@ func (decoder *anthropicStreamDecoder) anthropicMessageDeltaDiagnostics(delta *a
 	if delta == nil {
 		return diagnostics
 	}
-	if len(delta.Container) > 0 && !bytes.Equal(bytes.TrimSpace(delta.Container), []byte("null")) {
-		appendProviderFieldOmission(
-			&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-			"stream.delta.container", "container metadata has no protocol-neutral representation",
-		)
-	}
-	if len(delta.StopDetails) > 0 && !bytes.Equal(bytes.TrimSpace(delta.StopDetails), []byte("null")) {
+	appendProviderFieldOmissions(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
+		"stream.delta.container": carriesValue(delta.Container),
+	}, anthropicReplyMetadataReason)
+	if carriesValue(delta.StopDetails) {
 		appendProviderFieldOmission(
 			&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
 			"stream.delta.stop_details", "refusal details have no protocol-neutral representation",
@@ -447,11 +423,9 @@ func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, er
 	return event, nil
 }
 
-func decodeAnthropicMessageStartUsage(wire anthropicUsageWire, policy llmprotocol.Policy, diagnostics *llmprotocol.Diagnostics) llmprotocol.Usage {
+func decodeAnthropicMessageStartUsage(wire anthropicUsageWire) llmprotocol.Usage {
 	cacheWrite := wire.CacheCreationInputTokens
-	cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(
-		wire.CacheCreation, cacheWrite, policy, diagnostics,
-	)
+	cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(wire.CacheCreation, cacheWrite)
 	if derivedAggregate != nil {
 		cacheWrite = *derivedAggregate
 	}
@@ -486,9 +460,7 @@ func decodeAnthropicMessageDeltaUsage(wire anthropicMessageDeltaUsageWire) llmpr
 		if cacheWrite != nil {
 			aggregate = *cacheWrite
 		}
-		cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(
-			wire.CacheCreation, aggregate, llmprotocol.Policy{}, nil,
-		)
+		cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(wire.CacheCreation, aggregate)
 		usage.InputCacheWrite5m, usage.InputCacheWrite1h = cacheWrite5m, cacheWrite1h
 		if derivedAggregate != nil {
 			cacheWrite = derivedAggregate
@@ -940,7 +912,6 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicCompletion(
 	stopEvent := anthropicEventWire{Type: "message_stop"}
 	second, err := encodeSSE(stopEvent.Type, stopEvent)
 	var diagnostics llmprotocol.Diagnostics
-	appendAnthropicPartialCacheOmission(&diagnostics, encoder.policy, encoder.context.Source, *event.Usage)
 	appendAnthropicPartialOutputOmission(&diagnostics, encoder.policy, encoder.context.Source, *event.Usage)
 	return [][]byte{first, second}, diagnostics, err
 }

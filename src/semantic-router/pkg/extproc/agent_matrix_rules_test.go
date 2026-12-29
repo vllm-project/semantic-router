@@ -3,8 +3,11 @@ package extproc
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/internal/agentmatrix"
 )
@@ -34,8 +37,13 @@ type matrixCell struct {
 	// direct is a session without the Router, whose decisions can't be checked.
 	direct bool
 
-	model   string                         // the turn in progress is routed to it
-	words   string                         // the user's, which began the turn
+	harder bool // the next instruction needs more effort
+
+	// The turn in progress: the model it is routed to, by which decision and at
+	// which effort, and the user's words that began it.
+	model, decision, effort, words string
+
+	name    string                         // the session's in the providers' caches
 	before  map[string]agentmatrix.Request // the last request each model got
 	thought map[string]int                 // replies of the turn whose reasoning the model wants back
 	replies int
@@ -52,7 +60,14 @@ func (cell *matrixCell) fault(rule, format string, args ...any) {
 func (cell *matrixCell) loop(t *testing.T, backend matrixBackend, calls int) {
 	t.Helper()
 	cell.model, cell.stopped, cell.thought = backend.model, false, map[string]int{}
-	cell.words = fmt.Sprintf("%s ON %s: read the notes & say what is in <them>.", cell.mark, backend.model)
+	cell.decision, cell.effort = backend.model, ""
+	if backend.paced {
+		cell.effort = "low"
+	}
+	if cell.harder {
+		cell.decision, cell.effort = backend.model+"-harder", "high"
+	}
+	cell.words = fmt.Sprintf("%s ON %s: read the notes & say what is in <them>.", cell.mark, cell.decision)
 	cell.agent.history.instruct(cell.words)
 	cell.step(t, cell.does(calls), false)
 	cell.answer(t, cell.does(1))
@@ -76,8 +91,8 @@ func (cell *matrixCell) answer(t *testing.T, does agentmatrix.Step) {
 		return
 	}
 	cell.agent.history.answer([]string{"alpha\n", "package more // \"beta\" <gamma>\n"})
-	if cell.event.reminds {
-		cell.agent.history.remind(fmt.Sprintf("Instruction %d: commands that start with \"cat\" need no approval.", cell.replies))
+	if cell.event.between != nil {
+		cell.event.between(cell)
 	}
 	cell.step(t, does, true)
 }
@@ -103,6 +118,7 @@ func (cell *matrixCell) step(t *testing.T, does agentmatrix.Step, inLoop bool) {
 	cell.checkReply(does, call, got)
 	cell.checkHold(call, got, inLoop)
 	cell.checkCache(got)
+	cell.checkName(got)
 }
 
 // checkRequest looks at what reached the provider: all the client said and
@@ -171,12 +187,28 @@ func (cell *matrixCell) checkHold(call servedCall, got agentmatrix.Request, inLo
 	if cell.direct {
 		return
 	}
-	if got.Model != cell.model || call.record.SelectedModel != cell.model || call.record.Decision != "on-"+cell.model {
-		cell.fault(matrixHeld, "%s answers by the decision %s, not %s", got.Model, call.record.Decision, cell.model)
+	if got.Model != cell.model || call.record.SelectedModel != cell.model || call.record.Decision != "on-"+cell.decision {
+		cell.fault(matrixHeld, "%s answers by the decision %s, not %s", got.Model, call.record.Decision, cell.decision)
+	}
+	if cell.effort != "" && (got.Effort != cell.effort || call.record.ReasoningEffort != cell.effort) {
+		cell.fault(matrixHeld, "the reply is written at the effort %q and recorded with %q, the decision has %q", got.Effort, call.record.ReasoningEffort, cell.effort)
 	}
 	if inLoop && protectionReason(call) != toolTurnHoldReason {
 		cell.fault(matrixHeld, "the step was decided anew: %q", protectionReason(call))
 	}
+}
+
+// checkName looks at whether a provider can keep the session's calls together:
+// where its API has a place for a name, all of them have the same.
+func (cell *matrixCell) checkName(got agentmatrix.Request) {
+	name := gjson.GetBytes(got.Body, promptCacheKeyField).Str
+	if cell.direct || got.Model == "gemini" || name == "" && slices.Contains([]string{"claude", "other-claude"}, got.Model) {
+		return
+	}
+	if name == "" || cell.name != "" && cell.name != name {
+		cell.fault(matrixCached, "the session's name in the provider's cache is %q, and was %q", name, cell.name)
+	}
+	cell.name = name
 }
 
 // checkCache looks at the prompt: it begins with that of the model's step

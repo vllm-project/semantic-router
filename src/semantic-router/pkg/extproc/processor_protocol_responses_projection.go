@@ -34,7 +34,8 @@ func isOpenAIHostedResponses(profile *config.ProviderProfile, endpoint string, t
 // namespaced tools there as its client declared them. A model whose
 // capabilities list reasoning_continuity, as a gateway in front of OpenAI's
 // models can, receives the encrypted reasoning as an OpenAI-hosted backend
-// does, and with it the hosted tool items that reasoning produced.
+// does, and with it the hosted tool items that reasoning produced. Both get the
+// phases of the model's messages from a client whose API has none.
 func (r *OpenAIRouter) projectResponsesReasoningForBackend(request llmprotocol.Request, model string, target llmprotocol.WireFormat, shadows ...*shadowTarget) (llmprotocol.Request, llmprotocol.Diagnostics) {
 	hosted, logicalModel := false, model
 	if len(shadows) > 0 {
@@ -56,7 +57,11 @@ func (r *OpenAIRouter) projectResponsesReasoningForBackend(request llmprotocol.R
 		}
 	}
 	request.KeepToolNamespaces = hosted
-	return llmprotocol.ProjectResponsesReasoning(request, target, hosted || r.declaresReasoningContinuity(logicalModel, target))
+	receives := hosted || r.declaresReasoningContinuity(logicalModel, target)
+	if receives && request.Trusted.SourceFormat != llmprotocol.OpenAIResponsesV1 {
+		request = llmprotocol.NameAssistantPhases(request)
+	}
+	return llmprotocol.ProjectResponsesReasoning(request, target, receives)
 }
 
 // declaresReasoningContinuity reports whether model's capabilities list

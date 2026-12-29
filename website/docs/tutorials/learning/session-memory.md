@@ -456,15 +456,22 @@ that route's other models for the same request. With
 remembers:
 
 - **One retry of the routed model comes first.** A call of the routed model
-  that fails before any answer byte, with a server error and an empty body
-  (as a gateway's fast empty 500) or a connection the backend refused or
-  reset, goes once more to the same model and publisher after 250 ms, within
-  the request's budget, before any fallback. A retry that answers keeps the
-  session where it was routed and starts no cool-down; one that fails falls
-  back as below. The retry doesn't count against the fallback's
-  `max_attempts`, which counts candidates, so a retry that fails still leaves
-  the decision's other candidates. A call that timed out waiting for its
-  answer is not retried.
+  that fails before any answer byte goes once more to the same model and
+  publisher, within the request's budget, before any fallback. This applies to
+  a `500`, `502`, `503` or `529`, whatever its body says, and to a connection
+  the backend refused or reset. The Router waits 250 ms first, or up to two
+  seconds when the reply's `retry-after` or `retry-after-ms` asks for it. A
+  retry that answers keeps the session where it was routed and starts no
+  cool-down; one that fails falls back as below. The retry doesn't count
+  against the fallback's `max_attempts`, which counts candidates, so a retry
+  that fails still leaves the decision's other candidates.
+  - **What is not retried:** a call that failed after more than ten seconds or
+    timed out, a `429`, which the client waits out by its `Retry-After`, a
+    reply that asks for a longer wait or, with `x-should-retry: false`, for no
+    retry, and any other status, such as a `501` or `504`.
+  - **A decision with one model** has no fallback, but its model gets this
+    retry too, from the standalone gateway. When the retry fails, the client
+    gets that failure, with its `retry-after` and `x-should-retry`.
 - **The request's fallback** tries the candidates on another vendor first,
   nearest in rung to the step that failed, then the rest in the decision's
   order. A model's vendor is its card's publisher (`providers.models[].publisher`,

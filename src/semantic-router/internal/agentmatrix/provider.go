@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -42,7 +44,9 @@ type Request struct {
 	// OneSystem says that the provider reads a single system message, so that a
 	// later instruction can reach it only as the user's words.
 	OneSystem bool
-	Usage     Usage
+	// Effort is the one in force for the reply.
+	Effort string
+	Usage  Usage
 	// Shown is the reasoning the provider lets the client read. Remembers says
 	// that the model wants its reasoning back while its turn goes on.
 	Shown     string
@@ -77,12 +81,20 @@ type exchange struct {
 	// thinking is the model's newest block of reasoning in the prompt, and
 	// bound the digest of everything before the reasoning it makes now.
 	thinking string
-	bound    string
+	bound    preceding
 	replies  int
 }
 
 func (x *exchange) refuse(format string, args ...any) {
 	x.Refusals = append(x.Refusals, fmt.Sprintf(format, args...))
+}
+
+// asks refuses an effort that the model doesn't take. The words are those of a
+// gateway in front of DeepSeek V4.
+func (x *exchange) asks(member string, effort json.RawMessage, takes []string) {
+	if asked := text(effort); asked != "" && len(takes) > 0 && !slices.Contains(takes, asked) {
+		x.refuse("Property %s has an invalid value: %s. Allowed values are: %s.", member, asked, strings.Join(takes, ", "))
+	}
 }
 
 // Session is one conversation's side of the providers. A provider's memory is
@@ -92,6 +104,7 @@ type Session struct {
 	script   []Step
 	requests []Request
 	replies  int
+	strict   bool
 	caches   map[string]promptCache
 	// sealed are the pieces of state the models gave out and want back: signed
 	// thinking, encrypted reasoning, thought signatures, by what stands for them.
@@ -100,7 +113,43 @@ type Session struct {
 
 // seal is a model's own state in a reply: which model made it, the digest of
 // what came before, and the state of its own before it.
-type seal struct{ model, bound, after, id string }
+type seal struct {
+	model, after, id string
+	bound            preceding
+}
+
+// preceding is the digests of everything before a block, by part.
+type preceding struct{ system, tools, messages string }
+
+// changed is what a provider says of the first part that differs.
+func (before preceding) changed(now preceding) string {
+	switch {
+	case before.system != now.system:
+		return " The `system` prompt differs from the one this block was created with."
+	case before.tools != now.tools:
+		return " The `tools` list differs from the one this block was created with."
+	case before.messages != now.messages:
+		return " Content before this block differs from when it was created."
+	}
+	return ""
+}
+
+// Strict has the providers answer a request that breaks a rule with the refusal
+// alone, as the real ones do. Without it they note the refusal and answer, so
+// that a test sees everything that is wrong.
+func (session *Session) Strict() {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	session.strict = true
+}
+
+// Forget has the providers not know the state they gave out so far, as when a
+// gateway goes on with another account.
+func (session *Session) Forget() {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	session.sealed = map[string]seal{}
+}
 
 // Script has the models of the session do these steps next, one a request.
 func (session *Session) Script(steps ...Step) {
@@ -164,6 +213,13 @@ func (providers *Providers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		stream: string(members["stream"]) == "true", session: session, replies: session.replies,
 	}
 	x.Prompt = family.read(x)
+	if session.strict && len(x.Refusals) > 0 {
+		session.requests = append(session.requests, x.Request)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, Encode(map[string]any{"type": "error", "error": map[string]any{"type": "invalid_request_error", "message": x.Refusals[0]}}))
+		return
+	}
 	reply := append(Prompt{}, x.Prompt...)
 	reply.turn("assistant", "")
 	x.bound = binding(reply)
@@ -188,11 +244,23 @@ func (providers *Providers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // binding is the digest of everything in a prompt but reasoning, by what it
 // means: neither the order of JSON members nor a cache mark counts.
-func binding(prompt Prompt) string {
-	sum := sha256.New()
+func binding(prompt Prompt) preceding {
+	system, tools, messages := sha256.New(), sha256.New(), sha256.New()
 	for _, piece := range prompt {
-		if piece.Kind == PieceThinking || piece.Kind == PieceSettings {
+		sum := messages
+		switch piece.Kind {
+		case PieceThinking:
 			continue
+		case PieceSettings:
+			if !piece.binds {
+				continue
+			}
+		case PieceSystem:
+			if strings.HasPrefix(piece.At, "system") {
+				sum = system
+			}
+		case PieceTool:
+			sum = tools
 		}
 		if piece.meaning != "" {
 			sum.Write([]byte(piece.meaning))
@@ -200,7 +268,8 @@ func binding(prompt Prompt) string {
 		}
 		sum.Write([]byte(piece.Text))
 	}
-	return hex.EncodeToString(sum.Sum(nil))
+	digest := func(sum hash.Hash) string { return hex.EncodeToString(sum.Sum(nil)) }
+	return preceding{system: digest(system), tools: digest(tools), messages: digest(messages)}
 }
 
 // opaque is state in the form the providers give it: base64 with every

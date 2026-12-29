@@ -204,6 +204,9 @@ type RequestContext struct {
 	// UpstreamContentType is that reply's Content-Type, which describes an
 	// error reply the Router cannot read.
 	UpstreamContentType string
+	// upstreamRetryHint is what that reply says about sending a failed request
+	// again.
+	upstreamRetryHint retryHint
 
 	// ToolResultFailed is a request-scoped fact: the live semantic request
 	// carries a structured tool-result failure (ToolResult.IsError=true).
@@ -261,6 +264,9 @@ type RequestContext struct {
 	// providerRefusal is the provider's refusal of the request's answer and
 	// what the Router did with it, nil when no provider refused.
 	providerRefusal *providerRefusal
+	// thinkingLeftOut is the thinking the request was sent again without, nil
+	// when its provider refused none.
+	thinkingLeftOut *thinkingLeftOut
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
@@ -534,6 +540,8 @@ type RequestContext struct {
 	// sentPrompt is the request as the provider of a model that keeps its
 	// prompts warm was last sent it, until the answer settles.
 	sentPrompt *sentPrompt
+	// placedEffort is where the request encoded last sets its effort.
+	placedEffort *placedEffort
 
 	// contentHold is what a stream sends its client before the model's first
 	// answer; nil until the stream's first part.
@@ -693,6 +701,7 @@ type RequestContext struct {
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.
 	ProtocolDiagnostics      llmprotocol.Diagnostics
+	replyLosses              llmprotocol.Diagnostics // what the client misses of the reply at hand if the Router renders it (appendReplyLosses)
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
 	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
@@ -739,6 +748,9 @@ type RequestContext struct {
 	// RequestAutoStore snapshots the client's memory persistence override before
 	// provider preparation removes router controls. Nil uses configured defaults.
 	RequestAutoStore *bool
+	// routeOutputLimit reports that the client named no output limit, so the
+	// one its request goes out with is the route's.
+	routeOutputLimit bool
 	// unstatedReasoningOutputLimit snapshots the output limit of a client
 	// request that states no reasoning preference, before dispatch sets the
 	// reasoning controls; see outputBudgetTurnsReasoningOff.

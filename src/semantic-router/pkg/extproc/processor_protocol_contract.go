@@ -170,6 +170,9 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	if err == nil {
 		err = llmprotocol.RefuseUnansweredToolCalls(request)
 	}
+	if err == nil {
+		err = r.refuseConversationChanges(ctx, request)
+	}
 	if err != nil {
 		return nil, r.ingressDecodeErrorResponse(ctx, err)
 	}
@@ -294,7 +297,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 	}
 	requestBackendStreamUsage(format, &dispatchRequest)
 	r.requestClientStore(ctx, format, &dispatchRequest)
-	r.applyAutomaticPromptCache(&dispatchRequest, ctx, format, model)
+	r.keepPromptCached(&dispatchRequest, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
@@ -386,8 +389,8 @@ func (r *OpenAIRouter) decodeClientResponse(
 	ctx.ResponseEnvelope = decoded.Envelope
 	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||
 		decoded.Envelope.Generation != 0 && decoded.Response.Generation != decoded.Envelope.Generation // the mutation changed the reply
-	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(decoded.Diagnostics)
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, decoded.Diagnostics...)
+	ctx.ResponseUnknownFields = decoded.Envelope.UndeclaredMembers
+	ctx.replyLosses = decoded.Diagnostics
 	return ctx.SemanticResponse, nil
 }
 
@@ -464,7 +467,7 @@ func (r *OpenAIRouter) encodeClientResponseWithReplay(
 	}
 	if ctx != nil {
 		ctx.SemanticResponse = &encoded.Response
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
+		appendReplyLosses(ctx, encoded.Diagnostics)
 		// Encoding replayed the envelope's upstream bytes rather than
 		// rendering them fresh from the neutral response when the body
 		// matches what went in: a pristine forward, or an in-place patch such

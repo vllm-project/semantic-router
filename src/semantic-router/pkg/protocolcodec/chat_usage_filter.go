@@ -14,7 +14,8 @@ import (
 // as dropped, and the whitespace a reasoning parser leaves in front of the
 // answer. When the client opted into usage, a chunk without usage gains
 // "usage": null and keeps its other bytes; other undecorated frames retain
-// their original bytes. A provider error event ends the public stream: the
+// their original bytes. A chunk with several tool calls becomes one chunk per
+// call (splitChatToolCalls). A provider error event ends the public stream: the
 // filter drops it and every later frame, and UpstreamFailed reports it.
 type ChatUsageStreamFilter struct {
 	framer          sseFramer
@@ -147,6 +148,7 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 		if filter.outputLimit > 0 {
 			evidence = &chatFrameEvidence{}
 		}
+		filter.toolIndexes.parallel = false
 		filtered, keep, hasData, terminal, err := filterChatUsageFrame(
 			frame, filter.framer.limit, first, filter.stripUsage, filter.seenFinish, filter.publicModel, evidence, filter.toolCallID, &filter.answer, &filter.toolIndexes,
 		)
@@ -182,11 +184,24 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 			filter.pendingTerminal = append(filter.pendingTerminal[:0], filtered...)
 			continue
 		}
-		passed, err := filter.pass(filtered, keep, first, evidence)
-		if err != nil {
-			return nil, filter.poison(err)
+		parts := [][]byte{filtered}
+		if keep && filter.toolIndexes.parallel {
+			if parts, err = splitChatToolCalls(filtered, filter.framer.limit, first); err != nil {
+				return nil, filter.poison(err)
+			}
 		}
-		output.Write(passed)
+		for index, part := range parts {
+			// What the frame ends and counts is in its last part.
+			told := evidence
+			if evidence != nil && index < len(parts)-1 {
+				told = &chatFrameEvidence{}
+			}
+			passed, passErr := filter.pass(part, keep, first && index == 0, told)
+			if passErr != nil {
+				return nil, filter.poison(passErr)
+			}
+			output.Write(passed)
+		}
 	}
 	return output.Bytes(), nil
 }

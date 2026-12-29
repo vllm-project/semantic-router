@@ -41,12 +41,12 @@ func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope 
 		return nil, diagnostics, err
 	}
 	for _, message := range request.Messages {
-		if message.ReasoningEffort != "" {
+		if message.ReasoningEffort != "" && !request.KeepMessageEfforts {
 			appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat,
-				"messages[].output_config.effort", "Responses cannot apply Anthropic per-message effort")
+				"messages[].output_config.effort", "the backend is not known to take a change of the effort in the conversation")
 		}
 	}
-	if hasParticipantNames(request) {
+	if llmprotocol.HasParticipantNames(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Responses has no participant names")
 	}
 	if request.ReasoningPrefixMismatch != "" {
@@ -159,19 +159,27 @@ func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWi
 	items = placer.afterMessages(items, 0)
 	for index, message := range request.Messages {
 		var err error
-		if items, err = appendResponsesRequestMessage(items, message, callKinds); err != nil {
+		if items, err = appendResponsesRequestMessage(items, request, message, callKinds); err != nil {
 			return nil, err
 		}
-		items = placer.afterMessages(items, index+1)
+		items = placer.afterMessages(appendJoiningTools(items, request, message), index+1)
 	}
 	return placer.rest(items), nil
 }
 
-func appendResponsesRequestMessage(items []responsesItemWire, message llmprotocol.Message, callKinds map[string]llmprotocol.ToolKind) ([]responsesItemWire, error) {
+func appendResponsesRequestMessage(
+	items []responsesItemWire,
+	request llmprotocol.Request,
+	message llmprotocol.Message,
+	callKinds map[string]llmprotocol.ToolKind,
+) ([]responsesItemWire, error) {
 	for _, content := range message.Content {
 		if content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil {
 			callKinds[content.ToolCall.ID] = content.ToolCall.Kind
 		}
+	}
+	if message.ReasoningEffort != "" && request.KeepMessageEfforts {
+		items = append(items, encodeResponsesConfigurationUpdate(message))
 	}
 	if len(message.Content) == 0 && message.ReasoningEffort != "" {
 		return items, nil
@@ -481,11 +489,24 @@ func responsesItemID(messageID string, index int, kind string) string {
 func (state *responsesMessageEncodingState) itemID(kind string) string {
 	if state.textDirection == "input" {
 		if len(state.items) == 0 {
-			return state.messageID
+			return responsesInputItemID(state.messageID, kind)
 		}
 		return ""
 	}
 	return responsesItemID(state.messageID, len(state.items), kind)
+}
+
+// responsesInputItemID is the id an input item of kind goes out with: its own,
+// as a client sent it or an OpenAI backend made it. An OpenAI backend refuses
+// one that doesn't begin as ids of its type do, and needs none, so the id of
+// a stored item that the Router named, or of another provider's answer, is
+// left out.
+func responsesInputItemID(id, kind string) string {
+	prefix := responseapi.OutputItemIDPrefix(kind)
+	if known := prefix != responseapi.ItemIDPrefix; known != strings.HasPrefix(id, prefix) {
+		return ""
+	}
+	return id
 }
 
 func decodeResponsesReasoning(
