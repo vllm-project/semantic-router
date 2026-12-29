@@ -76,9 +76,20 @@ def pi(
     )
     secrets = [token] if from_env else [key] if key else []
     change = hp.models_change(home, entry)
-    if not dry_run:
-        base._probe_or_say_why(gateway, "pi", model, key or token, doc)
-    if not base._run("pi", [change], home, "", doc, dry_run, yes, notes, (), model):
+    if not base._run(
+        "pi",
+        [change],
+        home,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=key or token,
+    ):
         if check:
             _check_unwritten(entry, model, env, secrets, home if login else None)
         return

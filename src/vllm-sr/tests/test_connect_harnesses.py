@@ -731,5 +731,8 @@ def test_a_gateway_that_does_not_answer_leaves_every_setting_alone(homes, harnes
     args = ["connect", harness, "--config", str(config), "--base-url", dead, "--yes"]
     result = CliRunner().invoke(main, args)
     assert result.exit_code != 0
-    assert "Nothing was written" in result.output, result.output
+    out = result.output
+    assert "Nothing was written" in out, out
+    assert out.index("vllm-sr connect") < out.index("Router configuration")
+    assert out.index("Router configuration") < out.index("Nothing was written")
     assert sorted(p for p in tmp_path.rglob("*") if p.is_file()) == before

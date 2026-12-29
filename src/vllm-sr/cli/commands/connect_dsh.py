@@ -105,10 +105,19 @@ def deepseek_harness(
         )
     secrets = [token] if from_env else []
     change = hd.change(directory, model, entry)
-    if not dry_run:
-        base._probe_or_say_why(gateway, "deepseek-harness", model, token, doc)
     if not base._run(
-        "deepseek-harness", [change], directory, "", doc, dry_run, yes, notes, (), model
+        "deepseek-harness",
+        [change],
+        directory,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
     ):
         if check:
             _check(model, entry, {**env, **keyless}, secrets, written=False)

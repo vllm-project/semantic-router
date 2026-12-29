@@ -62,10 +62,19 @@ def openclaw(
     )
     secrets = [token] if from_env else []
     change = hw.change(path, model, entry)
-    if not dry_run:
-        base._probe_or_say_why(gateway, "openclaw", model, token, doc)
     if not base._run(
-        "openclaw", [change], path.parent, "", doc, dry_run, yes, notes, (), model
+        "openclaw",
+        [change],
+        path.parent,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
     ):
         if check:
             _check(model, entry, env, secrets, written=False)

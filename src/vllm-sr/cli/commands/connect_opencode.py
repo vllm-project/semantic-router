@@ -97,10 +97,19 @@ def opencode(
         )
     secrets = [token] if from_env else []
     change = ho.change(directory, model, entry)
-    if not dry_run:
-        base._probe_or_say_why(gateway, "opencode", model, token, doc)
     if not base._run(
-        "opencode", [change], directory, "", doc, dry_run, yes, notes, (), model
+        "opencode",
+        [change],
+        directory,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
     ):
         if check:
             _check(model, entry, env, secrets, version, written=False)
