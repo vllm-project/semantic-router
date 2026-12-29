@@ -46,7 +46,7 @@ func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope 
 				"messages[].output_config.effort", "Responses cannot apply Anthropic per-message effort")
 		}
 	}
-	if hasParticipantNames(request) {
+	if llmprotocol.HasParticipantNames(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Responses has no participant names")
 	}
 	if request.ReasoningPrefixMismatch != "" {

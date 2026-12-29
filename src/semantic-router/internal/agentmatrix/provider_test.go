@@ -314,9 +314,10 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"OpenAI's output limit", func(r map[string]any) { r["max_completion_tokens"] = 9 }, "body.max_completion_tokens"},
 			rule{"a cache mark", func(r map[string]any) { member(r, "tools", 0)["cache_control"] = map[string]any{} }, "body.tools[0].cache_control"},
 			rule{"a developer", func(r map[string]any) { member(r, "messages", 0)["role"] = "developer" }, "Input tag 'developer'"},
+			rule{"a name", func(r map[string]any) { member(r, "messages", 1)["name"] = "ana" }, "body.messages[1].name: Extra inputs are not permitted"},
 			rule{"an instruction behind a result", func(r map[string]any) {
 				r["messages"] = append(at(r, "messages").([]any), map[string]any{"role": "system", "content": "Be brief."})
-			}, "Unexpected role 'system' after role 'tool'"},
+			}, ""},
 			rule{"another model's reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "Hm." }, ""},
 		))
 	})

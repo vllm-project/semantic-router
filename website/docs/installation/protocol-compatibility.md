@@ -859,6 +859,7 @@ The list accepts these names. Any other fails at load.
 | `sampling_min_p` | `min_p` |
 | `sampling_logit_bias` | `logit_bias` |
 | `end_user_id` | `user`, as which a Messages client's `metadata.user_id` reaches a Chat or Responses backend |
+| `participant_names` | `name` of a Chat message |
 | `request_metadata` | `metadata` |
 | `request_storage` | `store` |
 | `prompt_cache_key` | `prompt_cache_key` |

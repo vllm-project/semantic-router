@@ -66,7 +66,7 @@ var matrixBackends = []matrixBackend{
 	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini"},
 	{"gemini-id", "Gemini behind a gateway", agentmatrix.Gemini(agentmatrix.SignedID), "api_format: openai", "openai-compatible"},
 	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai", "deepseek"},
-	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai", "mistral"},
+	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai, system_messages: anywhere", "mistral"},
 }
 
 // matrixSiblings are other models of two of the vendors. They only begin a

@@ -445,6 +445,7 @@ providers:
 | `sampling_min_p` | `min_p` |
 | `sampling_logit_bias` | `logit_bias` |
 | `end_user_id` | `user`；Messages 客户端的 `metadata.user_id` 以该字段到达 Chat 或 Responses 后端 |
+| `participant_names` | Chat 消息的 `name` |
 | `request_metadata` | `metadata` |
 | `request_storage` | `store` |
 | `prompt_cache_key` | `prompt_cache_key` |
