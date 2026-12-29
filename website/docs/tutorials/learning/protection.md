@@ -124,7 +124,11 @@ conversation's next turn, from the step the conversation holds. Any other new
 start is a new conversation. Antigravity names its conversation, which a
 compaction keeps: its first request after a compaction starts from the
 `<CONTEXT_SUMMARY>` of the earlier turns alone and keeps the step, and a new
-request beside the summary is the conversation's next turn.
+request beside the summary is the conversation's next turn. Copilot CLI starts
+a compacted conversation from a summary that lists the user's earlier
+messages, then its `<system_reminder>`: when it compacted in the middle of an
+instruction it goes on from them with the tool loop in flight, which keeps the
+step, and after `/compact` the next instruction follows them and is decided.
 The summary and title calls these
 clients make in between, and the memory flush OpenClaw runs before it compacts,
 are side calls (see
@@ -155,8 +159,8 @@ later message the main agent sends it are the subagent's instructions, decided
 as a person's are (see
 [A turn the agent's harness wrote is held too](#hold-the-decision-on-tool-turns)),
 while its tool turns hold its own decision. Claude Code, Codex CLI,
-OpenCode, OpenClaw, Antigravity, DeepSeek Harness and Pi need no identity
-headers configured for this:
+OpenCode, OpenClaw, Antigravity, DeepSeek Harness, Pi and Copilot CLI need no
+identity headers configured for this:
 
 ```yaml
 protection:
@@ -188,7 +192,9 @@ protection:
   agent's. Each class keeps the model its first request got, and a side
   request never sets or moves its agent's model or replaces its cache
   receipt, even when the title request is the session's first call. Route
-  them with the `agent` signal's `request_classes`.
+  them with the `agent` signal's `request_classes`; a
+  [`move: keep`](../decision/retention#move-along-a-ladder) decision serves an
+  auxiliary request on its agent's conversation on the agent's model.
 - **OpenCode** sends its session in `x-session-id` on every request. A
   subagent runs in a child session of its own and also sends the session that
   spawned it in `x-parent-session-id`; OpenCode 2.x sends the child's id in
@@ -209,6 +215,12 @@ protection:
   [Session identification](../../api/session-identification#choose-the-identity-you-need)).
 - **Pi** sends its session in `x-session-id` with the provider `vllm-sr
   connect pi` writes, and runs no subagents.
+- **Copilot CLI** sends its session in `x-client-session-id` on every call.
+  Its subagents name no id of their own, so every call with
+  `x-interaction-type: conversation-subagent` is keyed as the one agent they
+  share, beside the main agent. Its compactions
+  (`x-interaction-type: conversation-compaction`) are held under a key of
+  their own class.
 - **Side calls of the harnesses that mark no class**: OpenCode's session title
   and summaries; OpenClaw's context checkpoint, and its memory flush, the turn
   in which it writes the session's memory files before it compacts, whose
@@ -344,7 +356,11 @@ the last user message item.
 
 - **No routing question.** The turn's routing signals and the decision's
   algorithm do not run. The decision's plugins and its response-stage guards
-  run as on any request.
+  run as on any request, so a request signal that a condition of its
+  [`response_guard`](../plugin/response-guard) reads, such as `fact_check`,
+  runs on the held turn too. A projection, a partitioned domain or an `authz`
+  role there takes the recipe's other signals, which then run as well; the
+  turn keeps the hold either way.
 - **Fallback on the held model's rung.** On a
   [`retention.move`](../decision/retention#move-along-a-ladder) ladder a held
   turn fails over to the other models of the held model's rung, as a `keep`
@@ -369,10 +385,19 @@ the last user message item.
   over tool results are the one change on held turns: a held turn used to
   skip them.
 - **A new instruction is a new decision.** A request whose user message is new
-  is evaluated as usual, and its decision can differ from the last one.
+  is evaluated as usual, and its decision can differ from the last one. Claude
+  Code sends some of the user's messages with a tool result: one written while
+  the agent works comes at the end of the result, or beside it when it has a
+  picture, and one written after interrupting a tool call comes beside that
+  call's result. Signals, guards and protection read them as user messages
+  sent after the tool results. As for any user message there, the tool loop is
+  still active, so a
+  [`retention.move`](../decision/retention#move-along-a-ladder) of `up`,
+  `down` or `next_model` does not apply to them.
 - **A compaction's continuation is held too.** The first request of an
-  OpenCode, OpenClaw, Pi or DeepSeek Harness conversation that a compaction
-  rewrote, when it carries the instruction in flight again or goes on with it,
+  OpenCode, OpenClaw, Pi, DeepSeek Harness or Copilot CLI conversation that a
+  compaction rewrote, when it carries the instruction in flight again or goes
+  on with it,
   and the first request of an Antigravity conversation after its summary,
   keeps the decision and step the conversation was held on, whatever its
   turn, with no routing question, so an escalated instruction keeps its
@@ -410,7 +435,12 @@ the last user message item.
     rounds, action-card and timeline status, schedule notices and the
     checkpoint a compacted conversation starts with;
   - Pi: the summary a compaction or a left branch leaves, and the echo of a
-    shell command the user ran (`` Ran `<command>` `` and its output).
+    shell command the user ran (`` Ran `<command>` `` and its output);
+  - Copilot CLI: its `<system_reminder>`, a `<system_notification>` such as
+    a background agent gone idle, which it follows with a `read_agent` call
+    of its own, so the tool loop that answers it is held as well, and the
+    summary a compacted conversation starts from (`Some of the conversation
+    history has been summarized to free up context.`).
 
   Such a turn keeps the decision and step the conversation was held on,
   whatever its turn, with no routing question, so a subagent's report is
@@ -444,11 +474,80 @@ before:
 | The held model can serve the request: its context window, its capabilities and the recipe's candidate requirements | a loop that outgrows its model is evaluated again, and can move to a decision that fits it |
 | No request-stage rule the recipe's decisions use routes by tool results: a `systemone` rule with `input.tool_results`, or a guard rule with it that a condition reads by `predicate` or `label`, or a projection reads | a route that depends on tool output is decided again on every tool turn |
 
-A held turn runs only its tool-result guards. Its matched-signal headers and
-Replay's signal fields show what that pass read: the guards' answers, and
-every keyword rule's match when a keyword guard runs. They stay empty on a
-recipe without guards. Its answer is not written to the response cache, whose
-PII check did not run. The recipe's `authz` bindings still run.
+A held turn runs only its tool-result guards and the signals its
+`response_guard` reads. Its matched-signal headers and Replay's signal fields
+show what that pass read: those signals' answers, and every keyword rule's
+match when a keyword rule runs. They stay empty on a turn with neither. Its
+answer is not written to the response cache, whose PII check did not run. The
+recipe's `authz` bindings still run.
+
+### Hand the rest of a tool loop over
+
+Most of an agent's spend is in its tool loops: every turn sends the whole
+conversation again. The part that needs a strong model comes early, when the
+agent reads, settles on an approach and tries it. A decision's `handoff` lets
+its model do that part and gives the rest of the loop to a cheaper one:
+
+```yaml
+recipes:
+  - name: default
+    decisions:
+      - name: implement
+        rules: {type: systemone, name: role, label: implement}
+        modelRefs:
+          - {model: strong-model, reasoning_effort: high}
+          - {model: small-model}
+        handoff:
+          to: small-model            # one of the decision's modelRefs
+          after_tool_turns: 10       # default 10
+          return_after_failures: 3   # default 3; 0 never returns
+
+global:
+  router:
+    learning:
+      enabled: true
+      protection:
+        enabled: true
+        hold_decision_on_tool_turns: true
+```
+
+A held tool turn goes to the handoff's model once all of these hold. They are
+read from the conversation the client sends, so they need no decision call and
+read the same on every replica:
+
+| Condition | Read from |
+| --- | --- |
+| The decided model has answered `after_tool_turns` tool turns of the instruction | the tool calls since the user's last instruction |
+| Files of the work were edited, in two tool turns or more | calls to an edit tool, and shell commands that write a file (`cat > a.go`, `tee`), change one in place (`sed -i`) or apply a patch |
+| Something ran after that | a shell command that starts a program, a build or a test; one that only looks (`ls`, `git diff`) or installs a package does not count |
+| Nothing is failing | the last tool result did not fail, and no test run has failed since the last one that passed |
+
+- **Only edits of the work count.** A new branch, a folder, a copy, a move or a
+  commit is none. Neither is a test, a log, a scratch file (in `/tmp` or
+  `$TMPDIR`, or with `tmp`, `scratch`, `probe`, `repro` or `debug` in its name),
+  or a script that the same command writes and runs: a model often tries the code
+  out like that before it changes any of it. So a loop that only writes tests, or
+  whose project lies in `/tmp`, stays where it is. A Python or Node script on the
+  command line counts when it names the file it writes
+  (`python3 - <<EOF ... open('a.py', 'w') ... EOF`).
+- **One change each way.** The loop stays on the handoff's model until the
+  instruction ends. When `return_after_failures` tool results or test runs in a
+  row fail there, the loop goes back to the model the instruction was decided
+  on, and stays with it. A loop never goes back and forth, because each change has
+  the next provider read the whole prompt anew.
+- **The next instruction starts from the decided model**, so a `keep`, an `up`
+  or a fresh decision moves from there, as after a failover.
+- **The turn stays put** when the handoff's model cannot serve the request, when
+  the conversation holds provider state only its model reads
+  (`previous_response_id` of a provider), or when a fallback or a refusal has
+  already moved the loop. On a ladder (`retention.move`) it also stays when the
+  loop is on the handoff's rung already, or below it.
+- **Pick a much cheaper model.** The price of the change is the prompt written
+  once to the new model's cache. A model a little cheaper than the decided one
+  rarely earns that back; one many times cheaper does within a few turns.
+- **Traced.** The turn that hands the loop over has the ladder move `handoff`
+  and the protection reason `planned_handoff`; one that gives it back has
+  `return` and `handoff_return`. The turns between are held turns (`hold`).
 
 ### Agent-session routing
 
@@ -548,8 +647,8 @@ global:
 
 Every response names the effort its model was sent with in
 `x-vsr-selected-reasoning-effort` and the step it took in `x-vsr-ladder-move`
-(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`
-or `fresh`); a buffered response names its reasoning tokens in
+(`effort_up`, `model_up`, `effort_down`, `model_down`, `keep`, `end`, `hold`,
+`handoff`, `return` or `fresh`); a buffered response names its reasoning tokens in
 `x-vsr-reasoning-tokens`. Router Replay records `ladder_move`,
 `reasoning_effort`, `reasoning_effort_source` and the usage's
 `cost_accounting.reasoning_tokens`.
@@ -708,9 +807,9 @@ global:
 
 | Number | What it is |
 | --- | --- |
-| prefix | The last response's cache reads plus cache writes: what the next request on the current model would read. |
-| current turn cost | The last response priced at the current model's rates, its cached tokens at the cache-read rate. |
-| proposed turn cost | The same response priced at the proposed model's rates, once its cache holds the prefix. |
+| prefix | The last response's cache reads plus cache writes: what the next request on the current model would read. A backend that reports cache reads but no write count (a self-hosted engine, for example) shows only what was already cached; once it has shown a cache read on that model in the session, the prefix is the last response's whole prompt. |
+| current turn cost | The next turn on the current model, priced at its rates: the last response's input and output, with the prefix read from the cache at the cache-read rate. A response that wrote the prefix, or read only part of it, is priced as warm, as the next turn would read it. |
+| proposed turn cost | The same warm turn priced at the proposed model's rates, once its cache holds the prefix. |
 | rewrite cost | prefix × (proposed cache-write rate − proposed cache-read rate): the proposed model's first request writes the prefix instead of reading it. The 1-hour write rate applies when the last response wrote 1-hour entries. |
 | saving | (current turn cost − proposed turn cost) × remaining turns. |
 
@@ -728,12 +827,13 @@ The switch goes ahead when:
 Otherwise protection keeps the current model (`switch_does_not_pay`). For
 example, with 19,000 tokens cached on a model priced $3 input, $0.30 cache
 read, $3.75 cache write and $15 output per million tokens, a last response with
-1,000 uncached input tokens and 500 output tokens costs $0.01965:
+1,000 uncached input tokens and 500 output tokens prices the next turn at
+$0.0162, whether that response read the 19,000 tokens or wrote some of them:
 
-- A model at a third of those prices costs $0.00655 for the same turn, saves
-  $0.0393 over 3 turns and rewrites the prefix for $0.02185: the switch goes
+- A model at a third of those prices costs $0.0054 for the same turn, saves
+  $0.0324 over 3 turns and rewrites the prefix for $0.02185: the switch goes
   ahead.
-- A model at 90% of them saves $0.0059 over 3 turns but rewrites the prefix for
+- A model at 90% of them saves $0.00486 over 3 turns but rewrites the prefix for
   $0.0590: the current model is kept.
 
 Cache lifetime:
@@ -784,10 +884,10 @@ each priced candidate in `session_policy.candidate_traces.<model>.cache_economic
   "cache_ttl_seconds": 300,
   "remaining_turns": 3,
   "remaining_turns_source": "default",
-  "current_turn_cost": 0.01965,
-  "proposed_turn_cost": 0.017685,
+  "current_turn_cost": 0.0162,
+  "proposed_turn_cost": 0.01458,
   "rewrite_cost": 0.058995,
-  "saving": 0.005895
+  "saving": 0.00486
 }
 ```
 

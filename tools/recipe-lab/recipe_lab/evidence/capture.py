@@ -25,7 +25,7 @@ def decision_model(config):
 
 def measurement_coverage(scope, rows):
     """How many of one measurement's requests the packet actually observed."""
-    seen = {row.get("request_id") for row in rows}
+    seen = {signal_evidence.request_key(row) for row in rows}
     return len(set(scope) & seen), len(scope)
 
 
@@ -81,7 +81,9 @@ def run(args):
         # The replay store outlives a config reload; keep only this run's rows
         # so pre-reload records are never stamped with the current config.
         packet["requests"] = [
-            row for row in packet["requests"] if row["request_id"] in scope
+            row
+            for row in packet["requests"]
+            if signal_evidence.request_key(row) in scope
         ]
         packet["coverage"] = {
             **coverage,

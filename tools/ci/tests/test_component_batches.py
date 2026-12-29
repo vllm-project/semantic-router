@@ -227,6 +227,7 @@ class ComponentBatchTests(unittest.TestCase):
             "bench-tools": ["test-bench-tools"],
             "soak-tools": ["soak-test", "proxy-tests"],
             "mock-provider": ["test-provider-mocker"],
+            "client-matrix": ["test-client-matrix"],
             "e2e-unit": ["test-e2e-unit"],
             "training": ["torch", "training-deps", "test-training-contracts"],
         }
@@ -289,7 +290,9 @@ class ComponentBatchTests(unittest.TestCase):
         job = data["jobs"]["tests"]
         self.assertEqual(job["name"], "Execute Contracts")
         go = next(
-            step for step in job["steps"] if step.get("uses") == "actions/setup-go@v5"
+            step
+            for step in job["steps"]
+            if step.get("uses") == "./.github/actions/setup-go-ci"
         )
         self.assertEqual(go["if"], "fromJSON(inputs.batch).go")
         uploads = [

@@ -14,6 +14,7 @@ from cli.commands.connect_envfile import copilot_cli as connect_copilot_cli
 from cli.commands.connect_openclaw import openclaw as connect_openclaw
 from cli.commands.connect_opencode import opencode as connect_opencode
 from cli.commands.connect_pi import pi as connect_pi
+from cli.commands.estimate import estimate
 from cli.commands.general import config
 from cli.commands.instance import instance
 from cli.commands.optimize import optimize
@@ -53,6 +54,7 @@ REGISTERED_COMMANDS = (
     connect,
     benchmark,
     optimize,
+    estimate,
     rsi,
     status,
     logs,

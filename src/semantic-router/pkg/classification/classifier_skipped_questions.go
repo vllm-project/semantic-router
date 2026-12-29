@@ -24,9 +24,9 @@ func (r *SignalResults) skipQuestion(asked askedRule, reason string) {
 // SkippedQuestions are the profile's request-stage systemone rules a request
 // did not ask, by rule, with why. A rule that neither a decision nor the
 // session policy reads is not needed. A tool turn that held its decision
-// asked none of the others. Otherwise read, the request's SkippedQuestions,
-// names the rules it had nothing to ask about.
-func (c *Classifier) SkippedQuestions(read map[string]string, toolTurn bool) map[string]string {
+// asked none of the others but those in toolTurnSignals. Otherwise read, the
+// request's SkippedQuestions, names the rules it had nothing to ask about.
+func (c *Classifier) SkippedQuestions(read map[string]string, toolTurn bool, toolTurnSignals map[string]bool) map[string]string {
 	var used map[string]bool
 	var skipped map[string]string
 	for _, rule := range c.Config.SystemOneRules {
@@ -40,7 +40,7 @@ func (c *Classifier) SkippedQuestions(read map[string]string, toolTurn bool) map
 		switch {
 		case !signalRuleUsed(used, config.SignalTypeSystemOne, rule.Name):
 			reason = QuestionNotNeeded
-		case toolTurn:
+		case toolTurn && !signalRuleUsed(toolTurnSignals, config.SignalTypeSystemOne, rule.Name):
 			reason = QuestionToolTurn
 		}
 		if reason == "" {

@@ -19,7 +19,7 @@ import (
 const agentHarnessRouterCopies = "../../src/semantic-router/pkg/extproc/testdata/harness_sessions"
 
 var (
-	agentHarnessIDs       = []string{"claude_code", "codex", "opencode", "openclaw", "antigravity", "deepseek_harness", "pi"}
+	agentHarnessIDs       = []string{"claude_code", "codex", "opencode", "openclaw", "antigravity", "deepseek_harness", "pi", "copilot_cli"}
 	agentHarnessRoles     = []string{"", "main", "subagent"}
 	agentHarnessClasses   = []string{"main", "subagent", "compaction", "auxiliary"}
 	agentHarnessTurnKinds = []string{"", "instruction", "tool", "agent_message", "command", "context", "interrupt"}

@@ -141,6 +141,11 @@ providers:
 - When a Chat Completions reply names its usage counters `input_tokens` and
   `output_tokens`, as some relays in front of Anthropic models do, the Router
   reads them as `prompt_tokens` and `completion_tokens`.
+- Router Replay records the model a reply names, and the provider OpenRouter
+  names in its `provider` field, in the record's
+  `route_diagnostics.upstream.reported`, beside the backend the Router called.
+  This changes no client's reply. A provider a gateway names is its claim, not
+  proof of where the call ran.
 - Error bodies in a provider's own shape are decoded by the backend's
   `provider`: `cloudflare-workers-ai`, `openrouter`, and `snowflake-cortex`.
 - A Chat reply that carries `fusion`, `flow`, or `reasoning_mom_responses` is
@@ -957,6 +962,9 @@ The same setting lets these requests through:
   `reasoning.signature`.
 - **Anthropic backends are unaffected.** An `anthropic` backend, as the
   decision's choice or as a fallback candidate, still receives the signature.
+- **Looper decisions drop the text too.** A Looper decision such as Fusion or
+  ReMoM sends its models the conversation without the thinking blocks. It
+  reports a `dropped` diagnostic for `reasoning.signature` instead.
 
 A thinking block whose signature is empty, `"signature": ""`, carries none, so
 it reaches Chat Completions and Responses backends without the setting.
@@ -1416,6 +1424,16 @@ tools or error translation.
   OpenAI's does, whatever the backend's format. The final chunk carries the
   totals and `choices: []`. A Chat backend's chunks keep their other bytes.
   Without `include_usage`, no chunk carries `usage`.
+- A Chat stream that ends cleanly after its `finish_reason` without
+  `data: [DONE]` completes, as some OpenAI-compatible providers such as
+  Bedrock Mantle end one. Responses and Anthropic Messages clients get their
+  usual completion, with usage when the backend sent a usage chunk. A Chat
+  client of a Chat backend gets the backend's chunks, each with
+  `"usage": null` under `include_usage` as above. It then receives no
+  `[DONE]` and no usage chunk when the backend sent neither. A
+  stream that ends before its `finish_reason` still fails with
+  `stream_incomplete`. A stream that ends inside a frame or with a transport
+  error also still fails.
 - An Anthropic `model_context_window_exceeded` stop reaches Chat clients as
   `finish_reason: "length"` and Responses clients as an incomplete response
   with reason `max_output_tokens`, as vLLM reports output that reaches
@@ -1563,7 +1581,9 @@ can go on with a model on the ChatGPT backend.
 Codex sends each step of its history as separate items: reasoning, the
 assistant message and every call. Toward Chat and Messages backends, the
 Router joins adjacent items in that order into one assistant turn, as those
-formats represent a step.
+formats represent a step. The messages carry no item ids: neither format has a
+field for one, and Chat providers such as Fireworks, Groq and Mistral refuse a
+message with a field they don't define.
 
 Sent one message per item, a backend such as vLLM would render each item as its
 own turn. The model, seeing turns that end in text with no call, could then end

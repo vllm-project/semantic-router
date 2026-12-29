@@ -240,3 +240,151 @@ func TestFallbackDeadlineCountsFailedCandidateOnceForOutlierDetection(t *testing
 		t.Fatalf("consecutive 5xx = %d, want one observation for the 503", got)
 	}
 }
+
+// TestOutlierEjectsAtLeastOneEndpointBelowThePercentageCap covers the standalone
+// gateway's rule that the first ejection is allowed below the percentage cap.
+// Envoy 1.35 only does this when always_eject_one_host is enabled (default
+// false), so do not "fix" this back to Envoy parity.
+func TestOutlierEjectsAtLeastOneEndpointBelowThePercentageCap(t *testing.T) {
+	spec := ClusterSpec{
+		Name: "outlier-at-least-one", Endpoints: endpointSpecs("a", "b"), LBPolicy: LBRoundRobin,
+		Outlier: &OutlierSpec{Consecutive5xx: 1, MaxEjectionPercent: 10},
+	}
+	c := detachedCluster(t, spec, newManualClock())
+
+	// One failure on a: 1/2 = 50% exceeds the 10% cap, but the first ejection
+	// is always allowed.
+	observeN(c, "a", 500, 1)
+	if inRotation(c) != "b" {
+		t.Fatalf("the first ejection must be allowed below the cap; rotation = %s", inRotation(c))
+	}
+
+	// The cap still keeps the second endpoint in rotation: 2/2 = 100% > 10%.
+	observeN(c, "b", 500, 1)
+	if inRotation(c) != "b" {
+		t.Fatalf("the cap must keep the second endpoint in rotation; rotation = %s", inRotation(c))
+	}
+}
+
+// The success-rate path shares ejectLocked's first-ejection carve-out: with
+// the default minimum of five judged endpoints and a cap below 1/5 = 20%, the
+// statistical outlier is still ejected instead of leaving every endpoint in
+// rotation.
+func TestOutlierSuccessRateEjectsTheFirstEndpointBelowThePercentageCap(t *testing.T) {
+	clock := newManualClock()
+	spec := ClusterSpec{
+		Name: "outlier-success-rate-first", Endpoints: endpointSpecs("a", "b", "c", "d", "e"), LBPolicy: LBRoundRobin,
+		Outlier: &OutlierSpec{Consecutive5xx: 1000, MaxEjectionPercent: 10},
+	}
+	c := detachedCluster(t, spec, clock)
+	// a..d are healthy and e fails every request: rates {100,100,100,100,0}
+	// give mean 80, stdev 40 and threshold 4, so e is the statistical outlier.
+	// Ejecting it is 1/5 = 20% > 10%, but the first ejection is always allowed.
+	for _, name := range []string{"a", "b", "c", "d"} {
+		observeN(c, name, 200, 100)
+	}
+	observeN(c, "e", 500, 100)
+	clock.Advance(10 * time.Second)
+	if inRotation(c) != "abcd" {
+		t.Fatalf("the first success-rate ejection must be allowed below the cap; rotation = %s", inRotation(c))
+	}
+}
+
+func TestDoCountsOneOutlierSamplePerFailedAttempt(t *testing.T) {
+	for _, tc := range []struct {
+		name, length string
+	}{
+		{"complete 503", "3"},
+		{"truncated 503", "10"},
+		{"reset before headers", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failing := backend(t, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.length == "" {
+					hijackAndClose(w)
+					return
+				}
+				w.Header().Set("Content-Length", tc.length)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, "bad")
+			})
+			healthy := backend(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+			spec := clusterOf("samples", endpointOf(t, "a", failing), endpointOf(t, "b", healthy))
+			spec.Outlier = &OutlierSpec{Consecutive5xx: 2, MaxEjectionPercent: 50}
+			set := newSet(t, Options{Clock: newManualClock()}, spec)
+			c := set.clusters[spec.Name]
+
+			// Round robin reaches the failing endpoint twice in four calls.
+			failures := 0
+			for range 4 {
+				resp, err := set.Do(t.Context(), withTimeouts(post(spec.Name), Timeouts{}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, readErr := readAll(t, resp)
+				if resp.StatusCode == http.StatusOK {
+					continue
+				}
+				failures++
+				switch tc.length {
+				case "":
+					if resp.Local == nil || resp.Local.Kind != KindReset {
+						t.Fatalf("local reply = %v, want reset", resp.Local)
+					}
+				case "10":
+					if body != "bad" || KindOf(readErr) != KindReset {
+						t.Fatalf("truncated body = %q, err = %v", body, readErr)
+					}
+				default:
+					if body != "bad" || readErr != nil {
+						t.Fatalf("complete body = %q, err = %v", body, readErr)
+					}
+				}
+				if got := c.endpoints[0].outlier.current.total; got != failures {
+					t.Fatalf("%d failure(s) produced %d samples", failures, got)
+				}
+				if failures == 1 && inRotation(c) != "ab" {
+					t.Fatal("first failure ejected the endpoint")
+				}
+			}
+			if failures != 2 || inRotation(c) != "b" {
+				t.Fatalf("failures = %d, rotation = %q, want two failures and only b", failures, inRotation(c))
+			}
+		})
+	}
+}
+
+func TestDoCountsResetsAfterSuccessfulHeaders(t *testing.T) {
+	server := backend(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "part")
+	})
+	spec := clusterOf("broken-streams", endpointOf(t, "a", server))
+	spec.Outlier = &OutlierSpec{Consecutive5xx: 2}
+	set := newSet(t, Options{Clock: newManualClock()}, spec)
+
+	// Both 200s arrive before either read fails, as when a backend dies
+	// with several streams in flight.
+	var streams [2]*Response
+	for i := range streams {
+		resp, err := set.Do(t.Context(), withTimeouts(post(spec.Name), Timeouts{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		streams[i] = resp
+	}
+	for _, resp := range streams {
+		if body, err := io.ReadAll(resp.Body); string(body) != "part" || KindOf(err) != KindReset {
+			t.Fatalf("body = %q, err = %v, want a partial body and reset", body, err)
+		}
+	}
+	state := set.clusters[spec.Name].endpoints[0].outlier
+	if state.current != (requestTally{total: 4, success: 2}) || !state.ejected {
+		t.Fatalf("tally = %+v, ejected = %v, want two 200s and two resets with ejection", state.current, state.ejected)
+	}
+}
