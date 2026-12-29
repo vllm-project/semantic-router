@@ -320,7 +320,7 @@ func testLooperFusionStreamingResponsesCancellation(
 			created.Response.ID, stored.StatusCode, truncateString(string(stored.Body), 300))
 	}
 	var notFound fixtures.APIErrorResponse
-	if err = json.Unmarshal(stored.Body, &notFound); err != nil || !strings.Contains(notFound.Error.Message, created.Response.ID) {
+	if err = json.Unmarshal(stored.Body, &notFound); err != nil || notFound.Error.Code != "not_found" {
 		return fmt.Errorf("aborted Responses turn lookup did not return the Router's error: %s", truncateString(string(stored.Body), 300))
 	}
 	return nil
