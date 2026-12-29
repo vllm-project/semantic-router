@@ -61,10 +61,16 @@ recipes:
 		model string
 		want  []string
 	}{
-		{model: "mistral-model", want: []string{"developer_role"}},
+		{model: "mistral-model", want: []string{
+			"cache_isolation", "chat_template_kwargs", "developer_role", "end_user_id", "prompt_cache_retention", "request_storage",
+			"sampling_logit_bias", "sampling_min_p", "text_verbosity",
+		}},
 		{model: "openai-model"},
 		{model: "explicit-model", want: []string{"sampling_min_p"}},
-		{model: "mistral-explicit-model", want: []string{"sampling_min_p", "developer_role"}},
+		{model: "mistral-explicit-model", want: []string{
+			"sampling_min_p", "cache_isolation", "chat_template_kwargs", "developer_role", "end_user_id", "prompt_cache_retention",
+			"request_storage", "sampling_logit_bias", "text_verbosity",
+		}},
 	} {
 		got := cfg.ModelConfig[test.model].UnsupportedCapabilities
 		if len(got) != len(test.want) {

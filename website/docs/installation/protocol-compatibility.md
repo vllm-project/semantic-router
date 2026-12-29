@@ -803,10 +803,11 @@ images, and the context window still decide which models can serve a request.
 
 ### Sampling controls a backend rejects
 
-Some backends reject a sampling control their wire format defines. A vLLM
-backend that runs speculative decoding, for example, answers any request that
-carries `min_p` or `logit_bias` with HTTP 400. List such controls in the
-model's `unsupported_capabilities`:
+Some backends reject a sampling control or another optional field that their
+wire format defines. A vLLM backend that runs speculative decoding, for example,
+answers any request that carries `min_p` or `logit_bias` with HTTP 400, and
+Mistral's API answers a field it doesn't define, such as `user`, with HTTP 422.
+List such fields in the model's `unsupported_capabilities`:
 
 ```yaml
 providers:
@@ -827,16 +828,35 @@ providers:
 - **Other models are unaffected.** Another model of the same decision still
   receives the fields.
 
-The list accepts the optional sampling controls, `sampling_seed`,
-`sampling_top_k`, `sampling_penalties` (both penalties),
-`repetition_penalty`, `sampling_min_p` and `sampling_logit_bias`, and
-`developer_role` ([below](#developer-messages-a-backend-drops)); any other
-name fails at load. A Chat Completions gateway in front of a model that
-rejects `seed`, for example, lists `sampling_seed`. The gateway spreads a model's requests across its
-`backend_refs`, so list a control when any of them rejects it. To remove a
-control for every model a decision routes to, list it in the decision's
-[`request_params`](../tutorials/plugin/request-params) `blocked_params`
-instead.
+The list accepts these names. Any other fails at load.
+
+| Name | Fields left out |
+| --- | --- |
+| `sampling_seed` | `seed` |
+| `sampling_top_k` | `top_k` |
+| `sampling_penalties` | `frequency_penalty`, `presence_penalty` |
+| `repetition_penalty` | `repetition_penalty` |
+| `sampling_min_p` | `min_p` |
+| `sampling_logit_bias` | `logit_bias` |
+| `end_user_id` | `user`, as which a Messages client's `metadata.user_id` reaches a Chat or Responses backend |
+| `request_metadata` | `metadata` |
+| `request_storage` | `store` |
+| `prompt_cache_key` | `prompt_cache_key` |
+| `prompt_cache_retention` | `prompt_cache_retention` |
+| `cache_isolation` | `cache_salt` |
+| `text_verbosity` | `verbosity` |
+| `chat_template_kwargs` | `chat_template_kwargs` |
+| `developer_role` | none: developer messages are [sent as system messages](#developer-messages-a-backend-drops) |
+
+- **`provider: mistral`** lists what Mistral's API doesn't define by itself, and
+  gets the output limit as `max_tokens` and `seed` as `random_seed`. For a
+  Mistral model behind a gateway, list the fields on the model.
+- **Several backends.** The gateway spreads a model's requests across its
+  `backend_refs`, so list a field when any of them rejects it.
+- **A whole decision.** To remove a field for every model a decision routes to,
+  list it in the decision's
+  [`request_params`](../tutorials/plugin/request-params) `blocked_params`
+  instead.
 
 ### System messages a chat template refuses
 

@@ -13,7 +13,7 @@ import (
 type Chat struct {
 	// Strict refuses members the API does not define, as OpenAI, Mistral, Groq
 	// and Cerebras do.
-	Strict bool
+	Strict Strict
 	// Signs puts the model's state in its tool calls and refuses a call of the
 	// turn in progress without it, as Gemini does.
 	Signs Signature
@@ -26,6 +26,19 @@ type Chat struct {
 	CallIDs *regexp.Regexp
 	// Cache is what the provider keeps of a prompt.
 	Cache func() promptCache
+}
+
+// Strict is how a provider refuses what its API does not define.
+type Strict struct {
+	// Members are those of a request, none if the provider takes any.
+	Members []string
+	// Says is the refusal, with the place of the member.
+	Says string
+	// Messages says that a message is held to its members too.
+	Messages bool
+	// Follows says which roles a message can have behind one of another, nil for
+	// any. Its keys are the roles the API knows.
+	Follows map[string][]string
 }
 
 // Signature is where a provider puts the state a tool call has to bring back.
@@ -56,7 +69,44 @@ const (
 
 // OpenAIChat is OpenAI's own Chat Completions API.
 func OpenAIChat() Chat {
-	return Chat{Strict: true, CallIDs: regexp.MustCompile(`^.{1,64}$`), Cache: Responses{}.cache}
+	return Chat{
+		Strict: Strict{Says: openAIUnknown, Messages: true, Members: []string{
+			"audio", "frequency_penalty", "function_call", "functions", "logit_bias", "logprobs", "max_completion_tokens",
+			"max_tokens", "messages", "metadata", "modalities", "model", "moderation", "n", "parallel_tool_calls", "prediction",
+			"presence_penalty", "prompt_cache_key", "prompt_cache_options", "prompt_cache_retention", "reasoning_effort", "response_format",
+			"safety_identifier", "seed", "service_tier", "stop", "store", "stream", "stream_options", "temperature", "tool_choice", "tools",
+			"top_logprobs", "top_p", "user", "verbosity", "web_search_options",
+		}},
+		CallIDs: regexp.MustCompile(`^.{1,64}$`), Cache: Responses{}.cache,
+	}
+}
+
+// Mistral is Mistral's own API. Its messages took another model's
+// reasoning_content when they were asked, although the API doesn't define it.
+func Mistral() Chat {
+	return Chat{
+		Strict: Strict{
+			Says: "body.%s: Extra inputs are not permitted (extra_forbidden)",
+			// https://docs.mistral.ai/api/endpoint/chat, and stream_options, which
+			// it takes without defining it.
+			Members: []string{
+				"frequency_penalty", "guardrails", "logprobs", "max_tokens", "messages", "metadata", "min_tokens", "model", "n",
+				"parallel_tool_calls", "prediction", "presence_penalty", "prompt_cache_key", "prompt_logprobs", "prompt_mode", "random_seed",
+				"reasoning_effort", "repetition_penalty", "response_format", "safe_prompt", "service_tier", "stop", "stream", "stream_options",
+				"temperature", "tool_choice", "tools", "top_k", "top_logprobs", "top_p", "top_prompt_logprobs", "watermarking",
+			},
+			// _validate_message_order in
+			// https://github.com/mistralai/mistral-common/blob/v1.13.1/src/mistral_common/protocol/instruct/validator.py
+			Follows: map[string][]string{
+				"system":    {"user", "assistant", "system"},
+				"user":      {"assistant", "system", "user"},
+				"assistant": {"assistant", "user", "tool"},
+				"tool":      {"assistant", "tool", "user"},
+			},
+		},
+		// https://docs.mistral.ai/inference/conversations/advanced/prompt-caching
+		Cache: func() promptCache { return &prefixCache{minimum: 64, unit: 64} },
+	}
 }
 
 // Gemini is Google's Gemini behind Chat Completions.
@@ -86,11 +136,7 @@ type chatRequest struct {
 
 func (chat Chat) read(x *exchange) Prompt {
 	c := &chatRequest{exchange: x, Chat: chat}
-	c.only("", x.members, "audio", "frequency_penalty", "function_call", "functions", "logit_bias", "logprobs", "max_completion_tokens",
-		"max_tokens", "messages", "metadata", "modalities", "model", "moderation", "n", "parallel_tool_calls", "prediction",
-		"presence_penalty", "prompt_cache_key", "prompt_cache_options", "prompt_cache_retention", "reasoning_effort", "response_format",
-		"safety_identifier", "seed", "service_tier", "stop", "store", "stream", "stream_options", "temperature", "tool_choice", "tools",
-		"top_logprobs", "top_p", "user", "verbosity", "web_search_options")
+	c.only("", x.members, c.Strict.Members...)
 	c.prompt = append(c.prompt, Piece{
 		Kind: PieceSettings, At: "reasoning_effort, verbosity, parallel_tool_calls",
 		Text: fmt.Sprintf("[effort %s, verbosity %s, parallel %s]", text(x.members["reasoning_effort"]), text(x.members["verbosity"]), string(x.members["parallel_tool_calls"])),
@@ -109,15 +155,19 @@ func (chat Chat) read(x *exchange) Prompt {
 }
 
 func (c *chatRequest) only(at string, members map[string]json.RawMessage, known ...string) {
-	if !c.Strict {
+	if len(c.Strict.Members) == 0 || !c.Strict.Messages && messagePlace.MatchString(at) {
 		return
 	}
 	for _, name := range sortedNames(members) {
 		if !slices.Contains(known, name) {
-			c.refuse(openAIUnknown, strings.TrimPrefix(at+"."+name, "."))
+			c.refuse(c.Strict.Says, strings.TrimPrefix(at+"."+name, "."))
 		}
 	}
 }
+
+// messagePlace is a message's own place, not that of a part of its content or
+// of a call.
+var messagePlace = regexp.MustCompile(`^messages\[\d+\]$`)
 
 func (c *chatRequest) tool(at string, tool map[string]json.RawMessage) {
 	function := object(tool["function"])
@@ -140,6 +190,13 @@ func (c *chatRequest) message(index int, message map[string]json.RawMessage) {
 		c.answered(index)
 	}
 	c.prompt.turn(role, at)
+	if follows := c.Strict.Follows; follows != nil {
+		if follows[role] == nil {
+			c.refuse("Input tag '%s' found using 'role' does not match any of the expected tags (%s)", role, at)
+		} else if index > 0 && !slices.Contains(follows[text(c.messages[index-1]["role"])], role) {
+			c.refuse("Unexpected role '%s' after role '%s' (%s)", role, text(c.messages[index-1]["role"]), at)
+		}
+	}
 	switch role {
 	case "system", "developer":
 		c.only(at, message, "role", "content", "name")
@@ -313,7 +370,7 @@ func (c *chatRequest) result(at string, index int, message map[string]json.RawMe
 	}
 }
 
-func (chat Chat) oneSystem() bool { return chat.Systems != FollowsEach }
+func (chat Chat) oneSystem() bool { return chat.Systems != FollowsEach || chat.Strict.Follows != nil }
 
 func (chat Chat) shows(x *exchange) string {
 	if chat.Reasons {

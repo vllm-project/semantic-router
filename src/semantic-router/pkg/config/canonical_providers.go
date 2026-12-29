@@ -61,11 +61,13 @@ type CanonicalProviderModel struct {
 	// backends lack: optional sampling controls (sampling_seed,
 	// sampling_top_k, sampling_penalties, repetition_penalty, sampling_min_p
 	// or sampling_logit_bias; a vLLM backend that runs speculative decoding
-	// rejects the last two), and developer_role, which DeepSeek V4 drops
+	// rejects the last two), options no answer depends on (end_user_id,
+	// request_metadata, request_storage, prompt_cache_key,
+	// prompt_cache_retention, cache_isolation, text_verbosity or
+	// chat_template_kwargs), and developer_role, which DeepSeek V4 drops
 	// without tools when it thinks. The Router sends this model requests
-	// without those sampling fields and with developer messages as system
-	// messages, and reports each change in x-vsr-warnings; other models still
-	// receive them.
+	// without those fields and with developer messages as system messages, and
+	// reports each change in x-vsr-warnings; other models still receive them.
 	UnsupportedCapabilities []string `yaml:"unsupported_capabilities,omitempty"`
 	// ReasoningHistory is what the model's Chat Completions backends do with the
 	// reasoning of earlier replies in reasoning_content: accepted takes it where

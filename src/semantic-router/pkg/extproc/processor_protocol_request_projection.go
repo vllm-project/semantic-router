@@ -301,8 +301,8 @@ func (r *OpenAIRouter) projectSystemMessages(
 }
 
 // projectUnsupportedCapabilities sends a model the request its
-// unsupported_capabilities allow: without the sampling controls it rejects,
-// such as min_p for a vLLM backend that runs speculative decoding, and with
+// unsupported_capabilities allow: without the fields it rejects, such as min_p
+// for a vLLM backend that runs speculative decoding or user for Mistral, and with
 // developer messages as system messages when it lacks the developer role, as
 // DeepSeek V4 does. Selection, dispatch and every fallback candidate project
 // through here, so another model still receives them.
@@ -322,9 +322,9 @@ func (r *OpenAIRouter) projectUnsupportedCapabilities(
 	if err != nil {
 		return request, nil
 	}
-	projected, samplingDiagnostics := llmprotocol.ProjectUnsupportedSampling(request, unsupported, target)
+	projected, fieldDiagnostics := llmprotocol.ProjectUnsupportedFields(request, unsupported, target)
 	projected, developerDiagnostics := llmprotocol.ProjectUnsupportedDeveloperRole(projected, unsupported, target)
-	return projected, slices.Concat(samplingDiagnostics, developerDiagnostics)
+	return projected, slices.Concat(fieldDiagnostics, developerDiagnostics)
 }
 
 // projectUnstoredRequest sends store: true without it to a backend whose wire
