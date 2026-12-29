@@ -511,7 +511,7 @@ func anthropicRequestDiagnostics(request llmprotocol.Request, policy llmprotocol
 	if request.ReasoningContext != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Messages cannot choose which turns' reasoning a model reads")
 	}
-	if hasParticipantNames(request) {
+	if llmprotocol.HasParticipantNames(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Messages has no participant names")
 	}
 	if hasMessagePhases(request) {

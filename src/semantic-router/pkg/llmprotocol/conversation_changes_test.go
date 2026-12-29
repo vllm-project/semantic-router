@@ -117,6 +117,25 @@ func TestDeferredToolsAfterAFilter(t *testing.T) {
 	}
 }
 
+// A tool that a message takes back is still among those the client declared, so
+// the reference that once found it stays.
+func TestAReferenceToAToolTakenBackStays(t *testing.T) {
+	declared := []Tool{{Name: "search"}, {Name: "clock", DeferLoading: true}}
+	request := Request{
+		Generation: 1, Tools: declared[:1],
+		ToolChanges: &ToolChanges{Declared: declared, Names: []string{"search"}, Blocks: 1},
+		Messages: []Message{
+			{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{
+				CallID: "call", Content: []Content{{Kind: ContentText, Text: "clock", ToolReference: "clock"}},
+			}}}, ToolChanges: []json.RawMessage{json.RawMessage(`{}`)}},
+		},
+	}
+	projected, _, err := ProjectConversationChanges(request, AnthropicMessagesV1, wholeForms, nil)
+	if err != nil || projected.Generation != 1 || projected.Messages[0].Content[0].ToolResult.Content[0].ToolReference != "clock" {
+		t.Fatalf("projected = %+v, %v", projected, err)
+	}
+}
+
 // A block that went with its message, or a tool that a filter took out, leaves
 // the client's form untrue. A tool that a block had offered then waits no more.
 func TestWithoutBrokenToolChanges(t *testing.T) {

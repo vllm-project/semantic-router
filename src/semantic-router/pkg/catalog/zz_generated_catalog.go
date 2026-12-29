@@ -197522,6 +197522,7 @@ const builtInCatalogJSON = `{
         "chat_template_kwargs",
         "developer_role",
         "end_user_id",
+        "participant_names",
         "prompt_cache_retention",
         "request_storage",
         "sampling_logit_bias",

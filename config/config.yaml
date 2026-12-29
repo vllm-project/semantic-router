@@ -285,9 +285,9 @@ providers:
       # model's API cannot carry is left out without a declaration.
       # So are the options no answer depends on, for a backend that refuses a
       # request with one it doesn't define: end_user_id (user),
-      # request_metadata, request_storage (store), prompt_cache_key,
-      # prompt_cache_retention, cache_isolation (cache_salt), text_verbosity and
-      # chat_template_kwargs.
+      # participant_names (name of a message), request_metadata,
+      # request_storage (store), prompt_cache_key, prompt_cache_retention,
+      # cache_isolation (cache_salt), text_verbosity and chat_template_kwargs.
       # developer_role, for a model that drops developer messages as DeepSeek V4
       # does, sends them to it as system messages instead. provider: mistral
       # sets what its API lacks by itself.
