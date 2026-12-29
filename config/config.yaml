@@ -304,6 +304,11 @@ providers:
       # the later ones as user text). Omitted, the provider's catalog entry says
       # it, else messages[].role in allow_lossy_translation decides.
       system_messages: first
+      # The only efforts the backends take, of none, minimal, low, medium, high,
+      # xhigh and max: any other becomes the nearest one, the higher of two, and
+      # none the lowest. A gateway in front of DeepSeek V4 refuses medium. Needs no
+      # reasoning family. Omitted, any effort goes out as it is.
+      reasoning_efforts: [none, low, medium, high]
       # The most tools the backends accept in one request, as Gemini on
       # Vertex AI takes 512 function declarations. Auto routing passes the
       # model over for a request that declares more, and a request that

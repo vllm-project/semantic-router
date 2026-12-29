@@ -132,6 +132,9 @@ type ModelParams struct {
 	// SystemMessages is what its Chat Completions and Responses backends do with
 	// a system message that is not the first message (llmprotocol.SystemMessages).
 	SystemMessages string `yaml:"system_messages,omitempty"`
+	// ReasoningEfforts are the only efforts the model's backends take, any if it
+	// is empty.
+	ReasoningEfforts []string `yaml:"reasoning_efforts,omitempty"`
 	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
 	// empty when the card names none.
 	Publisher string `yaml:"-" json:"-"`
