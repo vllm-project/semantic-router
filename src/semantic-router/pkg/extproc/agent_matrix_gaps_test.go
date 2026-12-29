@@ -35,14 +35,6 @@ var matrixGaps = []matrixGap{
 		faults:  regexp.MustCompile(`missing a thought_signature|supplied: messages\[\]\.tool_calls\[\]\.extra_content|gets its reasoning of`),
 	},
 	{
-		title: "Codex's tool-call ids",
-		says: "Some gateways put Gemini's thought signature in a tool call's id. The Router gives the client a short id for one that long and " +
-			"finds the long one again by the session, but it doesn't know Codex's session there, so the next step is refused.",
-		refused: true,
-		cells:   regexp.MustCompile(`^Codex/.*/gemini-id/`),
-		faults:  regexp.MustCompile(`missing a thought_signature|gets its reasoning of`),
-	},
-	{
 		title: "Another model's reasoning on a strict API",
 		says: "A session that comes from a model whose reasoning the client could read takes it along as `reasoning_content`. " +
 			"That is no part of OpenAI's API, and Groq, Mistral and Cerebras refuse it.",

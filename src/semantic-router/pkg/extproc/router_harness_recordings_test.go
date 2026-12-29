@@ -134,7 +134,7 @@ func TestRecordedHarnessSessionsAreRecognized(t *testing.T) {
 				if want.TurnKind != "" {
 					require.Equal(t, want.TurnKind, ctx.turnKind(), at)
 				}
-				session, _ := protectionSessionID(ctx, config.RouterLearningProtectionConfig{})
+				session, _ := namedSession(ctx, config.RouterLearningProtectionConfig{})
 				requireSameIdentity(t, sessions, want.Session, session, at+" session")
 				agent, _ := protectionAgentID(ctx, config.RouterLearningProtectionConfig{})
 				requireSameIdentity(t, agents, want.Agent, agent, at+" agent")
