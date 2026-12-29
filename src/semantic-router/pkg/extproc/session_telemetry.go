@@ -147,7 +147,7 @@ func promptCacheKeyStateKey(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil || requestBypassesRouting(ctx) {
 		return ""
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
+	return sessionKey(ctx, ctx.Routing.SessionScope(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
 }
 
 // promptCacheKeyModel returns the model that last served this request's
@@ -223,6 +223,7 @@ func recordRouterSessionUsageFromContext(
 		EstimatedCacheSavings:       accounting.estimatedSavings,
 		CacheAccountingSource:       accounting.source,
 		CacheReported:               usageReportsCache(usage),
+		CacheReadsOnly:              usageReportsCacheReadsOnly(usage),
 		Apart:                       ctx.protectionKeyApart,
 		Timestamp:                   time.Now(),
 	})
@@ -256,6 +257,7 @@ func recordRouterLearningUsageFromContext(
 		EstimatedCacheSavings:       accounting.estimatedSavings,
 		CacheAccountingSource:       accounting.source,
 		CacheReported:               usageReportsCache(usage),
+		CacheReadsOnly:              usageReportsCacheReadsOnly(usage),
 		Timestamp:                   time.Now(),
 	})
 }
@@ -264,6 +266,14 @@ func recordRouterLearningUsageFromContext(
 // so a zero is a cold cache rather than an unknown one.
 func usageReportsCache(usage responseUsageMetrics) bool {
 	return usage.cachedPromptTokensReported || usage.cacheWriteTokensReported
+}
+
+// usageReportsCacheReadsOnly is true when the backend counted cache reads and
+// left the cache-write count out, as prefix caching does. An aggregate of
+// several calls cannot tell an omitted count from a zero, so it is never
+// reads-only.
+func usageReportsCacheReadsOnly(usage responseUsageMetrics) bool {
+	return usage.cachedPromptTokensReported && !usage.cacheWriteTokensReported && !usage.cacheCountsAggregated
 }
 
 func estimateRouterCacheAccounting(

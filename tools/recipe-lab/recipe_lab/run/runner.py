@@ -112,8 +112,8 @@ class RunnerEnv:
     """Process-level environment for one candidate evaluation.
 
     Gateway and management ports are allocated per trial and patched into a
-    copy of the candidate config (see _patch_ports), so they can never collide
-    with an unrelated process or a stale router on the defaults. The mock
+    copy of the candidate config (see _patch_ports) to avoid stale listeners
+    on the default ports and collisions within the trial. The mock
     backend keeps an explicit port: configs that point at it must reference
     the same one.
     """
@@ -140,14 +140,26 @@ def _http_json(url: str, timeout: float = 10.0) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
+def _free_ports(count: int, backend_port: int | None = None) -> list[int]:
+    """Keep sockets bound together so the kernel cannot recycle a port within a boot."""
+    ports = []
+    with contextlib.ExitStack() as held:
+        while len(ports) < count:
+            sock = held.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            if port != backend_port:
+                ports.append(port)
+    return ports
+
+
 def _free_port() -> int:
-    """Reserve an ephemeral TCP port (bind-and-release race is negligible)."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+    return _free_ports(1)[0]
 
 
-def _patch_ports(candidate_config: Path, work_dir: Path) -> tuple[Path, int, int]:
+def _patch_ports(
+    candidate_config: Path, work_dir: Path, *, backend_port: int | None = None
+) -> tuple[Path, int, int]:
     """Copy the candidate config into work_dir with per-trial ports patched in.
 
     The router binds its gateway listener(s) from the config, so the fixed
@@ -160,19 +172,17 @@ def _patch_ports(candidate_config: Path, work_dir: Path) -> tuple[Path, int, int
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     config = yaml.safe_load(candidate_config.read_text(encoding="utf-8"))
-    router_port = 0
-    for listener in config.get("listeners") or []:
-        listener["port"] = _free_port()
-        if not router_port:
-            router_port = listener["port"]
-    if not router_port:
+    listeners = config.get("listeners")
+    if not listeners:
         raise RunnerError(
             f"candidate config has no gateway listeners: {candidate_config}"
         )
-    management_port = _free_port()
+    *gateway_ports, management_port = _free_ports(len(listeners) + 1, backend_port)
+    for listener, port in zip(listeners, gateway_ports, strict=True):
+        listener["port"] = port
     patched = work_dir / f"{candidate_config.name}.patched.yaml"
     patched.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    return patched, router_port, management_port
+    return patched, gateway_ports[0], management_port
 
 
 def _apply_session_ports(yaml_text: str, listener_ports: list[int]) -> str:
@@ -349,7 +359,7 @@ def probe_records(
     """
     env.work_dir.mkdir(parents=True, exist_ok=True)
     patched_config, router_port, management_port = _patch_ports(
-        Path(config), env.work_dir
+        Path(config), env.work_dir, backend_port=env.backend_port
     )
     management_url = f"http://127.0.0.1:{management_port}"
     router_url = f"http://127.0.0.1:{router_port}"
@@ -688,39 +698,58 @@ def _post_messages(
     timeout: float,
     request_id: str | None = None,
     session_identity: str | None = None,
-    conversation_identity: bool = True,
+    conversation_identity: bool | str = True,
+    user_agent: str | None = None,
+    body_fields: dict | None = None,
+    timings: dict | None = None,
 ) -> int:
     """Send one recorded request through the router, identity headers on.
 
     The route-replay tier replays a conversation in order, so every request
-    carries the conversation's `x-session-id` and `x-conversation-id`
-    (conversation-scoped protection binds to both, see AG1/W1) plus the
-    candidate-scoped `x-request-id` the replay store keeps verbatim. A case
-    with `session_only_identity` replays a client that sends only the
-    session header (Z7: the missing-conversation-header scenario - the
-    protection's conversation identity resolves missing and the protection
-    skips the request entirely).
+    normally carries `x-session-id` and `x-conversation-id` plus the
+    candidate-scoped `x-request-id` the replay store keeps verbatim.
+    `session_only_identity` omits the conversation header. With a recognized
+    session, conversation scope can derive the conversation from its start.
     """
-    body = json.dumps({"model": model, "max_tokens": 64, "messages": messages}).encode(
-        "utf-8"
-    )
+    started = time.monotonic()
+    payload = {"max_tokens": 64} if body_fields is None else dict(body_fields)
+    payload.update(model=model, messages=messages)
+    body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if request_id:
         headers["x-request-id"] = request_id
+    if user_agent is not None:
+        from recipe_lab.evidence.replay_export import replay_user_agent  # noqa: PLC0415
+
+        headers["User-Agent"] = replay_user_agent(user_agent)
     if session_identity:
         headers["x-session-id"] = session_identity
         if conversation_identity:
-            headers["x-conversation-id"] = session_identity
+            headers["x-conversation-id"] = (
+                session_identity
+                if conversation_identity is True
+                else conversation_identity
+            )
     request = urllib.request.Request(
         router_url + "/v1/chat/completions",
         data=body,
         headers=headers,
     )
+    sent = time.monotonic()
+    if timings is not None:
+        timings["encode_s"] = timings.get("encode_s", 0.0) + sent - started
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
+            if body_fields is not None:
+                # Complete even streaming responses before the next session step.
+                while response.read(65536):
+                    pass
             return int(response.status)
     except urllib.error.HTTPError as exc:
         return int(exc.code)
+    finally:
+        if timings is not None:
+            timings["http_s"] = timings.get("http_s", 0.0) + time.monotonic() - sent
 
 
 def probe_route_replay(
@@ -746,7 +775,7 @@ def probe_route_replay(
     """
     env.work_dir.mkdir(parents=True, exist_ok=True)
     patched_config, router_port, management_port = _patch_ports(
-        Path(config), env.work_dir
+        Path(config), env.work_dir, backend_port=env.backend_port
     )
     management_url = f"http://127.0.0.1:{management_port}"
     router_url = f"http://127.0.0.1:{router_port}"
@@ -836,14 +865,30 @@ def probe_route_replay(
                     request["messages"],
                     request_timeout,
                     request_id=request_id,
+                    timings=timings,
                     session_identity=identity,
-                    conversation_identity=not case.get("session_only_identity"),
+                    **(
+                        {"user_agent": request["user_agent"]}
+                        if "user_agent" in request
+                        else {}
+                    ),
+                    conversation_identity=request.get(
+                        "conversation", not case.get("session_only_identity")
+                    )
+                    or False,
+                    **(
+                        {"body_fields": request["body_fields"]}
+                        if "body_fields" in request
+                        else {}
+                    ),
                 )
         timings["request_s"] = time.monotonic() - request_started
 
         check_deadline("replay fetch")
         fetch_started = time.monotonic()
-        records = fetch_replays(management_url, api_key_env=env.api_key_env)
+        records = fetch_replays(
+            management_url, api_key_env=env.api_key_env, page_size=100
+        )
         if request_id_prefix is not None:
             records = [
                 record
@@ -853,7 +898,9 @@ def probe_route_replay(
         timings["fetch_s"] = time.monotonic() - fetch_started
         return records, statuses, timings
     finally:
+        stop_started = time.monotonic()
         _stop_procs(procs)
+        timings["shutdown_s"] = time.monotonic() - stop_started
 
 
 def route_replay_phases(
@@ -1337,7 +1384,7 @@ class HotReloadSession:
         env = self.env
         env.work_dir.mkdir(parents=True, exist_ok=True)
         self.boot_config, router_port, management_port = _patch_ports(
-            self.boot_source, env.work_dir
+            self.boot_source, env.work_dir, backend_port=env.backend_port
         )
         boot_text = self.boot_config.read_text(encoding="utf-8")
         boot_yaml = yaml.safe_load(boot_text)

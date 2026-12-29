@@ -1,3 +1,5 @@
+import { formatMinutesSeconds } from '../utils/dateTime'
+
 const JAEGER_API = '/embedded/jaeger/api'
 const TRACE_SUMMARIES_API = '/api/observability/traces/summaries'
 
@@ -366,7 +368,7 @@ export function formatMicros(micros: number): string {
   }
   const seconds = micros / 1_000_000
   if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 2 : 1)} s`
-  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`
+  return formatMinutesSeconds(seconds)
 }
 
 /** How long before `now` a trace started, both in milliseconds. */

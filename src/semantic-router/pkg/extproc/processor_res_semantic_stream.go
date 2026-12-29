@@ -894,6 +894,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		if replace != nil && !ctx.StreamingAborted {
 			semanticResponse = replace(semanticResponse)
 		}
+		r.recordLoopCalls(ctx, semanticResponse)
 	} else {
 		ctx.StreamingAborted = true
 	}
