@@ -612,13 +612,16 @@ func protectionConversationID(
 
 // protectionSessionOrSynthesized is the session protection keys on and the
 // header it reads it from. A request that names none, under
-// identity.synthesize: conversation_start, is keyed on its conversation: a
-// Responses chain's root, else the fingerprint of how it starts, and the
-// session is marked synthesized.
+// identity.synthesize: conversation_start, is keyed on its conversation: the
+// one it names, else a Responses chain's root, else the fingerprint of how it
+// starts. The last two are marked synthesized.
 func protectionSessionOrSynthesized(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string, bool) {
 	sessionID, header := protectionSessionID(ctx, cfg)
 	if sessionID != "" || cfg.Identity.Synthesize != config.RouterLearningIdentitySynthesizeConversationStart {
 		return sessionID, header, false
+	}
+	if conversationID, conversationHeader, _ := protectionConversationID(ctx, cfg, ""); conversationID != "" {
+		return conversationID, conversationHeader, false
 	}
 	if root := ctx.responseChainRoot(); root != "" {
 		return root, header, true
