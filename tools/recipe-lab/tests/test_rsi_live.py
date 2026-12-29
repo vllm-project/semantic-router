@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,6 +18,7 @@ from recipe_lab.rsi.live.actuator import FileActuator
 from recipe_lab.rsi.live.backend import LiveReplayBackend, NotEnoughReplay
 from recipe_lab.rsi.live.records_universe import build_records_universe
 from recipe_lab.rsi.models import IntentSpec
+from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.replay_evidence import load_records, record_items
 from recipe_lab.rsi.validate import real_schema_errors
 from tests.test_rsi_d3 import _scripted
@@ -527,3 +531,41 @@ def test_feasible_best_ignores_inconclusive():
         ),
     ]
     assert feasible_best([c], vs_fail, goal) is None
+
+
+def test_autotune_outlives_a_broken_intent_and_asks_for_no_needless_restart(
+    tmp_path, monkeypatch, capsys
+):
+    """The intent the Dashboard writes has a base config and no models. The loop
+    fills them in, which is no change to the file."""
+    from recipe_lab.rsi.cli import main
+
+    base = tmp_path / "base.yaml"
+    base.write_text(yaml.safe_dump({"providers": {"models": [{"name": "small"}]}}))
+    intent = {
+        "metadata": {"name": "t"},
+        "spec": {"runtime_bindings": {"base_config": str(base)}, "autonomy": "canary"},
+    }
+    broken = yaml.safe_dump(intent)
+    intent["spec"]["autonomy"] = {"mode": "shadow"}
+    good = yaml.safe_dump(intent)
+    path = tmp_path / "intent.yaml"
+    path.write_text(good)
+    saves = iter([broken, None, good, good])
+
+    def round_then_save(orch):
+        text = next(saves)
+        path.unlink(missing_ok=True)
+        if text:
+            path.write_text(text)
+            os.utime(path, (0, next(clock)))
+        return SimpleNamespace(to_dict=lambda: {"status": "shadowed"})
+
+    clock = itertools.count(1)
+    monkeypatch.setattr(RSIOrchestrator, "ensure_bootstrap", lambda self: {})
+    monkeypatch.setattr(RSIOrchestrator, "run_once", round_then_save)
+    argv = ["autotune", "--intent", str(path), "--workdir", str(tmp_path / "rsi")]
+    assert main([*argv, "--rounds", "4"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("not reloaded") == 2
+    assert out.count('"reloaded"') == 1 and "restart_needed" not in out
