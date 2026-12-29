@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -83,7 +82,7 @@ func readLoopCall(key sessionMemoKey, ttl time.Duration, now time.Time) (toolLoo
 func (r *OpenAIRouter) recordLoopCalls(ctx *RequestContext, response *llmprotocol.Response) {
 	owner, continuity := ctx.committedSessionDecision, ctx.compactionContinuity
 	if response == nil || owner == nil || continuity == nil || continuity.calls == "" ||
-		owner.SessionID != config.RoutingNamespaceKey(ctx.Routing.RecipeName(), continuity.key) {
+		owner.SessionID != sessionStateKey(ctx, continuity.key) {
 		return
 	}
 	received := *response
@@ -174,7 +173,7 @@ func (r *OpenAIRouter) followLoopCall(ctx *RequestContext, identity *routerLearn
 // turns away, or that another conversation starts the same way. The shared
 // store is asked only for what this Router's own memory does not show.
 func (r *OpenAIRouter) knowsConversation(ctx *RequestContext, key string) (known, current bool) {
-	owner, turn := config.RoutingNamespaceKey(ctx.Routing.RecipeName(), key), 0
+	owner, turn := sessionStateKey(ctx, key), 0
 	if ctx.turnKind() == headers.TurnKindTool && ctx.SemanticRequest != nil {
 		turn = userTurnIndex(ctx, ctx.SemanticRequest.Messages) + 1
 	}
