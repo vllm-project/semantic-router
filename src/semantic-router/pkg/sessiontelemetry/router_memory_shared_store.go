@@ -219,7 +219,7 @@ func persistRouterSessionState(sessionID string) {
 	defer release()
 	// Write what this Router just recorded. Reading the session as others see it
 	// here would drop that for a later turn another Router has stored.
-	snapshot, ok := routerSessionSnapshot(sessionID, time.Now(), true, false)
+	snapshot, ok, _ := routerSessionSnapshot(sessionID, time.Now(), true, false)
 	if !ok {
 		return
 	}
@@ -231,7 +231,7 @@ func persistRouterSessionState(sessionID string) {
 // entire reconciled snapshot, even if the entry was evicted during Load.
 func persistFirstDecision(store RouterSessionStateStore, entry *routerSessionState, decision RouterSessionSnapshot) {
 	now := time.Now()
-	shared, found := loadRouterSessionFromStore(store, decision.SessionID, now, false)
+	shared, found, _ := loadRouterSessionFromStore(store, decision.SessionID, now, false)
 	_, atomicMerge := store.(RouterSessionStateMerger)
 	s := globalRouterSessionMemory
 	s.mu.Lock()
@@ -271,22 +271,24 @@ func saveRouterSessionSnapshot(store RouterSessionStateStore, snapshot RouterSes
 	_ = store.Save(snapshot, routerMemoryTTL)
 }
 
-func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrate bool) (RouterSessionSnapshot, bool) {
+func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrate bool) (snapshot RouterSessionSnapshot, found, answered bool) {
 	store, release, acquired := acquireCurrentRouterSessionStateStore()
 	if !acquired {
-		return RouterSessionSnapshot{}, false
+		return RouterSessionSnapshot{}, false, false
 	}
 	defer release()
 	return loadRouterSessionFromStore(store, sessionID, now, hydrate)
 }
 
-func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string, now time.Time, hydrate bool) (RouterSessionSnapshot, bool) {
+// loadRouterSessionFromStore reads a session from store. answered is false when
+// the store failed the read, which says nothing about the session.
+func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string, now time.Time, hydrate bool) (snapshot RouterSessionSnapshot, found, answered bool) {
 	snapshot, found, err := store.Load(sessionID)
 	if err != nil || !found {
-		return RouterSessionSnapshot{}, false
+		return RouterSessionSnapshot{}, false, err == nil
 	}
 	if snapshot.SessionID != sessionID {
-		return RouterSessionSnapshot{}, false
+		return RouterSessionSnapshot{}, false, true
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -296,7 +298,7 @@ func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string,
 		idleFor = 0
 	}
 	if idleFor > routerMemoryTTL {
-		return RouterSessionSnapshot{}, false
+		return RouterSessionSnapshot{}, false, true
 	}
 	snapshot.IdleFor = idleFor
 	snapshot.CurrentCandidate = cloneSessionCandidate(snapshot.CurrentCandidate)
@@ -308,7 +310,7 @@ func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string,
 	if hydrate {
 		snapshot, _ = hydrateRouterSessionSnapshot(snapshot, now)
 	}
-	return snapshot, true
+	return snapshot, true, true
 }
 
 // newerSharedRouterSessionSnapshot is the shared store's snapshot of the
@@ -319,12 +321,12 @@ func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string,
 // goes into this Router's entry, and the result also holds what this Router
 // recorded alone, such as a turn during the read or the outcome window of its
 // policy.
-func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
-	shared, ok := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
+func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time, mutate bool) (shared RouterSessionSnapshot, newer, answered bool) {
+	shared, found, answered := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
 	later := shared.TurnCount > local.TurnCount || shared.LastSeen.After(local.LastSeen)
 	moreUsage := shared.CumulativePromptTokens > local.CumulativePromptTokens || shared.CumulativeCompletionTokens > local.CumulativeCompletionTokens
-	if !ok || (!later && !moreUsage) {
-		return RouterSessionSnapshot{}, false
+	if !found || (!later && !moreUsage) {
+		return RouterSessionSnapshot{}, false, answered
 	}
 	switch {
 	case mutate:
@@ -337,7 +339,7 @@ func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time
 		shared = mergeRouterSessionSnapshots(shared, local)
 		shared.IdleFor = local.IdleFor
 	}
-	return shared, true
+	return shared, true, true
 }
 
 // A cold read can finish after a local turn. Recheck under the lock and

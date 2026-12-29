@@ -75,6 +75,13 @@ const (
 
 // RequestContext holds the context for processing a request.
 type RequestContext struct {
+	// sessions reads the state of the request's sessions: every read of it while
+	// the request is routed goes through this.
+	sessions sessiontelemetry.SessionReader
+	// memosRead are the memos the request asked the shared store for
+	// (getStoredFor).
+	memosRead map[string]bool
+
 	learningPreview           *routerLearningPreviewSnapshot // Request-local, read-only selection state; never used by generation.
 	AutomaticCandidateDemands map[string]selection.CandidateDemand
 	BenchmarkModelUsage       string // Router-owned bounded accounting receipt; never copied from client or cache.

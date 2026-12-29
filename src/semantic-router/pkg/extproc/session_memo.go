@@ -320,6 +320,29 @@ func storedFirst(string, string) bool { return false }
 // stored or dropped the entry since. Only without a store's answer does this
 // Router read its own copy.
 func (memo *sessionMemo) getStored(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
+	entry, found, _ := memo.readStored(key, ttl, now)
+	return entry, found
+}
+
+// getStoredFor is getStored for a request that reads the entry more than once:
+// it asks the store the first time, and then reads this Router's copy, which
+// that read and the request's own writes keep up to date.
+func (memo *sessionMemo) getStoredFor(ctx *RequestContext, key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {
+	read := memo.name + "\x00" + key.shared()
+	if ctx.memosRead[read] {
+		return memo.getLocal(key, ttl, now)
+	}
+	entry, found, answered := memo.readStored(key, ttl, now)
+	if answered {
+		if ctx.memosRead == nil {
+			ctx.memosRead = make(map[string]bool)
+		}
+		ctx.memosRead[read] = true
+	}
+	return entry, found
+}
+
+func (memo *sessionMemo) readStored(key sessionMemoKey, ttl time.Duration, now time.Time) (entry sessionMemoEntry, found, answered bool) {
 	encoded, found, answered := sessiontelemetry.LookupSessionMemo(memo.name, key.shared(), ttl)
 	if answered && !found {
 		if local, ok := memo.peekLocal(key, now); ok && local.unwritten {
@@ -329,14 +352,15 @@ func (memo *sessionMemo) getStored(key sessionMemoKey, ttl time.Duration, now ti
 		}
 	}
 	if !answered {
-		return memo.getLocal(key, ttl, now)
+		entry, found = memo.getLocal(key, ttl, now)
+		return entry, found, false
 	}
 	var shared sharedSessionMemo
 	if !found || json.Unmarshal(encoded, &shared) != nil {
 		memo.dropLocal(key)
-		return sessionMemoEntry{}, false
+		return sessionMemoEntry{}, false, true
 	}
-	return memo.putShared(key, shared, ttl, now), true
+	return memo.putShared(key, shared, ttl, now), true, true
 }
 
 func (memo *sessionMemo) getLocal(key sessionMemoKey, ttl time.Duration, now time.Time) (sessionMemoEntry, bool) {

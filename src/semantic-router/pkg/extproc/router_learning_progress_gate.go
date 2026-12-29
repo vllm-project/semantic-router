@@ -80,7 +80,7 @@ func (r *OpenAIRouter) switchGateVerdict(
 		snapshot, snapshotFound = ctx.learningPreview.session(sessionKey)
 	} else {
 		window = sessiontelemetry.RecentTurnOutcomesWithPolicy(sessionKey, now, gateCfg.WindowSize, windowTTL)
-		snapshot, snapshotFound = sessiontelemetry.GetRouterSessionSnapshot(sessionKey, now)
+		snapshot, snapshotFound = ctx.sessions.Snapshot(sessionKey, now)
 	}
 	evidence := selection.EvaluateProgressEvidence(turnOutcomeFacts(window))
 
