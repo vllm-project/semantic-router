@@ -504,7 +504,8 @@ Replay 生命周期取值描述记录器观察到的情况：
 | `request_processing_failed` | Router 在路由之后失败。它以自己的 `5xx` 作答，例如 RAG 检索失败、失败关闭的上下文压缩、无法提供的缓存回答、无法编码的快速响应或失败的上下文恢复后续调用；或者请求因内部错误而失败。在独立模式下，此类错误的记录保留网关的 `500`。在 Envoy 之后，由 ext_proc 过滤器的 `failure_mode_allow` 决定客户端收到什么，因此记录没有状态。 |
 | `upstream_invalid_response` | Router 无法读取或传递上游的回答，例如被截断的响应体，或者没有输出、而其停止原因也无法解释这一点的回答（以无话可说结束其轮次的回答是空补全；参见[空回答](../installation/protocol-compatibility#empty-answers)），于是以 `502` 代替上游的 `200` 作答，对于后端以单个响应体而不是流作答的流式客户端也是如此。在独立模式下，这包括后端在其声明的长度之前就关闭的响应体；在 Envoy 之后，Envoy 会在 Router 读取之前以自己的 `502` 回答这样的响应体，因此该记录以 `aborted` 结束。读到结尾、但无法从中重建回答的被保持流，也以这种方式结束，并保留其 `200`。 |
 | `upstream_error_response` | 上游以错误状态作答，或者其流携带了错误事件，此时保留流开始时的 `200`。在两种模式下，没有成功就结束的回退链都保留其最后一次尝试的回答。 |
-| `upstream_<failure>` | 没有后端作答：在独立模式下，是回退链尝试过其候选之后网关的 `503` 或 `504` 本地回复，例如 `upstream_connect_failure` 或 `upstream_reset`；在两种模式下，是最后一个候选（由 Router 自己调用）没有作答的回退链。在独立模式下，被超时中途打断的非流式回答以 `upstream_timeout` 和 Router 的 `504` 结束。在 Envoy 之后，没有得到回答的第一次尝试之后不会再有候选：客户端收到 Router 永远看不到的 Envoy 本地回复，记录以 `aborted` 结束，带有 `stream_ended_before_terminal_response` 且没有状态，与在回答开始之前离开的客户端相同。 |
+| `upstream_stream_incomplete` | 上游中途断开了流式回答：它关闭了连接，或者在协议的结束事件之前结束了响应体。客户端收到错误事件，状态保留流开始时的 `200`。在 Envoy 之后，连接关闭会重置客户端的流，Router 看不到这一点，因此该记录以 `aborted` 结束。 |
+| `upstream_<failure>` | 没有后端作答：在独立模式下，是回退链尝试过其候选之后网关的 `503` 或 `504` 本地回复，例如 `upstream_connect_failure` 或 `upstream_reset`；在两种模式下，是最后一个候选（由 Router 自己调用）没有作答的回退链。在独立模式下，被超时中途打断的回答以 `upstream_timeout` 结束：非流式回答带有 Router 的 `504`，流式回答以错误事件结束并保留其 `200`。在 Envoy 之后，没有得到回答的第一次尝试之后不会再有候选：客户端收到 Router 永远看不到的 Envoy 本地回复，记录以 `aborted` 结束，带有 `stream_ended_before_terminal_response` 且没有状态，与在回答开始之前离开的客户端相同。 |
 
 ## 应使用哪个端口？ {#which-port-should-i-use}
 

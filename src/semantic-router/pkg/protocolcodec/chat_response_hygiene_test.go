@@ -37,7 +37,7 @@ func chatServerMembers(t *testing.T, body []byte) []string {
 
 func publicChatStream(t *testing.T, body []byte) []byte {
 	t.Helper()
-	filter := NewChatPublicStreamFilter(llmprotocol.DefaultPolicy().Limits.SSEFrameBytes, true, llmprotocol.DefaultPolicy().Limits.JSONDepth)
+	filter := NewChatPublicStreamFilter(llmprotocol.DefaultPolicy().Limits.SSEFrameBytes, true)
 	public, err := filter.Push(body)
 	if err != nil {
 		t.Fatal(err)

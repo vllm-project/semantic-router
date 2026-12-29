@@ -64,6 +64,9 @@ func (r *OpenAIRouter) handleDecodedResponseBody(
 	if isUpstreamTransportError(ctx) {
 		return r.handleUpstreamTransportError(responseBody, ctx)
 	}
+	if !ctx.IsStreamingResponse {
+		r.recordPrimarySuccess(ctx)
+	}
 	// Speech audio has no neutral response. Forward the bytes before recovery,
 	// JSON decoding, response policy or the response cache can rewrite them.
 	if ctx != nil && ctx.SourceFormat == llmprotocol.OpenAISpeechV1 {
