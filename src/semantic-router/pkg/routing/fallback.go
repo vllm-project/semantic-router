@@ -23,6 +23,8 @@ type PrimaryStatusFallback interface {
 
 // Outcome describes the attempt that failed.
 type Outcome struct {
+	// Call is the attempt as it was sent.
+	Call *Call
 	// Route is the route key the attempt used.
 	Route string
 	// Status is the response status, or the status of the local reply the
@@ -54,6 +56,9 @@ const FailureRefusal = "refusal"
 type FallbackStep struct {
 	Call      *Call
 	Immediate *Response
+	// Again says that Call is the failed call once more, not a candidate: what
+	// comes back takes the place of the failed response.
+	Again bool
 }
 
 // FallbackSession is a Session that can prepare fallback candidates for its

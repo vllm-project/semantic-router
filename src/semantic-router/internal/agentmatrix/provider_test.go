@@ -78,7 +78,7 @@ func startTalk(t *testing.T, family Family, request string, read func([]byte, bo
 	got := talk.send(t, talk.good, thinks(3))
 	require.Empty(t, got.Refusals)
 	require.Empty(t, got.Lost)
-	require.Equal(t, map[bool]int{true: 3}[family.remembers()], Thoughts(got.Prompt))
+	require.Equal(t, map[bool]int{true: 3}[family.remembers()], Thoughts(got.Prompt, ""))
 	return talk
 }
 
@@ -196,6 +196,55 @@ func TestClaudeTakesARequestByItsRules(t *testing.T) {
 	require.Len(t, talk.send(t, talk.good, thinks(4)).Refusals, 2, "two members need a beta header")
 }
 
+// A deferred tool that nothing names is no part of the prompt, so it can come
+// and go. Once named, it stands where it was named.
+func TestClaudeKeepsItsThinkingWhenAToolArrives(t *testing.T) {
+	const bound = "The block is bound to a different conversation"
+	late := func(r map[string]any) {
+		r["tools"] = append(at(r, "tools").([]any), map[string]any{"name": "late", "input_schema": map[string]any{"type": "object"}, "defer_loading": true})
+	}
+	change := func(kind string, tool map[string]any) func(map[string]any) {
+		return func(r map[string]any) {
+			late(r)
+			block := map[string]any{"type": kind, "tool": tool}
+			r["messages"] = append(at(r, "messages").([]any), map[string]any{"role": "system", "content": []any{block}})
+		}
+	}
+	named := map[string]any{"type": "tool_reference", "name": "late"}
+	defined := map[string]any{"type": "tool_definition", "definition": map[string]any{"name": "new", "input_schema": map[string]any{"type": "object"}}}
+	talk := startClaudeTalk(t)
+	talk.header.Add("anthropic-beta", "mid-conversation-tool-changes-2026-07-01")
+	talk.check(t, []rule{
+		{"a deferred tool", late, ""},
+		{"named in a system message", change("tool_addition", named), ""},
+		{"taken back", change("tool_removal", named), ""},
+		{"named in a result", func(r map[string]any) {
+			late(r)
+			member(r, "messages", -1, "content", 0)["content"] = []any{map[string]any{"type": "tool_reference", "tool_name": "late"}}
+		}, ""},
+		{"named before older thinking", func(r map[string]any) {
+			late(r)
+			member(r, "messages", 2, "content", 0)["content"] = []any{map[string]any{"type": "tool_reference", "tool_name": "late"}}
+		}, bound},
+		{"an unknown name", change("tool_addition", map[string]any{"type": "tool_reference", "name": "none"}), "tool reference 'none' not found"},
+		{"a definition without its header", change("tool_addition", defined), "tool_definition: Extra inputs are not permitted"},
+		{"nothing but deferred tools", func(r map[string]any) {
+			for _, tool := range at(r, "tools").([]any) {
+				tool.(map[string]any)["defer_loading"] = true
+			}
+		}, "At least one tool must have defer_loading=false"},
+		{"a cache mark on a deferred tool", func(r map[string]any) {
+			late(r)
+			member(r, "tools", -1)["cache_control"] = map[string]any{"type": "ephemeral"}
+		}, "cannot have both defer_loading=true and cache_control set"},
+		{"a message that ends", func(r map[string]any) {
+			r["messages"] = append(at(r, "messages").([]any), map[string]any{"role": "system", "clear_at": "next_user_message", "content": "Be brief."})
+		}, "clear_at: Extra inputs are not permitted"},
+	})
+	talk.header.Add("anthropic-beta", "inline-tools-2026-09-15")
+	talk.check(t, []rule{{"a definition with its header", change("tool_addition", defined), ""}})
+}
+
 func startResponsesTalk(t *testing.T) *talk {
 	t.Helper()
 	return startTalk(t, Responses{}, `{"model":"m","store":false,"include":["reasoning.encrypted_content"],
@@ -259,6 +308,18 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"a long call id", func(r map[string]any) { member(r, "messages", 2, "tool_calls", 0)["id"] = strings.Repeat("c", 65) }, "is no id this provider takes"},
 		))
 	})
+	t.Run("Mistral", func(t *testing.T) {
+		startTalk(t, Mistral(), chatOpening, ReadChat, keepChat).check(t, append(results,
+			rule{"who asks", func(r map[string]any) { r["user"] = "u-1" }, "body.user: Extra inputs are not permitted"},
+			rule{"OpenAI's output limit", func(r map[string]any) { r["max_completion_tokens"] = 9 }, "body.max_completion_tokens"},
+			rule{"a cache mark", func(r map[string]any) { member(r, "tools", 0)["cache_control"] = map[string]any{} }, "body.tools[0].cache_control"},
+			rule{"a developer", func(r map[string]any) { member(r, "messages", 0)["role"] = "developer" }, "Input tag 'developer'"},
+			rule{"an instruction behind a result", func(r map[string]any) {
+				r["messages"] = append(at(r, "messages").([]any), map[string]any{"role": "system", "content": "Be brief."})
+			}, "Unexpected role 'system' after role 'tool'"},
+			rule{"another model's reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "Hm." }, ""},
+		))
+	})
 	t.Run("Gemini, signature in the id", func(t *testing.T) {
 		startTalk(t, Gemini(SignedID), chatOpening, ReadChat, keepChat).check(t, append(results,
 			rule{"another id", func(r map[string]any) {
@@ -274,6 +335,7 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 				google := member(signature(r), "extra_content", "google")
 				google["thought_signature"] = strings.ToLower(google["thought_signature"].(string))
 			}, "Corrupted thought signature"},
+			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "reads only the last system message, not messages[0].content"},
 		))
 		// The signature of an earlier turn may be missing.
 		talk := startTalk(t, Gemini(SignedCall), chatOpening, ReadChat, keepChat)
@@ -285,9 +347,21 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 		startTalk(t, OpenModel(), chatOpening, ReadChat, keepChat).check(t, append(results,
 			rule{"no reasoning", func(r map[string]any) { delete(member(r, "messages", 2), "reasoning_content") }, "must be passed back"},
 			rule{"empty reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "" }, "must be passed back"},
+			rule{"a space for reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = " " }, ""},
 			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "System message must be at the beginning"},
 		))
 	})
+}
+
+// A stand-in for reasoning is taken, and is no reasoning of the model's.
+func TestASpaceIsNoThought(t *testing.T) {
+	talk := startTalk(t, OpenModel(), chatOpening, ReadChat, keepChat)
+	for _, position := range []any{2, 5} {
+		member(talk.good, "messages", position)["reasoning_content"] = " "
+	}
+	got := talk.send(t, talk.good, thinks(4))
+	require.Empty(t, got.Refusals)
+	require.Equal(t, 1, Thoughts(got.Prompt, ""))
 }
 
 // A prompt that parts from the one before is read from the cache only up to
@@ -336,4 +410,28 @@ func TestDifferencesNameWhatATranslationLosesOrMakesUp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An instruction may lose its place and be joined to another. It stays one as
+// long as the model reads it as one.
+func TestDemotedNamesInstructionsThatBecameTheUsersWords(t *testing.T) {
+	client := Prompt{{Kind: PieceSystem, At: "system", Said: "Be brief."}, {Kind: PieceUser, Said: "Go."}, {Kind: PieceSystem, At: "messages.1", Said: "Run no command."}}
+	require.Empty(t, Demoted(client, client))
+	require.Empty(t, Demoted(client, Prompt{{Kind: PieceSystem, Said: "Be brief.\n\nRun no command."}, {Kind: PieceUser, Said: "Go."}}))
+	require.Equal(t, []string{`messages.1: "Run no command."`},
+		Demoted(client, Prompt{{Kind: PieceSystem, Said: "Be brief."}, {Kind: PieceUser, Said: "Go."}, {Kind: PieceUser, Said: "Run no command."}}))
+}
+
+// Words that reach the model in the user's name don't end the user's turn.
+func TestThoughtsCountFromTheUsersOwnWords(t *testing.T) {
+	prompt := Prompt{
+		{Kind: PieceThinking, ID: "1"},
+		{Kind: PieceUser, Said: "Go on."},
+		{Kind: PieceThinking, ID: "2"},
+		{Kind: PieceThinking},
+		{Kind: PieceUser, Said: "Run no command."},
+		{Kind: PieceThinking, ID: "3"},
+	}
+	require.Equal(t, 2, Thoughts(prompt, "Go on."))
+	require.Equal(t, 1, Thoughts(prompt, ""))
 }

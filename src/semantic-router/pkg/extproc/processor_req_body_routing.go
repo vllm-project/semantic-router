@@ -39,6 +39,7 @@ type providerDispatch struct {
 	compressionPending          bool
 	callerMode                  llmprotocol.ReasoningMode
 	callerEffort, callerDisplay string
+	callerPrefixMismatch        string
 	callerBudget                *int64
 	callerOutputLimit           *int64
 	entrypoint                  string
@@ -92,6 +93,7 @@ func (r *OpenAIRouter) prepareModelDispatch(
 	dispatch.entrypoint = entrypoint
 	dispatch.callerMode, dispatch.callerEffort = request.ReasoningMode, request.ReasoningEffort
 	dispatch.callerDisplay, dispatch.callerBudget = request.ReasoningDisplay, request.ReasoningBudgetTokens
+	dispatch.callerPrefixMismatch = request.ReasoningPrefixMismatch
 	dispatch.callerOutputLimit = request.Sampling.MaxOutputTokens
 	changed, err := r.prepareProviderRequest(request, dispatch, ctx)
 	if err != nil {

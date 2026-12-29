@@ -221,4 +221,13 @@ func TestHandleReadyWaitsForTheResponseStore(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("a connected store must not hold readiness: %d %s", rr.Code, rr.Body.String())
 	}
+
+	// A reload opens the store again. If it is away then, a Router that has been
+	// ready stays in service: every Router reloads, and most requests need no store.
+	registry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{Config: cfg, ResponseStoreReady: func() bool { return false }})
+	rr = httptest.NewRecorder()
+	apiServer.handleReady(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("a reload while the store is away must not end readiness: %d %s", rr.Code, rr.Body.String())
+	}
 }

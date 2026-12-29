@@ -624,7 +624,7 @@ func protectionConversationID(
 // one it names, else a Responses chain's root, else the fingerprint of how it
 // starts. The last two are marked synthesized.
 func protectionSessionOrSynthesized(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string, bool) {
-	sessionID, header := protectionSessionID(ctx, cfg)
+	sessionID, header := namedSession(ctx, cfg)
 	if sessionID != "" || cfg.Identity.Synthesize != config.RouterLearningIdentitySynthesizeConversationStart {
 		return sessionID, header, false
 	}
