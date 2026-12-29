@@ -184,6 +184,56 @@ test('sends the selected entrypoint with its own bound recipe', async ({ page })
   await expect(page.getByText('recipe scope mismatch')).toHaveCount(0)
 })
 
+test('keeps a switched recipe selected while the URL catches up', async ({ page }) => {
+  const picker = page.getByRole('combobox', { name: 'Recipe', exact: true })
+  await picker.evaluate((node) => {
+    const shown: string[] = []
+    Object.assign(window, { shownRecipes: shown })
+    new MutationObserver(() => {
+      const text = node.textContent ?? ''
+      if (shown.at(-1) !== text) shown.push(text)
+    }).observe(node, { childList: true, characterData: true, subtree: true })
+  })
+  const historyLength = await page.evaluate(() => history.length)
+
+  await chooseRecipe(page, 'balanced')
+  await expect(page).toHaveURL(/\/topology\?scope=balanced$/)
+  await expect(picker).toHaveText('balanced')
+  expect(
+    await page.evaluate(() => (window as unknown as { shownRecipes: string[] }).shownRecipes),
+  ).toEqual(['balanced'])
+  expect(await page.evaluate(() => history.length)).toBe(historyLength)
+})
+
+test('follows Back and Forward between recipe deep links', async ({ page }) => {
+  const picker = page.getByRole('combobox', { name: 'Recipe', exact: true })
+  await page.evaluate(() => {
+    history.pushState({}, '', '?scope=unbound')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await expect(picker).toHaveText('unbound')
+  await chooseRecipe(page, 'balanced')
+  await expect(page).toHaveURL(/\?scope=balanced$/)
+
+  await page.goBack()
+  await expect(picker).toHaveText('Default routing')
+  await page.goForward()
+  await expect(picker).toHaveText('balanced')
+})
+
+test('applies a recipe deep link once a failed load is retried', async ({ page }) => {
+  let available = false
+  await page.route('**/api/router/config/all', (route) =>
+    available ? route.fulfill({ json: config }) : route.fulfill({ status: 503 }),
+  )
+  await page.goto('/topology?scope=balanced')
+  const retry = page.getByRole('button', { name: 'Retry', exact: true })
+  await expect(retry).toBeVisible()
+  available = true
+  await retry.click()
+  await expect(page.getByRole('combobox', { name: 'Recipe', exact: true })).toHaveText('balanced')
+})
+
 test('forwards request context and shows the backend decision trace', async ({ page }) => {
   let body: Record<string, unknown> | undefined
   await page.route('**/api/topology/test-query', async (route) => {

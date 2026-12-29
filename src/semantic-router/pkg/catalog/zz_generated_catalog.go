@@ -193856,7 +193856,7 @@ const builtInCatalogJSON = `{
           "text"
         ]
       },
-      "policy_version": "1.0.0",
+      "policy_version": "1.0.1",
       "presentation": {
         "logo": "package:vllm",
         "monochrome": false,
@@ -194007,7 +194007,7 @@ const builtInCatalogJSON = `{
         "sovereign"
       ],
       "verification": {
-        "asset_sha256": "sha256:717c43b810082f7107723cbf82c347eaa91b9137de9fed43c52838804d99b027",
+        "asset_sha256": "sha256:738adfb83090654ce9f909d90ba2f5f0e9f3dfd1c289d02ec3641de98c1834dc",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -197499,6 +197499,9 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "developer_role"
       ]
     },
     {

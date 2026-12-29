@@ -100,6 +100,9 @@ func overrideRecipe(target *routerconfig.CanonicalRecipe, recipe routerconfig.Ca
 	if keys["description"] {
 		target.Description = recipe.Description
 	}
+	if keys["session_namespace"] {
+		target.SessionNamespace = recipe.SessionNamespace
+	}
 	if keys["model_bindings"] {
 		target.ModelBindings = recipe.ModelBindings
 	}

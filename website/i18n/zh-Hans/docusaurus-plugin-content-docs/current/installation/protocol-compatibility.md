@@ -164,6 +164,7 @@ Router 在编码后端请求之前检查所需的语义。所选后端格式无�
 | 多个响应候选（`n` 大于 1） | 仅非流式。流式请求会在派发之前以 `stream_multiple_choices` 失败，除非 `request_params` 的 `max_n: 1` 把它降为一个选项。Looper 决策（例如 Ratings）只有在它发出的每次模型调用都因这个原因被拒绝时，才会以同样的错误失败。如果任何调用通过了这项检查，或因其他原因失败，该决策保留自己的结果 | 不支持 | 不支持 |
 | 提示词缓存指令 | 支持 | 不支持 | 支持 |
 | 提示词缓存键（`prompt_cache_key`） | 支持 | 支持 | 不转发；报告为 `dropped` |
+| 助手消息阶段（`input[].phase`：`commentary` 或 `final_answer`） | 不转发；报告为 `dropped` | 支持 | 不转发；报告为 `dropped` |
 | 推理 token 预算 | 支持（扩展） | 不支持 | 支持 |
 | Seed 以及 frequency 或 presence 惩罚 | 支持 | 不转发；报告为 `dropped` | 不转发；报告为 `dropped` |
 | `top_k` 采样 | 支持（扩展） | 不转发；报告为 `dropped` | 支持非负值；`-1`（不限制，即 Messages 的默认值）不转发，报告为 `dropped` |
@@ -218,7 +219,7 @@ Chat Completions 后端也可能在任何回答之前就以 `finish_reason: cont
 | `prompt_cache_retention` | `unsupported_prompt_cache_retention` | 无 |
 | `safety_identifier` | `unsupported_safety_identifier` | 任意字符串：供提供方滥用监控使用的终端用户 ID，后端不会使用它 |
 | `service_tier` | `unsupported_service_tier` | `"auto"` 和 `"default"` |
-| `top_logprobs` | `unsupported_top_logprobs` | 无 |
+| `top_logprobs` | `unsupported_top_logprobs` | `0` |
 | `web_search_options` | `unsupported_web_search_options` | 无 |
 | `messages[].audio`，即重放历史中的输出音频 | `unsupported_output_audio` | 无 |
 | `messages[].function_call`，即历史中的旧式函数调用 | `unsupported_legacy_function_call` | 无 |
@@ -228,7 +229,7 @@ Chat Completions 后端也可能在任何回答之前就以 `finish_reason: cont
 | 类型为 `allowed_tools` 的 `tool_choice` | `unsupported_tool_choice` | 无 |
 | `text`、`json_object` 或 `json_schema` 以外的 `response_format` | `unsupported_output_format` | 无 |
 
-Responses 请求的 `service_tier` 和 `safety_identifier` 遵循同样的规则。它的其他 Router 无法携带的顶层字段，即 `background`、`context_management`、`conversation`、`max_tool_calls`、`moderation`、`prompt`、`prompt_cache_options`、`prompt_cache_retention` 和 `top_logprobs`，会以 `unsupported_<field>` 失败。
+Responses 请求的 `service_tier`、`safety_identifier`、`background: false` 和 `top_logprobs: 0` 遵循同样的规则。这些字段的其他任何值都会以 `unsupported_<field>` 失败；它的其他 Router 无法携带的顶层字段，即 `context_management`、`conversation`、`max_tool_calls`、`moderation`、`prompt` 和 `prompt_cache_options`，同样如此。
 
 ### 推理之后的答案 {#the-answer-after-reasoning}
 
@@ -431,7 +432,7 @@ global:
 
 ### 后端丢弃的 developer 消息 {#developer-messages-a-backend-drops}
 
-OpenAI 把 `developer` 消息读作指令，与 `system` 消息一样。Chat Completions 客户端以 `developer` 角色发送指令，Responses 请求的 `instructions` 及其 `developer` 输入条目会以 developer 消息的形式到达 Chat 后端。vLLM 所遵循的 DeepSeek V4 编码则把 developer 消息当作单独的轮次：当模型进行思考且请求没有工具时，它会丢弃最后一条用户消息之前的所有 developer 消息，因此模型永远看不到这些指令。请在此类模型的 `unsupported_capabilities` 中列出 `developer_role`：
+OpenAI 把 `developer` 消息读作指令，与 `system` 消息一样。Chat Completions 客户端以 `developer` 角色发送指令，Responses 请求的 `instructions` 及其 `developer` 输入条目会以 developer 消息的形式到达 Chat 后端。vLLM 所遵循的 DeepSeek V4 编码则把 developer 消息当作单独的轮次：当模型进行思考且请求没有工具时，它会丢弃最后一条用户消息之前的所有 developer 消息，因此模型永远看不到这些指令。Mistral 的 API 不接受该角色，因此 `provider: mistral` 会自动设置 `developer_role`。对于其他模型，请在其 `unsupported_capabilities` 中列出它：
 
 ```yaml
 providers:
@@ -482,6 +483,7 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 - **保留文本。** 此类后端收到每个 thinking 块的文本，但不含其签名。
 - **会被报告。** `x-vsr-warnings` 为 `reasoning.signature` 报告一条 `approximated` 诊断。
 - **Anthropic 后端不受影响。** `anthropic` 后端（无论作为决策的选择还是回退候选）仍会收到签名。
+- **Looper 决策连文本一起丢弃。** Fusion 或 ReMoM 等 Looper 决策发给其模型的对话不含 thinking 块。它为 `reasoning.signature` 报告一条 `dropped` 诊断。
 
 签名为空的 thinking 块（`"signature": ""`）不携带签名，因此无需该设置即可到达每种后端。
 
@@ -645,6 +647,7 @@ Codex CLI 使用 Responses 端点，并发送多个兼容性字段。Router 的�
 | `client_metadata` | 接受但不转发，因为它携带的是 Codex 遥测数据，而不是模型输入。 |
 | `input[].internal_chat_message_metadata_passthrough` | 接受但不转发。Codex CLI 0.163 把它附加到每条输入消息上，以记录该消息携带了哪些指令；它是客户端元数据，而不是模型输入。 |
 | `text.verbosity` | 转发给 `responses` 后端，对 `openai` Chat 后端映射为 `verbosity`，对 `anthropic` Messages 后端报告为 `dropped`。只接受 `low`、`medium` 和 `high`。 |
+| 助手消息上的 `phase` | OpenAI 把它的消息标记为 `commentary`（工具调用之间的文本）或 `final_answer`，Codex CLI 会随历史把这些标记发回。Responses 客户端会收到 `responses` 后端发送的标记，无论是非流式还是流式，包括只在 `output_item.done` 上发送的标记；`previous_response_id` 轮次会把存储的标记发回。如果 `output_item.done` 改变了 `output_item.added` 携带的标记，客户端和存储的回答会使用 `output_item.done` 的标记。`responses` 后端会收到客户端发送的标记。Chat Completions 和 Messages 没有这种标记：路由到 `openai` Chat 或 `anthropic` 后端时会省略它，并把 `input.phase` 报告为 `dropped`；Chat 或 Messages 客户端收到的回答不带它，并把 `output.phase` 报告为 `dropped`。只接受 `commentary` 和 `final_answer`；其他值以 `invalid_input_phase` 失败，用户、系统或开发者消息上的标记以 `unsupported_input_phase` 失败。 |
 | `strict: false` 的 `text.format` | Codex CLI 的 Approve for me 评审以这种方式请求其回答，所用的 schema 只要求部分属性。带着该标志转发给 `openai` 和 `responses` 后端。Messages 总是强制执行输出 schema，因此 `anthropic` 后端收到不带该标志的 schema，`x-vsr-warnings` 把 `output_format.strict` 报告为 `approximated`。Chat 的 `response_format` 同样如此。 |
 | 省略的 `max_output_tokens` | Codex CLI 不发送输出上限，因此路由到 `anthropic` 后端时会如上文所述得到 `max_tokens: 4096`。推理模型可能在作答之前就把它全部用完，Codex CLI 会把这报告为 `Incomplete response returned, reason: max_output_tokens`。请在把 Codex CLI 发往 `anthropic` 后端的决策上设置正整数的 `request_params.default_max_tokens`。 |
 
@@ -654,7 +657,7 @@ Responses 推理的重放会针对每个所选后端分别投影，包括回退�
 
 在 Responses 输出中，`usage.input_tokens_details.cached_tokens` 始终是整数，这是 Responses schema 的要求：不报告缓存读取计数的后端（例如未启用 `--enable-prompt-tokens-details` 的 vLLM Chat 服务器）给出 `0`，这也是 vLLM 自己的 Responses 服务器发送的值。后端不报告缓存写入计数时，`cache_write_tokens` 会被省略。报告的零值和正值会被保留。Codex CLI 遇到 `null` 计数（0.163.0 起针对 `cache_write_tokens`，0.166.0 起针对 `cached_tokens`）以及不含 `cached_tokens` 的 details 对象时，会使该轮次失败。
 
-Codex 把其历史的每一步作为单独的条目发送：推理、助手消息和每个调用。发往 Chat 和 Messages 后端时，Router 会按这个顺序把相邻的条目合并为一个助手轮次，这正是那些格式表示一步的方式。
+Codex 把其历史的每一步作为单独的条目发送：推理、助手消息和每个调用。发往 Chat 和 Messages 后端时，Router 会按这个顺序把相邻的条目合并为一个助手轮次，这正是那些格式表示一步的方式。这些消息不带条目 id：两种格式都没有存放它的字段，而 Fireworks、Groq 和 Mistral 等 Chat 提供方会拒绝带有未定义字段的消息。
 
 如果每个条目发送一条消息，vLLM 等后端会把每个条目渲染为单独的轮次。模型看到以文本结尾、却没有调用的轮次，就可能以同样的方式结束自己的轮次，从而结束 Codex 的运行。
 

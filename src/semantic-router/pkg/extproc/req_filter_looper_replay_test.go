@@ -314,6 +314,10 @@ func TestHandleLooperExecutionRecordsFinalModelInReplay(t *testing.T) {
 	appendRoutedResponseHeaders(response, ctx)
 	record, found := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
 	assertFinalLooperReplay(t, response, ctx, record, found)
+	// The answer spans both models' calls, so its record names no upstream.
+	if record.RouteDiagnostics.Upstream != nil {
+		t.Fatalf("a Looper answer named one upstream: %+v", record.RouteDiagnostics.Upstream)
+	}
 }
 
 // Every Looper algorithm prices each call it makes at its model's rates, so

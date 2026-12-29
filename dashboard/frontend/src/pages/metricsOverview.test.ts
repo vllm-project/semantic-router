@@ -7,6 +7,7 @@ import {
   cacheSummary,
   decisionId,
   decisionRows,
+  failureOutcomes,
   modelRows,
   parseDecisionKey,
   quantileSeries,
@@ -50,6 +51,17 @@ describe('request figures', () => {
       errorRate: null,
     })
     expect(requestSummary([])).toEqual({ total: null, failed: null, errorRate: null })
+    expect(
+      failureOutcomes([
+        sample({ outcome: 'success' }, 95),
+        sample({ outcome: 'canceled' }, 2),
+        sample({ outcome: 'client_error' }, 3),
+        sample({ outcome: 'timeout' }, 0),
+      ]),
+    ).toEqual([
+      { outcome: 'client_error', count: 3 },
+      { outcome: 'canceled', count: 2 },
+    ])
   })
 
   it('reads latency quantiles and token totals by their tags', () => {
@@ -108,6 +120,8 @@ describe('per-model rows', () => {
       sample({ model: 'small', stat: 'requests' }, 10),
       sample({ model: 'large', stat: 'requests' }, 90),
       sample({ model: 'large', stat: 'errors' }, 9),
+      sample({ model: 'large', stat: 'error_reasons', reason: 'timeout' }, 6),
+      sample({ model: 'large', stat: 'error_reasons', reason: 'upstream_error' }, 3),
       sample({ model: 'large', stat: 'latency' }, 1.5),
       sample({ model: 'large', stat: 'tokens' }, 4_000),
       sample({ model: 'large', stat: 'cost', currency: 'USD' }, 0.4),
@@ -121,6 +135,10 @@ describe('per-model rows', () => {
       requests: 90,
       errors: 9,
       errorRate: 0.1,
+      errorReasons: [
+        { reason: 'timeout', count: 6 },
+        { reason: 'upstream_error', count: 3 },
+      ],
       latency: 1.5,
       tokens: 4_000,
       cost: [

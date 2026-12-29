@@ -226,16 +226,55 @@ func persistRouterSessionState(sessionID string) {
 		return
 	}
 	defer release()
-	snapshot, ok := GetRouterSessionSnapshot(sessionID, time.Now())
+	// Write what this Router just recorded. Reading the session as others see it
+	// here would drop that for a later turn another Router has stored.
+	snapshot, ok := routerSessionSnapshot(sessionID, time.Now(), true, false)
 	if !ok {
 		return
 	}
+	saveRouterSessionSnapshot(store, snapshot)
+}
+
+// Reconcile the live cache independently of the store's write contract.
+// Atomic stores receive the original contribution. Plain stores need the
+// entire reconciled snapshot, even if the entry was evicted during Load.
+func persistFirstDecision(store RouterSessionStateStore, entry *routerSessionState, decision RouterSessionSnapshot) {
+	now := time.Now()
+	shared, found := loadRouterSessionFromStore(store, decision.SessionID, now, false)
+	_, atomicMerge := store.(RouterSessionStateMerger)
+	s := globalRouterSessionMemory
+	s.mu.Lock()
+	current := s.sessions[decision.SessionID]
+	live := decision
+	if current == entry {
+		if found {
+			live, _ = s.hydrateLocked(shared, now)
+		} else if !atomicMerge {
+			live = current.snapshotLocked(max(0, now.Sub(current.lastSeen)))
+		}
+	}
+	s.mu.Unlock()
+
+	if !atomicMerge {
+		switch {
+		case current == entry:
+			decision = live
+		case current != nil:
+			return // A replacement entry owns the whole-snapshot write.
+		case found:
+			decision = mergeRouterSessionSnapshots(shared, decision)
+		}
+	}
+	saveRouterSessionSnapshot(store, decision)
+}
+
+func saveRouterSessionSnapshot(store RouterSessionStateStore, snapshot RouterSessionSnapshot) {
 	// A store that can merge keeps concurrent writers' facts; the plain Save
 	// path is the fallback for stores without that capability.
 	if merger, ok := store.(RouterSessionStateMerger); ok {
 		if err := merger.Merge(snapshot, routerMemoryTTL); err != nil {
 			logging.ComponentWarnEvent("router", "session_state_merge_failed", map[string]interface{}{
-				"session_id": sessionID,
+				"session_id": snapshot.SessionID,
 				"error":      err.Error(),
 			})
 		}
@@ -250,6 +289,10 @@ func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrat
 		return RouterSessionSnapshot{}, false
 	}
 	defer release()
+	return loadRouterSessionFromStore(store, sessionID, now, hydrate)
+}
+
+func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string, now time.Time, hydrate bool) (RouterSessionSnapshot, bool) {
 	snapshot, found, err := store.Load(sessionID)
 	if err != nil || !found {
 		return RouterSessionSnapshot{}, false
@@ -275,7 +318,7 @@ func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrat
 	snapshot.SwitchTimestamps = cloneInt64Slice(snapshot.SwitchTimestamps)
 	snapshot.LastCacheReceipt = cloneCacheReceipt(snapshot.LastCacheReceipt)
 	if hydrate {
-		hydrateRouterSessionSnapshot(snapshot)
+		snapshot, _ = hydrateRouterSessionSnapshot(snapshot, now)
 	}
 	return snapshot, true
 }
@@ -283,49 +326,107 @@ func loadSharedRouterSessionSnapshotMode(sessionID string, now time.Time, hydrat
 // newerSharedRouterSessionSnapshot is the shared store's snapshot of the
 // session when another Router recorded a turn after this one last did, so a
 // session whose requests reach several Routers holds the step its last turn
-// was served with. With mutate it replaces this Router's entry.
+// was served with. An answer that settles late adds usage without a later turn
+// or time, so higher token totals count as newer too. With mutate the snapshot
+// goes into this Router's entry, and the result also holds what this Router
+// recorded alone, such as a turn during the read or the outcome window of its
+// policy.
 func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
 	shared, ok := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
-	if !ok || (shared.TurnCount <= local.TurnCount && !shared.LastSeen.After(local.LastSeen)) {
+	later := shared.TurnCount > local.TurnCount || shared.LastSeen.After(local.LastSeen)
+	moreUsage := shared.CumulativePromptTokens > local.CumulativePromptTokens || shared.CumulativeCompletionTokens > local.CumulativeCompletionTokens
+	if !ok || (!later && !moreUsage) {
 		return RouterSessionSnapshot{}, false
 	}
-	if mutate {
+	switch {
+	case mutate:
 		s := globalRouterSessionMemory
 		s.mu.Lock()
-		s.replaceSessionLocked(shared)
+		shared, _ = s.hydrateLocked(shared, now)
 		s.mu.Unlock()
+	case !later:
+		// This Router's turn can be the later one, so only the facts are added to it.
+		shared = mergeRouterSessionSnapshots(shared, local)
+		shared.IdleFor = local.IdleFor
 	}
 	return shared, true
 }
 
-func hydrateRouterSessionSnapshot(snapshot RouterSessionSnapshot) {
+// A cold read can finish after a local turn. Recheck under the lock and
+// return the live state, plus the untrimmed local evidence for as-of reads.
+func hydrateRouterSessionSnapshot(shared RouterSessionSnapshot, now time.Time) (RouterSessionSnapshot, []TurnOutcome) {
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if st := s.sessions[snapshot.SessionID]; st != nil &&
-		(st.outcomeWindowSize > 0 || snapshot.OutcomeWindowSize > 0) {
-		return
+	return s.hydrateLocked(shared, now)
+}
+
+// A dispatch outranks a usage-only model, which outranks an empty entry.
+// Compare like owners by when the model was selected, keeping local ties.
+// The shared format only supplies LastSeen as an estimate of selection time.
+func hydrationOwner(shared, local RouterSessionSnapshot, modelAt time.Time) (RouterSessionSnapshot, time.Time) {
+	rank := func(v RouterSessionSnapshot) int {
+		switch {
+		case v.CurrentModel == "":
+			return 0
+		case v.TurnCount == 0:
+			return 1
+		default:
+			return 2
+		}
 	}
-	s.replaceSessionLocked(snapshot)
+	sr, lr := rank(shared), rank(local)
+	if sr > lr || (sr == lr && shared.LastSeen.After(modelAt)) {
+		return shared, shared.LastSeen
+	}
+	return local, modelAt
+}
+
+func (s *routerSessionMemoryStore) hydrateLocked(shared RouterSessionSnapshot, now time.Time) (RouterSessionSnapshot, []TurnOutcome) {
+	st := s.sessions[shared.SessionID]
+	if st == nil || now.Sub(st.lastSeen) > routerMemoryTTL || shared.LastSeen.Sub(st.lastSeen) > routerMemoryTTL {
+		s.replaceSessionLocked(shared, now, shared.LastSeen)
+		return shared, nil
+	}
+	local := st.snapshotLocked(max(0, now.Sub(st.lastSeen)))
+	if local.LastSeen.Sub(shared.LastSeen) > routerMemoryTTL {
+		return local, local.RecentOutcomes
+	}
+
+	owner, modelAt := hydrationOwner(shared, local, st.modelAt)
+	if local.OutcomeWindowSize > 0 {
+		shared.OutcomeWindowSize = local.OutcomeWindowSize
+		shared.OutcomeWindowTTLSeconds = local.OutcomeWindowTTLSeconds
+	}
+	lastSeen := laterTime(shared.LastSeen, local.LastSeen)
+	merged := mergeRouterSessionFacts(shared, local, owner, laterTime(now, lastSeen))
+	// Accounting belongs to usage, independently of the selected dispatch.
+	merged.LastCacheAccountingSource = local.LastCacheAccountingSource
+	if merged.LastCacheAccountingSource == "" || (shared.LastCacheAccountingSource != "" && shared.LastSeen.After(local.LastSeen)) {
+		merged.LastCacheAccountingSource = shared.LastCacheAccountingSource
+	}
+	merged.LastSeen = lastSeen
+	merged.IdleFor = max(0, now.Sub(lastSeen))
+	merged.RecentOutcomes = trimTurnOutcomes(merged.RecentOutcomes, merged.OutcomeWindowSize)
+	s.replaceSessionLocked(merged, now, modelAt)
+	return merged, local.RecentOutcomes
 }
 
 // replaceSessionLocked sets the session's entry to the snapshot. Open
 // reservations are local only, so no snapshot carries them: the entry's are
 // kept. Callers must hold s.mu.
-func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSnapshot) {
-	var reservations map[uint64]int64
-	var reservedTokens int64
-	if st := s.sessions[snapshot.SessionID]; st != nil {
-		reservations, reservedTokens = st.reservations, st.reservedTokens
-	}
+func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSnapshot, now, modelAt time.Time) {
+	s.evictExpiredLocked(now)
+	st := s.sessionLocked(snapshot.SessionID, now)
 	modelTurns := cloneIntMap(snapshot.ModelTurns)
 	if modelTurns == nil {
 		modelTurns = make(map[string]int)
 	}
-	s.sessions[snapshot.SessionID] = &routerSessionState{
+	*st = routerSessionState{
 		sessionID:                       snapshot.SessionID,
 		userID:                          snapshot.UserID,
 		currentModel:                    snapshot.CurrentModel,
+		modelAt:                         modelAt,
 		currentCandidate:                cloneSessionCandidate(snapshot.CurrentCandidate),
 		lastSeen:                        snapshot.LastSeen,
 		lastSwitchAt:                    snapshot.LastSwitchAt,
@@ -352,8 +453,8 @@ func (s *routerSessionMemoryStore) replaceSessionLocked(snapshot RouterSessionSn
 		decisionTurn:                    snapshot.DecisionTurn,
 		recentOutcomes:                  cloneTurnOutcomes(snapshot.RecentOutcomes),
 		lastCacheReceipt:                cloneCacheReceipt(snapshot.LastCacheReceipt),
-		reservations:                    reservations,
-		reservedTokens:                  reservedTokens,
+		reservations:                    st.reservations,
+		reservedTokens:                  st.reservedTokens,
 	}
 }
 

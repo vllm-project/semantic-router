@@ -272,6 +272,11 @@
             "propertyNames": {"pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"},
             "additionalProperties": {"$ref": "#/$defs/nonEmptyString"}
           },
+          "unsupported_capabilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"enum": ["sampling_seed", "sampling_top_k", "sampling_penalties", "repetition_penalty", "sampling_min_p", "sampling_logit_bias", "developer_role"]}
+          },
           "reasoning_transport": {
             "enum": ["chat_template_kwargs", "top_level_effort", "top_level_boolean", "top_level_effort_template_switch", "top_level_effort_boolean_switch", "reasoning_object", "thinking_object", "thinking_object_effort", "output_config_effort", "deepseek_thinking"]
           },

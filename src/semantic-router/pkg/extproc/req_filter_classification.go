@@ -37,6 +37,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	signalInput.requestFacts.Context = selectionRequestContext(ctx)
 	signalInput.requestFacts.Agent = agentFacts(ctx, r.Config.RouterLearning.Protection)
 	r.openRoutingMemory(ctx, history, &signalInput.requestFacts)
+	signalInput.conversationFacts.SessionIdleSeconds = sessionIdleSeconds(ctx.routingMemory, time.Now())
 	ctx.VSRConversationFacts = signalInput.conversationFacts
 	ctx.VSRContextHasNonText = ctx.VSRContextHasNonText ||
 		signalInput.requestFacts.ContextHasNonText
@@ -47,7 +48,7 @@ func (r *OpenAIRouter) performDecisionEvaluation(originalModel string, history s
 	r.restoreHeldModel(ctx, signalInput.conversationFacts)
 	candidates := r.decisionCandidatesForRequest(originalModel, ctx)
 	if hold, ok := r.heldToolTurn(originalModel, signalInput.conversationFacts, ctx, candidates); ok {
-		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx)
+		passes, err := r.toolTurnGuardPasses(originalModel, signalInput, history.nonUserMessages, ctx, hold.decision)
 		if err != nil {
 			return "", 0, entropy.ReasoningDecision{}, "", err
 		}
@@ -219,9 +220,9 @@ func (r *OpenAIRouter) buildSelectionContext(
 	reqCtx *RequestContext,
 ) *selection.SelectionContext {
 	sessionID, userID, conversationHistory := r.extractSessionContext(reqCtx)
-	var recipeName config.RecipeName
+	var recipeName, sessionScope config.RecipeName
 	if reqCtx != nil {
-		recipeName = reqCtx.Routing.RecipeName()
+		recipeName, sessionScope = reqCtx.Routing.RecipeName(), reqCtx.Routing.SessionScope()
 	}
 	inputTokens, expectedOutputTokens := selectionTokenBudget(reqCtx)
 
@@ -229,6 +230,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		Query:                query,
 		DecisionName:         decisionName,
 		RecipeName:           recipeName,
+		SessionScope:         sessionScope,
 		CategoryName:         categoryName,
 		CandidateModels:      modelRefs,
 		CandidateIterations:  candidateIterations,
@@ -236,7 +238,7 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ExpectedOutputTokens: expectedOutputTokens,
 		UserID:               userID,
 		SessionID:            sessionID,
-		SessionStateKey:      sessionKey(reqCtx, recipeName, routingSessionComponents(reqCtx, sessionID)...),
+		SessionStateKey:      routingSessionKey(reqCtx, sessionID),
 		AgenticSession:       r.buildAgenticSessionContext(reqCtx, modelRefs, sessionID, userID),
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
@@ -276,8 +278,7 @@ func (r *OpenAIRouter) buildAgenticSessionContext(
 	if reqCtx == nil {
 		return nil
 	}
-	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID,
-		sessionKey(reqCtx, reqCtx.Routing.RecipeName(), routingSessionComponents(reqCtx, sessionID)...))
+	return r.buildAgenticSessionContextForKey(reqCtx, modelRefs, sessionID, userID, routingSessionKey(reqCtx, sessionID))
 }
 
 func (r *OpenAIRouter) buildAgenticSessionContextForKey(
@@ -324,12 +325,19 @@ func (r *OpenAIRouter) buildAgenticSessionContextForKey(
 	if activeToolLoop {
 		phase = selection.AgenticPhaseToolLoop
 	}
+	previousCandidate := snapshot.CurrentCandidate
+	if hold := reqCtx.toolTurnHold; hold != nil && hold.handoff != "" {
+		// The decision's handoff gave the loop to this model, which protection
+		// locks it to from here on.
+		previousModel, previousCandidate = hold.candidate.Model, &hold.candidate
+	}
 	return &selection.AgenticSessionContext{
 		ID:                          sessionID,
 		UserID:                      userID,
 		TurnIndex:                   reqCtx.TurnIndex,
 		PreviousModel:               previousModel,
-		PreviousCandidate:           snapshot.CurrentCandidate,
+		PreviousCandidate:           previousCandidate,
+		PreviousListed:              decisionLists(reqCtx.VSRSelectedDecision, previousModel, previousCandidate),
 		PreviousResponseID:          reqCtx.PreviousResponseID,
 		MemoryPresent:               hasMemory,
 		MemoryTurnCount:             snapshot.TurnCount,

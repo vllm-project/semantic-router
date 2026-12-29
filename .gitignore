@@ -175,6 +175,7 @@ FactCHD_dataset/
 *.safetensors
 
 .vllm-sr/
+.rsi/
 .vllm-sr-evaluation-staging/
 # sr-bench runtime data that `vllm-sr serve` writes under the config or state directory (holds a service token)
 .sr-bench/
