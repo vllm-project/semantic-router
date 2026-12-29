@@ -101,6 +101,9 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 			return routing.FallbackStep{Call: again, Again: true}, nil
 		}
 	}
+	if again := f.withoutRefusedDisplay(outcome); again != nil {
+		return routing.FallbackStep{Call: again, Again: true}, nil
+	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
 	orch := r.fallbackOrchestratorForContext(ctx)

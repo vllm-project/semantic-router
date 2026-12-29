@@ -286,6 +286,7 @@ func TestAgentMatrix(t *testing.T) {
 			t.Run(place.String(), func(t *testing.T) {
 				t.Parallel()
 				cell := newMatrixCell(t, place, number, recordings, providers)
+				cell.session.Quiet() // so that somebody has to ask for what the person sees
 				cell.exchange = func(t *testing.T, body []byte) servedCall {
 					call := h.exchange(t, cell.agent.path, string(body), cell.agent.headers...)
 					call.record, _ = h.router.findRouterReplayRecord(call.header.Get("x-vsr-replay-id"))

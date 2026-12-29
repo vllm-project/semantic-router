@@ -217,9 +217,9 @@ func (decoder *anthropicStreamDecoder) decodeEvent(
 		}
 		return events, diagnostics, err
 	case "content_block_start":
-		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentStart(wire))
+		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentStart(wire, thinkingScope(decoder.policy)))
 	case "content_block_delta":
-		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentDelta(wire))
+		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentDelta(wire, thinkingScope(decoder.policy)))
 	case "content_block_stop":
 		return decoder.emitAnthropicEvent(llmprotocol.Event{Type: llmprotocol.EventOutputItemCompleted, ItemIndex: anthropicEventIndex(wire)})
 	case "message_delta":
@@ -354,7 +354,7 @@ func (decoder *anthropicStreamDecoder) emitAnthropicEvent(
 	return []llmprotocol.Event{normalized}, nil, nil
 }
 
-func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, error) {
+func decodeAnthropicContentStart(wire anthropicEventWire, thinking llmprotocol.ReasoningScope) (llmprotocol.Event, error) {
 	event := llmprotocol.Event{Type: llmprotocol.EventOutputItemStarted, ItemIndex: anthropicEventIndex(wire), Role: llmprotocol.RoleAssistant}
 	if wire.ContentBlock == nil {
 		return event, nil
@@ -369,7 +369,7 @@ func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, er
 	case "thinking":
 		event.Content = &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Signature: wire.ContentBlock.Signature,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
 		}
 	case "redacted_thinking":
 		// The block carries only opaque data. Signature is the field the
@@ -391,7 +391,7 @@ func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, er
 	return event, nil
 }
 
-func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, error) {
+func decodeAnthropicContentDelta(wire anthropicEventWire, thinking llmprotocol.ReasoningScope) (llmprotocol.Event, error) {
 	if wire.Delta == nil {
 		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_stream_delta", "Anthropic stream delta is missing", nil)
 	}
@@ -405,14 +405,14 @@ func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, er
 		}
 		event.Type, event.Delta, event.Content = llmprotocol.EventReasoningDelta, wire.Delta.Thinking, &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: wire.Delta.Thinking,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
 		}
 	case "input_json_delta":
 		event.Type, event.ToolCall = llmprotocol.EventToolCallDelta, &llmprotocol.ToolCall{Arguments: wire.Delta.PartialJSON}
 	case "signature_delta":
 		event.Type, event.Content = llmprotocol.EventReasoningDelta, &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Signature: wire.Delta.Signature,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
 		}
 	case "citations_delta":
 		citations := append(append([]byte("["), wire.Delta.Citation...), ']')

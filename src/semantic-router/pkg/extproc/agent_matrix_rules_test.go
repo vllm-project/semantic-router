@@ -21,6 +21,7 @@ const (
 	matrixHeld     = "a tool loop stays on its model"
 	matrixCached   = "the provider reads the prompt from its cache"
 	matrixCounted  = "the client gets the provider's usage"
+	matrixSeen     = "the person sees the thinking the client asks for"
 )
 
 // matrixFault is a rule a cell breaks, and how.
@@ -119,7 +120,7 @@ func (cell *matrixCell) step(t *testing.T, does agentmatrix.Step, inLoop bool) {
 		cell.fault(matrixAccepted, "%s", refusal)
 	}
 	cell.checkRequest(body, does, call, got)
-	cell.checkReply(does, call, got)
+	cell.checkReply(body, does, call, got)
 	cell.checkHold(call, got, inLoop)
 	cell.checkCache(got)
 	cell.checkName(got)
@@ -180,7 +181,7 @@ func (cell *matrixCell) checkPicture(client agentmatrix.Prompt, call servedCall,
 
 // checkReply looks at what the client reads: a reply by its API's rules, with
 // all the model said and nothing else.
-func (cell *matrixCell) checkReply(does agentmatrix.Step, call servedCall, got agentmatrix.Request) {
+func (cell *matrixCell) checkReply(body []byte, does agentmatrix.Step, call servedCall, got agentmatrix.Request) {
 	reply := cell.agent.read(call.body, cell.stream)
 	for _, fault := range reply.Faults {
 		cell.fault(matrixReadable, "%s", fault)
@@ -194,6 +195,9 @@ func (cell *matrixCell) checkReply(does agentmatrix.Step, call servedCall, got a
 	}
 	if reply.Text != does.Text || reply.Thinking != got.Shown {
 		cell.fault(matrixWhole, "the model said %q and showed the reasoning %q, the client reads %q and %q", does.Text, got.Shown, reply.Text, reply.Thinking)
+	}
+	if cell.showsThinking(body, got) && reply.Seen != does.Thinking {
+		cell.fault(matrixSeen, "the model thought %q, the person sees %q", does.Thinking, reply.Seen)
 	}
 	if len(reply.Calls) != len(does.Calls) {
 		cell.fault(matrixWhole, "the model made %d calls, the client reads %d", len(does.Calls), len(reply.Calls))
@@ -210,6 +214,20 @@ func (cell *matrixCell) checkReply(does agentmatrix.Step, call servedCall, got a
 		cell.fault(matrixCounted, "the provider reports %+v, the client reads %+v", got.Usage, reply.Usage)
 	}
 	cell.agent.history.keep(reply)
+}
+
+// showsThinking reports whether the client asks for the thinking of a model that
+// shows it when asked. What Claude Code asks of a Claude itself, "updates", shows
+// none.
+func (cell *matrixCell) showsThinking(body []byte, got agentmatrix.Request) bool {
+	display, summary := gjson.GetBytes(body, "thinking.display").Str, gjson.GetBytes(body, "reasoning.summary").Str
+	switch cell.backend.family.(type) {
+	case agentmatrix.Claude:
+		return display == "summarized" || summary != ""
+	case agentmatrix.Responses:
+		return display == "summarized" || display == "updates" || summary != ""
+	}
+	return false
 }
 
 // checkHold looks at how the Router came to the model: by the decision of the

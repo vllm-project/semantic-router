@@ -95,7 +95,7 @@ func TestWhoCarriesAGPTsReasoning(t *testing.T) {
 				if !strings.Contains(tc.thinking, "adaptive") {
 					delete(s.agent.settings, "output_config") // which Claude Code sends with it alone
 				}
-				read, words := -1, tc.words && form.shown
+				read, words := -1, tc.words && (form.shown || strings.Contains(tc.thinking, "updates"))
 				if tc.sealed {
 					read = 0
 				}
