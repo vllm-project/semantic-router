@@ -160,6 +160,29 @@ The command writes:
 - `experience_seed_pack.json`
 - candidate recipe YAML files when `--recipe-file` is provided
 
+Decision names are local to a recipe. If two recipes both select `shared`,
+`metrics.json` reports `analysis/shared` and `default/shared` separately under
+`per_decision`. Findings and suggestions carry the recorded `recipe` and
+`decision`. A suggestion with `recipe: analysis` and path
+`/decisions/shared/priority` changes only that recipe in the candidate YAML.
+
+The command matches by decision name alone when the replay record omits
+the recipe or when `--recipe-file` contains a single recipe with top-level
+`decisions` and no `name`. Otherwise, the recipe names must match too.
+
+The command writes a candidate YAML only when the target matches exactly
+one decision in the supplied file. Otherwise the suggestion remains in
+`recipe_patch.json` and the candidate in `summary.json` explains why it has
+no YAML.
+
+When you reuse `--output-dir`, the command uses the previous `summary.json`
+to identify obsolete candidate YAML files. It removes a file only if its
+contents still match the generated YAML. It preserves edited candidates,
+files supplied as inputs, and unrelated files.
+If a new output would overwrite an unrecognized file or a symbolic link,
+the command stops before updating the report. Choose a fresh directory
+to keep both versions.
+
 ### Choose a default model from agent-run outcomes
 
 An agent run makes many model calls, but its outcome, such as whether the

@@ -69,7 +69,11 @@ class WorkItem(Protocol):
     ``ids`` (its token IDs) bound admission and batches. An item may also
     carry ``cost``, the tokens it costs a forward when it has no token IDs
     (images, audio), and ``cache_key``, a content hash of everything its
-    result depends on; both are optional attributes.
+    result depends on. Items of a plan that share a ``cache_group`` are answered
+    from the cache only if all of them are cached; otherwise all of them run
+    (one that was cached keeps its value if the run expires), so a grouped item
+    must stay runnable (no ``SurfacePlan.cache_lookups`` hit).
+    All three are optional attributes.
     """
 
     @property
@@ -729,6 +733,10 @@ class EngineModel(ABC):
     @property
     def replays_graphs(self) -> bool:
         """Whether decoder forwards replay captured device graphs."""
+        return False
+
+    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
+        """Whether a decoder forward of this shape replays a captured graph or may still capture one."""
         return False
 
     @property
