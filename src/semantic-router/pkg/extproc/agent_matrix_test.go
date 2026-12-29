@@ -73,7 +73,7 @@ var matrixBackends = []matrixBackend{
 		"gpt", "GPT (Responses)",
 		agentmatrix.Responses{},
 		"api_format: responses, reasoning: {family: gpt-6-astra}, reasoning_efforts: [low, medium, high, xhigh, max], " +
-			"capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools, mid_conversation_effort]", "openai", true,
+			"capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools, mid_conversation_effort], sealed_reasoning: [messages]", "openai", true,
 	},
 	{"gpt-chat", "GPT (Chat)", agentmatrix.OpenAIChat(), "api_format: openai", "openai", false},
 	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini", false},

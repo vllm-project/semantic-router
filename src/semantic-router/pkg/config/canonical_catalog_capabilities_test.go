@@ -310,6 +310,36 @@ recipes:
 	}
 }
 
+// Who carries a model's encrypted reasoning is the operator's word, by the client's
+// API.
+func TestWhoCarriesAModelsReasoning(t *testing.T) {
+	const document = `
+version: v0.5
+providers:
+  models:
+    - {name: model, sealed_reasoning: [CLIENT], backend_refs: [{provider: openai}]}
+recipes:
+  - name: default
+`
+	if _, err := ParseYAMLBytes([]byte(strings.Replace(document, "CLIENT", "fax", 1))); err == nil || !strings.Contains(err.Error(), `providers.models[model].sealed_reasoning: "fax" is none of messages`) {
+		t.Errorf("an unknown client: %v", err)
+	}
+	cfg, err := ParseYAMLBytes([]byte(strings.Replace(document, "CLIENT", "messages", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, authored := range []bool{true, false} {
+		if params := cfg.ModelConfig["model"]; !authored {
+			params.AuthoredModel = nil
+			cfg.ModelConfig["model"] = params
+		}
+		want := []string{"messages"}
+		if got := CanonicalConfigFromRouterConfig(cfg).Providers.Models[0].SealedReasoning; !reflect.DeepEqual(got, want) || !reflect.DeepEqual(cfg.ModelConfig["model"].SealedReasoning, want) {
+			t.Errorf("the export says %v, want %v (authored: %t)", got, want, authored)
+		}
+	}
+}
+
 func TestOperatorModelCardCapabilitiesAreDeclared(t *testing.T) {
 	cfg, err := ParseYAMLBytes([]byte(`
 version: v0.5

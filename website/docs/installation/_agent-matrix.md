@@ -2,8 +2,8 @@
 
 | Harness | Claude | GPT (Responses) | GPT (Chat) | Gemini | Gemini behind a gateway | Open model | Mistral |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | works | works, with a loss (1) | works | works | works | works | works |
+| Claude Code | works | works | works | works | works | works | works |
 | Codex | works, with a loss (1) | works | works | works | works | works, with a loss (1) | works |
 | OpenCode | works, with a loss (1) | works, with a loss (1) | works | works | works | works | works |
 
-1. **The model's own reasoning in a tool loop.** Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before.
+1. **The model's own reasoning in a tool loop.** Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before. Claude Code carries a GPT's where the model has [`sealed_reasoning`](protocol-compatibility#a-gpts-reasoning-with-claude-code), as here.

@@ -207,6 +207,7 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
 	ctx.clientReasoningEffort = clientReasoningEffort(request)
+	ctx.clientThinks = request.ReasoningMode == llmprotocol.ReasoningModeEnabled || request.ReasoningMode == llmprotocol.ReasoningModeAdaptive
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
@@ -374,7 +375,8 @@ func (r *OpenAIRouter) decodeClientResponse(
 		return nil, err
 	}
 	source, target := responseWireFormats(ctx)
-	mutation := clientResponseMutationWithIDs(ctx, source, r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }))
+	mutation := clientResponseMutationWithIDs(ctx, source,
+		r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel }), r.reasoningSealer(ctx, source, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)))
 	decoded, err := engine.TranslateResponse(source, target, body, mutation)
 	if err != nil {
 		return nil, err

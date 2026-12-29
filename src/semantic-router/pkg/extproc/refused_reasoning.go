@@ -169,11 +169,12 @@ func reasoningKeptOut(ctx *RequestContext) int {
 	if format, _ := responseWireFormats(ctx); format != llmprotocol.OpenAIResponsesV1 || ctx.SemanticRequest == nil || ctx.responseGroundingRequest == nil {
 		return 0
 	}
-	key, ok := refusedReasoningKey(ctx, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel))
+	model := firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)
+	key, ok := refusedReasoningKey(ctx, model)
 	if _, known := routerRefusedReasoning.peekLocal(key, time.Now()); !ok || !known {
 		return 0
 	}
-	sent, _ := encryptedItems(ctx.SemanticRequest.Messages)
+	sent, _ := encryptedItems(openSealedReasoning(*ctx.SemanticRequest, model, llmprotocol.OpenAIResponsesV1).Messages)
 	got, _ := encryptedItems(ctx.responseGroundingRequest.Messages)
 	return len(sent) - len(got)
 }

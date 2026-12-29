@@ -452,7 +452,10 @@ type RequestContext struct {
 	// before the Router changed it; "" when it set none. keptClientEffort
 	// records that the request went with it instead of its decision's.
 	clientReasoningEffort string
-	keptClientEffort      bool
+	// clientThinks says that a Messages client asked for thinking, whatever its
+	// decision makes of that.
+	clientThinks     bool
+	keptClientEffort bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams
