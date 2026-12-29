@@ -293,6 +293,10 @@
           {
             "field": "stream.usage.prompt_tokens_details.video_tokens",
             "action": "dropped"
+          },
+          {
+            "field": "stream.usage.completion_tokens_details.audio_tokens",
+            "action": "dropped"
           }
         ]
       }

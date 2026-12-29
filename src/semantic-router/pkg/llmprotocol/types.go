@@ -567,6 +567,9 @@ type Usage struct {
 	InputTotal        TokenCount
 	OutputTotal       TokenCount
 	Total             TokenCount
+	// OutputAudio is a reported subset of the output count, not an
+	// additional bucket to add to OutputOther or OutputTotal.
+	OutputAudio TokenCount
 	// BilledCost is what the provider charged for the call, as a gateway that
 	// bills per call reports it beside the token counts, in the currency it
 	// bills in. It is never derived from the token counts; nil when none was

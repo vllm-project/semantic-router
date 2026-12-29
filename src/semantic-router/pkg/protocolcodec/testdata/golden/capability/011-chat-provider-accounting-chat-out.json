@@ -18,6 +18,7 @@
     "usage": {
       "completion_tokens": 7,
       "completion_tokens_details": {
+        "audio_tokens": 1,
         "reasoning_tokens": 4
       },
       "prompt_tokens": 10,
@@ -39,10 +40,6 @@
     },
     {
       "field": "usage.completion_tokens_details.accepted_prediction_tokens",
-      "action": "dropped"
-    },
-    {
-      "field": "usage.completion_tokens_details.audio_tokens",
       "action": "dropped"
     },
     {

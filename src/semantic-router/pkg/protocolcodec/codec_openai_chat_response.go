@@ -192,7 +192,6 @@ func chatUsageFieldOmissions(wire chatUsageWire, prefix string) map[string]bool 
 		prefix + "prompt_tokens_details.text_tokens":                    wire.PromptTokensDetails != nil && wire.PromptTokensDetails.TextTokens != 0,
 		prefix + "prompt_tokens_details.multimodal_tokens":              wire.PromptTokensDetails != nil && len(wire.PromptTokensDetails.MultimodalTokens) > 0,
 		prefix + "completion_tokens_details.accepted_prediction_tokens": wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.AcceptedPredictionTokens != 0,
-		prefix + "completion_tokens_details.audio_tokens":               wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.AudioTokens != 0,
 		prefix + "completion_tokens_details.image_tokens":               wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.ImageTokens != nil,
 		prefix + "completion_tokens_details.rejected_prediction_tokens": wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.RejectedPredictionTokens != 0,
 		prefix + "completion_tokens_details.text_tokens":                wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.TextTokens != 0,
@@ -310,6 +309,7 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 		InputCacheWrite: unknownCount(),
 		OutputReasoning: unknownCount(),
 		OutputOther:     unknownCount(),
+		OutputAudio:     unknownCount(),
 		InputTotal:      authoritative(wire.PromptTokens),
 		OutputTotal:     authoritative(wire.CompletionTokens),
 		Total:           authoritative(wire.TotalTokens),
@@ -340,6 +340,9 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 	if wire.CompletionTokensDetails != nil {
 		usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
 			wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, llmprotocol.UsageDerived)
+		if wire.CompletionTokensDetails.AudioTokens != nil {
+			usage.OutputAudio = authoritative(*wire.CompletionTokensDetails.AudioTokens)
+		}
 	}
 	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
@@ -568,8 +571,10 @@ func encodeChatUsage(usage llmprotocol.Usage) *chatUsageWire {
 			CachedTokens: usage.InputCacheRead.Value, CacheWriteTokens: usage.InputCacheWrite.Value,
 		}
 	}
-	if usage.OutputReasoning.Value != nil {
-		wire.CompletionTokensDetails = &chatCompletionTokensDetailsWire{ReasoningTokens: tokenValue(usage.OutputReasoning)}
+	if usage.OutputReasoning.Value != nil || usage.OutputAudio.Value != nil {
+		wire.CompletionTokensDetails = &chatCompletionTokensDetailsWire{
+			ReasoningTokens: tokenValue(usage.OutputReasoning), AudioTokens: usage.OutputAudio.Value,
+		}
 	}
 	return wire
 }

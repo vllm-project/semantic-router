@@ -288,7 +288,7 @@ type chatPromptTokensDetailsWire struct {
 
 type chatCompletionTokensDetailsWire struct {
 	AcceptedPredictionTokens int64  `json:"accepted_prediction_tokens,omitempty"`
-	AudioTokens              int64  `json:"audio_tokens,omitempty"`
+	AudioTokens              *int64 `json:"audio_tokens,omitempty"`
 	ReasoningTokens          int64  `json:"reasoning_tokens"`
 	TextTokens               int64  `json:"text_tokens,omitempty"`
 	ImageTokens              *int64 `json:"image_tokens,omitempty"`

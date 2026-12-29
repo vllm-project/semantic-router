@@ -92,3 +92,47 @@ func TestAddUsageSumsTheChargesOfTwoCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestAudioUsageDetailAggregation(t *testing.T) {
+	known := func(value int64) TokenCount {
+		return TokenCount{Value: Int64(value), Provenance: UsageAuthoritative}
+	}
+	call := func(audio TokenCount) Usage {
+		return Usage{
+			State: UsageAvailable, OutputTotal: known(8),
+			OutputReasoning: known(2), OutputOther: known(6), OutputAudio: audio,
+		}
+	}
+	for _, test := range []struct {
+		name          string
+		first, second TokenCount
+		want          *int64
+	}{
+		{"reported", known(4), known(3), Int64(7)},
+		{"zero_then_positive", known(0), known(3), Int64(3)},
+		{"two_explicit_zeroes", known(0), known(0), Int64(0)},
+		{"positive_then_unknown", known(4), TokenCount{}, nil},
+		{"unknown_then_zero", TokenCount{}, known(0), nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sum, err := AddUsage(call(test.first), call(test.second))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want == nil {
+				if sum.OutputAudio.Value != nil || sum.OutputAudio.Provenance != UsageUnknown {
+					t.Fatalf("partial sum must stay unknown: %+v", sum.OutputAudio)
+				}
+			} else if sum.OutputAudio.Value == nil || *sum.OutputAudio.Value != *test.want ||
+				sum.OutputAudio.Provenance != UsageAuthoritative {
+				t.Fatalf("summed audio detail = %+v, want %d", sum.OutputAudio, *test.want)
+			}
+			if *sum.OutputTotal.Value != 16 || *sum.OutputOther.Value != 12 {
+				t.Fatalf("audio must not inflate totals: %+v", sum)
+			}
+			if err := ValidateUsage(sum); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

@@ -49,10 +49,6 @@
       "action": "dropped"
     },
     {
-      "field": "usage.completion_tokens_details.audio_tokens",
-      "action": "dropped"
-    },
-    {
       "field": "usage.completion_tokens_details.rejected_prediction_tokens",
       "action": "dropped"
     },
@@ -78,6 +74,10 @@
     },
     {
       "field": "usage.cache_creation",
+      "action": "dropped"
+    },
+    {
+      "field": "usage.completion_tokens_details.audio_tokens",
       "action": "dropped"
     }
   ]
