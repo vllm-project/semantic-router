@@ -4,7 +4,7 @@ import pytest
 from vllm_srun.cli import build_parser, config_from_args
 from vllm_srun.config import EngineArgs, ModelConfig, ServeConfig, load_models_file
 from vllm_srun.errors import PlacementError
-from vllm_srun.placement import parse_device, tp_targets
+from vllm_srun.placement import TPPlacement, parse_device, tp_targets
 
 
 def _serve(*args):
@@ -52,7 +52,11 @@ def test_cli_and_yaml_keep_rank_order(tmp_path, device, targets):
         f"    tensor_parallel_size: {size}\n    engine: native\n    dtype: bfloat16\n"
     )
     other = _serve("--models", str(path))
-    assert tp_targets(config.models) == tp_targets(other.models) == {0: targets}
+    assert (
+        tp_targets(config.models)
+        == tp_targets(other.models)
+        == {0: TPPlacement(0, "npu", targets)}
+    )
 
 
 def test_null_yaml_width_inherits_only_for_one_model(tmp_path):
@@ -62,7 +66,7 @@ def test_null_yaml_width_inherits_only_for_one_model(tmp_path):
     config = _serve(
         "--models", str(path), "--tensor-parallel-size", "2", "--device", "npu:1,0"
     )
-    assert tp_targets(config.models) == {0: (1, 0)}
+    assert tp_targets(config.models) == {0: TPPlacement(0, "npu", (1, 0))}
 
 
 def test_multiple_models_must_select_width_per_model(tmp_path):
@@ -71,7 +75,9 @@ def test_multiple_models_must_select_width_per_model(tmp_path):
         "models:\n  - {model: a, device: cpu}\n"
         "  - {model: b, device: 'npu:3,1', tensor_parallel_size: 2}\n"
     )
-    assert tp_targets(_serve("--models", str(path)).models) == {1: (3, 1)}
+    assert tp_targets(_serve("--models", str(path)).models) == {
+        1: TPPlacement(1, "npu", (3, 1))
+    }
     for args in (("a", "b"), ("--models", str(path))):
         with pytest.raises(SystemExit, match="--tensor-parallel-size"):
             _serve(*args, "--tensor-parallel-size", "2")
@@ -145,7 +151,7 @@ def test_effective_engine_and_dtype_are_checked(tmp_path):
     )
     models = load_models_file(path, defaults)
     config = ServeConfig(models=models, engine_args=defaults)
-    assert tp_targets(config.models) == {0: (0, 1)}
+    assert tp_targets(config.models) == {0: TPPlacement(0, "npu", (0, 1))}
 
 
 @pytest.mark.parametrize("local_first", [True, False])
@@ -160,10 +166,26 @@ def test_disjoint_groups_and_explicit_neighbors():
     cpu = ModelConfig("cpu", device="cpu")
     local = ModelConfig("local", device="npu:4")
     assert tp_targets([cpu, _tp(), _tp("npu:0,2"), local]) == {
-        1: (3, 1),
-        2: (0, 2),
+        1: TPPlacement(1, "npu", (3, 1)),
+        2: TPPlacement(2, "npu", (0, 2)),
     }
-    assert tp_targets([_tp(), cpu]) == {0: (3, 1)}
-    assert tp_targets([local, local, _tp()]) == {2: (3, 1)}
+    assert tp_targets([_tp(), cpu]) == {0: TPPlacement(0, "npu", (3, 1))}
+    assert tp_targets([local, local, _tp()]) == {2: TPPlacement(2, "npu", (3, 1))}
     with pytest.raises(ValueError, match="overlap on npu:3"):
         tp_targets([_tp(), _tp("npu:2,3")])
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "override"),
+    [
+        ("batch_invariant", True, False),
+        ("enable_shared_context", True, False),
+        ("layer_yield_tokens", 16, 0),
+    ],
+)
+def test_incompatible_inherited_options_fail_before_loading(name, value, override):
+    defaults = EngineArgs(**{name: value})
+    with pytest.raises(ValueError, match=name):
+        ServeConfig(models=(_tp(),), engine_args=defaults)
+    config = ServeConfig(models=(_tp(**{name: override}),), engine_args=defaults)
+    assert tp_targets(config.models)[0].devices == (3, 1)

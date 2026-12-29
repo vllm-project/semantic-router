@@ -223,7 +223,12 @@ class Coordinator:
                 if retry.rows != first.rows:
                     raise ProtocolError("recomputation changed logical rows")
                 if step.payload.validate_retry is not None:
+                    # Shared payloads can still have different rank-local words,
+                    # such as block lengths. Validate each distinct pair.
                     step.payload.validate_retry(first, retry)
+                    for old, new in zip(ranks[1:], fallback[1:], strict=True):
+                        if old is not first or new is not retry:
+                            step.payload.validate_retry(old, new)
                 ranks = fallback
                 self.seq += 1
 

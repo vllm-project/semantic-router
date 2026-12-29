@@ -91,15 +91,7 @@ class NPUDevices:
         try:
             group = dist.group.WORLD
             tp = HCCLTPGroup(replica, rank, group, device)
-            # Exercise the actual metadata exchange and SUM before LOAD. A
-            # one-hot vector stays exact in BF16 even at the maximum TP size.
-            for dtype in tp.supported_dtypes:
-                probe = torch.zeros(replica.size, device=device, dtype=dtype)
-                probe[rank] = 1
-                result = tp.all_reduce_sum(probe, tag="startup")
-                if not result.eq(1).all().item():
-                    raise RuntimeError("HCCL group self-test failed")
-                del probe, result
+            tp.check_reductions()
             npu.synchronize(ordinal)
             yield group
         finally:

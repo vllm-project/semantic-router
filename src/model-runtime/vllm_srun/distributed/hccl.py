@@ -51,15 +51,34 @@ class HCCLTPGroup(DeviceTPGroup):
     def scratch_bytes(self) -> int:
         return _SCRATCH_BYTES if self.size > PAIR_SIZE else 0
 
+    def _use_pairwise(self, value: torch.Tensor) -> bool:
+        return (
+            value.dtype == torch.float32
+            and value.numel() * value.element_size() * self.size <= self.scratch_bytes
+        )
+
+    def check_reductions(self) -> None:
+        """Exercise every reduction path before the worker acknowledges CONNECT."""
+        for dtype in self.supported_dtypes:
+            # A one-hot vector stays exact in BF16 at any supported TP size.
+            probe = torch.zeros(self.size, device=self._device, dtype=dtype)
+            probe[self.rank] = 1
+            result = self.all_reduce_sum(probe, tag="startup")
+            if not result.eq(1).all().item():
+                raise RuntimeError("HCCL group self-test failed")
+            if self._use_pairwise(probe):
+                # Large FP32 activations use native SUM. Probe it with the
+                # same input without first allocating a large activation.
+                super()._sum(probe)
+                if not probe.eq(1).all().item():
+                    raise RuntimeError("HCCL native SUM self-test failed")
+
     def _sum(self, result: torch.Tensor) -> None:
         # Small FP32 messages can be gathered in one bounded transfer and
         # summed in logical shard order before BF16 rounding. For large
         # activations avoid materializing P copies on each member. Pairs
         # have a single addition and always use native AllReduce.
-        if (
-            result.dtype == torch.float32
-            and result.numel() * result.element_size() * self.size <= self.scratch_bytes
-        ):
+        if self._use_pairwise(result):
             _pairwise_sum(result, self.size, self._group)
         else:
             super()._sum(result)

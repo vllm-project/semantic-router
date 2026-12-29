@@ -16,15 +16,17 @@ from vllm_srun.distributed.npu import NPUDevices
 from vllm_srun.distributed.topology import Replica
 from vllm_srun.engines.native.models.branch_lora import BranchLinear
 from vllm_srun.engines.native.parallel.devices import CPUBackend, RankDevice
+from vllm_srun.engines.native.parallel.muse import load_muse
 from vllm_srun.engines.native.parallel.muse_checkpoint import load_budget, plan_muse
-from vllm_srun.engines.native.parallel.muse_staging import stage_muse
+from vllm_srun.engines.native.parallel.muse_forward import MuseForward, MuseState
+from vllm_srun.engines.native.parallel.muse_staging import MuseShard, stage_muse
 from vllm_srun.engines.native.parallel.npu import NPUBackend
 from vllm_srun.errors import PackageError
 from vllm_srun.execution.bootstrap import DeviceBudgetError, Loaded
 from vllm_srun.execution.multiproc import WorkerGroupExecutor
 from vllm_srun.families.mobius import tp_weights
 from vllm_srun.families.mobius.family import MobiusFamily
-from vllm_srun.plugins.base import PackageRef
+from vllm_srun.plugins.base import BranchBatch, PackageRef
 from vllm_srun.testing.mobius import write_extensions, write_fixture
 
 LOG = logging.getLogger(__name__)
@@ -296,6 +298,36 @@ def test_output_only_budget_and_placement(package):
     candidate = stage.inspect_rank(Replica(0, 2, 1), 1, None)
     with pytest.raises(DeviceBudgetError, match="headroom"):
         candidate.load()
+
+
+def test_peak_includes_other_saved_prefixes_and_output_pointer_rows(package):
+    checkpoint = plan_muse(package, 2, output_rank=1)
+    plan = checkpoint.plan.for_rank(1)
+    monitor = Mock()
+    monitor.workspace_bytes.side_effect = lambda n: n
+    monitor.available.return_value = LIMIT
+    device = RankDevice(torch.device("cpu"), Mock(rank=1, size=2), Mock(), 0, monitor)
+    bound = load_muse(package.config, checkpoint.index, plan, device.device, device.tp)
+    shard = MuseShard(plan, device, bound.model, bound.route, bound.outputs)
+    engine = MuseForward(shard, LIMIT, RESERVE)
+
+    def saved(length):
+        context = bound.model.new_context(length, length, engine.dtype)
+        context.reads = torch.empty((2, engine.workspace.hidden), dtype=engine.dtype)
+        return MuseState(context, length, (0, 1), None)
+
+    first, second = saved(4), saved(3)
+    fresh = BranchBatch([[1, 2, 3]], [[4]], [0], state_reads=[(0, 1)])
+    assert engine.admits(fresh, 0, True, {(1, 1): first}) is True
+    engine.completed(second)
+    monitor.completed.assert_called_once_with(
+        first.context.nbytes + second.context.nbytes
+    )
+    # A RELEASE of the first prefix leaves only the second on the next read.
+    hit = BranchBatch([[]], [[4]], [0], state_reads=[(0, 1)])
+    assert engine.admits(hit, 3, False, {(2, 1): second}) is True
+    engine.completed(None)
+    monitor.completed.assert_called_with(second.context.nbytes)
 
 
 def test_snapshot_and_ownership_checks(package):

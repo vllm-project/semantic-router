@@ -102,7 +102,21 @@ def verify_text(
     ) -> tuple[int, int] | None:
         if not values or (expected and values.keys() != expected.keys()):
             return None
-        return frontend.golden_compare(surface, values, expected, tolerance)
+        if not expected:
+            return frontend.golden_compare(surface, values, expected, tolerance)
+        # Two near-tied probabilities can both stay within tolerance while
+        # changing the selected answer. Count that question as one mismatch.
+        matched = 0
+        for name, record in expected.items():
+            answer = values[name]
+            counts = frontend.golden_compare(
+                surface, {name: answer}, {name: record}, tolerance
+            )
+            if counts is None or counts[0] != 1:
+                return None
+            if answer.get("choice") == record.get("choice"):
+                matched += counts[1]
+        return len(expected), matched
 
     # An explicitly empty record is broken. It must not look like the
     # absence of a recording or fall back to a less specific reference.

@@ -49,8 +49,10 @@ def test_configured_group_beside_a_cpu_model(monkeypatch, qwen3_package, group_f
     local = ModelConfig(model=str(qwen3_package), name="local", device="cpu")
     owners = []
 
-    def build(family, package, devices, budget, dtype):
-        assert devices == (3, 1) and budget == 40
+    def build(family, package, target, budget, dtype):
+        assert target.devices == (3, 1) and budget == 40
+        assert target.accelerator == "npu"
+        assert target.replica_id == (0 if group_first else 1)
         assert package.ref.root == qwen3_package
         owners.append(Replica())
         return pair_binding(owners[-1])

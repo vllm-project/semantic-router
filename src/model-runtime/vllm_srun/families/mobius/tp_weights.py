@@ -201,6 +201,15 @@ def _backbone(details: MobiusPackage) -> dict[str, str]:
     return dict(mapping)
 
 
+def validate_metadata(details: MobiusPackage) -> None:
+    """Check files reopened by the host against the original release inventory."""
+    metadata = {
+        k: v for k, v in details.files.items() if not k.endswith(".safetensors")
+    }
+    if named_files(details.root, metadata) != metadata:
+        raise PackageError("MOBIUS metadata changed after verification")
+
+
 def describe(package: VerifiedPackage) -> TextPackage:
     """Select the dense Muse text path independently of installed image support."""
     details: MobiusPackage = package.details["package"]
@@ -250,11 +259,7 @@ def describe(package: VerifiedPackage) -> TextPackage:
     # The encoder, index and optional fingerprint were reopened above. Make
     # sure they still belong to the verified release. The tensor inventory
     # checks the large files separately when reading their headers.
-    metadata = {
-        k: v for k, v in details.files.items() if not k.endswith(".safetensors")
-    }
-    if named_files(details.root, metadata) != metadata:
-        raise PackageError("MOBIUS metadata changed after verification")
+    validate_metadata(details)
     transform = decision["logit_transform"]
     selected = TextPackage(
         config=text,

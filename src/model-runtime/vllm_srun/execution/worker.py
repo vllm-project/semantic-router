@@ -107,12 +107,18 @@ class Worker:
             if phase == Phase.DROP:
                 self.states.pop(ref, None)
             else:
-                self.pinned = ref
                 hit = ref in self.states
                 if hit and self.complete is not None:
                     hit = self.complete(self.states[ref], data[_PAIR:])
+                    if type(hit) is not bool:
+                        raise ProtocolError("invalid state completeness result")
+                self.pinned = ref if hit else None
                 reply = (int(hit),)
         elif phase == Phase.PREPARE and (not active or self.phase == Phase.PROBE):
+            # An incomplete entry still exists in the table until DROP. A
+            # negative probe must be aborted before preparing any other work.
+            if self.phase == Phase.PROBE and self.pinned is None:
+                raise ProtocolError("state miss requires abort")
             reply = self._prepare(data, frame.payload)
         elif phase == Phase.ABORT and self.phase in (Phase.PREPARE, Phase.PROBE):
             self._reset()

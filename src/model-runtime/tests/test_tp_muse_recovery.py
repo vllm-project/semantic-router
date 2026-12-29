@@ -3,17 +3,22 @@
 import asyncio
 import threading
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import torch
 from vllm_srun.config import ModelConfig, ServeConfig
+from vllm_srun.distributed.topology import Replica
 from vllm_srun.engines.native.parallel.muse_cpu import (
     CPULimits,
     MuseQuestion,
     cpu_muse_executor,
 )
 from vllm_srun.engines.native.parallel.muse_steps import MuseInput
-from vllm_srun.execution.protocol import Access, Frame, Phase, ProtocolError
+from vllm_srun.execution.coordinator import Coordinator, Work
+from vllm_srun.execution.protocol import Access, Frame, Phase, ProtocolError, RankStep
+from vllm_srun.execution.steps import Step
+from vllm_srun.execution.worker import Worker
 from vllm_srun.plugins.base import SurfacePlan
 from vllm_srun.plugins.binding import ExecutionReport, GroupBinding
 from vllm_srun.runtime import Runtime
@@ -21,9 +26,48 @@ from vllm_srun.supervision.readiness import GoldenResult
 
 from .test_runtime_group_binding import PAIR, PairFrontend, PairPolicy, call_pair
 from .test_tp_muse import CONFIG, _checkpoint
+from .test_worker_group_coordinator import Members
 from .test_worker_group_gloo import requires_gloo
 
 PREFIX = (5, 6, 7)
+
+
+def test_incomplete_prefix_cannot_be_pinned_or_prepared():
+    worker = Worker(
+        SimpleNamespace(capacity=32, prepare=lambda step: step),
+        output=False,
+        complete=lambda state, probe: state == probe,
+    )
+    worker.accept(Frame(0, Phase.START))
+    worker.states[7, 1] = (9,)
+    assert worker.accept(Frame(1, Phase.PROBE, (7, 1, 8))).data == (0,)
+    assert worker.pinned is None
+    read = RankStep(2, ((0, 1),), 1, Access.READ, 7, 1)
+    with pytest.raises(ProtocolError, match="miss requires abort"):
+        worker.accept(Frame(1, Phase.PREPARE, read.pack((0,))))
+    assert worker.prepared is None
+
+
+def test_replay_rejects_changed_block_boundaries_on_a_nonzero_rank():
+    replica = Replica(4, 2, 1)
+    members = Members(replica)
+    coordinator = Coordinator(replica, members, 15)
+    coordinator.start(100)
+
+    def validate(original, rebuilt):
+        if original.inputs != rebuilt.inputs:
+            raise ProtocolError("changed block lengths")
+
+    def missing():
+        read = RankStep(2, ((0, 1), (1, 2)), 3, Access.RELEASE, 7, 1)
+        fresh = RankStep(3, read.inputs, 6)
+        changed = replace(fresh, inputs=((0, 2), (1, 1)))
+        work = Work((read, read), (fresh, changed), validate_retry=validate)
+        yield Step(work, (0, 1))
+
+    with pytest.raises(ProtocolError, match="changed block lengths"):
+        coordinator.execute(2, missing())
+    assert members.phases == [Phase.START, Phase.PROBE, Phase.ABORT, Phase.DROP]
 
 
 class _Question(MuseQuestion):

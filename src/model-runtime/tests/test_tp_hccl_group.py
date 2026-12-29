@@ -11,6 +11,36 @@ from vllm_srun.distributed.npu import NPUDevices
 from vllm_srun.distributed.topology import Replica
 
 
+@pytest.mark.parametrize("size", [2, 4])
+def test_startup_checks_native_fp32_even_when_small_sums_gather(monkeypatch, size):
+    tp = object.__new__(HCCLTPGroup)
+    tp.rank = 0
+    tp.size = size
+    tp._sequence = 0
+    tp._device = torch.device("cpu")
+    tp._group = object()
+    tp._agree = lambda header: True
+    calls = []
+
+    def gather(out, part, *, group):
+        assert group is tp._group
+        out.view(size, -1).copy_(torch.eye(size))
+
+    def reduce(value, *, op, group):
+        assert group is tp._group and op == hccl.dist.ReduceOp.SUM
+        calls.append(value.dtype)
+        value.fill_(1)
+
+    monkeypatch.setattr(hccl.dist, "all_gather_into_tensor", gather)
+    monkeypatch.setattr(hccl.dist, "all_reduce", reduce)
+    tp.check_reductions()
+    assert calls == [torch.float32, torch.bfloat16]
+    if size == 4:
+        monkeypatch.setattr(hccl.dist, "all_reduce", lambda *args, **kwargs: None)
+        with pytest.raises(RuntimeError, match="native SUM"):
+            tp.check_reductions()
+
+
 @pytest.mark.parametrize("size", [3, 4, 5])
 def test_rank_order_and_bounded_reduction_scratch(monkeypatch, size):
     # Consecutive leaves cancel exactly. Summing the 1 into a large

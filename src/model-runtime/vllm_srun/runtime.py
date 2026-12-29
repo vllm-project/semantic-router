@@ -52,6 +52,7 @@ from .execution.planned import LocalSteps
 from .heads.task import answers_alike
 from .placement import (
     Placement,
+    TPPlacement,
     check_device,
     device_kind,
     lm_head_parameters,
@@ -516,25 +517,17 @@ class ServedModel:
             log.warning("%s: %s", self.label, self.bf16_refused)
             self._load(cpu_bf16=False)
 
-    def _configured_group(self, devices: tuple[int, ...]) -> GroupBinding[Any, Any]:
+    def _configured_group(self, target: TPPlacement) -> GroupBinding[Any, Any]:
         """Resolve again on recovery. Never create a local backbone for a group."""
         from .parallel.deployment import create_binding
 
         args = self.requested_args
-        if (
-            args.batch_invariant
-            or args.enable_shared_context
-            or args.layer_yield_tokens
-        ):
-            raise UnsupportedArgumentError(
-                "TP does not support batch invariance, shared context or layer yielding"
-            )
         family, package, spec = self._resolve_package()
         self.dtype = dtypes.resolve(args.dtype, spec.dtype, gpu=True)
         budget = self.config.memory_budget_gib
         if budget is None:
             budget = self.runtime.config.memory_budget_gib
-        binding = create_binding(family, package, devices, budget, self.dtype)
+        binding = create_binding(family, package, target, budget, self.dtype)
         self.family, self.package = family, package
         return binding
 
@@ -1597,13 +1590,11 @@ class Runtime:
             if not callable(factory):
                 raise TypeError(f"expected a local step factory for {label}")
         self._group_bindings = dict(group_bindings or {})
-        for index, devices in targets.items():
+        for index, target in targets.items():
             owner = self.served[index]
             if owner.label in self._group_bindings:
                 raise ValueError(f"conflicting worker group: {owner.label}")
-            self._group_bindings[owner.label] = partial(
-                owner._configured_group, devices
-            )
+            self._group_bindings[owner.label] = partial(owner._configured_group, target)
         for label, build in self._group_bindings.items():
             if label not in labels or label in self._local_steps:
                 raise ValueError(f"unknown or conflicting worker group: {label}")

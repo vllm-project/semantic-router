@@ -56,6 +56,7 @@ class MuseForward:
         self.budget = load_budget(shard.plan, reserve_bytes)
         self.limit = min(limit_bytes, shard.device.total_bytes or limit_bytes)
         self.floor = workspace_bytes
+        self._admitted_live = 0
         model = shard.model
         self.workspace = MuseWorkspace.from_plan(model.config, shard.plan)
         self.dtype = model.embed_tokens.weight.dtype
@@ -217,19 +218,24 @@ class MuseForward:
         if fixed + (needed if kept else 0) + required > self.limit:
             return Refusal.LIMIT
         room = monitor.available(required) if monitor else device.free()
-        return self.budget.fits_step(
+        fits = self.budget.fits_step(
             memory,
             free_bytes=room,
             limit_bytes=self.limit,
             initialized_bytes=device.initialized,
         )
+        if fits:
+            # PREPARE and RUN are serialized. The worker cannot release a
+            # committed prefix until COMMIT. An abort has no RUN and the
+            # next successful PREPARE takes a fresh snapshot after any DROP.
+            self._admitted_live = memory.live_bytes
+        return fits
 
-    def completed(self, pending: object | None) -> None:
+    def completed(self, pending: MuseState | None) -> None:
         monitor = self.shard.device.monitor
         if monitor is not None:
-            monitor.completed(
-                pending.context.nbytes if isinstance(pending, MuseState) else 0
-            )
+            new = pending.context.nbytes if pending is not None else 0
+            monitor.completed(self._admitted_live + new)
 
     def memory(self, states: Mapping[tuple[int, int], object]) -> RankMemory:
         monitor = self.shard.device.monitor

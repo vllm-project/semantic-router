@@ -8,8 +8,6 @@ from collections.abc import Generator, Hashable, Iterator
 from dataclasses import dataclass, replace
 from functools import partial
 
-from tokenizers import Tokenizer
-
 from ...errors import PackageError
 from ...execution.coordinator import ReservationError, Work
 from ...execution.payload import RowValue
@@ -34,10 +32,11 @@ from .family import (
     PlannedExtension,
     model_info,
 )
+from .prompt import PromptEncoder
 from .runner import Read
 from .tp_codec import encode, payload_bytes, resume, validate_retry
 from .tp_readout import restore, validate_rows
-from .tp_weights import TextPackage
+from .tp_weights import TextPackage, validate_metadata
 
 
 class TextFrontend(MobiusSurface):
@@ -67,15 +66,18 @@ class TextFrontend(MobiusSurface):
         }
         if base.segments or any(p.design for p in package.extensions):
             raise PackageError("MOBIUS text TP requires a branch checkpoint")
-        controls = frozenset[str]()
-        if base.refuses_control_tokens:
-            tokenizer = Tokenizer.from_file(str(details.root / "tokenizer.json"))
-            controls = frozenset(
-                t.content for t in tokenizer.get_added_tokens_decoder().values()
-            )
         encoder = base.encoder(details.root, details.decision["codes"])
+        # The frontend reopens the tokenizer after weight planning. Checking
+        # code IDs alone would not detect changes to the input vocabulary.
+        validate_metadata(details)
         if encoder.code_ids() != list(details.decision["code_token_ids"]):
             raise PackageError("MOBIUS code token IDs differ from the tokenizer")
+        controls = frozenset[str]()
+        if base.refuses_control_tokens:
+            if not isinstance(encoder, PromptEncoder):
+                raise PackageError("expected a Muse prompt encoder")
+            tokens = encoder.tokenizer.get_added_tokens_decoder()
+            controls = frozenset(t.content for t in tokens.values())
         super().__init__(
             model_info(
                 verified,

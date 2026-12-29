@@ -21,7 +21,13 @@ DEFAULT_PORT = 8100
 # that follows on the same cores.
 ONNX_RUNTIME_SPIN_COUNT = "10000"
 DTYPES = ("auto", "float32", "bfloat16", "float16")
-TENSOR_PARALLEL_SIZES = (1, 2, 4)
+# Public placements that have passed deployment tests. Internal backends
+# can support more widths without making them available to the CLI.
+TP_WIDTHS = {"npu": (2, 4)}
+TENSOR_PARALLEL_SIZES = (
+    1,
+    *sorted({n for widths in TP_WIDTHS.values() for n in widths}),
+)
 # The batch limits of a model that leaves them to the runtime on a device
 # without a class of its own (the CPU); GPUs take theirs from
 # ``scheduler.calibration.DEVICE_CLASSES``.
@@ -199,16 +205,25 @@ class ModelConfig:
         """Validate the requested width and precision before loading a package."""
         size = self.tensor_parallel_size
         if type(size) is not int or size not in TENSOR_PARALLEL_SIZES:
-            raise ValueError("tensor_parallel_size must be an integer (1, 2 or 4)")
+            raise ValueError(
+                f"tensor_parallel_size must be an integer in {TENSOR_PARALLEL_SIZES}"
+            )
         if size == 1:
             return
         if self.engine not in ("auto", "native"):
             raise ValueError("tensor parallelism requires engine auto or native")
-        dtype = self.dtype
-        if dtype is None and defaults is not None:
-            dtype = defaults.dtype
-        if dtype not in (None, "auto", "bfloat16"):
+        args = self.engine_args(defaults or EngineArgs())
+        if args.dtype not in ("auto", "bfloat16"):
             raise ValueError("tensor parallelism requires dtype auto or bfloat16")
+        if (
+            args.batch_invariant
+            or args.enable_shared_context
+            or args.layer_yield_tokens
+        ):
+            raise ValueError(
+                "TP does not support batch_invariant, enable_shared_context "
+                "or layer_yield_tokens"
+            )
 
     def engine_args(self, defaults: EngineArgs) -> EngineArgs:
         """This model's engine arguments: its own where it sets them, else ``defaults``."""

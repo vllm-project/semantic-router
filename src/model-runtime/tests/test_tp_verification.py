@@ -141,6 +141,22 @@ def test_rounding_at_score_limit_and_choice_ties(text_model, golden):
     assert check_pair(text_model, request, reply, reply).status == "failed"
 
 
+def test_close_probabilities_must_not_flip_a_recorded_choice(text_model, golden):
+    request, reply = golden
+    domain = reply["answers"]["domain"]
+    domain.update(
+        choice="math", probabilities={"code": 0.499, "math": 0.501, "other": 0.0}
+    )
+    expected = deepcopy(reply["answers"])
+    expected["domain"].update(
+        choice="code", probabilities={"code": 0.501, "math": 0.499, "other": 0.0}
+    )
+    request["expected"] = {KEY: expected}
+    result = check_pair(text_model, request, reply, reply)
+    assert result.status == "failed" and result.reference == KEY
+    assert (result.checked, result.matched) == (3, 2)
+
+
 def test_unrecorded_npu_still_checks_drift(text_model, golden):
     request, reply = golden
     other = deepcopy(reply)

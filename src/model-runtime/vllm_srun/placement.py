@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from . import dtypes
-from .config import ModelConfig
+from .config import TP_WIDTHS, ModelConfig
 from .errors import PackageError, PlacementError, UnsupportedDeviceError
 from .plugins import registry
 from .plugins.base import Accelerator, DeviceInfo, ModelSpec
@@ -45,69 +45,87 @@ def parse_device(value: str) -> tuple[str, int | None]:
     return match["kind"], int(index) if index is not None else None
 
 
-def _tp_devices(device: str, size: int) -> tuple[int, ...]:
-    """Ordered local ordinals. Only the first member needs the npu: prefix."""
+@dataclass(frozen=True)
+class TPPlacement:
+    """One process-local replica slot, independent of rank and device ordinal.
+
+    A restart keeps this slot but gets a fresh Replica.epoch. Each device
+    index is local to its accelerator and listed in logical rank order.
+    """
+
+    replica_id: int
+    accelerator: str
+    devices: tuple[int, ...]
+
+
+def _tp_placement(index: int, device: str, size: int) -> TPPlacement:
     if not isinstance(device, str):
-        raise ValueError("device must be an ordered NPU list string")
+        raise ValueError("device must be an ordered device list string")
     parts = [part.strip().lower() for part in device.split(",")]
-    if len(parts) != size or not parts[0].startswith("npu:"):
+    kind, _, _ = parts[0].partition(":")
+    if len(parts) != size or size not in TP_WIDTHS.get(kind, ()):
         raise ValueError(f"tensor_parallel_size {size} requires {size} explicit NPUs")
-    indices = [part.removeprefix("npu:") for part in parts]
+    indices = [part.removeprefix(f"{kind}:") for part in parts]
     if any(not (part.isascii() and part.isdecimal()) for part in indices):
-        raise ValueError("expected NPU device indices in rank order, e.g. npu:3,npu:1")
+        raise ValueError("expected device indices in rank order, e.g. npu:3,npu:1")
     devices = tuple(map(int, indices))
     if len(set(devices)) != size:
-        raise ValueError("tensor parallelism requires distinct NPU devices")
-    return devices
+        raise ValueError("tensor parallelism requires distinct devices")
+    return TPPlacement(index, kind, devices)
 
 
-def _local_npu(device: str) -> int | None:
-    """Known independent accelerators cannot occupy an NPU. Aliases may."""
+def _local_device(device: str, grouped: set[str]) -> tuple[str, int] | None:
+    """Known independent accelerators cannot occupy a grouped device. Aliases may."""
     value = device.strip().lower() if isinstance(device, str) else ""
     match = DEVICE.fullmatch(value)
-    if match and match["kind"] in ("cpu", "cuda", "rocm", "xpu", "mps"):
-        return None
-    if match and match["kind"] == "npu" and match["index"] is not None:
-        return int(match["index"])
+    if match:
+        kind = match["kind"]
+        if kind in grouped:
+            if match["index"] is not None:
+                return kind, int(match["index"])
+        elif kind in ("cpu", "cuda", "rocm", "xpu", "mps", "npu"):
+            return None
     raise ValueError("an explicit, disjoint device is required alongside TP")
 
 
-def tp_targets(models: Sequence[ModelConfig]) -> dict[int, tuple[int, ...]]:
-    """Resolve all TP groups before any model can claim a device.
-
-    Preserve ordinary placement when there is no group. Otherwise the
-    remaining models must be provably disjoint from the reserved NPUs.
-    This checks intent only, without loading an accelerator in the parent.
-    """
-    groups: dict[int, tuple[int, ...]] = {}
+def tp_targets(models: Sequence[ModelConfig]) -> dict[int, TPPlacement]:
+    """Resolve ownership before loading any accelerator in the parent."""
+    groups: dict[int, TPPlacement] = {}
+    owners: dict[tuple[str, int], int] = {}
     for index, model in enumerate(models):
         try:
             model.validate_parallelism()
-            if model.tensor_parallel_size > 1:
-                groups[index] = _tp_devices(model.device, model.tensor_parallel_size)
+            size = model.tensor_parallel_size
+            if size == 1:
+                continue
+            target = _tp_placement(index, model.device, size)
         except ValueError as exc:
             raise ValueError(f"models[{index}]: {exc}") from exc
+        groups[index] = target
+        for device in target.devices:
+            kind = target.accelerator
+            other = owners.setdefault((kind, device), index)
+            if other != index:
+                raise ValueError(
+                    f"models[{index}] and models[{other}] overlap on {kind}:{device}"
+                )
     if not groups:
         return groups
 
-    owners: dict[int, int] = {}
+    # Ordinary models may share a device with one another but not a TP rank.
+    grouped = {target.accelerator for target in groups.values()}
     for index, model in enumerate(models):
-        devices = groups.get(index)
-        if devices is None:
-            try:
-                local = _local_npu(model.device)
-            except ValueError as exc:
-                raise ValueError(f"models[{index}]: {exc}") from exc
-            if local is None:
-                continue
-            devices = (local,)
-        for device in devices:
-            other = owners.setdefault(device, index)
-            # Ordinary single-device models may continue to share with each other.
-            if other != index and (index in groups or other in groups):
-                raise ValueError(
-                    f"models[{index}] and models[{other}] overlap on npu:{device}"
-                )
+        if index in groups:
+            continue
+        try:
+            local = _local_device(model.device, grouped)
+        except ValueError as exc:
+            raise ValueError(f"models[{index}]: {exc}") from exc
+        if local is not None and local in owners:
+            raise ValueError(
+                f"models[{index}] and models[{owners[local]}] overlap on "
+                f"{local[0]}:{local[1]}"
+            )
     return groups
 
 

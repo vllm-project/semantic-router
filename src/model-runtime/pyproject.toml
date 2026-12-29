@@ -111,6 +111,8 @@ files = [
   "vllm_srun/plugins",
   "vllm_srun/execution",
   "vllm_srun/parallel",
+  "vllm_srun/distributed",
+  "vllm_srun/placement.py",
   "vllm_srun/scheduler",
   "vllm_srun/config.py",
   "vllm_srun/dtypes.py",

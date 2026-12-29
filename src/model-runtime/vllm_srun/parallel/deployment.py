@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..config import TP_WIDTHS
 from ..distributed.npu import NPUDevices
 from ..engines.native.parallel.npu import NPUBackend
 from ..errors import UnsupportedArgumentError
 from ..families.mobius.family import MAX_POSITIONS
+from ..placement import TPPlacement
 from ..plugins.base import ModelFamily, VerifiedPackage
 from ..plugins.binding import GroupBinding, Reference
 from ..registry import builtin
@@ -22,17 +24,19 @@ _ASCEND = "Ascend910B2"
 def create_binding(
     family: ModelFamily,
     package: VerifiedPackage,
-    devices: tuple[int, ...],
+    target: TPPlacement,
     budget_gib: float | None,
     dtype: str,
 ) -> GroupBinding[Any, Any]:
     """Select only an exercised layout. Device discovery happens in the workers."""
+    devices = target.devices
     release = builtin.lookup("vllm-sr/mobius-1")
     if (
         release is None
         or family.name != release.family
         or package.model_sha256 != release.model_sha256
-        or len(devices) not in (2, 4)
+        or target.accelerator != "npu"
+        or len(devices) not in TP_WIDTHS["npu"]
         or dtype != "auto"
     ):
         raise UnsupportedArgumentError(
@@ -53,6 +57,7 @@ def create_binding(
         package,
         backend,
         limits=(limit,) * len(devices),
+        replica_id=target.replica_id,
         output_rank=len(devices) - 1,
         verify=verify,
         max_forward_tokens=MAX_POSITIONS,

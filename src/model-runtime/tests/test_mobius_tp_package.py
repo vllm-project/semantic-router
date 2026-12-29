@@ -6,7 +6,7 @@ import pytest
 import torch
 from safetensors.torch import load_file
 from vllm_srun.errors import PackageError
-from vllm_srun.families.mobius import tp_weights
+from vllm_srun.families.mobius import tp_steps, tp_weights
 from vllm_srun.families.mobius.family import MobiusFamily
 from vllm_srun.plugins.base import PackageRef
 from vllm_srun.registry.artifacts import safetensors_elements
@@ -103,3 +103,12 @@ def test_metadata_cannot_change_after_verification(verified):
     path.write_text("{}")
     with pytest.raises(PackageError, match="metadata changed"):
         tp_weights.describe(verified)
+
+
+def test_frontend_rechecks_tokenizer_after_weight_planning(verified):
+    package = tp_weights.describe(verified)
+    # Still valid JSON with exactly the same code IDs, but a different file.
+    with (verified.ref.root / "tokenizer.json").open("ab") as stream:
+        stream.write(b"\n")
+    with pytest.raises(PackageError, match="metadata changed"):
+        tp_steps.frontend(verified, package, 64)
