@@ -136,6 +136,8 @@ type Stat = {
 type Bar = { label: string, value: number, display: string }
 
 type NumbersProps = {
+  /* What a screen reader calls the block. */
+  label?: string
   stats: Stat[]
   chartTitle: string
   bars: Bar[]
@@ -146,7 +148,7 @@ type NumbersProps = {
 
 /* The highlights' numbers beside a latency chart drawn from the same figures: the bars share one linear scale, from 0
  * to the last tick. */
-export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: NumbersProps) {
+export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source, label = 'MOBIUS 1.0 in numbers' }: NumbersProps) {
   const chart = useRef<HTMLDivElement>(null)
   const [armed, setArmed] = useState(false)
   const [shown, setShown] = useState(false)
@@ -168,7 +170,7 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
   }, [])
 
   return (
-    <section className={clsx(styles.numbers, WIDE)} aria-label="MOBIUS 1.0 in numbers">
+    <section className={clsx(styles.numbers, WIDE)} aria-label={label}>
       <dl className={styles.stats}>
         {stats.map(stat => (
           <div className={clsx(styles.stat, stat.headline && styles.statHeadline)} key={stat.label}>

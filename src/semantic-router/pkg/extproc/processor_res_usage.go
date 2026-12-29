@@ -36,6 +36,9 @@ type responseUsageMetrics struct {
 	reasoningTokens int
 	invalid         bool
 	invalidReason   string
+	// cacheCountsAggregated marks counts summed over several calls, where an
+	// omitted cache field and a zero look the same.
+	cacheCountsAggregated bool
 }
 
 func responseUsageTotal(usage responseUsageMetrics) int {
@@ -327,7 +330,7 @@ func (r *OpenAIRouter) recordResponseCost(
 		eventFields["cost_source"] = source
 		if rates != nil {
 			eventFields["pricing_prompt_per_1m"] = pricing.PromptPer1M
-			eventFields["pricing_cached_input_per_1m"] = pricing.CachedInputPer1M
+			eventFields["pricing_cached_input_per_1m"] = effectiveCachedInputRate(pricing)
 			eventFields["pricing_cache_write_per_1m"] = effectiveCacheWriteRate(pricing)
 			eventFields["pricing_cache_write_1h_per_1m"] = effectiveCacheWrite1hRate(pricing)
 			eventFields["pricing_completion_per_1m"] = pricing.CompletionPer1M

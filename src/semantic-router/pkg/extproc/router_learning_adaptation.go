@@ -3,6 +3,7 @@ package extproc
 import (
 	"math"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -57,7 +58,7 @@ func (r *OpenAIRouter) applyRoutingSamplingAdaptation(
 		return baseAdaptationDecision(input, adaptationPolicy(mode, routerLearningActionBypass, "decision_bypass", nil))
 	}
 
-	learningCtx := r.adaptationSelectionContext(input.selCtx, input.ctx, candidateSet)
+	learningCtx := r.adaptationSelectionContext(input.selCtx, input.ctx, candidateSet, preflight.stays...)
 	if learningCtx == nil || len(learningCtx.CandidateModels) == 0 {
 		return baseAdaptationDecision(input, adaptationPolicy(mode, routerLearningActionKeepBase, "candidate_set_empty", nil))
 	}
@@ -235,15 +236,25 @@ func adaptationMode(ctx *RequestContext) string {
 	return config.DecisionAdaptationModeApply
 }
 
+// adaptationSelectionContext is selCtx with the candidates adaptation proposes
+// from. In a tool loop, which final admission keeps on its model, a candidate
+// has to hold the request's output limit too, except the models in stays.
 func (r *OpenAIRouter) adaptationSelectionContext(
 	selCtx *selection.SelectionContext,
 	ctx *RequestContext,
 	candidateSet string,
+	stays ...string,
 ) *selection.SelectionContext {
 	if selCtx == nil {
 		return nil
 	}
 	candidates := r.learningCandidateModels(selCtx, ctx, candidateSet)
+	if session := selCtx.AgenticSession; session != nil && session.ActiveToolLoop {
+		output := moveOutputLimit(ctx, contextDecision(ctx))
+		candidates = slices.DeleteFunc(candidates, func(ref config.ModelRef) bool {
+			return !slices.Contains(stays, ref.Model) && r.outputLimitOverruns(ctx, contextDecision(ctx), ref.Model, output)
+		})
+	}
 	if len(candidates) == 0 {
 		return nil
 	}

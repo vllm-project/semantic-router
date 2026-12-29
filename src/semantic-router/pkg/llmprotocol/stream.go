@@ -62,6 +62,8 @@ type Event struct {
 	// it, as Response.Reported. Model is the name the client reads, which can
 	// be the public model instead.
 	Reported ReportedIdentity
+	// Phase is the message label an item start carries, as OutputItem.Phase.
+	Phase MessagePhase
 }
 
 type StreamContext struct {

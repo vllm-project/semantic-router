@@ -87,7 +87,7 @@ config:
       strategy: priority
       # Protection reads each harness's own identity (no identity.headers),
       # per conversation, and holds an instruction's decision through its tool
-      # turns, as AutoMix runs it.
+      # turns.
       learning:
         enabled: true
         adaptation: {enabled: false}

@@ -79,7 +79,7 @@ type ModelPricing struct {
 	Currency          string   `yaml:"currency,omitempty"`
 	PromptPer1M       float64  `yaml:"prompt_per_1m,omitempty"`
 	CompletionPer1M   float64  `yaml:"completion_per_1m,omitempty"`
-	CachedInputPer1M  float64  `yaml:"cached_input_per_1m,omitempty"`
+	CachedInputPer1M  *float64 `yaml:"cached_input_per_1m,omitempty"`
 	CacheWritePer1M   *float64 `yaml:"cache_write_per_1m,omitempty"`
 	CacheWrite1hPer1M *float64 `yaml:"cache_write_1h_per_1m,omitempty"`
 }
@@ -107,6 +107,28 @@ type ModelParams struct {
 	Pricing            ModelPricing        `yaml:"pricing,omitempty"`
 	Reliability        ProviderReliability `yaml:"reliability,omitempty"`
 	ReasoningFamily    string              `yaml:"reasoning_family,omitempty"`
+	// CacheDirectives says that the model's backends read Anthropic's
+	// cache_control markers on an API that doesn't define them.
+	CacheDirectives bool `yaml:"-" json:"-"`
+	// ThoughtSignatures says that they put a thought signature in a tool call's
+	// extra_content, as Gemini does, and need it back with the call.
+	ThoughtSignatures bool `yaml:"-" json:"-"`
+	// ThinkingBlockBinding says that they take thinking.block_binding, which
+	// Anthropic's own API does. A gateway in front of a Claude can refuse a
+	// request that has it.
+	ThinkingBlockBinding bool `yaml:"-" json:"-"`
+	// DeferredTools says that they take a Messages client's deferred tools and
+	// their references as it sent them, and MidConversationChanges the tool changes
+	// in a system message and one that ends by itself as well
+	// (llmprotocol.ConversationForms). Anthropic's own API takes all of them.
+	DeferredTools          bool `yaml:"-" json:"-"`
+	MidConversationChanges bool `yaml:"-" json:"-"`
+	// ReasoningHistory is what the model's Chat Completions backends do with the
+	// reasoning of earlier replies (llmprotocol.ReasoningHistory).
+	ReasoningHistory string `yaml:"reasoning_history,omitempty"`
+	// SystemMessages is what its Chat Completions and Responses backends do with
+	// a system message that is not the first message (llmprotocol.SystemMessages).
+	SystemMessages string `yaml:"system_messages,omitempty"`
 	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
 	// empty when the card names none.
 	Publisher string `yaml:"-" json:"-"`
