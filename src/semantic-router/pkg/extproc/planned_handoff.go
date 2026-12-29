@@ -121,8 +121,8 @@ func (w *turnWork) answered(status classification.ToolResultStatus) {
 // planHandoff moves the hold of a tool turn along its decision's handoff:
 // to the handoff's model once the work is under way, and back when that model
 // is stuck. Every other turn keeps the hold it has. The model that takes the
-// turn has to serve the request, and a conversation with provider state only
-// its model reads stays where it is.
+// turn has to serve the request, with its output limit, and a conversation with
+// provider state only its model reads stays where it is.
 func (r *OpenAIRouter) planHandoff(ctx *RequestContext, owner string, facts classification.ConversationFacts, hold *toolTurnHold) {
 	decision := hold.decision
 	if decision.Handoff == nil || hold.refusal || hold.continuation || hold.harness {
@@ -155,7 +155,8 @@ func (r *OpenAIRouter) planHandoff(ctx *RequestContext, owner string, facts clas
 		return
 	}
 	held, rung, ok := r.holdOn(decision, next)
-	if !ok || !r.heldCandidateServes(ctx, held, next) {
+	if !ok || !r.heldCandidateServes(ctx, held, next) ||
+		r.outputLimitOverruns(ctx, held, next.Model, moveOutputLimit(ctx, held)) {
 		return
 	}
 	logging.ComponentEvent("extproc", "tool_loop_handoff", map[string]interface{}{

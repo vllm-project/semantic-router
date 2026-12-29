@@ -28,6 +28,10 @@ type routerLearningProtectionPreflight struct {
 	identity        routerLearningIdentity
 	config          config.RouterLearningProtectionConfig
 	policy          routerLearningPolicy
+	// stays are the models a session that protection binds may be kept on: its
+	// decision's selection, and its own unless the decision drifted. Without
+	// such a session there are none.
+	stays []string
 }
 
 func (r *OpenAIRouter) applyProtectionPreflight(input routerLearningInput) routerLearningProtectionPreflight {
@@ -73,6 +77,10 @@ func (r *OpenAIRouter) applyProtectionPreflight(input routerLearningInput) route
 	// Sampling and the switch guard must read the same scoped identity, not
 	// the session-only state populated for the base selector.
 	input.selCtx = r.protectionSelectionContext(input.selCtx, input.ctx, identity)
+	preflight.stays = []string{input.selectedModelRef.Model}
+	if session := input.selCtx.AgenticSession; session != nil && (session.HasNonPortableContext || !selectionDecisionDrift(input.selCtx)) {
+		preflight.stays = append(preflight.stays, currentLearningModel(input.selCtx))
+	}
 	samplingAllowed, reason := protectionSamplingDecision(input, mode)
 	preflight.samplingAllowed = samplingAllowed
 	action := routerLearningActionSuppressSampling
