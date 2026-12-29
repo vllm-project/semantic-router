@@ -123,14 +123,18 @@ def _source_digest(root: Path, own: tuple[Path, ...]) -> str:
         if relative and relative not in pending and not _skipped(root, relative, own):
             blobs[relative] = meta.rsplit(" ", 1)[-1]
     # Hash working-tree files as Git would, so committing them keeps the digest.
+    # Git resolves --stdin-paths from the repository top, so they go in absolute.
     # shortcut: --stdin-paths takes one path per line (git 2.34 has no -z), so a
     # path holding a newline falls back to the content digest.
     present = sorted(relative for relative in pending if (root / relative).is_file())
-    if any("\n" in relative for relative in present):
+    paths = [str(root / relative) for relative in present]
+    if any("\n" in path for path in paths):
         return directory_digest(root, own)
     if present:
         hashed = _git_output(
-            root, ["hash-object", "--stdin-paths"], stdin="\n".join(present) + "\n"
+            root,
+            ["hash-object", "--stdin-paths"],
+            stdin="".join(f"{path}\n" for path in paths),
         )
         if hashed is None:
             return directory_digest(root, own)

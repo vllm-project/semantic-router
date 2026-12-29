@@ -262,6 +262,24 @@ def test_source_digest_survives_committing_a_dirty_file(tmp_path):
     assert collect_identity(tmp_path, config).source_digest not in (frozen, removed)
 
 
+def test_source_digest_hashes_dirty_files_under_a_nested_source_root(tmp_path):
+    source_root = tmp_path / "router"
+    source_root.mkdir()
+    config = source_root / "config.yaml"
+    config.write_text("version: v0.3\n", encoding="utf-8")
+    # The same name at the repository top catches a path resolved from there.
+    (tmp_path / "router.go").write_text("package router\n", encoding="utf-8")
+    source = source_root / "router.go"
+    source.write_text("package router\n", encoding="utf-8")
+    _commit_all(tmp_path)
+    clean = collect_identity(source_root, config).source_digest
+    source.write_text("package router\n// edited\n", encoding="utf-8")
+    edited = collect_identity(source_root, config).source_digest
+    assert edited != clean
+    _commit_all(tmp_path)
+    assert collect_identity(source_root, config).source_digest == edited
+
+
 @pytest.mark.parametrize("tracked", [False, True])
 def test_source_digest_leaves_the_campaign_files_out(tmp_path, tracked):
     config = tmp_path / "config.yaml"
