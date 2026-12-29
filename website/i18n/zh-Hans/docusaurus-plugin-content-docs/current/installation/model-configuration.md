@@ -327,7 +327,7 @@ recipes:
 - **各层。**某一层省略的字段保持下一层的值，`enabled` 只在你写出它的地方设置。
 - **决策。**决策的块接受除 `circuit_breaker` 以外的所有字段，`circuit_breaker` 属于后端。
 - **候选**始终是决策中对该请求仍有资格的排名模型。没有单独的回退列表，提供方模型也没有自己的回退：同一模型的其他副本改由其重试、剔除和健康检查来尝试。
-- **推理。**候选按它自己在 `modelRefs` 中的推理设置（`use_reasoning`、`reasoning_effort`、`reasoning_mode`）发送，并像第一次尝试那样写成其后端的格式。为失败的模型设置的推理不会带给它。Router 无法准备的候选（例如被其限流拒绝的候选）会被跳过，改试下一个，并以 `fallback_candidate_skipped` 记录日志，注明原因。
+- **推理。**候选按它自己在 `modelRefs` 中的推理设置（`use_reasoning`、`reasoning_effort`、`reasoning_mode`）发送，并像第一次尝试那样写成其后端的格式。为失败的模型设置的推理不会带给它。响应头、`x-vsr-trace` 和 Router Replay 中的推理强度是该候选的，`x-vsr-warnings` 中的翻译损失也是。Router 无法准备的候选（例如被其限流拒绝的候选）会被跳过，改试下一个，并以 `fallback_candidate_skipped` 记录日志，注明原因。
 - **流式。**流式请求同样会回退，无论它带有什么 `stream_options`。在 Envoy 之后，Router 以非流式方式调用候选，再按客户端自己的 `stream_options` 把回答以流式发给客户端，因此设置了 `include_usage` 的客户端仍会最后收到用量块。在 standalone 模式下，候选以流式发送，并像第一次尝试那样向 Chat Completions 后端请求用量。
 - **应答。**没有成功就结束的回退链以最后一次尝试应答。候选的错误保留其状态码，并以客户端的协议到达客户端，因此候选的 `400` 仍是 `400`，而对超出窗口的提示的拒绝会变成 `context_length_exceeded`。最后一次尝试没有任何后端应答时，客户端收到带 `upstream_unavailable` 的 `503`，或带 `upstream_timeout` 的 `504`，不包含传输层的任何细节。
 - **长提示。**Router 的[计数](#check-prompts-against-the-context-window)超出其窗口区间的候选从不尝试。后端因长度拒绝提示后，回退链只会继续到窗口更宽的候选。两者都以 `fallback_candidate_skipped` 记录日志。在 Envoy 之后看不到第一个模型的错误响应体，因此当计数落在该模型窗口的区间内时，它的 `400` 或 `413` 视为因长度的拒绝。

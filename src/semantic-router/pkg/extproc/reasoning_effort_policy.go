@@ -228,8 +228,11 @@ func (r *OpenAIRouter) turnsThinkingOffByEffort(request llmprotocol.Request, mod
 
 // reasoningEffortSource is where the effort a request was sent with came
 // from: the client, when the request kept the client's effort or was sent the
-// effort the client set, else the route.
+// effort the client set, else the route. It is empty for a request without one.
 func reasoningEffortSource(ctx *RequestContext) string {
+	if ctx.dispatchReasoningEffort == "" {
+		return ""
+	}
 	if ctx.keptClientEffort || ctx.clientReasoningEffort != "" && ctx.dispatchReasoningEffort == ctx.clientReasoningEffort ||
 		ctx.dispatchReasoningEffort == "none" && thinkingIsOff(ctx.SemanticRequest) {
 		return "client"

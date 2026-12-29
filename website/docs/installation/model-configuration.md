@@ -622,7 +622,9 @@ layer first:
   its backend the way the first attempt's are. What was set for the model that
   failed ends with it. A candidate whose model has no
   reasoning family keeps the request's reasoning fields as they are, such as
-  Claude Code's `thinking` block, as a first attempt to that model does. A
+  Claude Code's `thinking` block, as a first attempt to that model does. The
+  effort in the reply's headers, `x-vsr-trace` and Router Replay is that of
+  the candidate, and so are the translation losses in `x-vsr-warnings`. A
   candidate the Router cannot
   prepare, such as one its rate limit refuses, is passed over for the next one
   and logged as `fallback_candidate_skipped` with the reason.
@@ -702,7 +704,8 @@ recipes:
   that refused, and the client gets that answer: a buffered reply, and in
   standalone mode a stream that ends refused before its answer starts. The
   request's history goes to that model as to any other, so thinking another
-  vendor's model signed is projected as for a fallback.
+  vendor's model signed is projected as for a fallback. It has its own
+  reasoning settings too, whether or not a fallback is enabled.
 - **An answer starts with its reasoning.** Until then the client receives
   nothing, so the Router waits no longer than the model's first thinking block
   or reasoning item, even one whose text the provider leaves out.
