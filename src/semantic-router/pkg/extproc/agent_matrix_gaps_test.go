@@ -29,8 +29,9 @@ var matrixGaps = []matrixGap{
 	{
 		title: "The model's own reasoning in a tool loop",
 		says: "Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send " +
-			"back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before.",
-		cells:  regexp.MustCompile(`^Claude Code/.*/gpt/|^Codex/.*/(claude|open)/|^OpenCode/.*/(claude|gpt)/`),
+			"back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before. " +
+			"Claude Code and OpenCode carry it where the model has [`sealed_reasoning`](protocol-compatibility#reasoning-that-the-client-carries), as here.",
+		cells:  regexp.MustCompile(`^Codex/.*/(claude|open)/`),
 		faults: regexp.MustCompile(`gets its reasoning of`),
 	},
 }

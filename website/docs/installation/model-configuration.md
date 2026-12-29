@@ -90,7 +90,9 @@ recognized capability declarations beside them.
 A model without any recognized capability declaration retains protocol-only
 compatibility. For an annotated model, a protocol that can encode a request
 does not override missing task capabilities. When no eligible decision model
-can serve the requested task, the Router returns `unsupported_capability`.
+can serve the requested task, the Router returns `unsupported_capability`. An
+image that an agent's tool brought is
+[no reason for that](protocol-compatibility#images-a-model-cant-read).
 
 ## Configure Models in the Dashboard
 

@@ -399,13 +399,19 @@ func (c *claudeRequest) block(block claudeBlock, role PieceKind) {
 				continue
 			}
 			c.only(at, object(raw), "type", "text", "source", "cache_control")
-			if inner := object(raw); text(inner["type"]) == "text" {
+			switch inner := object(raw); text(inner["type"]) {
+			case "text":
 				piece.Said += text(inner["text"])
-			} else {
+			case "image":
+				piece.Said += picture(inner)
+			default:
 				piece.Said += Ordered(inner["source"])
 			}
 		}
 		piece.Text = fmt.Sprintf("\n[result %s%s] %s", piece.ID, map[bool]string{true: ", failed"}[string(block.members["is_error"]) == "true"], piece.Said)
+	case "image":
+		piece.Said = picture(block.members)
+		piece.Text = "\n" + piece.Said
 	default:
 		piece.Said = Ordered(block.members["source"])
 		piece.Text = fmt.Sprintf("\n[%s] %s", block.kind, piece.Said)
@@ -496,6 +502,11 @@ func (Claude) oneSystem() bool { return false }
 // https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks
 func (Claude) write(x *exchange) {
 	var content []map[string]any
+	if x.Step.Redacts {
+		data := x.opaque("EmwKAhgB", 200)
+		x.seal(data, "")
+		content = append(content, map[string]any{"type": "redacted_thinking", "data": data})
+	}
 	if x.Step.Thinking != "" {
 		signature := x.opaque("EqQBCgIYAhIM", 240)
 		x.seal(signature, "")
@@ -551,6 +562,9 @@ func claudeStream(message map[string]any, content []map[string]any, stop string,
 				deltas = append(deltas, map[string]any{"type": "thinking_delta", "thinking": part})
 			}
 			deltas = append(deltas, map[string]any{"type": "signature_delta", "signature": block["signature"]})
+		case "redacted_thinking":
+			start["data"] = block["data"]
+			deltas = append(deltas, map[string]any{"type": "thinking_delta", "thinking": "", "estimated_tokens": 50})
 		case "text":
 			start["text"] = ""
 			for _, part := range halves(block["text"].(string)) {

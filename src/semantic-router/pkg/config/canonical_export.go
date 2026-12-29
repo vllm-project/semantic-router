@@ -305,6 +305,7 @@ func canonicalProviderModelFromRuntime(
 	providerModel.ReasoningHistory = params.ReasoningHistory
 	providerModel.SystemMessages = params.SystemMessages
 	providerModel.ReasoningEfforts = append([]string(nil), params.ReasoningEfforts...)
+	providerModel.SealedReasoning = append([]string(nil), params.SealedReasoning...)
 	providerModel.MaxTools = params.MaxTools
 	providerModel.PromptCache = params.PromptCache
 	if params.Catalog == "" {

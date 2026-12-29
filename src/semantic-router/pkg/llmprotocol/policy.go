@@ -143,6 +143,10 @@ type Policy struct {
 	// none. A reply that stopped for its tool calls once its output reached
 	// the limit decodes as stopped at the limit (ToolCallStopAtOutputLimit).
 	RequestOutputLimit int64
+	// SummarizedThinking says that the request whose reply this policy decodes
+	// asked a Messages backend for a summary, so that is what a thinking block
+	// holds, and not the model's own words.
+	SummarizedThinking bool
 	// AllowedLossyFields are translated with a diagnostic even under
 	// LossyReject. Entries come from OptInLossyFields.
 	AllowedLossyFields []string

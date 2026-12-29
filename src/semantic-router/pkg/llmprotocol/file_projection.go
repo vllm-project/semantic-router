@@ -11,11 +11,29 @@ import "fmt"
 // LossyFieldUnreadableFile and the selected model declares no file input, and
 // must report the returned diagnostic.
 func ProjectUnreadableFiles(request Request, target WireFormat) (Request, Diagnostics) {
+	return projectUnreadable(request, target, ContentFile, LossyFieldUnreadableFile, "files", unreadableFileNote)
+}
+
+// UnreadableImageField names, in a diagnostic, images that the selected model
+// cannot read (ProjectUnreadableImages).
+const UnreadableImageField = "content.image"
+
+// ProjectUnreadableImages replaces each image in the conversation, in a message
+// or inside a tool result, with a line that says so. Codex, OpenCode, Pi and
+// OpenClaw do the same for a model they know to read no images. The caller must
+// report the returned diagnostic.
+func ProjectUnreadableImages(request Request, target WireFormat) (Request, Diagnostics) {
+	return projectUnreadable(request, target, ContentImage, UnreadableImageField, "images", unreadableImageNote)
+}
+
+// projectUnreadable replaces every content of kind with its note. The note of a
+// content is the same in every request, so what a provider has cached stays.
+func projectUnreadable(request Request, target WireFormat, kind ContentKind, field, plural string, note func(Content) string) (Request, Diagnostics) {
 	count := 0
 	messages := make([]Message, len(request.Messages))
 	for i, message := range request.Messages {
 		var replaced int
-		message.Content, replaced = replaceFiles(message.Content)
+		message.Content, replaced = replaceContents(message.Content, kind, note)
 		messages[i] = message
 		count += replaced
 	}
@@ -24,26 +42,26 @@ func ProjectUnreadableFiles(request Request, target WireFormat) (Request, Diagno
 	}
 	projected := request
 	projected.Messages = messages
-	projected.Generation++ // The source envelope still carries the files.
+	projected.Generation++ // The source envelope still carries them.
 	return projected, Diagnostics{{
 		Source: request.Trusted.SourceFormat,
 		Target: target,
-		Field:  LossyFieldUnreadableFile,
+		Field:  field,
 		Action: DiagnosticDropped,
-		Reason: fmt.Sprintf("%d files the selected model cannot read sent as a note", count),
+		Reason: fmt.Sprintf("%d %s the selected model cannot read sent as a note", count, plural),
 	}}
 }
 
-func replaceFiles(contents []Content) ([]Content, int) {
+func replaceContents(contents []Content, kind ContentKind, note func(Content) string) ([]Content, int) {
 	count := 0
 	out := make([]Content, len(contents))
 	for i, content := range contents {
 		switch {
-		case content.Kind == ContentFile:
-			content = Content{Kind: ContentText, Text: unreadableFileNote(content), Cache: content.Cache}
+		case content.Kind == kind:
+			content = Content{Kind: ContentText, Text: note(content), Cache: content.Cache}
 			count++
 		case content.Kind == ContentToolResult && content.ToolResult != nil:
-			inner, replaced := replaceFiles(content.ToolResult.Content)
+			inner, replaced := replaceContents(content.ToolResult.Content, kind, note)
 			if replaced > 0 {
 				result := *content.ToolResult
 				result.Content = inner
@@ -68,4 +86,12 @@ func unreadableFileNote(file Content) string {
 		name = "file"
 	}
 	return fmt.Sprintf("A file (%s) was not sent because the selected model cannot read files.", name)
+}
+
+func unreadableImageNote(image Content) string {
+	kind := ""
+	if image.MediaType != "" {
+		kind = " (" + image.MediaType + ")"
+	}
+	return "[An image" + kind + " was left out here, because you cannot read images. Go on without it, and say so if you need what it shows.]"
 }

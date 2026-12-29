@@ -167,9 +167,10 @@ func TestACandidateIsAskedWithoutUnreadableReasoningToo(t *testing.T) {
 		second  int // what gpt-a answers to its second try
 		called  []string
 	}{
-		"answered":            {http.StatusBadRequest, unverifiedReasoning, http.StatusOK, []string{"gpt-a", "gpt-a"}},
-		"failed":              {http.StatusBadRequest, unverifiedReasoning, http.StatusInternalServerError, []string{"gpt-a", "gpt-a", "gpt-b", "gpt-b"}},
-		"no deployment there": {http.StatusServiceUnavailable, unpinnedReasoning, http.StatusOK, []string{"gpt-a", "gpt-a"}},
+		"answered": {http.StatusBadRequest, unverifiedReasoning, http.StatusOK, []string{"gpt-a", "gpt-a"}},
+		"failed":   {http.StatusBadRequest, unverifiedReasoning, http.StatusInternalServerError, []string{"gpt-a", "gpt-a", "gpt-b", "gpt-b"}},
+		// The ids of the items went first.
+		"no deployment there": {http.StatusServiceUnavailable, unpinnedReasoning, http.StatusOK, []string{"gpt-a", "gpt-a", "gpt-a"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agent := newLoopAgent(t, llmprotocol.OpenAIResponsesV1, withLoopModels("gpt-a", "gpt-b"),

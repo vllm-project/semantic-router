@@ -309,6 +309,12 @@ providers:
       # none the lowest. A gateway in front of DeepSeek V4 refuses medium. Needs no
       # reasoning family. Omitted, any effort goes out as it is.
       reasoning_efforts: [none, low, medium, high]
+      # The client APIs whose clients carry the model's encrypted or signed
+      # reasoning for it, so that it comes back in the next step of a tool loop.
+      # messages: Claude Code, for a GPT, in the signature of a thinking block.
+      # chat: OpenCode and Pi, for a GPT or a Claude, in reasoning_details.
+      # Omitted, none does.
+      sealed_reasoning: [messages, chat]
       # The most tools the backends accept in one request, as Gemini on
       # Vertex AI takes 512 function declarations. Auto routing passes the
       # model over for a request that declares more, and a request that
@@ -2613,8 +2619,9 @@ global:
     # in full, to every backend but those that take them so, as Anthropic's API
     # does.
     # reasoning.signature drops the signature an Anthropic backend puts on its
-    # thinking, which Chat and Responses clients cannot carry, and the one a
-    # Messages client sends back to a Chat or Responses backend. store sends a
+    # thinking, and thinking it redacted, which Chat and Responses clients
+    # cannot carry, and what of it a Messages client sends back to a Chat or
+    # Responses backend. store sends a
     # request's store: true without it to a backend that keeps no completions,
     # such as a Messages backend; store: false needs no entry. tools.web_search
     # sends a request without its web search tool, OpenAI's hosted one that

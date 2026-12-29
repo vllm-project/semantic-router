@@ -2,9 +2,14 @@ package extproc
 
 import (
 	"bytes"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/internal/agentmatrix"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 )
@@ -79,5 +84,40 @@ func TestExtProcRedactedThinkingKeepsScopeThroughResponse(t *testing.T) {
 	}
 	if bytes.Contains(replayed, []byte(`{"signature":"`)) {
 		t.Fatalf("replayed stream wrote a thinking signature instead of redacted data: %s", replayed)
+	}
+}
+
+// A part of a Claude's thinking can be redacted, in any step. The loop goes on with
+// every client, on the Claude and on the models that take over, at the first try. The
+// Claude reads all it thought in its turn where the client can carry it.
+func TestALoopOutlivesRedactedThinking(t *testing.T) {
+	for _, harness := range matrixHarnesses {
+		for _, stream := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, streamed %t", harness.name, stream), func(t *testing.T) {
+				s := newStrictSession(t, harness, matrixBackends[0], stream)
+				for _, model := range []string{"claude", "gpt", "open", "claude"} {
+					s.agent.history.instruct(s.mark + " ON " + model + ": go on.")
+					for round, calls := range []int{1, 1, 0} {
+						step := s.does(calls)
+						step.Redacts = true
+						s.session.Script(step)
+						call := s.h.exchange(t, s.agent.path, string(s.agent.body()), s.agent.headers...)
+						require.Equal(t, http.StatusOK, call.status, string(call.body))
+						requests := s.session.Take()
+						require.Len(t, requests, 1)
+						if model == "claude" && harness.name != "Codex" {
+							require.Equal(t, 2*round, agentmatrix.Thoughts(requests[0].Prompt, s.mark+" ON claude: go on."))
+						}
+						reply := s.agent.read(call.body, s.stream)
+						require.Empty(t, reply.Faults)
+						require.Equal(t, step.Text, reply.Text)
+						s.agent.history.keep(reply)
+						if calls > 0 {
+							s.agent.history.answer([]string{"alpha\n"})
+						}
+					}
+				}
+			})
+		}
 	}
 }

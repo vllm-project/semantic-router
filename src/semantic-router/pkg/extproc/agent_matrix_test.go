@@ -62,23 +62,29 @@ type matrixBackend struct {
 	paced bool
 }
 
+// blind reports a provider whose model reads no pictures.
+func (backend matrixBackend) blind() bool {
+	chat, ok := backend.family.(agentmatrix.Chat)
+	return ok && chat.Blind
+}
+
 var matrixBackends = []matrixBackend{
 	{
 		"claude", "Claude",
 		agentmatrix.Claude{},
 		"api_format: messages, prompt_cache: {automatic: true}, reasoning: {family: claude-effort-adaptive}, " +
-			"capabilities: [chat, tools, reasoning, reasoning_continuity, mid_conversation_effort]", "anthropic", true,
+			"capabilities: [chat, tools, reasoning, reasoning_continuity, mid_conversation_effort], sealed_reasoning: [chat]", "anthropic", true,
 	},
 	{
 		"gpt", "GPT (Responses)",
-		agentmatrix.Responses{},
+		agentmatrix.Responses{Pins: true},
 		"api_format: responses, reasoning: {family: gpt-6-astra}, reasoning_efforts: [low, medium, high, xhigh, max], " +
-			"capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools, mid_conversation_effort]", "openai", true,
+			"capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools, mid_conversation_effort], sealed_reasoning: [messages, chat]", "openai", true,
 	},
 	{"gpt-chat", "GPT (Chat)", agentmatrix.OpenAIChat(), "api_format: openai", "openai", false},
 	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini", false},
 	{"gemini-id", "Gemini behind a gateway", agentmatrix.Gemini(agentmatrix.SignedID), "api_format: openai", "openai-compatible", false},
-	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai, reasoning_efforts: [none, low, high, max]", "deepseek", false},
+	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai, capabilities: [chat, tools, reasoning], reasoning_efforts: [none, low, high, max]", "deepseek", false},
 	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai, system_messages: anywhere, reasoning_efforts: [low, medium, high]", "mistral", false},
 }
 
@@ -86,7 +92,7 @@ var matrixBackends = []matrixBackend{
 // session: a model cannot read the reasoning of a sibling either.
 var matrixSiblings = []matrixBackend{
 	{"other-claude", "another Claude", agentmatrix.Claude{}, matrixBackends[0].settings, "anthropic", true},
-	{"other-gpt", "another GPT", agentmatrix.Responses{}, matrixBackends[1].settings, "openai", true},
+	{"other-gpt", "another GPT", agentmatrix.Responses{Pins: true}, matrixBackends[1].settings, "openai", true},
 }
 
 func matrixDocument(address string) string {
@@ -97,8 +103,13 @@ func matrixDocument(address string) string {
 			name, name, model, effort)
 	}
 	for _, backend := range slices.Concat(matrixBackends, matrixSiblings) {
+		// A model that says what it can has to say that it reads pictures.
+		settings := backend.settings
+		if !backend.blind() {
+			settings = strings.Replace(settings, "[chat, tools,", "[chat, tools, vision,", 1)
+		}
 		fmt.Fprintf(&models, "    - {name: %s, %s, backend_refs: [{name: fake-%s, endpoint: %q, protocol: http, provider: %s}]}\n",
-			backend.model, backend.settings, backend.model, address, backend.provider)
+			backend.model, settings, backend.model, address, backend.provider)
 		if !backend.paced {
 			decide(backend.model, backend.model, "")
 			continue
@@ -157,6 +168,19 @@ var matrixEvents = []matrixEvent{
 			cell.agent.shell = cell.agent.search
 			cell.loop(t, cell.backend, 1)
 			cell.loop(t, cell.backend, 1) // which calls it
+		},
+	},
+	{
+		// The harness sends it again with every later request.
+		name: "a tool brings a picture",
+		between: func(cell *matrixCell) {
+			if cell.replies == 2 {
+				cell.agent.history.picture()
+			}
+		},
+		run: func(t *testing.T, cell *matrixCell) {
+			cell.loop(t, cell.backend, 1)
+			cell.loop(t, cell.backend, 1)
 		},
 	},
 	{
@@ -262,6 +286,7 @@ func TestAgentMatrix(t *testing.T) {
 			t.Run(place.String(), func(t *testing.T) {
 				t.Parallel()
 				cell := newMatrixCell(t, place, number, recordings, providers)
+				cell.session.Quiet() // so that somebody has to ask for what the person sees
 				cell.exchange = func(t *testing.T, body []byte) servedCall {
 					call := h.exchange(t, cell.agent.path, string(body), cell.agent.headers...)
 					call.record, _ = h.router.findRouterReplayRecord(call.header.Get("x-vsr-replay-id"))
@@ -282,7 +307,8 @@ func TestAgentMatrixWithoutTheRouter(t *testing.T) {
 	recordings := loadHarnessRecordings(t)
 	speaks := map[string][]string{"Claude Code": {"claude"}, "Codex": {"gpt"}, "OpenCode": {"gpt-chat", "gemini-id", "gemini", "open"}}
 	for number, place := range matrixPlaces() {
-		if place.event.handover || !slices.Contains(speaks[place.harness.name], place.backend.model) {
+		if place.event.handover || !slices.Contains(speaks[place.harness.name], place.backend.model) ||
+			place.event.name == "a tool brings a picture" && place.backend.blind() {
 			continue
 		}
 		t.Run(place.String(), func(t *testing.T) {

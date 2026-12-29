@@ -456,6 +456,11 @@ func validateCanonicalProviderModelMetadata(model CanonicalProviderModel) error 
 				model.Name, effort, strings.Join(llmprotocol.ReasoningEfforts(), ", "))
 		}
 	}
+	for _, client := range model.SealedReasoning {
+		if !slices.Contains(SealedReasoningClients(), client) {
+			return fmt.Errorf("providers.models[%s].sealed_reasoning: %q is none of %s", model.Name, client, strings.Join(SealedReasoningClients(), ", "))
+		}
+	}
 	if model.MaxTools < 0 {
 		return fmt.Errorf("providers.models[%s].max_tools must not be negative, got %d", model.Name, model.MaxTools)
 	}
