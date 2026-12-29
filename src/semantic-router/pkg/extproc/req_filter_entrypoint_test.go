@@ -739,13 +739,13 @@ func TestResolveEntrypointWeightedSticky(t *testing.T) {
 		}
 	}
 
-	// Responses API turn 1 (standalone) and follow-up turns (lineage) share one
-	// sticky key so a previous_response_id chain never changes recipe after turn 1.
+	// Responses API turn 1 and follow-up turns both use sessionTrackingLineagePrefix
+	// with the chain root's response ID so a previous_response_id chain stays sticky.
 	seenRecipes := map[config.RecipeName]int{}
 	for i := 0; i < 200; i++ {
 		respID := fmt.Sprintf("resp-chain-%d", i)
 		turn1 := &RequestContext{
-			SessionID:         sessionTrackingStandalonePrefix + respID,
+			SessionID:         sessionTrackingLineagePrefix + respID,
 			SessionProvenance: SessionProvenanceResponseAPI,
 		}
 		router.resolveEntrypointForRequest("vllm-sr/auto", turn1)
@@ -791,7 +791,7 @@ func TestResolveEntrypointWeightedRandomAndLooperHopNoReroll(t *testing.T) {
 
 	// Stateless and untrusted derived fingerprints (request_id, identical message_hash,
 	// and anthropic_prompt_cache) split randomly ~80/20 instead of collapsing into a
-	// single sticky bucket; distinct standalone Responses API requests also split ~80/20.
+	// single sticky bucket; distinct first-turn Responses API requests also split ~80/20.
 	for _, tc := range []struct {
 		name       string
 		sessionID  func(int) string
@@ -800,7 +800,7 @@ func TestResolveEntrypointWeightedRandomAndLooperHopNoReroll(t *testing.T) {
 		{"request_id", func(int) string { return "req-same" }, SessionProvenanceRequestID},
 		{"message_hash", func(int) string { return "msghash:identical-prompt" }, SessionProvenanceMessageHash},
 		{"anthropic_prompt_cache", func(int) string { return "anth:identical-cache" }, SessionProvenanceAnthropicPromptCache},
-		{"response_api_standalone", func(i int) string { return fmt.Sprintf("%sresp-%d", sessionTrackingStandalonePrefix, i) }, SessionProvenanceResponseAPI},
+		{"response_api_first_turn", func(i int) string { return fmt.Sprintf("%sresp-%d", sessionTrackingLineagePrefix, i) }, SessionProvenanceResponseAPI},
 	} {
 		counts := map[config.RecipeName]int{}
 		const trials = 1000
