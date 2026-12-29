@@ -196,6 +196,11 @@ func applyBindingMetadata(
 ) (string, error) {
 	binding := effective.Binding
 	providerID := effective.Provider.Definition.ID
+	for _, capability := range effective.Provider.Definition.UnsupportedCapabilities {
+		if !slices.Contains(params.UnsupportedCapabilities, capability) {
+			params.UnsupportedCapabilities = append(params.UnsupportedCapabilities, capability)
+		}
+	}
 	params.ExternalModelIDs[providerID] = binding.ModelID
 	if params.HubRepo == "" && effective.Provider.Definition.SupportTier == selfHostedSupportTier {
 		params.HubRepo = hubRepoID(binding.ModelID)

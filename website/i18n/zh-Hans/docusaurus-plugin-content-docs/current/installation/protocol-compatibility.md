@@ -432,7 +432,7 @@ global:
 
 ### 后端丢弃的 developer 消息 {#developer-messages-a-backend-drops}
 
-OpenAI 把 `developer` 消息读作指令，与 `system` 消息一样。Chat Completions 客户端以 `developer` 角色发送指令，Responses 请求的 `instructions` 及其 `developer` 输入条目会以 developer 消息的形式到达 Chat 后端。vLLM 所遵循的 DeepSeek V4 编码则把 developer 消息当作单独的轮次：当模型进行思考且请求没有工具时，它会丢弃最后一条用户消息之前的所有 developer 消息，因此模型永远看不到这些指令。请在此类模型的 `unsupported_capabilities` 中列出 `developer_role`：
+OpenAI 把 `developer` 消息读作指令，与 `system` 消息一样。Chat Completions 客户端以 `developer` 角色发送指令，Responses 请求的 `instructions` 及其 `developer` 输入条目会以 developer 消息的形式到达 Chat 后端。vLLM 所遵循的 DeepSeek V4 编码则把 developer 消息当作单独的轮次：当模型进行思考且请求没有工具时，它会丢弃最后一条用户消息之前的所有 developer 消息，因此模型永远看不到这些指令。Mistral 的 API 不接受该角色，因此 `provider: mistral` 会自动设置 `developer_role`。对于其他模型，请在其 `unsupported_capabilities` 中列出它：
 
 ```yaml
 providers:

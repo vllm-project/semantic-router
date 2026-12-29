@@ -871,8 +871,9 @@ request's `instructions`, and its `developer` input items, reach a Chat backend
 as developer messages. DeepSeek V4's encoding, which vLLM follows, treats a
 developer message as a turn of its own instead: when the model thinks and the
 request has no tools, it drops every developer message before the last user
-message, so the model never sees those instructions. List `developer_role` in
-such a model's `unsupported_capabilities`:
+message, so the model never sees those instructions. Mistral's API
+refuses the role, so `provider: mistral` sets `developer_role` by itself. For
+other models, list it in `unsupported_capabilities`:
 
 ```yaml
 providers:
