@@ -3,6 +3,8 @@ package dynamo
 import (
 	"fmt"
 	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 )
 
 const twoWorkers = `dynamo_frontend_model_ready{model="m"} 1
@@ -16,41 +18,61 @@ dynamo_frontend_worker_active_requests{worker_id="a",worker_type="aggregated",dp
 dynamo_frontend_worker_active_requests{worker_id="b",worker_type="aggregated",dp_rank="0",request_phase="prefill"} 0
 `
 
-func TestDynamoLoadAndQueueUseCompleteBookings(t *testing.T) {
+func TestDynamoLoadUsesCompleteBookings(t *testing.T) {
 	partial := snapshotFrom(t, &Dynamo{}, twoWorkers).Models["m"]
 	if partial.Load != 6 || partial.Pressure.QueuedRequests != nil {
 		t.Fatalf("partial bookings replaced frontend load or inferred a queue: %+v", partial)
 	}
 	const complete = twoWorkers + `dynamo_frontend_worker_active_requests{worker_id="b",worker_type="aggregated",dp_rank="0",request_phase="decode"} 2
 `
-	// Five bookings overlap the twelve active requests. At most five of the
-	// six requests awaiting a first token are still unbooked.
+	// Five bookings overlap the twelve active requests.
 	got := snapshotFrom(t, &Dynamo{}, complete).Models["m"]
 	if got.Inflight != 12 || got.HealthyReplicas != 2 || got.Load != 2.5 {
 		t.Fatalf("wrong booking load: %+v", got)
 	}
-	if q := got.Pressure.QueuedRequests; q == nil || *q != 3 {
-		t.Fatal("expected ceil(min(12-5, 6-1)/2) queued requests per worker")
+	if got.Pressure.QueuedRequests != nil {
+		t.Fatal("missing scheduler queue was treated as observed")
 	}
 	got = snapshotFrom(t, &Dynamo{}, complete+`dynamo_frontend_router_queue_pending_requests{model="m",worker_type="aggregated",policy_class="default"} 4
 dynamo_frontend_router_queue_pending_requests{model="m",worker_type="aggregated",policy_class="priority"} 3
 `).Models["m"]
 	if q := got.Pressure.QueuedRequests; q == nil || *q != 4 {
-		t.Fatal("expected ceil(max(4+3, 5)/2) with overlapping queues")
+		t.Fatal("expected ceil((4+3)/2) with overlapping queues")
+	}
+}
+
+func TestDynamoPreprocessingIsNotSchedulerBacklog(t *testing.T) {
+	const body = readyPool + `dynamo_frontend_active_requests{model="m"} 8
+dynamo_frontend_awaiting_first_token_requests{model="m"} 8
+dynamo_frontend_queued_requests{model="m"} 8
+dynamo_frontend_router_worker_state{model="m",router_worker_id="a",state="available",worker_type="aggregated"} 1
+dynamo_frontend_worker_active_requests{worker_id="a",worker_type="aggregated",dp_rank="0",request_phase="prefill"} 0
+dynamo_frontend_worker_active_requests{worker_id="a",worker_type="aggregated",dp_rank="0",request_phase="decode"} 0
+`
+	for _, pending := range []uint64{0, 8} {
+		gauge := fmt.Sprintf(`dynamo_frontend_router_queue_pending_requests{model="m",worker_type="aggregated",policy_class="default"} %d`, pending)
+		m := snapshotFrom(t, &Dynamo{}, body+gauge).Models["m"]
+		q := m.Pressure.QueuedRequests
+		if m.Inflight != 8 || q == nil || *q != pending || runtimemetrics.QueueHot(q, []uint64{pending, 0}) != (pending == 8) {
+			t.Fatalf("unexpected admission evidence for %d pending: %+v", pending, m)
+		}
 	}
 }
 
 func TestDynamoPressureUsesBusiestLiveRank(t *testing.T) {
 	got := snapshotFrom(t, &Dynamo{}, twoWorkers+`dynamo_frontend_model_total_kv_blocks{model="m"} 100
 dynamo_frontend_model_kv_cache_block_size{model="m"} 64
-dynamo_frontend_worker_active_decode_blocks{worker_id="a",worker_type="aggregated",dp_rank="0"} 20
-dynamo_frontend_worker_active_decode_blocks{worker_id="b",worker_type="aggregated",dp_rank="0"} 75
+dynamo_frontend_worker_active_decode_blocks{worker_id="a",worker_type="aggregated",dp_rank="0"} 10
+dynamo_frontend_worker_active_decode_blocks{worker_id="b",worker_type="aggregated",dp_rank="0"} 80
 dynamo_frontend_worker_active_decode_blocks{worker_id="gone",worker_type="aggregated",dp_rank="0"} 99
 dynamo_frontend_router_queue_pending_requests{model="m",worker_type="aggregated",policy_class="default"} 0
 `)
 	p := got.Models["m"].Pressure
-	if p.KVUsage == nil || *p.KVUsage != 0.75 || p.HeadroomTokens == nil || *p.HeadroomTokens != 1600 {
-		t.Fatal("expected 75% usage and 25 free blocks of 64 tokens")
+	if p.KVUsage == nil || *p.KVUsage != 0.8 || p.HeadroomTokens == nil || *p.HeadroomTokens != 1280 {
+		t.Fatal("expected 80% usage and 20 free blocks of 64 tokens")
+	}
+	if verdict, reason := runtimemetrics.Admit(runtimemetrics.Demand{TokensNeeded: 512}, p); verdict != runtimemetrics.Infeasible || reason != "kv" {
+		t.Fatalf("expected conservative KV admission, got %v (%s)", verdict, reason)
 	}
 	if p.QueuedRequests == nil || *p.QueuedRequests != 0 {
 		t.Fatal("measured empty queue was lost")
@@ -69,7 +91,7 @@ dynamo_frontend_router_queue_pending_requests{model="m",worker_type="aggregated"
 `
 	got := snapshotFrom(t, &Dynamo{}, body).Models["m"]
 	if got.HealthyReplicas != 1 || got.Load != 3 || got.Inflight != 5 ||
-		got.Pressure.QueuedRequests == nil || *got.Pressure.QueuedRequests != 2 {
+		got.Pressure.QueuedRequests == nil || *got.Pressure.QueuedRequests != 1 {
 		t.Fatalf("counted active prefills or double-counted the pending queue: %+v", got)
 	}
 }

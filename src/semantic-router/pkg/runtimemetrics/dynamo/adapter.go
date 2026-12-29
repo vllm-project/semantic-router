@@ -114,18 +114,22 @@ func (f *Dynamo) snapshot(data *scrape, observed time.Time) (runtimemetrics.Snap
 	defer f.mu.Unlock()
 	for name, p := range data.pools {
 		// Membership disappears on withdrawal. Traffic counters may survive it.
-		if !p.inventory {
+		if len(p.groups) == 0 {
 			if p.values[ready] == 1 && !p.otherRoles {
 				return runtimemetrics.Snapshot{}, fmt.Errorf("dynamo missing worker inventory")
 			}
 			continue
 		}
+		// Counts alone are usable. Once worker identities are reported,
+		// validate each group before joining bookings to the model.
+		for _, group := range p.groups {
+			if group.available == nil || (len(p.ids) > 0 && group.members != *group.available) {
+				return runtimemetrics.Snapshot{}, fmt.Errorf("dynamo inconsistent worker inventory")
+			}
+		}
 		if p.values[ready] != 1 || p.available == 0 {
 			result.Models[name] = runtimemetrics.Model{Inflight: p.values[active]}
 			continue
-		}
-		if len(p.ids) > 0 && len(p.ids) != p.available {
-			return runtimemetrics.Snapshot{}, fmt.Errorf("dynamo inconsistent worker inventory")
 		}
 		ranks, err := p.diagnostics(data.workers)
 		if err != nil {

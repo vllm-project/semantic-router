@@ -192,3 +192,41 @@ dynamo_frontend_router_worker_state{model="m",router_worker_id="b",state="availa
 		}
 	}
 }
+
+func TestDynamoMultipleTargetGroups(t *testing.T) {
+	const body = readyPool + `dynamo_frontend_active_requests{model="m"} 1
+dynamo_frontend_model_ready{model="other"} 1
+dynamo_frontend_active_requests{model="other"} 6
+`
+	const group = `dynamo_frontend_router_workers{model="other",worker_type="decode",state="available",target_namespace="%s",target_component="%s",target_endpoint="%s"} 1
+`
+	groups := fmt.Sprintf(group, "blue", "backend", "generate") + fmt.Sprintf(group, "green", "backend", "generate") +
+		fmt.Sprintf(group, "blue", "second", "generate") + fmt.Sprintf(group, "blue", "backend", "chat")
+	got := snapshotFrom(t, &Dynamo{}, body+groups)
+	if got.Models["m"].HealthyReplicas != 1 || got.Models["other"].HealthyReplicas != 4 || got.Models["other"].Load != 1.5 {
+		t.Fatalf("wrong group aggregation: %+v", got.Models)
+	}
+	if _, err := decodeWorkers([]byte(body + groups + groups)); err == nil {
+		t.Fatal("accepted duplicate inventory for the same target")
+	}
+}
+
+func TestDynamoMembershipMustMatchEachTarget(t *testing.T) {
+	const body = `dynamo_frontend_model_ready{model="m"} 1
+dynamo_frontend_active_requests{model="m"} 4
+dynamo_frontend_router_workers{model="m",state="available",worker_type="decode",target_namespace="blue"} 1
+dynamo_frontend_router_workers{model="m",state="available",worker_type="decode",target_namespace="green"} 1
+dynamo_frontend_router_worker_state{model="m",state="available",worker_type="decode",target_namespace="blue",router_worker_id="a"} 1
+dynamo_frontend_router_worker_state{model="m",state="available",worker_type="decode",target_namespace="%s",router_worker_id="b"} 1
+`
+	if got := snapshotFrom(t, &Dynamo{}, fmt.Sprintf(body, "green")).Models["m"]; got.HealthyReplicas != 2 || got.Load != 2 {
+		t.Fatalf("wrong membership: %+v", got)
+	}
+	data, err := decodeWorkers([]byte(fmt.Sprintf(body, "blue")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Dynamo{}).snapshot(data, time.Now()); err == nil {
+		t.Fatal("mismatched groups passed with matching total count")
+	}
+}

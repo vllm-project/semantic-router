@@ -10,9 +10,9 @@ import (
 )
 
 type observations struct {
-	rows            []runtimemetrics.Rank
-	booked, prefill int
-	complete        bool
+	rows     []runtimemetrics.Rank
+	booked   int
+	complete bool
 }
 
 // Join by worker ID first. A DP rank belongs to one worker, not a replica.
@@ -32,7 +32,6 @@ func (p *pool) diagnostics(workers rankMetrics) (observations, error) {
 					return observations{}, errInvalidMetrics
 				}
 				obs.booked += count
-				obs.prefill += *r.prefill
 				booked := uint64(count)
 				row.RouterInFlightRequests = &booked
 			}

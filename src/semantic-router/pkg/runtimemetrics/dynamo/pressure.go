@@ -10,6 +10,8 @@ const minCacheSamples = 3
 
 func (p *pool) pressureOf(ranks observations) (runtimemetrics.Pressure, error) {
 	var pressure runtimemetrics.Pressure
+	// Match the shared Pressure contract: SR cannot pin the request to a
+	// specific rank, so a less busy peer cannot offset a near-full rank.
 	for _, r := range ranks.rows {
 		if r.KVUsageRatio != nil && (pressure.KVUsage == nil || *r.KVUsageRatio > *pressure.KVUsage) {
 			pressure.KVUsage = r.KVUsageRatio
@@ -18,31 +20,23 @@ func (p *pool) pressureOf(ranks observations) (runtimemetrics.Pressure, error) {
 			pressure.HeadroomTokens = r.HeadroomTokens
 		}
 	}
-	queue, err := p.queueDepth(ranks)
+	queue, err := p.queueDepth()
 	pressure.QueuedRequests = queue
 	return pressure, err
 }
 
-// Pending classes are disjoint. HTTP waiters include pending requests and
-// active prefills, so only use unbooked demand as a lower bound on the queue.
-func (p *pool) queueDepth(obs observations) (*uint64, error) {
+// Only scheduler pending gauges measure backlog. HTTP waiters also include
+// tokenization and prefill, even when no requests are queued.
+func (p *pool) queueDepth() (*uint64, error) {
+	if len(p.queued) == 0 {
+		return nil, nil
+	}
 	var depth int
 	for _, count := range p.queued {
 		if count > math.MaxInt-depth {
 			return nil, errInvalidMetrics
 		}
 		depth += count
-	}
-	waiting, ok := p.values[awaiting]
-	if !ok {
-		waiting, ok = p.values[httpQueue]
-	}
-	if ok && obs.complete {
-		unassigned := p.values[active] - obs.booked
-		beforePrefill := waiting - obs.prefill
-		depth = max(depth, min(unassigned, beforePrefill))
-	} else if len(p.queued) == 0 {
-		return nil, nil
 	}
 	// The shared queue has no rank labels. Estimate the busiest worker's
 	// minimum backlog without assigning the same requests to every rank.

@@ -18,7 +18,6 @@ const (
 	ready       = "model_ready"
 	active      = "active_requests"
 	awaiting    = "awaiting_first_token_requests"
-	httpQueue   = "queued_requests"
 	inputTotal  = "input_tokens_total"
 	totalBlocks = "model_total_kv_blocks"
 	blockSize   = "model_kv_cache_block_size"
@@ -46,12 +45,28 @@ type scrape struct {
 	hasReady bool
 }
 
+// Inventory is scoped to a model and target group. A rollout can expose
+// several groups for the same served model in a single frontend scrape.
+type targetGroup struct {
+	namespace, component, endpoint, workerType string
+}
+
+type groupInventory struct {
+	available *int
+	members   int
+}
+
+type queueKey struct {
+	workerType, policyClass string
+}
+
 type pool struct {
-	values                map[string]int
-	inventory, otherRoles bool
-	available             int
-	ids                   []string
-	queued                map[string]int
+	values     map[string]int
+	groups     map[targetGroup]*groupInventory
+	otherRoles bool
+	available  int
+	ids        []string
+	queued     map[queueKey]int
 }
 
 type rank struct {
@@ -73,7 +88,7 @@ func decodeWorkers(body []byte) (*scrape, error) {
 			return nil, errInvalidMetrics
 		}
 		switch string(line[len(prefix):i]) {
-		case ready, active, awaiting, httpQueue, inputTotal, totalBlocks, blockSize, inventory, membership,
+		case ready, active, awaiting, inputTotal, totalBlocks, blockSize, inventory, membership,
 			requests, blocks, pending, started, hitSum, hitCount, promptSum, promptCount:
 			samples.Write(line)
 			samples.WriteByte('\n')
@@ -132,7 +147,7 @@ func (d *scrape) add(key string, m *dto.Metric) error {
 	}
 	p := d.pools[name]
 	if p == nil {
-		p = &pool{values: make(map[string]int), queued: make(map[string]int)}
+		p = &pool{values: make(map[string]int), groups: make(map[targetGroup]*groupInventory), queued: make(map[queueKey]int)}
 		d.pools[name] = p
 	}
 	switch key {
@@ -142,7 +157,7 @@ func (d *scrape) add(key string, m *dto.Metric) error {
 		if !isPoolWorker(labels["worker_type"]) {
 			return nil
 		}
-		class := labels["policy_class"]
+		class := queueKey{labels["worker_type"], labels["policy_class"]}
 		if _, ok := p.queued[class]; ok {
 			return errInvalidMetrics
 		}
@@ -203,18 +218,25 @@ func (d *scrape) addInventory(p *pool, key string, labels map[string]string, n i
 	if labels["state"] != "available" {
 		return nil
 	}
+	target := targetGroup{labels["target_namespace"], labels["target_component"], labels["target_endpoint"], labels["worker_type"]}
+	group := p.groups[target]
+	if group == nil {
+		group = &groupInventory{}
+		p.groups[target] = group
+	}
 	if key == inventory {
-		if p.inventory {
+		if group.available != nil || n > math.MaxInt-p.available {
 			return errInvalidMetrics
 		}
-		p.inventory = true
-		p.available = n
+		group.available = &n
+		p.available += n
 		return nil
 	}
 	id := labels["router_worker_id"]
 	if id == "" || n != 1 || d.owners[id] != "" {
 		return errInvalidMetrics
 	}
+	group.members++
 	d.owners[id] = labels["model"]
 	p.ids = append(p.ids, id)
 	return nil
