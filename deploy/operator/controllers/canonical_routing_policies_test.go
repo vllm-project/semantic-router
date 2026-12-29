@@ -9,7 +9,7 @@ import (
 )
 
 func TestCanonicalRecipePolicyOverrides(t *testing.T) {
-	raw := &apiextensionsv1.JSON{Raw: []byte(`[{"name":"default","candidate_requirements":{"capabilities":"declared","context":"known_limits"}}]`)}
+	raw := &apiextensionsv1.JSON{Raw: []byte(`[{"name":"default","session_namespace":"assistant","candidate_requirements":{"capabilities":"declared","context":"known_limits"}}]`)}
 	global := routerconfig.DefaultCanonicalGlobal()
 	canonical := &routerconfig.CanonicalConfig{Global: &global}
 	canonical.Global.Plugins = []routerconfig.DecisionPlugin{{Type: routerconfig.DecisionPluginRouterReplay}}
@@ -18,6 +18,9 @@ func TestCanonicalRecipePolicyOverrides(t *testing.T) {
 	}
 	if defaultRecipe(canonical).CandidateRequirements == nil || defaultRecipe(canonical).CandidateRequirements.Context != routerconfig.CandidateContextKnownLimits {
 		t.Fatal("operator lost recipe policy")
+	}
+	if defaultRecipe(canonical).SessionNamespace != "assistant" {
+		t.Fatal("operator lost the recipe's session_namespace")
 	}
 	raw.Raw[0] = '!'
 	if defaultRecipe(canonical).CandidateRequirements.Context != routerconfig.CandidateContextKnownLimits {
