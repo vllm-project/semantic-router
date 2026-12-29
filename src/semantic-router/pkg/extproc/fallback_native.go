@@ -89,6 +89,9 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if again := cmp.Or(f.withoutRefusedThinking(outcome), f.withoutRefusedReasoning(outcome)); again != nil {
 		return routing.FallbackStep{Call: again, Again: true}, nil
 	}
+	if again := f.withoutRefusedName(outcome); again != nil {
+		return routing.FallbackStep{Call: again, Again: true}, nil
+	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
 	orch := r.fallbackOrchestratorForContext(ctx)

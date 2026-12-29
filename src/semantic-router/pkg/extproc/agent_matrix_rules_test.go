@@ -3,8 +3,11 @@ package extproc
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/internal/agentmatrix"
 )
@@ -40,6 +43,7 @@ type matrixCell struct {
 	// which effort, and the user's words that began it.
 	model, decision, effort, words string
 
+	name    string                         // the session's in the providers' caches
 	before  map[string]agentmatrix.Request // the last request each model got
 	thought map[string]int                 // replies of the turn whose reasoning the model wants back
 	replies int
@@ -114,6 +118,7 @@ func (cell *matrixCell) step(t *testing.T, does agentmatrix.Step, inLoop bool) {
 	cell.checkReply(does, call, got)
 	cell.checkHold(call, got, inLoop)
 	cell.checkCache(got)
+	cell.checkName(got)
 }
 
 // checkRequest looks at what reached the provider: all the client said and
@@ -191,6 +196,19 @@ func (cell *matrixCell) checkHold(call servedCall, got agentmatrix.Request, inLo
 	if inLoop && protectionReason(call) != toolTurnHoldReason {
 		cell.fault(matrixHeld, "the step was decided anew: %q", protectionReason(call))
 	}
+}
+
+// checkName looks at whether a provider can keep the session's calls together:
+// where its API has a place for a name, all of them have the same.
+func (cell *matrixCell) checkName(got agentmatrix.Request) {
+	name := gjson.GetBytes(got.Body, promptCacheKeyField).Str
+	if cell.direct || got.Model == "gemini" || name == "" && slices.Contains([]string{"claude", "other-claude"}, got.Model) {
+		return
+	}
+	if name == "" || cell.name != "" && cell.name != name {
+		cell.fault(matrixCached, "the session's name in the provider's cache is %q, and was %q", name, cell.name)
+	}
+	cell.name = name
 }
 
 // checkCache looks at the prompt: it begins with that of the model's step
