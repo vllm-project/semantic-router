@@ -458,9 +458,10 @@ type RequestContext struct {
 	clientReasoningEffort string
 	// clientReasoningDisplay is what it wants to see of the model's thinking.
 	clientReasoningDisplay string
-	// clientThinks says that a Messages client asked for thinking, whatever its
-	// decision makes of that.
-	clientThinks     bool
+	// clientCarries says that the client asked for what it returns to its model:
+	// thinking on the Messages API, whatever the decision makes of that, and
+	// encrypted reasoning on the Responses API.
+	clientCarries    bool
 	keptClientEffort bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.

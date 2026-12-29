@@ -309,12 +309,12 @@ providers:
       # none the lowest. A gateway in front of DeepSeek V4 refuses medium. Needs no
       # reasoning family. Omitted, any effort goes out as it is.
       reasoning_efforts: [none, low, medium, high]
-      # The client APIs whose clients carry the model's encrypted or signed
-      # reasoning for it, so that it comes back in the next step of a tool loop.
-      # messages: Claude Code, for a GPT, in the signature of a thinking block.
-      # chat: OpenCode and Pi, for a GPT or a Claude, in reasoning_details.
-      # Omitted, none does.
-      sealed_reasoning: [messages, chat]
+      # The client APIs whose clients carry the model's reasoning for it, so that
+      # it comes back in the next step of a tool loop. messages: Claude Code, for a
+      # GPT, in the signature of a thinking block. chat: OpenCode and Pi, for a GPT
+      # or a Claude, in reasoning_details. responses: Codex, for a Claude or an open
+      # model, in the encrypted_content of a reasoning item. Omitted, none does.
+      sealed_reasoning: [messages, chat, responses]
       # The most tools the backends accept in one request, as Gemini on
       # Vertex AI takes 512 function declarations. Auto routing passes the
       # model over for a request that declares more, and a request that

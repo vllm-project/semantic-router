@@ -66,6 +66,10 @@ func (r *OpenAIRouter) projectResponsesReasoningForBackend(ctx *RequestContext, 
 			request.Generation++
 		}
 	}
+	if request.IncludeEncryptedReasoning && target != llmprotocol.OpenAIResponsesV1 && r.sealsReasoning(ctx, model) {
+		request.IncludeEncryptedReasoning = false // The Router answers that itself.
+		request.Generation++
+	}
 	return llmprotocol.ProjectResponsesReasoning(request, target, receives)
 }
 

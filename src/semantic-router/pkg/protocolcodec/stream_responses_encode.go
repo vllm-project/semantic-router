@@ -750,6 +750,11 @@ func (encoder *responsesStreamEncoder) encodeCompletedResponsesContent(
 			item.EncryptedContent, _ = json.Marshal(detail.Data.Value)
 		}
 	}
+	if outputKey.kind == responsesOutputReasoning && lowest < 0 && encoder.context.EncryptReasoning != nil {
+		if encrypted := encoder.context.EncryptReasoning(parts.reasoning()); encrypted != "" {
+			item.EncryptedContent, _ = json.Marshal(encrypted)
+		}
+	}
 	if outputKey.kind == responsesOutputMessage && hold {
 		encoder.heldMessage = &responsesHeldItem{outputIndex: index, item: item}
 		return frames, nil, nil

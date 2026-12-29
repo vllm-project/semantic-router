@@ -1210,11 +1210,12 @@ in no form.
 
 ### Reasoning that the client carries
 
-A GPT and a Claude want their reasoning back while their turn goes on. Without it the
-model starts each step of a tool loop from nothing. OpenAI gives it out encrypted and
-Anthropic signed, in a form for which only their own API has a place. So a Claude Code
-session on a GPT goes without it, and an OpenCode session on either. With
-`sealed_reasoning` on the model, the client carries it:
+A model wants its reasoning back while its turn goes on. Without it the model starts
+each step of a tool loop from nothing. OpenAI gives it out encrypted and Anthropic
+signed, in a form for which only their own API has a place, and Codex returns no
+reasoning that isn't encrypted. So a Claude Code session on a GPT goes without it, an
+OpenCode session on a GPT or a Claude, and a Codex session on a Claude or an open model.
+With `sealed_reasoning` on the model, the client carries it:
 
 ```yaml
 providers:
@@ -1226,15 +1227,21 @@ providers:
         - provider: openai
     - name: claude-sonnet-5-6
       api_format: messages
-      sealed_reasoning: [chat]
+      sealed_reasoning: [chat, responses]
       backend_refs:
         - provider: anthropic
+    - name: deepseek-v4-pro
+      api_format: openai
+      sealed_reasoning: [responses]
+      backend_refs:
+        - provider: deepseek
 ```
 
 | Value | Clients | Carry it in | Of |
 | --- | --- | --- | --- |
 | `messages` | Claude Code, and any other that asks for thinking | the signature of a thinking block | a GPT |
 | `chat` | OpenCode 2, Pi, and any other that returns `reasoning_details`, as OpenRouter asks for | an entry of `reasoning_details` with the format `vsr1` | a GPT or a Claude |
+| `responses` | Codex, and any other that asks for `reasoning.encrypted_content` | the `encrypted_content` of a reasoning item | a Claude or an open model |
 
 - **How it travels:** the client sends the field back as it got it. In the next request
   the model has its reasoning again where it stood, such as before the call it led to.
@@ -1246,8 +1253,12 @@ providers:
   as before, and what was sealed stays out. No provider ever gets it. The model reads
   it again when the session comes back.
 - **What it costs:** the client sends it along with every request, for a GPT some 18
-  bytes for each token of a long thought, for a Claude some 3. What goes past 1 MB in one
-  reply isn't sealed, nor is an item of more than 64 KB for a Messages client.
+  bytes for each token of a long thought, for a Claude some 3, for an open model its
+  words. What goes past 1 MB in one reply isn't sealed, nor is an item of more than 64 KB
+  for a Messages client.
+- **A Codex session with `responses` can't go on at OpenAI itself.** OpenAI refuses
+  encrypted content that isn't its own, and Codex doesn't leave it out. Without the
+  setting, a session that only had a Claude or open models can be taken there.
 - **Before you turn it on,** update every Router that shares the sessions. An older
   one takes what is sealed for a provider's own and would send it to one.
 
@@ -1838,7 +1849,7 @@ The Router handles them as follows:
 | Field | Router behavior |
 | --- | --- |
 | `prompt_cache_key` | Forwarded to `openai` and `responses` backends. A route to an `anthropic` backend omits it and reports `dropped`, because Messages has no equivalent. A decision's `request_params.blocked_params` can remove it before dispatch. |
-| `include: ["reasoning.encrypted_content"]` | Forwarded to OpenAI-hosted Responses targets, and to Responses targets whose model lists `reasoning_continuity` in its `capabilities`. Responses clients receive `encrypted_content` verbatim on reasoning items, including encrypted-only items. Other `include` values remain unsupported. |
+| `include: ["reasoning.encrypted_content"]` | Forwarded to OpenAI-hosted Responses targets, and to Responses targets whose model lists `reasoning_continuity` in its `capabilities`. Responses clients receive `encrypted_content` verbatim on reasoning items, including encrypted-only items. For any other model with `sealed_reasoning: [responses]` [the Router fills it in](#reasoning-that-the-client-carries). Other `include` values remain unsupported. |
 | `client_metadata` | Accepted and not forwarded, because it carries Codex telemetry rather than model input. |
 | `input[].internal_chat_message_metadata_passthrough` | Accepted and not forwarded. Codex CLI 0.163 attaches it to every input message to record which instructions the message carries; it is client metadata, not model input. |
 | `text.verbosity` | Forwarded to `responses` backends, mapped to `verbosity` for `openai` Chat backends, and reported as `dropped` for `anthropic` Messages backends. The only accepted values are `low`, `medium`, and `high`. |

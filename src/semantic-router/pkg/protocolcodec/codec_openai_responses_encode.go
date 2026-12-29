@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -323,6 +324,11 @@ func (state *responsesMessageEncodingState) appendContent(content llmprotocol.Co
 		if err := state.flushOrdinary(); err != nil {
 			return err
 		}
+		if content.ReasoningDetail != nil && slices.ContainsFunc(state.reasoning, hasReasoningDetail) {
+			if err := state.flushReasoning(); err != nil { // Each state has an item of its own.
+				return err
+			}
+		}
 		state.reasoning = append(state.reasoning, content)
 	case llmprotocol.ContentGeneratedImage:
 		if err := state.flushPending(); err != nil {
@@ -428,6 +434,8 @@ func (state *responsesMessageEncodingState) appendToolResult(result *llmprotocol
 	state.items = append(state.items, item)
 	return nil
 }
+
+func hasReasoningDetail(content llmprotocol.Content) bool { return content.ReasoningDetail != nil }
 
 func (state *responsesMessageEncodingState) flushReasoning() error {
 	if len(state.reasoning) == 0 {

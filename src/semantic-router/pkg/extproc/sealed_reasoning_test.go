@@ -182,7 +182,7 @@ func TestAShadowIsNotAskedForItsReasoning(t *testing.T) {
 	router := newSealedSession(t, true).h.router
 	request := llmprotocol.Request{Trusted: llmprotocol.TrustedMetadata{SourceFormat: llmprotocol.AnthropicMessagesV1}}
 	for _, shadows := range [][]*shadowTarget{nil, {{logicalModel: "gpt"}}} {
-		projected, _ := router.projectResponsesReasoningForBackend(&RequestContext{clientThinks: true}, request, "gpt", llmprotocol.OpenAIResponsesV1, shadows...)
+		projected, _ := router.projectResponsesReasoningForBackend(&RequestContext{SourceFormat: llmprotocol.AnthropicMessagesV1, clientCarries: true}, request, "gpt", llmprotocol.OpenAIResponsesV1, shadows...)
 		require.Equal(t, shadows == nil, projected.IncludeEncryptedReasoning)
 	}
 }
