@@ -300,6 +300,7 @@ def test_archive_updates_records_the_router_extends(tmp_path):
     assert len(archive_path.read_text(encoding="utf-8").splitlines()) == 2
     restarted = ReplayArchive(lambda: window, archive_path)
     assert restarted.records()[0]["outcomes"] == window[0]["outcomes"]
+    assert len(archive_path.read_text(encoding="utf-8").splitlines()) == 2
 
 
 def test_policy_roundtrip_and_clip(tmp_path):
