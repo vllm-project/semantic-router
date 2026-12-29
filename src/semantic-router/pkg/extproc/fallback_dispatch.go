@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"time"
-	"unicode/utf8"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -83,7 +82,12 @@ func (r *OpenAIRouter) recordPrimarySuccess(ctx *RequestContext) {
 	// StartTime tells the breaker whether this request began after the breaker
 	// opened; a late success from an older attempt must not close it. The
 	// session ends its own backoff at the same time.
-	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, ctx.SessionID, ctx.StartTime)
+	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, breakerSessionKey(ctx), ctx.StartTime)
+}
+
+// breakerSessionKey is the session the circuit breaker counts a request under.
+func breakerSessionKey(ctx *RequestContext) string {
+	return sessionKey(ctx, config.DefaultRecipeName, ctx.SessionID)
 }
 
 func (r *OpenAIRouter) primaryBackendForAccounting(ctx *RequestContext, primaryModel string) string {
@@ -117,7 +121,7 @@ func (r *OpenAIRouter) shouldAttemptFallback(ctx *RequestContext) bool {
 func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, model string) *fallback.ExecutionRecord {
 	if ctx.FallbackRecord == nil {
 		record := orch.NewExecutionRecord(ctx.RequestID, ctx.VSRSelectedDecisionName, model)
-		record.SessionID = ctx.SessionID
+		record.SessionID, record.SessionKey = ctx.SessionID, breakerSessionKey(ctx)
 		if ctx.SemanticRequest != nil {
 			record.ConversationID = ctx.SemanticRequest.ConversationID
 		}
@@ -376,7 +380,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	attemptStart := time.Now()
 
 	if r.fallbackCaller != nil {
-		extraHeaders := fallbackRequestHeaders(ctx, dispatch.profile, orch)
+		extraHeaders := fallbackRequestHeaders(ctx, dispatch, orch)
 		resBody, statusCode, callErr = r.fallbackCaller(attemptCtx, candidateModel, requestBody, extraHeaders)
 	} else {
 		resBody, statusCode, callErr = r.dispatchFallbackHTTP(attemptCtx, ctx, dispatch, requestBody, orch)
@@ -549,6 +553,8 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	ctx.SemanticRequest = reqCopy
 	ctx.responseGroundingRequest = candidate.projectedRequest
 	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
+	r.recordToolCallExtraContent(ctx, &candidateResponse, candidateModel)
+	r.recordLoopCalls(ctx, &candidateResponse)
 	ctx.ResponseEnvelope = translated.Envelope
 	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(translated.Diagnostics)
 
@@ -594,7 +600,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 				format = llmprotocol.OpenAIChatV1
 			}
 			streamResp := *ctx.SemanticResponse
-			reencodedStream, _, streamErr := engine.EncodeResponseStream(format, streamResp, llmprotocol.StreamContext{
+			streamContext := llmprotocol.StreamContext{
 				Context:        ctx.TraceContext,
 				Source:         format,
 				Target:         format,
@@ -602,23 +608,17 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 				PublicModel:    candidateModel,
 				ResponseID:     ctx.SemanticResponse.ID,
 				ResponseRender: responseObjectRender(ctx),
-			})
+			}
+			reencodedStream, _, streamErr := engine.EncodeResponseStream(format, streamResp, streamContext)
 			if streamErr == nil {
 				if validateErr := engine.ValidateEncodedResponse(reencodedStream, true); validateErr == nil {
 					responseBody = reencodedStream
 				} else {
-					// The single SSE text frame exceeded Limits.SSEFrameBytes (e.g. policy warning pushed it over limit).
-					// Produce a bounded stream containing the policy result by chunking text across frames within SSE limits.
-					boundedResp := splitResponseTextContent(streamResp, 64*1024)
-					boundedStream, _, boundedErr := engine.EncodeResponseStream(format, boundedResp, llmprotocol.StreamContext{
-						Context:        ctx.TraceContext,
-						Source:         format,
-						Target:         format,
-						Options:        clientStreamOptions(ctx),
-						PublicModel:    candidateModel,
-						ResponseID:     ctx.SemanticResponse.ID,
-						ResponseRender: responseObjectRender(ctx),
-					})
+					// Wire validation failed, for example because a policy warning pushed one text frame over
+					// Limits.SSEFrameBytes.
+					// Encode the same answer again with each long text block sent as several deltas. The block
+					// is not cut, so its citations are sent once. The second stream is validated like the first.
+					boundedStream, _, boundedErr := engine.EncodeResponseStreamInDeltas(format, streamResp, streamContext, fallbackStreamTextDeltaBytes)
 					if boundedErr == nil && engine.ValidateEncodedResponse(boundedStream, true) == nil {
 						responseBody = boundedStream
 					} else {
@@ -658,6 +658,8 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	r.settleFallbackCandidateUsage(ctx, attemptDuration)
 	policyPlan.commit()
 	if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+		r.failAnsweredRouterReplay(ctx, http.StatusServiceUnavailable,
+			unavailable.GetImmediateResponse().GetBody(), "response_store_unavailable")
 		return unavailable, evalResult, nil
 	}
 	policyHeaders := policyPlan.headerOptions()
@@ -1023,7 +1025,7 @@ func (r *OpenAIRouter) dispatchFallbackHTTP(
 	}
 	return r.dispatchProviderHTTP(ctx, reqCtx, dispatch, providerCall{
 		name: "fallback_dispatch", body: body,
-		headers: fallbackRequestHeaders(reqCtx, dispatch.profile, orch), timeout: timeout,
+		headers: fallbackRequestHeaders(reqCtx, dispatch, orch), timeout: timeout,
 	})
 }
 
@@ -1315,68 +1317,10 @@ func (r *OpenAIRouter) rollbackFallbackContext(
 	r.updateRouterReplayStatus(ctx, primaryStatusCode, wasStreaming)
 }
 
-// splitResponseTextContent slices large text contents in response output items so that each
-// content item produces a stream event that fits comfortably within SSE frame limits.
-func splitResponseTextContent(resp llmprotocol.Response, maxChunkSize int) llmprotocol.Response {
-	if maxChunkSize <= 0 {
-		maxChunkSize = 64 * 1024
-	}
-	cloned := resp
-	cloned.Output = splitOutputItemsTextContent(resp.Output, maxChunkSize)
-	if len(resp.Alternatives) > 0 {
-		cloned.Alternatives = make([][]llmprotocol.OutputItem, len(resp.Alternatives))
-		for i, alt := range resp.Alternatives {
-			cloned.Alternatives[i] = splitOutputItemsTextContent(alt, maxChunkSize)
-		}
-	}
-	return cloned
-}
-
-func splitOutputItemsTextContent(items []llmprotocol.OutputItem, maxChunkSize int) []llmprotocol.OutputItem {
-	newItems := make([]llmprotocol.OutputItem, len(items))
-	for i, item := range items {
-		itemCopy := item
-		var newContents []llmprotocol.Content
-		for _, c := range item.Content {
-			if (c.Kind == llmprotocol.ContentText || c.Kind == llmprotocol.ContentRefusal) && len(c.Text) > maxChunkSize {
-				chunks := splitStringToChunks(c.Text, maxChunkSize)
-				for _, chunk := range chunks {
-					chunkContent := c
-					chunkContent.Text = chunk
-					newContents = append(newContents, chunkContent)
-				}
-			} else {
-				newContents = append(newContents, c)
-			}
-		}
-		itemCopy.Content = newContents
-		newItems[i] = itemCopy
-	}
-	return newItems
-}
-
-func splitStringToChunks(s string, maxChunkSize int) []string {
-	if maxChunkSize <= 0 || len(s) <= maxChunkSize {
-		return []string{s}
-	}
-	var chunks []string
-	for len(s) > maxChunkSize {
-		cut := maxChunkSize
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		if cut == 0 {
-			_, size := utf8.DecodeRuneInString(s)
-			cut = size
-		}
-		chunks = append(chunks, s[:cut])
-		s = s[cut:]
-	}
-	if len(s) > 0 {
-		chunks = append(chunks, s)
-	}
-	return chunks
-}
+// fallbackStreamTextDeltaBytes bounds the text in one delta of a fallback answer
+// that is encoded again because its first stream failed wire validation, as a
+// stream with one text frame over the SSE frame limit does.
+const fallbackStreamTextDeltaBytes = 64 * 1024
 
 func isContextExpired(ctx context.Context) bool {
 	if ctx == nil {

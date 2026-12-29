@@ -25,6 +25,8 @@ jobs:
         run: echo "CI_RUNNER_ENVIRONMENT=$OBSERVED_RUNNER_ENVIRONMENT" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-go-ci
+        with:
+          cache-scope: generated-contracts
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

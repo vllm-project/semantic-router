@@ -396,15 +396,13 @@ func TestToolCallIDStoreKeepsWithinItsBytes(t *testing.T) {
 	require.Equal(t, 2*entrySize, store.bytes)
 }
 
-func TestToolCallIDsLiveAsLongAsProtectionIdleTimeout(t *testing.T) {
+func TestWhatALoopNeedsOutlivesTheIdleTimeout(t *testing.T) {
 	router := &OpenAIRouter{Config: routerLearningProtectionOnlyTestConfig("conversation")}
-	idle := 1800
-	router.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds = &idle
-	require.Equal(t, 30*time.Minute, router.sessionMemoTTL())
-	never := 0
-	router.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds = &never
-	require.Equal(t, sessionMemoTTLWithoutIdleTimeout, router.sessionMemoTTL())
-	require.Equal(t, 300*time.Second, (&OpenAIRouter{}).sessionMemoTTL())
+	for idle, want := range map[int]time.Duration{0: 24 * time.Hour, 1800: 24 * time.Hour, 172800: 48 * time.Hour} {
+		router.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds = &idle
+		require.Equal(t, want, router.sessionMemoTTL(), "idle_timeout_seconds: %d", idle)
+	}
+	require.Equal(t, 24*time.Hour, (&OpenAIRouter{}).sessionMemoTTL())
 }
 
 // A reply whose ids clients keep as they are is not re-encoded: a client of

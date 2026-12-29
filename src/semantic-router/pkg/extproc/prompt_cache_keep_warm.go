@@ -354,7 +354,7 @@ func (r *OpenAIRouter) sendWarmRead(ctx context.Context, prompt *warmPrompt) (re
 		return responseUsageMetrics{}, err
 	}
 	reply, status, err := r.dispatchProviderHTTP(ctx, prompt.caller, dispatch, providerCall{
-		name: promptCacheKeepWarmSource, body: body, headers: warmReadHeaders(prompt.caller, dispatch.profile), timeout: warmPromptTimeout,
+		name: promptCacheKeepWarmSource, body: body, headers: fallbackRequestHeaders(prompt.caller, dispatch, nil), timeout: warmPromptTimeout,
 	})
 	if err != nil {
 		if status != 0 {
@@ -400,21 +400,6 @@ func warmReadBody(body []byte) ([]byte, error) {
 		return nil, err
 	}
 	return sjson.DeleteBytes(body, "stream")
-}
-
-// warmReadHeaders are the provider's own headers and the client's Anthropic
-// ones, which decide the features the prompt was read with.
-func warmReadHeaders(caller *RequestContext, profile *config.ProviderProfile) map[string]string {
-	out := fallbackRequestHeaders(caller, profile, nil)
-	if caller.SourceFormat != llmprotocol.AnthropicMessagesV1 {
-		return out
-	}
-	for _, name := range []string{"anthropic-version", "anthropic-beta"} {
-		if value := headerValueCI(caller, name); value != "" && out[name] == "" {
-			out[name] = value
-		}
-	}
-	return out
 }
 
 // recordWarmRead counts a read and its cost, and adds it to the record of the

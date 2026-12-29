@@ -619,7 +619,7 @@ func TestObserveRouterLearningUsageTelemetryUsesEffectiveInputCost(t *testing.T)
 					"model-a": {
 						Pricing: config.ModelPricing{
 							PromptPer1M:      10,
-							CachedInputPer1M: 2,
+							CachedInputPer1M: extprocFloat64Ptr(2),
 						},
 					},
 				},
@@ -661,7 +661,7 @@ func TestObserveRouterLearningUsageTelemetryUsesReportedCacheWrites(t *testing.T
 					"model-a": {
 						Pricing: config.ModelPricing{
 							PromptPer1M:      10,
-							CachedInputPer1M: 2,
+							CachedInputPer1M: extprocFloat64Ptr(2),
 							CacheWritePer1M:  &cacheWriteRate,
 						},
 					},

@@ -39,6 +39,23 @@ providers:
           endpoint: 127.0.0.1:18002
           protocol: http
           provider: vllm
+    - name: mistral-model
+      provider_model_id: mistral-model
+      api_format: chat_completions
+      backend_refs:
+        - name: mistral-backend
+          endpoint: 127.0.0.1:18003
+          protocol: http
+          provider: mistral
+    - name: explicit-model
+      provider_model_id: explicit-model
+      api_format: chat_completions
+      unsupported_capabilities: [developer_role]
+      backend_refs:
+        - name: explicit-backend
+          endpoint: 127.0.0.1:18004
+          protocol: http
+          provider: vllm
 recipes:
   - name: default
     decisions:
@@ -50,6 +67,8 @@ recipes:
         modelRefs:
           - model: thinking-model
           - model: plain-model
+          - model: mistral-model
+          - model: explicit-model
 `
 
 func developerRoleRouter(t *testing.T) *OpenAIRouter {
@@ -121,7 +140,12 @@ func TestDeveloperMessagesReachAModelThatLacksTheRoleAsSystem(t *testing.T) {
 			for _, tc := range []struct {
 				model string
 				role  string
-			}{{model: "thinking-model", role: "system"}, {model: "plain-model", role: "developer"}} {
+			}{
+				{model: "thinking-model", role: "system"},
+				{model: "plain-model", role: "developer"},
+				{model: "mistral-model", role: "system"},
+				{model: "explicit-model", role: "system"},
+			} {
 				t.Run(fmt.Sprintf("%s/%s/stream=%t", format, tc.model, stream), func(t *testing.T) {
 					router := developerRoleRouter(t)
 					ctx := developerRoleRequestContext(t, router, format, stream)

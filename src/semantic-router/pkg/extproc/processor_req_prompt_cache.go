@@ -126,7 +126,7 @@ func injectPromptCacheMarkers(
 				inserted++
 			}
 		case config.PromptCacheTargetTools:
-			if injectToolPromptCacheMarker(request, ttl) {
+			if llmprotocol.MarkLastCacheableTool(request, *promptCacheDirective(ttl)) {
 				inserted++
 			}
 		}
@@ -202,19 +202,6 @@ func injectInstructionPromptCacheMarker(
 			request.Instructions = instructions
 			return true
 		}
-	}
-	return false
-}
-
-func injectToolPromptCacheMarker(request *llmprotocol.Request, ttl string) bool {
-	for index := len(request.Tools) - 1; index >= 0; index-- {
-		if request.Tools[index].Cache != nil {
-			continue
-		}
-		tools := append([]llmprotocol.Tool(nil), request.Tools...)
-		tools[index].Cache = promptCacheDirective(ttl)
-		request.Tools = tools
-		return true
 	}
 	return false
 }

@@ -351,6 +351,10 @@ func oidcCallbackHandler(svc *Service, w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := svc.issueTokenForContext(r.Context(), user)
 	if err != nil {
+		if errors.Is(err, ErrUserNotActive) {
+			fail(user.ID, "disabled", http.StatusForbidden, map[string]string{"domain": domain, "role": role})
+			return
+		}
 		log.Printf("OIDC session failed: %v", err)
 		fail(user.ID, "error", http.StatusInternalServerError, nil)
 		return

@@ -139,6 +139,54 @@ func TestNoOpRequestFieldsAreDroppedWithAWarning(t *testing.T) {
 	}
 }
 
+// background:false and top_logprobs:0 ask for what a backend does without
+// the field: the request is served, the backend receives neither field, and
+// x-vsr-warnings reports each as dropped.
+func TestDefaultRequestValuesAreDroppedWithAWarning(t *testing.T) {
+	background := droppedFieldWarning("background false asks for the synchronous response a backend returns without the field", "background")
+	topLogprobs := droppedFieldWarning("zero top_logprobs asks for no log probabilities, which a backend returns without the field", "top_logprobs")
+	for _, test := range []struct {
+		name, path, body string
+		backend          llmprotocol.WireFormat
+		fields, warnings []string
+	}{
+		{
+			"chat zero top logprobs to a Chat backend", "/v1/chat/completions",
+			`{"model":"chat-model","top_logprobs":0,"messages":[{"role":"user","content":"hi"}]}`,
+			llmprotocol.OpenAIChatV1,
+			[]string{"top_logprobs"},
+			[]string{topLogprobs},
+		},
+		{
+			"responses defaults to a Responses backend", "/v1/responses",
+			`{"model":"responses-model","store":false,"background":false,"top_logprobs":0,"input":"hi"}`,
+			llmprotocol.OpenAIResponsesV1,
+			[]string{"background", "top_logprobs"},
+			[]string{background, topLogprobs},
+		},
+		{
+			"responses defaults to a Chat backend", "/v1/responses",
+			`{"model":"chat-model","store":false,"background":false,"top_logprobs":0,"input":"hi"}`,
+			llmprotocol.OpenAIChatV1,
+			[]string{"background", "top_logprobs"},
+			[]string{background, topLogprobs},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record := runNoOpFieldsCase(t, test.path, test.body, test.backend)
+			require.Equal(t, http.StatusOK, record.Response.Status, "%s", record.Response.Body)
+			require.NotNil(t, record.Upstream)
+			for _, field := range test.fields {
+				require.False(t, bytes.Contains(record.Upstream.Body, []byte(`"`+field+`"`)), "the backend received %s: %s", field, record.Upstream.Body)
+			}
+			warnings := record.Response.Header.Get(headers.VSRWarnings)
+			for _, warning := range test.warnings {
+				require.Contains(t, warnings, warning)
+			}
+		})
+	}
+}
+
 // Any other value of those fields still fails closed before any backend.
 func TestOtherValuesOfNoOpFieldsAreStillRefused(t *testing.T) {
 	for _, test := range []struct {
@@ -146,7 +194,10 @@ func TestOtherValuesOfNoOpFieldsAreStillRefused(t *testing.T) {
 	}{
 		{"chat flex tier", "/v1/chat/completions", `{"model":"chat-model","service_tier":"flex","messages":[{"role":"user","content":"hi"}]}`, "unsupported_service_tier"},
 		{"chat audio output", "/v1/chat/completions", `{"model":"chat-model","modalities":["text","audio"],"messages":[{"role":"user","content":"hi"}]}`, "unsupported_modalities"},
+		{"chat nonzero top logprobs", "/v1/chat/completions", `{"model":"chat-model","top_logprobs":1,"messages":[{"role":"user","content":"hi"}]}`, "unsupported_top_logprobs"},
 		{"responses priority tier", "/v1/responses", `{"model":"responses-model","store":false,"service_tier":"priority","input":"hi"}`, "unsupported_service_tier"},
+		{"responses background true", "/v1/responses", `{"model":"responses-model","store":false,"background":true,"input":"hi"}`, "unsupported_background"},
+		{"responses nonzero top logprobs", "/v1/responses", `{"model":"responses-model","store":false,"top_logprobs":1,"input":"hi"}`, "unsupported_top_logprobs"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			record := runNoOpFieldsCase(t, test.path, test.body, llmprotocol.OpenAIChatV1)
