@@ -312,7 +312,8 @@ def test_the_shell_file_drops_another_providers_settings_and_keeps_the_key(tmp_p
     for key_env in ("VLLM_SR_API_KEY", spec.key):
         path = tmp_path / "vllm-sr.env"
         path.write_text(he.text(spec, values, key_env))
-        shell = f'. {path}; env | grep -E "^({spec.key}|{"|".join(spec.clears)})="'
+        # a shell inside the first one loads it again
+        shell = f'. {path}; . {path}; env | grep -E "^({spec.key}|{"|".join(spec.clears)})="'
         held = {**os.environ, **stale, key_env: "sk-gateway"}
         out = subprocess.run(
             ["bash", "-c", shell], env=held, capture_output=True, text=True, check=True
@@ -325,6 +326,30 @@ def test_the_key_variable_has_to_be_a_shell_name(homes, gateway):
     args = ["connect", "copilot-cli", "--config", str(config), "--dry-run"]
     bad = CliRunner().invoke(main, [*args, "--api-key-env", "MY-KEY"])
     assert bad.exit_code == 2 and "--api-key-env" in bad.output
+
+
+def test_the_key_variable_is_none_the_file_sets_or_unsets(homes, gateway, tmp_path):
+    """Loaded, the file would clear the key before it reads it, or read its own
+    setting as the key."""
+    _, config = homes
+    args = ["connect", "copilot-cli", "--config", str(config), "--dry-run"]
+    spec = he.COPILOT
+    values = he.settings(spec, "http://gw:8899", "vllm-sr/auto", 128000, 32000)
+    path = tmp_path / "vllm-sr.env"
+    for name in (*spec.clears, *values):
+        path.write_text(he.text(spec, values, name))
+        shell = f'. {path}; printf %s "${spec.key}"'
+        held = {**os.environ, name: "sk-gateway"}
+        read = subprocess.run(
+            ["bash", "-c", shell], env=held, capture_output=True, check=True
+        )
+        assert read.stdout != b"sk-gateway", name
+        refused = CliRunner().invoke(
+            main, [*args, "--api-key-env", name], env={name: "sk-gateway"}
+        )
+        assert refused.exit_code == 2 and f"${name} itself" in " ".join(
+            refused.output.replace("│", " ").split()
+        ), refused.output
 
 
 # --- reading each harness's run for --check ------------------------------------

@@ -52,6 +52,12 @@ def _connect(
             "the file reads the key from it, so it is a shell variable's name",
             param_hint="--api-key-env",
         )
+    if api_key_env in he.taken(spec):
+        raise click.BadParameter(
+            f"the file sets or unsets ${api_key_env} itself, so it cannot read the"
+            " key from it; put the key in another variable",
+            param_hint="--api-key-env",
+        )
     if undo:
         base._undo(home, dry_run)
         return

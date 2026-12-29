@@ -66,9 +66,10 @@ keeps each file's mode, and changes only the keys it owns.
   environment. The file holds no key, and first unsets what a shell may still
   hold for another provider and Copilot CLI would use over it: the key, the key
   command, bearer token, providers file, headers and wire model. `--launch`
-  leaves them out the same way. Its output limit is at most a quarter of the
-  window, and its prompt limit the rest, since it assumes 128,000 prompt
-  tokens otherwise.
+  leaves them out the same way. So `--api-key-env` can't name one of these,
+  or a variable the file sets; `COPILOT_PROVIDER_API_KEY` itself is fine. Its
+  output limit is at most a quarter of the window, and its prompt limit the
+  rest, since it assumes 128,000 prompt tokens otherwise.
 - **Comments:** a file whose comments connect can't keep, such as Pi's
   `models.json` or an OpenClaw file with comments, is refused, not rewritten.
 - **Settings that win:** Claude Code's project settings in the directory it

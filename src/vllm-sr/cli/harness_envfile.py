@@ -93,6 +93,12 @@ def settings(
     return found
 
 
+def taken(spec: Spec) -> set[str]:
+    """The variables the file sets or unsets itself. None of them can hold the
+    key: it would be gone, or something else, once the file is loaded."""
+    return {*spec.clears, *settings(spec, "", "", 1, 1)}
+
+
 def unset(spec: Spec, values: dict[str, str], key_env: str | None) -> list[str]:
     """What the file unsets before it sets its own: the key, unless the key is
     read from that same variable, and what spec.clears names."""
