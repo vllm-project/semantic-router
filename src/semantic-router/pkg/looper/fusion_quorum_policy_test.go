@@ -507,3 +507,268 @@ func TestFusionOnErrorFailTakesPrecedenceOverQuorumFallback(t *testing.T) {
 	assert.Zero(t, judgeCalls.Load(),
 		"an aborted panel must not reach judge synthesis")
 }
+
+// TestFusionQuorumFailurePolicySharedDecisionTable verifies that buffered
+// execution and native streaming preparation share identical post-panel quorum
+// failure decisions across every policy, caller-budget, and error branch.
+func TestFusionQuorumFailurePolicySharedDecisionTable(t *testing.T) {
+	panelUsage := TokenUsage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12}
+	fallbackUsage := TokenUsage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2}
+	nonQuorumErr := assert.AnError
+
+	makePanelOutcome := func() fusionPanelOutcome {
+		return fusionPanelOutcome{
+			dispatchedModels: []string{"panel-a", "panel-b"},
+			usage:            panelUsage,
+			responses: []*ModelResponse{
+				{Model: "panel-a", Content: "panel a answer"},
+			},
+			attempts: []FusionPanelAttemptEvidence{
+				{Model: "panel-a", State: FusionPanelAttemptUsable, Usage: panelUsage},
+				{Model: "panel-b", State: FusionPanelAttemptFailed},
+			},
+		}
+	}
+
+	makeQuorumErr := func(cfg fusionExecutionConfig, panel fusionPanelOutcome) error {
+		return newFusionQuorumError(cfg.MinSuccessfulResponses, panel, nil)
+	}
+
+	type decisionCase struct {
+		name            string
+		newCtx          func() (context.Context, context.CancelFunc)
+		policy          config.FusionQuorumFailurePolicy
+		target          string
+		newPanelErr     func(cfg fusionExecutionConfig, panel fusionPanelOutcome) error
+		wantErr         bool
+		wantErrIs       error
+		wantErrContains string
+		wantQuorumErr   bool
+		wantPolicy      string
+		wantDisposition FusionQuorumDisposition
+		wantTarget      string
+	}
+
+	cases := []decisionCase{
+		{
+			name:        "non-quorum error passes through unchanged",
+			newCtx:      func() (context.Context, context.CancelFunc) { return context.Background(), func() {} },
+			policy:      config.FusionQuorumFailurePolicyFallback,
+			target:      "backup-model",
+			newPanelErr: func(fusionExecutionConfig, fusionPanelOutcome) error { return nonQuorumErr },
+			wantErr:     true,
+			wantErrIs:   nonQuorumErr,
+		},
+		{
+			name:            "default fail policy returns typed quorum failure",
+			newCtx:          func() (context.Context, context.CancelFunc) { return context.Background(), func() {} },
+			policy:          "",
+			target:          "backup-model",
+			newPanelErr:     makeQuorumErr,
+			wantErr:         true,
+			wantQuorumErr:   true,
+			wantPolicy:      string(config.FusionQuorumFailurePolicyFail),
+			wantDisposition: FusionQuorumFailed,
+		},
+		{
+			name:            "explicit fail policy returns typed quorum failure",
+			newCtx:          func() (context.Context, context.CancelFunc) { return context.Background(), func() {} },
+			policy:          config.FusionQuorumFailurePolicyFail,
+			target:          "backup-model",
+			newPanelErr:     makeQuorumErr,
+			wantErr:         true,
+			wantQuorumErr:   true,
+			wantPolicy:      string(config.FusionQuorumFailurePolicyFail),
+			wantDisposition: FusionQuorumFailed,
+		},
+		{
+			name: "caller cancellation skips fallback",
+			newCtx: func() (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx, cancel
+			},
+			policy:          config.FusionQuorumFailurePolicyFallback,
+			target:          "backup-model",
+			newPanelErr:     makeQuorumErr,
+			wantErr:         true,
+			wantQuorumErr:   true,
+			wantPolicy:      string(config.FusionQuorumFailurePolicyFallback),
+			wantDisposition: FusionQuorumCancelled,
+		},
+		{
+			name:            "elapsed caller deadline skips fallback before ctx.Err reports it",
+			newCtx:          func() (context.Context, context.CancelFunc) { return newElapsedDeadlineContext(), func() {} },
+			policy:          config.FusionQuorumFailurePolicyFallback,
+			target:          "backup-model",
+			newPanelErr:     makeQuorumErr,
+			wantErr:         true,
+			wantQuorumErr:   true,
+			wantPolicy:      string(config.FusionQuorumFailurePolicyFallback),
+			wantDisposition: FusionQuorumCancelled,
+		},
+		{
+			name:            "missing fallback target fails without degrading",
+			newCtx:          func() (context.Context, context.CancelFunc) { return context.Background(), func() {} },
+			policy:          config.FusionQuorumFailurePolicyFallback,
+			target:          "",
+			newPanelErr:     makeQuorumErr,
+			wantErr:         true,
+			wantErrContains: "without a target",
+			wantQuorumErr:   true,
+			wantPolicy:      string(config.FusionQuorumFailurePolicyFallback),
+			wantDisposition: FusionQuorumFailed,
+		},
+		{
+			name:            "valid fallback target recovers on buffered and plans on streaming",
+			newCtx:          func() (context.Context, context.CancelFunc) { return context.Background(), func() {} },
+			policy:          config.FusionQuorumFailurePolicyFallback,
+			target:          "backup-model",
+			newPanelErr:     makeQuorumErr,
+			wantErr:         false,
+			wantPolicy:      string(config.FusionQuorumFailurePolicyFallback),
+			wantDisposition: FusionQuorumFallbackReady,
+			wantTarget:      "backup-model",
+		},
+	}
+
+	assertErrorContract := func(t *testing.T, err error, tc decisionCase) {
+		t.Helper()
+		require.Error(t, err)
+		if tc.wantErrIs != nil {
+			assert.ErrorIs(t, err, tc.wantErrIs)
+			assert.Equal(t, tc.wantErrIs, err)
+		}
+		if tc.wantErrContains != "" {
+			assert.ErrorContains(t, err, tc.wantErrContains)
+		}
+		var quorumErr *FusionQuorumError
+		if !tc.wantQuorumErr {
+			assert.NotErrorAs(t, err, &quorumErr)
+			_, ok := FusionQuorumEvidenceFromError(err)
+			assert.False(t, ok)
+			return
+		}
+		require.ErrorAs(t, err, &quorumErr)
+		evidence, ok := FusionQuorumEvidenceFromError(err)
+		require.True(t, ok)
+		assert.Equal(t, 2, evidence.RequiredCount)
+		assert.Equal(t, 1, evidence.UsableCount)
+		assert.Equal(t, tc.wantPolicy, evidence.SelectedPolicy)
+		assert.Equal(t, tc.wantTarget, evidence.FallbackTarget)
+		assert.Equal(t, tc.wantDisposition, evidence.Disposition)
+		assert.Equal(t, panelUsage, evidence.Usage)
+		require.Len(t, evidence.Attempts, 2)
+		assert.Equal(t, "panel-a", evidence.Attempts[0].Model)
+		assert.Equal(t, FusionPanelAttemptUsable, evidence.Attempts[0].State)
+		assert.Equal(t, "panel-b", evidence.Attempts[1].Model)
+		assert.Equal(t, FusionPanelAttemptFailed, evidence.Attempts[1].State)
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := fusionExecutionConfig{
+				Model:                  "judge",
+				AnalysisModels:         []string{"panel-a", "panel-b"},
+				MinSuccessfulResponses: 2,
+				MaxConcurrent:          2,
+				OnError:                config.FusionOnErrorSkip,
+				QuorumFailurePolicy:    tc.policy,
+				QuorumFallbackTarget:   tc.target,
+			}
+
+			t.Run("buffered", func(t *testing.T) {
+				var fallbackCalls atomic.Int64
+				server := newFusionStubServer(t, func(model, _ string) (string, int) {
+					if model == "backup-model" {
+						fallbackCalls.Add(1)
+						return "fallback answer", http.StatusOK
+					}
+					return "unexpected model", http.StatusInternalServerError
+				})
+				defer server.Close()
+
+				ctx, cancel := tc.newCtx()
+				defer cancel()
+
+				panel := makePanelOutcome()
+				req := newFusionTestRequest()
+				looper := NewFusionLooper(&config.LooperConfig{Endpoint: server.URL})
+				resp, err := looper.applyQuorumFailurePolicy(ctx, req, cfg, panel, tc.newPanelErr(cfg, panel))
+
+				if tc.wantErr {
+					assert.Nil(t, resp)
+					assert.Zero(t, fallbackCalls.Load())
+					assertErrorContract(t, err, tc)
+					return
+				}
+
+				require.NoError(t, err)
+				require.NotNil(t, resp)
+				assert.EqualValues(t, 1, fallbackCalls.Load(), "buffered fallback must dispatch exactly once")
+				assert.Equal(t, []string{"panel-a", "panel-b", "backup-model"}, resp.ModelsUsed)
+				assert.Equal(t, 3, resp.Iterations)
+				assert.Equal(t, TokenUsage{
+					PromptTokens:     panelUsage.PromptTokens + fallbackUsage.PromptTokens,
+					CompletionTokens: panelUsage.CompletionTokens + fallbackUsage.CompletionTokens,
+					TotalTokens:      panelUsage.TotalTokens + fallbackUsage.TotalTokens,
+				}, resp.Usage)
+				require.NotNil(t, resp.QuorumOutcome)
+				assert.Equal(t, 2, resp.QuorumOutcome.RequiredCount)
+				assert.Equal(t, 1, resp.QuorumOutcome.UsableCount)
+				assert.Equal(t, tc.wantPolicy, resp.QuorumOutcome.SelectedPolicy)
+				assert.Equal(t, tc.wantTarget, resp.QuorumOutcome.FallbackTarget)
+				assert.Equal(t, tc.wantDisposition, resp.QuorumOutcome.Disposition)
+				assert.Equal(t, []string{string(FusionPanelAttemptUsable), string(FusionPanelAttemptFailed)},
+					resp.QuorumOutcome.AttemptStates())
+			})
+
+			t.Run("streaming", func(t *testing.T) {
+				var fallbackCalls atomic.Int64
+				server := newFusionStubServer(t, func(model, _ string) (string, int) {
+					fallbackCalls.Add(1)
+					return "unexpected upstream call", http.StatusInternalServerError
+				})
+				defer server.Close()
+
+				ctx, cancel := tc.newCtx()
+				defer cancel()
+
+				panel := makePanelOutcome()
+				req := newFusionTestRequest()
+				req.IsStreaming = true
+				looper := NewFusionLooper(&config.LooperConfig{Endpoint: server.URL})
+				plan, err := looper.applyStreamingQuorumFailurePolicy(ctx, req, cfg, panel, tc.newPanelErr(cfg, panel))
+
+				assert.Zero(t, fallbackCalls.Load(), "streaming preparation must never dispatch fallback upstream")
+
+				if tc.wantErr {
+					assert.Nil(t, plan)
+					assertErrorContract(t, err, tc)
+					return
+				}
+
+				require.NoError(t, err)
+				require.NotNil(t, plan)
+				assert.Equal(t, "vllm-sr/fusion", req.OriginalRequest.Model, "original request must not be mutated")
+				assert.Len(t, req.OriginalRequest.Messages, 1, "original request messages must not be mutated")
+				assert.Equal(t, tc.wantTarget, plan.TargetModel)
+				require.NotNil(t, plan.SynthesisParams)
+				assert.Equal(t, tc.wantTarget, plan.SynthesisParams.Model)
+				assert.Equal(t, []string{"panel-a", "panel-b"}, plan.ModelsUsed)
+				assert.NotContains(t, plan.ModelsUsed, tc.wantTarget)
+				assert.Equal(t, 2, plan.Iterations)
+				assert.Equal(t, panelUsage, plan.IntermediateUsage)
+				assert.Nil(t, plan.Trace)
+				require.NotNil(t, plan.QuorumOutcome)
+				assert.Equal(t, 2, plan.QuorumOutcome.RequiredCount)
+				assert.Equal(t, 1, plan.QuorumOutcome.UsableCount)
+				assert.Equal(t, tc.wantPolicy, plan.QuorumOutcome.SelectedPolicy)
+				assert.Equal(t, tc.wantTarget, plan.QuorumOutcome.FallbackTarget)
+				assert.Equal(t, tc.wantDisposition, plan.QuorumOutcome.Disposition)
+				assert.Equal(t, []string{string(FusionPanelAttemptUsable), string(FusionPanelAttemptFailed)},
+					plan.QuorumOutcome.AttemptStates())
+			})
+		})
+	}
+}
