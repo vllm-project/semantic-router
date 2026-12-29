@@ -35,8 +35,9 @@ type Piece struct {
 	// meaning is Text where the order of JSON members does not count.
 	meaning string
 	// ends marks a place where the provider can end a cached prefix by itself,
-	// and marked one where the request asked for it.
-	ends, marked bool
+	// and marked one where the request asked for it. binds says of a setting that
+	// the reasoning behind it is bound to it, as to everything that is no setting.
+	ends, marked, binds bool
 }
 
 // Prompt is a request as its model reads it.

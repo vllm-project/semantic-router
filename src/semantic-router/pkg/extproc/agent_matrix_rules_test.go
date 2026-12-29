@@ -34,8 +34,12 @@ type matrixCell struct {
 	// direct is a session without the Router, whose decisions can't be checked.
 	direct bool
 
-	model   string                         // the turn in progress is routed to it
-	words   string                         // the user's, which began the turn
+	harder bool // the next instruction needs more effort
+
+	// The turn in progress: the model it is routed to, by which decision and at
+	// which effort, and the user's words that began it.
+	model, decision, effort, words string
+
 	before  map[string]agentmatrix.Request // the last request each model got
 	thought map[string]int                 // replies of the turn whose reasoning the model wants back
 	replies int
@@ -52,7 +56,14 @@ func (cell *matrixCell) fault(rule, format string, args ...any) {
 func (cell *matrixCell) loop(t *testing.T, backend matrixBackend, calls int) {
 	t.Helper()
 	cell.model, cell.stopped, cell.thought = backend.model, false, map[string]int{}
-	cell.words = fmt.Sprintf("%s ON %s: read the notes & say what is in <them>.", cell.mark, backend.model)
+	cell.decision, cell.effort = backend.model, ""
+	if backend.paced {
+		cell.effort = "low"
+	}
+	if cell.harder {
+		cell.decision, cell.effort = backend.model+"-harder", "high"
+	}
+	cell.words = fmt.Sprintf("%s ON %s: read the notes & say what is in <them>.", cell.mark, cell.decision)
 	cell.agent.history.instruct(cell.words)
 	cell.step(t, cell.does(calls), false)
 	cell.answer(t, cell.does(1))
@@ -76,8 +87,8 @@ func (cell *matrixCell) answer(t *testing.T, does agentmatrix.Step) {
 		return
 	}
 	cell.agent.history.answer([]string{"alpha\n", "package more // \"beta\" <gamma>\n"})
-	if cell.event.reminds {
-		cell.agent.history.remind(fmt.Sprintf("Instruction %d: commands that start with \"cat\" need no approval.", cell.replies))
+	if cell.event.between != nil {
+		cell.event.between(cell)
 	}
 	cell.step(t, does, true)
 }
@@ -171,8 +182,11 @@ func (cell *matrixCell) checkHold(call servedCall, got agentmatrix.Request, inLo
 	if cell.direct {
 		return
 	}
-	if got.Model != cell.model || call.record.SelectedModel != cell.model || call.record.Decision != "on-"+cell.model {
-		cell.fault(matrixHeld, "%s answers by the decision %s, not %s", got.Model, call.record.Decision, cell.model)
+	if got.Model != cell.model || call.record.SelectedModel != cell.model || call.record.Decision != "on-"+cell.decision {
+		cell.fault(matrixHeld, "%s answers by the decision %s, not %s", got.Model, call.record.Decision, cell.decision)
+	}
+	if cell.effort != "" && (got.Effort != cell.effort || call.record.ReasoningEffort != cell.effort) {
+		cell.fault(matrixHeld, "the reply is written at the effort %q and recorded with %q, the decision has %q", got.Effort, call.record.ReasoningEffort, cell.effort)
 	}
 	if inLoop && protectionReason(call) != toolTurnHoldReason {
 		cell.fault(matrixHeld, "the step was decided anew: %q", protectionReason(call))

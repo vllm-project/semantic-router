@@ -62,7 +62,7 @@ type CanonicalProviderModel struct {
 	// sampling_top_k, sampling_penalties, repetition_penalty, sampling_min_p
 	// or sampling_logit_bias; a vLLM backend that runs speculative decoding
 	// rejects the last two), options no answer depends on (end_user_id,
-	// request_metadata, request_storage, prompt_cache_key,
+	// participant_names, request_metadata, request_storage, prompt_cache_key,
 	// prompt_cache_retention, cache_isolation, text_verbosity or
 	// chat_template_kwargs), and developer_role, which DeepSeek V4 drops
 	// without tools when it thinks. The Router sends this model requests
@@ -84,6 +84,13 @@ type CanonicalProviderModel struct {
 	// ones as user text. Omitted, the provider's catalog entry says it. If that
 	// doesn't either, messages[].role in allow_lossy_translation decides.
 	SystemMessages string `yaml:"system_messages,omitempty"`
+	// ReasoningEfforts are the efforts the model's backends take, of none,
+	// minimal, low, medium, high, xhigh and max, when they refuse any other. The
+	// Router sends the one nearest to what a client or a decision asks for, the
+	// higher of two, and the lowest for none. It needs no reasoning family. A
+	// family's levels are the efforts that make a difference to the model, which it
+	// may take more than.
+	ReasoningEfforts []string `yaml:"reasoning_efforts,omitempty"`
 	// MaxTools is the most tools the model's backends accept in one request,
 	// such as 512 for Gemini on Vertex AI. Auto routing leaves the model out
 	// for a request that declares more, and a request addressed to it is

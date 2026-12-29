@@ -28,6 +28,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 ) *ext_proc.ProcessingResponse {
 	r.noteUpstreamError(ctx, redactCallerCredential(ctx, body))
 	r.noteThinkingRefusal(ctx, body)
+	r.noteReasoningRefusal(ctx, body)
 	if r.shouldAttemptFallback(ctx) {
 		if fallbackResp := r.maybeExecuteFallback(body, true, ctx); fallbackResp != nil {
 			return fallbackResp
@@ -59,7 +60,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 		}
 		translated.Body = encoded
 	}
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, translated.Diagnostics...)
+	appendReplyLosses(ctx, translated.Diagnostics)
 	response := buildResponseBodyContinueResponse(nil, nil)
 	setResponseBodyMutation(response, translated.Body)
 	setResponseContentType(response, "application/json")

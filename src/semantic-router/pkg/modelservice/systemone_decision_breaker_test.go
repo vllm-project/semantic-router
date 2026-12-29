@@ -92,7 +92,7 @@ func TestSystemOneDecisionBreakerRemoteProbe(t *testing.T) {
 	if err := ask("cached input"); !errors.Is(err, ErrDecisionCircuitOpen) {
 		t.Fatalf("open breaker served cached input instead of skipping: %v", err)
 	}
-	breaker := &remote.deployment("remote-d3").breaker
+	breaker := remote.deployment("remote-d3").breaker
 	expireCooldown := func() {
 		breaker.mu.Lock()
 		defer breaker.mu.Unlock()
@@ -270,7 +270,7 @@ func TestSystemOneDecisionBreakerCodecCancelledProbe(t *testing.T) {
 	}
 	// Bundled callers return on carrier cancellation before target.send unwinds;
 	// wait briefly for the background send goroutine to release the probe slot.
-	breaker := &remote.deployment("remote-d3").breaker
+	breaker := remote.deployment("remote-d3").breaker
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		breaker.mu.Lock()
@@ -489,7 +489,7 @@ func TestSystemOneDecisionBreakerPreDispatchTimeouts(t *testing.T) {
 			remote, _, _ := newClockedSystemOne(t, schema, "        endpoint: "+server.URL+"/v1/systemone\n        model: vllm-sr/d3-ultra\n")
 			baseCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			breaker := &remote.deployment("remote-d3").breaker
+			breaker := remote.deployment("remote-d3").breaker
 
 			for i := range systemOneFailureThreshold + 1 {
 				pctx, own := newPreDispatchTestContext(baseCtx)
@@ -581,7 +581,7 @@ func TestSystemOneDecisionBreakerPreDispatchTimeouts(t *testing.T) {
 			}
 			advance(systemOneProbeCooldown)
 
-			breaker := &remote.deployment("remote-d3").breaker
+			breaker := remote.deployment("remote-d3").breaker
 			breaker.mu.Lock()
 			epochBefore := breaker.epoch
 			retryAfterBefore := breaker.retryAfter
@@ -862,4 +862,25 @@ func TestSystemOneDecisionBreakerCredentialTimeoutAfterDeadline(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The client of a configuration reload goes on with what the one before learned
+// of a deployment's API, unless the deployment is another one now.
+func TestAReloadedDeploymentGoesOnWithWhatIsKnownOfItsAPI(t *testing.T) {
+	client := func(model string) *RemoteSystemOne {
+		return newSystemOne(t, systemOneConfig(t, "        endpoint: http://127.0.0.1:9/v1/systemone\n        model: "+model+"\n"))
+	}
+	before := client("vllm-sr/d3-ultra")
+	before.deployment("remote-d3").batchDisabled.Store(true)
+	for model, same := range map[string]bool{"vllm-sr/d3-ultra": true, "vllm-sr/d3-mini": false} {
+		after := client(model)
+		after.InheritBreakers(before)
+		if got := after.deployment("remote-d3").batchDisabled.Load(); got != same {
+			t.Fatalf("%s knows that the API has no batches: %v, want %v", model, got, same)
+		}
+		if got := after.deployment("remote-d3").breaker == before.deployment("remote-d3").breaker; got != same {
+			t.Fatalf("%s shares the circuit breaker: %v, want %v", model, got, same)
+		}
+	}
+	before.InheritBreakers(nil)
 }

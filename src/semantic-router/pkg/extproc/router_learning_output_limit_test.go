@@ -250,6 +250,7 @@ func moveSteps(n int) []step { return slices.Repeat([]step{bash("cat main.go")},
 
 const (
 	moveOnWide          = "wide 128000"
+	moveLowered         = "narrow 113" // what narrow holds of moveLargeLimit beside the prompt
 	moveOpenAIRefusal   = "400 invalid_request_error context_length_exceeded"
 	moveMessagesRefusal = "400 invalid_request_error"
 	moveUnprotected     = "{enabled: false}"
@@ -315,13 +316,17 @@ func TestLearningStillExploresAModelThatHoldsTheOutputLimit(t *testing.T) {
 	}
 }
 
-// The limit the decision itself sets counts as the client's does.
-func TestLearningCountsTheOutputLimitOfTheDecision(t *testing.T) {
+// A limit that only the decision sets is no wish of the client's. It keeps no
+// model out that has room for an answer, and comes down there.
+func TestLearningExploresAModelBesideTheOutputLimitOfTheDecision(t *testing.T) {
 	g := newMoveGateway(t, moveNarrowWindow, moveLearningRecipe("tier", moveUnprotected, "[{model: wide}]",
 		"\n        plugins: [{type: request_params, configuration: {default_max_tokens: 128000}}]"))
-	for turn := 0; turn <= 5; turn++ {
-		require.Equal(t, moveOnWide, g.send(moveRequest{prompt: moveInstruction + movePadding, steps: moveSteps(turn)}))
+	var served []string
+	for turn := 0; turn <= 2; turn++ {
+		served = append(served, g.send(moveRequest{prompt: moveInstruction + movePadding, steps: moveSteps(turn)}))
 	}
+	require.True(t, slices.ContainsFunc(served, func(turn string) bool { return strings.HasPrefix(turn, moveLowered) }), "%v", served)
+	require.False(t, g.cold("narrow"))
 }
 
 // A loop without a session leaves narrow, which adaptation prefers, when its
@@ -353,7 +358,7 @@ func TestLearningLeavesAModelTheLoopOutgrows(t *testing.T) {
 // Nor does adaptation keep the decision's own model when the limit overruns it
 // and nothing binds the loop to it: every turn runs on the candidate that holds
 // it, whatever the draw and however good narrow's experience. When none does,
-// the client gets the same 400 as ever.
+// the loop goes on with a lower limit.
 func TestLearningLeavesADecisionModelItsOutputLimitOverruns(t *testing.T) {
 	const both, quickly = "[{model: narrow}, {model: wide}]", "Review this quickly."
 	for _, tt := range []struct{ set, protection, session, refs, extra, prompt string }{
@@ -378,7 +383,7 @@ func TestLearningLeavesADecisionModelItsOutputLimitOverruns(t *testing.T) {
 				require.Equal(t, moveOnWide, g.send(q), "turn %d", turn)
 			}
 			q.limit = moveWideWindow
-			require.Equal(t, moveOpenAIRefusal, g.send(q), "no candidate holds it")
+			require.Regexp(t, `^(narrow 11|wide 99)\d{4}$`, g.send(q), "no candidate holds it")
 		})
 	}
 }
@@ -395,7 +400,7 @@ func TestAProtectedLoopStaysWithItsDecisionsModel(t *testing.T) {
 			q := moveRequest{session: "s1", limit: moveLargeLimit, prompt: "Review this quickly." + movePadding}
 			for turn := 1; turn <= 3; turn++ {
 				q.steps = moveSteps(turn)
-				require.Equal(t, moveOpenAIRefusal, g.send(q), "turn %d", turn)
+				require.Contains(t, g.send(q), moveLowered, "turn %d", turn)
 			}
 			q.limit, q.steps = moveSmallLimit, moveSteps(4)
 			require.Equal(t, "narrow 8192", g.send(q))
@@ -403,10 +408,11 @@ func TestAProtectedLoopStaysWithItsDecisionsModel(t *testing.T) {
 	}
 }
 
-// A loop protection binds to narrow keeps it: a turn whose limit overruns it is
-// refused with the client's own 400, which it can act on, never with a 503, and
-// the loop goes on once the limit fits again.
-func TestAToolLoopKeepsTheErrorOfTheModelItIsBoundTo(t *testing.T) {
+// A loop protection binds to narrow keeps it: a turn whose limit overruns it
+// gets what the window holds there. One whose prompt leaves no room for an
+// answer is refused with the client's own 400, which it can act on, never with a
+// 503, and the loop goes on once the prompt fits again.
+func TestAToolLoopStaysOnTheModelItIsBoundTo(t *testing.T) {
 	for _, protection := range []string{moveProtected, moveHeld} {
 		for format, refusal := range map[llmprotocol.WireFormat]string{
 			llmprotocol.OpenAIChatV1: moveOpenAIRefusal, llmprotocol.OpenAIResponsesV1: moveOpenAIRefusal, llmprotocol.AnthropicMessagesV1: moveMessagesRefusal,
@@ -421,8 +427,10 @@ func TestAToolLoopKeepsTheErrorOfTheModelItIsBoundTo(t *testing.T) {
 				q.limit = moveLargeLimit
 				for turn := 1; turn <= 3; turn++ {
 					q.steps = moveSteps(turn)
-					require.Equal(t, refusal, g.send(q), "turn %d", turn)
+					require.Contains(t, g.send(q), moveLowered, "turn %d", turn)
 				}
+				q.steps = append(moveSteps(3), step{tool: "Bash", command: "cat all.go", output: strings.Repeat(" b", 119_000)})
+				require.Equal(t, refusal, g.send(q))
 				q.limit, q.steps = moveSmallLimit, moveSteps(4)
 				require.Equal(t, "narrow 8192", g.send(q))
 			})
@@ -442,7 +450,7 @@ func TestABoundModelStaysACandidateBesideAnotherProposal(t *testing.T) {
 	q.limit = moveLargeLimit
 	for turn := 1; turn <= 3; turn++ {
 		q.steps = moveSteps(turn)
-		require.Equal(t, moveOpenAIRefusal, g.send(q), "turn %d", turn)
+		require.Contains(t, g.send(q), moveLowered, "turn %d", turn)
 	}
 }
 
@@ -483,8 +491,8 @@ func TestAHandoffWaitsUntilItsModelHoldsTheOutputLimit(t *testing.T) {
 			q.steps = steps[:8]
 			require.Equal(t, "narrow 8192", g.send(q), "and the loop stays there")
 			q.limit = moveLargeLimit
-			require.Contains(t, []string{moveOpenAIRefusal, moveMessagesRefusal}, g.send(q), "a loop on the handoff's model keeps its error")
-			require.Equal(t, 1, g.decider.calls(), "and its hold: no turn is decided anew")
+			require.Contains(t, g.send(q), "narrow 112", "a loop on the handoff's model stays there with a lower limit")
+			require.Equal(t, 1, g.decider.calls(), "no turn is decided anew")
 		})
 	}
 }
@@ -542,10 +550,10 @@ func TestLearningMovesNoConcurrentSessionToAnOverrunModel(t *testing.T) {
 	}
 }
 
-// outputLimitOverruns has to be certain. It refuses a model exactly when final
-// admission would, at every edge of the window's band, and never where final
-// admission leaves the request to the backend.
-func TestOutputLimitOverrunsAsFinalAdmissionRefuses(t *testing.T) {
+// outputLimitOverruns has to be certain. It rules a model out exactly when final
+// admission prefers another one, at every edge of the window's band, and never
+// where final admission leaves the request to the backend.
+func TestOutputLimitOverrunsAsFinalAdmissionJudges(t *testing.T) {
 	const window = 32_768
 	decode := func(format llmprotocol.WireFormat, body string) *llmprotocol.Request {
 		request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(format, []byte(body))
@@ -559,7 +567,7 @@ func TestOutputLimitOverrunsAsFinalAdmissionRefuses(t *testing.T) {
 	text := decode(llmprotocol.OpenAIChatV1, `{"model":"auto","messages":[{"role":"user","content":"Review this.`+strings.Repeat(" a", 6_000)+`"}]}`)
 	count, _, counted := router.contextTokens(&RequestContext{SemanticRequest: text}, nil, "exact")
 	require.True(t, counted)
-	refused := 0
+	overrun := 0
 	for model, margin := range map[string]float64{"exact": 0.03, "proxy": 0.30, "unknown": 0} {
 		edge := int(math.Floor(float64(count) / (1 + margin)))
 		for _, room := range []int{-1, 0, 1, edge - 1, edge, edge + 1, count - 1, count, count + 1, 2 * count, window} {
@@ -567,40 +575,84 @@ func TestOutputLimitOverrunsAsFinalAdmissionRefuses(t *testing.T) {
 			limit := int64(window - room)
 			request.Sampling.MaxOutputTokens = &limit
 			ctx := &RequestContext{SemanticRequest: &request}
-			_, err := router.admitFinalRequest(dispatchAdmission{Model: model, ContextWindow: router.contextWindowSize(model)}, &request, llmprotocol.OpenAIChatV1, ctx)
-			if model == "unknown" {
-				err = nil // admitProviderBody checks no unknown window
+			admission := dispatchAdmission{Model: model, ContextWindow: router.contextWindowSize(model)}
+			if model != "unknown" { // admitProviderBody checks no unknown window
+				var err error
+				admission, err = router.admitFinalRequest(admission, &request, llmprotocol.OpenAIChatV1, ctx)
+				require.NoError(t, err, "the window has room for an answer")
 			}
 			request.Sampling.MaxOutputTokens = &limit
-			require.Equal(t, isFinalContextOverflow(err), router.outputLimitOverruns(ctx, nil, model, moveOutputLimit(ctx, nil)), "%s with room for %d of %d tokens", model, room, count)
-			if err != nil {
-				refused++
+			crowded := router.crowdsOutputLimit(ctx, admission)
+			require.Equal(t, crowded, router.outputLimitOverruns(ctx, nil, model, moveOutputLimit(ctx, nil)), "%s with room for %d of %d tokens", model, room, count)
+			if crowded {
+				overrun++
 			}
 		}
 	}
-	require.Equal(t, 10, refused)
+	require.Equal(t, 10, overrun)
 
 	const limit = window - 1_000
-	media := `{"model":"auto","messages":[{"role":"user","content":[{"type":"text","text":"` + strings.Repeat(" a", 6_000) + `"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}]}`
-	ctx := &RequestContext{SemanticRequest: decode(llmprotocol.OpenAIChatV1, media)}
-	require.False(t, router.outputLimitOverruns(ctx, nil, "exact", limit), "media is not counted")
-	require.True(t, router.outputLimitOverruns(ctx, nil, "exact", window), "but a limit as large as the window leaves it no room")
-
-	ctx = &RequestContext{SemanticRequest: decode(llmprotocol.OpenAIResponsesV1, `{"model":"auto","truncation":"auto","input":"`+strings.Repeat(" a", 6_000)+`"}`)}
-	for room, overruns := range map[int]bool{-1: true, 0: false, 1_000: false} { // a Responses backend shortens the input itself
-		output := int64(window - room)
-		request := *ctx.SemanticRequest
-		request.Sampling.MaxOutputTokens = &output
-		_, err := router.admitFinalRequest(dispatchAdmission{Model: "responses", ContextWindow: window}, &request, llmprotocol.OpenAIResponsesV1, ctx)
-		require.Equal(t, overruns, isFinalContextOverflow(err), "room for %d", room)
-		require.Equal(t, overruns, router.outputLimitOverruns(ctx, nil, "responses", int(output)), "room for %d", room)
+	asking := func(request *llmprotocol.Request, limit int) *RequestContext {
+		view := *request
+		view.Sampling.MaxOutputTokens = llmprotocol.Int64(int64(limit))
+		return &RequestContext{SemanticRequest: &view}
 	}
-	require.True(t, router.outputLimitOverruns(ctx, nil, "exact", limit), "a Chat backend cannot")
+	media := `{"model":"auto","messages":[{"role":"user","content":[{"type":"text","text":"` + strings.Repeat(" a", 6_000) + `"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}]}`
+	picture := decode(llmprotocol.OpenAIChatV1, media)
+	require.False(t, router.outputLimitOverruns(asking(picture, limit), nil, "exact", limit), "media is not counted")
+	require.True(t, router.outputLimitOverruns(asking(picture, window), nil, "exact", window), "but a limit as large as the window leaves it no room")
+
+	shortened := decode(llmprotocol.OpenAIResponsesV1, `{"model":"auto","truncation":"auto","input":"`+strings.Repeat(" a", 6_000)+`"}`)
+	for room, overruns := range map[int]bool{-1: true, 0: true, 1_000: false} { // a Responses backend shortens the input itself
+		ctx := asking(shortened, window-room)
+		view := *ctx.SemanticRequest
+		admission, err := router.admitFinalRequest(dispatchAdmission{Model: "responses", ContextWindow: window}, &view, llmprotocol.OpenAIResponsesV1, ctx)
+		require.NoError(t, err)
+		require.Equal(t, overruns, *view.Sampling.MaxOutputTokens < int64(window-room), "room for %d", room)
+		require.Equal(t, overruns, router.crowdsOutputLimit(ctx, admission), "room for %d", room)
+		require.Equal(t, overruns, router.outputLimitOverruns(ctx, nil, "responses", window-room), "room for %d", room)
+	}
+	require.True(t, router.outputLimitOverruns(asking(shortened, limit), nil, "exact", limit), "a Chat backend cannot")
 
 	compressing := &config.Decision{Name: "work", Plugins: []config.DecisionPlugin{{
 		Type:          config.DecisionPluginContext,
 		Configuration: config.MustStructuredPayload(map[string]any{"enabled": true, "compress": map[string]any{"targets": map[string]any{"tool_results": map[string]any{"mode": "extractive"}}}}),
 	}}}
 	require.NotNil(t, contextCompression(compressing.Plugins))
-	require.False(t, router.outputLimitOverruns(&RequestContext{SemanticRequest: text}, compressing, "exact", limit), "compression may still make room")
+	require.False(t, router.outputLimitOverruns(asking(text, limit), compressing, "exact", limit), "compression may still make room")
+}
+
+// A limit that only the route sets rules a model out where final admission
+// refuses the request, and nowhere else: the window has no room for an answer.
+func TestALimitOfTheRouteOverrunsWhereFinalAdmissionRefuses(t *testing.T) {
+	const limit = 128_000
+	setting := &config.Decision{Name: "work", Plugins: []config.DecisionPlugin{{
+		Type: config.DecisionPluginRequestParams, Configuration: config.MustStructuredPayload(map[string]any{"default_max_tokens": limit}),
+	}}}
+	for words, windows := range map[int][2]int{3_000: {3_250, 3_500}, 40_000: {42_700, 43_100}} {
+		sent := &RequestContext{SemanticRequest: testNeutralRequest("auto", strings.Repeat(" a", words))}
+		refused, taken := 0, 0
+		for window := windows[0]; window < windows[1]; window += 10 {
+			router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
+				"model": {ContextWindowSize: window, Tokenizer: "o200k_base"},
+			}}}}
+			request := *sent.SemanticRequest
+			request.Sampling.MaxOutputTokens = llmprotocol.Int64(limit)
+			admission, err := router.admitFinalRequest(dispatchAdmission{Model: "model", ContextWindow: window}, &request, llmprotocol.OpenAIChatV1, sent)
+			require.Equal(t, isFinalContextOverflow(err), router.outputLimitOverruns(sent, setting, "model", moveOutputLimit(sent, setting)), "window %d", window)
+
+			dispatched := *sent.SemanticRequest
+			dispatched.Sampling.MaxOutputTokens = llmprotocol.Int64(limit)
+			ctx := &RequestContext{SemanticRequest: &dispatched, routeOutputLimit: true}
+			require.Equal(t, isFinalContextOverflow(err), router.outputLimitOverruns(ctx, setting, "model", moveOutputLimit(ctx, setting)), "window %d, once dispatched", window)
+			if err != nil {
+				refused++
+				require.Equal(t, answerRoom(limit, window), *admission.ReservedOutputTokens, "Replay has what the refusal names")
+			} else {
+				taken++
+			}
+		}
+		require.Positive(t, refused)
+		require.Positive(t, taken)
+	}
 }

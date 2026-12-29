@@ -3064,10 +3064,10 @@ class Model(ModelFacts):
         description="Request capabilities the model's backends reject: optional "
         "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
         "repetition_penalty, sampling_min_p, sampling_logit_bias) and options no "
-        "answer depends on (end_user_id, request_metadata, request_storage, "
-        "prompt_cache_key, prompt_cache_retention, cache_isolation, text_verbosity, "
-        "chat_template_kwargs), which the Router leaves out of this model's "
-        "requests, or developer_role.",
+        "answer depends on (end_user_id, participant_names, request_metadata, "
+        "request_storage, prompt_cache_key, prompt_cache_retention, cache_isolation, "
+        "text_verbosity, chat_template_kwargs), which the Router leaves out of this "
+        "model's requests, or developer_role.",
     )
     reasoning_history: Optional[Literal["accepted", "refused", "required"]] = Field(
         default=None,
@@ -3082,6 +3082,15 @@ class Model(ModelFacts):
         "where it stands, first reads one system message alone; omitted, the "
         "provider's catalog entry says it, else messages[].role in "
         "allow_lossy_translation decides.",
+    )
+    reasoning_efforts: Optional[
+        List[Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]]
+    ] = Field(
+        default=None,
+        description="The efforts the model's backends take when they refuse any "
+        "other: the Router sends the one nearest to what a client or a decision "
+        "asks for, the higher of two, and the lowest for none. It needs no reasoning "
+        "family.",
     )
     max_tools: Optional[int] = Field(
         default=None,

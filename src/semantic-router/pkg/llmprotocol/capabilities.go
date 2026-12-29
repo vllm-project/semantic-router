@@ -74,6 +74,7 @@ const (
 	// The rest are optional fields of a Chat request, which backends only
 	// declare unsupported. No request requires them.
 	CapabilityEndUserID
+	CapabilityParticipantNames
 	CapabilityPromptCacheKey
 	CapabilityPromptCacheRetention
 	CapabilityChatTemplateKwargs
@@ -170,6 +171,7 @@ func (set CapabilitySet) Names() []string {
 		{CapabilityServerTools, "server_tools"},
 		{CapabilitySpeechGeneration, "speech_generation"},
 		{CapabilityEndUserID, "end_user_id"},
+		{CapabilityParticipantNames, "participant_names"},
 		{CapabilityPromptCacheKey, "prompt_cache_key"},
 		{CapabilityPromptCacheRetention, "prompt_cache_retention"},
 		{CapabilityChatTemplateKwargs, "chat_template_kwargs"},
@@ -569,6 +571,7 @@ func ParseCapabilities(names []string) (CapabilitySet, error) {
 		"server_tools":          CapabilityServerTools,
 
 		"end_user_id":            CapabilityEndUserID,
+		"participant_names":      CapabilityParticipantNames,
 		"prompt_cache_key":       CapabilityPromptCacheKey,
 		"prompt_cache_retention": CapabilityPromptCacheRetention,
 		"chat_template_kwargs":   CapabilityChatTemplateKwargs,

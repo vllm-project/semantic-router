@@ -1435,7 +1435,7 @@
     },
     {
       "code": "thinking_left_out",
-      "doc": "Blocks of thinking in the request's history are bound to another conversation, so the model answered without them, with the number of `blocks`. When the provider refused the request for them and the Router sent it again, `changed` names the part that differs from when they were written: `system`, `tools`, `messages` or `unknown`. The session's later answers have `remembered` in its place."
+      "doc": "Blocks of thinking in the request's history are bound to another conversation, or encrypted by another provider or account, so the model answered without them, with the number of `blocks`. When the provider refused the request for them and the Router sent it again, `changed` names what differs from when they were written: `system`, `tools`, `messages`, `provider` or `unknown`. The session's later answers have `remembered` in its place."
     },
     {
       "code": "fallback",
@@ -1443,7 +1443,7 @@
     },
     {
       "code": "protocol",
-      "doc": "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."
+      "doc": "Protocol translation changed or dropped part of the request or of the reply, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."
     },
     {
       "code": "truncated",

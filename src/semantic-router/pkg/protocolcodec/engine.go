@@ -151,7 +151,12 @@ func (engine *Engine) EncodeRequest(format llmprotocol.WireFormat, request llmpr
 	if err := llmprotocol.ValidateRequest(request, engine.policy.Limits); err != nil {
 		return RequestResult{Request: request, Envelope: envelope}, err
 	}
-	projected, projectionDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(request, format)
+	projected, projectionDiagnostics, err := projectConversationChanges(request, format, engine.policy)
+	if err != nil {
+		return RequestResult{Request: request, Envelope: envelope}, err
+	}
+	projected, cacheDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(projected, format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, cacheDiagnostics, engine.policy.Limits.Diagnostics)
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, format)
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, verbosityDiagnostics, engine.policy.Limits.Diagnostics)
 	projected, metadataDiagnostics := llmprotocol.ProjectResponsesMetadataForMessages(projected, format)
@@ -241,7 +246,12 @@ func (engine *Engine) TranslateRequest(source, target llmprotocol.WireFormat, bo
 	if err := llmprotocol.ValidateRequest(request, engine.policy.Limits); err != nil {
 		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
-	request, projectionDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(request, target)
+	request, projectionDiagnostics, translateRequestErr := projectConversationChanges(request, target, engine.policy)
+	if translateRequestErr != nil {
+		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, translateRequestErr
+	}
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectAnthropicCacheDirectives(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	request, projectionDiagnostics = llmprotocol.ProjectTextVerbosity(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)

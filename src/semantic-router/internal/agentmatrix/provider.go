@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -43,7 +44,9 @@ type Request struct {
 	// OneSystem says that the provider reads a single system message, so that a
 	// later instruction can reach it only as the user's words.
 	OneSystem bool
-	Usage     Usage
+	// Effort is the one in force for the reply.
+	Effort string
+	Usage  Usage
 	// Shown is the reasoning the provider lets the client read. Remembers says
 	// that the model wants its reasoning back while its turn goes on.
 	Shown     string
@@ -84,6 +87,14 @@ type exchange struct {
 
 func (x *exchange) refuse(format string, args ...any) {
 	x.Refusals = append(x.Refusals, fmt.Sprintf(format, args...))
+}
+
+// asks refuses an effort that the model doesn't take. The words are those of a
+// gateway in front of DeepSeek V4.
+func (x *exchange) asks(member string, effort json.RawMessage, takes []string) {
+	if asked := text(effort); asked != "" && len(takes) > 0 && !slices.Contains(takes, asked) {
+		x.refuse("Property %s has an invalid value: %s. Allowed values are: %s.", member, asked, strings.Join(takes, ", "))
+	}
 }
 
 // Session is one conversation's side of the providers. A provider's memory is
@@ -130,6 +141,14 @@ func (session *Session) Strict() {
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	session.strict = true
+}
+
+// Forget has the providers not know the state they gave out so far, as when a
+// gateway goes on with another account.
+func (session *Session) Forget() {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	session.sealed = map[string]seal{}
 }
 
 // Script has the models of the session do these steps next, one a request.
@@ -230,8 +249,12 @@ func binding(prompt Prompt) preceding {
 	for _, piece := range prompt {
 		sum := messages
 		switch piece.Kind {
-		case PieceThinking, PieceSettings:
+		case PieceThinking:
 			continue
+		case PieceSettings:
+			if !piece.binds {
+				continue
+			}
 		case PieceSystem:
 			if strings.HasPrefix(piece.At, "system") {
 				sum = system

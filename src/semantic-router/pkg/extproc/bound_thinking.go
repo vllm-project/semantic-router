@@ -226,7 +226,7 @@ func thinkingWarnings(ctx *RequestContext) []headers.Item {
 	if left := ctx.thinkingLeftOut; left != nil {
 		return []headers.Item{warning.With("blocks", headers.Integer(int64(left.blocks))).With("changed", headers.String(left.changed))}
 	}
-	if blocks := thinkingKeptOut(ctx); blocks > 0 {
+	if blocks := thinkingKeptOut(ctx) + reasoningKeptOut(ctx); blocks > 0 {
 		return []headers.Item{warning.With("blocks", headers.Integer(int64(blocks))).With("remembered", headers.Boolean(true))}
 	}
 	return nil

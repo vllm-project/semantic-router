@@ -244,8 +244,8 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 		chatCallsHaveNullExtraContent(wire.Messages) {
 		envelope.Request = nil
 	}
-	diagnostics := metadata.diagnostics(policy)
-	appendNoOpFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
+	var diagnostics llmprotocol.Diagnostics
+	appendDroppedRequestFields(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
 	return request, envelope, diagnostics, nil
 }
 

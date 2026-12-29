@@ -57,6 +57,7 @@ type anthropicMessageWire struct {
 	Role         string                     `json:"role"`
 	Content      json.RawMessage            `json:"content"`
 	OutputConfig *anthropicOutputConfigWire `json:"output_config,omitempty"`
+	ClearAt      string                     `json:"clear_at,omitempty"`
 }
 
 type anthropicContentWire struct {
@@ -250,19 +251,15 @@ func decodeAnthropicRequestFields(
 	if err := decodeAnthropicSystem(wire.System, request, policy); err != nil {
 		return err
 	}
-	added, err := decodeAnthropicMessages(wire.Messages, request, policy, diagnostics)
+	changes, inPlace, err := decodeAnthropicMessages(wire.Messages, request, policy, diagnostics)
 	if err != nil {
 		return err
 	}
 	if err := decodeAnthropicTools(wire.Tools, request, policy, diagnostics); err != nil {
 		return err
 	}
-	// A tool a system message added mid-conversation joins the declared ones:
-	// every backend takes it there, and the model can call it as before.
-	for _, tool := range added {
-		if !slices.ContainsFunc(request.Tools, func(declared llmprotocol.Tool) bool { return declared.Name == tool.Name }) {
-			request.Tools = append(request.Tools, tool)
-		}
+	if err := applyAnthropicToolChanges(request, changes, inPlace); err != nil {
+		return err
 	}
 	return decodeAnthropicToolChoice(wire.ToolChoice, request)
 }
@@ -392,96 +389,39 @@ func decodeAnthropicSystem(raw json.RawMessage, request *llmprotocol.Request, po
 	return nil
 }
 
-// decodeAnthropicMessages decodes messages and returns the tools that
-// tool_addition blocks in system messages added mid-conversation.
+// decodeAnthropicMessages decodes messages and returns what the system messages
+// among them change about the tools, and whether each of those blocks is kept
+// where it stood.
 func decodeAnthropicMessages(
 	messages []anthropicMessageWire,
 	request *llmprotocol.Request,
 	policy llmprotocol.Policy,
 	diagnostics *llmprotocol.Diagnostics,
-) ([]llmprotocol.Tool, error) {
-	var added []llmprotocol.Tool
+) ([]anthropicToolChange, bool, error) {
+	var changes []anthropicToolChange
+	inPlace := true
 	for position, messageWire := range messages {
-		rest, tools, err := takeAnthropicToolAdditions(messageWire, policy, diagnostics)
-		if err != nil {
-			return nil, err
+		if err := decodeAnthropicClearAt(messageWire); err != nil {
+			return nil, false, err
 		}
-		added = append(added, tools...)
-		if rest == nil {
-			continue
-		}
-		message, err := decodeAnthropicMessage(*rest, policy)
+		rest, taken, err := takeAnthropicToolChanges(messageWire, policy, diagnostics)
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		changes = append(changes, taken...)
+		var message []llmprotocol.Message
+		if rest != nil {
+			if message, err = decodeAnthropicMessage(*rest, policy); err != nil {
+				return nil, false, err
+			}
 		}
 		for part := range message {
-			message[part].SourcePosition = position + 1
+			message[part].SourcePosition, message[part].ClearAt = position+1, messageWire.ClearAt
 		}
+		inPlace = keepAnthropicToolChanges(request.Messages, message, taken) && inPlace
 		request.Messages = append(request.Messages, message...)
 	}
-	return added, nil
-}
-
-// anthropicToolAdditionWire is the block Claude Code sends in a system message
-// when a deferred tool becomes available.
-type anthropicToolAdditionWire struct {
-	Type string `json:"type"`
-	Tool struct {
-		Type       string          `json:"type"`
-		Definition json.RawMessage `json:"definition"`
-	} `json:"tool"`
-	CacheControl *anthropicCacheControlWire `json:"cache_control,omitempty"`
-}
-
-// takeAnthropicToolAdditions takes the tool_addition blocks out of a system
-// message: the message without them (nil when nothing else is left) and the
-// tools they define.
-func takeAnthropicToolAdditions(
-	wire anthropicMessageWire,
-	policy llmprotocol.Policy,
-	diagnostics *llmprotocol.Diagnostics,
-) (*anthropicMessageWire, []llmprotocol.Tool, error) {
-	var blocks []json.RawMessage
-	if wire.Role != "system" || json.Unmarshal(wire.Content, &blocks) != nil {
-		return &wire, nil, nil
-	}
-	var tools []llmprotocol.Tool
-	rest := make([]json.RawMessage, 0, len(blocks))
-	for _, block := range blocks {
-		if typeName, _ := anthropicContentDiscriminator(block); typeName != "tool_addition" {
-			rest = append(rest, block)
-			continue
-		}
-		var addition anthropicToolAdditionWire
-		if err := decodeWireValue(block, &addition, policy); err != nil {
-			return nil, nil, err
-		}
-		if addition.Tool.Type != "tool_definition" {
-			return nil, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool_addition", "Anthropic tool_addition must carry a tool_definition", nil)
-		}
-		tool, err := decodeAnthropicTool(addition.Tool.Definition, policy, diagnostics)
-		if err != nil {
-			return nil, nil, err
-		}
-		// The block's cache breakpoint moves with the tool, so the request keeps
-		// as many breakpoints as it was sent with.
-		if tool.Cache == nil {
-			tool.Cache = decodeAnthropicCacheControl(addition.CacheControl)
-		}
-		tools = append(tools, tool)
-	}
-	if len(tools) == 0 {
-		return &wire, nil, nil
-	}
-	if len(rest) == 0 && wire.OutputConfig == nil {
-		return nil, tools, nil
-	}
-	content, err := json.Marshal(rest)
-	if err != nil {
-		return nil, nil, err
-	}
-	wire.Content = content
-	return &wire, tools, nil
+	return changes, inPlace, nil
 }
 
 func decodeAnthropicTools(
@@ -521,9 +461,12 @@ func decodeAnthropicTool(toolBody json.RawMessage, policy llmprotocol.Policy, di
 	if err := decodeWireValue(toolBody, &toolWire, policy); err != nil {
 		return llmprotocol.Tool{}, err
 	}
+	deferred, err := decodeAnthropicDeferLoading(toolWire.DeferLoading)
+	if err != nil {
+		return llmprotocol.Tool{}, err
+	}
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"tools.allowed_callers":       toolWire.AllowedCallers,
-		"tools.defer_loading":         optInDeferLoading(toolWire.DeferLoading, policy, llmprotocol.AnthropicMessagesV1, diagnostics),
 		"tools.eager_input_streaming": toolWire.EagerInputStreaming,
 		"tools.input_examples":        toolWire.InputExamples,
 	}); err != nil {
@@ -535,7 +478,7 @@ func decodeAnthropicTool(toolBody json.RawMessage, policy llmprotocol.Policy, di
 	}
 	return llmprotocol.Tool{
 		Name: toolWire.Name, Description: toolWire.Description, InputSchema: schema, Strict: toolWire.Strict,
-		Cache: decodeAnthropicCacheControl(toolWire.CacheControl),
+		Cache: decodeAnthropicCacheControl(toolWire.CacheControl), DeferLoading: deferred,
 	}, nil
 }
 

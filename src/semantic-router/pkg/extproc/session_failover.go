@@ -121,13 +121,19 @@ func sessionAvoids(ctx *RequestContext, vendor string, now time.Time) bool {
 // candidates in. After a server error, the candidates on a vendor that
 // neither failed the request nor is kept off by the session come first,
 // nearest in rung to the step that failed; the rest keep the decision's
-// order, as does every chain without a server error.
+// order, as does every chain without a server error. Among its likes, a
+// candidate whose window cannot hold the client's whole output limit comes last.
 func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.ExecutionRecord) []int {
-	refs := ctx.VSREligibleModelRefs
-	order := make([]int, len(refs))
-	for index := range order {
+	refs, decision := ctx.VSREligibleModelRefs, contextDecision(ctx)
+	limit := moveOutputLimit(ctx, decision)
+	order, crowded := make([]int, len(refs)), make([]int, len(refs))
+	for index, ref := range refs {
 		order[index] = index
+		if r.outputLimitOverruns(ctx, decision, ref.Model, limit) {
+			crowded[index] = 1
+		}
 	}
+	slices.SortStableFunc(order, func(a, b int) int { return crowded[a] - crowded[b] })
 	if _, on := r.failoverPolicy(); !on || record == nil || len(record.Attempts) == 0 {
 		return order
 	}
@@ -162,7 +168,7 @@ func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.Execu
 		case elsewhere[b] && !elsewhere[a]:
 			return 1
 		case elsewhere[a]:
-			return distance[a] - distance[b]
+			return cmp.Or(crowded[a]-crowded[b], distance[a]-distance[b])
 		}
 		return 0
 	})
