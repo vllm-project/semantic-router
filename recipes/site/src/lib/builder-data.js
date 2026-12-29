@@ -2,14 +2,14 @@
 // the commands read, keyed by id. Build time only.
 import { answers, byId } from "./content.js";
 import { groupOf, ruleText } from "./rules.js";
+import { firstClause } from "./session.js";
 
 const keyed = (items) => Object.fromEntries(items.filter(Boolean).map((x) => [x.id, x]));
 
-// The decision models that can run a recipe: every one that answers its judgment set. A page
-// offers those that fit the chosen hardware.
+// The decision models that can run a recipe: every one that answers the question types it asks. A
+// page offers those that fit the chosen hardware.
 export function decisionModelsFor(content, recipe) {
-  const judgmentSet = byId(content.judgments, recipe.decisionModel.judgment);
-  return content.decisionModels.filter((dm) => answers(dm, judgmentSet));
+  return content.decisionModels.filter((dm) => answers(dm, recipe.decisionModel.asks));
 }
 
 function dmCard(dm) {
@@ -20,6 +20,7 @@ function dmCard(dm) {
     family: dm.family,
     familyTitle: dm.familyTitle,
     provider: dm.provider,
+    isNew: dm.isNew,
     description: dm.description,
     parameters: dm.parameters,
     memoryGib: dm.memoryGib,
@@ -78,13 +79,11 @@ export function routerData(content, recipe) {
       harnesses: content.harnesses.map((h) => h.id),
       prompts: recipe.prompts,
       examplePrompt: recipe.examplePrompt,
-      // What the diagram draws: each decision's group, rule in words, move and example prompts,
-      // and the ladder.
+      // What the map draws: each decision's group, rule in words, move and example.
       decisions: recipe.decisions.map((d) => ({
-        name: d.name, description: d.description, move: d.move, prompts: d.prompts,
+        name: d.name, description: d.description, move: d.move, example: firstClause(recipe.turns[d.name], d.move ? 90 : 66),
         group: groupOf(d), rule: ruleText(d.rules, recipe.signals),
       })),
-      ladder: recipe.ladder,
       bindings: recipe.bindings,
     },
     packs: keyed(supported.map((id) => byId(content.packs, id))),
@@ -109,10 +108,7 @@ export function connectSummary(content, recipe) {
 
 export function engineData(content, dm) {
   return {
-    dm: { ...dmCard(dm), revision: dm.revision, precision: dm.precision },
-    judgments: keyed(content.judgments.filter((j) => answers(dm, j)).map((j) => ({
-      id: j.id, title: j.title, summary: j.summary, request: j.request, requires: j.requires,
-    }))),
+    dm: { ...dmCard(dm), formats: dm.formats, apiQuestionTypes: dm.apiQuestionTypes, source: dm.source, cover: dm.cover },
     hardware: content.taxonomy.hardware,
     platforms: content.taxonomy.platforms,
   };

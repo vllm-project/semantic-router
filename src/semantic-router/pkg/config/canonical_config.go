@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
@@ -438,6 +439,9 @@ func validateCanonicalProviderModelMetadata(model CanonicalProviderModel) error 
 	if _, err := llmprotocol.ParseUnsupportedCapabilities(model.UnsupportedCapabilities); err != nil {
 		return fmt.Errorf("providers.models[%s].unsupported_capabilities: %w", model.Name, err)
 	}
+	if model.ReasoningHistory != "" && !slices.Contains(llmprotocol.ReasoningHistories(), model.ReasoningHistory) {
+		return fmt.Errorf("providers.models[%s].reasoning_history: %q is none of %s", model.Name, model.ReasoningHistory, strings.Join(llmprotocol.ReasoningHistories(), ", "))
+	}
 	if model.MaxTools < 0 {
 		return fmt.Errorf("providers.models[%s].max_tools must not be negative, got %d", model.Name, model.MaxTools)
 	}
@@ -602,6 +606,24 @@ func validateCanonicalModelRefs(path string, refs []ModelRef, aliases map[string
 		}
 	}
 
+	return nil
+}
+
+// validateCanonicalDomainModelScores checks that every domain model_scores
+// entry names a declared provider model or one of its LoRAs, the same set a
+// decision's modelRefs can name. A routing-only fragment declares no
+// providers.models and is skipped, as for modelRefs.
+func validateCanonicalDomainModelScores(path string, signals CanonicalSignals, aliases map[string]CanonicalProviderModel, cards map[string]RoutingModel) error {
+	for _, domain := range signals.Domains {
+		for _, modelScore := range domain.ModelScores {
+			if modelScore.Model == "" {
+				continue
+			}
+			if _, ok := aliases[modelScore.Model]; !ok && len(aliases) > 0 && !aliasLoRAExists(modelScore.Model, aliases, cards) {
+				return fmt.Errorf("%s.signals.domains[%s].model_scores references unknown model %q", path, domain.Name, modelScore.Model)
+			}
+		}
+	}
 	return nil
 }
 

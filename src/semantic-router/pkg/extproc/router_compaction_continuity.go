@@ -101,6 +101,11 @@ type compactionContinuity struct {
 	// continuation marks the first request of a compacted conversation when
 	// it carries the instruction in flight again.
 	continuation bool
+	// turn is the user turn of the instruction whose tool call the request
+	// answers, when the call led to its loop (newestLoopCall), and calls the
+	// scope its reply's own calls are remembered in.
+	turn  int
+	calls string
 }
 
 // continuesCompaction reports whether the request is the first of a
@@ -109,13 +114,16 @@ func (ctx *RequestContext) continuesCompaction() bool {
 	return ctx != nil && ctx.compactionContinuity != nil && ctx.compactionContinuity.continuation
 }
 
-// continueCompactedConversation keys identity on the conversation a compacted
-// start continues and records the session's conversation in flight, for the
-// main requests of an OpenCode, OpenClaw or Claude Code session that
-// protection keys on a named session and the conversation's start. A Codex
-// thread keeps its key, and the request that goes on from its summary
-// continues the thread's instruction in flight.
-func (r *OpenAIRouter) continueCompactedConversation(ctx *RequestContext, identity *routerLearningIdentity) {
+// continueConversation keys identity on the conversation the request goes on
+// with when its client rewrote the history that keys it
+// (continuedConversation). A Codex thread keeps its key, and the request that
+// goes on from its summary continues the thread's instruction in flight. A side
+// request continues nothing, and without protection, or for a request that
+// names its model, there is no state to go on with.
+func (r *OpenAIRouter) continueConversation(ctx *RequestContext, identity *routerLearningIdentity) {
+	if r.Config == nil || !r.Config.RouterLearning.Enabled || !r.Config.RouterLearning.Protection.EffectiveEnabled() {
+		return
+	}
 	if continuesCodexCompaction(ctx, identity) || continuesAntigravityCompaction(ctx, identity) {
 		if ctx.compactionContinuity == nil {
 			logging.ComponentEvent("extproc", "compaction_continued", map[string]interface{}{
@@ -124,44 +132,105 @@ func (r *OpenAIRouter) continueCompactedConversation(ctx *RequestContext, identi
 				"resent":     true,
 			})
 		}
-		ctx.compactionContinuity = &compactionContinuity{derived: identity.memoryKey, key: identity.memoryKey, continuation: true}
-		return
-	}
-	if !compactionContinuityApplies(ctx, identity) {
-		return
-	}
-	derived := identity.memoryKey
-	if resolved := ctx.compactionContinuity; resolved != nil && resolved.derived == derived {
-		identity.memoryKey = resolved.key
-		return
-	}
-	now, ttl := time.Now(), r.sessionMemoTTL()
-	scope := compactionContinuityScope(ctx, identity.sessionID)
-	resolved := &compactionContinuity{derived: derived, key: derived}
-	start := sessionMemoKey{scope: scope, id: "start\x00" + derived}
-	if continued, ok := routerCompactionContinuity.get(start, ttl, now); ok && continued.value != "" {
-		resolved.key = continued.value
-	} else if previous, ok := conversationInFlightOf(scope, ttl, now); ok && previous.Key != derived &&
-		now.Sub(time.UnixMilli(previous.At)) <= compactionContinuityWindow {
-		if continues, resent := compactionSign(ctx, previous); continues {
-			resolved.key, resolved.continuation = previous.Key, resent
-			if ctx.learningPreview == nil {
-				routerCompactionContinuity.put(start, previous.Key, "", ttl, now)
-			}
-			logging.ComponentEvent("extproc", "compaction_continued", map[string]interface{}{
-				"request_id": ctx.RequestID,
-				"harness":    requestHarness(ctx),
-				"resent":     resent,
-			})
+		ctx.compactionContinuity = &compactionContinuity{
+			derived: identity.memoryKey, key: identity.memoryKey, continuation: true, calls: loopCallScope(ctx, identity),
 		}
+		return
 	}
-	if ctx.learningPreview == nil {
-		recordConversationInFlight(scope, conversationInFlight{
+	if ctx == nil || ctx.LooperRequest || ctx.Hop != nil || identity.sideClass != "" || requestBypassesRouting(ctx) {
+		return
+	}
+	if resolved := ctx.compactionContinuity; resolved == nil || resolved.derived != identity.memoryKey {
+		ctx.compactionContinuity = r.continuedConversation(ctx, identity)
+	}
+	identity.memoryKey = ctx.compactionContinuity.key
+}
+
+// continuedConversation resolves the conversation of a request. When
+// protection has state for the turn the request shows under its own key,
+// nothing more is asked. Else a turn of a loop goes on with the loop its newest
+// tool call belongs to (followLoopCall), and a request from a start the session
+// does not know with the conversation that start continues (followStart). It
+// also records the session's conversation in flight, for the main requests of
+// the harnesses whose compactions the Router knows
+// (compactionContinuityApplies).
+func (r *OpenAIRouter) continuedConversation(ctx *RequestContext, identity *routerLearningIdentity) *compactionContinuity {
+	resolved := &compactionContinuity{derived: identity.memoryKey, key: identity.memoryKey, calls: loopCallScope(ctx, identity)}
+	known, current := r.knowsConversation(ctx, resolved.derived)
+	if !current && !r.followLoopCall(ctx, identity, resolved) && !known {
+		r.followStart(ctx, identity, resolved)
+	}
+	if compactionContinuityApplies(ctx, identity) && ctx.learningPreview == nil {
+		now := time.Now()
+		recordConversationInFlight(compactionContinuityScope(ctx, identity.sessionID), conversationInFlight{
 			Key: resolved.key, Instruction: instructionDigest(instructionInFlight(ctx.SemanticRequest)), At: now.UnixMilli(),
-		}, ttl, now)
+		}, r.sessionMemoTTL(), now)
 	}
-	ctx.compactionContinuity = resolved
-	identity.memoryKey = resolved.key
+	return resolved
+}
+
+// followStart has a request go on with the conversation its start continues:
+// the one an earlier request from it was found to go on with, or, for a main
+// request that shows its client's sign of a compaction, the session's
+// conversation in flight.
+func (r *OpenAIRouter) followStart(ctx *RequestContext, identity *routerLearningIdentity, resolved *compactionContinuity) {
+	now, ttl, start := time.Now(), r.sessionMemoTTL(), continuedStartKey(ctx, identity.sessionID, resolved.derived)
+	continued, found := readContinuedStart(start, ttl, now)
+	switch {
+	case continued != "":
+		resolved.key = continued
+		return
+	case found:
+		// The histories of two conversations were rewritten to start alike.
+		// The newest tool call in this one says whose it is.
+		if loop, ok := r.newestLoopCall(ctx, resolved.calls); ok {
+			resolved.key = loop.Key
+		}
+		return
+	case !compactionContinuityApplies(ctx, identity):
+		return
+	}
+	previous, ok := conversationInFlightOf(start.scope, ttl, now)
+	if !ok || previous.Key == resolved.derived || now.Sub(time.UnixMilli(previous.At)) > compactionContinuityWindow {
+		return
+	}
+	continues, resent := compactionSign(ctx, previous)
+	if !continues {
+		return
+	}
+	resolved.key, resolved.continuation = previous.Key, resent
+	if ctx.learningPreview == nil {
+		routerCompactionContinuity.put(start, previous.Key, "", ttl, now)
+	}
+	logging.ComponentEvent("extproc", "compaction_continued", map[string]interface{}{
+		"request_id": ctx.RequestID,
+		"harness":    requestHarness(ctx),
+		"resent":     resent,
+	})
+}
+
+// continuedStartKey is where a session keeps the conversation that the start
+// behind derived, a memory key, continues.
+func continuedStartKey(ctx *RequestContext, sessionID, derived string) sessionMemoKey {
+	return sessionMemoKey{scope: compactionContinuityScope(ctx, sessionID), id: "start\x00" + derived}
+}
+
+// readContinuedStart reads the conversation a start continues, on whichever
+// Router that was found. It is "" when two conversations came to start alike.
+func readContinuedStart(start sessionMemoKey, ttl time.Duration, now time.Time) (string, bool) {
+	entry, ok := routerCompactionContinuity.getLatest(start, ttl, now, storedFirst)
+	return entry.value, ok
+}
+
+// keepContinuedStart remembers that start continues the conversation of key,
+// so the next instruction from that start does too.
+func keepContinuedStart(start sessionMemoKey, key string, ttl time.Duration, now time.Time) {
+	switch known, found := routerCompactionContinuity.get(start, ttl, now); {
+	case !found:
+		routerCompactionContinuity.put(start, key, "", ttl, now)
+	case known.value != "" && known.value != key:
+		routerCompactionContinuity.put(start, "", "", ttl, now)
+	}
 }
 
 // compactionContinuityApplies reports whether a request's identity can

@@ -655,7 +655,7 @@ func firstWorkflowResponseModel(stepResults []workflowStepResult) string {
 
 func workflowRoundContext(ctx context.Context, cfg workflowsExecutionConfig) (context.Context, context.CancelFunc) {
 	if cfg.RoundTimeoutSeconds <= 0 {
-		return ctx, func() {}
+		return context.WithCancel(ctx)
 	}
 	return context.WithTimeout(ctx, time.Duration(cfg.RoundTimeoutSeconds)*time.Second)
 }

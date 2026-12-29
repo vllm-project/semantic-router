@@ -193856,7 +193856,7 @@ const builtInCatalogJSON = `{
           "text"
         ]
       },
-      "policy_version": "1.0.0",
+      "policy_version": "1.0.1",
       "presentation": {
         "logo": "package:vllm",
         "monochrome": false,
@@ -194007,7 +194007,7 @@ const builtInCatalogJSON = `{
         "sovereign"
       ],
       "verification": {
-        "asset_sha256": "sha256:717c43b810082f7107723cbf82c347eaa91b9137de9fed43c52838804d99b027",
+        "asset_sha256": "sha256:738adfb83090654ce9f909d90ba2f5f0e9f3dfd1c289d02ec3641de98c1834dc",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194980,6 +194980,9 @@ const builtInCatalogJSON = `{
         "prefix": "",
         "strategy": "api_key_header"
       },
+      "capabilities": [
+        "thinking_block_binding"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",
@@ -195349,6 +195352,7 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1",
         "openai/responses@1"
       ],
+      "reasoning_history": "refused",
       "reasoning_transport": "top_level_effort",
       "support_tier": "native",
       "supported_operations": [
@@ -195957,6 +195961,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "refused",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
@@ -196244,6 +196249,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "cache_directives"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "unverified"
@@ -196466,6 +196474,7 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1",
         "openai/responses@1"
       ],
+      "reasoning_history": "required",
       "reasoning_transport": "deepseek_thinking",
       "support_tier": "compatible",
       "supported_operations": [
@@ -196687,6 +196696,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "thought_signatures"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",
@@ -196952,6 +196964,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "refused",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
@@ -197499,6 +197512,9 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "developer_role"
       ]
     },
     {
@@ -197587,6 +197603,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "required",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
@@ -198277,6 +198294,7 @@ const builtInCatalogJSON = `{
         "openai/responses@1",
         "openai/images@1"
       ],
+      "reasoning_history": "refused",
       "reasoning_transport": "top_level_effort",
       "support_tier": "native",
       "supported_operations": [
@@ -198294,6 +198312,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "cache_directives"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",
@@ -199215,6 +199236,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "required",
       "reasoning_transport": "top_level_effort",
       "support_tier": "compatible",
       "supported_operations": [
@@ -199945,6 +199967,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "thought_signatures"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",

@@ -24,7 +24,7 @@ from manual_ci import (
 PAGE_SIZE = 100
 WORKER_CONTRACTS = frozenset({"dashboard"})
 FRESH_WORKERS = WORKER_CONTRACTS
-HANDOFF_COMPONENTS = frozenset({"cli-unit"})
+HANDOFF_COMPONENTS = frozenset({"cli-unit", "model-runtime"})
 HANDOFF_CONTRACTS = HANDOFF_COMPONENTS | {"core"} | WORKER_CONTRACTS
 ARTIFACT_ERRORS = (
     ManualCIError,
@@ -344,7 +344,8 @@ def controller_receipts(
 
 def reuse_automatic_results(
     plan: dict, output: Path, *, client=None, environ=None, authorization_sources=()
-) -> None:
+) -> str | None:
+    """Stage Gate receipts and return the optional Model Runtime receipt digest."""
     from ci_plan import component_batches, digest  # noqa: PLC0415
     from execution_batches import (  # noqa: PLC0415
         e2e_batches,
@@ -376,8 +377,9 @@ def reuse_automatic_results(
             or run.get("head_sha") != event["pull_request"]["head"]["sha"]
             or env.get("GITHUB_SHA") != plan["source_sha"]
         ):
-            return
+            return None
         receipts = []
+        model_digest = None
         if authorization_sources and HANDOFF_CONTRACTS.intersection(
             row["id"] for row in plan["verifications"]
         ):
@@ -396,10 +398,20 @@ def reuse_automatic_results(
 
                 print("Loaded validated CI receipts from the trusted /ci run handoff.")
                 stage_inputs(output, receipts, WORKER_CONTRACTS, run_id, attempt)
+            # Only the controller checked the producer job in the previous attempt.
+            # Pass its test evidence to the worker, outside the Gate's *.json set.
+            for receipt in receipts:
+                if receipt["id"] == "model-runtime":
+                    directory = output / "model-runtime"
+                    directory.mkdir(parents=True, exist_ok=True)
+                    (directory / "evidence.json").write_text(
+                        json.dumps(receipt["evidence"])
+                    )
+                    model_digest = digest(receipt)
         if not receipts:
             candidates = run_artifacts(client, repo, run_id, "ci-plan")
             if len(candidates) != 1:
-                return
+                return None
             previous = read_artifact(
                 client, repo, candidates[0], "plan.json", PLAN_LIMIT
             )
@@ -409,11 +421,15 @@ def reuse_automatic_results(
     except ARTIFACT_ERRORS:
         # Cache availability must never weaken qualification or block execution.
         print("::notice::Prior CI receipts unavailable; executing automatic checks.")
-        return
-    # Neither old run artifacts nor a controller handoff cover fresh checks.
-    receipts = [receipt for receipt in receipts if receipt["id"] not in FRESH_WORKERS]
+        return None
+    # Prior receipts cannot replace the fresh install or other live worker checks.
+    receipts = [
+        receipt
+        for receipt in receipts
+        if receipt["id"] != "model-runtime" and receipt["id"] not in FRESH_WORKERS
+    ]
     if not receipts:
-        return
+        return model_digest
     output.mkdir(parents=True, exist_ok=True)
     for receipt in receipts:
         # Contracts, not archive paths, own these filenames.
@@ -428,6 +444,7 @@ def reuse_automatic_results(
         {key: value for key, value in plan.items() if key != "plan_sha256"}
     )
     print(f"Reusing {len(receipts)} validated automatic CI receipts from this PR run.")
+    return model_digest
 
 
 def main() -> None:

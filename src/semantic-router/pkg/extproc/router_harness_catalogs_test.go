@@ -134,7 +134,7 @@ func TestDeepSeekHarnessSessionFromItsPromptCacheKey(t *testing.T) {
 	}
 	cfg := config.RouterLearningProtectionConfig{}
 	main := keyed("session-1", userText("Fix it."))
-	session, header := protectionSessionID(main, cfg)
+	session, header := namedSession(main, cfg)
 	require.Equal(t, "deepseek-harness-session-1", session)
 	require.Empty(t, header)
 	agent, _ := protectionAgentID(main, cfg)
@@ -142,18 +142,18 @@ func TestDeepSeekHarnessSessionFromItsPromptCacheKey(t *testing.T) {
 	require.Equal(t, config.AgentRoleMain, agentFacts(main, cfg).Role)
 
 	child := keyed("child-1", userParts("Agent lead sent a message: ", "Check the tests."))
-	session, _ = protectionSessionID(child, cfg)
+	session, _ = namedSession(child, cfg)
 	agent, _ = protectionAgentID(child, cfg)
 	require.Equal(t, "deepseek-harness-child-1", session)
 	require.Equal(t, "deepseek-harness-child-1", agent)
 	require.Equal(t, config.AgentRoleSubagent, agentFacts(child, cfg).Role)
 
 	unkeyed := keyed("", userText("Fix it."))
-	session, _ = protectionSessionID(unkeyed, cfg)
+	session, _ = namedSession(unkeyed, cfg)
 	require.Empty(t, session)
 	require.Empty(t, agentFacts(unkeyed, cfg).Role)
 	require.Contains(t, harnessRunSession(unkeyed, cfg), "deepseek_harness-start-", "Replay files it under its derived conversation")
-	session, _ = protectionSessionID(keyed(string(make([]byte, maxDeepSeekHarnessSessionBytes+1)), userText("Fix it.")), cfg)
+	session, _ = namedSession(keyed(string(make([]byte, maxDeepSeekHarnessSessionBytes+1)), userText("Fix it.")), cfg)
 	require.Empty(t, session, "a key too long to be a session id names none")
 }
 
@@ -172,7 +172,7 @@ func TestOpenClawSessionSubagentAndCheckpoint(t *testing.T) {
 		"session-7:3": "openclaw-session-7",
 		"":            "",
 	} {
-		session, _ := protectionSessionID(openClaw(key, userText("[Thu 2026-01-01 00:00 UTC] Fix it.")), cfg)
+		session, _ := namedSession(openClaw(key, userText("[Thu 2026-01-01 00:00 UTC] Fix it.")), cfg)
 		require.Equal(t, want, session, key)
 	}
 
@@ -223,7 +223,7 @@ func TestOpenCodeV2SubagentsClassesAndTurns(t *testing.T) {
 	v2 := &RequestContext{Headers: map[string]string{
 		headers.UserAgent: openCodeV2UserAgent, headers.XSessionID: "ses_parent", headers.XParentSessionID: "ses_parent", headers.XOpenCodeSessionID: "ses_child",
 	}}
-	session, header := protectionSessionID(v2, cfg)
+	session, header := namedSession(v2, cfg)
 	require.Equal(t, "ses_parent", session)
 	require.Equal(t, headers.XParentSessionID, header)
 	agent, header := protectionAgentID(v2, cfg)

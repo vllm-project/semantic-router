@@ -7,6 +7,8 @@ default_base_url: https://api.mistral.ai/v1
 protocols:
 - openai/chat-completions@1
 default_protocol: openai/chat-completions@1
+unsupported_capabilities:
+- developer_role
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models

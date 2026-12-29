@@ -242,6 +242,13 @@ func withoutInterruptMarkers(text string) (string, bool) {
 	return text, found
 }
 
+// HasInterruptMarker reports whether a user message's text says the user
+// stopped the assistant.
+func HasInterruptMarker(text string) bool {
+	_, found := withoutInterruptMarkers(text)
+	return found
+}
+
 // IsInstruction reports whether a user message's text gives an instruction:
 // it has text besides any interrupt marker. The message must also come
 // without tool results.
