@@ -30,7 +30,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	target llmprotocol.WireFormat,
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
-	projected, systemDiagnostics := r.projectSystemMessages(ctx, request, target)
+	projected, systemDiagnostics := r.projectSystemMessages(ctx, request, model, target)
 	// An OpenAI-hosted Responses target leaves out unsigned thinking, so the
 	// signatures go before that projection runs.
 	projected, signatureDiagnostics, err := r.projectReasoningSignatures(ctx, projected, target)
@@ -271,17 +271,30 @@ func (r *OpenAIRouter) projectReasoningSignatures(
 	return projected, diagnostics, nil
 }
 
-// projectSystemMessages sends a Chat backend one system message, first, and
-// the system and developer messages inside the conversation as user text, once
-// the operator accepts that loss. It runs first, while the instructions'
-// positions still describe the conversation, and before the developer-role
-// projection, which then finds no developer message to report.
+// projectSystemMessages leaves the system and developer messages of a request
+// where they stand for a backend that is known to follow them there
+// (config.ModelParams.SystemMessages). One that is known to read a single system
+// message gets one, first, and the later ones as user text. For any other the
+// operator says whether that may happen (LossyFieldSystemMessageRole). It runs
+// first, while the instructions' positions still describe the conversation, and
+// before the developer-role projection, which then finds no developer message to
+// report.
 func (r *OpenAIRouter) projectSystemMessages(
 	ctx *RequestContext,
 	request llmprotocol.Request,
+	model string,
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics) {
-	if !slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldSystemMessageRole) {
+	accepted := slices.Contains(r.acceptedLosses(ctx), llmprotocol.LossyFieldSystemMessageRole)
+	if target != llmprotocol.AnthropicMessagesV1 && r != nil && r.Config != nil {
+		switch llmprotocol.SystemMessages(r.Config.ModelConfig[model].SystemMessages) {
+		case llmprotocol.SystemMessagesAnywhere:
+			accepted = false
+		case llmprotocol.SystemMessagesFirst:
+			accepted = true
+		}
+	}
+	if !accepted {
 		return request, nil
 	}
 	return llmprotocol.ProjectSystemMessages(request, target)

@@ -28,6 +28,9 @@ type matrixHarness struct {
 	// tool of a second call beside it.
 	shell, other matrixTool
 	conversation func(*matrixAgent) matrixConversation
+	// reminds says that the harness puts instructions of its own between the
+	// steps of the model.
+	reminds bool
 }
 
 // matrixTool is a tool of a harness and arguments a model writes for it, in an
@@ -42,6 +45,8 @@ type matrixConversation interface {
 	keep(reply *agentmatrix.Reply)
 	// answer adds the results of the reply's calls.
 	answer(results []string)
+	// remind adds an instruction of the harness's own, for one that reminds.
+	remind(text string)
 	// members are the parts of the next request that hold the history.
 	members() map[string]any
 }
@@ -63,7 +68,7 @@ var matrixHarnesses = []matrixHarness{
 				`"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["file_path"],"additionalProperties":false}`,
 			`{"limit": 40, "file_path": "/workspace/a \"quoted\" <name> & more.go"}`,
 		},
-		conversation: newClaudeCodeConversation,
+		conversation: newClaudeCodeConversation, reminds: true,
 	},
 	{
 		name: "Codex", recording: "codex-cli-0.179.0-session", family: agentmatrix.Responses{}, read: agentmatrix.ReadResponses,
@@ -78,7 +83,7 @@ var matrixHarnesses = []matrixHarness{
 			"spawn_agent", `{"type":"object","properties":{"message":{"type":"string"},"agent_type":{"type":"string"}},"required":["message"],"additionalProperties":false}`,
 			`{"message": "Read a \"quoted\" <name> & more.go"}`,
 		},
-		conversation: newCodexConversation,
+		conversation: newCodexConversation, reminds: true,
 	},
 	{
 		name: "OpenCode", recording: "opencode-2.6.6-session", request: 1, family: agentmatrix.OpenAIChat(), read: agentmatrix.ReadChat,
@@ -221,6 +226,12 @@ func (c *claudeCodeConversation) answer(results []string) {
 	c.messages = append(c.messages, map[string]any{"role": "user", "content": blocks})
 }
 
+// remind adds a system message after the results, as the recording's requests 4
+// and 8 do for the agents and the deferred tools that became available.
+func (c *claudeCodeConversation) remind(text string) {
+	c.messages = append(c.messages, map[string]any{"role": "system", "content": text})
+}
+
 func (c *claudeCodeConversation) members() map[string]any {
 	messages := slices.Clone(c.messages)
 	last := maps.Clone(messages[len(messages)-1])
@@ -298,6 +309,14 @@ func (c *codexConversation) answer(results []string) {
 	}
 }
 
+// remind adds a developer message, as Codex does when the user approves a kind
+// of command for good (core/src/context/approved_command_prefix_saved.rs).
+func (c *codexConversation) remind(text string) {
+	c.items = append(c.items, map[string]any{
+		"type": "message", "id": c.id("msg"), "role": "developer", "content": []any{map[string]any{"type": "input_text", "text": text}},
+	})
+}
+
 func (c *codexConversation) members() map[string]any { return map[string]any{"input": c.items} }
 
 // openCodeConversation is OpenCode's history, as its own Chat Completions code
@@ -346,6 +365,9 @@ func (c *openCodeConversation) answer(results []string) {
 		c.messages = append(c.messages, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": results[index]})
 	}
 }
+
+// remind does nothing: OpenCode puts such words into the user's messages.
+func (c *openCodeConversation) remind(string) {}
 
 func (c *openCodeConversation) members() map[string]any {
 	return map[string]any{"messages": c.messages}

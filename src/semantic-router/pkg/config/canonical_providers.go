@@ -75,6 +75,13 @@ type CanonicalProviderModel struct {
 	// reasoning of a reply that has none. Omitted, the provider's catalog entry
 	// says it, else accepted.
 	ReasoningHistory string `yaml:"reasoning_history,omitempty"`
+	// SystemMessages is what the model's Chat Completions and Responses backends
+	// do with a system message that is not the first message: anywhere follows it
+	// where it stands, as OpenAI does; first reads one system message alone, as
+	// Gemini's OpenAI endpoint does, so the Router sends one, first, and the later
+	// ones as user text. Omitted, the provider's catalog entry says it. If that
+	// doesn't either, messages[].role in allow_lossy_translation decides.
+	SystemMessages string `yaml:"system_messages,omitempty"`
 	// MaxTools is the most tools the model's backends accept in one request,
 	// such as 512 for Gemini on Vertex AI. Auto routing leaves the model out
 	// for a request that declares more, and a request addressed to it is

@@ -45,6 +45,25 @@ func Differences(client, provider Prompt) []string {
 	return append(out, toolDifferences(client, provider)...)
 }
 
+// Demoted lists the client's instructions that the provider's model doesn't read
+// as instructions: a system or developer message that became the user's words.
+func Demoted(client, provider Prompt) []string {
+	var heard strings.Builder
+	for _, piece := range provider {
+		if piece.Kind == PieceSystem {
+			heard.WriteString(spoken(piece))
+			heard.WriteByte('\n')
+		}
+	}
+	var out []string
+	for _, piece := range client {
+		if piece.Kind == PieceSystem && !strings.Contains(heard.String(), spoken(piece)) {
+			out = append(out, fmt.Sprintf("%s: %.80q", piece.At, piece.Said))
+		}
+	}
+	return out
+}
+
 // spoken is what a piece says, a call's arguments by their meaning.
 func spoken(piece Piece) string {
 	switch piece.Kind {
@@ -79,10 +98,11 @@ func toolDifferences(client, provider Prompt) []string {
 }
 
 // Thoughts counts the reasoning of the model's own that a prompt gives back to
-// it for the turn in progress, the part after the user's last words.
-func Thoughts(prompt Prompt) int {
+// it for the turn in progress, the part after words, the user's last ones.
+// Other text can reach the model in the user's name after them.
+func Thoughts(prompt Prompt, words string) int {
 	count := 0
-	for index := len(prompt) - 1; index >= 0 && prompt[index].Kind != PieceUser; index-- {
+	for index := len(prompt) - 1; index >= 0 && (prompt[index].Kind != PieceUser || !strings.Contains(prompt[index].Said, words)); index-- {
 		if prompt[index].Kind == PieceThinking && prompt[index].ID != "" {
 			count++
 		}

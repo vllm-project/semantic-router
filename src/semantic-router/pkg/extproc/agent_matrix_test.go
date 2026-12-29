@@ -95,6 +95,7 @@ var matrixEvents = []matrixEvent{
 		cell.loop(t, cell.backend, 1)
 		cell.loop(t, cell.backend, 1)
 	}},
+	{name: "instructions inside", reminds: true, run: func(t *testing.T, cell *matrixCell) { cell.loop(t, cell.backend, 1) }},
 	{name: "another model takes over", handover: true, run: func(t *testing.T, cell *matrixCell) {
 		cell.loop(t, cell.from, 1)
 		cell.faults = nil // those of the other model have cells of their own
@@ -106,7 +107,9 @@ type matrixEvent struct {
 	name string
 	// handover has the session begin on each other model in turn.
 	handover bool
-	run      func(t *testing.T, cell *matrixCell)
+	// reminds has the harness add an instruction to every step of the loop.
+	reminds bool
+	run     func(t *testing.T, cell *matrixCell)
 }
 
 // matrixPlace is a cell's place in the matrix.
@@ -130,6 +133,9 @@ func matrixPlaces() []matrixPlace {
 	var places []matrixPlace
 	for _, harness := range matrixHarnesses {
 		for _, event := range matrixEvents {
+			if event.reminds && !harness.reminds {
+				continue
+			}
 			for _, backend := range matrixBackends {
 				for _, from := range slices.Concat(matrixBackends, matrixSiblings) {
 					if event.handover != (from.model == backend.model) {

@@ -78,7 +78,7 @@ func startTalk(t *testing.T, family Family, request string, read func([]byte, bo
 	got := talk.send(t, talk.good, thinks(3))
 	require.Empty(t, got.Refusals)
 	require.Empty(t, got.Lost)
-	require.Equal(t, map[bool]int{true: 3}[family.remembers()], Thoughts(got.Prompt))
+	require.Equal(t, map[bool]int{true: 3}[family.remembers()], Thoughts(got.Prompt, ""))
 	return talk
 }
 
@@ -274,6 +274,7 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 				google := member(signature(r), "extra_content", "google")
 				google["thought_signature"] = strings.ToLower(google["thought_signature"].(string))
 			}, "Corrupted thought signature"},
+			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "reads only the last system message, not messages[0].content"},
 		))
 		// The signature of an earlier turn may be missing.
 		talk := startTalk(t, Gemini(SignedCall), chatOpening, ReadChat, keepChat)
@@ -299,7 +300,7 @@ func TestASpaceIsNoThought(t *testing.T) {
 	}
 	got := talk.send(t, talk.good, thinks(4))
 	require.Empty(t, got.Refusals)
-	require.Equal(t, 1, Thoughts(got.Prompt))
+	require.Equal(t, 1, Thoughts(got.Prompt, ""))
 }
 
 // A prompt that parts from the one before is read from the cache only up to
@@ -348,4 +349,28 @@ func TestDifferencesNameWhatATranslationLosesOrMakesUp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An instruction may lose its place and be joined to another. It stays one as
+// long as the model reads it as one.
+func TestDemotedNamesInstructionsThatBecameTheUsersWords(t *testing.T) {
+	client := Prompt{{Kind: PieceSystem, At: "system", Said: "Be brief."}, {Kind: PieceUser, Said: "Go."}, {Kind: PieceSystem, At: "messages.1", Said: "Run no command."}}
+	require.Empty(t, Demoted(client, client))
+	require.Empty(t, Demoted(client, Prompt{{Kind: PieceSystem, Said: "Be brief.\n\nRun no command."}, {Kind: PieceUser, Said: "Go."}}))
+	require.Equal(t, []string{`messages.1: "Run no command."`},
+		Demoted(client, Prompt{{Kind: PieceSystem, Said: "Be brief."}, {Kind: PieceUser, Said: "Go."}, {Kind: PieceUser, Said: "Run no command."}}))
+}
+
+// Words that reach the model in the user's name don't end the user's turn.
+func TestThoughtsCountFromTheUsersOwnWords(t *testing.T) {
+	prompt := Prompt{
+		{Kind: PieceThinking, ID: "1"},
+		{Kind: PieceUser, Said: "Go on."},
+		{Kind: PieceThinking, ID: "2"},
+		{Kind: PieceThinking},
+		{Kind: PieceUser, Said: "Run no command."},
+		{Kind: PieceThinking, ID: "3"},
+	}
+	require.Equal(t, 2, Thoughts(prompt, "Go on."))
+	require.Equal(t, 1, Thoughts(prompt, ""))
 }

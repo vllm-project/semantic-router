@@ -195358,7 +195358,8 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/responses@1#create"
-      ]
+      ],
+      "system_messages": "anywhere"
     },
     {
       "auth": {
@@ -196879,7 +196880,8 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
-      ]
+      ],
+      "system_messages": "first"
     },
     {
       "auth": {
@@ -198304,7 +198306,8 @@ const builtInCatalogJSON = `{
         "openai/responses@1#list_models",
         "openai/images@1#create",
         "openai/images@1#list_models"
-      ]
+      ],
+      "system_messages": "anywhere"
     },
     {
       "auth": {

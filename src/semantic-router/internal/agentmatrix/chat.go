@@ -20,9 +20,8 @@ type Chat struct {
 	// Reasons returns the model's reasoning as reasoning_content and refuses an
 	// assistant message without it, as DeepSeek, Kimi and Reflection do.
 	Reasons bool
-	// OneSystem takes one system message, the first message, as the chat
-	// templates of Qwen 3.5 and later do.
-	OneSystem bool
+	// Systems is what becomes of a system message that is not the first message.
+	Systems Systems
 	// CallIDs is what the provider takes for the id of a tool call.
 	CallIDs *regexp.Regexp
 	// Cache is what the provider keeps of a prompt.
@@ -40,6 +39,21 @@ const (
 	SignedCall Signature = "extra_content"
 )
 
+// Systems is a provider's rule for system messages beyond the first message.
+type Systems string
+
+const (
+	// FollowsEach reads every one where it stands, as OpenAI does.
+	FollowsEach Systems = ""
+	// RefusesSecond answers with a 400, as the chat templates of Qwen 3.5 and
+	// later do, and some gateways in front of Gemini:
+	// https://github.com/neondatabase/neon-pkgs/pull/1489
+	RefusesSecond Systems = "refuses"
+	// ReadsLast forgets all but the last without a word, as Gemini's own
+	// OpenAI-compatible endpoint does: https://github.com/gptme/gptme/pull/7182
+	ReadsLast Systems = "last"
+)
+
 // OpenAIChat is OpenAI's own Chat Completions API.
 func OpenAIChat() Chat {
 	return Chat{Strict: true, CallIDs: regexp.MustCompile(`^.{1,64}$`), Cache: Responses{}.cache}
@@ -49,13 +63,14 @@ func OpenAIChat() Chat {
 func Gemini(signs Signature) Chat {
 	// 4,096 tokens for Gemini 3 and 4:
 	// https://ai.google.dev/gemini-api/docs/caching#implicit-caching
-	return Chat{Signs: signs, Cache: func() promptCache { return &prefixCache{minimum: 4096, unit: 1} }}
+	systems := map[Signature]Systems{SignedCall: ReadsLast, SignedID: RefusesSecond}
+	return Chat{Signs: signs, Systems: systems[signs], Cache: func() promptCache { return &prefixCache{minimum: 4096, unit: 1} }}
 }
 
 // OpenModel is an open model that thinks, on a server that keeps blocks of 16
 // tokens, as vLLM does.
 func OpenModel() Chat {
-	return Chat{Reasons: true, OneSystem: true, Cache: func() promptCache { return &prefixCache{minimum: 16, unit: 16} }}
+	return Chat{Reasons: true, Systems: RefusesSecond, Cache: func() promptCache { return &prefixCache{minimum: 16, unit: 16} }}
 }
 
 func (chat Chat) cache() promptCache { return chat.Cache() }
@@ -128,9 +143,12 @@ func (c *chatRequest) message(index int, message map[string]json.RawMessage) {
 	switch role {
 	case "system", "developer":
 		c.only(at, message, "role", "content", "name")
-		if c.OneSystem && index > 0 {
+		switch {
+		case c.Systems == RefusesSecond && index > 0:
 			// src/model-runtime/vllm_srun/testing/data/qwen3_5_chat_template.jinja
 			c.refuse("System message must be at the beginning. (%s)", at)
+		case c.Systems == ReadsLast:
+			c.forget()
 		}
 		c.said(at, message, PieceSystem)
 		// The developer messages that open the conversation are a place where
@@ -151,6 +169,16 @@ func (c *chatRequest) message(index int, message map[string]json.RawMessage) {
 	default:
 		c.refuse("Invalid value: '%s'. Supported values are: 'system', 'assistant', 'user', 'tool', and 'developer'.", role)
 	}
+}
+
+// forget takes the system messages so far out of the prompt.
+func (c *chatRequest) forget() {
+	c.prompt = slices.DeleteFunc(c.prompt, func(piece Piece) bool {
+		if piece.Kind == PieceSystem {
+			c.Lost = append(c.Lost, fmt.Sprintf("the provider reads only the last system message, not %s: %.80q", piece.At, piece.Said))
+		}
+		return piece.Kind == PieceSystem
+	})
 }
 
 // said reads a message's content, a string or parts.
@@ -284,6 +312,8 @@ func (c *chatRequest) result(at string, index int, message map[string]json.RawMe
 		c.prompt[len(c.prompt)-1].ends = index+1 == len(c.messages) || text(c.messages[index+1]["role"]) != "tool"
 	}
 }
+
+func (chat Chat) oneSystem() bool { return chat.Systems != FollowsEach }
 
 func (chat Chat) shows(x *exchange) string {
 	if chat.Reasons {

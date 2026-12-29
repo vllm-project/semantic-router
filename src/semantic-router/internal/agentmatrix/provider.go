@@ -36,10 +36,13 @@ type Request struct {
 	// Refusals are the provider's reasons not to take the request, in its own
 	// words where they are known.
 	Refusals []string
-	// Lost is reasoning of the model's own that the provider left out of the
-	// prompt because its rules say so, without an error.
-	Lost  []string
-	Usage Usage
+	// Lost is what the provider left out of the prompt because its rules say so,
+	// without an error: reasoning of the model's own, an earlier system message.
+	Lost []string
+	// OneSystem says that the provider reads a single system message, so that a
+	// later instruction can reach it only as the user's words.
+	OneSystem bool
+	Usage     Usage
 	// Shown is the reasoning the provider lets the client read. Remembers says
 	// that the model wants its reasoning back while its turn goes on.
 	Shown     string
@@ -57,6 +60,7 @@ type Family interface {
 	// shows is what the client gets to read of the reasoning in x.Step.
 	shows(x *exchange) string
 	remembers() bool
+	oneSystem() bool
 	// write answers with x.Step.
 	write(x *exchange)
 	cache() promptCache
@@ -173,7 +177,7 @@ func (providers *Providers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	read, kept := session.caches[model].serve(x.Prompt)
 	whole := len(x.Prompt.Text())
-	x.Kept, x.Shown, x.Remembers = kept, family.shows(x), family.remembers()
+	x.Kept, x.Shown, x.Remembers, x.OneSystem = kept, family.shows(x), family.remembers(), family.oneSystem()
 	x.Usage = Usage{Input: tokens(whole), Read: tokens(read), Written: max(0, tokens(kept)-tokens(read)), Output: 40 + 20*len(x.Step.Calls)}
 	if x.Step.Thinking != "" {
 		x.Usage.Reasoning = 25

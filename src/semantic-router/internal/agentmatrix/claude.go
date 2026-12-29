@@ -385,6 +385,7 @@ func (Claude) shows(x *exchange) string {
 }
 
 func (Claude) remembers() bool { return true }
+func (Claude) oneSystem() bool { return false }
 
 // write answers as the API does. A block of thinking without text still has to
 // come back:
