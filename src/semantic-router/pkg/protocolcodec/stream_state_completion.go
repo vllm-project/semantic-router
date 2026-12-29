@@ -351,7 +351,7 @@ func (state *streamState) validateCompletedEvent(event llmprotocol.Event) (llmpr
 	if err := state.validateCompletedLifecycle(event); err != nil {
 		return llmprotocol.Event{}, err
 	}
-	if state.cutToolArguments && state.stop != llmprotocol.StopMaxTokens {
+	if state.cutToolArguments && !llmprotocol.StopsAtOutputLimit(state.stop) {
 		return llmprotocol.Event{}, nonObjectToolArgumentsErrorWithCause(state.cutToolArgumentsEvidence)
 	}
 	event, err := validateCompletedStopReason(event)

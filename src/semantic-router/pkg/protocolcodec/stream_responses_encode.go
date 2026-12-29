@@ -161,6 +161,10 @@ func (encoder *responsesStreamEncoder) encodeResponsesItemStart(event llmprotoco
 		frames, _, err := encoder.openResponsesOutput(event, responsesOutputImage)
 		return frames, err
 	}
+	if event.Content != nil && event.Content.Kind == llmprotocol.ContentServerTool {
+		frames, _, err := encoder.openResponsesOutput(event, responsesOutputHostedTool)
+		return frames, err
+	}
 	if event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
 		key := contentKey(event)
 		encoder.encodedKinds[key] = llmprotocol.ContentReasoning
@@ -191,6 +195,9 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	encoder.nextOutputIndex++
 	encoder.openOutputs = append(encoder.openOutputs, key)
 	encoder.itemOutputKeys[event.ItemIndex] = append(encoder.itemOutputKeys[event.ItemIndex], key)
+	if key.kind == responsesOutputHostedTool {
+		return encoder.startResponsesHostedTool(event, key)
+	}
 	item := responsesItemWire{Type: string(key.kind), Status: "in_progress"}
 	switch key.kind {
 	case responsesOutputMessage:
@@ -312,6 +319,15 @@ func (encoder *responsesStreamEncoder) encodeResponsesToolProgress(
 		return nil, err
 	}
 	if emitted == len(allArguments) {
+		return frames, nil
+	}
+	if encoder.context.Source == llmprotocol.AnthropicMessagesV1 && event.Type == llmprotocol.EventToolCallDelta &&
+		event.ToolCall.Arguments == "" && emitted == 0 && strings.TrimSpace(allArguments) == "{}" {
+		// Anthropic starts a tool_use with an input of {}, a placeholder the
+		// first input_json_delta replaces, and Claude sends an empty one first.
+		// Emitted here, the placeholder would precede the arguments, and every
+		// later delta would start two bytes late. Completion emits {} when no
+		// argument follows.
 		return frames, nil
 	}
 	if encoder.context.Source == llmprotocol.OpenAIChatV1 && event.ToolCall.Kind == "" && event.Type == llmprotocol.EventToolCallDelta &&
@@ -503,6 +519,9 @@ func (encoder *responsesStreamEncoder) responsesTextKind(event llmprotocol.Event
 	if event.Content != nil && event.Content.Kind == llmprotocol.ContentRefusal {
 		kind = llmprotocol.ContentRefusal
 	}
+	if event.Content != nil && len(event.Content.Raw) > 0 {
+		return "", errForeignCitations
+	}
 	if existing := encoder.encodedKinds[contentKey(event)]; existing != "" && existing != kind {
 		return "", llmprotocol.NewError(
 			llmprotocol.ErrorUpstreamUnavailable, "stream_content_kind_mismatch", "upstream stream changed a content block kind", nil,
@@ -647,6 +666,8 @@ func responsesCompletionOutputKind(event llmprotocol.Event) responsesOutputKind 
 		return responsesOutputReasoning
 	case llmprotocol.ContentGeneratedImage:
 		return responsesOutputImage
+	case llmprotocol.ContentServerTool:
+		return responsesOutputHostedTool
 	default:
 		return responsesOutputMessage
 	}
@@ -665,6 +686,9 @@ func (encoder *responsesStreamEncoder) encodeCompletedResponsesOutput(
 	}
 	if key.kind == responsesOutputImage {
 		return encoder.encodeCompletedResponsesImage(event, key)
+	}
+	if key.kind == responsesOutputHostedTool {
+		return encoder.encodeCompletedResponsesHostedTool(event, key)
 	}
 	if event.ToolCall == nil {
 		return nil, nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "tool_event_invalid", "tool event is invalid", nil)

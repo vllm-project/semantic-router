@@ -207,6 +207,10 @@ type RedisStoreConfig struct {
 	// Set to -1 to disable timeout.
 	WriteTimeout int `yaml:"write_timeout,omitempty" json:"write_timeout,omitempty"`
 
+	// FailoverBudget bounds, in seconds, how long one store operation waits
+	// for a writable primary during a failover. Default: 10 seconds.
+	FailoverBudget int `yaml:"failover_budget,omitempty" json:"failover_budget,omitempty"`
+
 	// TLS/SSL settings
 	// TLSEnabled enables TLS/SSL for secure connections.
 	// Recommended for production environments.

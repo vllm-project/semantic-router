@@ -27,7 +27,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
 
-const greetingRecipePath = "../../../../config/recipes/standalone-greetings/config.yaml"
+// The retired standalone-greetings recipe, frozen as this test's fixture.
+const greetingRecipePath = "testdata/standalone-greetings.yaml"
 
 func greetingConfig(t *testing.T, edit func(*config.CanonicalConfig)) string {
 	t.Helper()

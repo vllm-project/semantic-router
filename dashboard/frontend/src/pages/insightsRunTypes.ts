@@ -151,4 +151,7 @@ export interface RunListResponse {
   has_more: boolean
   next_offset?: number
   data: RunSummary[]
+  /** When the Router's scan this list comes from finished, and the start of its window. */
+  refreshed_at?: string
+  since?: string
 }

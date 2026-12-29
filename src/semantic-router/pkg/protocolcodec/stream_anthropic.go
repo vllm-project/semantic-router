@@ -33,7 +33,7 @@ func (AnthropicMessagesCodec) NewDecoder(context llmprotocol.StreamContext, poli
 }
 
 func (AnthropicMessagesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
-	return &anthropicStreamEncoder{
+	return newSearchTranslatingEncoder(&anthropicStreamEncoder{
 		streamState:   streamState{context: context, policy: policy},
 		blocks:        make(map[streamContentKey]llmprotocol.ContentKind),
 		blockIndexes:  make(map[streamContentKey]int),
@@ -42,7 +42,7 @@ func (AnthropicMessagesCodec) NewEncoder(context llmprotocol.StreamContext, poli
 		blockSigned:   make(map[streamContentKey]bool),
 		blockRedacted: make(map[streamContentKey]bool),
 		itemBlockKeys: make(map[int][]streamContentKey),
-	}
+	}, llmprotocol.AnthropicMessagesV1)
 }
 
 type anthropicEventWire struct {

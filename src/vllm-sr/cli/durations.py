@@ -7,22 +7,25 @@ _UNIT_SECONDS = {
     "ns": Decimal("1e-9"),
     "us": Decimal("1e-6"),
     "µs": Decimal("1e-6"),
+    "μs": Decimal("1e-6"),
     "ms": Decimal("1e-3"),
     "s": Decimal(1),
     "m": Decimal(60),
     "h": Decimal(3600),
 }
-_PART = re.compile(r"(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)")
+_PART = re.compile(r"(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)")
+# A duration is held in an int64 number of nanoseconds, as Go does.
+_MAX_NANOSECONDS = Decimal(2**63 - 1)
 
 
 def parse_duration(value: str) -> Decimal:
     """Parse a Go duration such as ``30s``, ``250ms`` or ``1m30s`` into seconds.
 
-    The Router reads these fields with Go's time.ParseDuration, so the CLI
-    accepts exactly that grammar (a bare ``0`` included).
+    Like Go's time.ParseDuration, accept a bare ``0`` and a single leading
+    ``+`` on the whole duration. Router timeouts cannot be negative.
     """
 
-    text = value.strip()
+    text = value.strip().removeprefix("+")
     if text == "0":
         return Decimal(0)
     position, total = 0, Decimal(0)
@@ -37,6 +40,10 @@ def parse_duration(value: str) -> Decimal:
     if position == 0:
         raise ValueError(
             f"invalid duration {value!r}; use a value such as 30s or 250ms"
+        )
+    if total * Decimal(10**9) > _MAX_NANOSECONDS:
+        raise ValueError(
+            f"invalid duration {value!r}; longer than a time.Duration can hold"
         )
     return total
 

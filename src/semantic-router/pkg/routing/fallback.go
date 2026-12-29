@@ -29,15 +29,25 @@ type Outcome struct {
 	// gateway produced for a failure without a response.
 	Status int
 	// Local reports that no backend answered; Failure then classifies why
-	// (for example connect_failure, reset, timeout, overflow).
+	// (for example connect_failure, reset, timeout, overflow). A 2xx stream
+	// the provider refused before any of its answer (Call.Refusal) has the
+	// Failure FailureRefusal.
 	Local   bool
 	Failure string
 	// Header and Body are the response's, bounded by the executor.
 	Header Header
 	Body   []byte
+	// BodySkipped reports that the executor skipped reading a response body
+	// that was not already proven empty by its headers, so an empty Body must
+	// not be treated as an empty reply.
+	BodySkipped bool
 	// Duration is how long the attempt took.
 	Duration time.Duration
 }
+
+// FailureRefusal is the Failure of a successful stream its provider refused
+// before any of the answer.
+const FailureRefusal = "refusal"
 
 // FallbackStep is what to do next: send Call, answer with Immediate, or, with
 // neither set, return the failed response as it is.

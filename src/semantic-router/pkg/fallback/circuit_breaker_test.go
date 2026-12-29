@@ -55,7 +55,8 @@ func TestBackendCircuitBreaker(t *testing.T) {
 
 		// Advance time past cooldown
 		simulatedTime = simulatedTime.Add(6 * time.Second) // total +11s
-		if !cb.Allow(backend) {
+		probeAllowed, probeToken := cb.AllowToken(backend)
+		if !probeAllowed {
 			t.Errorf("should allow probe request after cooldown")
 		}
 		if cb.GetState(backend) != StateHalfOpen {
@@ -68,7 +69,7 @@ func TestBackendCircuitBreaker(t *testing.T) {
 		}
 
 		// Successful probe closes circuit
-		cb.RecordSuccess(backend)
+		cb.RecordSuccessToken(backend, probeToken)
 		if cb.GetState(backend) != StateClosed {
 			t.Errorf("expected StateClosed after success, got %s", cb.GetState(backend))
 		}
@@ -152,4 +153,163 @@ func TestBackendCircuitBreaker(t *testing.T) {
 			t.Errorf("reset should allow requests")
 		}
 	})
+}
+
+// TestBackendCircuitBreakerLateSuccessDoesNotCloseOpenCircuit covers the race
+// where an attempt admitted while the breaker was closed completes after other
+// attempts opened it. Its success must not silently restore traffic; only a
+// half-open probe may close an open breaker.
+func TestBackendCircuitBreakerLateSuccessDoesNotCloseOpenCircuit(t *testing.T) {
+	cfg := CircuitBreakerConfig{
+		ConsecutiveFailures: 2,
+		CooldownPeriod:      10 * time.Second,
+		HalfOpenProbes:      1,
+	}
+	cb := NewBackendCircuitBreaker(cfg)
+	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+	cb.nowFunc = func() time.Time { return now }
+	const backend = "late-success"
+
+	// An attempt is admitted while the breaker is still closed.
+	if !cb.Allow(backend) {
+		t.Fatal("closed breaker must admit the attempt")
+	}
+	// Two other attempts fail and open the breaker.
+	cb.RecordFailure(backend)
+	cb.RecordFailure(backend)
+	if cb.GetState(backend) != StateOpen {
+		t.Fatalf("expected StateOpen, got %s", cb.GetState(backend))
+	}
+
+	// The earlier attempt completes successfully after the breaker opened.
+	cb.RecordSuccess(backend)
+	if cb.GetState(backend) != StateOpen {
+		t.Fatalf("a late success must not close an open breaker, got %s", cb.GetState(backend))
+	}
+	if cb.Allow(backend) {
+		t.Fatal("open breaker must still refuse traffic")
+	}
+
+	// A real half-open probe still recovers the backend.
+	now = now.Add(11 * time.Second)
+	probeAllowed, probeToken := cb.AllowToken(backend)
+	if !probeAllowed {
+		t.Fatal("cooldown must admit a probe")
+	}
+	if cb.GetState(backend) != StateHalfOpen {
+		t.Fatalf("expected StateHalfOpen, got %s", cb.GetState(backend))
+	}
+	cb.RecordSuccessToken(backend, probeToken)
+	if cb.GetState(backend) != StateClosed {
+		t.Fatalf("a probe success must close the breaker, got %s", cb.GetState(backend))
+	}
+}
+
+// TestBackendCircuitBreakerLateSuccessKeepsPendingProbeOpen covers the follow-up
+// on issue #8245: an attempt admitted while the breaker was closed can complete
+// after a half-open probe has been admitted but while it is still pending. That
+// late success must not close the breaker; only the pending probe's success may.
+func TestBackendCircuitBreakerLateSuccessKeepsPendingProbeOpen(t *testing.T) {
+	cfg := CircuitBreakerConfig{
+		ConsecutiveFailures: 2,
+		CooldownPeriod:      10 * time.Second,
+		HalfOpenProbes:      1,
+	}
+	cb := NewBackendCircuitBreaker(cfg)
+	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+	cb.nowFunc = func() time.Time { return now }
+	const backend = "pending-probe"
+
+	// The old attempt is admitted while the breaker is closed.
+	if !cb.Allow(backend) {
+		t.Fatal("closed breaker must admit the attempt")
+	}
+	cb.RecordFailure(backend)
+	cb.RecordFailure(backend)
+	if cb.GetState(backend) != StateOpen {
+		t.Fatalf("expected StateOpen, got %s", cb.GetState(backend))
+	}
+
+	// Cooldown ends and a half-open probe is admitted.
+	now = now.Add(11 * time.Second)
+	probeAllowed, probeToken := cb.AllowToken(backend)
+	if !probeAllowed {
+		t.Fatal("cooldown must admit a probe")
+	}
+	if cb.GetState(backend) != StateHalfOpen {
+		t.Fatalf("expected StateHalfOpen, got %s", cb.GetState(backend))
+	}
+
+	// The old attempt succeeds while the probe is still pending. It carries no
+	// probe token, so the breaker must stay half-open.
+	cb.RecordSuccessToken(backend, 0)
+	if cb.GetState(backend) != StateHalfOpen {
+		t.Fatalf("a late success must not close a pending probe, got %s", cb.GetState(backend))
+	}
+	if cb.Allow(backend) {
+		t.Fatal("the pending probe must still hold the only half-open slot")
+	}
+
+	// The probe's own success closes the breaker.
+	cb.RecordSuccessToken(backend, probeToken)
+	if cb.GetState(backend) != StateClosed {
+		t.Fatalf("the pending probe's success must close the breaker, got %s", cb.GetState(backend))
+	}
+}
+
+// TestBackendCircuitBreakerLateSuccessAfterCooldownKeepsOpenCircuit covers the
+// primary-request path: an attempt admitted before the breaker opened can
+// complete after the cool-down. Its start time predates the failure, so it is
+// not a recovery probe and must not close the breaker.
+func TestBackendCircuitBreakerLateSuccessAfterCooldownKeepsOpenCircuit(t *testing.T) {
+	cfg := CircuitBreakerConfig{
+		ConsecutiveFailures: 2,
+		CooldownPeriod:      10 * time.Second,
+		HalfOpenProbes:      1,
+	}
+	cb := NewBackendCircuitBreaker(cfg)
+	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+	cb.nowFunc = func() time.Time { return now }
+	const backend = "late-primary"
+
+	oldStart := now
+	cb.RecordFailure(backend)
+	cb.RecordFailure(backend)
+	if cb.GetState(backend) != StateOpen {
+		t.Fatalf("expected StateOpen, got %s", cb.GetState(backend))
+	}
+
+	// The old request completes after the cool-down.
+	now = now.Add(11 * time.Second)
+	cb.RecordSuccessAt(backend, oldStart)
+	if cb.GetState(backend) != StateOpen {
+		t.Fatalf("a late success from before the failure must not close the breaker, got %s", cb.GetState(backend))
+	}
+}
+
+// TestBackendCircuitBreakerPrimarySuccessAfterCooldownClosesOpenCircuit keeps
+// the primary recovery path working: a request that starts after the breaker
+// opened and after the cool-down is the recovery probe.
+func TestBackendCircuitBreakerPrimarySuccessAfterCooldownClosesOpenCircuit(t *testing.T) {
+	cfg := CircuitBreakerConfig{
+		ConsecutiveFailures: 2,
+		CooldownPeriod:      10 * time.Second,
+		HalfOpenProbes:      1,
+	}
+	cb := NewBackendCircuitBreaker(cfg)
+	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+	cb.nowFunc = func() time.Time { return now }
+	const backend = "primary-recovers"
+
+	cb.RecordFailure(backend)
+	cb.RecordFailure(backend)
+	if cb.GetState(backend) != StateOpen {
+		t.Fatalf("expected StateOpen, got %s", cb.GetState(backend))
+	}
+
+	now = now.Add(11 * time.Second)
+	cb.RecordSuccessAt(backend, now)
+	if cb.GetState(backend) != StateClosed {
+		t.Fatalf("a request that started after the cool-down must close the breaker, got %s", cb.GetState(backend))
+	}
 }

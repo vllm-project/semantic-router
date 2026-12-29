@@ -265,13 +265,13 @@ global:
         endpoint: https://decisions.example.com/v1/systemone
         model: example-decision-model
         timeout_ms: 6000
-        routing_view: {max_tokens: 4096}
+        routing_view: {max_tokens: 1024}
         scan_window: {tokens: 4096, overlap: 256}
 ```
 
 | Setting | Default | Bounds |
 | --- | --- | --- |
-| `routing_view.max_tokens` | 8,192; 4,096 for `provider: systemone` | 256 to 1,048,576 |
+| `routing_view.max_tokens` | 8,192; 1,024 for `provider: systemone` | 256 to 1,048,576 |
 | `routing_view.head_share` | 0.25 | 0 to 1 |
 | `scan_window.tokens` | 8,192; 4,096 for `provider: systemone` | 256 to 1,048,576 |
 | `scan_window.overlap` | 512; 256 for `provider: systemone` | 0 to less than half a window |
@@ -279,15 +279,18 @@ global:
 | `scan_window.max_tokens` | the model's validated length less 1,024 | `scan_window.tokens` to 1,048,576 |
 | `scan_window.reread_margin` | 3 (log-odds below the rule's threshold) | 0 to 20 (0 reads no window again) |
 
-**Views and windows are sized in bytes.** A token of `max_tokens` or
-`scan_window.tokens` counts as four bytes, about what a token of prose takes,
-so the 8,192 default is a 32 KB view. The model's validated length (its card's
-`validated_input_tokens`, else `max_input_tokens`) less 1,024 tokens for the
-question caps both at one byte a token, because a byte-level tokenizer gives no
-byte more than one token. Dense text such as JSON or base64 takes far fewer
-bytes a token than prose, so a view of it holds up to about three times as many
-tokens, but no setting makes a view or a window overrun the model: with a
-32,768-token validated length, neither ever holds more than 31,744 bytes.
+**Views and windows are sized in bytes.** A view takes the bytes that
+`max_tokens` tokens of its input take, by the Router's estimate and at most four
+a token, about what a token of prose takes: the 8,192 default is a 32 KB view of
+prose, and a view of logs, code or JSON holds `max_tokens` tokens too, in fewer
+bytes. A token of `scan_window.tokens` counts as four bytes. The model's
+validated length (its card's `validated_input_tokens`, else `max_input_tokens`)
+less 1,024 tokens for the question caps both at one byte a token, because a
+byte-level tokenizer gives no byte more than one token. Dense text such as JSON
+or base64 takes far fewer bytes a token than prose, so a window of it holds up
+to about three times as many tokens, but no setting makes a view or a window
+overrun the model: with a 32,768-token validated length, neither ever holds more
+than 31,744 bytes.
 
 **Size them from the deadline.** A call should end well before its deadline,
 which is the rule's or the deployment's `timeout_ms` for a remote API, and the
@@ -296,8 +299,11 @@ signals' deadline for a local model (45 s for a served request by default,
 takes T seconds to answer the smallest call, a view of up to
 `(timeout - T) × R` tokens answers in time: an API that reads 2,000 tokens a
 second and takes 2 s for the smallest call reads about 8,000 tokens in a 6 s
-timeout, a `max_tokens` of 8,000 for prose, or about 2,700 if turns are often
-JSON or base64. A scan's windows share the deadline: the deployment reads
+timeout, a `max_tokens` of 8,000, or a `scan_window.tokens` of about 2,700 if
+turns are often JSON or base64. A slower API needs a smaller view: one decision
+model measured at about 0.9 s for a short state and 3.7 s for a 1,700-token
+view of logs, which is why a `provider: systemone` view defaults to 1,024
+tokens. A scan's windows share the deadline: the deployment reads
 `scan_window.max_parallel` of them at a time, the tail and the head first, so
 the windows read when the deadline comes are the ones a partial scan decides
 on. A window not read in time counts as unread, and with `best_effort` the rule

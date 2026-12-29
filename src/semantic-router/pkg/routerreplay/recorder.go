@@ -40,6 +40,8 @@ const (
 	LifecycleCompleted  = store.LifecycleCompleted
 	LifecycleAborted    = store.LifecycleAborted
 	LifecycleFailed     = store.LifecycleFailed
+
+	OutcomeSourceFallback = store.OutcomeSourceFallback
 )
 
 type (
@@ -68,6 +70,8 @@ type (
 	LooperAttempt                 = store.LooperAttempt
 	LooperDiagnostics             = store.LooperDiagnostics
 	RouteDiagnostics              = store.RouteDiagnostics
+	PassedOverCandidate           = store.PassedOverCandidate
+	HostedToolExecution           = store.HostedToolExecution
 	DecisionRanking               = store.DecisionRanking
 	RoutingRecord                 = store.Record
 	ToolTrace                     = store.ToolTrace

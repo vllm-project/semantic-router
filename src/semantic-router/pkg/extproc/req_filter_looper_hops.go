@@ -119,9 +119,7 @@ func (r *OpenAIRouter) executeLooperGraph(
 // Replay run and its entrypoint.
 func (r *OpenAIRouter) withLooperHopContext(ctx context.Context, reqCtx *RequestContext) context.Context {
 	ctx = principal.Inherit(ctx, reqCtx.TraceContext)
-	if scope, ok := masking.RequestScope(reqCtx.TraceContext); ok {
-		ctx = masking.WithRequestScope(ctx, scope)
-	}
+	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
 	ctx = r.withReplayRunParent(ctx, reqCtx)
 	return withHopEntrypoint(ctx, reqCtx)
 }

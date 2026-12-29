@@ -24,12 +24,17 @@ describe('config page model catalog support', () => {
   })
 
   it('resolves entrypoints without duplicating model resources per release header', () => {
-    const entrypoint = { model_names: ['vllm-sr/mom-v1-blend'], recipe: 'balance' }
+    const entrypoint = {
+      model_names: ['vllm-sr/software-engineering'],
+      recipe: 'software-engineering',
+    }
 
     expect(catalogSnapshotsForEntrypoint(catalog, entrypoint).map((item) => item.id)).toEqual([
-      'vllm-sr/mom-v1-blend',
+      'vllm-sr/software-engineering',
     ])
-    expect(preferredCatalogModelForEntrypoint(catalog, entrypoint)?.id).toBe('vllm-sr/mom-v1-blend')
+    expect(preferredCatalogModelForEntrypoint(catalog, entrypoint)?.id).toBe(
+      'vllm-sr/software-engineering',
+    )
   })
 
   it('does not mislabel a custom entrypoint as a verified built-in model', () => {

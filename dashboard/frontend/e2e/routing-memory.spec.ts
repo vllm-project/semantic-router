@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
 import { sampleFleet, sampleSession, sampleSessions } from '../src/pages/routingMemorySample'
+import { agentSession, apiClientSession } from '../src/pages/routingMemoryTurnFixtures'
+import type { SessionView } from '../src/pages/routingMemoryTypes'
 import { mockAuthenticatedAppShell } from './support/auth'
 
 const API = '**/api/router/api/v1/observability/routing-memory/**'
@@ -325,4 +327,84 @@ test('reads sessions, a session and the fleet over the chosen window, waits out 
 
   await page.getByRole('radio', { name: 'Fleet', exact: true }).click()
   await expect.poll(() => windows('/routing-memory/fleet').at(-1)).toBe('7d')
+})
+
+test('draws an unscored turn in two columns with one reason, and folds its records into an expander to copy or open', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await mockAuthenticatedAppShell(page)
+  const views: SessionView[] = [apiClientSession(), agentSession()]
+  await page.route(API, async (route) => {
+    const url = new URL(route.request().url())
+    const view = views.find((item) =>
+      url.pathname.endsWith(`/sessions/${item.summary.session_ref}`),
+    )
+    if (url.pathname.endsWith('/routing-memory/sessions')) {
+      await route.fulfill({
+        json: { sessions: views.map((item) => item.summary), next_cursor: null },
+      })
+    } else if (view) {
+      await route.fulfill({ json: view })
+    } else if (url.pathname.endsWith('/routing-memory/fleet')) {
+      await route.fulfill({ json: sampleFleet() })
+    } else {
+      await route.fulfill({ status: 404, body: 'not found' })
+    }
+  })
+  await page.setViewportSize({ width: 1440, height: 1200 })
+
+  const [client, agent] = views
+  await page.goto(`/observe/routing-memory?session=${client.summary.session_ref}`)
+  const detail = page.getByRole('region', { name: 'Decision at turn 1' })
+  const note = detail.getByRole('note', { name: 'Not scored: No policy trace' })
+  await expect(note).toContainText('unrecorded')
+  await expect(note).toContainText("None of this session's turns carries a session-policy trace.")
+  await expect(detail.getByRole('note')).toHaveCount(1)
+  await expect(detail.getByText('Decision anatomy')).toHaveCount(0)
+  await expect(detail.getByText('Margin over keep')).toHaveCount(0)
+  // The turn and the counterfactual share a row.
+  const turnCard = await detail.getByRole('heading', { name: /Turn 1/ }).boundingBox()
+  const costCard = await detail.getByRole('heading', { name: 'Counterfactual' }).boundingBox()
+  expect(Math.abs((turnCard?.y ?? 0) - (costCard?.y ?? 100))).toBeLessThan(4)
+  expect(costCard?.x ?? 0).toBeGreaterThan((turnCard?.x ?? 0) + 300)
+
+  const records = detail.getByRole('button', { name: /3,993 records/ })
+  await expect(records).toContainText('first 20 listed')
+  await expect(detail.getByRole('list', { name: 'Replay records of turn 1' })).toHaveCount(0)
+  await records.click()
+  const list = detail.getByRole('list', { name: 'Replay records of turn 1' })
+  await expect(list.getByRole('listitem')).toHaveCount(20)
+  const id = client.turns[0].replay_ids[0]
+  const short = `${id.slice(0, 8)}…${id.slice(-4)}`
+  await expect(list.getByRole('listitem').first()).toContainText(short)
+  await list.getByRole('button', { name: `Copy record ${short}` }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(id)
+  await list.getByRole('link', { name: `Open record ${short}` }).click()
+  await expect(page).toHaveURL(new RegExp(`/observe/requests/${id}$`))
+
+  // A scored turn keeps its anatomy, beside the turn once there is room for three columns.
+  await page.setViewportSize({ width: 1920, height: 1200 })
+  await page.goto(`/observe/routing-memory?session=${agent.summary.session_ref}`)
+  const timeline = page.getByRole('group', { name: /Turn timeline/ })
+  await timeline.focus()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  const scored = page.getByRole('region', { name: 'Decision at turn 2' })
+  await expect(scored.getByRole('note')).toHaveCount(0)
+  const tops = await Promise.all(
+    [/Turn 2/, 'Decision anatomy', 'Counterfactual'].map(
+      async (name) => (await scored.getByRole('heading', { name }).boundingBox())?.y ?? 0,
+    ),
+  )
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(4)
+
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  const tool = page.getByRole('region', { name: 'Decision at turn 4' })
+  await expect(tool.getByRole('note', { name: 'Not scored: No policy trace' })).toContainText(
+    "This turn's first request carries no session-policy trace.",
+  )
+  await expect(tool).toContainText('9 (2)')
 })

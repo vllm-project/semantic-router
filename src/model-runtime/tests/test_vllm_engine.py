@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import torch
 from vllm_srun.accel.cuda import CUDAAccelerator
+from vllm_srun.accel.rocm import ROCmAccelerator
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.engines.vllm.engine import VllmEngine, VllmModel
 from vllm_srun.families.decision2.family import Decision2Family
@@ -118,7 +119,13 @@ def test_unsupported_specs_say_why(tmp_path, monkeypatch, fake_vllm):
     engine = VllmEngine()
     assert engine.supports(spec(tmp_path), CUDA) is None
     assert engine.supports(spec(tmp_path, "qwen3_5_text"), CUDA) is None
-    assert "CUDA devices only" in engine.supports(spec(tmp_path), CPU)
+    rocm = dataclasses.replace(CUDA, accelerator="rocm", arch="gfx942")
+    assert engine.supports(spec(tmp_path), rocm) is None
+    assert "gfx942" in engine.supports(
+        spec(tmp_path), dataclasses.replace(rocm, arch="gfx1100")
+    )
+    assert "CUDA or ROCm" in engine.supports(spec(tmp_path), CPU)
+    assert engine.descriptor()["devices"] == ["cuda", "rocm"]
     assert "no 'modernbert' backbone" in engine.supports(
         spec(tmp_path, "modernbert"), CUDA
     )
@@ -191,14 +198,25 @@ def test_forward_refuses_batches_other_than_padded_causal_text(tmp_path, fake_vl
             model.forward(dataclasses.replace(batch, **change))
 
 
-def tiny(tmp_path: Path, backbone: str) -> tuple[CUDAAccelerator, ModelSpec]:
+def tiny(
+    tmp_path: Path, backbone: str
+) -> tuple[CUDAAccelerator | ROCmAccelerator, ModelSpec]:
     pytest.importorskip("vllm")
-    accelerator = CUDAAccelerator()
+    accelerator = ROCmAccelerator() if torch.version.hip else CUDAAccelerator()
     if not accelerator.available():
-        pytest.skip("needs a CUDA GPU")
+        pytest.skip("needs a CUDA or ROCm GPU")
+    if torch.version.hip and accelerator.devices()[0].arch != "gfx942":
+        pytest.skip("needs gfx942 on ROCm")
     family = Decision2Family()
     package = family.verify(
-        PackageRef(write_package(tmp_path / backbone, backbone=backbone, seed=1))
+        PackageRef(
+            write_package(
+                tmp_path / backbone,
+                backbone=backbone,
+                seed=1,
+                attention_head_dim=32 if torch.version.hip else None,
+            )
+        )
     )
     return accelerator, family.describe(package)
 

@@ -40,6 +40,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 		logging.ComponentErrorEvent("extproc", "neutral_response_decode_failed", decodeEvent)
 		return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid response")
 	}
+	if retried := r.retryRefusedAnswer(ctx, semanticResponse); retried != nil {
+		return retried
+	}
 	second, err := r.structuredOutputAnswer(ctx, semanticResponse, diagnosticsBeforeBody)
 	if err != nil {
 		r.settleNonStreamingUsage(ctx, semanticResponse, completionLatency)
@@ -93,6 +96,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	if hasBufferedWarnings {
 		setResponseBodyHeaderOverwrite(response, headers.VSRWarnings, warnings)
 	}
+	if reason := refusalFinishReason(ctx); reason != "" {
+		setResponseBodyHeaderOverwrite(response, headers.VSRFinishReason, reason)
+	}
 	if (rewriteClientBody || bodyReplaced || !bytes.Equal(finalBody, clientBody)) &&
 		response.GetResponseBody().GetResponse().GetBodyMutation() == nil {
 		setResponseBodyMutation(response, finalBody)
@@ -105,6 +111,7 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 func (r *OpenAIRouter) settleNonStreamingUsage(ctx *RequestContext, response *llmprotocol.Response, completionLatency time.Duration) {
 	usage := r.takeNeutralResponseUsage(ctx)
 	observeUpstreamResponse(ctx, response.Model, usage)
+	r.recordReplayUpstream(ctx, response)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
 	r.calibrateTokenEstimator(ctx, usage.promptTokens)
 }
@@ -142,6 +149,15 @@ func (r *OpenAIRouter) finalizeResponsePolicy(
 		r.finishNativeFallbackResponse(ctx, "policy_blocked")
 	}
 	plan.commit()
+	if plan.blocked == nil {
+		if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+			// The client gets 503 here, so the replay records 503, the body it
+			// got and a failed lifecycle instead of the success above.
+			r.failAnsweredRouterReplay(ctx, http.StatusServiceUnavailable,
+				unavailable.GetImmediateResponse().GetBody(), "response_store_unavailable")
+			return unavailable, plan.finalBody, nil
+		}
+	}
 	return plan.blocked, plan.finalBody, plan.headerOptions()
 }
 
@@ -195,7 +211,7 @@ func (r *OpenAIRouter) prepareResponsePolicy(
 	recordPrimaryOutputDigest(ctx, semanticResponse)
 	observeApprovalReviewVerdict(ctx, semanticResponse)
 	observeSessionTitle(ctx, semanticResponse)
-	ctx.ResponseGuard = r.runResponseGuard(ctx, semanticAssistantContent(semanticResponse))
+	ctx.ResponseGuard = r.runResponseGuard(ctx, semanticAssistantContent(semanticResponse), semanticAlternativeContents(semanticResponse)...)
 	logResponseGuard(ctx, ctx.ResponseGuard)
 	if refused := r.delegatedCredentialRefusal(ctx); refused != nil {
 		return &responsePolicyPlan{blocked: r.encodeImmediateResponseForClient(refused, ctx), refusal: ctx.ImmediateProtocolError}
@@ -234,7 +250,9 @@ func (r *OpenAIRouter) prepareResponsePolicy(
 		r.scheduleSemanticResponseMemoryStore(ctx, memoryResponse)
 		addResponseCostHeaders(ctx, response)
 		r.persistResponseObject(ctx)
-		r.attachRouterReplayResponse(ctx, plan.finalBody, true)
+		// A buffered turn whose store write failed records the 503 that
+		// replaces the answer. A held stream still releases its answer.
+		r.attachRouterReplayResponse(ctx, plan.finalBody, ctx.IsStreamingResponse || ctx.ResponseObjectState == nil || ctx.ResponseObjectState.PersistenceErr == nil)
 	}
 	return plan
 }

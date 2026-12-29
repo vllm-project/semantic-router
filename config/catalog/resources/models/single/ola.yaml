@@ -1,0 +1,30 @@
+- id: ola/ola-7b
+  display_name: Ola 7B
+  description: Open-weight omni-modal Ola 7B model with image, video, and audio understanding.
+  kind: physical
+  publisher: Ola Team
+  presentation:
+    logo: package:qwen
+    monogram: O
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://arxiv.org/abs/2502.04328
+    license: Apache-2.0
+  family: ola
+  parameter_size: 7B
+  lifecycle: active
+  limits:
+    context_window_size: 32768
+    max_output_tokens: 8192
+  capabilities: [chat, vision, audio, video, multimodal]
+  modalities:
+    input: [text, image, audio, video]
+    output: [text]
+  verification:
+    authority: Ola Team
+    status: claimed
+    verified_at: 2026-12-14
+    source: https://arxiv.org/abs/2502.04328
+  tags: [open_weights, multimodal, omni-chat]
+  released_at: '2025-02-06'

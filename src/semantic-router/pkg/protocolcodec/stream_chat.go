@@ -22,6 +22,7 @@ type chatStreamDecoder struct {
 	providerReported       bool
 	nativeReasonReported   bool
 	reportedOmissions      map[string]bool
+	sourceStop             string
 	stopSequence           string
 	deferredToolCompletion bool         // empty calls wait for trailing output-limit usage
 	nullToolArguments      map[int]bool // raw null placeholders, indexed by neutral item
@@ -259,7 +260,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 			}
 			decoder.deferredToolCompletion = false
 		}
-		events, doneErr := decoder.nextAfterHeld(llmprotocol.Event{Type: llmprotocol.EventResponseCompleted, StopReason: decoder.stop, MatchedStopSequence: decoder.stopSequence, Usage: &decoder.usage})
+		events, doneErr := decoder.completeResponse()
 		return append(completed, events...), nil, doneErr
 	}
 	if decoder.terminal {
@@ -301,6 +302,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 	if err := decoder.observeProviderIdentity(chunk.ID, chunk.Model); err != nil {
 		return nil, diagnostics, err
 	}
+	decoder.observeReportedProvider(chunk.Provider)
 	if chunk.Error != nil {
 		events, failureErr := decoder.nextAfterHeld(chatStreamFailureEvent(chunk.Error))
 		return events, diagnostics, failureErr
@@ -355,7 +357,7 @@ func (decoder *chatStreamDecoder) opensWithoutOrder(chunk chatChunkWire) bool {
 	choice := chunk.Choices[0]
 	_, textStarted := decoder.contentIndexes[chatContentKey{item: choice.Index, kind: llmprotocol.ContentText}]
 	return choice.Index == 0 && choice.FinishReason == nil && !textStarted &&
-		chatDeltaHasText(choice) && chatDeltaReasoning(choice) != nil
+		chatDeltaHasText(choice) && chatDeltaReasoning(choice) != ""
 }
 
 // The held choice needs an event for its item and each text part, and two
@@ -377,7 +379,7 @@ func (decoder *chatStreamDecoder) releaseHeld(next *chatChunkWire) ([]llmprotoco
 	}
 	decoder.heldChoice = nil
 	decoder.answerFirst = next != nil && len(next.Choices) == 1 &&
-		chatDeltaReasoning(next.Choices[0]) != nil && !chatDeltaHasText(next.Choices[0])
+		chatDeltaReasoning(next.Choices[0]) != "" && !chatDeltaHasText(next.Choices[0])
 	defer func() { decoder.answerFirst = false }()
 	return decoder.decodeChoice(*held)
 }
@@ -782,14 +784,27 @@ func (decoder *chatStreamDecoder) decodeChoiceTextEvents(choice chatChunkChoiceW
 
 func chatChoiceNeedsItem(choice chatChunkChoiceWire) bool {
 	return chatDeltaHasText(choice) || len(choice.Delta.Annotations) > 0 ||
-		chatDeltaReasoning(choice) != nil || len(choice.Delta.ReasoningDetails) > 0 || choice.Delta.Refusal != nil
+		chatDeltaReasoning(choice) != "" || len(choice.Delta.ReasoningDetails) > 0 || chatDeltaRefusal(choice) != ""
 }
 
-func chatDeltaReasoning(choice chatChunkChoiceWire) *string {
-	if choice.Delta.Reasoning != nil {
-		return choice.Delta.Reasoning
+// TensorRT-LLM sends "reasoning_content":"" beside answer text and tool calls.
+// Like empty content, it carries no output, so it must not open or resume a
+// reasoning part, nor hide text in the other reasoning field.
+func chatDeltaReasoning(choice chatChunkChoiceWire) string {
+	if choice.Delta.Reasoning != nil && *choice.Delta.Reasoning != "" {
+		return *choice.Delta.Reasoning
 	}
-	return choice.Delta.AlternateReasoning
+	if choice.Delta.AlternateReasoning != nil {
+		return *choice.Delta.AlternateReasoning
+	}
+	return ""
+}
+
+func chatDeltaRefusal(choice chatChunkChoiceWire) string {
+	if choice.Delta.Refusal == nil {
+		return ""
+	}
+	return *choice.Delta.Refusal
 }
 
 // Ollama sends "content":"" beside reasoning and tool call deltas. An empty
@@ -895,30 +910,31 @@ func (decoder *chatStreamDecoder) decodeReasoningDelta(choice chatChunkChoiceWir
 		return nil, err
 	}
 	reasoning := chatDeltaReasoning(choice)
-	if reasoning == nil {
+	if reasoning == "" {
 		return events, nil
 	}
 	decoder.lastWasReasoning = true
 	content := llmprotocol.Content{
-		Kind: llmprotocol.ContentReasoning, Text: *reasoning, Reasoning: llmprotocol.ReasoningScopeText,
+		Kind: llmprotocol.ContentReasoning, Text: reasoning, Reasoning: llmprotocol.ReasoningScopeText,
 	}
 	event, err := decoder.next(llmprotocol.Event{
 		Type: llmprotocol.EventReasoningDelta, ItemIndex: choice.Index,
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentReasoning),
-		Delta:        *reasoning, Content: &content,
+		Delta:        reasoning, Content: &content,
 	})
 	return append(events, event), err
 }
 
 func (decoder *chatStreamDecoder) decodeRefusalDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
-	if choice.Delta.Refusal == nil {
+	refusal := chatDeltaRefusal(choice)
+	if refusal == "" {
 		return nil, nil
 	}
-	content := llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: *choice.Delta.Refusal}
+	content := llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: refusal}
 	event, err := decoder.next(llmprotocol.Event{
 		Type: llmprotocol.EventOutputTextDelta, ItemIndex: choice.Index,
 		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentRefusal),
-		Delta:        *choice.Delta.Refusal, Content: &content,
+		Delta:        refusal, Content: &content,
 	})
 	return []llmprotocol.Event{event}, err
 }
@@ -996,7 +1012,7 @@ func (decoder *chatStreamDecoder) completeChoice(reason *string, detail *chatSto
 	}
 	stop, matched := decodeChatStopWithMatch(*reason, detail, decoder.policy)
 	if len(decoder.items) == 0 {
-		decoder.stop, decoder.stopSequence = stop, matched
+		decoder.stop, decoder.sourceStop, decoder.stopSequence = stop, *reason, matched
 		if stop == llmprotocol.StopToolCall {
 			return nil, invalidProviderResponse("stream_tool_output_missing", "Chat stream ended with tool_calls but emitted no tool call")
 		}
@@ -1027,15 +1043,15 @@ func (decoder *chatStreamDecoder) completeChoice(reason *string, detail *chatSto
 			// A repeat may omit stop_reason or send null; one that names it must agree.
 			return nil, nil
 		}
-		if decoder.stop != stop || decoder.stopSequence != matched {
+		if decoder.finishReasonChanged(stop, *reason, matched) {
 			return nil, invalidProviderResponse("stream_finish_reason_changed", "Chat stream changed its finish reason")
 		}
 		return nil, nil
 	}
-	if decoder.deferredToolCompletion && (decoder.stop != stop || decoder.stopSequence != matched) {
+	if decoder.deferredToolCompletion && decoder.finishReasonChanged(stop, *reason, matched) {
 		return nil, invalidProviderResponse("stream_finish_reason_changed", "Chat stream changed its finish reason")
 	}
-	decoder.stop, decoder.stopSequence = stop, matched
+	decoder.stop, decoder.sourceStop, decoder.stopSequence = stop, *reason, matched
 	if decoder.context.Target == llmprotocol.OpenAIResponsesV1 && stop == llmprotocol.StopToolCall && decoder.policy.RequestOutputLimit > 0 {
 		for _, index := range active {
 			if decoder.itemKinds[index] == llmprotocol.ContentToolCall && decoder.toolCalls[index].Kind == "" &&
@@ -1048,6 +1064,13 @@ func (decoder *chatStreamDecoder) completeChoice(reason *string, detail *chatSto
 		}
 	}
 	return decoder.completeActiveChatItems()
+}
+
+func (decoder *chatStreamDecoder) finishReasonChanged(stop llmprotocol.StopReason, source, matched string) bool {
+	if decoder.stop != stop || decoder.stopSequence != matched {
+		return true
+	}
+	return (isProviderChatFinishReason(decoder.sourceStop) || isProviderChatFinishReason(source)) && decoder.sourceStop != source
 }
 
 func (decoder *chatStreamDecoder) completeActiveChatItems() ([]llmprotocol.Event, error) {
@@ -1076,6 +1099,8 @@ func (decoder *chatStreamDecoder) completeActiveChatItems() ([]llmprotocol.Event
 }
 
 func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
+	// Bytes after the last complete frame mean the stream was cut mid-frame.
+	cutFrame := len(bytes.TrimSpace(decoder.framer.buffer)) > 0
 	events, diagnostics, frameErr := finalizeDecoderFrames(decoder.framer.Finalize, decoder.pushFrame, decoder.policy.Limits.Diagnostics)
 	held, heldErr := decoder.releaseHeld(nil)
 	events = append(events, held...)
@@ -1093,10 +1118,40 @@ func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, l
 		failed, err := decoder.next(llmprotocol.Event{Type: llmprotocol.EventResponseFailed, Error: failure, StopReason: llmprotocol.StopError})
 		return append(events, failed), diagnostics, err
 	}
+	if reason == nil && !cutFrame && decoder.finishedWithoutSentinel() {
+		// Some OpenAI-compatible upstreams close the stream cleanly after the
+		// finish reason without sending [DONE]. The finish reason already ended
+		// every item, so a clean EOF on a frame boundary completes the response
+		// as [DONE] would. A transport error or a cut frame still fails it below.
+		completed, err := decoder.completeResponse()
+		return append(events, completed...), diagnostics, err
+	}
 	terminalEvents, finalizeDiagnostics, err := decoder.finalize(reason)
 	events = append(events, terminalEvents...)
 	diagnostics = appendDiagnostics(diagnostics, finalizeDiagnostics, decoder.policy.Limits.Diagnostics)
 	return events, diagnostics, err
+}
+
+func (decoder *chatStreamDecoder) completeResponse() ([]llmprotocol.Event, error) {
+	return decoder.nextAfterHeld(llmprotocol.Event{
+		Type: llmprotocol.EventResponseCompleted, StopReason: decoder.stop,
+		SourceStopReason: decoder.sourceStop, MatchedStopSequence: decoder.stopSequence,
+		Usage: &decoder.usage,
+	})
+}
+
+// finishedWithoutSentinel reports a stream that received a finish reason
+// which completed every output item but has not seen [DONE].
+func (decoder *chatStreamDecoder) finishedWithoutSentinel() bool {
+	if decoder.terminal || decoder.sourceStop == "" || len(decoder.items) == 0 {
+		return false
+	}
+	for index := range decoder.items {
+		if !decoder.completedItems[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func (encoder *chatStreamEncoder) Push(event llmprotocol.Event) ([][]byte, llmprotocol.Diagnostics, error) {
@@ -1310,10 +1365,10 @@ func (encoder *chatStreamEncoder) encodeCompletion(
 ) ([][]byte, llmprotocol.Diagnostics, error) {
 	encoder.terminal = true
 	var diagnostics llmprotocol.Diagnostics
-	if err := appendChatStopReasonDiagnostic(&diagnostics, event.StopReason, encoder.context.Source, encoder.policy); err != nil {
+	reason, err := resolveChatFinishReason(&diagnostics, event.StopReason, event.SourceStopReason, encoder.context.Source, encoder.policy)
+	if err != nil {
 		return nil, diagnostics, err
 	}
-	reason := encodeChatStop(event.StopReason)
 	finishFrame, err := encodeChatStreamFrame(encoder.context, chatChunkWire{
 		ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model,
 		Choices: []chatChunkChoiceWire{{Index: 0, Delta: chatChunkDeltaWire{}, FinishReason: &reason}},

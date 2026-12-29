@@ -77,7 +77,7 @@ The Router rejects CPU fallback for this GPU deployment.
 Keep the downloaded ONNX companion graphs and external weights together;
 enabled features may use different embedding layers. For a complete
 configuration including classifiers and reranking, use the
-[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md).
+[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md).
 Its complete classifier pipeline has an 8K input limit.
 
 ## Share embeddings with services

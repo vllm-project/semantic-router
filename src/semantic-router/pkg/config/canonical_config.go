@@ -438,6 +438,12 @@ func validateCanonicalProviderModelMetadata(model CanonicalProviderModel) error 
 	if _, err := llmprotocol.ParseUnsupportedCapabilities(model.UnsupportedCapabilities); err != nil {
 		return fmt.Errorf("providers.models[%s].unsupported_capabilities: %w", model.Name, err)
 	}
+	if model.MaxTools < 0 {
+		return fmt.Errorf("providers.models[%s].max_tools must not be negative, got %d", model.Name, model.MaxTools)
+	}
+	if err := validateModelPromptCache(model.Name, model.PromptCache); err != nil {
+		return err
+	}
 	if model.Tokenizer != "" {
 		if _, err := tokenizerspec.Parse(model.Tokenizer); err != nil {
 			return fmt.Errorf("providers.models[%s].tokenizer: %w", model.Name, err)
@@ -500,6 +506,15 @@ func validateCanonicalDecisions(path string, decisions []Decision, aliases map[s
 		}
 
 		if err := validateCanonicalDecisionModelRefs(path, decision, aliases, cards); err != nil {
+			return err
+		}
+		if decision.HostedToolExecutors != nil {
+			at := fmt.Sprintf("%s.decisions[%s].hosted_tool_executors", path, decision.Name)
+			if err := validateHostedToolExecutors(at, *decision.HostedToolExecutors, aliases); err != nil {
+				return err
+			}
+		}
+		if err := validateOnRefusal(fmt.Sprintf("%s.decisions[%s]", path, decision.Name), decision.OnRefusal); err != nil {
 			return err
 		}
 		effective, err := effectiveDecisionPlugins(defaults, decision)
@@ -587,6 +602,24 @@ func validateCanonicalModelRefs(path string, refs []ModelRef, aliases map[string
 		}
 	}
 
+	return nil
+}
+
+// validateCanonicalDomainModelScores checks that every domain model_scores
+// entry names a declared provider model or one of its LoRAs, the same set a
+// decision's modelRefs can name. A routing-only fragment declares no
+// providers.models and is skipped, as for modelRefs.
+func validateCanonicalDomainModelScores(path string, signals CanonicalSignals, aliases map[string]CanonicalProviderModel, cards map[string]RoutingModel) error {
+	for _, domain := range signals.Domains {
+		for _, modelScore := range domain.ModelScores {
+			if modelScore.Model == "" {
+				continue
+			}
+			if _, ok := aliases[modelScore.Model]; !ok && len(aliases) > 0 && !aliasLoRAExists(modelScore.Model, aliases, cards) {
+				return fmt.Errorf("%s.signals.domains[%s].model_scores references unknown model %q", path, domain.Name, modelScore.Model)
+			}
+		}
+	}
 	return nil
 }
 
@@ -693,6 +726,7 @@ func copyDecisions(input []Decision) []Decision {
 	copy(output, input)
 	for index := range output {
 		output[index].Algorithm = cloneNativeAlgorithm(input[index].Algorithm)
+		output[index].HostedToolExecutors = cloneStringListPtr(input[index].HostedToolExecutors)
 	}
 	return output
 }

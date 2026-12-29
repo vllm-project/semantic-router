@@ -129,6 +129,9 @@ func BuildSearchQuery(ctx context.Context, history []ConversationMessage, query 
 
 	rewrittenQuery = strings.TrimSpace(rewrittenQuery)
 	rewrittenQuery = strings.Trim(rewrittenQuery, "\"'")
+	if strings.TrimSpace(rewrittenQuery) == "" {
+		return query, nil
+	}
 
 	logging.Debugf("Memory: query rewrite: result=%s", logging.ContentDescriptor(rewrittenQuery))
 

@@ -17,6 +17,7 @@ import (
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
@@ -366,14 +367,50 @@ func routingMemorySessionRef(sessionID string) string {
 
 // routingMemoryTurnRecords groups a session's records by user turn.
 func routingMemoryTurnRecords(records []routerreplay.RoutingRecord) [][]routerreplay.RoutingRecord {
-	var turns [][]routerreplay.RoutingRecord
-	for index, record := range records {
-		if index == 0 || record.TurnIndex != records[index-1].TurnIndex {
-			turns = append(turns, nil)
+	if !slices.ContainsFunc(records, routingMemoryMainTurn) {
+		var turns [][]routerreplay.RoutingRecord
+		for index, record := range records {
+			if index == 0 || record.TurnIndex != records[index-1].TurnIndex {
+				turns = append(turns, nil)
+			}
+			turns[len(turns)-1] = append(turns[len(turns)-1], record)
 		}
-		turns[len(turns)-1] = append(turns[len(turns)-1], record)
+		return turns
 	}
+	// The main agent's turns are the session's: a subagent's calls, side
+	// requests and Looper hops belong to the turn they ran in, and those
+	// before the first follow its first call.
+	var turns [][]routerreplay.RoutingRecord
+	var before []routerreplay.RoutingRecord
+	turnIndex := 0
+	for _, record := range records {
+		switch {
+		case routingMemoryMainTurn(record) && (len(turns) == 0 || record.TurnIndex != turnIndex):
+			turns, turnIndex = append(turns, []routerreplay.RoutingRecord{record}), record.TurnIndex
+		case len(turns) == 0:
+			before = append(before, record)
+		default:
+			turns[len(turns)-1] = append(turns[len(turns)-1], record)
+		}
+	}
+	turns[0] = slices.Insert(turns[0], 1, before...)
 	return turns
+}
+
+// routingMemoryMainTurn reports a call a user turn of the session's main
+// agent sent: not a subagent's, a Looper hop, or a side request such as a
+// title, a compaction or another auxiliary call.
+func routingMemoryMainTurn(record routerreplay.RoutingRecord) bool {
+	if agentOf(record) != "" || record.ParentRequestID != "" || !record.RequestKind.IsTurn() {
+		return false
+	}
+	if agent := record.Agent; agent != nil {
+		switch agent.RequestClass {
+		case config.AgentRequestClassSubagent, config.AgentRequestClassCompaction, config.AgentRequestClassAuxiliary:
+			return false
+		}
+	}
+	return true
 }
 
 // routingMemoryTrace is the session policy's decision a turn's first record
@@ -405,7 +442,9 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 		Segments: []routerreplay.RoutingMemorySegment{}, Turns: []routerreplay.RoutingMemoryTurn{},
 		Transitions: []routerreplay.RoutingMemoryTransition{},
 	}
-	summary := routerreplay.RoutingMemorySessionSummary{SessionRef: routingMemorySessionRef(sessionID), Recipe: records[0].Recipe}
+	summary := routerreplay.RoutingMemorySessionSummary{
+		SessionRef: routingMemorySessionRef(sessionID), Recipe: records[0].Recipe, ClientProtocol: routingMemoryClientProtocol(records),
+	}
 	if agent := records[0].Agent; agent != nil {
 		summary.Harness = agent.Harness
 	}
@@ -429,6 +468,11 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 		summary.CostUSD.AlwaysKeep += turn.Counterfactual.AlwaysKeep.Cost
 		summary.Requests += turn.Requests
 		for _, record := range group {
+			// A response-cache hit's usage is the cached reply's: it read and
+			// wrote no provider prompt cache.
+			if record.FromCache {
+				continue
+			}
 			read, write := replayTokens(record.CachedPromptTokens), replayTokens(record.CacheWriteTokens)
 			summary.Cache.ReadTokens += read
 			summary.Cache.WriteTokens += write
@@ -461,7 +505,9 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 		}
 		addRoutingMemorySegment(segments, turn, traces[index], index, view.Turns)
 		view.Turns = append(view.Turns, turn)
-		lastAt = group[len(group)-1].Timestamp
+		for _, record := range group {
+			lastAt = laterTime(lastAt, record.Timestamp)
+		}
 	}
 	for index := range view.Turns {
 		view.Turns[index].Outcome = routingMemoryOutcome(view.Turns, index)
@@ -514,6 +560,8 @@ func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.Routing
 		}
 	}
 	turn.Cost = r.routingMemoryCost(first.SelectedModel, group)
+	turn.HeldRequests, turn.Failover = routingMemoryHeldRequests(group), routingMemoryFailover(group)
+	turn.UnscoredReason = routingMemoryUnscoredReason(first, traces[index])
 	if trace := traces[index]; trace != nil {
 		if trace.Segment > 0 {
 			turn.SegmentID = trace.Segment
@@ -588,7 +636,8 @@ func routingMemoryOutcome(turns []routerreplay.RoutingMemoryTurn, index int) *ro
 }
 
 // routingMemoryCost prices a turn's tokens at model's prices. Without them,
-// the records' own costs are the total, unsplit.
+// the records' own costs are the total, unsplit. A response-cache hit made no
+// provider call, so it costs nothing at any model's prices.
 func (r *OpenAIRouter) routingMemoryCost(model string, group []routerreplay.RoutingRecord) routerreplay.RoutingMemoryTurnCost {
 	pricing := r.sessionTurnPricing(model)
 	write := pricing.PromptPer1M
@@ -597,6 +646,9 @@ func (r *OpenAIRouter) routingMemoryCost(model string, group []routerreplay.Rout
 	}
 	var cost routerreplay.RoutingMemoryTurnCost
 	for _, record := range group {
+		if record.FromCache {
+			continue
+		}
 		prompt, cached, written, output := replayTokens(record.PromptTokens), replayTokens(record.CachedPromptTokens), replayTokens(record.CacheWriteTokens), replayTokens(record.CompletionTokens)
 		cost.Uncached += float64(max(prompt-cached-written, 0)) * pricing.PromptPer1M / 1e6
 		cost.CacheRead += float64(cached) * pricing.CachedInputPer1M / 1e6

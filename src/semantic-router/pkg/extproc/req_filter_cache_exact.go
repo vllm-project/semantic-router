@@ -49,9 +49,8 @@ func (r *OpenAIRouter) performExactCacheLookup(
 	// The leader's lease rides the request: its store completes the key, and
 	// a response that will not store releases it when it ends.
 	ctx.CacheLease = lease
-	lookupDuration := time.Since(start)
-	lookupTime := lookupDuration.Milliseconds()
-	return r.finishExactCacheLookup(ctx, categoryName, result, err, lookupDuration, lookupTime)
+	lookupTime := time.Since(start).Milliseconds()
+	return r.finishExactCacheLookup(ctx, categoryName, result, err, lookupTime)
 }
 
 func canPerformExactCacheLookup(
@@ -86,7 +85,6 @@ func (r *OpenAIRouter) finishExactCacheLookup(
 	categoryName string,
 	result cache.CacheResult,
 	err error,
-	lookupDuration time.Duration,
 	lookupTime int64,
 ) (*ext_proc.ProcessingResponse, bool) {
 	if err != nil {
@@ -118,7 +116,7 @@ func (r *OpenAIRouter) finishExactCacheLookup(
 	}
 	metrics.RecordCachePluginHit(requestDecisionStateKey(ctx), "response_cache")
 	r.startRouterReplay(ctx, ctx.CacheRequestModel, ctx.CacheSelectedModel, categoryName)
-	r.reportCacheHitTelemetry(ctx, result.ResponseBody, lookupDuration)
+	r.reportCacheHitTelemetry(ctx, result.ResponseBody)
 	response := r.createCacheHitResponse(ctx, result.ResponseBody)
 	r.updateRouterReplayStatus(ctx, 200, ctx.ExpectStreamingResponse)
 	logging.ComponentDebugEvent("extproc", "exact_cache_hit", map[string]interface{}{

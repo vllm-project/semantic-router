@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tuning.confidence_calibration import (
     ConfidenceCalibrationError,
@@ -31,6 +32,14 @@ HYBRID_FIXTURE_DIR = (
     Path(__file__).parent / "fixtures" / "confidence_calibration_hybrid_v1"
 )
 HYBRID_FIXTURE_MANIFEST = HYBRID_FIXTURE_DIR / "manifest.json"
+ESCALATE_FRAGMENT = (
+    Path(__file__).parents[4]
+    / "config"
+    / "fragments"
+    / "algorithm"
+    / "looper"
+    / "escalate.yaml"
+)
 
 
 def _avg_logprob(confidence: float) -> float:
@@ -177,7 +186,7 @@ def test_artifact_selects_on_calibration_and_reports_held_out(tmp_path: Path):
     assert artifact["metrics"]["calibration"]["accuracy"] == 1.0
     assert artifact["metrics"]["held_out"]["accuracy"] == 0.5
     assert artifact["candidate_config_diff"]["path"] == (
-        "algorithm.confidence.threshold"
+        "algorithm.escalate.accept.confidence.gte"
     )
     assert artifact["artifact_id"].startswith("sha256:")
 
@@ -234,11 +243,28 @@ def test_manifest_rejects_question_id_overlap(tmp_path: Path):
         load_confidence_inputs(manifest_path)
 
 
+def test_candidate_path_exists_in_escalate_config():
+    # Resolve the path in the maintained example, so that renaming the config
+    # field fails here instead of leaving artifacts with a removed path.
+    recipes = yaml.safe_load(ESCALATE_FRAGMENT.read_text(encoding="utf-8"))["recipes"]
+    value = next(
+        decision
+        for recipe in recipes
+        for decision in recipe["decisions"]
+        if decision["name"] == "escalate-on-confidence"
+    )
+    path = build_artifact(FIXTURE_MANIFEST)["candidate_config_diff"]["path"]
+    for key in path.split("."):
+        value = value[key]
+
+    assert isinstance(value, float)
+
+
 def test_avg_logprob_fixture_artifact_is_unchanged():
-    # The ID hashes the whole artifact. This value was built before margin and
-    # hybrid support; avg_logprob output must not change when methods are added.
+    # The ID hashes the whole artifact. avg_logprob output must not
+    # change when methods are added; update this only for an intended change.
     assert build_artifact(FIXTURE_MANIFEST)["artifact_id"] == (
-        "sha256:08b99e64478ffa7cd10942367a9e302f86719ace824b03b87c4c11c1a4b597e7"
+        "sha256:994c5b48ed2f717496655251ad70849875690434771a5acae140a5d004981b04"
     )
 
 

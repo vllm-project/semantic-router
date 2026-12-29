@@ -35,8 +35,8 @@ from source import load_reference, provision
 def require_versions() -> None:
     for name, expected in (
         ("transformers", "4.57.6"),
-        ("torch", "2.8.0"),
-        ("torchaudio", "2.8.0"),
+        ("torch", "2.13.0"),
+        ("torchaudio", "2.11.1"),
     ):
         actual = importlib.metadata.version(name).split("+")[0]
         if actual != expected:

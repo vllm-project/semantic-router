@@ -10,6 +10,7 @@ import { REQUEST_CLASS_LABELS } from './insightsAgentIdentity'
 import InsightsDecisionBadge from './InsightsDecisionBadge'
 import { formatLatency, formatTokenCount, useNow } from './insightsDisplayFormat'
 import { InsightsLoadError, InsightsUnavailable, Pager, RelativeTime } from './InsightsDisplay'
+import { RefreshedStamp } from './RefreshedStamp'
 import { HarnessLogo } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo, HARNESS_SIGNALS } from './insightsHarness'
 import { readPage, readPageSize, writePage } from './insightsListData'
@@ -563,6 +564,11 @@ export default function InsightsSessionsView({
         />
       ) : null}
       <HarnessSignalsCard runs={signalRuns} />
+      {data.refreshedAt ? (
+        <div className="mb-2 flex justify-end">
+          <RefreshedStamp at={data.refreshedAt} />
+        </div>
+      ) : null}
       {data.loading ? (
         <div className="flex flex-col gap-2" aria-busy>
           {Array.from({ length: 4 }, (_, index) => (

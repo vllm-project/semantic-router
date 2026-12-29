@@ -59,7 +59,9 @@ describe('model hub detail', () => {
   })
 
   it('renders every virtual-model role and recommended backend candidate', () => {
-    const row = virtualRows().find((candidate) => candidate.model.id === 'vllm-sr/mom-v1-blend')
+    const row = virtualRows().find(
+      (candidate) => candidate.model.id === 'vllm-sr/software-engineering',
+    )
     expect(row).toBeDefined()
     const markup = renderToStaticMarkup(<VirtualPool row={row!} catalog={catalog} />)
     for (const role of row!.model.roles ?? []) {
@@ -77,8 +79,10 @@ describe('model hub detail', () => {
   })
 
   it('keeps required roles visible when the operator owns all backend assignments', () => {
-    const row = virtualRows().find((candidate) => candidate.model.id === 'vllm-sr/mom-v1-vault')!
-    expect(row.model.roles!.every((role) => role.recommended_pool.length === 0)).toBe(true)
+    const row = structuredClone(
+      virtualRows().find((candidate) => candidate.model.id === 'vllm-sr/private-assistant')!,
+    )
+    for (const role of row.model.roles!) role.recommended_pool = []
     const markup = renderToStaticMarkup(<VirtualPool row={row} catalog={catalog} />)
     for (const role of row.model.roles!) {
       expect(markup).toContain(role.name.split('_').join(' '))

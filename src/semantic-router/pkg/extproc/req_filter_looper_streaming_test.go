@@ -733,7 +733,7 @@ func TestLooperStreamingTokenCalibration_UsesPhysicalTargetModelNeverAlias(t *te
 			stop:       llmprotocol.StopEndTurn,
 			terminal:   true,
 			items: map[int]*semanticStreamItem{
-				0: {role: llmprotocol.RoleAssistant, text: "synthesized", completed: true},
+				0: {role: llmprotocol.RoleAssistant, textParts: map[int]*semanticTextPart{0: {text: "synthesized"}}, completed: true},
 			},
 			order: []int{0},
 			usage: llmprotocol.Usage{
@@ -1085,7 +1085,7 @@ func TestFinalizeSemanticStreamingResponse_AbnormalStreamSetsLifecycleFailed(t *
 			stop:       llmprotocol.StopEndTurn,
 			terminal:   true,
 			items: map[int]*semanticStreamItem{
-				0: {completed: true, text: "completed text"},
+				0: {completed: true, textParts: map[int]*semanticTextPart{0: {text: "completed text"}}},
 			},
 			order: []int{0},
 			usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
@@ -1160,6 +1160,9 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 
 	fusionDecision := &config.Decision{
 		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmFusion},
+	}
+	remomDecision := &config.Decision{
+		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmReMoM},
 	}
 	escalateDecision := &config.Decision{
 		Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmEscalate},
@@ -1320,6 +1323,15 @@ func TestLooperStreaming_ShouldStreamLooperFinalStageGate(t *testing.T) {
 			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
 			request:   &llmprotocol.Request{Stream: true},
 			decision:  fusionDecision,
+			want:      true,
+		},
+		{
+			name:      "remom enabled and eligible returns true",
+			router:    routerEnabled,
+			ownership: eligible,
+			reqCtx:    &RequestContext{ExpectStreamingResponse: true, SourceFormat: llmprotocol.OpenAIChatV1},
+			request:   &llmprotocol.Request{Stream: true},
+			decision:  remomDecision,
 			want:      true,
 		},
 	}

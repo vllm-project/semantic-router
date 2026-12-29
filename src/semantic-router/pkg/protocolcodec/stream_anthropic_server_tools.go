@@ -107,6 +107,9 @@ func encodeAnthropicServerToolStart(frames [][]byte, blockIndex int, content *ll
 	if content == nil || content.Kind != llmprotocol.ContentServerTool {
 		return frames, nil
 	}
+	if content.ServerToolFormat() != llmprotocol.AnthropicMessagesV1 {
+		return frames, errForeignServerToolBlock
+	}
 	_, input := splitAnthropicServerToolInput(content.Raw)
 	if input == "" {
 		return frames, nil

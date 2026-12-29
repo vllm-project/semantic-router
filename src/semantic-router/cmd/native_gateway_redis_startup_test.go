@@ -42,7 +42,7 @@ func TestStandaloneResponsesRecoverWhenRedisStartsLate(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]}`)
 	}))
 	t.Cleanup(backend.Close)
-	url, _, _ := startDrainTestGateway(t, backend.URL, fmt.Sprintf(`global:
+	url, _, _ := startServingTestGateway(t, backend.URL, fmt.Sprintf(`global:
   services:
     response_api:
       enabled: true
@@ -50,6 +50,7 @@ func TestStandaloneResponsesRecoverWhenRedisStartsLate(t *testing.T) {
       redis: {address: %q, key_prefix: "late:", max_retries: -1}
 `, addr))
 	client := &http.Client{Timeout: 5 * time.Second}
+	waitForProbe(t, url+"/ready", http.StatusServiceUnavailable)
 	send := func(method, path, input string) (int, string) {
 		t.Helper()
 		req, err := http.NewRequest(method, url+path, strings.NewReader(input))
@@ -76,6 +77,7 @@ func TestStandaloneResponsesRecoverWhenRedisStartsLate(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 
 	require.NoError(t, redis.Restart())
+	waitForProbe(t, url+"/ready", http.StatusOK)
 	// Poll a read-only route until the store answers "missing" instead of 503.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		status, body = send("GET", path+"/resp_absent", "")

@@ -211,16 +211,23 @@ func TestRideFailoverRetriesAnInnerTimeout(t *testing.T) {
 	}
 
 	calls := 0
-	require.NoError(t, rideFailover(context.Background(), true, failOnce(&calls)))
+	require.NoError(t, rideFailover(context.Background(), failoverBudget, true, failOnce(&calls)))
 	require.Equal(t, 2, calls)
 
 	calls = 0
-	require.ErrorIs(t, rideFailover(context.Background(), false, failOnce(&calls)), context.DeadlineExceeded)
+	require.ErrorIs(t, rideFailover(context.Background(), failoverBudget, false, failOnce(&calls)), context.DeadlineExceeded)
 	require.Equal(t, 1, calls)
 
 	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 	calls = 0
-	require.Error(t, rideFailover(expired, true, failOnce(&calls)))
+	require.Error(t, rideFailover(expired, failoverBudget, true, failOnce(&calls)))
 	require.Equal(t, 0, calls)
+}
+
+// failover_budget sets how long an operation waits out a failover; unset, the
+// default holds.
+func TestRedisStoreFailoverBudget(t *testing.T) {
+	require.Equal(t, failoverBudget, (&RedisStore{}).budget())
+	require.Equal(t, 30*time.Second, (&RedisStore{config: RedisStoreConfig{FailoverBudget: 30}}).budget())
 }

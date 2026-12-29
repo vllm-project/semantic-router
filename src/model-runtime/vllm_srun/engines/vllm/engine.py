@@ -4,7 +4,7 @@ vLLM returns the final-normalized hidden state of every token
 (``token_embed`` without activation); the engine gathers the positions the
 family's readout needs. The engine core runs in this process, so a batch's
 requests step together and a rerun returns the same hidden states. Padded
-text rows on one CUDA device only.
+text rows on one CUDA or ROCm gfx942 device only.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ GPU_MEMORY_UTILIZATION = 0.5
 
 
 class VllmModel(EngineModel):
-    """A backbone loaded in an in-process vLLM engine on one CUDA device."""
+    """A backbone loaded in an in-process vLLM engine on one GPU."""
 
     def __init__(
         self,
@@ -112,13 +112,15 @@ class VllmEngine(Engine):
             **super().descriptor(),
             "architectures": sorted(ARCHITECTURES),
             "outputs": ["gathered"],
-            "devices": ["cuda"],
+            "devices": ["cuda", "rocm"],
         }
 
     def supports(self, spec: ModelSpec, device: DeviceInfo) -> str | None:
         backbone = spec.backbone
-        if device.accelerator != "cuda":
-            return "the vllm engine runs on CUDA devices only"
+        if device.accelerator != "cuda" and not (
+            device.accelerator == "rocm" and device.arch == "gfx942"
+        ):
+            return "the vllm engine runs on CUDA or ROCm gfx942 devices only"
         if spec.encoder or spec.towers or spec.graphs:
             return "the vllm engine runs decoder text backbones only"
         if backbone.model_type not in ARCHITECTURES:

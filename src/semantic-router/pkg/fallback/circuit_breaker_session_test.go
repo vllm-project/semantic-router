@@ -91,13 +91,28 @@ func TestSessionBackoffsStayBounded(t *testing.T) {
 	}
 }
 
-// Without min_distinct_sessions every failure counts toward one shared breaker.
-func TestDefaultBreakerStaysShared(t *testing.T) {
-	cb := NewBackendCircuitBreaker(DefaultCircuitBreakerConfig())
+// By default one session repeating a request every candidate refuses backs off
+// that session alone, so it cannot take the backend away from the others.
+func TestTheDefaultBreakerBacksOffOneSessionAlone(t *testing.T) {
+	cb := NewBackendCircuitBreaker(FallbackPolicy{}.WithDefaults().CircuitBreaker)
+	for range 3 {
+		cb.RecordSessionFailure("anthropic", "one")
+	}
+	if cb.GetState("anthropic") != StateClosed || !cb.AllowSession("anthropic", "other") {
+		t.Fatal("one session's failures opened the default breaker for every session")
+	}
+	if cb.AllowSession("anthropic", "one") {
+		t.Fatal("the default breaker did not back off the failing session")
+	}
+}
+
+// min_distinct_sessions 1 keeps one breaker shared by every failure.
+func TestOneDistinctSessionKeepsTheBreakerShared(t *testing.T) {
+	cb := NewBackendCircuitBreaker(FallbackPolicy{CircuitBreaker: CircuitBreakerConfig{MinDistinctSessions: 1}}.WithDefaults().CircuitBreaker)
 	for range 3 {
 		cb.RecordSessionFailure("anthropic", "one")
 	}
 	if cb.GetState("anthropic") != StateOpen || cb.AllowSession("anthropic", "other") {
-		t.Fatal("the default breaker no longer opens on one session's failures")
+		t.Fatal("min_distinct_sessions 1 no longer opens the breaker on one session's failures")
 	}
 }

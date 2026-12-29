@@ -16,7 +16,8 @@ from recipe_lab.run.agentic_bootstrap import (
     profile_from_reports,
 )
 
-MAINTAINED_RECIPES = Path(__file__).resolve().parents[3] / "config" / "recipes"
+# The retired agent recipe's config, frozen as a fixture.
+AGENT_RECIPE = Path(__file__).resolve().parent / "fixtures" / "agent_recipe.yaml"
 
 
 def _report(model: str, *, rate: float, cost: float, tasks: int = 10) -> dict:
@@ -171,12 +172,10 @@ def test_unpriced_models_rank_as_free_only_at_lambda_zero(three_model_profile):
 # ---- golden test: template rewrite ----
 
 
-def test_bootstrap_rewrites_the_shipped_agent_recipe(three_model_profile):
-    # the CLI's default template is the canonical v0.5 agent recipe: the
-    # rewrite edits that recipe in place and every other section rides along
-    template = yaml.safe_load(
-        (MAINTAINED_RECIPES / "agent" / "config.yaml").read_text(encoding="utf-8")
-    )
+def test_bootstrap_rewrites_the_agent_recipe(three_model_profile):
+    # the rewrite edits the canonical v0.5 agent recipe in place and every
+    # other section rides along
+    template = yaml.safe_load(AGENT_RECIPE.read_text(encoding="utf-8"))
     config, sidecar = bootstrap_agentic_config(
         template, three_model_profile, client="generic", local_models=["local/private"]
     )
@@ -520,37 +519,6 @@ def test_cli_profile_and_bootstrap_end_to_end(tmp_path, capsys):
         (out / "agentic-config.bootstrap.json").read_text(encoding="utf-8")
     )
     assert sidecar["identity_headers"]["agent"] == "x-claude-code-agent-id"
-
-
-def test_cli_bootstrap_defaults_to_the_shipped_agent_recipe(tmp_path, capsys):
-    # without --template the command rewrites config/recipes/agent/config.yaml,
-    # so the canonical document itself must round-trip
-    from recipe_lab.cli import main
-
-    out = tmp_path / "cands"
-    assert (
-        main(
-            [
-                "bootstrap-agentic",
-                "--spec",
-                str(_write_spec(tmp_path)),
-                "--profile",
-                str(_write_profile(tmp_path)),
-                "--client",
-                "generic",
-                "--out",
-                str(out),
-            ]
-        )
-        == 0
-    )
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["recipe"] == "default"
-    assert payload["lanes"]["domain_code_complex"] == "local/strong"
-    config = yaml.safe_load((out / "agentic-config.yaml").read_text(encoding="utf-8"))
-    assert config["recipes"][0]["candidate_requirements"] == {
-        "capabilities": "declared"
-    }
 
 
 def test_cli_bootstrap_names_the_recipe_to_rewrite(tmp_path, capsys):

@@ -6,6 +6,7 @@ import {
   readRunFilters,
   runHarnessValue,
   runsQuery,
+  runsWindow,
   writeRunFilters,
 } from './insightsRunsData'
 import type { RunSummary } from './insightsRunTypes'
@@ -54,16 +55,17 @@ describe('agent run filters', () => {
     )
   })
 
-  it('passes the search, model and time range to the runs API', () => {
-    const minute = Math.floor(Date.parse('2026-11-18T10:42:30Z') / 60_000)
+  it('passes the search, model and time range to the runs API, the range as a window', () => {
     expect(
-      Object.fromEntries(new URLSearchParams(runsQuery({ search: 'loop', range: '1h' }, minute))),
+      Object.fromEntries(new URLSearchParams(runsQuery({ search: 'loop', range: '1h' }))),
     ).toEqual({
       search: 'loop',
-      since: '2026-11-18T09:42:00.000Z',
+      since: '1h',
     })
-    expect(runsQuery({ search: '', range: 'all', model: 'model-a' }, minute)).toBe('model=model-a')
-    expect(runsQuery({ search: ' ', range: 'all' }, minute)).toBe('')
+    expect(runsQuery({ search: '', range: '7d', model: 'model-a' })).toBe('model=model-a&since=7d')
+    // "all" reads every retained run: without since the Router reads the last day
+    expect(runsQuery({ search: ' ', range: 'all' })).toBe('since=3650d')
+    expect(runsWindow('24h')).toBe('24h')
   })
 
   it('filters harness and status in the browser, a run with no harness as an API client', () => {

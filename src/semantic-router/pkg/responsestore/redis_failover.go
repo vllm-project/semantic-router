@@ -11,9 +11,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// failoverBudget bounds how long one store operation waits for a primary,
-// never past the request's deadline: a Sentinel failover leaves no writable
-// primary for the down timeout plus about a second.
+// failoverBudget is how long one store operation waits for a primary unless
+// the store's failover_budget says otherwise, never past the request's
+// deadline: a Sentinel failover leaves no writable primary for the down timeout
+// plus the promotion, and min-replicas-to-write until a replica attaches.
 var failoverBudget = 10 * time.Second
 
 const (
@@ -24,8 +25,8 @@ const (
 // rideFailover runs op until it succeeds, fails for a reason a failover does
 // not explain, or the budget or ctx runs out. An op that is not idempotent
 // retries only errors where Redis never applied the command.
-func rideFailover(ctx context.Context, idempotent bool, op func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, failoverBudget)
+func rideFailover(ctx context.Context, budget time.Duration, idempotent bool, op func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	backoff := failoverFirstBackoff

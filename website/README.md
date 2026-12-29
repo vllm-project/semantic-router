@@ -137,9 +137,9 @@ Treat the current website redesign as the default design contract for all public
 
 ### Recipe discovery
 
-`/recipes` is built from the standalone sources under `config/recipes/`.
-Update a recipe's metadata, Model Card, or YAML there rather than maintaining a
-second website copy. Provider-model links use the generated Model Hub catalog.
+The navbar's **Recipes** links to [recipes.vllm-sr.ai](https://recipes.vllm-sr.ai),
+built from the routing recipes in [`recipes/`](../recipes/README.md). Update a
+recipe there rather than maintaining a second website copy.
 The website test suite checks that the page receives the original YAML and
 derives its entrypoints and model requirements from that configuration.
 
