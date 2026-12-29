@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
 // RouterSessionStateStore is an optional shared backing store for protection state.
@@ -71,28 +69,23 @@ func NewRedisRouterSessionStateStore(
 	if config.Address == "" {
 		return nil, fmt.Errorf("redis router session store address is required")
 	}
-	timeout := config.Timeout
-	if timeout <= 0 {
-		timeout = 50 * time.Millisecond
-	}
-	prefix := config.KeyPrefix
-	if prefix == "" {
-		prefix = "vsr:router-session:v1:"
-	}
-	client := redis.NewClient(&redis.Options{
+	timeout := config.storeTimeout()
+	return NewRedisRouterSessionStateStoreWithClient(redis.NewClient(&redis.Options{
 		Addr:         config.Address,
 		Password:     config.Password,
 		DB:           config.Database,
 		DialTimeout:  timeout,
 		ReadTimeout:  timeout,
 		WriteTimeout: timeout,
-	})
-	return &redisRouterSessionStore{
-		client:    client,
-		timeout:   timeout,
-		ttl:       config.TTL,
-		keyPrefix: prefix,
-	}, nil
+	}), config)
+}
+
+// storeTimeout is how long one call to the store may take.
+func (config RedisRouterSessionStoreConfig) storeTimeout() time.Duration {
+	if config.Timeout <= 0 {
+		return 50 * time.Millisecond
+	}
+	return config.Timeout
 }
 
 // NewRedisRouterSessionStateStoreWithClient creates the state store on a
@@ -106,14 +99,12 @@ func NewRedisRouterSessionStateStoreWithClient(
 	if client == nil {
 		return nil, fmt.Errorf("redis router session store client is required")
 	}
-	timeout := config.Timeout
-	if timeout <= 0 {
-		timeout = 50 * time.Millisecond
-	}
+	timeout := config.storeTimeout()
 	prefix := config.KeyPrefix
 	if prefix == "" {
 		prefix = "vsr:router-session:v1:"
 	}
+	client.AddHook(&storeRest{client: client, timeout: timeout, every: storeRestFor})
 	return &redisRouterSessionStore{client: client, timeout: timeout, ttl: config.TTL, keyPrefix: prefix}, nil
 }
 
@@ -273,10 +264,7 @@ func saveRouterSessionSnapshot(store RouterSessionStateStore, snapshot RouterSes
 	// path is the fallback for stores without that capability.
 	if merger, ok := store.(RouterSessionStateMerger); ok {
 		if err := merger.Merge(snapshot, routerMemoryTTL); err != nil {
-			logging.ComponentWarnEvent("router", "session_state_merge_failed", map[string]interface{}{
-				"session_id": snapshot.SessionID,
-				"error":      err.Error(),
-			})
+			warnStoreFailed("session_state_merge_failed", err, map[string]interface{}{"session_id": snapshot.SessionID})
 		}
 		return
 	}

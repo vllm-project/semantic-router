@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -25,6 +27,31 @@ func publishSharedMemoStore(t *testing.T, hooks ...redis.Hook) *miniredis.Minire
 	sessiontelemetry.SetRouterSessionStateStore(store)
 	t.Cleanup(func() { sessiontelemetry.SetRouterSessionStateStore(nil) })
 	return server
+}
+
+// A loop goes on when the shared store goes down, and does not wait for it at
+// every call a turn makes.
+func TestALoopDoesNotWaitForAStoreThatIsDown(t *testing.T) {
+	for _, tc := range loopMoves {
+		t.Run(tc.name, func(t *testing.T) {
+			server := miniredis.RunT(t)
+			store, err := sessiontelemetry.NewRedisRouterSessionStateStore(sessiontelemetry.RedisRouterSessionStoreConfig{Address: server.Addr()})
+			require.NoError(t, err)
+			sessiontelemetry.SetRouterSessionStateStore(store)
+			t.Cleanup(func() { sessiontelemetry.SetRouterSessionStateStore(nil) })
+			agent := newLoopAgent(t, tc.client, withLoopModels(tc.from, tc.to))
+			agent.secondLoop(t, tc.from)
+			server.Close()
+			logs, started := observeRouterEvents(t), time.Now()
+			for range 5 {
+				requireHeld(t, agent.toolTurn(t, "package b"), tc.from)
+			}
+			require.Less(t, time.Since(started), time.Second, "five turns waited for the store")
+			require.Equal(t, 1, logs.FilterMessage("session_state_store_rests").Len())
+			failed := logs.Filter(func(entry observer.LoggedEntry) bool { return strings.HasSuffix(entry.Message, "_failed") })
+			require.LessOrEqual(t, failed.Len(), 3, "the calls that the store was spared are not told one by one")
+		})
+	}
 }
 
 // With a shared state store, what one Router remembers of a session's replies
