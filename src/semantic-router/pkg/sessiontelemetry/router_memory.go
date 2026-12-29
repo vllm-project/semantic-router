@@ -400,6 +400,20 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 	return snapshot, true
 }
 
+// LocalDecisionTurn is the DecisionTurn of the session as this Router last knew
+// it, without asking the shared store. It reports false for a session this
+// Router remembers nothing of.
+func LocalDecisionTurn(sessionID string, now time.Time) (int, bool) {
+	s := globalRouterSessionMemory
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.sessions[sessionID]
+	if st == nil || now.Sub(st.lastSeen) > routerMemoryTTL {
+		return 0, false
+	}
+	return st.decisionTurn, true
+}
+
 // snapshotLocked clones the live state without consulting shared storage.
 func (st *routerSessionState) snapshotLocked(idleFor time.Duration) RouterSessionSnapshot {
 	return RouterSessionSnapshot{

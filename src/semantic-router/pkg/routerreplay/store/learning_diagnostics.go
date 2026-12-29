@@ -95,6 +95,7 @@ type LearningProtectionDiagnostics struct {
 	HasNonPortableContext         bool                              `json:"has_non_portable_context,omitempty"`
 	NonPortableContextReason      string                            `json:"non_portable_context_reason,omitempty"`
 	DecisionDrift                 bool                              `json:"decision_drift,omitempty"`
+	LoopRelease                   string                            `json:"loop_release,omitempty"`
 	HardLocked                    bool                              `json:"hard_locked,omitempty"`
 	HardLockReason                string                            `json:"hard_lock_reason,omitempty"`
 	DecisionReason                string                            `json:"decision_reason,omitempty"`

@@ -390,6 +390,27 @@ scenarios:
           protection-frontier: 0.9
         conversation: conversation-a
         expected:
+          model: protection-frontier
+          sampling_allowed: false
+          action: allow_switch
+          reason: previous_model_not_in_candidates
+          category: boundary
+          hard_locked: false
+          preflight_reason: tool_or_protocol_state
+        coverage:
+          - candidate-boundary
+      # Opaque provider state stays bound to the model that created it.
+      - id: provider-bound-model-ineligible
+        append_messages:
+          - role: user
+            text: Please continue the task.
+        candidates:
+          - protection-cheap
+        proposal: protection-cheap
+        scores:
+          protection-cheap: 0.9
+        conversation: conversation-a
+        expected:
           rejected: true
           model: ''
           sampling_allowed: false
@@ -398,8 +419,8 @@ scenarios:
           category: boundary
           hard_locked: true
           preflight_reason: tool_or_protocol_state
-        coverage:
-          - candidate-boundary
+        previous_response_id: response-1
+        coverage: []
   # Session scope retains the actual previous selection.
   - id: session-scope-hold
     scope: session

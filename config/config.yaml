@@ -411,6 +411,9 @@ entrypoints:
 
 recipes:
   - name: default
+    # Recipes with one session_namespace share the state of their sessions, as
+    # the versions of one recipe should. Unset, it is the recipe's name.
+    session_namespace: default
     strategy: priority
     # Replaces global.router.hosted_tool_executors for this recipe's decisions.
     hosted_tool_executors: [qwen3-32b]

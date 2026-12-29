@@ -14,6 +14,7 @@ import (
 
 // ProgramJSON is the JSON-serializable form of Program.
 type ProgramJSON struct {
+	SessionNamespace      string                         `json:"sessionNamespace,omitempty"`
 	CandidateRequirements *config.CandidateRequirements  `json:"candidateRequirements,omitempty"`
 	ModelBindings         map[string]config.ModelBinding `json:"modelBindings,omitempty"`
 	Strategy              string                         `json:"strategy,omitempty"`
@@ -268,6 +269,7 @@ func ProgramToJSON(prog *Program) *ProgramJSON {
 	}
 
 	result := &ProgramJSON{
+		SessionNamespace:      prog.SessionNamespace,
 		ModelBindings:         cloneModelBindings(prog.ModelBindings),
 		CandidateRequirements: prog.CandidateRequirements.Clone(),
 		Strategy:              prog.Strategy,
