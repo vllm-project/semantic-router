@@ -99,7 +99,8 @@ func TestAMessagesClientsFeaturesReachTheCallsTheRouterMakes(t *testing.T) {
 	}{
 		"Messages to Messages": {llmprotocol.AnthropicMessagesV1, llmprotocol.AnthropicMessagesV1, nil, both},
 		"the backend sets its version": {
-			llmprotocol.AnthropicMessagesV1, llmprotocol.AnthropicMessagesV1, map[string]string{"Anthropic-Version": "2024-10-22"},
+			llmprotocol.AnthropicMessagesV1, llmprotocol.AnthropicMessagesV1,
+			map[string]string{"Anthropic-Version": "2024-10-22"},
 			map[string]string{"Anthropic-Version": "2024-10-22", "anthropic-beta": client["anthropic-beta"]},
 		},
 		"Messages to Chat": {llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, nil, map[string]string{}},
