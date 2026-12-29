@@ -778,6 +778,7 @@ func (r *OpenAIRouter) buildLooperRequest(
 					CandidateRequirements: r.candidateRequirements(reqCtx).Clone(),
 					PermittedModels:       looperPermittedModels(modelRefs, decision.Algorithm),
 					Grounding:             r.groundingForRecipe(reqCtx.Routing.RecipeName()),
+					TrustedContext:        reqCtx.RAGRetrievedContext,
 					BaseContextTokens:     contextTokensWithoutReserves(reqCtx, reqCtx.VSRContextTokenCount),
 					ModelRefs:             modelRefs,
 					ModelParams:           r.getModelParams(),

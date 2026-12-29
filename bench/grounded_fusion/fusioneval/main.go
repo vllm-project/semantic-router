@@ -397,6 +397,7 @@ func produceArm(
 
 	req := &looper.Request{
 		OriginalRequest: buildRequest(it.Question, it.Context, opt),
+		TrustedContext:  it.Context,
 		DecisionName:    "fusioneval",
 		Grounding:       backends,
 		CachedPanel:     toModelResponses(entry.Panel),

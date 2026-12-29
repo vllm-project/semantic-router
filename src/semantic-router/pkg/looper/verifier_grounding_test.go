@@ -206,23 +206,28 @@ func TestPeerConsistencyVerifierNilBackendIsTyped(t *testing.T) {
 }
 
 func TestGroundingScoresFromVerifierAlignsNilSlots(t *testing.T) {
-	// A panel with a nil slot in the middle must keep index alignment.
-	panel := []*ModelResponse{{Model: "a", Content: "aa"}, nil, {Model: "b", Content: "bb"}}
-	candidates, idx := groundingVerifierCandidates(panel)
-	if len(candidates) != 2 || idx[0] != 0 || idx[1] != 2 {
-		t.Fatalf("candidates/idx = %v/%v", candidates, idx)
+	// Identical answers separated by a missing slot must stay distinct,
+	// even when the verifier reports scores in reverse panel order.
+	panel := []*ModelResponse{{Model: "a", Content: "same"}, nil, {Model: "b", Content: "same"}}
+	req, index := blindVerifierRequest(VerifierKindPeerConsistency, "task", "", panel)
+	var ids [3]string
+	for _, candidate := range req.Candidates {
+		ids[index[candidate.ID]] = candidate.ID
 	}
 	res := &VerifierResult{
 		Disposition: DispositionTie,
 		Kind:        VerifierKindPeerConsistency,
 		Scores: []CandidateScore{
-			{CandidateID: candidates[0].ID, Confidence: 0.8, Flags: []string{"peer"}},
-			{CandidateID: candidates[1].ID, Confidence: 0.2},
+			{CandidateID: ids[2], Confidence: 0.2},
+			{CandidateID: ids[0], Confidence: 0.8, Flags: []string{ids[2]}},
 		},
 	}
-	scores := groundingScoresFromVerifier(res, panel, idx)
-	if len(scores) != 3 {
-		t.Fatalf("len(scores) = %d, want 3 (index alignment)", len(scores))
+	scores, err := groundingScoresFromVerifier(res, panel, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scores) != 3 || len(scores[0].FlaggedSpans) != 1 || scores[0].FlaggedSpans[0] != "b" {
+		t.Fatalf("misaligned peer evidence: %+v", scores)
 	}
 	for _, tc := range []struct {
 		i        int
@@ -246,15 +251,18 @@ func TestGroundingScoresPreserveLiteralFaithfulnessSpans(t *testing.T) {
 	// spans. A span that literally equals an internal candidate ID must pass
 	// through verbatim; only peer-consistency flags are ID-remapped.
 	panel := []*ModelResponse{{Model: "a", Content: "aa"}}
-	candidates, idx := groundingVerifierCandidates(panel)
+	index := map[string]int{"panel-0": 0}
 	res := &VerifierResult{
 		Disposition: DispositionApprove,
 		Kind:        VerifierKindFaithfulness,
 		Scores: []CandidateScore{
-			{CandidateID: candidates[0].ID, Confidence: 0.5, Flags: []string{"panel-0", "unsupported claim"}},
+			{CandidateID: "panel-0", Confidence: 0.5, Flags: []string{"panel-0", "unsupported claim"}},
 		},
 	}
-	scores := groundingScoresFromVerifier(res, panel, idx)
+	scores, err := groundingScoresFromVerifier(res, panel, index)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(scores) != 1 {
 		t.Fatalf("scores = %+v", scores)
 	}
