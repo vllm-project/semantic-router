@@ -76,6 +76,38 @@ recipes:
 	}
 }
 
+// Over an API that doesn't define Anthropic's cache markers, a model gets them
+// when its provider or its own entry declares that it reads them, or when it is a
+// Claude.
+func TestCacheDirectivesAreForBackendsKnownToReadThem(t *testing.T) {
+	cfg, err := ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - {name: openrouter, backend_refs: [{provider: openrouter}]}
+    - {name: dashscope, backend_refs: [{provider: dashscope}]}
+    - {name: openai, backend_refs: [{provider: openai}]}
+    - {name: mistral, backend_refs: [{provider: mistral}]}
+    - {name: opus, provider_model_id: us.anthropic.Claude-opus-5-6, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: catalog-claude, catalog: anthropic/claude-opus-5.5, provider_model_id: big, api_format: openai, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: gateway, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+    - {name: declared, capabilities: [chat, tools, cache_directives], backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+recipes:
+  - name: default
+`))
+	if err != nil {
+		t.Fatalf("ParseYAMLBytes returned error: %v", err)
+	}
+	for model, want := range map[string]bool{
+		"openrouter": true, "dashscope": true, "opus": true, "catalog-claude": true, "declared": true,
+		"openai": false, "mistral": false, "gateway": false,
+	} {
+		if got := cfg.ModelConfig[model].CacheDirectives; got != want {
+			t.Errorf("%s gets the client's cache markers: %t, want %t", model, got, want)
+		}
+	}
+}
+
 func TestOperatorModelCardCapabilitiesAreDeclared(t *testing.T) {
 	cfg, err := ParseYAMLBytes([]byte(`
 version: v0.5

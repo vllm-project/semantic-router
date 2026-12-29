@@ -25,6 +25,7 @@ PROVIDER_FIELDS = {
     "path_overrides",
     "operation_overrides",
     "default_headers",
+    "capabilities",
     "unsupported_capabilities",
     "reasoning_transport",
     "api_version_query",

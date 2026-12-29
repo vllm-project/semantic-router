@@ -249,6 +249,7 @@ Messages 客户端经由 `anthropic` 后端流式读取推理时，仍按后端�
 | `thinking.type: disabled` | 需要配置的推理家族和有效的后端推理关闭控制。无论决策如何选择，后端都在关闭推理的情况下运行，`x-vsr-trace` 的 `reasoning` 成员为 `off`。 |
 | `keep: all` 的 `context_management` 编辑 `clear_thinking_20251015` | 被省略，因为它没有效果。会改变历史的编辑会被拒绝。 |
 | 发往 Responses 后端的 `cache_control` 边界 | 被省略，因为 Responses 无法表示它们。提示词和工具结果仍会派发，`x-vsr-warnings` 为 `cache_control` 报告一条 `dropped` 诊断。 |
+| 发往 Chat Completions 后端的 `cache_control` 边界 | 后端能读取时保留：Claude 模型、`provider: openrouter` 或 `dashscope`，以及在 `capabilities` 中列出 `cache_directives` 的模型。发往其他后端时省略并报告同样的诊断，因为 OpenAI 和 Mistral 会拒绝带有该字段的请求。Chat Completions 客户端自己发送的边界也遵循这条规则。 |
 
 其他不受支持的控制会以类型化的请求错误失败。
 

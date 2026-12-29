@@ -173,6 +173,16 @@ func appendEffectiveProviderBinding(
 	return nil
 }
 
+// readsCacheDirectives reports whether a backend reads Anthropic's cache_control
+// markers whatever its API: its provider's catalog entry or the model lists
+// cache_directives, or the model is a Claude, which a gateway in front of it can
+// name as it likes but not without the word.
+func readsCacheDirectives(effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
+	const directives = "cache_directives"
+	return slices.Contains(effective.Provider.Definition.Capabilities, directives) || slices.Contains(params.Capabilities, directives) ||
+		strings.EqualFold(params.Publisher, "Anthropic") || strings.Contains(strings.ToLower(effective.Binding.ModelID), "claude")
+}
+
 func applyBindingAPIFormat(modelAlias string, bindingIndex int, protocol string, params *ModelParams) error {
 	apiFormat, err := apiFormatForProtocol(protocol)
 	if err != nil {
@@ -201,6 +211,7 @@ func applyBindingMetadata(
 			params.UnsupportedCapabilities = append(params.UnsupportedCapabilities, capability)
 		}
 	}
+	params.CacheDirectives = readsCacheDirectives(effective, *params)
 	params.ExternalModelIDs[providerID] = binding.ModelID
 	if params.HubRepo == "" && effective.Provider.Definition.SupportTier == selfHostedSupportTier {
 		params.HubRepo = hubRepoID(binding.ModelID)

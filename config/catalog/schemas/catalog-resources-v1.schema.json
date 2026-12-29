@@ -272,6 +272,11 @@
             "propertyNames": {"pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"},
             "additionalProperties": {"$ref": "#/$defs/nonEmptyString"}
           },
+          "capabilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"enum": ["cache_directives"]}
+          },
           "unsupported_capabilities": {
             "type": "array",
             "uniqueItems": true,
