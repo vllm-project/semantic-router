@@ -66,6 +66,7 @@ func applyEffectiveModelRegistry(
 			params.UnsupportedCapabilities = append([]string(nil), params.AuthoredModel.UnsupportedCapabilities...)
 			params.ReasoningHistory = params.AuthoredModel.ReasoningHistory
 			params.SystemMessages = params.AuthoredModel.SystemMessages
+			params.ReasoningEfforts = append([]string(nil), params.AuthoredModel.ReasoningEfforts...)
 			params.MaxTools = params.AuthoredModel.MaxTools
 			params.Tokenizer = params.AuthoredModel.Tokenizer
 			params.PromptCache = params.AuthoredModel.PromptCache

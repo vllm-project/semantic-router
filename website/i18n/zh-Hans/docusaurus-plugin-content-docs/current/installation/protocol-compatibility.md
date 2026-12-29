@@ -335,7 +335,7 @@ Claude Code 在工具搜索和较晚连接的 MCP 服务器上使用前两种。
 - `deferred_tools`：`defer_loading` 和 `tool_reference`，不需要 beta 头。
 - `mid_conversation_changes`：除此之外还有 `tool_addition`、`tool_removal` 和 `clear_at`。没有对应的 beta 头时，Anthropic 会拒绝工具变更，因此网关必须转发客户端的 `anthropic-beta`。
 
-**Responses API 上的 GPT** 在对话第一次提到某个延迟工具的位置收到它：位于搜索结果之后，或位于提供或定义它的消息之后的一个 `additional_tools` 项中。尚未被提到的工具不会发送。因此工具列表保持不变，提示缓存也随之保留，且无需任何人接受损失。这适用于 `provider: openai` 上的 GPT-6 及之后的模型。对于网关，请在模型的 `capabilities` 中列出 `additional_tools`，但 GPT-5 除外：其中一些模型接受该项，却会拒绝下一个请求，因为其中对这类工具的调用没有命名空间。被收回的工具会离开列表，此时提示会被重新读取一次。
+**Responses API 上的 GPT** 在对话第一次提到某个延迟工具的位置收到它：位于搜索结果之后，或位于提供或定义它的消息之后的一个 `additional_tools` 项中。尚未被提到的工具不会发送。因此工具列表保持不变，提示缓存也随之保留，且无需任何人接受损失。这适用于 `provider: openai` 上的 GPT-5.6 及之后的模型。对于网关，请在模型的 `capabilities` 中列出 `additional_tools`，但 GPT-5 和 GPT-5 Codex 模型除外：它们接受该项，却会拒绝下一个请求，因为其中对这类工具的调用没有命名空间。被收回的工具会离开列表，此时提示会被重新读取一次。
 
 **其他任何后端**收到的是模型此刻可以调用的工具，每个都是完整定义：对话中加入的工具位于已声明的工具之后，新的定义取代之前的定义，被收回的工具不再出现。完整发送延迟工具会消耗延迟加载本可节省的上下文，因此需要运维人员同意：
 

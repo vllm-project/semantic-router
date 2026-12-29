@@ -229,7 +229,8 @@ version: v0.5
 providers:
   models:
     - {name: astra, catalog: openai/gpt-6-astra, backend_refs: [{provider: openai}]}
-    - {name: older, catalog: openai/gpt-5.6-sol, backend_refs: [{provider: openai}]}
+    - {name: sol, catalog: openai/gpt-5.6-sol, backend_refs: [{provider: openai}]}
+    - {name: older, catalog: openai/gpt-5.5, backend_refs: [{provider: openai}]}
     - {name: elsewhere, catalog: openai/gpt-6-astra, backend_refs: [{provider: openrouter}]}
     - {name: gateway, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
     - {name: said, capabilities: [additional_tools], backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
@@ -239,9 +240,54 @@ recipes:
 	if err != nil {
 		t.Fatalf("ParseYAMLBytes returned error: %v", err)
 	}
-	for model, want := range map[string]bool{"astra": true, "older": false, "elsewhere": false, "gateway": false, "said": true} {
+	for model, want := range map[string]bool{"astra": true, "sol": true, "older": false, "elsewhere": false, "gateway": false, "said": true} {
 		if got := cfg.ModelConfig[model].AdditionalTools; got != want {
 			t.Errorf("%s: %t, want %t", model, got, want)
+		}
+	}
+}
+
+// The efforts a model takes are the operator's word. A decision can't ask for
+// another, nor turn reasoning off by one.
+func TestReasoningEffortsAModelTakes(t *testing.T) {
+	document := `
+version: v0.5
+providers:
+  models:
+    - {name: model, reasoning_efforts: EFFORTS, reasoning: {family: gpt-5.6}, backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]}
+recipes:
+  - name: default
+    decisions:
+      - {name: all, rules: {operator: AND, conditions: []}, modelRefs: [{model: model, REASONING}]}
+`
+	for _, test := range []struct{ efforts, reasoning, says string }{
+		{"[none, low, high]", "use_reasoning: true, reasoning_effort: high", ""},
+		{"[none, low, high]", "use_reasoning: false", ""},
+		{"[none, low, high]", "use_reasoning: true, reasoning_effort: medium", `reasoning_effort "medium" is none of the model's reasoning_efforts, none, low, high`},
+		{"[none, low, high]", "use_reasoning: true", `reasoning_effort "medium" is none of`}, // the family's default
+		{"[low, medium]", "use_reasoning: false", `reasoning_effort "none" is none of`},
+		{"[low, turbo]", "use_reasoning: true, reasoning_effort: low", `providers.models[model].reasoning_efforts: "turbo" is given twice or is none of none, minimal, low`},
+		{"[low, low]", "use_reasoning: true, reasoning_effort: low", `reasoning_efforts: "low" is given twice`},
+	} {
+		cfg, err := ParseYAMLBytes([]byte(strings.NewReplacer("EFFORTS", test.efforts, "REASONING", test.reasoning).Replace(document)))
+		if test.says != "" {
+			if err == nil || !strings.Contains(err.Error(), test.says) {
+				t.Errorf("%s, %s: %v, want %s", test.efforts, test.reasoning, err, test.says)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s, %s: %v", test.efforts, test.reasoning, err)
+		}
+		for _, authored := range []bool{true, false} {
+			if params := cfg.ModelConfig["model"]; !authored {
+				params.AuthoredModel = nil
+				cfg.ModelConfig["model"] = params
+			}
+			want := []string{"none", "low", "high"}
+			if got := CanonicalConfigFromRouterConfig(cfg).Providers.Models[0].ReasoningEfforts; !reflect.DeepEqual(got, want) {
+				t.Errorf("the export says %v, want %v (authored: %t)", got, want, authored)
+			}
 		}
 	}
 }

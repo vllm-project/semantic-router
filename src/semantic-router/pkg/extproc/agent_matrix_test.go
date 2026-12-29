@@ -61,12 +61,12 @@ type matrixBackend struct {
 
 var matrixBackends = []matrixBackend{
 	{"claude", "Claude", agentmatrix.Claude{}, "api_format: messages, prompt_cache: {automatic: true}", "anthropic"},
-	{"gpt", "GPT (Responses)", agentmatrix.Responses{}, "api_format: responses, capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools]", "openai"},
+	{"gpt", "GPT (Responses)", agentmatrix.Responses{}, "api_format: responses, reasoning_efforts: [low, medium, high, xhigh, max], capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools]", "openai"},
 	{"gpt-chat", "GPT (Chat)", agentmatrix.OpenAIChat(), "api_format: openai", "openai"},
 	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini"},
 	{"gemini-id", "Gemini behind a gateway", agentmatrix.Gemini(agentmatrix.SignedID), "api_format: openai", "openai-compatible"},
-	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai", "deepseek"},
-	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai, system_messages: anywhere", "mistral"},
+	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai, reasoning_efforts: [none, low, high, max]", "deepseek"},
+	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai, system_messages: anywhere, reasoning_efforts: [low, medium, high]", "mistral"},
 }
 
 // matrixSiblings are other models of two of the vendors. They only begin a

@@ -3083,6 +3083,15 @@ class Model(ModelFacts):
         "provider's catalog entry says it, else messages[].role in "
         "allow_lossy_translation decides.",
     )
+    reasoning_efforts: Optional[
+        List[Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]]
+    ] = Field(
+        default=None,
+        description="The efforts the model's backends take when they refuse any "
+        "other: the Router sends the one nearest to what a client or a decision "
+        "asks for, the higher of two, and the lowest for none. It needs no reasoning "
+        "family.",
+    )
     max_tools: Optional[int] = Field(
         default=None,
         ge=0,

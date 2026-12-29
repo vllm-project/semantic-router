@@ -289,6 +289,7 @@ func TestResponsesTakesARequestByItsRules(t *testing.T) {
 		{"a tool more", func(r map[string]any) { r["tools"] = append(at(r, "tools").([]any), clock) }, "reasoning removed, prefix_mismatch"},
 		{"a tool that joins at the end", func(r map[string]any) { r["input"] = append(at(r, "input").([]any), joins("developer")) }, ""},
 		{"a tool that joins for the user", func(r map[string]any) { r["input"] = append(at(r, "input").([]any), joins("user")) }, "Supported values are: 'developer'"},
+		{"no effort at all", func(r map[string]any) { r["reasoning"] = map[string]any{"effort": "none"} }, "Property reasoning.effort has an invalid value: none"},
 	})
 }
 
@@ -377,6 +378,7 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"empty reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "" }, "must be passed back"},
 			rule{"a space for reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = " " }, ""},
 			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "System message must be at the beginning"},
+			rule{"an effort between its own", func(r map[string]any) { r["reasoning_effort"] = "medium" }, "invalid value: medium. Allowed values are: none, low, high, max."},
 		))
 	})
 }

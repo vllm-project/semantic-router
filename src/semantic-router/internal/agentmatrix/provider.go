@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -84,6 +85,14 @@ type exchange struct {
 
 func (x *exchange) refuse(format string, args ...any) {
 	x.Refusals = append(x.Refusals, fmt.Sprintf(format, args...))
+}
+
+// asks refuses an effort that the model doesn't take. The words are those of a
+// gateway in front of DeepSeek V4.
+func (x *exchange) asks(member string, effort json.RawMessage, takes []string) {
+	if asked := text(effort); asked != "" && len(takes) > 0 && !slices.Contains(takes, asked) {
+		x.refuse("Property %s has an invalid value: %s. Allowed values are: %s.", member, asked, strings.Join(takes, ", "))
+	}
 }
 
 // Session is one conversation's side of the providers. A provider's memory is

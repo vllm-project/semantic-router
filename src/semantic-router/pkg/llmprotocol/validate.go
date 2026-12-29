@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -508,13 +509,16 @@ func validateReasoning(request Request, limits Limits) error {
 	return validateReasoningMode(request)
 }
 
+// ReasoningEfforts are the efforts a request can ask for, lowest first.
+func ReasoningEfforts() []string {
+	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+}
+
 func validateReasoningEffort(request Request, limits Limits) error {
 	if exceeds(request.ReasoningEffort, limits.ReasoningEffortBytes) {
 		return NewError(ErrorInvalidRequest, "reasoning_effort_limit", "reasoning effort exceeds the configured limit", nil)
 	}
-	switch request.ReasoningEffort {
-	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
-	default:
+	if request.ReasoningEffort != "" && !slices.Contains(ReasoningEfforts(), request.ReasoningEffort) {
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_effort", "reasoning effort is invalid", nil)
 	}
 	if request.ReasoningBudgetTokens != nil && *request.ReasoningBudgetTokens <= 0 {
