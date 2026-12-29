@@ -86,6 +86,9 @@ func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Poli
 	if request.ReasoningContext != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Chat Completions cannot choose which turns' reasoning a model reads")
 	}
+	if hasMessagePhases(request) {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "input.phase", "Chat Completions has no message phases")
+	}
 	if len(request.Safeguards) > 0 {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "safeguards", "only Anthropic reviews auto mode's classifier context")
 	}

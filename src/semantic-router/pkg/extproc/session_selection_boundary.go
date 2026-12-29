@@ -3,9 +3,11 @@ package extproc
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
@@ -14,13 +16,18 @@ import (
 // silently transfer the bound request to a different model. Checks run before
 // selection and after selector filters, before learning records a new owner.
 //
-// One carve-out: an active tool loop is portable by construction (the client
-// resends the full conversation each turn), so its lock binds the loop to the
-// decision state that admitted it. Decision drift is itself a continuity
-// boundary - the drifted decision releases the lock instead of rejecting
-// every candidate and deadlocking the loop, and the transfer is traced as
-// decision_drift rather than silent. Opaque provider state keeps the stricter
-// rule: it stays physically bound to the model that created it.
+// A tool loop is portable by construction: the client resends the full
+// conversation each turn. It keeps its model for as long as the model is
+// there. When the model is gone - its decision no longer lists it or cannot use
+// it for this request, or another decision routes the turn - selection goes on
+// over the admitted candidates and the loop is held on the one it takes. The
+// transfer is traced as loop_release rather than silent. Refusing it instead
+// would refuse every later turn of the loop too, since each finds the same
+// lock.
+//
+// Two refusals remain. Opaque provider state is physically bound to the model
+// that created it. And a loop that outgrew its model's window gets the error
+// its client compacts on, not another model (loopLengthRefusal).
 func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.SelectionContext, ctx *RequestContext) error {
 	if r == nil || r.Config == nil || selCtx == nil || ctx == nil ||
 		!r.Config.RouterLearning.Enabled || protectionMode(ctx) != config.DecisionAdaptationModeApply {
@@ -43,9 +50,6 @@ func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.Sel
 	if current == "" {
 		return nil
 	}
-	if session.ActiveToolLoop && !session.HasNonPortableContext && selectionDecisionDrift(learningCtx) {
-		return nil
-	}
 	if owner := session.PreviousCandidate; owner != nil {
 		if modelRefInEligibility(*owner, learningCtx.CandidateModels) {
 			return nil
@@ -54,6 +58,12 @@ func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.Sel
 		// Older session snapshots carry only model identity. Do not invent an
 		// effort for those records, but never downgrade a recorded exact owner.
 		return nil
+	}
+	if !session.HasNonPortableContext {
+		if selectionDecisionDrift(learningCtx) {
+			return nil
+		}
+		return r.loopLengthRefusal(session, ctx)
 	}
 	boundary := "nonportable context"
 	if session.ActiveToolLoop {
@@ -77,6 +87,76 @@ func (r *OpenAIRouter) validateProtectedCandidateOwnership(selCtx *selection.Sel
 	return err
 }
 
+// loopLengthRefusal refuses a tool loop whose decision still lists its model
+// when the prompt is longer than that model's window: by the request budget of
+// a recipe with candidate requirements, else by the Router's own count. Agents
+// compact on this error and go on with the model they had. Moving the loop to a
+// wider model instead would write its longest prompt to a cache anew, and end
+// at that model's window. It is nil for any other cause.
+func (r *OpenAIRouter) loopLengthRefusal(session *selection.AgenticSessionContext, ctx *RequestContext) error {
+	model := sessionOwnerModel(session)
+	if ctx.VSRSelectedDecision == nil ||
+		!slices.ContainsFunc(ctx.VSRSelectedDecision.ModelRefs, func(ref config.ModelRef) bool { return ref.Model == model }) {
+		return nil
+	}
+	if budgetErr := r.boundOwnerBudgetError(session, ctx); isFinalContextOverflow(budgetErr) {
+		ctx.VSRSelectionReasoning = budgetErr.Error()
+		return budgetErr
+	}
+	refusal := r.contextLengthRefusal(ctx, []string{model}, ctx.VSRContextTokenCount, fmt.Sprintf("the tool loop's model %q", model))
+	if refusal == nil {
+		return nil
+	}
+	ctx.VSRSelectionReasoning = refusal.Error()
+	return refusal
+}
+
+// decisionLists reports whether decision lists the candidate a session holds,
+// or its model for a session that recorded no more.
+func decisionLists(decision *config.Decision, model string, candidate *config.ModelRef) bool {
+	switch {
+	case decision == nil:
+		return false
+	case candidate != nil:
+		return modelRefInEligibility(*candidate, decision.ModelRefs)
+	}
+	return selectionContextContainsModel(&selection.SelectionContext{CandidateModels: decision.ModelRefs}, model)
+}
+
+// loopRunsOn reports whether the request goes on with an instruction that
+// protection holds on model: a turn of its tool loop, one the agent's harness
+// wrote, or the first after a compaction, as heldToolTurn holds them.
+func (r *OpenAIRouter) loopRunsOn(ctx *RequestContext, model string) bool {
+	if ctx == nil || protectionMode(ctx) != config.DecisionAdaptationModeApply ||
+		!conversationFactsIndicateActiveToolLoop(ctx.VSRConversationFacts) && !ctx.harnessTurn() && !ctx.continuesCompaction() {
+		return false
+	}
+	if ctx.heldLoopModel == nil {
+		held, _ := r.protectionHeldCandidate(ctx)
+		ctx.heldLoopModel = &held.Model
+	}
+	return *ctx.heldLoopModel != "" && *ctx.heldLoopModel == strings.TrimSpace(model)
+}
+
+// logLoopRelease records a tool loop that was let go of the candidate its
+// session held, and the model it goes on with.
+func logLoopRelease(ctx *RequestContext, result *selection.SelectionResult) {
+	trace := protectionTraceFromResult(result)
+	if trace == nil || trace.LoopRelease == "" || ctx == nil || ctx.learningPreview != nil {
+		return
+	}
+	fields := map[string]interface{}{
+		"request_id": ctx.RequestID,
+		"reason":     trace.LoopRelease,
+		"from":       trace.CurrentModel,
+		"to":         result.SelectedModel,
+	}
+	if ctx.VSRSelectedDecision != nil {
+		fields["decision"] = ctx.VSRSelectedDecision.Name
+	}
+	logging.ComponentEvent("extproc", "tool_loop_released", fields)
+}
+
 // boundOwnerBudgetError reports the request budget error that excluded the
 // bound owner from this request's admitted set, when that exclusion is a
 // context or output-limit budget failure. Ownership semantics are unchanged:
@@ -88,10 +168,7 @@ func (r *OpenAIRouter) boundOwnerBudgetError(session *selection.AgenticSessionCo
 	if session == nil || ctx == nil || ctx.VSRSelectedDecision == nil || ctx.SemanticRequest == nil {
 		return nil
 	}
-	ownerModel := strings.TrimSpace(session.PreviousModel)
-	if owner := session.PreviousCandidate; owner != nil {
-		ownerModel = strings.TrimSpace(owner.Model)
-	}
+	ownerModel := sessionOwnerModel(session)
 	if ownerModel == "" {
 		return nil
 	}
@@ -107,4 +184,12 @@ func (r *OpenAIRouter) boundOwnerBudgetError(session *selection.AgenticSessionCo
 		}
 	}
 	return nil
+}
+
+// sessionOwnerModel is the model of the candidate a session holds.
+func sessionOwnerModel(session *selection.AgenticSessionContext) string {
+	if owner := session.PreviousCandidate; owner != nil {
+		return strings.TrimSpace(owner.Model)
+	}
+	return strings.TrimSpace(session.PreviousModel)
 }

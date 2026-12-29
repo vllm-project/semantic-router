@@ -3,11 +3,14 @@ package extproc
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/redaction"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
@@ -249,4 +252,318 @@ func TestReplayRunTakesTheSessionName(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, string(redacted), "Renamed by the user", path)
 	}
+}
+
+// projectedPostgresParityStore mimics PostgresStore's ScanMetadata, ScanRunList,
+// and QueryRun projections over a shared in-memory fixture store.
+type projectedPostgresParityStore struct {
+	*runListReaderStore
+	metadataScans int
+	runListScans  int
+	runReads      int
+}
+
+func (s *projectedPostgresParityStore) QueryPage(context.Context, store.QueryFilters, int, int, bool) (store.RecordPage, error) {
+	return store.RecordPage{}, nil
+}
+
+func (s *projectedPostgresParityStore) ScanFilterOptions(context.Context, func(store.Record) error) error {
+	return nil
+}
+
+func (s *projectedPostgresParityStore) ScanMetadata(ctx context.Context, filters store.QueryFilters, visit func(store.Record) error) error {
+	s.metadataScans++
+	return s.scan(ctx, filters, false, visit)
+}
+
+func (s *projectedPostgresParityStore) ScanRunList(ctx context.Context, filters store.QueryFilters, visit func(store.Record) error) error {
+	s.runListScans++
+	return s.scan(ctx, filters, true, visit)
+}
+
+func (s *projectedPostgresParityStore) scan(ctx context.Context, filters store.QueryFilters, runList bool, visit func(store.Record) error) error {
+	all, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, record := range all {
+		if (!filters.Since.IsZero() && record.Timestamp.Before(filters.Since)) || (filters.HasSession && record.SessionID == "") {
+			continue
+		}
+		if err := visit(projectPostgresMetadataRecord(record, runList)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *projectedPostgresParityStore) QueryRun(ctx context.Context, filters store.QueryFilters) ([]store.Record, error) {
+	s.runReads++
+	all, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var records []store.Record
+	for _, record := range all {
+		if filters.SessionID != "" && record.SessionID != filters.SessionID {
+			continue
+		}
+		record.RequestBody, record.ResponseBody, record.Prompt, record.ToolDefinitions = "", "", "", ""
+		record.ProjectionTrace, record.Projections, record.ProjectionScores = nil, nil, nil
+		record.SignalConfidences, record.SignalValues, record.SessionPolicy = nil, nil, nil
+		record.Learning, record.HallucinationSpans, record.HallucinationSpanDetails, record.ProviderCache = nil, nil, nil, nil
+		record.ToolTrace = projectPostgresRunToolTrace(record.ToolTrace)
+		record.RouteDiagnostics = projectPostgresRunRouteDiagnostics(record.RouteDiagnostics)
+		records = append(records, record)
+	}
+	sort.SliceStable(records, func(i, j int) bool {
+		if records[i].Timestamp.Equal(records[j].Timestamp) {
+			return records[i].ID < records[j].ID
+		}
+		return records[i].Timestamp.Before(records[j].Timestamp)
+	})
+	return records, nil
+}
+
+func projectPostgresRunToolTrace(src *store.ToolTrace) *store.ToolTrace {
+	if src == nil {
+		return nil
+	}
+	trace := &store.ToolTrace{
+		Flow: src.Flow, Stage: src.Stage,
+		ToolNames: append([]string(nil), src.ToolNames...), OfferedTools: append([]string(nil), src.OfferedTools...),
+		StepsTruncated: src.StepsTruncated, DroppedStepCount: src.DroppedStepCount,
+	}
+	for _, step := range src.Steps {
+		trace.Steps = append(trace.Steps, store.ToolTraceStep{
+			Type: step.Type, Source: step.Source, ToolName: step.ToolName, ToolCallID: step.ToolCallID, Status: step.Status,
+		})
+	}
+	return trace
+}
+
+func projectPostgresRunRouteDiagnostics(src *store.RouteDiagnostics) *store.RouteDiagnostics {
+	if src == nil {
+		return nil
+	}
+	return &store.RouteDiagnostics{
+		Looper: src.Looper, SessionAction: src.SessionAction, SessionReason: src.SessionReason,
+		HardLockReason: src.HardLockReason, DecisionReason: src.DecisionReason,
+	}
+}
+
+// projectPostgresMetadataRecord mirrors postgresMetadataQuery/scanMetadata.
+func projectPostgresMetadataRecord(src store.Record, runList bool) store.Record {
+	projected := store.Record{
+		ID: src.ID, RequestID: src.RequestID, Recipe: src.Recipe, Decision: src.Decision,
+		OriginalModel: src.OriginalModel, SelectedModel: src.SelectedModel, SessionID: src.SessionID, TurnIndex: src.TurnIndex,
+		FromCache: src.FromCache, Streaming: src.Streaming, LifecycleState: src.LifecycleState, Signals: src.Signals,
+		PromptTokens: src.PromptTokens, CachedPromptTokens: src.CachedPromptTokens, CacheWriteTokens: src.CacheWriteTokens,
+		CompletionTokens: src.CompletionTokens, TotalTokens: src.TotalTokens,
+		ActualCost: src.ActualCost, BaselineCost: src.BaselineCost, CostSavings: src.CostSavings, Currency: src.Currency, BaselineModel: src.BaselineModel,
+		Timestamp: src.Timestamp, DurationMS: src.DurationMS, RequestKind: src.RequestKind, TurnID: src.TurnID, ParentTurnID: src.ParentTurnID,
+		CostAccounting: src.CostAccounting, ConfidenceScore: src.ConfidenceScore, ConfidenceScoreAvailable: src.ConfidenceScoreAvailable,
+		SelectionMethod: src.SelectionMethod, CacheHitKind: src.CacheHitKind, CacheSource: src.CacheSource,
+		CacheEntryAgeSeconds: src.CacheEntryAgeSeconds, CacheTTLSeconds: src.CacheTTLSeconds,
+		Agent: src.Agent, ParentRequestID: src.ParentRequestID, SessionName: src.SessionName, SessionNameFromPrompt: src.SessionNameFromPrompt,
+		ReasoningEffort: src.ReasoningEffort, ReasoningEffortSource: src.ReasoningEffortSource, LadderMove: src.LadderMove,
+		ImageCount: src.ImageCount, HistoryImageCount: src.HistoryImageCount, RequestedModel: src.RequestedModel, ClientProtocol: src.ClientProtocol,
+		ResponseStatus: src.ResponseStatus, TerminalReason: src.TerminalReason,
+		PIIBlocked: src.PIIBlocked, PIIDetected: src.PIIDetected, JailbreakDetected: src.JailbreakDetected, HallucinationDetected: src.HallucinationDetected,
+	}
+	if !runList {
+		projected.ProviderCache, projected.SessionPolicy = src.ProviderCache, src.SessionPolicy
+		return projected
+	}
+	projected.ToolTrace = projectPostgresRunToolTrace(src.ToolTrace)
+	projected.RouteDiagnostics = projectPostgresRunRouteDiagnostics(src.RouteDiagnostics)
+	if len(src.Outcomes) > 0 {
+		outcomes := make([]store.Outcome, 0, len(src.Outcomes))
+		for _, outcome := range src.Outcomes {
+			lean := store.Outcome{
+				Timestamp: outcome.Timestamp, Source: outcome.Source, Target: outcome.Target, TargetRef: outcome.TargetRef,
+				Verdict: outcome.Verdict, Reason: outcome.Reason, Score: outcome.Score, IdempotencyKey: outcome.IdempotencyKey,
+			}
+			for _, key := range []string{primaryResponseStopReason, "attempts"} {
+				if val, ok := outcome.Metadata[key]; ok {
+					if lean.Metadata == nil {
+						lean.Metadata = map[string]string{}
+					}
+					lean.Metadata[key] = val
+				}
+			}
+			outcomes = append(outcomes, lean)
+		}
+		projected.Outcomes = outcomes
+	}
+	return projected
+}
+
+// Cross-store parity: a store emitting Postgres ScanRunList, QueryRun, and
+// ScanMetadata's lean projections matches MemoryStore on /replays/runs,
+// /replays/run, and /replays/aggregate, including answered status, tool counts,
+// reported outcomes, guard/fallback/escalation/tool markers, offered_tools,
+// narrowed route_diagnostics, and refused_records vs unpriced_records accounting.
+func TestReplayRunsAndAggregateMatchProjectedPostgresScan(t *testing.T) {
+	start := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
+	usd := "USD"
+	cost := func(value float64) *float64 { return &value }
+	tokens := func(value int) *int { return &value }
+	codex := &store.AgentIdentity{Harness: store.HarnessCodex}
+	claude := &store.AgentIdentity{Harness: store.HarnessClaudeCode}
+
+	records := []routerreplay.RoutingRecord{
+		{
+			ID: "tools-1", RequestID: "req-tools-1", SessionID: "run-tools", Timestamp: start, DurationMS: 400,
+			Recipe: "balance", Decision: "code", OriginalModel: "vllm-sr/auto", SelectedModel: "small",
+			Prompt: "fix the failing build", Agent: codex,
+			LifecycleState: routerreplay.LifecycleCompleted, ResponseStatus: 200,
+			PromptTokens: tokens(120), CompletionTokens: tokens(30), TotalTokens: tokens(150),
+			ActualCost: cost(0.002), Currency: &usd,
+			ToolTrace: &routerreplay.ToolTrace{
+				Flow: "client", ToolNames: []string{"read"}, OfferedTools: []string{"read", "bash"},
+				Steps: []routerreplay.ToolTraceStep{
+					{Source: "response", Type: replayToolStepAssistantToolCall, ToolName: "read", ToolCallID: "call-1"},
+				},
+			},
+		},
+		{
+			ID: "tools-2", RequestID: "req-tools-2", SessionID: "run-tools", Timestamp: start.Add(2 * time.Second), DurationMS: 800,
+			Recipe: "balance", Decision: "code", OriginalModel: "vllm-sr/auto", SelectedModel: "fallback-bad",
+			Agent: codex, LifecycleState: routerreplay.LifecycleCompleted, ResponseStatus: 200,
+			HallucinationDetected: true,
+			PromptTokens:          tokens(200), CompletionTokens: tokens(40), TotalTokens: tokens(240),
+			ActualCost: cost(0.01), Currency: &usd,
+			RouteDiagnostics: &routerreplay.RouteDiagnostics{
+				SessionAction: "switch", SessionReason: "complexity rose",
+				Looper: &routerreplay.LooperDiagnostics{
+					Version: 1, Algorithm: config.DecisionAlgorithmEscalate, FinalAttemptOrdinal: 2,
+					Attempts: []routerreplay.LooperAttempt{
+						{Ordinal: 1, Stage: "primary", Model: "small", Status: "rejected"},
+						{Ordinal: 2, Stage: "escalate", Model: "large", Status: "accepted", Selected: true, Reason: "low confidence"},
+					},
+				},
+				Annotations: map[string]interface{}{"bulky": "stripped"},
+			},
+			ToolTrace: &routerreplay.ToolTrace{
+				Flow: "client", ToolNames: []string{"read"}, OfferedTools: []string{"read", "bash"},
+				Steps: []routerreplay.ToolTraceStep{
+					{Source: "request", Type: replayToolStepAssistantToolCall, ToolName: "read", ToolCallID: "call-1"},
+					{Source: "request", Type: replayToolStepClientToolResult, ToolName: "read", ToolCallID: "call-1", Status: "failed", Output: "exit 1", Text: "exit 1"},
+					{Source: "response", Type: replayToolStepAssistantFinalResponse, Text: "all fixed"},
+				},
+			},
+			Outcomes: []routerreplay.Outcome{
+				{
+					Source: fallbackOutcomeSource, Target: "request", TargetRef: "large", Verdict: "completed", Reason: "succeeded",
+					Metadata: map[string]string{"attempts": "2", "execution_record": `{"attempts":[{"error":"502"}]}`},
+				},
+				{Source: "agent", Target: "model", Verdict: "good_fit", Reason: "tests pass", Score: 0.9},
+			},
+		},
+		{
+			ID: "guard-pii", RequestID: "req-guard-pii", SessionID: "run-no-trace", Timestamp: start.Add(5 * time.Second), DurationMS: 20,
+			Recipe: "balance", Decision: "guard", OriginalModel: "vllm-sr/auto", SelectedModel: "",
+			Prompt: "check my ssn", Agent: claude,
+			LifecycleState: routerreplay.LifecycleFailed, ResponseStatus: 400,
+			PIIEnabled: true, PIIDetected: true, PIIBlocked: true,
+		},
+		{
+			ID: "guard-jb", RequestID: "req-guard-jb", SessionID: "run-no-trace", Timestamp: start.Add(6 * time.Second), DurationMS: 25,
+			Recipe: "balance", Decision: "guard", OriginalModel: "vllm-sr/auto", SelectedModel: "small",
+			SelectionMethod: "fast_response", Agent: claude,
+			LifecycleState: routerreplay.LifecycleCompleted, ResponseStatus: 200,
+			JailbreakEnabled: true, JailbreakDetected: true,
+		},
+		{
+			ID: "unpriced-call", RequestID: "req-unpriced", SessionID: "run-no-trace", Timestamp: start.Add(7 * time.Second), DurationMS: 100,
+			Recipe: "balance", Decision: "chat", OriginalModel: "vllm-sr/auto", SelectedModel: "small",
+			Agent: claude, LifecycleState: routerreplay.LifecycleCompleted, ResponseStatus: 200,
+		},
+		{
+			ID: "no-trace-answer", RequestID: "req-no-trace-answer", SessionID: "run-no-trace", Timestamp: start.Add(8 * time.Second), DurationMS: 150,
+			Recipe: "balance", Decision: "chat", OriginalModel: "vllm-sr/auto", SelectedModel: "large",
+			Agent: claude, LifecycleState: routerreplay.LifecycleCompleted, ResponseStatus: 200,
+			PromptTokens: tokens(80), CompletionTokens: tokens(20), TotalTokens: tokens(100),
+			ActualCost: cost(0.005), Currency: &usd,
+			Outcomes: []routerreplay.Outcome{
+				{
+					Source: primaryResponseOutcomeSource, Target: "model", Verdict: "completed",
+					Metadata: map[string]string{primaryResponseStopReason: string(llmprotocol.StopEndTurn), "response_excerpt": "bulky excerpt"},
+				},
+			},
+		},
+	}
+
+	memStore := store.NewMemoryStore(30, 0)
+	memRecorder := routerreplay.NewRecorder(memStore)
+	memRecorder.SetCapturePolicy(true, true, 0)
+	memRouter := &OpenAIRouter{ReplayStoreShared: true, ReplayRecorder: memRecorder}
+
+	parityStore := &projectedPostgresParityStore{runListReaderStore: &runListReaderStore{MemoryStore: memStore}}
+	parityRecorder := routerreplay.NewRecorder(parityStore)
+	parityRecorder.SetCapturePolicy(true, true, 0)
+	parityRouter := &OpenAIRouter{ReplayStoreShared: true, ReplayRecorder: parityRecorder}
+
+	for _, record := range records {
+		_, err := memRecorder.AddRecord(record)
+		require.NoError(t, err)
+	}
+
+	var wantRuns, gotRuns routerreplay.RunListResponse
+	require.Equal(t, 200, replayAPIJSON(t, memRouter, replayRunsEver, &wantRuns))
+	require.Equal(t, 200, replayAPIJSON(t, parityRouter, replayRunsEver, &gotRuns))
+	require.Positive(t, parityStore.runListScans)
+	require.NotEmpty(t, parityStore.promptReads)
+	wantRuns.RefreshedAt, gotRuns.RefreshedAt, wantRuns.Since, gotRuns.Since = "", "", "", ""
+	roundRunTotals(wantRuns.Data)
+	roundRunTotals(gotRuns.Data)
+	require.Equal(t, wantRuns, gotRuns)
+
+	bySession := map[string]routerreplay.RunSummary{}
+	for _, run := range gotRuns.Data {
+		bySession[run.SessionID] = run
+	}
+	toolsRun := bySession["run-tools"]
+	require.Equal(t, routerreplay.RunStatusAnswered, toolsRun.Outcome.Status)
+	require.Equal(t, 1, toolsRun.Outcome.ToolResults)
+	require.Equal(t, 1, toolsRun.Outcome.ToolFailures)
+	require.Len(t, toolsRun.Outcome.Reported, 1)
+	require.Equal(t, []string{"read", "bash"}, toolsRun.Agents[0].OfferedTools)
+	require.Equal(t, map[string]int{
+		routerreplay.RunMarkerEscalation:  1,
+		routerreplay.RunMarkerFallback:    1,
+		routerreplay.RunMarkerGuard:       1,
+		routerreplay.RunMarkerSwitch:      1,
+		routerreplay.RunMarkerToolFailure: 1,
+		routerreplay.RunMarkerToolLoop:    1,
+	}, toolsRun.Events)
+
+	noTraceRun := bySession["run-no-trace"]
+	require.Equal(t, routerreplay.RunStatusAnswered, noTraceRun.Outcome.Status)
+	require.Equal(t, 2, noTraceRun.Events[routerreplay.RunMarkerGuard])
+	require.Equal(t, 2, noTraceRun.Events[routerreplay.RunMarkerBlock])
+
+	for _, sessionID := range []string{"run-tools", "run-no-trace"} {
+		var wantRun, gotRun routerreplay.RunResponse
+		path := "/api/v1/observability/replays/run?session_id=" + sessionID
+		require.Equal(t, 200, replayAPIJSON(t, memRouter, path, &wantRun), sessionID)
+		require.Equal(t, 200, replayAPIJSON(t, parityRouter, path, &gotRun), sessionID)
+		require.Equal(t, wantRun, gotRun, sessionID)
+		if sessionID == "run-tools" {
+			require.Equal(t, []string{"read", "bash"}, gotRun.Run.Agents[0].OfferedTools)
+			require.Equal(t, "complexity rose; escalate: low confidence", gotRun.Calls[1].Reason)
+			require.Len(t, gotRun.Calls[1].Outcomes, 1)
+			require.Contains(t, gotRun.Calls[1].Markers, routerreplay.RunMarkerGuard)
+		}
+	}
+	require.Equal(t, 2, parityStore.runReads)
+
+	var wantAgg, gotAgg routerreplay.AggregateResponse
+	require.Equal(t, 200, replayAPIJSON(t, memRouter, "/api/v1/observability/replays/aggregate", &wantAgg))
+	require.Equal(t, 200, replayAPIJSON(t, parityRouter, "/api/v1/observability/replays/aggregate", &gotAgg))
+	require.Positive(t, parityStore.metadataScans)
+	require.Equal(t, wantAgg, gotAgg)
+	require.Equal(t, 2, gotAgg.Summary.Coverage.RefusedRecords)
+	require.Equal(t, 1, gotAgg.Summary.Coverage.UnpricedRecords)
 }

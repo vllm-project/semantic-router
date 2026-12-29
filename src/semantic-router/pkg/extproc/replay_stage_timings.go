@@ -167,5 +167,5 @@ func (r *OpenAIRouter) replaySkippedQuestions(ctx *RequestContext) map[string]st
 	if classifier == nil {
 		return nil
 	}
-	return classifier.SkippedQuestions(ctx.VSRSkippedQuestions, toolTurn)
+	return classifier.SkippedQuestions(ctx.VSRSkippedQuestions, toolTurn, ctx.toolTurnSignals)
 }

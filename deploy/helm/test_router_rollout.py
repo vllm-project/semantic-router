@@ -61,6 +61,9 @@ def lookup_kubeconfig(
     directory: Path,
     access_mode: str | list[str] | None = None,
     *,
+    claim_name: str = EXTERNAL_CLAIM,
+    claim_annotations: dict | None = None,
+    claim_namespace: str = "default",
     config_map: dict | None = None,
 ) -> Iterator[Path]:
     """Expose discovery and the live objects read by Helm during an upgrade."""
@@ -104,7 +107,9 @@ def lookup_kubeconfig(
     }
     deployment_name = f"{RELEASE}-semantic-router"
     deployment_path = f"/apis/apps/v1/namespaces/default/deployments/{deployment_name}"
-    claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{EXTERNAL_CLAIM}"
+    claim_path = (
+        f"/api/v1/namespaces/{claim_namespace}/persistentvolumeclaims/{claim_name}"
+    )
     config_path = f"/api/v1/namespaces/default/configmaps/{deployment_name}-config"
 
     class KubernetesAPI(BaseHTTPRequestHandler):
@@ -130,7 +135,11 @@ def lookup_kubeconfig(
                 status, body = HTTPStatus.OK, {
                     "apiVersion": "v1",
                     "kind": "PersistentVolumeClaim",
-                    "metadata": {"name": EXTERNAL_CLAIM, "namespace": "default"},
+                    "metadata": {
+                        "name": claim_name,
+                        "namespace": claim_namespace,
+                        "annotations": claim_annotations or {},
+                    },
                     "spec": {
                         "accessModes": (
                             access_mode
@@ -147,7 +156,11 @@ def lookup_kubeconfig(
                     "kind": "Status",
                     "status": "Failure",
                     "reason": "Forbidden" if forbidden else "NotFound",
-                    "message": FORBIDDEN if forbidden else "Not found",
+                    "message": (
+                        f'persistentvolumeclaims "{claim_name}" is forbidden'
+                        if forbidden
+                        else "Not found"
+                    ),
                     "code": status,
                 }
             self.send_response(status)
@@ -445,3 +458,145 @@ class ConfigMapRolloutTest(unittest.TestCase):
                     pod_template["metadata"]["annotations"]["checksum/config"],
                     installed_annotations["checksum/config"],
                 )
+
+
+MANAGED_CLAIM = f"{RELEASE}-semantic-router-models"
+CUSTOM_MODELS_MOUNT = {
+    "dashboard": {"enabled": False},
+    "extraVolumes": [
+        {
+            "name": "preloaded",
+            "persistentVolumeClaim": {"claimName": "preloaded-models"},
+        }
+    ],
+    "extraVolumeMounts": [{"name": "preloaded", "mountPath": "/app/models"}],
+}
+
+
+def rendered_claims(values: dict, *args: str) -> list[str]:
+    """Names of the model claims pvc.yaml renders; empty when it renders none."""
+    result = subprocess.run(
+        [
+            "helm",
+            "template",
+            RELEASE,
+            str(CHART),
+            "--namespace",
+            "default",
+            "--show-only",
+            "templates/pvc.yaml",
+            "-f",
+            "-",
+            *args,
+        ],
+        input=yaml.safe_dump(values),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode:
+        if "could not find template templates/pvc.yaml" in result.stderr:
+            return []
+        raise AssertionError(result.stderr)
+    return [
+        doc["metadata"]["name"]
+        for doc in yaml.safe_load_all(result.stdout)
+        if isinstance(doc, dict)
+    ]
+
+
+class ModelClaimCustomMountTest(unittest.TestCase):
+    def test_chart_creates_the_model_claim_by_default(self) -> None:
+        self.assertEqual(
+            rendered_claims({"dashboard": {"enabled": False}}), [MANAGED_CLAIM]
+        )
+
+    def test_custom_models_mount_skips_the_unused_model_claim(self) -> None:
+        for mount_path in ("/app/models", "/app/models/"):
+            values = {
+                **CUSTOM_MODELS_MOUNT,
+                "extraVolumeMounts": [{"name": "preloaded", "mountPath": mount_path}],
+            }
+            with self.subTest(mount_path=mount_path):
+                self.assertEqual(rendered_claims(values), [])
+                deployment = render_spec(values)["template"]["spec"]
+                claims = [
+                    volume["persistentVolumeClaim"]["claimName"]
+                    for volume in deployment["volumes"]
+                    if "persistentVolumeClaim" in volume
+                ]
+                self.assertNotIn(MANAGED_CLAIM, claims)
+
+    def test_upgrade_keeps_a_model_claim_an_earlier_release_created(self) -> None:
+        owned = {
+            "meta.helm.sh/release-name": RELEASE,
+            "meta.helm.sh/release-namespace": "default",
+        }
+        cases = {
+            "this release": (MANAGED_CLAIM, owned, [MANAGED_CLAIM]),
+            "no claim": (EXTERNAL_CLAIM, None, []),
+            "managed outside Helm": (MANAGED_CLAIM, None, []),
+            "another release": (
+                MANAGED_CLAIM,
+                {**owned, "meta.helm.sh/release-name": "other"},
+                [],
+            ),
+            "same release name, other namespace": (
+                MANAGED_CLAIM,
+                {**owned, "meta.helm.sh/release-namespace": "other"},
+                [],
+            ),
+        }
+        with TemporaryDirectory() as directory:
+            for case, (claim_name, owner, expected) in cases.items():
+                with (
+                    self.subTest(case),
+                    lookup_kubeconfig(
+                        Path(directory),
+                        "ReadWriteOnce",
+                        claim_name=claim_name,
+                        claim_annotations=owner,
+                    ) as config,
+                ):
+                    args = (
+                        "--is-upgrade",
+                        "--dry-run=server",
+                        "--kubeconfig",
+                        str(config),
+                    )
+                    self.assertEqual(
+                        rendered_claims(CUSTOM_MODELS_MOUNT, *args), expected
+                    )
+
+    def test_upgrade_with_global_namespace_checks_the_release_namespace(self) -> None:
+        # Helm records the release namespace on the claim, even when
+        # global.namespace places the chart's objects somewhere else.
+        values = {**CUSTOM_MODELS_MOUNT, "global": {"namespace": "team-east"}}
+        cases = {
+            "this release": ("default", [MANAGED_CLAIM]),
+            "same-named release in team-east": ("team-east", []),
+        }
+        with TemporaryDirectory() as directory:
+            for case, (release_namespace, expected) in cases.items():
+                owner = {
+                    "meta.helm.sh/release-name": RELEASE,
+                    "meta.helm.sh/release-namespace": release_namespace,
+                }
+                with (
+                    self.subTest(case),
+                    lookup_kubeconfig(
+                        Path(directory),
+                        "ReadWriteOnce",
+                        claim_name=MANAGED_CLAIM,
+                        claim_annotations=owner,
+                        claim_namespace="team-east",
+                    ) as config,
+                ):
+                    args = (
+                        "--is-upgrade",
+                        "--dry-run=server",
+                        "--kubeconfig",
+                        str(config),
+                    )
+                    self.assertEqual(rendered_claims(values, *args), expected)
