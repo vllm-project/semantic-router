@@ -221,8 +221,8 @@ func (r *OpenAIRouter) settleRequestSpend(ctx *RequestContext, replayUsage *rout
 		return
 	}
 	r.chargeRouterModelCalls(ctx, spend)
-	if ctx.RequestCostPriced && normalizeReplayCurrency(ctx.RequestCostCurrency) == spend.currency {
-		spend.settle(ctx.RequestCost, store.BudgetSettledUsage)
+	if cost, currency, priced := r.settledRequestSpendCost(ctx); priced && currency == spend.currency {
+		spend.settle(cost, store.BudgetSettledUsage)
 	} else {
 		spend.settle(spend.estimate, store.BudgetSettledEstimate)
 	}
@@ -271,8 +271,18 @@ func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Respon
 		}
 		response = &decoded
 	}
-	usage := responseUsageFromSemanticUsage(response.Usage)
-	pricing, priced := r.Config.GetFullModelPricing(ctx.RequestModel)
+	return r.priceSemanticUsageForModel(ctx.RequestModel, response.Usage)
+}
+
+// priceSemanticUsageForModel prices a single call's authoritative semantic
+// usage against model, preserving provider-billed charges and fine-grained
+// cache tiers such as one-hour cache writes.
+func (r *OpenAIRouter) priceSemanticUsageForModel(model string, semUsage llmprotocol.Usage) (float64, string, bool) {
+	if r == nil || r.Config == nil {
+		return 0, "", false
+	}
+	usage := responseUsageFromSemanticUsage(semUsage)
+	pricing, priced := r.Config.GetFullModelPricing(model)
 	if usage.invalid || usage.billedCost == nil && (!priced || !responseUsageHasPricableBreakdown(usage)) {
 		return 0, "", false
 	}
@@ -280,8 +290,38 @@ func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Respon
 	if priced {
 		rates = &pricing
 	}
-	cost, currency, _, _ := responseCost(usage, rates)
+	cost, currency, _, ok := responseCost(usage, rates)
+	if !ok {
+		return 0, "", false
+	}
 	return cost, normalizeReplayCurrency(currency), true
+}
+
+func (r *OpenAIRouter) settledRequestSpendCost(ctx *RequestContext) (float64, string, bool) {
+	if ctx.LooperStreamingActive {
+		if ctx.SemanticResponse == nil {
+			return 0, "", false
+		}
+		return r.priceSemanticUsageForModel(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel), ctx.SemanticResponse.Usage)
+	}
+	if ctx.RequestCostPriced {
+		return ctx.RequestCost, normalizeReplayCurrency(ctx.RequestCostCurrency), true
+	}
+	return 0, "", false
+}
+
+func (r *OpenAIRouter) settledPartialSpendCost(ctx *RequestContext) (float64, string, bool) {
+	if ctx.LooperStreamingActive {
+		state := ctx.SemanticStreamState
+		if state == nil || (state.terminal && state.failed == nil) {
+			return 0, "", false
+		}
+		return r.priceSemanticUsageForModel(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel), state.usage)
+	}
+	if ctx.RequestCostPriced {
+		return ctx.RequestCost, normalizeReplayCurrency(ctx.RequestCostCurrency), true
+	}
+	return 0, "", false
 }
 
 // releaseFailedSpend ends the reservation of a call no provider answered as
@@ -308,12 +348,11 @@ func (r *OpenAIRouter) finishRequestSpend(ctx *RequestContext) {
 	spend := ctx.spend
 	changed := r.chargeRouterModelCalls(ctx, spend)
 	if spend.hold != nil {
-		switch {
-		case ctx.RequestCostPriced && normalizeReplayCurrency(ctx.RequestCostCurrency) == spend.currency:
-			spend.settle(ctx.RequestCost, store.BudgetSettledPartialUsage)
-		case ctx.UpstreamStatusCode >= http.StatusOK && ctx.UpstreamStatusCode < http.StatusMultipleChoices:
+		if cost, currency, priced := r.settledPartialSpendCost(ctx); priced && currency == spend.currency {
+			spend.settle(cost, store.BudgetSettledPartialUsage)
+		} else if ctx.UpstreamStatusCode >= http.StatusOK && ctx.UpstreamStatusCode < http.StatusMultipleChoices {
 			spend.settle(spend.estimate, store.BudgetSettledEstimate)
-		default:
+		} else {
 			spend.settle(0, store.BudgetSettledReleased)
 		}
 		changed = true

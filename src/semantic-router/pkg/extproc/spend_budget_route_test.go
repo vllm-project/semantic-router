@@ -19,6 +19,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/spendbudget"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
@@ -206,6 +207,7 @@ func spendBackend(t *testing.T) *httptest.Server {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Model    string          `json:"model"`
+			Stream   bool            `json:"stream"`
 			Logprobs bool            `json:"logprobs"`
 			Messages json.RawMessage `json:"messages"`
 		}
@@ -213,8 +215,8 @@ func spendBackend(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("content-type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/messages") {
+			w.Header().Set("content-type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "msg_1", "type": "message", "role": "assistant", "model": req.Model,
 				"content":     []any{map[string]any{"type": "text", "text": "ok from " + req.Model}},
@@ -228,10 +230,12 @@ func spendBackend(t *testing.T) *httptest.Server {
 		}
 		switch req.Model {
 		case "fail-a", "fail-b":
+			w.Header().Set("content-type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, `{"error":{"message":"overloaded","type":"server_error"}}`)
 			return
 		case "broken-model":
+			w.Header().Set("content-type", "application/json")
 			_, _ = io.WriteString(w, `not an answer`)
 			return
 		case "slow-a", "slow-b":
@@ -241,16 +245,41 @@ func spendBackend(t *testing.T) *httptest.Server {
 		if req.Model == "small-model" && strings.Contains(string(req.Messages), "LOOPER") {
 			logprob = -2.5
 		}
-		choice := map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": "ok from " + req.Model}}
-		if req.Logprobs {
-			choice["logprobs"] = map[string]any{"content": []map[string]any{{"token": "ok", "logprob": logprob, "bytes": nil, "top_logprobs": []any{}}}}
-		}
 		usage := map[string]any{
 			"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100,
 			"prompt_tokens_details": map[string]any{"cached_tokens": 1500, "cache_write_tokens": 300},
 		}
 		if strings.Contains(string(req.Messages), "CHEAP") {
 			usage = map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
+		}
+		if req.Stream {
+			w.Header().Set("content-type", "text/event-stream")
+			writeChunk := func(payload map[string]any) {
+				encoded, err := json.Marshal(payload)
+				if err != nil {
+					return
+				}
+				_, _ = io.WriteString(w, "data: "+string(encoded)+"\n\n")
+			}
+			writeChunk(map[string]any{
+				"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": req.Model,
+				"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": "ok from " + req.Model}}},
+			})
+			writeChunk(map[string]any{
+				"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": req.Model,
+				"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}},
+			})
+			writeChunk(map[string]any{
+				"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": req.Model,
+				"choices": []any{}, "usage": usage,
+			})
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("content-type", "application/json")
+		choice := map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": "ok from " + req.Model}}
+		if req.Logprobs {
+			choice["logprobs"] = map[string]any{"content": []map[string]any{{"token": "ok", "logprob": logprob, "bytes": nil, "top_logprobs": []any{}}}}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": req.Model, "choices": []any{choice},
@@ -631,4 +660,53 @@ func TestALooperHopThatFitsOnceItsSiblingSettlesReportsTheBalanceAfterIt(t *test
 	require.InDelta(t, 0.00139, record.CostAccounting.Budget.Remaining, 1e-9)
 	require.NotNil(t, record.CostAccounting.Budget.Charged)
 	require.InDelta(t, 0.00011, *record.CostAccounting.Budget.Charged, 1e-9)
+}
+
+// A streamed Looper run settles its final synthesis from that call's actual
+// usage against the dispatched target model, spending the exact same total
+// budget as an identical buffered Looper run instead of the synthesis
+// reservation's worst-case estimate.
+func TestStreamedLooperRunSpendsWhatItsCallsCost(t *testing.T) {
+	buffered := newSpendRoute(t, "    budgets: {currency: USD, run: {limit: 1}}")
+	streamed := newSpendRoute(t, "    budgets: {currency: USD, run: {limit: 1}}\n  integrations:\n    looper:\n      streaming: {enabled: true}")
+
+	reqBody := `{"model":"vllm-sr/auto","stream":true,"max_tokens":1000,"messages":[{"role":"user","content":"FUSED CHEAP question"}]}`
+	bufHeaders := map[string]string{
+		"x-claude-code-session-id": t.Name() + "/buffered",
+		headers.AuthzUserID:        "u-buffered",
+	}
+	streamHeaders := map[string]string{
+		"x-claude-code-session-id": t.Name() + "/streamed",
+		headers.AuthzUserID:        "u-streamed",
+	}
+
+	bufResp := buffered.send("/v1/chat/completions", reqBody, bufHeaders)
+	require.Equal(t, http.StatusOK, bufResp.Status, string(bufResp.Body))
+	streamResp := streamed.send("/v1/chat/completions", reqBody, streamHeaders)
+	require.Equal(t, http.StatusOK, streamResp.Status, string(streamResp.Body))
+	require.Contains(t, streamResp.Header.Get("content-type"), "text/event-stream")
+
+	bufStatus, ok := spendbudget.Process().Tightest(buffered.router.spendLimits(&RequestContext{Headers: bufHeaders}))
+	require.True(t, ok)
+	streamStatus, ok := spendbudget.Process().Tightest(streamed.router.spendLimits(&RequestContext{Headers: streamHeaders}))
+	require.True(t, ok)
+
+	// Buffered and streamed Looper must settle the exact same total spend.
+	bufRecord := buffered.record(bufResp)
+	require.NotNil(t, bufRecord.CostAccounting)
+	require.NotNil(t, bufRecord.CostAccounting.Budget)
+	require.NotNil(t, bufRecord.CostAccounting.Budget.Charged)
+	wantTotal := *bufRecord.CostAccounting.Budget.Charged
+	require.Positive(t, wantTotal)
+	require.InDelta(t, 1-wantTotal, bufStatus.Remaining, 1e-9, "buffered Looper remaining")
+	require.InDelta(t, bufStatus.Remaining, streamStatus.Remaining, 1e-9,
+		"streamed Looper spent %v, want buffered total %v", 1-streamStatus.Remaining, wantTotal)
+
+	record := streamed.record(streamResp)
+	require.NotNil(t, record.CostAccounting)
+	require.NotNil(t, record.CostAccounting.Budget)
+	require.Equal(t, store.BudgetSettledUsage, record.CostAccounting.Budget.Settlement)
+	require.NotNil(t, record.CostAccounting.Budget.Charged)
+	require.InDelta(t, wantTotal, *record.CostAccounting.Budget.Charged, 1e-9)
+	require.InDelta(t, 1-wantTotal, record.CostAccounting.Budget.Remaining, 1e-9)
 }
