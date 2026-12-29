@@ -129,11 +129,9 @@ func RecordTurnOutcome(sessionID string, outcome TurnOutcome, timestamp time.Tim
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	now := s.nowFn()
-	_, known := s.sessions[sessionID]
 	s.mu.Unlock()
-	if !known {
-		_, _ = loadSharedRouterSessionSnapshotMode(sessionID, now, true)
-	}
+	// As in RecordSessionUsage, add to the turn another Router recorded since.
+	_, _ = GetRouterSessionSnapshot(sessionID, now)
 	s.mu.Lock()
 	size, windowTTL := s.sessions[sessionID].windowPolicy()
 	if now.Sub(ts) > windowTTL || ts.After(now) {
@@ -233,11 +231,17 @@ func sharedTurnOutcomes(sessionID string, now time.Time) ([]TurnOutcome, bool) {
 // sharedRecentTurnOutcomes recovers the window from the shared store on a
 // local miss.
 func sharedRecentTurnOutcomes(sessionID string, now time.Time, size int, ttl time.Duration) []TurnOutcome {
-	snapshot, ok := loadSharedRouterSessionSnapshotMode(sessionID, now, true)
+	shared, ok := loadSharedRouterSessionSnapshotMode(sessionID, now, false)
 	if !ok {
 		return nil
 	}
-	return trimTurnOutcomes(pruneTurnOutcomes(snapshot.RecentOutcomes, ttl, now), size)
+	live, previous := hydrateRouterSessionSnapshot(shared, now)
+	// Filter both inputs at the reader's cutoff before applying its size
+	// limit. Later outcomes still belong in the live cache.
+	if live.LastSeen.Sub(shared.LastSeen) > routerMemoryTTL {
+		shared.RecentOutcomes = nil
+	}
+	return mergeTurnOutcomeWindows(shared.RecentOutcomes, previous, size, ttl, now)
 }
 
 // windowPolicy returns the session's configured bounds, falling back to the

@@ -141,6 +141,11 @@ providers:
 - When a Chat Completions reply names its usage counters `input_tokens` and
   `output_tokens`, as some relays in front of Anthropic models do, the Router
   reads them as `prompt_tokens` and `completion_tokens`.
+- Router Replay records the model a reply names, and the provider OpenRouter
+  names in its `provider` field, in the record's
+  `route_diagnostics.upstream.reported`, beside the backend the Router called.
+  This changes no client's reply. A provider a gateway names is its claim, not
+  proof of where the call ran.
 - Error bodies in a provider's own shape are decoded by the backend's
   `provider`: `cloudflare-workers-ai`, `openrouter`, and `snowflake-cortex`.
 - A Chat reply that carries `fusion`, `flow`, or `reasoning_mom_responses` is
@@ -242,6 +247,7 @@ model is never passed over for one (see
 | Prompt-cache directives | Supported | Not supported | Supported |
 | Prompt cache key (`prompt_cache_key`) | Supported | Supported | Not forwarded; reported as `dropped` |
 | Prompt cache retention (`prompt_cache_retention`: `in_memory` or `24h`) | Supported | Supported | Not forwarded; reported as `dropped` |
+| Assistant message phase (`input[].phase`: `commentary` or `final_answer`) | Not forwarded; reported as `dropped` | Supported | Not forwarded; reported as `dropped` |
 | Reasoning token budget | Supported extension | Not supported | Supported |
 | Seed and frequency or presence penalties | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | `top_k` sampling | Supported extension | Not forwarded; reported as `dropped` | Supported for nonnegative values; `-1` (no limit, the Messages default) is not forwarded and is reported as `dropped` |
@@ -336,7 +342,7 @@ reported.
 | `prompt_cache_options` | `unsupported_prompt_cache_options` | None |
 | `safety_identifier` | `unsupported_safety_identifier` | Any string: an end-user ID for the provider's abuse monitoring, which a backend doesn't use |
 | `service_tier` | `unsupported_service_tier` | `"auto"` and `"default"` |
-| `top_logprobs` | `unsupported_top_logprobs` | None |
+| `top_logprobs` | `unsupported_top_logprobs` | `0` |
 | `web_search_options` | `unsupported_web_search_options` | None |
 | `messages[].audio`, output audio in replayed history | `unsupported_output_audio` | None |
 | `messages[].function_call`, a legacy function call in history | `unsupported_legacy_function_call` | None |
@@ -346,11 +352,11 @@ reported.
 | `tool_choice` of type `allowed_tools` | `unsupported_tool_choice` | None |
 | A `response_format` other than `text`, `json_object` or `json_schema` | `unsupported_output_format` | None |
 
-A Responses request's `service_tier` and `safety_identifier` follow the same
-rule. Its other top-level fields the Router can't carry, `background`,
-`context_management`, `conversation`, `max_tool_calls`, `moderation`,
-`prompt`, `prompt_cache_options` and `top_logprobs`, fail with
-`unsupported_<field>`.
+A Responses request's `service_tier`, `safety_identifier`, `background: false`
+and `top_logprobs: 0` follow the same rule. Any other value of those fields
+fails with `unsupported_<field>`, as do its other top-level fields the Router
+can't carry: `context_management`, `conversation`, `max_tool_calls`,
+`moderation`, `prompt` and `prompt_cache_options`.
 
 `prompt_cache_retention`, a prompt-cache retention hint (`in_memory` or
 `24h`), is carried like `prompt_cache_key` in both Chat Completions and
@@ -865,8 +871,9 @@ request's `instructions`, and its `developer` input items, reach a Chat backend
 as developer messages. DeepSeek V4's encoding, which vLLM follows, treats a
 developer message as a turn of its own instead: when the model thinks and the
 request has no tools, it drops every developer message before the last user
-message, so the model never sees those instructions. List `developer_role` in
-such a model's `unsupported_capabilities`:
+message, so the model never sees those instructions. Mistral's API
+refuses the role, so `provider: mistral` sets `developer_role` by itself. For
+other models, list it in `unsupported_capabilities`:
 
 ```yaml
 providers:
@@ -957,6 +964,9 @@ The same setting lets these requests through:
   `reasoning.signature`.
 - **Anthropic backends are unaffected.** An `anthropic` backend, as the
   decision's choice or as a fallback candidate, still receives the signature.
+- **Looper decisions drop the text too.** A Looper decision such as Fusion or
+  ReMoM sends its models the conversation without the thinking blocks. It
+  reports a `dropped` diagnostic for `reasoning.signature` instead.
 
 A thinking block whose signature is empty, `"signature": ""`, carries none, so
 it reaches Chat Completions and Responses backends without the setting.
@@ -1504,6 +1514,7 @@ The Router handles them as follows:
 | `input[].internal_chat_message_metadata_passthrough` | Accepted and not forwarded. Codex CLI 0.163 attaches it to every input message to record which instructions the message carries; it is client metadata, not model input. |
 | `text.verbosity` | Forwarded to `responses` backends, mapped to `verbosity` for `openai` Chat backends, and reported as `dropped` for `anthropic` Messages backends. The only accepted values are `low`, `medium`, and `high`. |
 | `reasoning.context` | Forwarded to `responses` backends. Chat Completions and Messages can't choose which turns' reasoning a model reads, so a route to an `openai` Chat or `anthropic` backend omits it and reports `dropped`. The accepted values are `auto`, `current_turn`, and `all_turns`. Codex CLI sends it in [Responses lite mode](#responses-lite-additional_tools). |
+| `phase` on assistant messages | OpenAI labels its messages `commentary` (text between tool calls) or `final_answer`, and Codex CLI sends the labels back with its history. A Responses client receives the label a `responses` backend sent, buffered or streamed, including a label sent only on `output_item.done`, and a `previous_response_id` turn sends the stored label back. When `output_item.done` changes the label `output_item.added` carried, the client and the stored reply get the label from `output_item.done`. A `responses` backend receives the label the client sent. Chat Completions and Messages have no such label: a route to an `openai` Chat or `anthropic` backend omits it and reports `input.phase` as `dropped`, and a Chat or Messages client receives a reply without it and `output.phase` as `dropped`. The accepted values are `commentary` and `final_answer`; any other fails with `invalid_input_phase`, and a label on a user, system or developer message fails with `unsupported_input_phase`. |
 | `additional_tools` input items | Accepted. Codex CLI declares its tools in one in [Responses lite mode](#responses-lite-additional_tools). |
 | `text.format` with `strict: false` | Codex CLI's Approve for me review asks for its answer this way, with a schema that requires only some of its properties. Forwarded with the flag to `openai` and `responses` backends. Messages always enforces an output schema, so an `anthropic` backend receives the schema without the flag, and `x-vsr-warnings` reports `output_format.strict` as `approximated`. The same applies to a Chat `response_format`. |
 | Omitted `max_output_tokens` | Codex CLI sends no output limit, so a route to an `anthropic` backend gets `max_tokens: 4096` as described above. A reasoning model can spend all of it before it answers, which Codex CLI reports as `Incomplete response returned, reason: max_output_tokens`. Set a positive integer `request_params.default_max_tokens` on the decisions that send Codex CLI to an `anthropic` backend. |
@@ -1573,7 +1584,9 @@ can go on with a model on the ChatGPT backend.
 Codex sends each step of its history as separate items: reasoning, the
 assistant message and every call. Toward Chat and Messages backends, the
 Router joins adjacent items in that order into one assistant turn, as those
-formats represent a step.
+formats represent a step. The messages carry no item ids: neither format has a
+field for one, and Chat providers such as Fireworks, Groq and Mistral refuse a
+message with a field they don't define.
 
 Sent one message per item, a backend such as vLLM would render each item as its
 own turn. The model, seeing turns that end in text with no call, could then end

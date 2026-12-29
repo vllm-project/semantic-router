@@ -97,7 +97,7 @@ func matchingConfigSequenceItem(old, updated *yaml.Node, index int) *yaml.Node {
 	return nil
 }
 
-var configSecretTargetFields = [...]string{"name", "id", "address", "addresses", "cluster_addresses", "cluster_mode", "host", "hosts", "hostname", "port", "endpoint", "endpoints", "url", "base_url", "baseURL", "provider", "provider_profile", "type", "protocol", "scheme", "command", "transport", "tls", "api_key_env", "api_key_file"}
+var configSecretTargetFields = [...]string{"name", "id", "address", "addresses", "cluster_addresses", "cluster_mode", "host", "hosts", "hostname", "port", "endpoint", "endpoints", "scheduling_endpoints", "url", "base_url", "baseURL", "provider", "provider_profile", "type", "protocol", "scheme", "command", "transport", "tls", "api_key_env", "api_key_file"}
 
 // Config editors submit a whole document, and some schemas associate a secret
 // with a target in another branch. Without a schema-level association for every

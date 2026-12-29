@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -187,6 +188,10 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 			return nil, r.createErrorResponse(503, "retained response history is unavailable")
 		}
 		ctx.ResponseObjectState = state
+		// Snapshot the request echo with the rest of the ingress state: the
+		// envelope is replaced on later looper/retry paths, and a stored
+		// response must keep the settings the client sent at creation.
+		state.RequestEcho = append(json.RawMessage(nil), envelope.ResponseRender.RequestEcho...)
 	}
 	request.Trusted.SourceFormat = ctx.SourceFormat
 	request.Trusted.CorrelationID = ctx.RequestID
@@ -373,6 +378,7 @@ func (r *OpenAIRouter) decodeClientResponse(
 	}
 	ctx.SemanticResponse = &decoded.Response
 	r.recordReasoningSigners(ctx, ctx.SemanticResponse, ctx.VSRSelectedModel)
+	r.recordLoopCalls(ctx, ctx.SemanticResponse)
 	ctx.ResponseEnvelope = decoded.Envelope
 	ctx.ResponseBodyNeedsRewrite = decoded.Envelope.ResponseReencodeRequired || len(decoded.Envelope.Response) > 0 && !bytes.Equal(decoded.Envelope.Response, body) ||
 		decoded.Envelope.Generation != 0 && decoded.Response.Generation != decoded.Envelope.Generation // the mutation changed the reply

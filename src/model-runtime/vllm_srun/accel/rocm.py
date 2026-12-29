@@ -16,7 +16,7 @@ from typing import Any
 
 from ..plugins.base import DeviceInfo
 from .gpu import GPUAccelerator, _optional
-from .kernels import Kernel, KernelSet
+from .kernels import INVARIANT, Kernel, KernelSet
 
 FUSED = (
     "add_rmsnorm",
@@ -51,6 +51,53 @@ class ROCmAccelerator(GPUAccelerator):
         if device.arch not in FUSED_ARCHS or _optional("triton", "__version__") is None:
             return kernels
         from . import triton_gfx942 as fused
+
+        if device.arch == "gfx942":
+            from .triton_rms_norm import rms_norm
+
+            kernels.register(
+                Kernel("rms_norm", rms_norm, "triton", exact=True, variant=INVARIANT)
+            )
+            from . import triton_fp8 as fp8
+            from .transposed_linear import TRANSPOSED, lay_out
+            from .triton_branch_attention import branch_attention
+            from .triton_sandwich import norm_add_rmsnorm
+
+            # Checked against the eager ops on gfx942 only.
+            kernels.register(
+                Kernel("head_prep", fused.head_prep, "triton-gfx942", exact=True)
+            )
+            for name in ("silu_mul_codes", "sigmoid_gate_codes"):
+                kernels.register(
+                    Kernel(name, getattr(fp8, name), "triton-gfx942-fp8", exact=True)
+                )
+            # These round otherwise than what they replace: a flash call per segment, the exact fused norms,
+            # ``F.linear``.
+            kernels.register(
+                Kernel(
+                    "branch_attention",
+                    branch_attention,
+                    "triton-gfx942-tiles",
+                    exact=False,
+                )
+            )
+            kernels.register(
+                Kernel(
+                    "norm_add_rmsnorm",
+                    norm_add_rmsnorm,
+                    "triton-gfx942-rows",
+                    exact=False,
+                )
+            )
+            kernels.register(
+                Kernel(
+                    "linear",
+                    lay_out,
+                    "hipblaslt-transposed",
+                    exact=False,
+                    variant=TRANSPOSED,
+                )
+            )
 
         names = list(FUSED)
         if (

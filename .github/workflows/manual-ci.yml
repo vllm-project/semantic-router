@@ -30,6 +30,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |-
+            tools/ci/manual_ci.py
+            tools/ci/manual_ci_feedback.py
       - name: Authorize this comment and freeze the PR revision
         id: request
         env:
@@ -76,6 +80,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |-
+            tools/ci/ci_reuse.py
+            tools/ci/manual_ci.py
+            tools/ci/manual_ci_feedback.py
       - uses: actions/download-artifact@v4
         id: authorization-artifact
         with:

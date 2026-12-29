@@ -73,38 +73,38 @@
   --ifm-global-shadow-tl: none;
 }
 
-/* One colour tone for every page, after System Duo (app.vllm-sr.ai): cream paper and ink with one ember accent in
+/* One colour tone for every page, after System Duo (app.vllm-sr.ai): white and ink with one blue accent (the app's) in
  * light mode, and the night set in dark mode. Duo's primitives come first; the --site-* and --ifm-* tokens that every
- * stylesheet reads are drawn from them. Long-form pages sit on --paper-doc, a lighter step of the same paper; the
- * homepage's grounds use --paper. */
+ * stylesheet reads are drawn from them. Long-form pages sit on --paper-doc and the homepage's grounds on --paper, both
+ * white, as the app's. */
 :root,
 html[data-theme='light'],
 [data-theme='light'] {
-  --paper: #f6f1e7;
-  --paper-doc: #faf7f1;
-  --paper-2: #efe8da;
-  --surface: #fffdf9;
+  --paper: #ffffff;
+  --paper-doc: #ffffff;
+  --paper-2: #f5f6f8;
+  --surface: #ffffff;
   --surface-hi: #ffffff;
-  --ink: #16181d;
-  --ink-2: #464b55;
-  --muted: #5f646d;
-  --faint: #9da1a9;
-  --hair: rgba(22, 24, 29, 0.09);
-  --hair-2: rgba(22, 24, 29, 0.14);
-  --ember: #d9441f;
-  --ember-hi: #ef5630;
-  --ember-text: #b3361a;
-  --key: #a12f17;
+  --ink: #1b1f27;
+  --ink-2: #343a46;
+  --muted: #4b5363;
+  --faint: #9aa2b1;
+  --hair: #e3e6eb;
+  --hair-2: #c9ced6;
+  --ember: #2462e8;
+  --ember-hi: #1d55d0;
+  --ember-text: #1747b8;
+  --key: #c2413a;
   --sky: #4d6fa3;
   --sky-text: #4d6fa3;
   --slow: #34509a;
   --ok: #1f9d5b;
   --ok-text: #1b7f4b;
-  --cream: #f3efe6;
+  --cream: #f5f6f8;
   --night: #16181d;
-  --on-ink: #fffdf9;
-  --on-ink-2: rgba(243, 239, 230, 0.74);
-  --on-ink-3: rgba(243, 239, 230, 0.6);
+  --on-ink: #ffffff;
+  --on-ink-2: rgba(245, 246, 248, 0.74);
+  --on-ink-3: rgba(245, 246, 248, 0.6);
   --ink-hair: rgba(255, 255, 255, 0.12);
   --code-bg: #16181d;
   --code-bar: #1f2228;
@@ -114,29 +114,29 @@ html[data-theme='light'],
   --btn-bg: #16181d;
   --btn-bg-hover: #000000;
   --btn-fg: #ffffff;
-  --btn-alt-bg: rgba(255, 253, 249, 0.8);
+  --btn-alt-bg: rgba(255, 255, 255, 0.85);
   --dot: rgba(22, 24, 29, 0.08);
-  --shadow: 0 1px 2px rgba(40, 32, 20, 0.04), 0 12px 32px rgba(40, 32, 20, 0.07);
-  --shadow-lg: 0 1px 2px rgba(40, 32, 20, 0.05), 0 24px 64px rgba(40, 32, 20, 0.12);
-  --slab-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 10px 0 -4px rgba(22, 24, 29, 0.05), 0 18px 36px rgba(40, 32, 20, 0.08);
-  --duo-gradient: linear-gradient(100deg, #c03d1c 6%, #b23f62 34%, #6e4cc4 64%, #3a56a8 92%);
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 12px 32px rgba(16, 24, 40, 0.07);
+  --shadow-lg: 0 1px 2px rgba(16, 24, 40, 0.05), 0 24px 64px rgba(16, 24, 40, 0.12);
+  --slab-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 10px 0 -4px rgba(22, 24, 29, 0.05), 0 18px 36px rgba(16, 24, 40, 0.08);
+  --duo-gradient: linear-gradient(100deg, #1747b8 6%, #2462e8 34%, #6b57e0 64%, #5040c0 92%);
   /* Canvas colours, as "r g b", read by the homepage's block field, bands, rules and interludes. */
-  --px-ember: 208 62 26;
+  --px-ember: 36 98 232;
   --px-blue: 44 76 168;
   --px-violet: 120 70 190;
-  --px-ember-accent: 239 86 48;
+  --px-ember-accent: 91 140 255;
   --px-blue-accent: 91 130 224;
   --night-rgb: 22 24 29;
-  --interlude-ember: 201 63 29;
-  --px-duo-1: 208 62 26;
-  --px-duo-2: 178 63 98;
+  --interlude-ember: 36 98 232;
+  --px-duo-1: 23 71 184;
+  --px-duo-2: 36 98 232;
   --px-duo-3: 110 76 196;
   --px-duo-4: 44 76 168;
   --px-boost: 1;
   --band-blue: 77 111 163;
   --band-blue-accent: 127 162 216;
-  --band-ember: 217 68 31;
-  --band-ember-accent: 217 68 31;
+  --band-ember: 36 98 232;
+  --band-ember-accent: 36 98 232;
   --band-violet: 120 70 190;
   --band-violet-accent: 150 110 230;
   --band-boost: 1;
@@ -145,7 +145,7 @@ html[data-theme='light'],
   --site-brand-blue: var(--sky);
   --site-brand-blue-deep: var(--slow);
   --site-brand-blue-light: #7fa2d8;
-  --site-gradient-brand-bar: linear-gradient(180deg, #c03d1c, #b23f62, #6e4cc4, #3a56a8);
+  --site-gradient-brand-bar: linear-gradient(180deg, #1747b8, #2462e8, #6b57e0, #5040c0);
   --site-gradient-brand: var(--duo-gradient);
   --site-gradient-accent: var(--site-gradient-brand-bar);
   --site-gradient-text: var(--duo-gradient);
@@ -175,7 +175,7 @@ html[data-theme='light'],
   --site-surface-alt: var(--paper);
   --site-surface-raised: var(--surface-hi);
   --site-surface-soft: rgba(22, 24, 29, 0.035);
-  --site-surface-glass: rgba(250, 247, 241, 0.84);
+  --site-surface-glass: rgba(255, 255, 255, 0.86);
   --site-text: var(--ink);
   --site-text-strong: #0e1014;
   --site-muted: var(--muted);
@@ -185,18 +185,18 @@ html[data-theme='light'],
   --site-border-strong: var(--hair-2);
   --site-accent: var(--ember);
   --site-accent-strong: var(--ember-text);
-  --site-accent-soft: rgba(217, 68, 31, 0.1);
+  --site-accent-soft: #eaf1ff;
   --site-shadow-soft: var(--shadow);
-  --site-shadow: 0 22px 60px rgba(40, 32, 20, 0.08);
+  --site-shadow: 0 22px 60px rgba(16, 24, 40, 0.08);
   --site-shadow-raised: var(--shadow-lg);
   /* Code blocks are ink on every page, as Duo's; inline code is a light chip. */
   --site-code-bg: var(--code-bg);
   --site-code-inline-bg: rgba(22, 24, 29, 0.06);
-  --site-sidebar-bg: rgba(250, 247, 241, 0.9);
-  --site-toc-bg: rgba(250, 247, 241, 0.92);
+  --site-sidebar-bg: rgba(255, 255, 255, 0.92);
+  --site-toc-bg: rgba(255, 255, 255, 0.94);
   --site-mermaid-bg: var(--surface);
   --site-body-wash: var(--site-bg);
-  --site-dropdown-bg: rgba(255, 253, 249, 0.97);
+  --site-dropdown-bg: rgba(255, 255, 255, 0.98);
   --site-menu-hover: var(--site-hover-chrome-bg);
   --site-table-header-bg: rgba(22, 24, 29, 0.035);
   --site-table-stripe-bg: rgba(22, 24, 29, 0.018);
@@ -266,8 +266,8 @@ html[data-theme='light'],
   --ifm-color-success-dark: var(--ok);
   --ifm-color-success-contrast-background: color-mix(in srgb, var(--ok) 10%, var(--surface));
   --ifm-color-success-contrast-foreground: var(--ink);
-  --ifm-color-warning-dark: var(--ember);
-  --ifm-color-warning-contrast-background: color-mix(in srgb, var(--ember) 9%, var(--surface));
+  --ifm-color-warning-dark: #b7791f;
+  --ifm-color-warning-contrast-background: color-mix(in srgb, #b7791f 9%, var(--surface));
   --ifm-color-warning-contrast-foreground: var(--ink);
   --ifm-color-danger-dark: var(--key);
   --ifm-color-danger-contrast-background: color-mix(in srgb, var(--key) 10%, var(--surface));
@@ -292,9 +292,10 @@ html[data-theme='dark'],
   --faint: #7d7b77;
   --hair: rgba(255, 255, 255, 0.08);
   --hair-2: rgba(255, 255, 255, 0.13);
-  --ember: #ef5630;
-  --ember-text: #ff8c69;
-  --key: #ff9d7f;
+  --ember: #5b8cff;
+  --ember-hi: #7aa3ff;
+  --ember-text: #a9c3ff;
+  --key: #e5675f;
   --sky: #7fa2d8;
   --sky-text: #93b3e4;
   --slow: #93b3e4;
@@ -313,23 +314,23 @@ html[data-theme='dark'],
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 1px 2px rgba(0, 0, 0, 0.4), 0 24px 64px rgba(0, 0, 0, 0.45);
   --slab-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 0 -4px rgba(0, 0, 0, 0.3), 0 18px 36px rgba(0, 0, 0, 0.35);
-  --duo-gradient: linear-gradient(100deg, #ff6a3d 6%, #e2648f 34%, #a283f0 64%, #7c9cf0 92%);
-  --px-ember: 239 86 48;
+  --duo-gradient: linear-gradient(100deg, #7aa3ff 6%, #5b8cff 34%, #9c8cff 64%, #c3b9ff 92%);
+  --px-ember: 91 140 255;
   --px-blue: 91 130 224;
   --px-violet: 150 110 230;
-  --px-ember-accent: 255 122 82;
+  --px-ember-accent: 169 195 255;
   --px-blue-accent: 143 176 255;
   --night-rgb: 13 15 19;
-  --interlude-ember: 156 48 22;
-  --px-duo-1: 239 86 48;
-  --px-duo-2: 226 100 143;
+  --interlude-ember: 47 85 184;
+  --px-duo-1: 122 163 255;
+  --px-duo-2: 91 140 255;
   --px-duo-3: 162 131 240;
   --px-duo-4: 91 130 224;
   --px-boost: 1.3;
   --band-blue: 127 162 216;
   --band-blue-accent: 147 179 228;
-  --band-ember: 239 86 48;
-  --band-ember-accent: 255 122 82;
+  --band-ember: 91 140 255;
+  --band-ember-accent: 169 195 255;
   --band-violet: 150 110 230;
   --band-violet-accent: 180 150 245;
   --band-boost: 0.85;
@@ -338,7 +339,7 @@ html[data-theme='dark'],
   --site-brand-blue: var(--sky);
   --site-brand-blue-deep: #6f93cc;
   --site-brand-blue-light: #93b3e4;
-  --site-gradient-brand-bar: linear-gradient(180deg, #ff6a3d, #e2648f, #a283f0, #7c9cf0);
+  --site-gradient-brand-bar: linear-gradient(180deg, #7aa3ff, #5b8cff, #9c8cff, #c3b9ff);
   --site-glow-blue-soft: rgba(127, 162, 216, 0.16);
   --site-hover-row-bg: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015));
   --site-hover-surface-bg: var(--surface-hi);
@@ -367,7 +368,7 @@ html[data-theme='dark'],
   --site-border-strong: var(--hair-2);
   --site-accent: var(--ember);
   --site-accent-strong: var(--ember-text);
-  --site-accent-soft: rgba(239, 86, 48, 0.16);
+  --site-accent-soft: #0f1d3d;
   --site-shadow-soft: var(--shadow);
   --site-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
   --site-shadow-raised: var(--shadow-lg);
@@ -410,8 +411,8 @@ html[data-theme='dark'],
   --ifm-color-success-dark: var(--ok);
   --ifm-color-success-contrast-background: color-mix(in srgb, var(--ok) 10%, var(--surface));
   --ifm-color-success-contrast-foreground: var(--ink);
-  --ifm-color-warning-dark: var(--ember);
-  --ifm-color-warning-contrast-background: color-mix(in srgb, var(--ember) 9%, var(--surface));
+  --ifm-color-warning-dark: #e0a84a;
+  --ifm-color-warning-contrast-background: color-mix(in srgb, #e0a84a 9%, var(--surface));
   --ifm-color-warning-contrast-foreground: var(--ink);
   --ifm-color-danger-dark: var(--key);
   --ifm-color-danger-contrast-background: color-mix(in srgb, var(--key) 10%, var(--surface));

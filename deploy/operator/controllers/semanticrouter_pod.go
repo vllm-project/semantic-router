@@ -101,7 +101,7 @@ func (r *SemanticRouterReconciler) getPodSecurityContext(sr *vllmv1alpha1.Semant
 		return sr.Spec.PodSecurityContext
 	}
 
-	if r.isOpenShift != nil && *r.isOpenShift {
+	if r.isOpenShiftPlatform() {
 		return &corev1.PodSecurityContext{}
 	}
 
@@ -129,7 +129,7 @@ func (r *SemanticRouterReconciler) getContainerSecurityContext(sr *vllmv1alpha1.
 		},
 	}
 
-	if r.isOpenShift != nil && *r.isOpenShift {
+	if r.isOpenShiftPlatform() {
 		return securityContext
 	}
 

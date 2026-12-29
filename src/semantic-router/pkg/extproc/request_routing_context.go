@@ -60,6 +60,12 @@ func (c *RequestRoutingContext) RecipeName() config.RecipeName {
 	return recipe.Name
 }
 
+// SessionScope is the name the state of the request's session is kept under
+// (config.RoutingRecipe.SessionScope).
+func (c *RequestRoutingContext) SessionScope() config.RecipeName {
+	return c.SelectedRecipe().SessionScope()
+}
+
 func (c *RequestRoutingContext) IsPassthrough() bool {
 	return c != nil && c.resolution == routingPassthrough
 }
