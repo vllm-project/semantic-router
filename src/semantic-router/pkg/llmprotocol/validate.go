@@ -496,7 +496,13 @@ func validateReasoning(request Request, limits Limits) error {
 	if err := validateReasoningDisplay(request); err != nil {
 		return err
 	}
+	if err := validateReasoningPrefixMismatch(request); err != nil {
+		return err
+	}
 	if err := validateReasoningSummary(request); err != nil {
+		return err
+	}
+	if err := validateReasoningContext(request); err != nil {
 		return err
 	}
 	return validateReasoningMode(request)
@@ -529,12 +535,34 @@ func validateReasoningDisplay(request Request) error {
 	return nil
 }
 
+func validateReasoningPrefixMismatch(request Request) error {
+	switch request.ReasoningPrefixMismatch {
+	case "":
+		return nil
+	case "error", "drop_block":
+	default:
+		return NewError(ErrorInvalidRequest, "invalid_reasoning_prefix_mismatch", "reasoning prefix mismatch behavior must be error or drop_block", nil)
+	}
+	if request.ReasoningMode == ReasoningModeDisabled {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_prefix_mismatch", "reasoning prefix mismatch behavior requires reasoning that is not disabled", nil)
+	}
+	return nil
+}
+
 func validateReasoningSummary(request Request) error {
 	switch request.ReasoningSummary {
 	case "", "auto", "concise", "detailed":
 		return nil
 	}
 	return NewError(ErrorInvalidRequest, "invalid_reasoning_summary", "reasoning summary must be auto, concise, or detailed", nil)
+}
+
+func validateReasoningContext(request Request) error {
+	switch request.ReasoningContext {
+	case "", "auto", "current_turn", "all_turns":
+		return nil
+	}
+	return NewError(ErrorInvalidRequest, "invalid_reasoning_context", "reasoning context must be auto, current_turn, or all_turns", nil)
 }
 
 func validateReasoningMode(request Request) error {

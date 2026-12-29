@@ -23,10 +23,13 @@ type InputEstimate struct {
 	EquivalentBytes int
 	HasNonText      bool
 	// ReserveTokens is the part of Tokens that is conservative reserve rather
-	// than a prose-rate count: structured bytes beyond the text rate, image
-	// reserves, and audio, video and file payloads. Tokens less ReserveTokens
+	// than a prose-rate count: structured bytes beyond the text rate, image and
+	// file estimates, and audio and video payloads. Tokens less ReserveTokens
 	// is an optimistic count, the only one a refusal may rest on.
 	ReserveTokens int
+	// FileTokens is the part of ReserveTokens that stands for inline files
+	// (InlineFileTokens).
+	FileTokens int
 }
 
 // EstimateInput walks neutral content, including retained history and tool
@@ -55,6 +58,10 @@ func EstimateInput(request *Request) InputEstimate {
 				imageTokenSum = SaturatingTokenSum(imageTokenSum, imageTokens(content))
 			case ContentAudio, ContentVideo, ContentFile:
 				estimate.HasNonText = true
+				if content.Kind == ContentFile && content.Data != "" {
+					estimate.FileTokens = SaturatingTokenSum(estimate.FileTokens, InlineFileTokens(content.Data))
+					continue
+				}
 				estimate.StructuredBytes = SaturatingTokenSum(estimate.StructuredBytes, len(content.URL), len(content.Data), len(content.FileID))
 				mediaBytes = SaturatingTokenSum(mediaBytes, len(content.URL), len(content.Data), len(content.FileID))
 			case ContentToolCall:
@@ -88,7 +95,7 @@ func EstimateInput(request *Request) InputEstimate {
 	// is carried outside messages on the wire. Reserve its bytes consistently
 	// with tool schemas; this is conservative accounting, not tokenization.
 	estimate.StructuredBytes = SaturatingTokenSum(estimate.StructuredBytes, len(request.OutputFormat.Schema), len(request.OutputFormat.Name), len(request.OutputFormat.Description))
-	estimate.Tokens = SaturatingTokenSum(textRateTokens(estimate.TextBytes), estimate.StructuredBytes, imageTokenSum, framing)
+	estimate.Tokens = SaturatingTokenSum(textRateTokens(estimate.TextBytes), estimate.StructuredBytes, imageTokenSum, estimate.FileTokens, framing)
 	estimate.EquivalentBytes = saturatedMultiply(estimate.Tokens, InputTextBytesPerToken)
 	optimistic := SaturatingTokenSum(textRateTokens(estimate.TextBytes), textRateTokens(estimate.StructuredBytes-mediaBytes), framing)
 	estimate.ReserveTokens = max(0, estimate.Tokens-optimistic)

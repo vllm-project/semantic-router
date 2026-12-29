@@ -4,7 +4,7 @@ export type RouteLoader = () => Promise<unknown>
 
 export const loadLoginPage = () => import('../pages/LoginPage')
 export const loadInviteAcceptPage = () => import('../pages/InviteAcceptPage')
-export const loadSetupWizardPage = () => import('../pages/SetupWizardPage')
+export const loadSetupWizardPage = () => import('../pages/SetupPage')
 export const loadDashboardPage = () => import('../pages/DashboardPage')
 export const loadGetStartedPage = () => import('../pages/GetStartedPage')
 export const loadPlaygroundPage = () => import('../pages/PlaygroundPage')

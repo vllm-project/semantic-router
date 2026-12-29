@@ -357,6 +357,9 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 func heldStreamFailureReason(ctx *RequestContext, clean bool) string {
 	state := ctx.SemanticStreamState
 	switch {
+	case ctx.streamCut != nil:
+		reason, _ := brokenStream(ctx.streamCut)
+		return reason
 	case state != nil && state.failed != nil:
 		return "upstream_error_response"
 	case clean && state.delivered():

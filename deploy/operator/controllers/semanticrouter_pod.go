@@ -101,7 +101,7 @@ func (r *SemanticRouterReconciler) getPodSecurityContext(sr *vllmv1alpha1.Semant
 		return sr.Spec.PodSecurityContext
 	}
 
-	if r.isOpenShift != nil && *r.isOpenShift {
+	if r.isOpenShiftPlatform() {
 		return &corev1.PodSecurityContext{}
 	}
 
@@ -129,7 +129,7 @@ func (r *SemanticRouterReconciler) getContainerSecurityContext(sr *vllmv1alpha1.
 		},
 	}
 
-	if r.isOpenShift != nil && *r.isOpenShift {
+	if r.isOpenShiftPlatform() {
 		return securityContext
 	}
 
@@ -144,7 +144,27 @@ func (r *SemanticRouterReconciler) getContainerSecurityContext(sr *vllmv1alpha1.
 func (r *SemanticRouterReconciler) generateContainers(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) []corev1.Container {
 	container := r.buildSemanticRouterContainer(sr, gatewayMode)
 	r.applySemanticRouterProbes(&container, sr, gatewayMode)
+	applyModelReadyTimeout(&container)
 	return []corev1.Container{container}
+}
+
+const modelReadyTimeoutEnv = "VLLM_SRUN_READY_TIMEOUT"
+
+func applyModelReadyTimeout(container *corev1.Container) {
+	probe := container.StartupProbe
+	if probe == nil {
+		return
+	}
+	for _, env := range container.Env {
+		if env.Name == modelReadyTimeoutEnv {
+			return
+		}
+	}
+	budget := int64(probe.PeriodSeconds) * int64(probe.FailureThreshold)
+	container.Env = append([]corev1.EnvVar{{
+		Name:  modelReadyTimeoutEnv,
+		Value: strconv.FormatInt(budget, 10) + "s",
+	}}, container.Env...)
 }
 
 func (r *SemanticRouterReconciler) buildSemanticRouterContainer(sr *vllmv1alpha1.SemanticRouter, gatewayMode string) corev1.Container {

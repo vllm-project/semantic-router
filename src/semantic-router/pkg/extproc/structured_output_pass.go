@@ -72,17 +72,18 @@ func (r *OpenAIRouter) encodeStructuredOutputRequest(dispatch *providerDispatch,
 	if err != nil {
 		return nil, err
 	}
-	format := dispatch.targetFormat
+	format, model := dispatch.targetFormat, dispatch.effectiveBackendModel()
 	request := llmprotocol.ConstrainedAnswerRequest(*ctx.SemanticRequest)
-	if policyErr := r.applyPromptCachePolicy(&request, ctx, format); policyErr != nil {
+	if policyErr := r.applyPromptCachePolicy(&request, ctx, format, model); policyErr != nil {
 		return nil, policyErr
 	}
 	request, _ = llmprotocol.ProjectToolChoiceNone(request, format)
-	request, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, request, dispatch.effectiveBackendModel(), format)
+	request, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, request, model, format)
 	if err != nil {
 		return nil, err
 	}
 	r.requestClientStore(ctx, format, &request)
+	r.applyAutomaticPromptCache(&request, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, request, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
@@ -171,7 +172,7 @@ func (r *OpenAIRouter) sendStructuredOutputCall(ctx *RequestContext, pass *struc
 	body, status, err := r.dispatchProviderHTTP(callCtx, ctx, dispatch, providerCall{
 		name:    "structured_output_pass",
 		body:    pass.body,
-		headers: fallbackRequestHeaders(ctx, dispatch.profile, r.fallbackOrchestratorForContext(ctx)),
+		headers: fallbackRequestHeaders(ctx, dispatch, r.fallbackOrchestratorForContext(ctx)),
 		timeout: r.structuredOutputTimeout(ctx, dispatch),
 	})
 	if err != nil || status < http.StatusOK || status >= http.StatusMultipleChoices {

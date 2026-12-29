@@ -34,7 +34,10 @@ func TestInitializeReplayRecordersUsesGlobalReplayDefault(t *testing.T) {
 	}
 	withGlobalPlugins(t, cfg)
 
-	recorders := initializeReplayRecorders(cfg)
+	recorders, err := initializeReplayRecorders(cfg)
+	if err != nil {
+		t.Fatalf("initializeReplayRecorders() error = %v", err)
+	}
 	if _, ok := recorders["inherits-global"]; !ok {
 		t.Fatalf("expected global replay to create a recorder for decisions without an explicit plugin")
 	}
@@ -64,7 +67,10 @@ func TestInitializeReplayRecordersIncludesNamedRecipeDecisions(t *testing.T) {
 	}
 	withGlobalPlugins(t, cfg)
 
-	recorders := initializeReplayRecorders(cfg)
+	recorders, err := initializeReplayRecorders(cfg)
+	if err != nil {
+		t.Fatalf("initializeReplayRecorders() error = %v", err)
+	}
 	for _, key := range []string{"balanced::shared-route", "speed::shared-route"} {
 		if _, ok := recorders[key]; !ok {
 			t.Fatalf("expected isolated replay recorder %q, got keys %+v", key, recorders)
@@ -190,6 +196,21 @@ func TestCreateReplayRuntimeFailsClosedWhenEnabledSharedStoreIsInvalid(t *testin
 	_, _, _, err := createReplayRuntime(cfg)
 	if err == nil || !strings.Contains(err.Error(), "redis config required") {
 		t.Fatalf("createReplayRuntime() error = %v, want enabled-store failure", err)
+	}
+}
+
+func TestInitializeReplayRecordersPropagatesStoreError(t *testing.T) {
+	cfg := &config.RouterConfig{
+		RouterReplay:  config.RouterReplayConfig{StoreBackend: "redis"},
+		GlobalPlugins: []config.DecisionPlugin{replayTestPlugin(map[string]interface{}{"enabled": true})},
+		IntelligentRouting: config.IntelligentRouting{Decisions: []config.Decision{
+			{Name: "replay-required", ModelRefs: []config.ModelRef{{Model: "m"}}},
+		}},
+	}
+	withGlobalPlugins(t, cfg)
+
+	if _, err := initializeReplayRecorders(cfg); err == nil || !strings.Contains(err.Error(), "redis config required") {
+		t.Fatalf("initializeReplayRecorders() error = %v, want enabled-store failure", err)
 	}
 }
 

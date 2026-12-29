@@ -300,6 +300,8 @@ func setCoreEnums(root *jsonschema.Schema) {
 	setDefinitionPropertyItemsEnum(root, "CanonicalRouterGlobal", "allow_lossy_translation", llmprotocol.OptInLossyFields())
 	setDefinitionPropertyItemsEnum(root, "CanonicalEntrypoint", "allow_lossy_translation", llmprotocol.OptInLossyFields())
 	setDefinitionPropertyItemsEnum(root, "CanonicalProviderModel", "unsupported_capabilities", llmprotocol.UnsupportedCapabilityNames())
+	setDefinitionPropertyEnum(root, "CanonicalProviderModel", "reasoning_history", llmprotocol.ReasoningHistories())
+	setDefinitionPropertyEnum(root, "CanonicalProviderModel", "system_messages", llmprotocol.SystemMessagesValues())
 	setDefinitionPropertyEnum(root, "RouterHeadersConfig", "debug", routerconfig.SupportedDebugHeadersModes())
 	setDefinitionPropertyEnum(root, "AlgorithmConfig", "type", routerconfig.SupportedDecisionAlgorithmTypes())
 	setDefinitionPropertyEnum(root, "CandidateRequirements", "capabilities", []string{routerconfig.CandidateCapabilitiesDeclared})

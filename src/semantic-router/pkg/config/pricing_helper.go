@@ -58,7 +58,7 @@ func (c *RouterConfig) ModelPricingProvenance(modelName string) (PricingProvenan
 }
 
 func normalizeConfiguredPricing(pricing ModelPricing) (ModelPricing, bool) {
-	if pricing.PromptPer1M == 0 && pricing.CompletionPer1M == 0 && pricing.CachedInputPer1M == 0 && pricing.CacheWritePer1M == nil && pricing.CacheWrite1hPer1M == nil && pricing.Currency == "" {
+	if pricing.PromptPer1M == 0 && pricing.CompletionPer1M == 0 && pricing.CachedInputPer1M == nil && pricing.CacheWritePer1M == nil && pricing.CacheWrite1hPer1M == nil && pricing.Currency == "" {
 		return ModelPricing{}, false
 	}
 	if pricing.Currency == "" {

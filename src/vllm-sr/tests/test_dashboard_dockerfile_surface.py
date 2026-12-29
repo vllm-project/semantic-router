@@ -18,13 +18,12 @@ DASHBOARD_PERMISSION_HELPER = (
     REPO_ROOT / "dashboard" / "backend" / "entrypoint_permissions.py"
 )
 DASHBOARD_LOGS_HANDLER = REPO_ROOT / "dashboard" / "backend" / "handlers" / "logs.go"
-BUILT_IN_MODEL_ASSETS = (
-    Path("latest/catalog.yaml"),
-    Path("latest/mom-v1/README.md"),
-    Path("latest/mom-v1/config.yaml"),
-    Path("latest/mom-v1/metadata.yaml"),
-    Path("latest/mom-v1/probes.yaml"),
-    Path("latest/mom-v1/recipe.dsl"),
+# What the image's model-assets stage composes the CLI's catalog from.
+MODEL_ASSET_SOURCES = (
+    "COPY config/catalog/ config/catalog/",
+    "COPY recipes/ recipes/",
+    "COPY tools/catalog/ tools/catalog/",
+    "RUN python3 tools/release/stage_model_catalog_package.py",
 )
 
 
@@ -469,20 +468,20 @@ def test_dashboard_dockerfile_ships_sr_bench_service_without_legacy_model_eval()
 def test_dashboard_image_binds_the_generated_model_catalog() -> None:
     content = DASHBOARD_DOCKERFILE.read_text(encoding="utf-8")
     assert "COPY src/vllm-sr/cli/ /app/cli/" in content
-    assert "COPY config/recipes/built-in/ /app/cli/model_assets/" in content
+    assert (
+        "COPY --from=model-assets /src/src/vllm-sr/cli/model_assets/ /app/cli/model_assets/"
+        in content
+    )
     assert (
         "COPY config/fragments/algorithm/selection/latency-aware.yaml "
         "/app/cli/proposal_assets/fragments/algorithm/selection/latency-aware.yaml"
     ) in content
     assert "config/recipes/privacy/" not in content
 
-    source_root = REPO_ROOT / "config" / "recipes" / "built-in"
-    source_assets = {
-        path.relative_to(source_root)
-        for path in (source_root / "latest").rglob("*")
-        if path.is_file()
-    }
-    assert set(BUILT_IN_MODEL_ASSETS) <= source_assets
+    stage = content[content.index("AS model-assets") :]
+    stage = stage[: stage.index("\nFROM ")]
+    for line in MODEL_ASSET_SOURCES:
+        assert line in stage
     tracked_package_assets = subprocess.run(
         ["git", "ls-files", "src/vllm-sr/cli/model_assets"],
         cwd=REPO_ROOT,

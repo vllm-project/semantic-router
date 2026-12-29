@@ -1,5 +1,6 @@
 ---
 title: Train and Publish Router Embedding Models
+description: Use dense embedding models from Hugging Face for the Router's recall features, which find the candidates a feature then uses or judges.
 sidebar_label: Router Embeddings & Hugging Face
 ---
 

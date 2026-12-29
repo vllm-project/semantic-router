@@ -249,20 +249,20 @@ def render_bundle_report(
         lines += [f"- {reason}" for reason in reasons]
     if lanes is not None:
         # Template path (sub-issue-8 §2.2 step 10): the report must say which
-        # lanes the case set actually measured, which were assigned by the
-        # default rule (untested), and which were explicitly excluded.
+        # lanes the case set actually measured, and which lanes and model
+        # groups were left to the default rule (untested).
         measured = lanes.get("measured_lanes") or []
         unmeasured = lanes.get("unmeasured_lanes") or []
-        excluded = lanes.get("excluded_lanes") or []
+        groups = lanes.get("unmeasured_groups") or []
         lines += ["", "### Lane coverage", ""]
         lines.append(f"- measured lanes: {', '.join(measured) if measured else 'none'}")
         lines.append(
-            "- unmeasured lanes (assigned by the default rule, untested): "
+            "- unmeasured lanes (untested): "
             + (", ".join(unmeasured) if unmeasured else "none")
         )
         lines.append(
-            "- excluded lanes (--exclude-decision): "
-            + (", ".join(excluded) if excluded else "none")
+            "- model groups assigned by the default rule (untested): "
+            + (", ".join(groups) if groups else "none")
         )
     distribution = _routing_distribution(record.get("notes") or "")
     if distribution:
@@ -381,8 +381,8 @@ def build_bundle(
       §2.2 step 10): ``--bindings`` replaces ``--skeleton``; it is bound to
       the sidecar's bindings hash, the profile to the sidecar's profile
       hash, and the config to both the ledger candidate and the sidecar's
-      candidate hash. The provenance carries the template bundle hash and
-      the per-lane measured/unmeasured/excluded lists; the report states
+      candidate hash. The provenance carries the template recipe's digest
+      and the measured and unmeasured lanes and groups; the report states
       the lane coverage.
 
     Every rejection is a ContractError (exit 2 through the CLI): unknown
@@ -523,8 +523,8 @@ def build_bundle(
         # Y2 (legacy only): the packaged config must classify exactly like
         # the config the evidence was produced with - the bootstrap sidecar
         # cites the candidate's classification projection hash. The template
-        # path has no shared classification source; `recipe builtin init`
-        # validated the composed config, and the bindings hash pins its
+        # path has no shared classification source; `config validate`
+        # accepted the composed config, and the bindings hash pins its
         # routing structure instead.
         sidecar_classification = sidecar.get("classification") or {}
         sidecar_projection = sidecar_classification.get("projection_sha256")
@@ -633,13 +633,13 @@ def build_bundle(
             ),
         },
         # Template mode (sub-issue-8 §2.2 step 10): the template identity and
-        # the per-lane measured/unmeasured/excluded lists the report cites.
+        # the measured and unmeasured lists the report cites.
         "template": sidecar.get("template") if template_mode else None,
         "lanes": (
             {
                 "measured_lanes": sidecar.get("measured_lanes") or [],
                 "unmeasured_lanes": sidecar.get("unmeasured_lanes") or [],
-                "excluded_lanes": sidecar.get("excluded_lanes") or [],
+                "unmeasured_groups": sidecar.get("unmeasured_groups") or [],
             }
             if template_mode
             else None

@@ -76,7 +76,11 @@ func (r *OpenAIRouter) admitProviderBody(body []byte, request *llmprotocol.Reque
 	if err != nil {
 		return nil, result, err
 	}
-	projected, _, _, err := engine.DecodeRequest(dispatch.targetFormat, body)
+	readable, err := withoutLooperEvidence(body, ctx)
+	if err != nil {
+		return nil, result, err
+	}
+	projected, _, _, err := engine.DecodeRequest(dispatch.targetFormat, readable)
 	if err != nil {
 		return body, result, nil
 	}

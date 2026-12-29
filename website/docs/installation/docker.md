@@ -23,7 +23,7 @@ running, or able to generate. Test them directly.
 
 ## Start the stack
 
-Complete the [Quickstart](installation.md) to install the CLI and create a
+Complete the [Quickstart](quickstart.md) to install the CLI and create a
 configuration, or start from an existing canonical YAML file:
 
 ```bash

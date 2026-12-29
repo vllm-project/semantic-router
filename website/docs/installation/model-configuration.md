@@ -219,7 +219,7 @@ providers:
 | `retry_after_max` | none | Wait the `Retry-After` seconds a response asks for, up to this bound. |
 | `retry_budget_percent`, `retry_budget_min_concurrency` | three retries at once | Limit concurrent retries to a share of the requests in flight instead (20% and 3 once either is set). |
 | `consecutive_5xx` | none | Failures in a row that take a replica out of rotation. Needs two or more replicas. |
-| `base_ejection_time`, `max_ejection_percent` | `30s`, `50` | How long an ejected replica stays out (longer each time in a row), and the share that can be out at once. |
+| `base_ejection_time`, `max_ejection_percent` | `30s`, `50` | How long an ejected replica stays out (longer each time in a row), and the share that can be out at once. A pool too small for that share to allow even one replica (two replicas at 10%) still ejects the first one in standalone mode. The Envoy template does not set `always_eject_one_host`, which Envoy 1.35 defaults to false, so an Envoy deployment keeps the strict cap and may never eject on such a small pool. |
 | `health_check_path`, `health_check_interval`, `health_check_timeout` | none, `10s`, `2s` | Active `GET` checks; only a `200` passes. |
 
 A provider model whose block sets neither `retry_count` nor `retry_on`, or
@@ -341,6 +341,45 @@ Envoy cannot apply an idle timeout, a first-byte timeout, a back-off, or a
 `retry_after_max` fails validation unless the Router serves with
 `--gateway standalone`.
 
+## Cache prompts on Anthropic Messages models
+
+Anthropic caches a prompt only up to the breakpoints a request marks with
+`cache_control`. Claude Code marks its own, but a Chat Completions or
+Responses client marks none, so every turn of its conversation is billed as
+new input. Turn on `prompt_cache.automatic` for a model the Router reaches over
+Anthropic Messages, and the Router marks such requests itself:
+
+```yaml
+providers:
+  models:
+    - name: claude-sonnet
+      api_format: messages
+      prompt_cache:
+        automatic: true
+        ttl: 5m   # optional: 5m (the default) or 1h
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `providers.models[].prompt_cache.automatic` | `false` | Add breakpoints to each request for this model that carries no `cache_control` of the client's: the end of the tools and system prompt, the end of the conversation, and the end of the previous user turn. |
+| `providers.models[].prompt_cache.ttl` | `5m` | How long the provider keeps what the breakpoints mark: `5m` or `1h`. |
+| `providers.models[].prompt_cache.keep_warm.enabled` | `false` | Read a prompt again while the client runs the tools its answer asked for, shortly before the provider would drop it. |
+| `providers.models[].prompt_cache.keep_warm.max_reads` | `4` | How many times a prompt is read again after one answer, at most 12. Four cover a tool that runs for 23 minutes. |
+| `providers.models[].prompt_cache.keep_warm.min_prompt_tokens` | `20000` | The smallest cached prompt worth reading again. |
+
+The switch belongs to the model, so it applies whichever route chose the
+model, and on a fallback to it. A request whose client placed a breakpoint
+anywhere keeps its own and gets none. A model reached over another API gets
+none either, and the Router warns with `prompt_cache_not_messages` when it
+loads that configuration. See [Prompt Cache](../tutorials/plugin/prompt-cache.md#a-models-automatic-breakpoints)
+for where the breakpoints go and how they relate to a route's `prompt_cache`
+plugin.
+
+The provider keeps a prompt for five minutes from its last read. An agent whose
+build or test suite runs longer pays to write its whole conversation again with
+the tool's result. `keep_warm` avoids that for a small part of the price; see
+[Keep a prompt cached while tools run](../tutorials/plugin/prompt-cache.md#keep-a-prompt-cached-while-tools-run).
+
 ## Check prompts against the context window
 
 The Router checks a request against the models' `context_window_size` twice:
@@ -452,7 +491,9 @@ global:
   `llm_context_window_wait_seconds` records: about zero.
 - **Without a count.** A request with media is never refused for its length.
   Its token estimate still steers it away from a candidate whose window looks
-  too small, and when it rules out every candidate, the widest ones stay.
+  too small, and when it rules out every candidate, the widest ones stay. It
+  never moves a tool loop off
+  [the model the loop is held on](../tutorials/learning/protection#guards).
 
 The token estimate learns a bytes-per-token ratio from the prompt usage
 backends report. That ratio places a request in a recipe's
@@ -532,8 +573,8 @@ recipes:
 | `total_timeout` | `30s` | Time from the start of the request in which another candidate is tried. A candidate gets at most what is left, and none starts after it runs out. |
 | `per_attempt_timeout` | `10s` | Time for each candidate after the first. It cannot exceed `total_timeout`. |
 | `retryable_status_codes` | `[502, 503, 504]` | Statuses that move on to the next candidate. |
-| `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. Global and recipe policies only. |
-| `circuit_breaker.min_distinct_sessions` | `2` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. `1` opens the breaker on any streak, whichever sessions it came from. |
+| `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. A configuration reload that leaves the backends and these settings as they are keeps the breaker's state. Global and recipe policies only. |
+| `circuit_breaker.min_distinct_sessions` | `2` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. One session id sent by two users counts as two if their requests carry the user ID header (`global.services.authz.identity.user_id_header`, `x-authz-user-id` by default). A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. `1` opens the breaker on any streak, whichever sessions it came from. |
 | `forward_request_headers` | none | Client request headers that a fallback attempt the Router sends itself copies; see [Carry client headers on a fallback attempt](#carry-client-headers-on-a-fallback-attempt). Global and recipe policies only. |
 
 The default timeouts suit calls that answer in seconds. A candidate that runs
@@ -622,13 +663,63 @@ standalone mode:
 - A decision's own `per_try_timeout` bounds every candidate it tries, so a
   slower candidate fails the same way.
 
+### Answer a provider's refusal
+
+A provider can answer with a refusal: Anthropic ends such a reply with
+`stop_reason: refusal`, OpenAI with `finish_reason: content_filter` or a
+refusal in place of the answer. The reply is a success, so the fallback
+above does not act on it. `on_refusal` on a recipe, or on a decision in its
+place, says what to do:
+
+```yaml
+recipes:
+  - name: default
+    on_refusal: switch_vendor   # pass, the default, hands the refusal to the client
+    decisions:
+      - name: plan
+        modelRefs:
+          - model: claude-opus
+          - model: gpt-strong
+```
+
+- **Before the client receives any of it,** a refusal is asked once of the
+  decision's candidate from another vendor, nearest in rung to the model
+  that refused, and the client gets that answer: a buffered reply, and in
+  standalone mode a stream that ends refused before its answer starts. The
+  request's history goes to that model as to any other, so thinking another
+  vendor's model signed is projected as for a fallback.
+- **An answer starts with its reasoning.** Until then the client receives
+  nothing, so the Router waits no longer than the model's first thinking block
+  or reasoning item, even one whose text the provider leaves out.
+- **After a stream's answer has started,** the client already holds part of
+  it. Under protection's key, the instruction's next turn, such as the
+  continuation Claude Code sends once, goes to the held decision's candidate
+  from another vendor, and holds it for the rest of the instruction; the
+  next instruction starts again from the model the session was held on.
+  Claude Code's continuation note is a turn its harness wrote, so it is
+  held rather than decided.
+- **Recorded either way:** `x-vsr-finish-reason` is `refusal` when the
+  client's answer is the refusal and `refusal_retried` when another vendor
+  answered, where the Router knows it before the response starts; Router
+  Replay's terminal reason is `provider_refusal` when the client got the
+  refusal, a retry's refused call is in the fallback audit, and
+  `llm_provider_refusals_total{model, outcome}` counts each refusal by what
+  the Router did: `retried`, `retry_failed`, `no_other_vendor`, `passed` or
+  `next_turn`.
+
+A model's vendor is its card's publisher, else the backend its requests
+reach. Behind Envoy a stream's refusal is recorded and, after its answer
+started, switches the next turn, but is not asked again.
+
 ### Carry client headers on a fallback attempt
 
 Behind Envoy, the first attempt goes through Envoy with the client's
 headers. A fallback attempt is a call the Router makes itself, and it carries
-only the backend's `headers` and its credential. To pass a client header
-through as well, such as the `x-user-id` an upstream gateway attributes usage
-by, list it in `forward_request_headers`:
+only the backend's `headers` and its credential, and from a Messages client to a
+Messages backend the `anthropic-version` and `anthropic-beta` that say how to
+read the body. To pass another client header through as well, such as the
+`x-user-id` an upstream gateway attributes usage by, list it in
+`forward_request_headers`:
 
 ```yaml
 global:

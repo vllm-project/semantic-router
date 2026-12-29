@@ -231,7 +231,8 @@ func convertProviderMetadata(models []v1alpha1.ModelConfig) []config.CanonicalPr
 				CompletionPer1M: model.Pricing.OutputTokenPrice * 1000000,
 			}
 			if model.Pricing.CachedInputTokenPrice != nil {
-				providerModel.Pricing.CachedInputPer1M = *model.Pricing.CachedInputTokenPrice * 1000000
+				cachedInputPer1M := *model.Pricing.CachedInputTokenPrice * 1000000
+				providerModel.Pricing.CachedInputPer1M = &cachedInputPer1M
 			}
 			if model.Pricing.CacheWriteTokenPrice != nil {
 				cacheWritePer1M := *model.Pricing.CacheWriteTokenPrice * 1000000

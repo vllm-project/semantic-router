@@ -17,14 +17,20 @@ from pathlib import Path
 import click
 import yaml
 
+from cli import harness_agy as ha
 from cli import harness_check as hk
 from cli import harness_connect as hc
+from cli import harness_dsh as hd
+from cli import harness_openclaw as hw
+from cli import harness_opencode as ho
 from cli import harness_pi as hp
+from cli import harness_requirements as hr
 from cli import harness_router_check as rc
 from cli import harness_session as hs
-from cli.chat_client import resolve_chat_base_url
+from cli.chat_client import _listener_host_port, resolve_chat_base_url
 from cli.commands import runtime
 from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
+from cli.router_management_client import RouterManagementClient, RouterManagementError
 from cli.runtime_management_config import _configured_management_port
 from cli.runtime_stack import resolve_runtime_stack
 from cli.terminal import echo, fields, heading, output_width, success, warning
@@ -32,22 +38,41 @@ from cli.terminal import echo, fields, heading, output_width, success, warning
 # The vSR plugin's marketplace: this repository on GitHub.
 VSR_SOURCE = "vllm-project/semantic-router"
 
-# Each harness's name, and the provider whose login it sends a gateway (Pi sends
-# only the key its models.json names).
-HARNESS_LOGINS = {
-    "claude-code": ("Claude Code", "anthropic"),
-    "codex": ("Codex", "openai"),
-    "pi": ("Pi", None),
-}
+
+def _title(harness: str) -> str:
+    """The harness's name in a sentence, as the harness layer gives it."""
+    return hr.get(harness).name
 
 
-def _options(command, launch_and_vsr: bool = True):
+def _own_login(harness: str) -> str | None:
+    """The provider whose login the harness sends a gateway, when it sends one
+    (Pi picks among its own logins, and otherwise sends only the key its
+    models.json names)."""
+    return hr.get(harness).login
+
+
+def _options(
+    command,
+    launch_and_vsr: bool = True,
+    launch: bool | None = None,
+    key_command: bool = True,
+):
     """The options every harness takes; without launch_and_vsr, those only Claude
     Code and Codex take are left out: Pi has no vSR plugin, and no command-line
-    setting that adds a provider for one session."""
+    setting that adds a provider for one session. launch (by default
+    launch_and_vsr) adds --launch and the harness's own arguments, without
+    --worktree and --home for a harness that takes neither; without key_command,
+    --key-command is left out for a harness with no key helper."""
+    launch = launch_and_vsr if launch is None else launch
 
     def theirs(option):
         return option if launch_and_vsr else None
+
+    def launched(option):
+        return option if launch else None
+
+    def keyed(option):
+        return option if key_command else None
 
     for option in reversed(
         [
@@ -128,7 +153,7 @@ def _options(command, launch_and_vsr: bool = True):
                 " report each step. Spends a few short model calls on your login or"
                 " key.",
             ),
-            theirs(
+            launched(
                 click.option(
                     "--launch",
                     is_flag=True,
@@ -161,19 +186,21 @@ def _options(command, launch_and_vsr: bool = True):
                     " login. Nothing is copied into it.",
                 )
             ),
-            click.option(
-                "--key-command",
-                metavar="CMD",
-                default=None,
-                help="A shell command that prints the listener's API key, in place of"
-                " --api-key-env: written as the harness's own key helper (Claude"
-                " Code's apiKeyHelper, the Codex provider's auth command, Pi's"
-                ' "!command" apiKey), which the harness runs itself: Claude Code and'
-                " Codex again every 5 minutes by default, Pi before each request."
-                " connect itself runs it only when it calls the gateway, and never"
-                " shows or writes what it prints.",
+            keyed(
+                click.option(
+                    "--key-command",
+                    metavar="CMD",
+                    default=None,
+                    help="A shell command that prints the listener's API key, in place of"
+                    " --api-key-env: written as the harness's own key helper (Claude"
+                    " Code's apiKeyHelper, the Codex provider's auth command, Pi's"
+                    ' "!command" apiKey), which the harness runs itself: Claude Code and'
+                    " Codex again every 5 minutes by default, Pi before each request."
+                    " connect itself runs it only when it calls the gateway, and never"
+                    " shows or writes what it prints.",
+                )
             ),
-            theirs(click.argument("harness_args", nargs=-1, type=click.UNPROCESSED)),
+            launched(click.argument("harness_args", nargs=-1, type=click.UNPROCESSED)),
         ]
     ):
         if option:
@@ -287,6 +314,10 @@ def claude_code(
         where and where.here,
         check or not dry_run,
     )
+    live = _from_running_router(router_config, base_url) and bool(
+        key or not key_command
+    )
+    _require_ready(gateway, doc, model, key or token, live, login)
     context_window, notes = _context_window(doc, model, context_window)
     values = hc.claude_env(gateway, model, token, key_command)
     values["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(rc.output_limit(doc, model))
@@ -578,6 +609,10 @@ def codex(
     key = _key(
         "codex", key_command, login, session, where and where.here, check or not dry_run
     )
+    live = _from_running_router(router_config, base_url) and bool(
+        key or not key_command
+    )
+    _require_ready(gateway, doc, model, key or token, live, login)
     key_env = api_key_env if from_env else None
     if launch:
         # Codex reads the key from key_env or its command, so it stays off the
@@ -768,8 +803,9 @@ def status(as_json):
     """Show what connect manages for each harness now, and whether it still holds.
 
     Read from the undo records beside Claude Code's settings (user and project),
-    in the Codex home and in Pi's agent directory; the gateway gets one short
-    request per connection.
+    in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
+    configuration, each DeepSeek Harness profile and Antigravity's
+    configuration; the gateway gets one short request per connection.
     """
     env = dict(os.environ)
     cwd = Path.cwd()
@@ -780,6 +816,12 @@ def status(as_json):
         ],
         "codex": [hc.codex_home(env)],
         "pi": [hp.agent_dir(env)],
+        "opencode": [ho.config_dir(env)],
+        "openclaw": [hw.config_path(env).parent],
+        # every profile connect may have written, the default one when there is none
+        "deepseek-harness": sorted((hd.home(env) / "profiles").glob("*/"))
+        or [hd.profile_dir(env, hd.DEFAULT_PROFILE)],
+        "antigravity": [ha.config_path(env).parent],
     }
     found = []
     for harness, listed in places.items():
@@ -853,7 +895,14 @@ def _aligned(rows: list[tuple[str, str]]) -> None:
 
 def _connections(folder: Path, cwd: Path) -> list[dict]:
     try:
-        return hc.connections(folder, cwd) + hp.connections(folder)
+        return (
+            hc.connections(folder, cwd)
+            + hp.connections(folder)
+            + ho.connections(folder)
+            + hw.connections(folder)
+            + hd.connections(folder)
+            + ha.connections(folder)
+        )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise click.ClickException(
             f"cannot read {folder / hc.MANIFEST}: {exc!r}"
@@ -868,14 +917,21 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
     if not gateway or not model:
         return {"state": "not probed", "detail": "the record names no gateway or model"}
     if entry["login"] == "own login":
-        name = HARNESS_LOGINS[harness][0]
+        name = _title(harness)
         return {
             "state": "not probed",
             "detail": f"the gateway answers only on the login {name} itself sends",
         }
     # the file of a Codex (profile or shared config.toml) or Pi connection that
     # says where it sends
-    where = {"codex": "config.toml", "pi": "models.json"}.get(harness)
+    where = {
+        "codex": "config.toml",
+        "pi": "models.json",
+        "opencode": ho.FILE,
+        "openclaw": hw.FILE,
+        "deepseek-harness": hd.FILE,
+        "antigravity": ha.FILE,
+    }.get(harness)
     moved = [
         item["path"]
         for item in entry["files"]
@@ -889,14 +945,19 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
         }
     if entry.get("stored_key"):
         return {"state": "failed", "detail": hp.STORED_KEY}
+    if harness == "opencode" and ho.stored_key(env):
+        return {"state": "failed", "detail": ho.STORED_KEY}
     key_env = entry.get("key_env")
     if key_env and not env.get(key_env):
-        name = HARNESS_LOGINS[harness][0]
+        name = _title(harness)
         return {
             "state": "not probed",
             "detail": f"${key_env} is not set, and {name} sends the key from it",
         }
     token = env.get(key_env) if key_env else hc.NO_KEY
+    if harness == "antigravity":
+        # agy sends the key its configuration holds, which connect wrote there
+        token = ha.stored_key(Path(entry["files"][0]["path"])) or hc.NO_KEY
     command = entry.get("key_command")
     if harness == "claude-code":
         # where to, for which model and with which key, from one read of the
@@ -940,7 +1001,7 @@ def _show_status(entry: dict) -> None:
     if not entry["connected"]:
         echo(f"{harness}: not connected (no record in {', '.join(entry['looked_in'])})")
         return
-    name = HARNESS_LOGINS[harness][0]
+    name = _title(harness)
     codex = harness == "codex"
     where = {
         "claude-code": f"{entry.get('scope')} scope",
@@ -950,6 +1011,10 @@ def _show_status(entry: dict) -> None:
             else "config.toml, its default"
         ),
         "pi": f"provider {entry.get('provider')}",
+        "opencode": f"provider {hc.PROVIDER}",
+        "openclaw": f"provider {hc.PROVIDER}",
+        "deepseek-harness": f"profile {entry.get('profile')}",
+        "antigravity": "gateway mode",
     }[harness]
     heading(f"{harness} ({where})")
     window = entry["context_window"]
@@ -1075,9 +1140,16 @@ def _run(
             diff = change.diff(old, change.new_text(old=old or ""), key_label)
             echo(diff or f"{change.path}: no change")
     except ValueError as exc:
+        what = (
+            "lose what it cannot read back"
+            if change.kind == "yaml-entries"
+            else "lose its comments or trailing commas"
+        )
+        kind = "plain YAML" if change.kind == "yaml-entries" else "plain JSON"
+        them = "it" if change.kind == "yaml-entries" else "them"
         raise click.ClickException(
-            f"{change.path} is not plain JSON ({exc}). connect would lose its"
-            " comments or trailing commas, so remove them or edit the file yourself."
+            f"{change.path} is not {kind} ({exc}). connect would {what}, so"
+            f" remove {them} or edit the file yourself."
         ) from exc
     _check_router(harness, doc, model)
     for note in notes:
@@ -1156,7 +1228,7 @@ def _key(harness, key_command, login, env, cwd, needed) -> str | None:
     if login:
         raise click.UsageError(
             "--key-command fetches a gateway key, but this gateway takes"
-            f" {HARNESS_LOGINS[harness][0]}'s own login instead."
+            f" {_title(harness)}'s own login instead."
         )
     if not needed:
         return None
@@ -1169,7 +1241,7 @@ def _key(harness, key_command, login, env, cwd, needed) -> str | None:
 
 
 def _key_note(harness: str, key_command: str) -> str:
-    name = HARNESS_LOGINS[harness][0]
+    name = _title(harness)
     setting = (
         hc.KEY_HELPER
         if harness == "claude-code"
@@ -1210,7 +1282,7 @@ def _check(
     directory, and report each step. argv_for(private, work) gives its command
     line and writes any file it needs into the private directory, which the
     harness does not work in."""
-    name = HARNESS_LOGINS[harness][0]
+    name = _title(harness)
     heading(f"vllm-sr connect {harness} --check")
     echo(
         f"Runs {name} once on a tiny task through the gateway. This spends a few"
@@ -1395,9 +1467,171 @@ def _launch(
     raise click.exceptions.Exit(code)
 
 
+def _launch_with(
+    harness, argv_for, doc, gateway, model, token, notes, dry_run, overlay, home
+) -> None:
+    """Probe the gateway, then run the harness through it in this directory, with
+    overlay over this environment carrying what its settings would, record the
+    session, and exit with its status. argv_for(private) gives the command line,
+    writing any file it names into a private directory that is removed when the
+    harness exits. Nothing of the harness's own is written."""
+    heading(f"vllm-sr connect {harness} --launch")
+    _check_router(harness, doc, model)
+    for note in notes:
+        echo(note)
+    with tempfile.TemporaryDirectory(prefix="vllm-sr-launch-") as private:
+        argv = argv_for(Path(private))
+        found = shutil.which(argv[0])
+        if found is None:
+            raise click.ClickException(f"{argv[0]} is not on PATH.")
+        echo(f"Starts: {shlex.join(argv)}")
+        if dry_run:
+            echo("Dry run: nothing was started.")
+            raise click.exceptions.Exit(0)
+        _probe_or_say_why(gateway, harness, model, token, doc, written=False)
+        session_id = overlay.get(hs.SESSION_ENV) or hs.session_id()
+        env = {**os.environ, **overlay, hs.SESSION_ENV: session_id}
+        where = hs.Workspace(Path.cwd())
+        try:
+            session = hs.record(session_id, harness, where, home, gateway, model)
+        except (OSError, ValueError) as exc:
+            raise click.ClickException(f"{exc}, so {argv[0]} was not started.") from exc
+        heading(f"Session {session_id}")
+        _aligned(hs.rows(session))
+        child = subprocess.Popen([found, *argv[1:]], cwd=where.path, env=env)
+
+        # as _launch: Ctrl-C belongs to the harness, a stop reaches it through
+        # this process, which outlives it to remove the private directory
+        def forward(signum, _frame):
+            child.send_signal(signum)
+
+        handlers = {signal.SIGINT: signal.SIG_IGN, signal.SIGHUP: forward}
+        handlers[signal.SIGTERM] = forward
+        previous = {signum: signal.signal(signum, h) for signum, h in handlers.items()}
+        try:
+            code = child.wait()
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+    raise click.exceptions.Exit(code)
+
+
+def _from_running_router(router_config: Path, base_url: str | None) -> bool:
+    """Whether connect reads the configuration from the local Router that runs
+    now: no --base-url, and no --config given or found here."""
+    given = click.get_current_context().get_parameter_source("router_config")
+    explicit = given not in (None, click.core.ParameterSource.DEFAULT)
+    return not base_url and not explicit and not router_config.is_file()
+
+
+def _running_router() -> tuple[str, dict]:
+    """The local Router's gateway and the configuration it serves now, read
+    through its management API as vllm-sr config get reads it."""
+    client = RouterManagementClient(timeout=10)
+    try:
+        doc = client.get_config().payload
+    except RouterManagementError as exc:
+        raise click.ClickException(
+            f"There is no config.yaml here, and no local Router answers ({exc})."
+            " Start one with vllm-sr serve --recipe <ID or link>, bind its models in"
+            " the Dashboard, then run this again; or name a configuration with"
+            " --config, or a gateway with --base-url."
+        ) from exc
+    listeners = [
+        one for one in (doc or {}).get("listeners") or [] if isinstance(one, dict)
+    ]
+    if not isinstance(doc, dict) or not listeners:
+        raise click.ClickException(
+            f"The local Router at {client.base_url} serves no listener to connect to."
+        )
+    host, port = _listener_host_port(listeners[0])
+    scheme = "https" if listeners[0].get("tls") else "http"
+    return f"{scheme}://{host}:{port}", doc
+
+
+def _require_ready(gateway, doc, model, token, live, login=False) -> None:
+    """Refuse a Router that cannot serve every decision a request for model can
+    take: one still in setup, a decision with no model bound, and, live, one whose
+    bound models all fail a basic reply now. A decision that answers by itself,
+    as a block does, needs none. Nothing has been written when this refuses."""
+    if doc is None:
+        return
+    dashboard = resolve_runtime_stack().dashboard_url
+    if isinstance(doc.get("setup"), dict):
+        raise click.ClickException(
+            f"The Router at {gateway} is still in setup. Bind each decision's models"
+            f" in the Dashboard ({dashboard}), activate them, then run this again."
+            " Nothing was written."
+        )
+    bindings = rc.decision_bindings(doc, model)
+    unbound = [b.name for b in bindings if not b.models and not b.answers_itself]
+    if unbound:
+        raise click.ClickException(
+            f"{_how_many(unbound, bindings, model)} no model bound: {', '.join(unbound)}."
+            f" Bind {'it' if len(unbound) == 1 else 'them'} in the Dashboard"
+            f" ({dashboard}), or in the configuration, then run this again. Nothing"
+            " was written."
+        )
+    if not live:
+        return
+    if login:
+        echo(
+            "Decisions: not checked one by one, since the gateway answers only on the"
+            " harness's own login."
+        )
+        return
+    needed = [b for b in bindings if not b.answers_itself]
+    replies = rc.model_replies(
+        gateway, sorted({m for b in needed for m in b.models}), token
+    )
+    refused = [r for r in replies.values() if "model_not_allowed" in r.detail]
+    if replies and len(refused) == len(replies):
+        echo(
+            "Decisions: not checked one by one, since the gateway's listener does not"
+            " take a model's own name; the probes below go through the entrypoint."
+        )
+        return
+    dead = [b for b in needed if not any(replies[m].ok for m in b.models)]
+    if dead:
+        lines = [
+            f"- {b.name}: "
+            + "; ".join(
+                f"{m}: {hk.shown(replies[m].detail, [token])}" for m in b.models
+            )
+            for b in dead
+        ]
+        raise click.ClickException(
+            f"{_how_many(dead, bindings, model)} no model that answers now:\n"
+            + "\n".join(lines)
+            + f"\nFix {'its' if len(dead) == 1 else 'their'} models in the Dashboard"
+            f" ({dashboard}), or bind others, then run this again. Nothing was"
+            " written."
+        )
+    which = (
+        f"the one decision {model} can take has"
+        if len(needed) == 1
+        else f"each of the {len(needed)} decisions {model} can take has"
+    )
+    success(f"Decisions: {which} a model that answers.")
+
+
+def _how_many(some: list, bindings: list, model: str) -> str:
+    """How many of the decisions model can take some holds, as a sentence's
+    subject and verb: "2 of the 21 decisions vllm-sr/auto can take have"."""
+    if len(some) == len(bindings) == 1:
+        return f"The one decision {model} can take has"
+    if len(some) == len(bindings):
+        return f"All {len(some)} decisions {model} can take have"
+    verb = "has" if len(some) == 1 else "have"
+    return f"{len(some)} of the {len(bindings)} decisions {model} can take {verb}"
+
+
 def _gateway(router_config: Path, base_url: str | None) -> tuple[str, dict | None]:
     """The gateway's origin, from --base-url or the configuration's first listener,
-    and the configuration when there is one to check."""
+    and the configuration when there is one to check: the file, or, with none here
+    and no --config, the one the local Router serves now."""
+    if _from_running_router(router_config, base_url):
+        return _running_router()
     doc = None
     if router_config.is_file():
         try:
@@ -1804,7 +2038,7 @@ def _caller_login(harness: str, doc: dict | None, model: str, **called) -> bool:
     (Codex's review_model and memory_model). A gateway that presents another
     provider's login for one of them refuses every call to it, so nothing is
     written for it."""
-    name, own = HARNESS_LOGINS[harness]
+    name, own = _title(harness), _own_login(harness)
     login = False
     for setting, entrypoint in {None: model, **called}.items():
         provider = rc.caller_provider(doc, entrypoint) if entrypoint else None
@@ -1813,11 +2047,15 @@ def _caller_login(harness: str, doc: dict | None, model: str, **called) -> bool:
                 f" for {entrypoint}, the {setting} of {model}," if setting else ","
             )
             calls = "every call to it" if setting else "every call"
+            sends, fix = (
+                (f"sends its {own} login", f"whose caller backends name {own}")
+                if own
+                else ("sends no login of its own", "that takes a key")
+            )
             raise click.ClickException(
                 f"The gateway presents each client's own {provider} login upstream"
-                f"{reached} and {name} sends its {own} login, so {calls} would be"
-                f" refused. Point {name} at a gateway whose caller backends name"
-                f" {own}."
+                f"{reached} and {name} {sends}, so {calls} would be refused. Point"
+                f" {name} at a gateway {fix}. Nothing was written."
             )
         login = login or provider == own
     return login
@@ -1826,7 +2064,7 @@ def _caller_login(harness: str, doc: dict | None, model: str, **called) -> bool:
 def _probe_or_say_why(gateway, harness, model, token, doc, written=True) -> None:
     if rc.caller_provider(doc, model) is not None:
         echo(
-            f"Not probed: the gateway answers only on the login {HARNESS_LOGINS[harness][0]}"
+            f"Not probed: the gateway answers only on the login {_title(harness)}"
             " itself sends, which this command does not hold."
         )
         return

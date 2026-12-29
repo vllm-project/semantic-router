@@ -54,13 +54,15 @@ func TestSkippedQuestionsSayWhyEachRuleWasNotAsked(t *testing.T) {
 		name     string
 		read     map[string]string
 		toolTurn bool
+		signals  map[string]bool
 		want     map[string]string
 	}{
-		{"asked", nil, false, map[string]string{"spare": QuestionNotNeeded}},
-		{"nothing to read", map[string]string{"deep": QuestionNoInput}, false, map[string]string{"deep": QuestionNoInput, "spare": QuestionNotNeeded}},
-		{"held tool turn", nil, true, map[string]string{"hard": QuestionToolTurn, "deep": QuestionToolTurn, "spare": QuestionNotNeeded}},
+		{"asked", nil, false, nil, map[string]string{"spare": QuestionNotNeeded}},
+		{"nothing to read", map[string]string{"deep": QuestionNoInput}, false, nil, map[string]string{"deep": QuestionNoInput, "spare": QuestionNotNeeded}},
+		{"held tool turn", nil, true, nil, map[string]string{"hard": QuestionToolTurn, "deep": QuestionToolTurn, "spare": QuestionNotNeeded}},
+		{"held tool turn whose response guard reads one", nil, true, map[string]bool{"systemone:hard": true}, map[string]string{"deep": QuestionToolTurn, "spare": QuestionNotNeeded}},
 	} {
-		if got := classifier.SkippedQuestions(tc.read, tc.toolTurn); !maps.Equal(got, tc.want) {
+		if got := classifier.SkippedQuestions(tc.read, tc.toolTurn, tc.signals); !maps.Equal(got, tc.want) {
 			t.Errorf("%s: skipped questions = %v, want %v", tc.name, got, tc.want)
 		}
 	}

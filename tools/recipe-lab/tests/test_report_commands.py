@@ -7,10 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-import test_speed_draft as speed
+import test_recipe_draft as draft
 import yaml
 from recipe_lab import cli, loop
-from recipe_lab.authoring import speed_draft
+from recipe_lab.authoring import recipe_draft
 from recipe_lab.core.loop_evidence import digest
 from recipe_lab.eval import srbench
 from recipe_lab.report import report_delivery
@@ -33,19 +33,10 @@ def _awaiting_receipt(run_id):
 
 def test_draft_publishes_report_with_validated_package(tmp_path, monkeypatch, capsys):
     providers_path = tmp_path / "providers.yaml"
-    providers_path.write_text(yaml.safe_dump(speed.providers()), encoding="utf-8")
+    providers_path.write_text(yaml.safe_dump(draft.providers()), encoding="utf-8")
     output = tmp_path / "package"
 
     def native(argv):
-        if "export" in argv:
-            folder = Path(argv[argv.index("--output-dir") + 1])
-            folder.mkdir()
-            (folder / "config.yaml").write_text("version: v0.5\n", encoding="utf-8")
-            return json.dumps({"catalog_version": "fixture", "sha256": "a" * 64})
-        if "init" in argv:
-            path = Path(argv[argv.index("--output") + 1])
-            path.write_text(yaml.safe_dump(speed.compiled()), encoding="utf-8")
-            return json.dumps({"valid": True, "catalog_version": "fixture"})
         if "-validate-config" in argv:
             return '{"valid":true}'
         if "--version" in argv:
@@ -53,18 +44,17 @@ def test_draft_publishes_report_with_validated_package(tmp_path, monkeypatch, ca
         assert "validate" in argv
         return ""
 
-    monkeypatch.setattr(speed_draft, "_run", native)
+    monkeypatch.setattr(recipe_draft, "_run", native)
     cli.main(
         [
             "draft",
             "--providers",
             str(providers_path),
-            "--strong",
-            speed.STRONG,
-            "--fast",
-            speed.FAST,
+            "--recipe",
+            draft.RECIPE,
+            *[item for bind in draft.BINDS for item in ("--bind", bind)],
             "--public-model",
-            speed.PUBLIC,
+            draft.PUBLIC,
             "--out",
             str(output),
             "--vllm-sr",

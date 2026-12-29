@@ -1,0 +1,71 @@
+# The vela3.1-fast decision model: an Engine-mode recipe, and a routing recipe's decision model. Its facts (revision,
+# parameters, device memory, question types, modalities, spans) come from the runtime catalog when the recipes
+# build (recipes/tools/build.py facts); this file holds the serving and verification only. See recipes/SCHEMA.md.
+provider:
+  id: vllm-sr
+  name: vLLM Semantic Router
+  logo: website/static/img/vllm-sr-mark.svg
+  homepage: https://vllm-sr.ai
+meta:
+  title: vela3.1-fast
+  slug: vela3.1-fast
+  provider: vLLM Semantic Router
+  description: 'The Vela 3.1 release of vela3-fast: the same router questions and spans with new weights, and described yes/no
+    questions such as "can wait" or "needs immediate action". The routing recipes'' default decision model on a CPU. The Router''s
+    built-in yes/no signals have no calibrated thresholds for it yet.'
+  date_added: '2026-11-02'
+  date_updated: '2026-12-21'
+  tasks:
+  - decision
+  hardware:
+    cpu: verified
+    amd: verified
+    nvidia: verified
+model:
+  model_id: vllm-sr/vela3.1-fast
+  family: vela-3
+  install:
+    docker:
+      image: ghcr.io/vllm-project/semantic-router/vllm-sr
+    pip:
+      command: pip install vllm-sr
+serving:
+  cpu:
+    args:
+    - --platform
+    - cpu
+  amd:
+    args:
+    - --platform
+    - rocm
+    device: rocm:0
+    replicas: true
+    validated_on:
+    - mi300x
+  nvidia:
+    args:
+    - --platform
+    - cuda
+    device: cuda:0
+    replicas: true
+    validated_on:
+    - h200
+variants:
+  default:
+    precision: fp32
+records:
+- source: src/model-runtime/docs/records/cpu-vela3.1-fast-routing-recipes.md
+  platforms:
+  - cpu
+  hardware:
+  - cpu
+- source: src/model-runtime/docs/records/cuda-vela3-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - h200
+- source: src/model-runtime/docs/records/rocm-vela3-golden-answers.md
+  platforms:
+  - amd
+  hardware:
+  - mi300x

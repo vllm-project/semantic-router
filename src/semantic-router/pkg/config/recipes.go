@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"strings"
@@ -41,6 +42,9 @@ func (s RoutingStrategy) Validate() error {
 // on RouterConfig. Plugins are the recipe's declared plugins; its decisions
 // carry their effective plugins.
 type RoutingProfile struct {
+	// SessionNamespace, when set, names the session state the recipe shares
+	// with every recipe that has the same one (RoutingRecipe.SessionScope).
+	SessionNamespace      RecipeName
 	CandidateRequirements *CandidateRequirements
 	ModelBindings         map[string]ModelBinding
 	Plugins               []DecisionPlugin
@@ -58,6 +62,9 @@ type RoutingProfile struct {
 	// NoReading is what an instruction the decision model gives no reading
 	// does; nil routes the catch-all decision it matched.
 	NoReading *NoReadingPolicy
+	// OnRefusal is what the recipe's decisions do when a provider refuses
+	// to answer (OnRefusalOf).
+	OnRefusal string
 }
 
 // RoutingRecipe gives an isolated routing profile a stable name and optional
@@ -66,6 +73,16 @@ type RoutingRecipe struct {
 	Name        RecipeName
 	Description string
 	Profile     RoutingProfile
+}
+
+// SessionScope is the name the recipe keeps the state of its sessions under:
+// its session_namespace, which the versions of one recipe share, else its own
+// name. Metrics, Replay and what the Router learns of models go by the name.
+func (recipe *RoutingRecipe) SessionScope() RecipeName {
+	if recipe == nil {
+		return ""
+	}
+	return cmp.Or(recipe.Profile.SessionNamespace, recipe.Name)
 }
 
 // EntrypointMapping binds request-facing virtual model names to a named
@@ -185,6 +202,7 @@ func (c *RouterConfig) DefaultRecipe() *RoutingRecipe {
 	return &RoutingRecipe{
 		Name: c.defaultRecipeName(),
 		Profile: RoutingProfile{
+			SessionNamespace:      c.SessionNamespace,
 			ModelBindings:         cloneModelMap(c.ModelBindings),
 			CandidateRequirements: c.CandidateRequirements.Clone(),
 			Plugins:               copyDecisionPlugins(c.Plugins),
@@ -313,6 +331,7 @@ func (c *RouterConfig) ConfigForRecipe(recipe *RoutingRecipe) *RouterConfig {
 	scoped := *c
 	scoped.RoutingScope = recipe.Name
 	scoped.IntelligentRouting = IntelligentRouting{
+		SessionNamespace:      recipe.Profile.SessionNamespace,
 		ModelBindings:         c.EffectiveModelBindings(recipe.Profile.ModelBindings),
 		CandidateRequirements: recipe.Profile.CandidateRequirements.Clone(),
 		Plugins:               copyDecisionPlugins(recipe.Profile.Plugins),

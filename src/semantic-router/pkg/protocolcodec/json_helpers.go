@@ -462,15 +462,8 @@ func isJSONObject(body []byte, maximumDepth int) bool {
 // duplicate-key and depth rules as a complete object. A complete non-object,
 // trailing data or a syntax error mid-body is malformed, never cut.
 func isTruncatedJSONObject(body []byte, maximumDepth int) bool {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 {
-		return true
-	}
-	if trimmed[0] != '{' {
-		return false
-	}
-	err := llmprotocol.ValidateJSONObject(trimmed, maximumDepth)
-	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+	_, truncated := llmprotocol.TruncatedJSONObject(string(body), maximumDepth)
+	return truncated
 }
 
 var jsonRawMessageType = reflect.TypeOf(json.RawMessage{})
@@ -716,20 +709,6 @@ func optInDeferLoading(
 	appendProviderFieldOmission(diagnostics, policy, source, llmprotocol.LossyFieldToolDeferLoading,
 		"tools are sent in full instead of loading on demand and tool references reach the backend as the tool name")
 	return nil
-}
-
-func hasParticipantNames(request llmprotocol.Request) bool {
-	for _, instruction := range request.Instructions {
-		if instruction.Name != "" {
-			return true
-		}
-	}
-	for _, message := range request.Messages {
-		if message.Name != "" {
-			return true
-		}
-	}
-	return false
 }
 
 func appendProviderFieldOmissions(
