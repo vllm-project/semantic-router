@@ -9,7 +9,7 @@ import (
 // decision's algorithm block configures its own.
 type ModelSelectionConfig struct {
 	// Enabled indicates if model selection is enabled.
-	Enabled bool `yaml:"enabled"`
+	Enabled bool `yaml:"enabled,omitempty"`
 
 	// LookupTables configures persisted lookup tables for session-aware routing.
 	LookupTables LookupTableConfig `yaml:"-"`

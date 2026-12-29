@@ -37,7 +37,7 @@ type CanonicalRouterGlobal struct {
 	ClearRouteCache   bool                     `yaml:"clear_route_cache"`
 	StreamedBody      CanonicalStreamedBody    `yaml:"streamed_body"`
 	SkipProcessing    SkipProcessingConfig     `yaml:"skip_processing"`
-	ModelSelection    ModelSelectionConfig     `yaml:"model_selection"`
+	ModelSelection    CanonicalModelSelection  `yaml:"model_selection"`
 	Learning          RouterLearningConfig     `yaml:"learning,omitempty"`
 	Fallback          *fallback.FallbackPolicy `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 	// AllowLossyTranslation names protocol losses translated with a warning
@@ -78,6 +78,11 @@ type CanonicalStreamedBody struct {
 	Enabled    bool  `yaml:"enabled"`
 	MaxBytes   int64 `yaml:"max_bytes,omitempty"`
 	TimeoutSec int   `yaml:"timeout_sec,omitempty"`
+}
+
+// CanonicalModelSelection keeps an omitted setting distinct from an explicit false.
+type CanonicalModelSelection struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
 }
 
 // CanonicalServiceGlobal groups shared runtime services exposed by the router.
@@ -259,7 +264,9 @@ func applyCanonicalRouterGlobal(cfg *RouterConfig, router CanonicalRouterGlobal)
 	cfg.MaxStreamedBodyBytes = router.StreamedBody.MaxBytes
 	cfg.StreamedBodyTimeoutSec = router.StreamedBody.TimeoutSec
 	cfg.SkipProcessing = router.SkipProcessing
-	cfg.ModelSelection = router.ModelSelection
+	if enabled := router.ModelSelection.Enabled; enabled != nil {
+		cfg.ModelSelection.Enabled = *enabled
+	}
 	cfg.RouterLearning = router.Learning
 	cfg.Fallback = router.Fallback.Clone()
 	cfg.AllowLossyTranslation = router.AllowLossyTranslation

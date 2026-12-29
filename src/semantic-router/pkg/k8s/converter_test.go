@@ -143,6 +143,7 @@ func TestConverterWithTestData(t *testing.T) {
 			validateConfig, err := config.ParseYAMLBytes([]byte(buf.String()))
 			require.NoError(t, err, "Failed runtime parse validation")
 			assert.Equal(t, config.ConfigSourceKubernetes, validateConfig.ConfigSource, "ConfigSource should remain kubernetes")
+			assert.Equal(t, baseRouterConfig.ModelSelection.Enabled, validateConfig.ModelSelection.Enabled, "model_selection.enabled mismatch")
 			assert.Equal(t, pool.Spec.DefaultModel, validateConfig.DefaultModel, "default model mismatch")
 			assert.Len(t, validateConfig.Decisions, len(route.Spec.Decisions), "Decisions count mismatch")
 			assert.Len(t, validateConfig.ModelConfig, len(pool.Spec.Models), "Model catalog count mismatch")

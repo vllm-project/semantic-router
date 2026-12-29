@@ -18,8 +18,8 @@ func defaultCanonicalRouterGlobal() CanonicalRouterGlobal {
 		ConfigSource:      ConfigSourceFile,
 		ListBackendModels: false,
 		ClearRouteCache:   true,
-		ModelSelection: ModelSelectionConfig{
-			Enabled: true,
+		ModelSelection: CanonicalModelSelection{
+			Enabled: canonicalBoolPtr(true),
 		},
 	}
 }

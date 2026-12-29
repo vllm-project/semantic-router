@@ -146,7 +146,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 				TimeoutSec: cfg.StreamedBodyTimeoutSec,
 			},
 			SkipProcessing: cfg.SkipProcessing,
-			ModelSelection: cfg.ModelSelection,
+			ModelSelection: CanonicalModelSelection{Enabled: canonicalBoolPtr(cfg.ModelSelection.Enabled)},
 			Learning:       cfg.RouterLearning,
 			Fallback:       cfg.RoutingDefaults.Fallback.Clone(),
 
