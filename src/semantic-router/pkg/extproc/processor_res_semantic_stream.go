@@ -930,6 +930,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	ctx.InflightToken = 0
 
 	usage := r.takeNeutralResponseUsage(ctx)
+	upstreamUsage := upstreamCallUsage(ctx, usage)
 	// The buffered path records the response's model; the stream reconstructs
 	// the same answer, so the span names the model it observed too. A stream
 	// that never initialised (unsupported source format) still settles here.
@@ -937,7 +938,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	if state := ctx.SemanticStreamState; state != nil {
 		responseModel = state.model
 	}
-	observeUpstreamResponse(ctx, responseModel, usage)
+	observeUpstreamResponse(ctx, responseModel, upstreamUsage)
 	if responseErr == nil {
 		// The stream's answer, or the second call's that replaced it.
 		r.recordReplayUpstream(ctx, semanticResponse)
@@ -970,11 +971,8 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	calibrationPromptTokens := usage.promptTokens
 	if ctx.LooperStreamingActive {
 		calibrationPromptTokens = 0
-		if ctx.SemanticResponse != nil {
-			synthesisUsage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
-			if !synthesisUsage.invalid {
-				calibrationPromptTokens = synthesisUsage.promptTokens
-			}
+		if !upstreamUsage.invalid {
+			calibrationPromptTokens = upstreamUsage.promptTokens
 		}
 	}
 	r.calibrateTokenEstimatorForModel(

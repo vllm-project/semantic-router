@@ -68,6 +68,18 @@ func genAIProviderName(profile *config.ProviderProfile) (attribute.KeyValue, boo
 	return semconv.GenAIProviderNameKey.String(providerID), true
 }
 
+// upstreamCallUsage returns the current provider call's own usage, excluding
+// intermediate Looper calls that takeNeutralResponseUsage adds for request totals.
+func upstreamCallUsage(ctx *RequestContext, settled responseUsageMetrics) responseUsageMetrics {
+	if ctx == nil || !ctx.LooperStreamingActive {
+		return settled
+	}
+	if ctx.SemanticResponse == nil {
+		return invalidResponseTerminalUsage("authoritative_usage_missing")
+	}
+	return responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
+}
+
 // observeUpstreamResponse records what the provider reported. Usage that is
 // missing or not authoritative is left off rather than estimated.
 func observeUpstreamResponse(ctx *RequestContext, responseModel string, usage responseUsageMetrics) {
