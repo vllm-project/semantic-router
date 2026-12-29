@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO_ROOT))
 
 from src.training.model_selection.policy_eval.policy_eval import (
+    SOLVED,
     Table,
     auroc,
     cross_validated_gain,
@@ -304,7 +305,7 @@ class AurocTest(unittest.TestCase):
         table = Table(rows, "cheap", "strong", scores=scores)
         overall, within, pairs = judge_auroc(table)
 
-        fail = table.ok["cheap"] < 0.5
+        fail = table.ok["cheap"] < SOLVED
         self.assertAlmostEqual(
             overall, pairwise_auroc(table.score[fail], table.score[~fail])
         )
