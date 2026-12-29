@@ -49,8 +49,9 @@ global:
   it off to keep the decision's own choice. `vllm-sr connect` asks for one or
   the other.
 - **`tools.defer_loading`:** Claude Code's tool search marks tools for loading
-  on demand; without this loss the Router refuses the first calls of every
-  session. Toward an `openai` backend, also accept `tool_result.is_error`,
+  on demand. An `anthropic` backend gets them so. Without this loss the Router
+  refuses the first calls of a session that goes to any other. Toward an
+  `openai` backend, also accept `tool_result.is_error`,
   `messages[].role` and `content.file`
   ([why](protocol-compatibility#validation-and-failure-behavior)).
 - **WebSearch** goes to a model whose backend runs web search: `anthropic`,

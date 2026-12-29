@@ -2605,7 +2605,8 @@ global:
     # conversation as a short note to a model whose capabilities leave out
     # file_input.
     # tools.defer_loading sends tools that a coding agent marks for tool search
-    # in full, for every backend format.
+    # in full, to every backend but those that take them so, as Anthropic's API
+    # does.
     # reasoning.signature drops the signature an Anthropic backend puts on its
     # thinking, which Chat and Responses clients cannot carry, and the one a
     # Messages client sends back to a Chat or Responses backend. store sends a

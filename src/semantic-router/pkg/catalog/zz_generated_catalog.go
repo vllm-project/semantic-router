@@ -194981,6 +194981,8 @@ const builtInCatalogJSON = `{
         "strategy": "api_key_header"
       },
       "capabilities": [
+        "deferred_tools",
+        "mid_conversation_changes",
         "thinking_block_binding"
       ],
       "category": "model_api",

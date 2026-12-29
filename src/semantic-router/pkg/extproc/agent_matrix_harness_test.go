@@ -32,8 +32,9 @@ type matrixHarness struct {
 	shell, other matrixTool
 	conversation func(*matrixAgent) matrixConversation
 	// reminds says that the harness puts instructions of its own between the
-	// steps of the model.
+	// steps of the model, and late is a tool it can come by in the meantime.
 	reminds bool
+	late    matrixTool
 }
 
 // matrixTool is a tool of a harness and arguments a model writes for it, in an
@@ -73,6 +74,7 @@ var matrixHarnesses = []matrixHarness{
 			`{"limit": 40, "file_path": "/workspace/a \"quoted\" <name> & more.go"}`,
 		},
 		conversation: newClaudeCodeConversation, reminds: true,
+		late: matrixTool{"mcp__docs__search", `{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}`, `{"query": "notes & plans"}`},
 	},
 	{
 		name: "Codex", recording: "codex-cli-0.179.0-session", family: agentmatrix.Responses{}, read: agentmatrix.ReadResponses,
@@ -167,6 +169,22 @@ func (agent *matrixAgent) tools() json.RawMessage {
 		tools = strings.Replace(tools, rest, described, 1)
 	}
 	return json.RawMessage(tools)
+}
+
+// offer adds the harness's late tool, of an MCP server that connects only now.
+// The way is the one Anthropic describes for the beta header that the recorded
+// requests carry, mid-conversation-tool-changes: the tool goes to the end of
+// the request's tools, deferred, and a system message names it. From here on
+// the models call it in place of the shell.
+func (agent *matrixAgent) offer() {
+	tools := strings.TrimSuffix(string(agent.settings["tools"]), "]")
+	agent.settings["tools"] = json.RawMessage(fmt.Sprintf(`%s,{"name":%q,"description":"Searches the docs.","input_schema":%s,"defer_loading":true}]`,
+		tools, agent.late.name, agent.late.schema))
+	history := agent.history.(*claudeCodeConversation)
+	history.messages = append(history.messages, map[string]any{"role": "system", "content": []any{
+		map[string]any{"type": "tool_addition", "tool": map[string]any{"type": "tool_reference", "name": agent.late.name}},
+	}})
+	agent.shell = agent.late
 }
 
 func compactJSON(text string) string { return agentmatrix.Ordered([]byte(text)) }

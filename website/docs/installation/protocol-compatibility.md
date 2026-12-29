@@ -256,7 +256,7 @@ model is never passed over for one (see
 | Token logit bias (`logit_bias`) | Supported | Not forwarded; reported as `dropped` | Not forwarded; reported as `dropped` |
 | Stop sequences | Supported | Not supported | Supported |
 | Native response or conversation state fields | Not supported | Supported | Not supported |
-| Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full |
+| Deferred tool loading (`tools[].defer_loading`) | Not supported; opt-in sends tools in full | Not supported; opt-in sends tools in full | Supported toward an `anthropic` backend; elsewhere opt-in sends tools in full |
 | Anthropic server tools, their result blocks and citations | Not supported | Not supported | Supported toward an `anthropic` or `anthropic-compatible` backend |
 
 This table describes codec representation, not model capability. For example,
@@ -530,27 +530,47 @@ providers:
 
 ### Deferred tool loading
 
-`tools[].defer_loading` asks the provider's tool search to load a tool on
-demand. The Messages format carries it, but the Router's protocol-neutral
-request has no field for it, so the Router rejects it at ingress with
-`unsupported_tools_defer_loading` whatever the backend format, Messages
-included. Claude Code sets it on its first call, retries without it, and then
-sends every tool definition on every call.
+A Messages client can change its request in the middle of a conversation
+without touching its start, which keeps the prompt cache and the model's earlier
+thinking valid:
 
-Listing `tools.defer_loading` in `global.router.allow_lossy_translation` keeps
-tool search on:
+- **`tools[].defer_loading`** declares a tool that the model doesn't see yet. A
+  `tool_reference` in the result of a tool search shows it to the model.
+- **`tool_addition` and `tool_removal`** blocks in a `role: "system"` message
+  offer a tool, by name or with its definition, or take one back.
+- **`clear_at: next_user_message`** ends a system message with the user's next
+  message.
 
-- **Tools in full.** The Router sends each deferred tool in full.
-- **References by name.** A `tool_reference` block in a tool result reaches the
-  backend as the tool's name.
-- **Reported.** `x-vsr-warnings` reports a `dropped` diagnostic for
-  `tools.defer_loading`.
+Claude Code uses the first two for its tool search and for MCP servers that
+connect late.
 
-A `tool_addition` block, which Claude Code puts in a `role: "system"` message
-when a deferred tool becomes available mid-conversation, adds the tool it
-defines to the request's tools, after the declared ones and once per name, on
-every backend format. The system message keeps its other blocks, and a message
-that held nothing else is left out.
+**A backend that takes them** gets them as the client sent them. That is
+`provider: anthropic`. For a gateway in front of Claude, say what it takes in the
+`capabilities` of the model:
+
+- `deferred_tools`: `defer_loading` and `tool_reference`. They need no beta header.
+- `mid_conversation_changes`: those, `tool_addition`, `tool_removal` and `clear_at`.
+  Anthropic refuses the tool changes without their beta header, so the gateway has
+  to pass on the client's `anthropic-beta`.
+
+**Any other backend** gets the tools the model can call at that point, each in
+full: tools added in the conversation behind the declared ones, a new definition
+in place of an earlier one, removed tools not at all. Sending deferred tools in
+full costs the context that deferring saves, so it needs the operator's consent:
+
+- **Without it,** the Router rejects a request with `defer_loading` with
+  `unsupported_tools_defer_loading`. If no model of the configuration takes
+  deferred tools, it does so before routing. Claude Code then retries without
+  the field and sends every tool definition on every call.
+- **With `tools.defer_loading` in `global.router.allow_lossy_translation`,** tool
+  search stays on. A `tool_reference` reaches the backend as the tool's name, and
+  `x-vsr-warnings` reports a `dropped` diagnostic for `tools.defer_loading`.
+
+A backend that can't end a system message keeps it in force, and
+`x-vsr-warnings` reports an `approximated` diagnostic for
+`messages[].clear_at`.
+
+A Responses client's `defer_loading` always needs the opt-in.
 
 ### Thinking whose prefix changed
 
