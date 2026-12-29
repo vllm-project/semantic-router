@@ -277,6 +277,7 @@ def test_a_full_graph_cache_admits_only_its_captured_shapes():
     """A shape the cache can neither replay nor capture is not admitted, so callers do not pad toward it."""
     accelerator, device = _device()
     fused = build(qwen3_5(4, 1024, 16, 8), 7, False, accelerator, device)
+    _skip_without_gated_delta_prep(fused.kernels)
     fast.install_fused(fused)
     graphs = fast.Graphs(fused, fast.Masks(), max_graphs=1)
     torch_device = accelerator.torch_device(device)

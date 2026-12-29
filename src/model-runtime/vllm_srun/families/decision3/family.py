@@ -1171,6 +1171,10 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         ends = torch.tensor(list(itertools.accumulate(len(item.ids) for item in items)))
         return ids, ends - 1
 
+    def _gate(self, items: list[Item]) -> AdapterGate | None:
+        """The gated adapters a text pass of ``items`` runs."""
+        return None
+
     def _padded(
         self, items: list[Item], bucket: int = 1
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -1178,7 +1182,7 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         rows = len(items)
         bucketed = -(-width // bucket) * bucket
         if bucketed != width and self.engine_model.replays_shape(
-            rows, bucketed, padded=True
+            rows, bucketed, True, self._gate(items)
         ):
             width = bucketed
         ids = torch.full((rows, width), self.pad_id, dtype=torch.long)

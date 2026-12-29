@@ -12,6 +12,10 @@ cache is full, only shapes it already holds are padded, so no forward pays for
 padding it cannot replay. Exact forwards, media passes and larger forwards are
 unchanged.
 
+Rows with a gated adapter (the router questions of vela3-lite, vela3-mini and
+vela3-flash) have graphs of their own, so the cache is asked with the pass's
+adapters.
+
 - **Date:** 2026-10-13 (bucket size), 2026-12-17 (serving).
 - **Device:** one AMD Instinct MI300X (gfx942), PyTorch 2.13.0 for ROCm,
   Triton 3.8.0, FLA 0.5.2 and causal-conv1d 1.7.0 built for gfx942.
@@ -64,3 +68,20 @@ changed 5 of 1,800 decisions (domain 1, reasoning 2, difficulty 2; largest
 probability change 0.013). Right padding was not better (4 of 1,800 at 32
 tokens, 8 of 1,800 unbucketed), so rows stay left-padded as the released
 runtime pads them.
+
+## Gated rows on a full cache
+
+Until 2026-12-29 the cache was asked without the adapters, so once it was full
+no gated shape was admitted, captured or not. 288 public requests with two
+router questions and one other, sent four at a time, ten passes in a new order
+each, on one MI300X with `vllm-sr/vela3-mini` at `bbc0206e`
+(`vllm/vllm-openai-rocm:v0.34.0`, PyTorch 2.13.0, ROCm 10.0.0, FLA 0.5.2, no
+gated-delta prep kernel). The cache filled in the fourth pass, at 106
+to 120 graphs and its 4 GiB. Passes 5 to 10, two runs each:
+
+| Cache asked | Forwards replayed per pass | Requests per second |
+| --- | --- | --- |
+| without the adapters | 3 to 11 of about 150 | 14.8 to 15.8 |
+| with them | 67 to 100 of about 135 | 16.6 to 17.3 |
+
+At 16 concurrent both ran at about 20 requests per second.
