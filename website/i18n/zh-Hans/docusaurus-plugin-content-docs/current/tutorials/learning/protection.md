@@ -69,6 +69,8 @@ global:
 - **使用 `session`**：一个模型选择应在多次用户发起的运行中保持不变。仅仅是决策或对话发生变化，不会释放一个仍合格的当前模型；空闲超时、绕过、候选被排除、符合条件的救援或显式释放才可以。
 - **两种范围**都不能把之前的模型保留在已准入的候选集合之外。
 
+会话的状态属于路由它的配方。各有名称的多个配方版本，可以通过 [`session_namespace`](../global/recipes#keep-sessions-across-versions) 共享这些状态。
+
 如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。对话中途改写历史的客户端会改变这个开头；如果改写后的请求延续了该 session 的某个工具循环，对话仍保留原来的键（见[在工具轮次保持决策](#hold-the-decision-on-tool-turns)）。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，携带完整对话的请求（带有 `store: false` 且没有 `previous_response_id`，Codex 就是这样发送的）以这两种方式之一命名。延续存储状态的请求按其谱系的根命名：即 `store: true` 请求创建的响应，它的每个 `previous_response_id` 延续请求都会把该响应读回为其链路的第一个响应。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
 
 ### 委派子代理的 Agent {#agents-that-delegate-to-subagents}
@@ -216,7 +218,7 @@ global:
 - **只有对工作本身的编辑才算。** 新建分支或目录、复制、移动和提交都不算。测试、日志、临时文件（位于 `/tmp` 或 `$TMPDIR`，或名称中带有 `tmp`、`scratch`、`probe`、`repro` 或 `debug`），以及由同一条命令写出并运行的脚本也不算：模型在修改代码之前，常常先这样试探代码的行为。因此，只编写测试的循环，或项目位于 `/tmp` 的循环，会保持不动。命令行上的 Python 或 Node 脚本写明了所写的文件时（`python3 - <<EOF ... open('a.py', 'w') ... EOF`）算作编辑。
 - **每个方向最多换一次。** 循环会留在 `handoff` 的模型上，直到指令结束。如果在那里连续有 `return_after_failures` 个工具结果或测试运行失败，循环会回到该指令最初选中的模型，并一直留在那里。循环不会来回切换，因为每次更换都要让下一个提供商重新读取整个提示。
 - **下一条指令从最初选中的模型开始**，因此 `keep`、`up` 或新的决策都从它出发，与故障转移之后相同。
-- **以下情况保持不动：** `handoff` 的模型无法处理该请求；对话带有只有原模型才能读取的提供商状态（提供商的 `previous_response_id`）；或回退、拒答已经移动过该循环。在阶梯（`retention.move`）上，循环已经处于 `handoff` 的梯级或更低时也保持不动。
+- **以下情况保持不动：** `handoff` 的模型无法处理该请求，包括其上下文窗口在输入之外容纳不下请求的输出上限；对话带有只有原模型才能读取的提供商状态（提供商的 `previous_response_id`）；或回退、拒答已经移动过该循环。之后某一轮只要该模型能够处理，就会交接。在阶梯（`retention.move`）上，循环已经处于 `handoff` 的梯级或更低时也保持不动。
 - **选择便宜得多的模型。** 更换的代价是把提示写入新模型的缓存一次。只比原模型便宜一点的模型很少能赚回这笔开销；便宜许多倍的模型几个轮次就能赚回。
 - **可追踪。** 交出循环的那一轮，阶梯移动为 `handoff`，防护原因为 `planned_handoff`；退回的那一轮分别为 `return` 和 `handoff_return`。两者之间的轮次是被保持的轮次（`hold`）。
 

@@ -183,7 +183,7 @@ func (r *OpenAIRouter) policyStep(ref config.ModelRef) sessionpolicy.Step {
 		Model: ref.Model, Effort: ref.ReasoningEffort, Rung: ref.Rung, Vendor: r.Config.GetModelAPIFormat(ref.Model),
 		CacheTTL: r.providerCacheTTL(ref.Model),
 		Prices: sessionpolicy.Prices{
-			Input: pricing.PromptPer1M / 1e6, CacheRead: pricing.CachedInputPer1M / 1e6,
+			Input: pricing.PromptPer1M / 1e6, CacheRead: pricing.EffectiveCachedInputPer1M() / 1e6,
 			CacheWrite: write / 1e6, Output: pricing.CompletionPer1M / 1e6,
 		},
 	}

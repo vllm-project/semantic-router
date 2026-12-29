@@ -124,7 +124,7 @@ func (r *OpenAIRouter) heldToolTurn(
 	if !anyTurn && !conversationFactsIndicateActiveToolLoop(facts) {
 		return toolTurnHold{}, false
 	}
-	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey))
+	snapshot, ok := routerSessionSnapshotForKey(ctx, sessionStateKey(ctx, identity.memoryKey))
 	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1 && !ctx.answersInstruction(snapshot.DecisionTurn) && !ctx.toolLoopAnswersHarnessTurn()) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
 		snapshot.UserID != extractUserID(ctx) {
 		return toolTurnHold{}, false
@@ -137,7 +137,7 @@ func (r *OpenAIRouter) heldToolTurn(
 		return toolTurnHold{}, false
 	}
 	hold.continuation, hold.harness = continuation, harness && !continuation
-	owner := config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	owner := sessionStateKey(ctx, identity.memoryKey)
 	hold.refusal = r.heldAfterRefusal(ctx, owner, hold.candidate)
 	r.planHandoff(ctx, owner, facts, &hold)
 	return hold, true
@@ -148,7 +148,7 @@ func (r *OpenAIRouter) heldToolTurn(
 // model in apply or bypass mode, lists the candidate's model and the
 // candidate can serve the request.
 func (r *OpenAIRouter) holdOnSnapshot(ctx *RequestContext, decisionKey string, candidate config.ModelRef, candidates []config.Decision) (toolTurnHold, bool) {
-	listed := decisionWithStateKey(ctx.Routing.RecipeName(), decisionKey, candidates)
+	listed := decisionWithStateKey(ctx.Routing.SessionScope(), decisionKey, candidates)
 	if listed == nil || listed.Adaptations.ProtectionMode() == config.DecisionAdaptationModeObserve ||
 		listed.GetFastResponseConfig() != nil || listed.Action != nil || r.shouldUseLooper(listed) {
 		return toolTurnHold{}, false

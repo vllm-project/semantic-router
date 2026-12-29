@@ -298,7 +298,7 @@ func (s *SessionAwareSelector) decisionDriftDetected(selCtx *SelectionContext, s
 	if selCtx.DecisionName == "" || session.LastDecisionName == "" {
 		return false
 	}
-	return selCtx.ScopedRoutingName(selCtx.DecisionName) != session.LastDecisionName
+	return selCtx.SessionDecisionKey() != session.LastDecisionName
 }
 
 func (s *SessionAwareSelector) selectBase(ctx context.Context, selCtx *SelectionContext) (*SelectionResult, error) {
