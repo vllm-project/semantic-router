@@ -71,14 +71,6 @@ func jsonStringIn(value json.RawMessage, allowed ...string) bool {
 
 // jsonNumberIsZero reports whether value is the JSON number zero.
 func jsonNumberIsZero(value json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(value)
-	if len(trimmed) == 0 || (trimmed[0] != '-' && (trimmed[0] < '0' || trimmed[0] > '9')) {
-		return false
-	}
-	var number json.Number
-	if json.Unmarshal(trimmed, &number) != nil {
-		return false
-	}
-	parsed, err := number.Float64()
-	return err == nil && parsed == 0
+	var number *float64
+	return json.Unmarshal(value, &number) == nil && number != nil && *number == 0
 }
