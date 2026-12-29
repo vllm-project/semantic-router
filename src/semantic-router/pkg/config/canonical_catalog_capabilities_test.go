@@ -321,7 +321,7 @@ providers:
 recipes:
   - name: default
 `
-	if _, err := ParseYAMLBytes([]byte(strings.Replace(document, "CLIENT", "fax", 1))); err == nil || !strings.Contains(err.Error(), `providers.models[model].sealed_reasoning: "fax" is none of messages, chat`) {
+	if _, err := ParseYAMLBytes([]byte(strings.Replace(document, "CLIENT", "fax", 1))); err == nil || !strings.Contains(err.Error(), `providers.models[model].sealed_reasoning: "fax" is none of messages, chat, responses`) {
 		t.Errorf("an unknown client: %v", err)
 	}
 	cfg, err := ParseYAMLBytes([]byte(strings.Replace(document, "CLIENT", "messages", 1)))

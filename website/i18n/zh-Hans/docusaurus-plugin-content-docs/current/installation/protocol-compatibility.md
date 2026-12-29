@@ -608,7 +608,7 @@ messages[1].content[0].signature: the selected model cannot accept signed thinki
 
 ### 由客户端携带的推理 {#reasoning-that-the-client-carries}
 
-GPT 和 Claude 希望在同一轮进行期间拿回自己的推理。没有它，模型在工具循环的每一步都要从头想起。OpenAI 以加密形式给出推理，Anthropic 则附上签名，两者都只有自己的 API 有放置它的位置。因此 GPT 上的 Claude Code 会话拿不到它，这两种模型上的 OpenCode 会话也拿不到。在模型上设置 `sealed_reasoning` 后，由客户端携带它：
+模型希望在同一轮进行期间拿回自己的推理。没有它，模型在工具循环的每一步都要从头想起。OpenAI 以加密形式给出推理，Anthropic 则附上签名，两者都只有自己的 API 有放置它的位置；Codex 只发回加密的推理。因此以下会话拿不到它：GPT 上的 Claude Code、GPT 或 Claude 上的 OpenCode、Claude 或开放模型上的 Codex。在模型上设置 `sealed_reasoning` 后，由客户端携带它：
 
 ```yaml
 providers:
@@ -620,20 +620,27 @@ providers:
         - provider: openai
     - name: claude-sonnet-5-6
       api_format: messages
-      sealed_reasoning: [chat]
+      sealed_reasoning: [chat, responses]
       backend_refs:
         - provider: anthropic
+    - name: deepseek-v4-pro
+      api_format: openai
+      sealed_reasoning: [responses]
+      backend_refs:
+        - provider: deepseek
 ```
 
 | 值 | 客户端 | 携带位置 | 适用模型 |
 | --- | --- | --- | --- |
 | `messages` | Claude Code，以及其他请求 thinking 的客户端 | thinking 块的签名 | GPT |
 | `chat` | OpenCode 2、Pi，以及其他会按 OpenRouter 的要求发回 `reasoning_details` 的客户端 | `reasoning_details` 中格式为 `vsr1` 的一项 | GPT 或 Claude |
+| `responses` | Codex，以及其他请求 `reasoning.encrypted_content` 的客户端 | 推理项的 `encrypted_content` | Claude 或开放模型 |
 
 - **如何携带：** 客户端原样发回这个字段。在下一个请求中，模型会在原来的位置重新得到自己的推理，例如在它所引出的调用之前。Router 自身不保留任何内容。
 - **适用对象：** GPT 必须接受加密推理：OpenAI 自己的端点接受，网关后面则是列出 [`reasoning_continuity`](#codex-cli) 的模型。每个 Chat 客户端都会收到这一项，不认识该字段的客户端会忽略它。
 - **会话转到其他模型时，** 推理的文字照旧一起发送，封装的部分不会发送，任何提供方都不会收到它。会话回到原来的模型时，它会再次读到这些推理。
-- **代价：** 客户端每次请求都会带上它。对 GPT，较长推理的每个 token 约 18 字节；对 Claude 约 3 字节。一个回答中超出 1 MB 的部分不会被封装；对 Messages 客户端，超过 64 KB 的项也不会。
+- **代价：** 客户端每次请求都会带上它。对 GPT，较长推理的每个 token 约 18 字节；对 Claude 约 3 字节；对开放模型则是推理的文字本身。一个回答中超出 1 MB 的部分不会被封装；对 Messages 客户端，超过 64 KB 的项也不会。
+- **设置了 `responses` 的 Codex 会话无法转到 OpenAI 自身继续。** OpenAI 会拒绝不属于自己的加密内容，而 Codex 不会去掉它。没有这项设置时，只用过 Claude 或开放模型的会话可以转过去。
 - **启用之前，** 请先更新共用这些会话的每个 Router。旧版本会把封装的内容当作提供方自己的，并可能把它发给提供方。
 
 提供方可能失去读取它的密钥，例如网关更换了账号。此时会话会[去掉旧的推理](#encrypted-reasoning-a-backend-cant-read)继续进行。
@@ -838,7 +845,7 @@ Codex CLI 使用 Responses 端点，并发送多个兼容性字段。Router 的�
 | 字段 | Router 的行为 |
 | --- | --- |
 | `prompt_cache_key` | 转发给 `openai` 和 `responses` 后端。路由到 `anthropic` 后端时会省略它并报告 `dropped`，因为 Messages 没有对应字段。决策的 `request_params.blocked_params` 可以在派发之前移除它。 |
-| `include: ["reasoning.encrypted_content"]` | 转发给 OpenAI 托管的 Responses 目标。Responses 客户端在推理条目上（包括只有密文的条目）原样收到 `encrypted_content`。其他 `include` 值仍不受支持。 |
+| `include: ["reasoning.encrypted_content"]` | 转发给 OpenAI 托管的 Responses 目标。Responses 客户端在推理条目上（包括只有密文的条目）原样收到 `encrypted_content`。对其他设置了 `sealed_reasoning: [responses]` 的模型，[由 Router 填写](#reasoning-that-the-client-carries)。其他 `include` 值仍不受支持。 |
 | `client_metadata` | 接受但不转发，因为它携带的是 Codex 遥测数据，而不是模型输入。 |
 | `input[].internal_chat_message_metadata_passthrough` | 接受但不转发。Codex CLI 0.163 把它附加到每条输入消息上，以记录该消息携带了哪些指令；它是客户端元数据，而不是模型输入。 |
 | `text.verbosity` | 转发给 `responses` 后端，对 `openai` Chat 后端映射为 `verbosity`，对 `anthropic` Messages 后端报告为 `dropped`。只接受 `low`、`medium` 和 `high`。 |

@@ -58,12 +58,12 @@ func reasoningSignature(content llmprotocol.Content) string {
 	}
 	detail := content.ReasoningDetail
 	switch {
-	case detail == nil || llmprotocol.IsResponsesReasoning(detail):
-		return ""
-	case llmprotocol.IsSealedReasoning(detail):
+	case isSealedDetail(content):
 		if thought, _ := openThought(detail.Data.Value, ""); thought != nil {
 			return thought.Signature
 		}
+		return ""
+	case detail == nil || llmprotocol.IsResponsesReasoning(detail):
 		return ""
 	case detail.Signature.Value != "":
 		return detail.Signature.Value
