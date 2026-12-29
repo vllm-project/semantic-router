@@ -124,8 +124,8 @@ def _options(
                 type=click.IntRange(min=1),
                 default=None,
                 help="The smallest context window, in tokens, of the models the gateway"
-                " can pick; by default read from the configuration's model cards. Claude"
-                " Code, Codex and Pi then budget with it instead of a window of their own.",
+                " can pick; by default read from the configuration's model cards. The"
+                " harness then budgets with it instead of a window of its own.",
             ),
             theirs(
                 click.option(

@@ -734,8 +734,9 @@ def test_opencode_leaves_a_jsonc_configuration_alone(homes, gateway):
         ("openclaw", "openclaw/openclaw.json", '{"agents": {}}'),
         ("deepseek-harness", "dsh/profiles/web/cordis.patch.yml", DSH_HEADER + "[]\n"),
         ("antigravity", "home/.gemini/config/config.json", "{}\n"),
+        ("copilot-cli", "home/.copilot/vllm-sr.env", "# mine\n"),
     ],
-    ids=["opencode", "openclaw", "deepseek-harness", "antigravity"],
+    ids=["opencode", "openclaw", "deepseek-harness", "antigravity", "copilot-cli"],
 )
 def test_connect_refuses_a_gateway_on_each_clients_own_login(
     harness, path, before, homes, gateway
