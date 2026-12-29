@@ -281,7 +281,7 @@ func TestAnEstimateDoesNotMoveALoop(t *testing.T) {
 				replacing(t, "hold_decision_on_tool_turns: true", "hold_decision_on_tool_turns: "+tc.hold))
 			require.Equal(t, []string{"claude-a"}, agent.instruct(t, "WORK through the report").called)
 			agent.answer([]any{map[string]any{
-				"type": "document", "source": map[string]any{"type": "base64", "media_type": "application/pdf", "data": strings.Repeat("QUJD", 10_000)},
+				"type": "document", "source": map[string]any{"type": "base64", "media_type": "application/pdf", "data": pdfOf(10, 1000)},
 			}})
 			before := len(agent.history)
 			read := agent.send(t)
