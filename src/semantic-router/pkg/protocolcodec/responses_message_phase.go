@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -80,21 +81,26 @@ func hasMessagePhases(request llmprotocol.Request) bool {
 }
 
 // projectMessagePhases drops the labels of a reply's messages on its way to a
-// client format that has none, and reports the loss once.
+// client format that has none, and reports the loss once. It never edits the
+// caller's slices.
 func projectMessagePhases(source, target llmprotocol.WireFormat, response *llmprotocol.Response) llmprotocol.Diagnostics {
 	if target == llmprotocol.OpenAIResponsesV1 {
 		return nil
 	}
-	dropped := false
+	var output []llmprotocol.OutputItem
 	for index := range response.Output {
-		if response.Output[index].Phase != "" {
-			response.Output[index].Phase = ""
-			dropped = true
+		if response.Output[index].Phase == "" {
+			continue
 		}
+		if output == nil {
+			output = slices.Clone(response.Output)
+		}
+		output[index].Phase = ""
 	}
-	if !dropped {
+	if output == nil {
 		return nil
 	}
+	response.Output = output
 	return llmprotocol.Diagnostics{{
 		Source: source, Target: target, Field: "output.phase",
 		Action: llmprotocol.DiagnosticDropped, Reason: messagePhaseDroppedReason,

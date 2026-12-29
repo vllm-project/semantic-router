@@ -193,9 +193,7 @@ func (engine *Engine) EncodeResponse(format llmprotocol.WireFormat, response llm
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope}, err
 	}
-	diagnostics := projectReasoningContinuity(envelope.Format, format, pair.buffered.Capabilities(), &response)
-	diagnostics = appendDiagnostics(diagnostics,
-		projectReasoningSignature(engine.policy, envelope.Format, format, pair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
+	diagnostics := engine.projectResponse(envelope.Format, format, pair.buffered.Capabilities(), &response)
 	if err := llmprotocol.RequireCapabilities(format, pair.buffered.Capabilities(), llmprotocol.RequiredResponseCapabilities(response)); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
@@ -309,22 +307,38 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
-	if !engine.carriesMatchedStopSequence(target) {
-		diagnostics = appendDiagnostics(diagnostics,
-			projectMatchedStopSequence(source, target, &response), engine.policy.Limits.Diagnostics)
-	}
 	diagnostics = appendDiagnostics(diagnostics,
-		projectReasoningContinuity(source, target, targetPair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
-	diagnostics = appendDiagnostics(diagnostics,
-		projectReasoningSignature(engine.policy, source, target, targetPair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
-	diagnostics = appendDiagnostics(diagnostics, projectToolCallNamespaces(source, target, &response), engine.policy.Limits.Diagnostics)
-	diagnostics = appendDiagnostics(diagnostics, projectMessagePhases(source, target, &response), engine.policy.Limits.Diagnostics)
+		engine.projectResponse(source, target, targetPair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(target, targetPair.buffered.Capabilities(), llmprotocol.RequiredResponseCapabilities(response)); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
 	encoded, encodeDiagnostics, translateResponseErr := targetPair.buffered.EncodeResponse(response, envelope, engine.policy)
 	diagnostics = appendDiagnostics(diagnostics, encodeDiagnostics, engine.policy.Limits.Diagnostics)
 	return ResponseResult{Response: response, Envelope: envelope, Body: encoded, Diagnostics: diagnostics}, translateResponseErr
+}
+
+// projectResponse leaves out of a reply what the client's format has no place
+// for, and reports each loss. Every way a reply leaves the Router goes through
+// it: translated, or encoded from one the Router holds, such as a cached one,
+// in one piece or as a stream.
+func (engine *Engine) projectResponse(
+	source, target llmprotocol.WireFormat,
+	capabilities llmprotocol.CapabilitySet,
+	response *llmprotocol.Response,
+) llmprotocol.Diagnostics {
+	var diagnostics llmprotocol.Diagnostics
+	if !engine.carriesMatchedStopSequence(target) {
+		diagnostics = appendDiagnostics(diagnostics, projectMatchedStopSequence(source, target, response), engine.policy.Limits.Diagnostics)
+	}
+	for _, losses := range []llmprotocol.Diagnostics{
+		projectReasoningContinuity(source, target, capabilities, response),
+		projectReasoningSignature(engine.policy, source, target, capabilities, response),
+		projectToolCallNamespaces(source, target, response),
+		projectMessagePhases(source, target, response),
+	} {
+		diagnostics = appendDiagnostics(diagnostics, losses, engine.policy.Limits.Diagnostics)
+	}
+	return diagnostics
 }
 
 // projectMatchedStopSequence drops a matched stop sequence the client format
