@@ -1,7 +1,6 @@
 package extproc
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -64,13 +63,22 @@ type dispatchState struct {
 	diagnostics llmprotocol.Diagnostics
 }
 
+// inFlight is where the request of the call in flight is kept, as it was made for
+// its model.
+func (f *sessionFallback) inFlight() **llmprotocol.Request {
+	if f.current != nil {
+		return &f.current.projectedRequest
+	}
+	return &f.session.ctx.responseGroundingRequest
+}
+
 func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
 	ctx := f.session.ctx
 	// A length refusal changes which model windows are eligible, even when
-	// the status itself is retryable, and one of encrypted reasoning is no
-	// overload. Keep inspecting these bodies.
+	// the status itself is retryable, and one of where the conversation comes
+	// from is no overload. Keep inspecting these bodies.
 	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge ||
-		status == http.StatusServiceUnavailable && sentEncryptedReasoning(ctx) {
+		status == http.StatusServiceUnavailable && (sentEncryptedReasoning(ctx) || sentItemIDs(ctx)) {
 		return false
 	}
 	orch := f.session.router.fallbackOrchestratorForContext(ctx)
@@ -86,11 +94,12 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if outcome.Failure == routing.FailureRefusal {
 		return f.refused(callCtx, outcome), nil
 	}
-	if again := cmp.Or(f.withoutRefusedThinking(outcome), f.withoutRefusedReasoning(outcome)); again != nil {
-		return routing.FallbackStep{Call: again, Again: true}, nil
-	}
-	if again := f.withoutRefusedName(outcome); again != nil {
-		return routing.FallbackStep{Call: again, Again: true}, nil
+	for _, without := range []func(routing.Outcome) *routing.Call{
+		f.withoutRefusedThinking, f.withoutPinningIDs, f.withoutRefusedReasoning, f.withoutRefusedName,
+	} {
+		if again := without(outcome); again != nil {
+			return routing.FallbackStep{Call: again, Again: true}, nil
+		}
 	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current

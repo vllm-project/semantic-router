@@ -3,6 +3,7 @@ package agentmatrix
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,6 +13,9 @@ import (
 // GPT-6 generation, for a client that keeps the conversation itself
 // (store: false).
 type Responses struct {
+	// Pins is a gateway in front of the models that takes a conversation to the
+	// deployment which the ids of its items come from, and has one model there.
+	Pins bool
 	// Older is GPT-5 or a GPT-5 Codex model. It takes an additional_tools item, but
 	// wants a call of such a tool back with the namespace it gave it.
 	Older bool
@@ -61,6 +65,7 @@ type responsesRequest struct {
 	prompt Prompt
 	items  []responsesItem
 	older  bool
+	pins   bool
 	joined map[string]bool // the tools of additional_tools items
 	calls  map[string]bool // the call ids the input has a call for
 	open   []string        // calls without their output
@@ -75,7 +80,7 @@ type responsesItem struct {
 }
 
 func (gpt Responses) read(x *exchange) Prompt {
-	c := &responsesRequest{exchange: x, older: gpt.Older, joined: map[string]bool{}, calls: map[string]bool{}, reasoning: map[string]bool{}}
+	c := &responsesRequest{exchange: x, older: gpt.Older, pins: gpt.Pins, joined: map[string]bool{}, calls: map[string]bool{}, reasoning: map[string]bool{}}
 	c.only("", x.members, "model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls", "max_output_tokens",
 		"max_tool_calls", "metadata", "previous_response_id", "prompt_cache_key", "prompt_cache_options", "prompt_cache_retention",
 		"reasoning", "safety_identifier", "service_tier", "store", "stream", "stream_options", "temperature", "text", "top_logprobs",
@@ -223,6 +228,10 @@ func (c *responsesRequest) identity(item responsesItem) {
 	made := item.kind != "message" || text(item.members["role"]) == "assistant"
 	if prefix := responsesPrefixes[item.kind]; item.id != "" && !strings.HasPrefix(item.id, prefix) {
 		c.refuse("Invalid '%s.id': '%s'. Expected an ID that begins with '%s'.", item.at, item.id, prefix)
+	}
+	if giver := c.session.sealed[item.id].model; c.pins && item.id != "" && giver != "" && giver != c.Model {
+		c.status = http.StatusServiceUnavailable
+		c.refuse("The conversation's pinned deployment is temporarily unavailable. Retry the request.")
 	}
 	if source := c.session.sealed[item.id].id; item.kind != "reasoning" && item.id != "" && source != "" && !c.reasoning[source] {
 		c.refuse("Item '%s' of type '%s' was provided without its required 'reasoning' item: '%s'.", item.id, item.kind, source)
@@ -385,6 +394,7 @@ func (Responses) write(x *exchange) {
 	reasoning := ""
 	if x.Step.Thinking != "" {
 		reasoning = "rs_0" + x.name("rs", 0, 48)
+		x.session.sealed[reasoning] = seal{model: x.Model}
 		state := x.opaque("gAAAAA", 300)
 		x.seal(state, "")
 		summary := []any{}
@@ -399,7 +409,7 @@ func (Responses) write(x *exchange) {
 		output = append(output, item)
 	}
 	own := func(id string) string {
-		x.session.sealed[id] = seal{id: reasoning}
+		x.session.sealed[id] = seal{model: x.Model, id: reasoning}
 		return id
 	}
 	if x.Step.Text != "" {

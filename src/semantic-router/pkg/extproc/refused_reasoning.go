@@ -27,9 +27,10 @@ import (
 // and a sentence, of which a gateway may leave one, and Amazon Bedrock words of its
 // own. A gateway that takes a conversation to the deployment that wrote its
 // reasoning answers a 503 when that isn't there, for good: it isn't overloaded.
+// Most go by the ids of the items (item_ids.go), so those are left out first.
 var unreadableReasoning = map[int]*regexp.Regexp{
 	http.StatusBadRequest:         regexp.MustCompile("invalid_encrypted_content|[Ee]ncrypted content [^\"]*could not be verified|invalid encrypted reasoning"),
-	http.StatusServiceUnavailable: regexp.MustCompile("conversation's pinned deployment"),
+	http.StatusServiceUnavailable: regexp.MustCompile(pinnedElsewhere),
 }
 
 // unreadableProvider is the thinkingRefusal.changed of such a refusal.
@@ -88,8 +89,11 @@ func (r *OpenAIRouter) noteRefusedReasoning(ctx *RequestContext, model string, r
 // noteReasoningRefusal does so when the refusal goes to the client, as
 // noteThinkingRefusal does for a Claude.
 func (r *OpenAIRouter) noteReasoningRefusal(ctx *RequestContext, reply []byte) {
-	if refusesReasoning(ctx.UpstreamStatusCode, reply) {
-		r.noteRefusedReasoning(ctx, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel), ctx.responseGroundingRequest)
+	model := firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)
+	if pinsConversation(ctx.UpstreamStatusCode, reply) && sentItemIDs(ctx) {
+		r.noteForeignIDs(ctx, model, *ctx.responseGroundingRequest)
+	} else if refusesReasoning(ctx.UpstreamStatusCode, reply) {
+		r.noteRefusedReasoning(ctx, model, ctx.responseGroundingRequest)
 	}
 }
 
@@ -119,10 +123,7 @@ func (f *sessionFallback) withoutRefusedReasoning(outcome routing.Outcome) *rout
 		return nil
 	}
 	r, ctx := f.session.router, f.session.ctx
-	request := &ctx.responseGroundingRequest
-	if f.current != nil {
-		request = &f.current.projectedRequest
-	}
+	request := f.inFlight()
 	items := r.noteRefusedReasoning(ctx, f.model(), *request)
 	body := withoutReasoningItems(outcome.Call.Request.Body)
 	if items == 0 || body == nil {

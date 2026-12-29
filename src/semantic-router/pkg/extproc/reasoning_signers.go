@@ -114,16 +114,19 @@ func unsignedPartID(ctx *RequestContext, content llmprotocol.Content) string {
 // recordReasoningSigners remembers model as the signer of the signed reasoning
 // in a reply the session's client receives, and which block of its own came
 // before each. A reply that ends without a signature is remembered by its last
-// part.
+// part, and a Responses client's items by their ids (item_ids.go).
 func (r *OpenAIRouter) recordReasoningSigners(ctx *RequestContext, response *llmprotocol.Response, model string) {
 	record, ok := r.reasoningRecordFor(ctx, model)
 	if !ok || response == nil {
 		return
 	}
-	inView := record.lastInView(ctx)
+	inView, ids := record.lastInView(ctx), recordsItemIDs(ctx)
 	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
 		before, end := inView, ""
 		for _, item := range items {
+			if ids && item.ID != "" {
+				record.put(itemIDKey(item.ID), "")
+			}
 			for _, content := range item.Content {
 				signature := reasoningSignature(content)
 				if signature == "" {

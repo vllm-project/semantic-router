@@ -1,6 +1,7 @@
 package agentmatrix
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -83,6 +84,7 @@ type exchange struct {
 	thinking string
 	bound    preceding
 	replies  int
+	status   int // of a refusal, a 400 without it
 }
 
 func (x *exchange) refuse(format string, args ...any) {
@@ -225,7 +227,7 @@ func (providers *Providers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if session.strict && len(x.Refusals) > 0 {
 		session.requests = append(session.requests, x.Request)
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
+		w.WriteHeader(cmp.Or(x.status, http.StatusBadRequest))
 		_, _ = io.WriteString(w, Encode(map[string]any{"type": "error", "error": map[string]any{"type": "invalid_request_error", "message": x.Refusals[0]}}))
 		return
 	}

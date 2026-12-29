@@ -71,7 +71,7 @@ var matrixBackends = []matrixBackend{
 	},
 	{
 		"gpt", "GPT (Responses)",
-		agentmatrix.Responses{},
+		agentmatrix.Responses{Pins: true},
 		"api_format: responses, reasoning: {family: gpt-6-astra}, reasoning_efforts: [low, medium, high, xhigh, max], " +
 			"capabilities: [chat, tools, reasoning, reasoning_continuity, additional_tools, mid_conversation_effort], sealed_reasoning: [messages]", "openai", true,
 	},
@@ -86,7 +86,7 @@ var matrixBackends = []matrixBackend{
 // session: a model cannot read the reasoning of a sibling either.
 var matrixSiblings = []matrixBackend{
 	{"other-claude", "another Claude", agentmatrix.Claude{}, matrixBackends[0].settings, "anthropic", true},
-	{"other-gpt", "another GPT", agentmatrix.Responses{}, matrixBackends[1].settings, "openai", true},
+	{"other-gpt", "another GPT", agentmatrix.Responses{Pins: true}, matrixBackends[1].settings, "openai", true},
 }
 
 func matrixDocument(address string) string {
