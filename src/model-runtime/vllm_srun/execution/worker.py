@@ -189,11 +189,16 @@ def worker_main(
         for phase in (Phase.DISCOVER, Phase.CONNECT):
             if Frame.decode(recv_frame(sock), replica, rank) != Frame(0, phase):
                 raise ProtocolError("invalid placement handshake")
-            words = backend.discover(replica, rank) if phase == Phase.DISCOVER else ()
-            send_frame(sock, Frame(0, phase, words).encode(replica, rank, reply=True))
+            if phase == Phase.DISCOVER:
+                words = backend.discover(replica, rank)
+                reply = Frame(0, phase, words)
+                send_frame(sock, reply.encode(replica, rank, reply=True))
     open_group = cpu_group if backend is None else backend.open
     loaded: Loaded | None = None
     with open_group(replica, rank, rendezvous, timeout) as group:
+        if backend is not None:
+            # CONNECT acknowledges a usable communicator, including its probe.
+            send_frame(sock, Frame(0, Phase.CONNECT).encode(replica, rank, reply=True))
         output = rank == replica.output_rank
         if isinstance(factory, StagedLoad):
             loaded = factory.activate(sock, replica, rank, group)

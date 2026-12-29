@@ -5,13 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 import torch
-import torch.distributed as dist
 
-from .collectives import CheckedTPGroup
+from .collectives import DeviceTPGroup
 from .topology import Replica
 
 
-class NCCLTPGroup(CheckedTPGroup):
+class NCCLTPGroup(DeviceTPGroup):
     """Results are ready on the calling stream. Workers fence before replying."""
 
     def __init__(
@@ -25,11 +24,3 @@ class NCCLTPGroup(CheckedTPGroup):
             or getattr(group, "bound_device_id", None) not in (None, device)
         ):
             raise ValueError("incompatible NCCL group device")
-
-    def _agree(self, header: torch.Tensor) -> bool:
-        # Only one scalar crosses back to the host. Do not synchronize each
-        # peer separately or copy the input activations through host memory.
-        local = header.to(self._device, non_blocking=True)
-        reports = local.new_empty((self.size * local.numel(),))
-        dist.all_gather_into_tensor(reports, local, group=self._group)
-        return bool(reports.view(self.size, -1).eq(local).all().item())
