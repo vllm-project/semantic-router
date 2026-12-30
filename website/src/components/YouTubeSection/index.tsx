@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import Translate, { translate } from '@docusaurus/Translate'
 import useBaseUrl from '@docusaurus/useBaseUrl'
+import { AV1_MP4 } from '@site/src/components/ArticleMedia'
 import { SectionLabel } from '@site/src/components/site/Chrome'
 import styles from './styles.module.css'
 
@@ -64,6 +65,7 @@ function Film({ title }: { title: string }): JSX.Element {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [started, setStarted] = useState(false)
   const src = useBaseUrl('/videos/vllm-sr-intro/vllm-sr-intro.mp4')
+  const av1 = useBaseUrl('/videos/vllm-sr-intro/vllm-sr-intro.av1.mp4')
   const poster = useBaseUrl('/videos/vllm-sr-intro/vllm-sr-intro-poster.webp')
 
   return (
@@ -84,6 +86,7 @@ function Film({ title }: { title: string }): JSX.Element {
           setStarted(false)
         }}
       >
+        <source src={av1} type={AV1_MP4} />
         <source src={src} type="video/mp4" />
       </video>
       {!started && (

@@ -184613,7 +184613,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic Fable model for demanding reasoning and long-horizon agentic work.",
       "display_name": "Claude Fable 5.2",
@@ -184664,7 +184665,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic Sonnet model combining speed and intelligence for coding, agents, and enterprise work.",
       "display_name": "Claude Sonnet 5.5",
@@ -184715,7 +184717,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic Opus model for long-running agentic coding and knowledge work.",
       "display_name": "Claude Opus 5.5",
@@ -184766,7 +184769,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic Haiku model for high-volume, latency-sensitive work such as classification, routing, extraction, and subagent tasks.",
       "display_name": "Claude Haiku 5.5",
@@ -184817,7 +184821,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic high-capability model with extended context and output limits.",
       "display_name": "Claude Fable 5.1",
@@ -184868,7 +184873,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic frontier model for high-complexity reasoning, software, and agents.",
       "display_name": "Claude Opus 5",
@@ -189607,12 +189613,14 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
         "structured_output",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Multimodal reasoning model for complex software, computer-use, and document tasks.",
       "display_name": "GPT-6.2 Astra",
@@ -189660,12 +189668,14 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
         "structured_output",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "General-purpose model for coding and tool-using agents.",
       "display_name": "GPT-6.2 Sol",
@@ -189713,12 +189723,14 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
         "structured_output",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Efficient model for visual reasoning, computer use, and writing.",
       "display_name": "GPT-6.1 Terra",
@@ -189766,12 +189778,14 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
         "structured_output",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "OpenAI flagship model for complex reasoning, coding, computer use, research, and document creation.",
       "display_name": "GPT-6 Astra",
@@ -189819,6 +189833,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189871,6 +189886,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -189923,6 +189939,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -194983,6 +195000,7 @@ const builtInCatalogJSON = `{
       "capabilities": [
         "deferred_tools",
         "mid_conversation_changes",
+        "mid_conversation_effort",
         "thinking_block_binding"
       ],
       "category": "model_api",
@@ -196883,7 +196901,10 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
       ],
-      "system_messages": "first"
+      "system_messages": "first",
+      "unsupported_capabilities": [
+        "prompt_cache_key"
+      ]
     },
     {
       "auth": {
@@ -196973,6 +196994,9 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "prompt_cache_key"
       ]
     },
     {
@@ -197522,6 +197546,7 @@ const builtInCatalogJSON = `{
         "chat_template_kwargs",
         "developer_role",
         "end_user_id",
+        "participant_names",
         "prompt_cache_retention",
         "request_storage",
         "sampling_logit_bias",
@@ -197729,6 +197754,9 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "prompt_cache_key"
       ]
     },
     {
@@ -197831,6 +197859,10 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "additional_tools",
+        "mid_conversation_effort"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",

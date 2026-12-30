@@ -239,6 +239,20 @@ func formatWarningsReserving(codes []string, others []headers.Item, diagnostics 
 	return strings.Join(members, ", "), included
 }
 
+// appendReplyLosses adds to the request's diagnostics what the client of a
+// reply the Router rendered misses of it. A client that gets the provider's own
+// bytes has all of the reply: what reading it lost stays in ctx.replyLosses,
+// for a guard that has to render the reply after all to write a note into it.
+// One loss is reported once, however many renderings and reads of a stream
+// meet it.
+func appendReplyLosses(ctx *RequestContext, losses llmprotocol.Diagnostics) {
+	for _, diagnostic := range losses {
+		if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
+			ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+		}
+	}
+}
+
 func recordProtocolDiagnostics(ctx *RequestContext, diagnostics llmprotocol.Diagnostics) {
 	if len(diagnostics) == 0 {
 		return

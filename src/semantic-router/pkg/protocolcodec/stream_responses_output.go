@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"encoding/json"
 	"sort"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -63,6 +64,15 @@ func (parts *completedResponsesContent) append(
 		return
 	}
 	parts.reasoningText = append(parts.reasoningText, part)
+}
+
+// reasoning is the text of a reasoning item.
+func (parts *completedResponsesContent) reasoning() string {
+	var text strings.Builder
+	for _, part := range append(parts.reasoningSummary, parts.reasoningText...) {
+		text.WriteString(part.Text)
+	}
+	return text.String()
 }
 
 func marshalCompletedResponsesItem(
@@ -358,7 +368,7 @@ func (encoder *responsesStreamEncoder) Finalize(reason error) ([][]byte, llmprot
 	if err != nil {
 		return nil, nil, err
 	}
-	protocolError := streamFinalizationError(reason, "stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	frame, err := encoder.encodeTransportError(protocolError)
 	return append(frames, frame), nil, err
 }

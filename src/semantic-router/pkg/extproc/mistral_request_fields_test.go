@@ -102,6 +102,21 @@ func TestMistralGetsTheLimitAndTheSeedByItsNames(t *testing.T) {
 	require.NotContains(t, sent, "seed")
 }
 
+// Mistral refuses the name of who speaks. Nobody reads it there, so the reply
+// says that it is lost.
+func TestMistralGetsNoNames(t *testing.T) {
+	sent, warnings := sendToChatProvider(t, "mistral", map[string]json.RawMessage{
+		"model": json.RawMessage(`"chat-model"`),
+		"messages": json.RawMessage(`[{"role":"system","name":"rules","content":"Be brief."},{"role":"user","name":"ana","content":"Hi."},
+			{"role":"assistant","name":"bot","content":"Hello."},{"role":"user","name":"ben","content":"And I?"}]`),
+	})
+	for _, message := range sent["messages"].([]any) {
+		require.NotContains(t, message, "name")
+	}
+	require.Contains(t, warnings, `field="messages[].name"`)
+	require.Equal(t, 1, strings.Count(warnings, "action=dropped"))
+}
+
 // Most agents say that they want nothing stored. That is no loss on a backend
 // that has no word for it, so nobody is warned.
 func TestStoreFalseGoesWithoutAWarning(t *testing.T) {

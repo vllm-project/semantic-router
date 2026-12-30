@@ -335,3 +335,55 @@ func TestResponsesBareReasoningBufferedReply(t *testing.T) {
 		})
 	}
 }
+
+// A stream asks for the encrypted_content of a reasoning item that a backend gave none
+// for, once the item has all its words, and every event with the item has it.
+func TestAStreamFillsInTheEncryptedReasoningOfItsWords(t *testing.T) {
+	chunk := func(delta, finish string) string {
+		return `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"glm","choices":[{"index":0,"delta":` + delta + `,"finish_reason":` + finish + "}]}\n\n"
+	}
+	body := chunk(`{"role":"assistant","reasoning_content":"One "}`, "null") + chunk(`{"reasoning_content":"thought."}`, "null") + chunk(`{"content":"Yes."}`, "null") + chunk(`{}`, `"stop"`) + "data: [DONE]\n\n"
+	for encrypted, want := range map[string]string{"sealed": `"encrypted_content":"sealed"`, "": ""} {
+		var asked []string
+		stream, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, llmprotocol.StreamContext{
+			PublicModel: "glm", EncryptReasoning: func(words string) string { asked = append(asked, words); return encrypted },
+		})
+		require.NoError(t, err)
+		frames, _, _, err := stream.Push([]byte(body))
+		require.NoError(t, err)
+		final, _, _, err := stream.Finalize(nil)
+		require.NoError(t, err)
+		require.Equal(t, []string{"One thought."}, asked)
+		wire := string(joinFrames(append(frames, final...)))
+		if want == "" {
+			require.NotContains(t, wire, "encrypted_content")
+			continue
+		}
+		require.Equal(t, 2, strings.Count(wire, want), "with the item's end and with the response's")
+	}
+}
+
+// A client of another API brings a GPT's items back in one message. Each has its state,
+// and the words with it.
+func TestEachStateHasAnItemOfItsOwn(t *testing.T) {
+	state := func(id string) llmprotocol.Content {
+		text := func(value string) llmprotocol.OptionalString {
+			return llmprotocol.OptionalString{Present: true, Value: value}
+		}
+		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: &llmprotocol.ReasoningDetail{
+			Type: llmprotocol.ReasoningDetailEncrypted, Format: text(llmprotocol.ReasoningFormatResponses), ID: text(id), Data: text("state of " + id),
+		}}
+	}
+	words := llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Text: "One.", Reasoning: llmprotocol.ReasoningScopeSummary}
+	for name, contents := range map[string][]llmprotocol.Content{"words behind": {state("rs_1"), words, state("rs_2")}, "words before": {words, state("rs_1"), state("rs_2")}} {
+		items, err := encodeResponsesMessage(llmprotocol.Message{Role: llmprotocol.RoleAssistant, Content: contents}, "input")
+		require.NoError(t, err)
+		require.Len(t, items, 2, name)
+		for index, id := range []string{"rs_1", "rs_2"} {
+			require.Equal(t, id, items[index].ID, name)
+			require.JSONEq(t, `"state of `+id+`"`, string(items[index].EncryptedContent), name)
+		}
+		require.JSONEq(t, `[{"type":"summary_text","text":"One."}]`, string(items[0].Summary), name)
+		require.JSONEq(t, `[]`, string(items[1].Summary), name)
+	}
+}
