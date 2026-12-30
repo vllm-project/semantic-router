@@ -14,6 +14,7 @@ reasoning_transport: output_config_effort
 capabilities:
 - deferred_tools
 - mid_conversation_changes
+- mid_conversation_effort
 - thinking_block_binding
 default_headers:
   anthropic-version: '2023-06-01'

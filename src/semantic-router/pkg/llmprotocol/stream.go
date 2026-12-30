@@ -82,6 +82,9 @@ type StreamContext struct {
 	// tokens, which an encoder that reports input usage before the provider
 	// does reports instead, as Messages message_start does. 0 reports none.
 	EstimatedInputTokens int64
+	// EncryptReasoning gives a Responses client the encrypted_content of a
+	// reasoning item that has words alone. It may return "".
+	EncryptReasoning func(words string) string
 }
 
 type StreamDecoder interface {

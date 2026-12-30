@@ -61,7 +61,7 @@ func (engine *Engine) ValidateNativeChatStream(body []byte) (llmprotocol.Diagnos
 		for _, field := range unknownFields {
 			if !reported[field] {
 				reported[field] = true
-				appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIChatV1, field, unknownUpstreamFieldReason)
+				appendUnknownFieldDiagnostic(&diagnostics, policy, llmprotocol.OpenAIChatV1, field)
 			}
 		}
 		if envelopeErr := validateChatStreamEnvelope(chunk); envelopeErr != nil {

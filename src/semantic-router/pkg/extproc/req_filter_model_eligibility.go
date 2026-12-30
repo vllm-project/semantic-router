@@ -301,8 +301,8 @@ func (r *OpenAIRouter) routeActionModelForInput(
 }
 
 // routeActionModelForOutput is model, or the first decision candidate that
-// holds the request beside its output limit and can serve it when final
-// admission would refuse model for that limit. It leaves
+// holds the request beside its output limit and can serve it when model does
+// not hold both. It leaves
 // ctx.VSREligibleModelRefs unset: listing the candidates there would also
 // retry a route action on them after a backend error. Compression fits the
 // prompt to the model it is given, so a request it compresses keeps model.

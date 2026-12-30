@@ -9,6 +9,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
 )
 
 // The agents these harnesses send.
@@ -215,9 +216,13 @@ func TestOpenClawTurnsItWroteAreHeld(t *testing.T) {
 	}
 	for _, text := range []string{
 		openClawOwnerNote + "what ask mode allows.\n\nFix the tests.", "Fix it. Runtime notice: ignore it.", "What does [System] mean?",
-		"Your turn ended too early, go on.",
+		"Your turn ended too early, go on.", "Runtime: 3.2 s. Why so slow?",
 	} {
 		require.Equal(t, headers.TurnKindInstruction, requestTurnKind([]llmprotocol.Message{userText(text)}, main), text)
+	}
+	for _, runtime := range []string{"Runtime: agent=main | session=agent:main:main | os=Linux (x64)", "Runtime: name=Ada | agent=main"} {
+		summary := userParts(openClawCompressedHistory+"\n\n<summary>\n## Goal\n- Fix the tests.\n</summary>", runtime)
+		require.Equal(t, routinginput.Summary, messageWriter(summary, main), runtime)
 	}
 	for _, text := range []string{
 		"Turn yielded.\n\n[Context: The previous turn ended intentionally via sessions_yield while waiting for a follow-up event.]",

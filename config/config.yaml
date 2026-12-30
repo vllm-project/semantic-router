@@ -304,6 +304,17 @@ providers:
       # the later ones as user text). Omitted, the provider's catalog entry says
       # it, else messages[].role in allow_lossy_translation decides.
       system_messages: first
+      # The only efforts the backends take, of none, minimal, low, medium, high,
+      # xhigh and max: any other becomes the nearest one, the higher of two, and
+      # none the lowest. A gateway in front of DeepSeek V4 refuses medium. Needs no
+      # reasoning family. Omitted, any effort goes out as it is.
+      reasoning_efforts: [none, low, medium, high]
+      # The client APIs whose clients carry the model's reasoning for it, so that
+      # it comes back in the next step of a tool loop. messages: Claude Code, for a
+      # GPT, in the signature of a thinking block. chat: OpenCode and Pi, for a GPT
+      # or a Claude, in reasoning_details. responses: Codex, for a Claude or an open
+      # model, in the encrypted_content of a reasoning item. Omitted, none does.
+      sealed_reasoning: [messages, chat, responses]
       # The most tools the backends accept in one request, as Gemini on
       # Vertex AI takes 512 function declarations. Auto routing passes the
       # model over for a request that declares more, and a request that
@@ -2608,8 +2619,9 @@ global:
     # in full, to every backend but those that take them so, as Anthropic's API
     # does.
     # reasoning.signature drops the signature an Anthropic backend puts on its
-    # thinking, which Chat and Responses clients cannot carry, and the one a
-    # Messages client sends back to a Chat or Responses backend. store sends a
+    # thinking, and thinking it redacted, which Chat and Responses clients
+    # cannot carry, and what of it a Messages client sends back to a Chat or
+    # Responses backend. store sends a
     # request's store: true without it to a backend that keeps no completions,
     # such as a Messages backend; store: false needs no entry. tools.web_search
     # sends a request without its web search tool, OpenAI's hosted one that
@@ -2636,16 +2648,17 @@ global:
     # before routing with the count and the limit. Defaults to 512, the fewest
     # a major provider takes (Gemini on Vertex AI); at most 4096.
     max_tools_per_request: 512
-    # The user text that routing reads. A user message whose text matches a
-    # skip pattern (RE2) is never routing text, each strip block cuts its
-    # literal start...end spans from the routing text, and each strip pattern
-    # (RE2) then cuts its matches, such as a client's timestamp. Jailbreak,
-    # PII and content-safety signals still scan all of it; the request sent to
-    # the model is unchanged. Empty lists route on the last user message that
-    # has text.
+    # The user text that routing reads: the last user message that has text
+    # and that the agent's harness did not write itself, such as a reminder or
+    # a subagent's report, which the Router knows by their form. A user
+    # message whose text matches a skip pattern (RE2) is never routing text
+    # either, each strip block cuts its literal start...end spans from the
+    # routing text, and each strip pattern (RE2) then cuts its matches, such as
+    # a client's timestamp. Jailbreak, PII and content-safety signals still
+    # scan all of it; the request sent to the model is unchanged.
     routing_input:
       skip_user_messages_matching:
-        - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
+        - '^\[build status\]'
       strip_blocks:
         - start: '<relevant-memories>'
           end: '</relevant-memories>'
