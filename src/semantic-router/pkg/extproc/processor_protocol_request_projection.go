@@ -24,9 +24,10 @@ func (r *OpenAIRouter) projectRequestForBackend(
 }
 
 // projectionGuard gets each request before its projections, and what it returns is
-// called after them. What a projection leaves as it is, it shares with everybody
-// who reads the request, so none may write into what it was given. The tests hold
-// every projection to that.
+// called after them: once for those here, and once for those that the encoder runs
+// itself. What a projection leaves as it is, it shares with everybody who reads the
+// request, so none may write into what it was given. The tests hold every
+// projection to that.
 var projectionGuard = func(llmprotocol.Request) (after func()) { return func() {} }
 
 func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(

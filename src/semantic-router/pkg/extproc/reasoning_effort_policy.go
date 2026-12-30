@@ -194,6 +194,11 @@ func (r *OpenAIRouter) knownEfforts(model string, target llmprotocol.WireFormat)
 	if len(takes) == 0 && target == llmprotocol.AnthropicMessagesV1 {
 		takes = messagesEfforts
 	}
+	return aboveNone(takes)
+}
+
+// aboveNone are the efforts of takes that ask for thinking.
+func aboveNone(takes []string) []string {
 	return slices.DeleteFunc(slices.Clone(takes), func(effort string) bool { return effort == "none" })
 }
 
@@ -220,12 +225,12 @@ func (r *OpenAIRouter) fitReasoningEffort(request llmprotocol.Request, model str
 			request.Generation++
 			effort = cmp.Or(effort, "none")
 		// With its thinking off Claude refuses an effort in the conversation.
-		case effort == "none" && !request.KeepMessageEfforts && reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeDisabled)):
+		case effort == "none" && !request.KeepMessageEfforts && claudeCanStopThinking(family, takes):
 			keepThinkingOff(&request)
 			request.Generation++
 			return request
 		}
-		if len(takes) == 0 {
+		if takes = aboveNone(takes); len(takes) == 0 {
 			takes = messagesEfforts
 		}
 	} else if r.turnsThinkingOffByEffort(request, model) {
@@ -241,6 +246,15 @@ func (r *OpenAIRouter) fitReasoningEffort(request llmprotocol.Request, model str
 		request.Generation++
 	}
 	return request
+}
+
+// claudeCanStopThinking reports a Claude that is known to take its thinking off: by its
+// family, or without one by a none among the efforts it takes.
+func claudeCanStopThinking(family *config.ReasoningFamilyConfig, takes []string) bool {
+	if family == nil {
+		return slices.Contains(takes, "none")
+	}
+	return reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeDisabled))
 }
 
 // alwaysThinks reports a family of Claudes that can't be told not to think.

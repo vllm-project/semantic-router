@@ -596,7 +596,9 @@ The default timeouts suit calls that answer in seconds. A candidate that runs
 for minutes, such as an agent's, needs both as long as its call, or fallback
 ends a slower answer with `504`; `vllm-sr connect` asks for `1200s`. In
 standalone mode `per_attempt_timeout` bounds only the wait for a candidate's
-response to start. Behind Envoy the Router makes the fallback call itself and
+response to start. For a client that doesn't stream, the Router asks the
+candidate for a stream and returns the whole response, as with a
+`first_byte_timeout`. Behind Envoy the Router makes the fallback call itself and
 holds the response until that call ends, so Envoy also ends it at the
 listener's `timeout`, which is Envoy's stream idle timeout (300 seconds by
 default), and at the ext_proc filter's `message_timeout` of 1200 seconds.

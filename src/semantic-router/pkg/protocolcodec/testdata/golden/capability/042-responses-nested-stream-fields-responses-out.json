@@ -334,7 +334,7 @@
             {
               "data": {
                 "code": "stream_incomplete",
-                "message": "upstream stream ended before completion",
+                "message": "The upstream stream ended before completion. You can retry your request.",
                 "param": null,
                 "sequence_number": 5,
                 "type": "error"
@@ -442,7 +442,7 @@
             {
               "data": {
                 "code": "stream_incomplete",
-                "message": "upstream stream ended before completion",
+                "message": "The upstream stream ended before completion. You can retry your request.",
                 "param": null,
                 "sequence_number": 5,
                 "type": "error"
