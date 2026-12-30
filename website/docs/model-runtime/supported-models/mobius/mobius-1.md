@@ -58,6 +58,7 @@ This model has no calibrated thresholds: a built-in question without a
 Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
+- Ascend 910B2 (`npu:Ascend910B2`)
 - AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
 
 On a CPU or an NVIDIA GPU no reference is recorded, so the model serves
