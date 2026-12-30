@@ -245,6 +245,11 @@ func (in *ConfigSpec) DeepCopyInto(out *ConfigSpec) {
 		*out = new(apiextensionsv1.JSON)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Router != nil {
+		in, out := &in.Router, &out.Router
+		*out = new(apiextensionsv1.JSON)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.DecisionModel != nil {
 		in, out := &in.DecisionModel, &out.DecisionModel
 		*out = new(DecisionModelBinding)

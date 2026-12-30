@@ -320,6 +320,18 @@ type ConfigSpec struct {
 	// +kubebuilder:pruning:PreserveUnknownFields
 	Models *apiextensionsv1.JSON `json:"models,omitempty" yaml:"models,omitempty"`
 
+	// Router contains canonical global.router settings (such as
+	// allow_request_extension_fields, allow_lossy_translation, fallback,
+	// headers, max_tools_per_request, and drain_timeout_seconds). It is
+	// preserved as an object so the operator passes router-owned controls
+	// through without lagging behind every router schema addition. Omitted
+	// fields keep the Router's defaults; config_source must remain file, and
+	// strategy or streamed_body cannot be set both here and directly under
+	// config.
+	// +optional
+	// +kubebuilder:validation:Type=object
+	Router *apiextensionsv1.JSON `json:"router,omitempty" yaml:"router,omitempty"`
+
 	// DecisionModel selects the declared deployment that answers default judgment
 	// tasks: a model_runtime deployment, or a systemone deployment that a remote
 	// System One API serves. Every built-in signal that no binding names follows
