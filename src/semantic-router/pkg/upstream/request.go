@@ -46,12 +46,33 @@ type Request struct {
 	// event stream carry the start of the answer; the first-byte timeout runs
 	// until they do. Without it the first byte counts.
 	Started func(head []byte) bool
+	// Streamed, when set, asks for a whole answer as a stream (routing.Call.Streamed).
+	Streamed *routing.StreamedAnswer
 	// Refusal, when set, reads the first bytes of a successful event stream
 	// until it is settled, and reports a stream the provider refused before
 	// any of its answer (routing.Call.Refusal), which Response.Refused marks.
 	Refusal func(head []byte) (settled, refused bool)
 	// Set by Execute only on the primary hop.
 	primaryFallback routing.PrimaryStatusFallback
+}
+
+// under is the request as policy has it go out: where a first-byte timeout runs, a whole
+// answer is asked for as a stream.
+func (r *Request) under(policy Policy) *Request {
+	if r.Streamed == nil {
+		return r
+	}
+	out := *r
+	out.Streamed = nil
+	if !enabled(policy.Timeouts.FirstByte) {
+		return &out
+	}
+	if body := r.Streamed.Ask(r.Body); body != nil {
+		out.Streamed, out.Started, out.Body = r.Streamed, r.Streamed.Started, body
+		out.Header = r.Header.Clone()
+		out.Header.Set("Accept-Encoding", "identity") // The stream is read here.
+	}
+	return &out
 }
 
 func (r *Request) usePrimaryStatus(status int) bool {

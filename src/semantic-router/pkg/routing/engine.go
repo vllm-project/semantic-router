@@ -76,6 +76,10 @@ type Call struct {
 	// nothing yet, such as a role, and then stalls can still be retried or
 	// fall back. Without it the first byte counts.
 	Started func(head []byte) bool
+	// Streamed, when set, asks for an answer that the client gets whole as a
+	// stream. A call with a first-byte timeout is sent so, since a backend
+	// sends the first byte of a whole answer with its last.
+	Streamed *StreamedAnswer
 	// Refusal, when set, reads the first bytes of a successful event stream
 	// for the provider refusing to answer: settled once they carry the
 	// answer's start or the stream's end, refused when the stream ended
@@ -223,6 +227,9 @@ func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 		}
 		if startSession, ok := session.(ResponseStartSession); ok {
 			plan.Call.Started = startSession.ResponseStarted()
+		}
+		if answerSession, ok := session.(StreamedAnswerSession); ok {
+			plan.Call.Streamed = answerSession.StreamedAnswer()
 		}
 		if refusalSession, ok := session.(ResponseRefusalSession); ok {
 			plan.Call.Refusal = refusalSession.ResponseRefusal()

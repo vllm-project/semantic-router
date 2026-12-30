@@ -176,7 +176,7 @@ func (s *Set) do(ctx context.Context, req *Request, fallbackCandidate bool) (*Re
 	policy := s.policy(req, c)
 	callCtx, endCall := s.callContext(ctx, policy.Timeouts.Total)
 	startCtx, stopStartDeadline, endStart := responseStartContext(callCtx, req.ResponseStartDeadline)
-	cl := &call{req: req, cluster: c, defaultRoute: defaultRoute, policy: policy, rnd: s.rnd, clock: s.clock}
+	cl := &call{req: req.under(policy), cluster: c, defaultRoute: defaultRoute, policy: policy, rnd: s.rnd, clock: s.clock}
 	// done ends the call and lets go of its hold on the cluster's names, so
 	// it runs after the call's last metric write. The hold goes before exit,
 	// so a Close that drained in time has dropped the names when it returns.
