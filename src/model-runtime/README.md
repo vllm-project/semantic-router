@@ -113,14 +113,15 @@ in `GET /v1/models`. For the pinned BF16 release on Ascend 910B2, expect
 checked twice against a native single-device recording). A failed group
 cannot fall back to a single device.
 
-**TP4 has a known score discrepancy.** On a synthetic 4,096-token
-request, difficulty confidence was 0.2621 on one device, 0.2815 on TP2
-and 0.3006 on TP4. At a cutoff of 0.30 only TP4 triggers the rule.
-Even TP2 changes the decision at 0.27. Keep threshold-sensitive routes
-on their validated placement until you have replayed representative
-inputs. See
-[placement and verification](docs/design.md#1011-tensor-parallel-placement)
-for memory limits, numerical drift and recovery.
+**Validate routing thresholds at each TP size.** On a synthetic
+4,096-token request, difficulty confidence was 0.2621 on one device,
+0.2815 on TP2 and 0.3006 on TP4. At a cutoff of 0.30 only TP4 triggers
+the rule. At 0.27 even TP2 changes the decision. Passing the startup
+check gives no error bound for other requests. Use the
+[native-to-TP comparison](docs/records/mobius-tp4-precision.md) to replay
+representative inputs before switching a threshold-sensitive route.
+See [placement and verification](docs/design.md#1011-tensor-parallel-placement)
+for memory limits and recovery.
 
 ## Plugins
 

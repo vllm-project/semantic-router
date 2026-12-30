@@ -1680,7 +1680,10 @@ Both widths matched the independent startup record. The startup
 tolerance applies to the checked golden requests and their available
 references. It gives no bound on differences from single-device scores
 on other requests. This example measures numerical agreement on a
-synthetic input without a labeled answer.
+synthetic input without a labeled answer. The
+[native-to-TP comparison](records/mobius-tp4-precision.md) also covers
+nearby lengths, the cost of alternative projection layouts, and a case
+where a small probability change moves the most likely difficulty level.
 
 Worker failure takes the replica out
 of service under the restart policy in section 10.2. The runtime never

@@ -28,10 +28,10 @@ model-runtime-install: ## Install the model runtime with CPU PyTorch, every engi
 		"$(MODEL_RUNTIME_PYTHON)" -m pip install -e "$(MODEL_RUNTIME_DIR)[test,reference,onnx,multimodal]"; \
 	fi
 
-model-runtime-test: ## Type-check the runtime, its engines and families, and run the model runtime tests on CPU (tiny fixtures; GPU and full-weight cases are deselected)
+model-runtime-test: ## Type-check the runtime, its engines and families, and run the model runtime tests on CPU (tiny fixtures; GPU, NPU and full-weight cases are deselected)
 	@$(LOG_TARGET)
 	@cd $(MODEL_RUNTIME_DIR) && "$(MODEL_RUNTIME_PYTHON)" -m mypy
-	@cd $(MODEL_RUNTIME_DIR) && HF_HUB_OFFLINE=1 "$(MODEL_RUNTIME_PYTHON)" -m pytest -q -p no:cacheprovider -m "not gpu and not prod_weights" tests
+	@cd $(MODEL_RUNTIME_DIR) && HF_HUB_OFFLINE=1 "$(MODEL_RUNTIME_PYTHON)" -m pytest -q -p no:cacheprovider -m "not gpu and not npu and not prod_weights" tests
 
 # A user's install resolves the newest releases the pyproject allows, while model-runtime-install's Transformers
 # reference caps tokenizers below its newest release; this check installs the runtime the user's way.
@@ -44,7 +44,7 @@ model-runtime-fresh-check: ## Run the model runtime CPU tests in a new venv reso
 		"$$venv/bin/python" -c 'import tokenizers; print("resolved tokenizers", tokenizers.__version__)' && \
 		cd $(MODEL_RUNTIME_DIR) && \
 		env -u PYTEST_PLUGINS -u PYTHONPATH -u CI_PYTHON_TEST_EVENTS HF_HUB_OFFLINE=1 \
-			"$$venv/bin/python" -m pytest -q -p no:cacheprovider -m "not gpu and not prod_weights" tests && \
+			"$$venv/bin/python" -m pytest -q -p no:cacheprovider -m "not gpu and not npu and not prod_weights" tests && \
 		"$$venv/bin/python" -m pip install -q --upgrade --no-deps tokenizers && \
 		"$$venv/bin/python" -c 'import tokenizers; print("newest tokenizers", tokenizers.__version__)' && \
 		env -u PYTEST_PLUGINS -u PYTHONPATH -u CI_PYTHON_TEST_EVENTS HF_HUB_OFFLINE=1 \
