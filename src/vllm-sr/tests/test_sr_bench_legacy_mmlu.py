@@ -99,6 +99,13 @@ def test_duplicate_source_ids_are_rejected() -> None:
         normalize_records([native_row(), native_row()])
 
 
+@pytest.mark.parametrize("placeholder", ["N/A", "n/a"])
+def test_reference_to_omitted_na_choice_is_rejected(placeholder: str) -> None:
+    row = {**native_row(), "options": ["First choice", placeholder, "Third choice"]}
+    with pytest.raises(ValueError, match="omitted N/A choice"):
+        normalize_records([{**row, "answer": "B"}])
+
+
 @pytest.mark.parametrize(
     "metadata", [None, [], {"choice_count": True}, {"choice_count": 0}]
 )

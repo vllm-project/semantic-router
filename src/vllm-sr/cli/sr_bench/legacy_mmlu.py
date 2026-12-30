@@ -128,10 +128,13 @@ def normalize_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if identity in ids:
             raise ValueError("Duplicate legacy MMLU source question IDs")
         ids.add(identity)
-        choices = "\n".join(
-            f"{ascii_uppercase[index]}) {option}"
+        visible: dict[str, str] = {
+            ascii_uppercase[index]: option
             for index, option in enumerate(options)
             if option.lower() != "n/a"
+        }
+        choices = "\n".join(
+            f"{letter}) {option}" for letter, option in visible.items()
         ).rstrip()
         case: dict[str, Any] = {
             "id": f"{BENCHMARK}/{identity}",
@@ -159,6 +162,10 @@ def normalize_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             },
         }
         _preflight(case=case, manifest={}, cache={})
+        if case["answer"] not in visible:
+            raise ValueError(
+                "Legacy MMLU reference answer points to an omitted N/A choice"
+            )
         cases.append(case)
     if not cases:
         raise ValueError("Legacy MMLU source contains no tasks")
