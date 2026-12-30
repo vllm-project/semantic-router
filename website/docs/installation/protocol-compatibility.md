@@ -693,21 +693,27 @@ the model writes from then on comes back to it. All else is as for
 
 The items of a GPT's reply have ids, such as `msg_…`, `rs_…` and `fc_…`, and come back
 with the conversation. A gateway in front of many deployments can take a conversation to
-the one that its ids come from. When the session goes on with another GPT, that
-deployment doesn't have it, and the gateway answers this request and every later one
-with a `503` that the conversation's pinned deployment is unavailable.
+the one that its ids come from. When that one is slow, every later step is. When it is
+away, or doesn't have the GPT that the session goes on with, the gateway answers this
+request and every later one with a `503` that the conversation's pinned deployment is
+unavailable.
 
-So the Router sends an item's id only to the model that gave it. Another model gets the
-same items without their ids, encrypted reasoning included, and misses nothing: a backend
-that gets the whole conversation needs no id. That holds for the history a Responses
-client sends and for a conversation the Router stores. The `id` a Chat client returns with
-a message goes to no Responses backend. Hosted tool calls and generated images keep
-theirs, which the API requires.
+A backend that gets the whole conversation needs no id: it reads an item, encrypted
+reasoning included, by what the item holds. So the ids stay behind, and any deployment
+can answer, for:
 
-When the Router doesn't know where an id comes from, as in a session from elsewhere, it
-goes along. If the gateway then refuses the request, the Router sends it once more
-without any, leaves the same ids out of the session's later requests, and logs
+- a Chat or a Messages client, which sends the whole conversation each time;
+- a Responses client with `store: false`, as Codex sends it.
+
+**When a Responses client has the provider store its conversation,** with `store: true` or
+without `store`, an id goes to the model that gave it, and another model gets the same
+items without. An id that the Router doesn't know, as in a session from elsewhere, goes
+along. If the gateway then refuses the request, the Router sends it once more without
+any, leaves the same ids out of the session's later requests, and logs
 `item_ids_left_out`.
+
+Hosted tool calls, generated images and reasoning that isn't encrypted always keep
+their ids, which the API requires.
 
 ### Auto mode's classifier context
 

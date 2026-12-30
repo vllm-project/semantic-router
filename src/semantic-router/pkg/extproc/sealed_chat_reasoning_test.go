@@ -301,7 +301,7 @@ func TestAChatReplyIsSealedAsFarAsItFits(t *testing.T) {
 func TestAGPTsItemComesBackAsItWas(t *testing.T) {
 	item := encryptedItem("rs_1", "gAAA=.b")
 	pieces := (&reasoningSealer{model: "sol", format: llmprotocol.ReasoningFormatSealed}).sealDetail(item)
-	require.Equal(t, []llmprotocol.Content{item}, openReasoningDetails(pieces, "sol", llmprotocol.OpenAIResponsesV1))
+	require.Equal(t, []llmprotocol.Content{encryptedItem("", "gAAA=.b")}, openReasoningDetails(pieces, "sol", llmprotocol.OpenAIResponsesV1))
 	require.Empty(t, openReasoningDetails(pieces, "astra", llmprotocol.OpenAIResponsesV1), "it showed no words")
 }
 
