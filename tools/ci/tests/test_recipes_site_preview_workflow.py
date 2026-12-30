@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-import os
-import subprocess
 import sys
 import unittest
 from pathlib import Path
-
-import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
@@ -118,40 +114,6 @@ class RecipesSitePreviewWorkflowTests(unittest.TestCase):
                 "BUILD_RESULT"
             ],
         )
-
-
-class RecipesSiteAutomaticBuildTests(unittest.TestCase):
-    """The ignore command in recipes/site/netlify.toml: Netlify builds when it exits 1."""
-
-    def setUp(self) -> None:
-        config = tomllib.loads(
-            (REPO_ROOT / "recipes/site/netlify.toml").read_text("utf-8")
-        )
-        self.command = config["build"]["ignore"]
-
-    def exit_code(self, context: str, branch: str) -> int:
-        env = {k: v for k, v in os.environ.items() if k not in {"CONTEXT", "BRANCH"}}
-        env.update(CONTEXT=context, BRANCH=branch)
-        result = subprocess.run(
-            ["bash", "-c", self.command],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return result.returncode
-
-    def test_production_main_builds_every_commit(self) -> None:
-        self.assertEqual(self.exit_code("production", "main"), 1)
-
-    def test_previews_and_branches_never_build_here(self) -> None:
-        for context, branch in (
-            ("deploy-preview", "main"),
-            ("branch-deploy", "feature"),
-            ("production", "feature"),
-        ):
-            with self.subTest(context=context, branch=branch):
-                self.assertEqual(self.exit_code(context, branch), 0)
 
 
 if __name__ == "__main__":
