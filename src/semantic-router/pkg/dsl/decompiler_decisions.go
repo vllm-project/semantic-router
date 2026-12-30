@@ -2,6 +2,8 @@ package dsl
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -81,16 +83,25 @@ func candidateIterationsCoverModelRefs(dec config.Decision) bool {
 	if len(dec.ModelRefs) != len(iter.Models) {
 		return false
 	}
-	// Omitting MODEL rebuilds the modelRefs from the iteration's models, so a
-	// modelRef whose reasoning_description differs keeps its MODEL line.
-	for i := range dec.ModelRefs {
-		if dec.ModelRefs[i].Model != iter.Models[i].Model ||
-			dec.ModelRefs[i].LoRAName != iter.Models[i].LoRAName ||
-			dec.ModelRefs[i].ReasoningDescription != iter.Models[i].ReasoningDescription {
-			return false
-		}
+	// Without the MODEL line the iteration alone makes the modelRefs, so compare
+	// them with what the compiler makes of it: each model once, without a rung.
+	rebuilt := new(Compiler).compileRoute(&RouteDecl{
+		CandidateIterations: []*CandidateIterationDecl{candidateIterationConfigToDecl(iter)},
+	})
+	return slices.EqualFunc(dec.ModelRefs, rebuilt.ModelRefs, equivalentModelRefs)
+}
+
+// equivalentModelRefs compares two modelRefs as the loader reads them: an
+// omitted use_reasoning is false.
+func equivalentModelRefs(a, b config.ModelRef) bool {
+	disabled := false
+	if a.UseReasoning == nil {
+		a.UseReasoning = &disabled
 	}
-	return true
+	if b.UseReasoning == nil {
+		b.UseReasoning = &disabled
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 func decompileRuleNode(node *config.RuleCombination) string {
