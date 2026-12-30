@@ -58,13 +58,13 @@ func assertChatChunkDecodeMatchesReference(t *testing.T, body []byte) {
 	t.Helper()
 	policy := llmprotocol.DefaultPolicy()
 	var reference, got chatChunkWire
-	refCanonical, refDropped, refErr := decodeProviderJSONCanonical(body, &reference, policy, true, aliasChatUsageCounters)
+	refCanonical, refDropped, referenceErr := decodeProviderJSONCanonical(body, &reference, policy, true, aliasChatUsageCounters)
 	gotCanonical, gotDropped, gotErr := decodeChatProviderWire(body, &got, policy)
-	if (refErr == nil) != (gotErr == nil) {
-		t.Fatalf("err mismatch: reference=%v got=%v body=%s", refErr, gotErr, body)
+	if (referenceErr == nil) != (gotErr == nil) {
+		t.Fatalf("err mismatch: reference=%v got=%v body=%s", referenceErr, gotErr, body)
 	}
-	if refErr != nil && refErr.Error() != gotErr.Error() {
-		t.Fatalf("err text mismatch:\nref=%v\ngot=%v", refErr, gotErr)
+	if referenceErr != nil && referenceErr.Error() != gotErr.Error() {
+		t.Fatalf("err text mismatch:\nref=%v\ngot=%v", referenceErr, gotErr)
 	}
 	if !bytes.Equal(refCanonical, gotCanonical) {
 		t.Fatalf("canonical mismatch:\nref=%s\ngot=%s", refCanonical, gotCanonical)
