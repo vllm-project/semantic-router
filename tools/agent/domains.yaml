@@ -390,6 +390,7 @@ domains:
       - tools/make/client-matrix.mk
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/gateway/**
       - src/semantic-router/pkg/upstream/**
       - src/semantic-router/cmd/native_gateway*.go
@@ -1360,6 +1361,7 @@ profiles:
       - deploy/kubernetes/streaming/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_req_body_streamed*.go
       - src/semantic-router/pkg/extproc/processor_req_body_full_duplex*.go
       - e2e/testcases/full_duplex_routing.go
@@ -1392,6 +1394,7 @@ profiles:
       - deploy/kubernetes/provider-mocker/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_protocol_contract.go
       - src/semantic-router/pkg/extproc/processor_res_body_pipeline.go
       - src/semantic-router/pkg/extproc/processor_res_semantic_stream.go
@@ -1454,6 +1457,7 @@ profiles:
       - tools/test/services/provider-mocker/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_protocol_contract.go
       - src/semantic-router/pkg/extproc/processor_req_body_response_object.go
       - src/semantic-router/pkg/extproc/processor_res_body_pipeline.go

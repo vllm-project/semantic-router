@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type OpenAIResponsesCodec struct{}
@@ -501,7 +502,7 @@ func responsesToolDiscriminator(body json.RawMessage) (string, error) {
 	var discriminator struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(body, &discriminator); err != nil || discriminator.Type == "" {
+	if err := wirejson.Unmarshal(body, &discriminator); err != nil || discriminator.Type == "" {
 		return "", llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Responses tool type is required", err)
 	}
 	return discriminator.Type, nil
@@ -558,7 +559,7 @@ func decodeResponsesFunctionTool(
 
 func validateResponsesToolVariant(body json.RawMessage, toolType string) error {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
+	if err := wirejson.Unmarshal(body, &fields); err != nil {
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Responses tool is invalid", err)
 	}
 	allowed := map[string]struct{}{"type": {}}

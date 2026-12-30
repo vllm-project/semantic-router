@@ -198,20 +198,17 @@ type anthropicToolReferenceWire struct {
 
 // decodeAnthropicToolReference reads a tool search result that names a deferred
 // tool (llmprotocol.ProjectConversationChanges).
-func decodeAnthropicToolReference(body json.RawMessage, policy llmprotocol.Policy) (llmprotocol.Content, bool, error) {
+func decodeAnthropicToolReference(body json.RawMessage, policy llmprotocol.Policy) (llmprotocol.Content, error) {
 	var reference anthropicToolReferenceWire
-	if typeName, _ := anthropicContentDiscriminator(body); typeName != "tool_reference" {
-		return llmprotocol.Content{}, false, nil
-	}
 	if err := decodeWireValue(body, &reference, policy); err != nil {
-		return llmprotocol.Content{}, true, err
+		return llmprotocol.Content{}, err
 	}
 	if reference.ToolName == "" {
-		return llmprotocol.Content{}, true, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_content_variant", "Anthropic tool_reference requires tool_name", nil)
+		return llmprotocol.Content{}, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_content_variant", "Anthropic tool_reference requires tool_name", nil)
 	}
 	return llmprotocol.Content{
 		Kind: llmprotocol.ContentText, Text: reference.ToolName, ToolReference: reference.ToolName, Cache: decodeAnthropicCacheControl(reference.CacheControl),
-	}, true, nil
+	}, nil
 }
 
 func encodeAnthropicToolReference(content llmprotocol.Content) (anthropicContentWire, error) {
