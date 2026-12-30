@@ -13,15 +13,18 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
 )
 
 // The upstream span of a two-call structured output turn reports the first
-// call's own usage; the second call's tokens are not folded into it.
+// call's own usage; neither the second call's tokens nor those of the Looper's
+// intermediate calls are folded into it.
 func TestStructuredOutputPassKeepsSecondCallUsageOffTheFirstUpstreamSpan(t *testing.T) {
 	for _, backendFormat := range extProcMatrixFormats {
-		for _, stream := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s_backend_stream_%v", backendFormat, stream), func(t *testing.T) {
+		for _, c := range []struct{ stream, looper bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+			stream := c.stream
+			t.Run(fmt.Sprintf("%s_backend_stream_%v_looper_%v", backendFormat, stream, c.looper), func(t *testing.T) {
 				exporter := tracetest.NewInMemoryExporter()
 				provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 				previous := otel.GetTracerProvider()
@@ -44,6 +47,11 @@ func TestStructuredOutputPassKeepsSecondCallUsageOffTheFirstUpstreamSpan(t *test
 				}, ctx)
 				require.NoError(t, err)
 				_, ctx.UpstreamSpan = tracing.StartSpan(ctx.TraceContext, tracing.SpanUpstreamRequest)
+				if c.looper {
+					// Completed panel calls of a streaming Looper turn.
+					ctx.LooperStreamingActive = true
+					ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30}
+				}
 
 				dispatched := backend.decode(response.GetRequestBody().GetResponse().GetBodyMutation().GetBody())
 				reply, contentType := backend.reply(dispatched)

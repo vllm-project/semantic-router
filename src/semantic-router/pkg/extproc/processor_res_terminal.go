@@ -14,12 +14,13 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 
 // upstreamSpanUsage is the usage the upstream span reports for usage, the
 // request's settled usage: a structured output pass that replaced the answer
-// made a second call, which the first call's span does not own.
+// made a second call, which the first call's span does not own, and neither
+// does it own the Looper's intermediate calls that the settled usage adds.
 func upstreamSpanUsage(ctx *RequestContext, usage responseUsageMetrics) responseUsageMetrics {
 	if ctx == nil || ctx.structuredOutputPass == nil || !ctx.structuredOutputPass.answered {
 		return usage
 	}
-	return neutralResponseUsage(ctx, ctx.structuredOutputPass.firstUsage)
+	return responseUsageFromSemanticUsage(ctx.structuredOutputPass.firstUsage)
 }
 
 func neutralResponseUsage(ctx *RequestContext, semanticUsage llmprotocol.Usage) responseUsageMetrics {
