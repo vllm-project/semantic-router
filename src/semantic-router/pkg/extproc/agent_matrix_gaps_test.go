@@ -25,16 +25,8 @@ type matrixGap struct {
 	faults  *regexp.Regexp // what those cells report
 }
 
-var matrixGaps = []matrixGap{
-	{
-		title: "The model's own reasoning in a tool loop",
-		says: "Claude's and GPT's reasoning comes with a signature or in encrypted form, which only their own API carries, and Codex doesn't send " +
-			"back the reasoning of an open model. The session goes on, but the model starts each step of a tool loop without what it thought before. " +
-			"Claude Code and OpenCode carry it where the model has [`sealed_reasoning`](protocol-compatibility#reasoning-that-the-client-carries), as here.",
-		cells:  regexp.MustCompile(`^Codex/.*/(claude|open)/`),
-		faults: regexp.MustCompile(`gets its reasoning of`),
-	},
-}
+// matrixGaps are the known ones. There is none now.
+var matrixGaps []matrixGap
 
 // checkMatrixGaps fails a cell for every broken rule that is no known gap of
 // the cell, and for every known gap that no longer shows.
@@ -77,7 +69,7 @@ func matrixTable() string {
 	for number, gap := range matrixGaps {
 		fmt.Fprintf(&out, "\n%d. **%s.** %s", number+1, gap.title, gap.says)
 	}
-	return out.String() + "\n"
+	return strings.TrimRight(out.String(), "\n") + "\n"
 }
 
 // matrixVerdict says how a harness fares on a kind of provider: on it from the

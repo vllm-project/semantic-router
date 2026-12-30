@@ -176,6 +176,9 @@ func (reply *Reply) messageOf(events []event) []byte {
 			var block map[string]any
 			_ = json.Unmarshal(next.members["content_block"], &block)
 			if block["type"] == "thinking" {
+				if block["thinking"] != "" || block["signature"] != "" {
+					reply.fault("a thinking block that doesn't start empty: a client may join its start and its deltas")
+				}
 				block["thinking"], block["signature"] = "", "" // Claude Code reads the deltas alone.
 			}
 			blocks, partial, open = append(blocks, block), "", true
@@ -223,6 +226,9 @@ func (reply *Reply) delta(block map[string]any, delta map[string]json.RawMessage
 	kind := text(delta["type"])
 	member := map[string]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}[kind]
 	owner := map[string]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "thinking", "input_json_delta": "tool_use"}[kind]
+	if kind == "thinking_delta" && block["type"] == "redacted_thinking" && text(delta["thinking"]) == "" {
+		return // how much is behind it
+	}
 	if owner != block["type"] {
 		reply.fault("a %s in a block of type %v", kind, block["type"])
 		return

@@ -146,26 +146,27 @@ func answerWithACall() func(http.ResponseWriter, *http.Request, map[string]any) 
 	}
 }
 
-// streamACall streams the tool call of a reply answerWithACall made.
+// streamACall streams a reply that answerWithACall made.
 func streamACall(w http.ResponseWriter, r *http.Request, model string, reply map[string]any) {
 	last := func(items any) map[string]any { list := items.([]any); return list[len(list)-1].(map[string]any) }
 	switch {
 	case reply["content"] != nil:
-		reply["content"] = []any{last(reply["content"])}
 		writeMessagesStream(w, reply)
 	case reply["output"] != nil:
 		w.Header().Set("Content-Type", "text/event-stream")
-		call := last(reply["output"])
+		reasoning, call := reply["output"].([]any)[0], last(reply["output"])
 		for sequence, event := range []map[string]any{
 			{"type": "response.created", "response": map[string]any{"id": reply["id"], "object": "response", "created_at": 1, "model": model, "status": "in_progress", "output": []any{}}},
-			{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{
+			{"type": "response.output_item.added", "output_index": 0, "item": reasoning},
+			{"type": "response.output_item.done", "output_index": 0, "item": reasoning},
+			{"type": "response.output_item.added", "output_index": 1, "item": map[string]any{
 				"type": "function_call", "id": call["id"], "call_id": call["call_id"], "name": "read", "arguments": "", "status": "in_progress",
 			}},
-			{"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": call["id"], "delta": call["arguments"]},
-			{"type": "response.function_call_arguments.done", "output_index": 0, "item_id": call["id"], "arguments": call["arguments"]},
-			{"type": "response.output_item.done", "output_index": 0, "item": call},
+			{"type": "response.function_call_arguments.delta", "output_index": 1, "item_id": call["id"], "delta": call["arguments"]},
+			{"type": "response.function_call_arguments.done", "output_index": 1, "item_id": call["id"], "arguments": call["arguments"]},
+			{"type": "response.output_item.done", "output_index": 1, "item": call},
 			{"type": "response.completed", "response": map[string]any{
-				"id": reply["id"], "object": "response", "created_at": 1, "model": model, "status": "completed", "output": []any{call}, "usage": reply["usage"],
+				"id": reply["id"], "object": "response", "created_at": 1, "model": model, "status": "completed", "output": reply["output"], "usage": reply["usage"],
 			}},
 		} {
 			event["sequence_number"] = sequence
@@ -194,6 +195,7 @@ type loopAgent struct {
 	session   string                // none when empty
 	extra     []routing.HeaderField // headers it sends beside its session's
 	stream    bool
+	stores    bool   // as OpenAI does for a client that says nothing of store
 	model     string // "vllm-sr/auto" when empty
 	maxTokens int    // 0 sends no output limit, which only Messages requires
 	history   []any
@@ -225,7 +227,9 @@ func (agent *loopAgent) request(t *testing.T) (string, string) {
 		body["tools"] = []any{map[string]any{"name": "read", "input_schema": schema}}
 	case llmprotocol.OpenAIResponsesV1:
 		path, body["max_output_tokens"], body["input"] = "/v1/responses", agent.maxTokens, agent.history
-		body["store"], body["include"] = false, []string{"reasoning.encrypted_content"}
+		if body["include"] = []string{"reasoning.encrypted_content"}; !agent.stores {
+			body["store"] = false
+		}
 		body["tools"] = []any{map[string]any{"type": "function", "name": "read", "parameters": schema}}
 	default:
 		path, body["max_completion_tokens"], body["messages"] = "/v1/chat/completions", agent.maxTokens, agent.history

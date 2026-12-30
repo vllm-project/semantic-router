@@ -980,7 +980,7 @@ func (decoder *chatStreamDecoder) Finalize(reason error) ([]llmprotocol.Event, l
 	if decoder.deferredToolCompletion && !decoder.terminal {
 		// A finish reason without the terminal sentinel is not confirmation
 		// that the response completed; do not repair a held empty call.
-		failure := streamFinalizationError(reason, "upstream stream ended before completion")
+		failure := streamFinalizationError(reason)
 		failed, err := decoder.next(llmprotocol.Event{Type: llmprotocol.EventResponseFailed, Error: failure, StopReason: llmprotocol.StopError})
 		return append(events, failed), diagnostics, err
 	}
@@ -1068,7 +1068,11 @@ func (encoder *chatStreamEncoder) applyChunkEvent(
 		encoder.startChatItem(choice)
 	case llmprotocol.EventOutputItemStarted:
 		encoder.reserveToolCall(event)
-		return nil, encoder.startChatItem(choice), nil
+		started := encoder.startChatItem(choice)
+		if event.Content != nil && event.Content.ReasoningDetail != nil {
+			return encoder.applyChatReasoningDelta(event, choice)
+		}
+		return nil, started, nil
 	case llmprotocol.EventOutputTextDelta:
 		applyChatTextDelta(event, choice)
 	case llmprotocol.EventReasoningDelta:
@@ -1284,7 +1288,7 @@ func (encoder *chatStreamEncoder) Finalize(reason error) ([][]byte, llmprotocol.
 	encoder.terminal = true
 	if reason != nil {
 		body := OpenAIChatCodec{}.EncodeTransportError(llmprotocol.TransportError{
-			Error: streamFinalizationError(reason, "stream ended before completion"),
+			Error: streamFinalizationError(reason),
 		})
 		return [][]byte{append([]byte("data: "), append(body, []byte("\n\n")...)...)}, nil, nil
 	}

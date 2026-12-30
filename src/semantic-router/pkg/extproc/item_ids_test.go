@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/internal/agentmatrix"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 )
@@ -56,26 +57,81 @@ func (s gptSession) turnTo(model string) {
 	s.instruct()
 }
 
-// A gateway takes a conversation to the deployment that the ids of its items come
-// from, and refuses it there for another model. So a GPT gets the ids of its own
-// items, and all of another's but the ids.
-func TestAnItemsIDGoesToTheModelThatGaveIt(t *testing.T) {
+// stored is the session of a client that has the provider keep its conversation.
+func (s gptSession) stored() gptSession {
+	s.agent.settings["store"] = json.RawMessage("true")
+	return s
+}
+
+func requireItems(t *testing.T, got agentmatrix.Request, named, unnamed, encrypted int) {
+	t.Helper()
+	own, others, blobs := itemsIn(got.Body)
+	require.Equal(t, []int{named, unnamed, encrypted}, []int{own, others, blobs}, "with an id, without, encrypted: %s", got.Body)
+}
+
+// Codex has its provider keep nothing, and sends every item with its id. Nothing is
+// lost without them, and any deployment can answer. The other clients of the matrix
+// have the same (checkRequest).
+func TestAnUnstoredRequestNamesNoItem(t *testing.T) {
 	for _, stream := range []bool{true, false} {
 		t.Run(fmt.Sprintf("streamed %t", stream), func(t *testing.T) {
 			s := newGPTSession(t, stream)
-			check := func(got agentmatrix.Request, own, others, encrypted int) {
-				t.Helper()
-				named, unnamed, blobs := itemsIn(got.Body)
-				require.Equal(t, []int{own, others, encrypted}, []int{named, unnamed, blobs}, "with an id, without, encrypted: %s", got.Body)
-			}
 			s.turnTo("other-gpt")
-			check(s.gives(t, 1, 1), 0, 0, 0)
-			check(s.gives(t, 0, 1), 3, 0, 1) // its reasoning, its message and its call
+			requireItems(t, s.gives(t, 1, 1), 0, 0, 0)
+			requireItems(t, s.gives(t, 0, 1), 0, 3, 1) // its reasoning, its message and its call
 			s.turnTo("gpt")
-			check(s.gives(t, 1, 1), 0, 5, 2)
-			check(s.gives(t, 0, 1), 3, 5, 3)
+			requireItems(t, s.gives(t, 1, 1), 0, 5, 2)
+			resetReasoningSigners(t)
+			requireItems(t, s.gives(t, 0, 1), 0, 8, 3)
+		})
+	}
+}
+
+func TestWhoseItemsAreStored(t *testing.T) {
+	yes, no := llmprotocol.Bool(true), llmprotocol.Bool(false)
+	recorded := func(store *bool) *ResponseObjectState {
+		return &ResponseObjectState{StoreSet: store != nil, ShouldStore: store == nil || *store}
+	}
+	login := &config.RouterConfig{}
+	login.ProviderProfiles = map[string]config.ProviderProfile{"chatgpt": {AuthCredential: config.CredentialCaller}}
+	for name, tc := range map[string]struct {
+		client llmprotocol.WireFormat
+		store  *bool
+		state  *ResponseObjectState
+		config *config.RouterConfig
+		want   bool
+	}{
+		"a Responses client says nothing": {client: llmprotocol.OpenAIResponsesV1, want: true},
+		"it stores":                       {client: llmprotocol.OpenAIResponsesV1, store: yes, want: true},
+		"it doesn't":                      {client: llmprotocol.OpenAIResponsesV1, store: no},
+		"it said nothing":                 {client: llmprotocol.OpenAIResponsesV1, state: recorded(nil), want: true},
+		"it said that it stores":          {client: llmprotocol.OpenAIResponsesV1, state: recorded(yes), want: true},
+		"it said that it doesn't":         {client: llmprotocol.OpenAIResponsesV1, state: recorded(no)},
+		"its shadow":                      {client: llmprotocol.OpenAIResponsesV1, store: no, state: recorded(yes)},
+		"on a person's login":             {client: llmprotocol.OpenAIResponsesV1, store: yes, config: login},
+		"a Chat client":                   {client: llmprotocol.OpenAIChatV1, store: yes},
+		"a Messages client":               {client: llmprotocol.AnthropicMessagesV1},
+	} {
+		request := &llmprotocol.Request{Trusted: llmprotocol.TrustedMetadata{SourceFormat: tc.client}, Store: tc.store}
+		require.Equal(t, tc.want, (&OpenAIRouter{Config: tc.config}).storesItems(&RequestContext{ResponseObjectState: tc.state}, request), name)
+	}
+}
+
+// A gateway takes a conversation to the deployment that the ids of its items come
+// from, and refuses it there for another model. So where the provider keeps the
+// conversation, a GPT gets the ids of its own items, and all of another's but the ids.
+func TestAnItemsIDGoesToTheModelThatGaveIt(t *testing.T) {
+	for _, stream := range []bool{true, false} {
+		t.Run(fmt.Sprintf("streamed %t", stream), func(t *testing.T) {
+			s := newGPTSession(t, stream).stored()
 			s.turnTo("other-gpt")
-			check(s.gives(t, 0, 1), 5, 5, 4)
+			requireItems(t, s.gives(t, 1, 1), 0, 0, 0)
+			requireItems(t, s.gives(t, 0, 1), 3, 0, 1)
+			s.turnTo("gpt")
+			requireItems(t, s.gives(t, 1, 1), 0, 5, 2)
+			requireItems(t, s.gives(t, 0, 1), 3, 5, 3)
+			s.turnTo("other-gpt")
+			requireItems(t, s.gives(t, 0, 1), 5, 5, 4)
 		})
 	}
 }
@@ -87,7 +143,7 @@ func TestASessionOutlivesIDsFromElsewhere(t *testing.T) {
 	for name, reasons := range map[string]bool{"with encrypted reasoning": true, "without any": false} {
 		t.Run(name, func(t *testing.T) {
 			publishSharedMemoStore(t)
-			s := newGPTSession(t, true)
+			s := newGPTSession(t, true).stored()
 			s.silent = !reasons
 			s.turnTo("other-gpt")
 			s.gives(t, 1, 1)
@@ -112,7 +168,7 @@ func TestASessionOutlivesIDsFromElsewhere(t *testing.T) {
 
 // Behind Envoy the refusal reaches the client, which sends its request again.
 func TestBehindEnvoyTheNextRequestGoesWithoutTheIDs(t *testing.T) {
-	s := newGPTSession(t, true)
+	s := newGPTSession(t, true).stored()
 	s.behindEnvoy()
 	s.turnTo("other-gpt")
 	s.gives(t, 1, 1)
@@ -125,12 +181,12 @@ func TestBehindEnvoyTheNextRequestGoesWithoutTheIDs(t *testing.T) {
 	require.Equal(t, []int{0, 1}, []int{named, encrypted})
 }
 
-// Only a client that returns items has their ids on record.
-func TestTheRecordHasTheIDsThatComeBack(t *testing.T) {
-	for index, name := range []string{"Claude Code", "Codex"} {
-		t.Run(name, func(t *testing.T) {
-			s := newStrictSession(t, matrixHarnesses[index], matrixBackends[1], false)
-			require.Equal(t, name, s.harness.name)
+// Only a conversation that the provider keeps has the ids of its items on record.
+func TestTheRecordHasTheIDsThatGoOutAgain(t *testing.T) {
+	for _, store := range []string{"true", "false"} {
+		t.Run("store "+store, func(t *testing.T) {
+			s := newGPTSession(t, false)
+			s.agent.settings["store"] = json.RawMessage(store)
 			s.instruct()
 			call, _, _ := s.send(t, 1)
 			require.Equal(t, http.StatusOK, call.status, string(call.body))
@@ -140,7 +196,7 @@ func TestTheRecordHasTheIDsThatComeBack(t *testing.T) {
 					recorded++
 				}
 			}
-			require.Equal(t, name == "Codex", recorded > 0, "%d ids", recorded)
+			require.Equal(t, store == "true", recorded > 0, "%d ids", recorded)
 		})
 	}
 }
@@ -181,7 +237,7 @@ func TestAChatMessagesIDGoesToNoResponsesBackend(t *testing.T) {
 		Trusted: llmprotocol.TrustedMetadata{SourceFormat: llmprotocol.OpenAIChatV1},
 		Messages: []llmprotocol.Message{
 			{ID: "msg_u", Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Go on."}}},
-			{ID: "msg_1", Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Done."}}},
+			{ID: "msg_1", Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentReasoning, Text: "I think."}, {Kind: llmprotocol.ContentText, Text: "Done."}}},
 		},
 	}
 	projected := r.projectItemIDs(nil, request, "gpt", llmprotocol.OpenAIResponsesV1)
@@ -206,6 +262,7 @@ func TestARefusalOfIDsIsNoOverload(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			agent := newLoopAgent(t, llmprotocol.OpenAIResponsesV1, withLoopModels("gpt-a", "gpt-b"),
 				replacing(t, "  - name: agent\n", "  - name: agent\n    fallback: {enabled: true, max_attempts: 2, retryable_status_codes: [500, 503]}\n"))
+			agent.stores = true
 			agent.instruct(t, "WORK through the files")
 			agent.history = slices.DeleteFunc(agent.history, func(item any) bool {
 				kept, _ := item.(map[string]any)
@@ -244,6 +301,7 @@ func TestARefusalOfIDsIsNoOverload(t *testing.T) {
 // Another 503 says nothing of the ids.
 func TestAnotherOverloadKeepsTheIDs(t *testing.T) {
 	agent := newLoopAgent(t, llmprotocol.OpenAIResponsesV1, withLoopModels("gpt-a"))
+	agent.stores = true
 	agent.instruct(t, "WORK through the files")
 	agent.answer("package a")
 	answers := agent.h.backend.answer
@@ -265,6 +323,7 @@ func TestAnotherOverloadKeepsTheIDs(t *testing.T) {
 func TestABodyLosesTheIDsItsRequestLoses(t *testing.T) {
 	const body = `{"model":"m","store":false,"input":[
 		{"type":"message","id":"msg_u","role":"user","content":[{"type":"input_text","text":"Look it up & draw it."}]},
+		{"type":"reasoning","id":"rs_0","summary":[],"content":[{"type":"reasoning_text","text":"An open model's."}]},
 		{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"I look."}],"encrypted_content":"one"},
 		{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"q"}},
 		{"type":"message","id":"msg_1","role":"assistant","status":"completed","phase":"commentary","content":[{"type":"output_text","text":"Found it.","annotations":[]}]},
@@ -288,6 +347,6 @@ func TestABodyLosesTheIDsItsRequestLoses(t *testing.T) {
 		}
 		of = append(of, strings.Join(kept, "|"))
 	}
-	require.Equal(t, "message msg_u|reasoning |web_search_call ws_1|message |function_call |function_call_output fco_1|custom_tool_call |custom_tool_call_output |image_generation_call ig_1", of[0])
+	require.Equal(t, "message msg_u|reasoning rs_0|reasoning |web_search_call ws_1|message |function_call |function_call_output fco_1|custom_tool_call |custom_tool_call_output |image_generation_call ig_1", of[0])
 	require.Equal(t, of[0], of[1])
 }

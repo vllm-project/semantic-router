@@ -33,7 +33,7 @@ func (r *OpenAIRouter) extractRequestSignalSnapshot(
 		ctx.SemanticRequest.Generation++
 	}
 	captureOriginalContextHistory(ctx)
-	snapshot := extractSemanticRequestSignalsWith(ctx.SemanticRequest, r.routingInputSelector())
+	snapshot := r.requestSignals(ctx, ctx.SemanticRequest)
 	ctx.RoutingInput = snapshot.RoutingInput
 	r.captureOriginalRequestDemand(ctx, ctx.SemanticRequest, snapshot)
 	if snapshot.Stream {
@@ -238,9 +238,7 @@ func applyRequestContextEstimate(snapshot *requestSignalSnapshot, ctx *RequestCo
 		return
 	}
 	ctx.VSRContextTokenCount = snapshot.ContextTokenFloor
-	ctx.VSRContextTextBytes = snapshot.ContextTextBytes
 	ctx.VSRContextEquivalentBytes = snapshot.ContextEquivalentBytes
-	ctx.VSRContextHasNonText = snapshot.ContextHasNonText
 	ctx.VSRContextReserveTokens = snapshot.ContextReserveTokens
 }
 

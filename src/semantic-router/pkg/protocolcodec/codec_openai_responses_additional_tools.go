@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // In its Responses lite mode, which its catalog turns on for the gpt-6 and
@@ -22,16 +23,9 @@ type responsesAdditionalToolsWire struct {
 	Tools []json.RawMessage `json:"tools"`
 }
 
-func isResponsesAdditionalToolsItem(body json.RawMessage) bool {
-	return responsesItemType(body) == responsesAdditionalToolsItem
-}
-
 func responsesItemType(body json.RawMessage) string {
-	var discriminator struct {
-		Type string `json:"type"`
-	}
-	_ = json.Unmarshal(body, &discriminator)
-	return discriminator.Type
+	itemType, _ := jsonType(body)
+	return itemType
 }
 
 // decodeResponsesAdditionalToolsItem keeps an additional_tools item as sent and
@@ -70,7 +64,7 @@ func decodeResponsesInputItemTools(request *llmprotocol.Request, policy llmproto
 	for index := range request.InputToolItems {
 		item := &request.InputToolItems[index]
 		var wire responsesAdditionalToolsWire
-		if err := json.Unmarshal(item.Raw, &wire); err != nil {
+		if err := wirejson.Unmarshal(item.Raw, &wire); err != nil {
 			return responsesItemDecodeError(false, "additional_tools item is invalid", err)
 		}
 		var declared llmprotocol.Request

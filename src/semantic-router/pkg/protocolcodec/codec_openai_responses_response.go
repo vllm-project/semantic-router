@@ -36,6 +36,7 @@ type responsesResponseWire struct {
 	Billing              json.RawMessage   `json:"billing,omitempty"`
 	CompletedAt          json.RawMessage   `json:"completed_at,omitempty"`
 	FrequencyPenalty     json.RawMessage   `json:"frequency_penalty,omitempty"`
+	Image                json.RawMessage   `json:"image,omitempty"`
 	Instructions         json.RawMessage   `json:"instructions"`
 	MaxOutputTokens      json.RawMessage   `json:"max_output_tokens,omitempty"`
 	MaxToolCalls         json.RawMessage   `json:"max_tool_calls,omitempty"`
@@ -381,12 +382,12 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 	if wire.OutputTokensDetails != nil {
 		reasoning = wire.OutputTokensDetails.ReasoningTokens
 	}
-	outputReasoning, outputOther := splitOutputUsage(wire.OutputTokens, reasoning, llmprotocol.UsageAuthoritative)
+	outputTotal, outputReasoning, outputOther := splitOutputUsage(wire.InputTokens, wire.OutputTokens, reasoning, wire.TotalTokens, llmprotocol.UsageAuthoritative)
 	usage := llmprotocol.Usage{
 		State:         llmprotocol.UsageAvailable,
 		InputUncached: unknownCount(), InputCacheRead: unknownCount(), InputCacheWrite: unknownCount(),
 		OutputReasoning: outputReasoning, OutputOther: outputOther,
-		InputTotal: authoritative(wire.InputTokens), OutputTotal: authoritative(wire.OutputTokens), Total: authoritative(wire.TotalTokens),
+		InputTotal: authoritative(wire.InputTokens), OutputTotal: outputTotal, Total: authoritative(wire.TotalTokens),
 	}
 	if wire.InputTokensDetails != nil {
 		details := wire.InputTokensDetails

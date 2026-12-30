@@ -73,7 +73,7 @@ var matrixBackends = []matrixBackend{
 		"claude", "Claude",
 		agentmatrix.Claude{},
 		"api_format: messages, prompt_cache: {automatic: true}, reasoning: {family: claude-effort-adaptive}, " +
-			"capabilities: [chat, tools, reasoning, reasoning_continuity, mid_conversation_effort], sealed_reasoning: [chat]", "anthropic", true,
+			"capabilities: [chat, tools, reasoning, reasoning_continuity, mid_conversation_effort], sealed_reasoning: [chat, responses]", "anthropic", true,
 	},
 	{
 		"gpt", "GPT (Responses)",
@@ -84,14 +84,14 @@ var matrixBackends = []matrixBackend{
 	{"gpt-chat", "GPT (Chat)", agentmatrix.OpenAIChat(), "api_format: openai", "openai", false},
 	{"gemini", "Gemini", agentmatrix.Gemini(agentmatrix.SignedCall), "api_format: openai", "gemini", false},
 	{"gemini-id", "Gemini behind a gateway", agentmatrix.Gemini(agentmatrix.SignedID), "api_format: openai", "openai-compatible", false},
-	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai, capabilities: [chat, tools, reasoning], reasoning_efforts: [none, low, high, max]", "deepseek", false},
+	{"open", "Open model", agentmatrix.OpenModel(), "api_format: openai, capabilities: [chat, tools, reasoning], reasoning_efforts: [none, low, high, max], sealed_reasoning: [responses]", "deepseek", false},
 	{"mistral", "Mistral", agentmatrix.Mistral(), "api_format: openai, system_messages: anywhere, reasoning_efforts: [low, medium, high]", "mistral", false},
 }
 
 // matrixSiblings are other models of two of the vendors. They only begin a
 // session: a model cannot read the reasoning of a sibling either.
 var matrixSiblings = []matrixBackend{
-	{"other-claude", "another Claude", agentmatrix.Claude{}, matrixBackends[0].settings, "anthropic", true},
+	{"other-claude", "another Claude", agentmatrix.Claude{Thinks: true}, strings.Replace(matrixBackends[0].settings, "claude-effort-adaptive", "claude-effort-always-on", 1), "anthropic", true},
 	{"other-gpt", "another GPT", agentmatrix.Responses{Pins: true}, matrixBackends[1].settings, "openai", true},
 }
 

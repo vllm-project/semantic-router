@@ -84,5 +84,5 @@ export const QUESTION_MATRIX = [
   { name: 'Nemotron 3.5', logo: '/img/blog/mobius-1/logos/nvidia.png', sub: 'Decision 8B', ext: [false, false, false, false, false, false], open: true },
 ]
 
-// The loop every task of the MOBIUS 1.0 autoresearch ran through.
+// The loop every task of the MOBIUS autoresearch ran through, for the posts of MOBIUS 1.0 and MOBIUS-1 Flash.
 export const TRAINING_LOOP = ['Charter', 'Pre-register', 'Run with gates', 'Verdict', 'Record', 'Release', 'Lesson']

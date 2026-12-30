@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
@@ -137,7 +139,7 @@ func encodeResponsesRequestWire(request llmprotocol.Request) (responsesRequestWi
 		return responsesRequestWire{}, err
 	}
 	restoreResponsesHistoryNamespaces(request, items)
-	wire.Input, _ = json.Marshal(items)
+	wire.Input, _ = wirejson.Marshal(items)
 	wire.Tools = encodeResponsesTools(request)
 	wire.ToolChoice = encodeResponsesToolChoice(request.ToolChoice)
 	wire.Text = encodeResponsesOutputFormat(request.OutputFormat, request.TextVerbosity)
@@ -231,7 +233,7 @@ func encodeResponsesTools(request llmprotocol.Request) json.RawMessage {
 		}
 		tools = append(tools, tool)
 	}
-	encoded, _ := json.Marshal(tools)
+	encoded, _ := wirejson.Marshal(tools)
 	return encoded
 }
 
@@ -322,6 +324,11 @@ func (state *responsesMessageEncodingState) appendContent(content llmprotocol.Co
 	case llmprotocol.ContentReasoning:
 		if err := state.flushOrdinary(); err != nil {
 			return err
+		}
+		if content.ReasoningDetail != nil && slices.ContainsFunc(state.reasoning, hasReasoningDetail) {
+			if err := state.flushReasoning(); err != nil { // Each state has an item of its own.
+				return err
+			}
 		}
 		state.reasoning = append(state.reasoning, content)
 	case llmprotocol.ContentGeneratedImage:
@@ -429,6 +436,8 @@ func (state *responsesMessageEncodingState) appendToolResult(result *llmprotocol
 	return nil
 }
 
+func hasReasoningDetail(content llmprotocol.Content) bool { return content.ReasoningDetail != nil }
+
 func (state *responsesMessageEncodingState) flushReasoning() error {
 	if len(state.reasoning) == 0 {
 		return nil
@@ -443,7 +452,7 @@ func (state *responsesMessageEncodingState) flushReasoning() error {
 			if err := requireReasoningRepresentation(llmprotocol.OpenAIResponsesV1, []llmprotocol.Content{content}); err != nil {
 				return err
 			}
-			item.EncryptedContent, _ = json.Marshal(detail.Data.Value)
+			item.EncryptedContent, _ = wirejson.Marshal(detail.Data.Value)
 			if detail.ID.Set() {
 				item.ID = detail.ID.Value
 			}
@@ -456,12 +465,12 @@ func (state *responsesMessageEncodingState) flushReasoning() error {
 		}
 	}
 	var err error
-	item.Summary, err = json.Marshal(summaries)
+	item.Summary, err = wirejson.Marshal(summaries)
 	if err != nil {
 		return err
 	}
 	if len(texts) > 0 || len(item.EncryptedContent) > 0 {
-		item.Content, err = json.Marshal(texts)
+		item.Content, err = wirejson.Marshal(texts)
 		if err != nil {
 			return err
 		}
@@ -587,7 +596,7 @@ func encodeResponsesContent(contents []llmprotocol.Content, direction string) (j
 			return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "content cannot be encoded as Responses", nil)
 		}
 	}
-	return json.Marshal(parts)
+	return wirejson.Marshal(parts)
 }
 
 func encodeResponsesToolChoice(choice llmprotocol.ToolChoice) json.RawMessage {

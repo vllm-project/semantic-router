@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -519,7 +520,11 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	source, target := responseWireFormats(ctx)
 	streamContext := responseStreamContext(ctx, source, target)
 	shortenToolCallIDs := r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel })
-	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs, r.reasoningSealer(ctx, source, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)))
+	sealer := r.reasoningSealer(ctx, source, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel))
+	if sealer != nil {
+		streamContext.EncryptReasoning = sealer.sealWords
+	}
+	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs, sealer)
 	stream, err := engine.NewStreamWithMutation(source, target, streamContext, mutation)
 	if err != nil {
 		return err
@@ -597,6 +602,9 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 					item.thinks = true
 					item.reasoningSig = event.Content.Signature
 					item.reasoningScope = event.Content.Reasoning
+					if detail := event.Content.ReasoningDetail; detail != nil {
+						item.reasoningDetails = map[int]llmprotocol.ReasoningDetail{event.ContentIndex: *detail}
+					}
 				case llmprotocol.ContentServerTool:
 					item.keepServerTool(*event.Content)
 				}
@@ -753,6 +761,17 @@ func (state *semanticResponseStreamState) item(index int) *semanticStreamItem {
 // failure, which makes it a whole answer for its client.
 func (state *semanticResponseStreamState) delivered() bool {
 	return state != nil && state.failed == nil && state.terminal
+}
+
+// serverFailure is a failure in the stream that the model's server is to blame for: its
+// own word that it failed, which before the stream is a server error's status, or an
+// event that can't be read. Nil for any other end, such as an error of the request's own.
+func (state *semanticResponseStreamState) serverFailure() *llmprotocol.ProtocolError {
+	if state == nil || state.failed == nil ||
+		state.failed.Category != llmprotocol.ErrorUpstreamUnavailable && state.failed.Category != llmprotocol.ErrorUpstreamTimeout {
+		return nil
+	}
+	return state.failed
 }
 
 // streamFailureSummary names a protocol failure by its normalized category and,
@@ -975,30 +994,19 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		}
 	}
 
-	calibrationPromptTokens := usage.promptTokens
-	if ctx.LooperStreamingActive {
-		calibrationPromptTokens = 0
-		if ctx.SemanticResponse != nil {
-			synthesisUsage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
-			if !synthesisUsage.invalid {
-				calibrationPromptTokens = synthesisUsage.promptTokens
-			}
-		}
+	if state := ctx.SemanticStreamState; state != nil {
+		// The count of this one call. usage may have a Looper's calls before it too, or the
+		// second one for an answer that the stream did not have.
+		r.calibrateTokenEstimator(ctx, responseUsageFromSemanticUsage(state.usage).promptTokens)
 	}
-	r.calibrateTokenEstimatorForModel(
-		ctx,
-		calibrationTargetModel(ctx),
-		streamingCalibrationByteLen(ctx),
-		calibrationPromptTokens,
-	)
 
 	if ctx.LooperStreamingActive && (responseErr != nil || usage.invalid) {
 		ctx.StreamingAborted = true
 		r.finalizeRouterReplay(ctx, routerreplay.LifecycleFailed, "upstream_stream_incomplete")
 	}
 
-	if ctx.streamCut != nil {
-		_, status := brokenStream(ctx.streamCut)
+	if failure := cmp.Or(ctx.streamCut, ctx.SemanticStreamState.serverFailure()); failure != nil {
+		_, status := brokenStream(failure)
 		r.noteBrokenAnswer(ctx, status)
 	} else if !ctx.StreamingAborted {
 		r.recordPrimarySuccess(ctx)
@@ -1081,19 +1089,6 @@ func (r *OpenAIRouter) commitStreamedAnswer(ctx *RequestContext, semanticRespons
 		r.persistResponseObject(ctx)
 	}
 	r.attachRouterReplayResponse(ctx, attachLooperTraceToReplaySnapshot(ctx, encoded), true)
-}
-
-func streamingCalibrationByteLen(ctx *RequestContext) int {
-	if ctx == nil {
-		return 0
-	}
-	if ctx.LooperStreamingActive {
-		if ctx.LooperSynthesisTextBytes > 0 {
-			return ctx.LooperSynthesisTextBytes
-		}
-		return 0
-	}
-	return tokenCalibrationByteLen(ctx)
 }
 
 func attachLooperTraceToReplaySnapshot(ctx *RequestContext, encoded []byte) []byte {

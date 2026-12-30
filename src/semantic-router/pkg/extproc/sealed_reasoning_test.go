@@ -79,6 +79,7 @@ func TestWhoCarriesAGPTsReasoning(t *testing.T) {
 		"with a budget":          {nil, `{"type":"enabled","budget_tokens":2048}`, true, true},
 		"thinking omitted":       {nil, `{"type":"adaptive","display":"omitted"}`, true, false},
 		"thinking off":           {nil, `{"type":"disabled"}`, false, false},
+		"between tool calls":     {nil, `{"type":"between_tools"}`, true, true},
 		"nothing said":           {nil, ``, false, true},
 		"the operator says none": {[]func(string) string{off}, `{"type":"adaptive","display":"updates"}`, false, true},
 	} {
@@ -182,7 +183,7 @@ func TestAShadowIsNotAskedForItsReasoning(t *testing.T) {
 	router := newSealedSession(t, true).h.router
 	request := llmprotocol.Request{Trusted: llmprotocol.TrustedMetadata{SourceFormat: llmprotocol.AnthropicMessagesV1}}
 	for _, shadows := range [][]*shadowTarget{nil, {{logicalModel: "gpt"}}} {
-		projected, _ := router.projectResponsesReasoningForBackend(&RequestContext{clientThinks: true}, request, "gpt", llmprotocol.OpenAIResponsesV1, shadows...)
+		projected, _ := router.projectResponsesReasoningForBackend(&RequestContext{SourceFormat: llmprotocol.AnthropicMessagesV1, clientCarries: true}, request, "gpt", llmprotocol.OpenAIResponsesV1, shadows...)
 		require.Equal(t, shadows == nil, projected.IncludeEncryptedReasoning)
 	}
 }
@@ -197,9 +198,13 @@ func encryptedItem(id, data string) llmprotocol.Content {
 }
 
 func TestASealOpensAsItWasMade(t *testing.T) {
-	for _, item := range []llmprotocol.Content{encryptedItem("rs_1.2", "gAAA=.b.c"), encryptedItem("", "x")} {
-		seal := sealReasoning(item.ReasoningDetail, "sol")
-		require.Equal(t, item.ReasoningDetail, openReasoning(seal, "sol"))
+	const older = "cnNfMS4y.gAAA=.b.c" // with the item's id, "rs_1.2", before its state
+	seals := map[string]string{"vsr1.r." + shortDigest("sol") + "." + shortDigest("sol", older) + "." + older: "gAAA=.b.c"}
+	for _, state := range []string{"gAAA=.b.c", "x"} {
+		seals[sealReasoning(encryptedItem("rs_1.2", state).ReasoningDetail, "sol")] = state
+	}
+	for seal, state := range seals {
+		require.Equal(t, encryptedItem("", state).ReasoningDetail, openReasoning(seal, "sol"))
 		require.Nil(t, openReasoning(seal, "astra"))
 		for at := range seal {
 			require.Nil(t, openReasoning(seal[:at], "sol"), "cut at %d", at)
@@ -285,8 +290,8 @@ func TestWordsAndTheirSeal(t *testing.T) {
 	}}
 	untouched := agentmatrix.Encode(request.Messages)
 	opened := openSealedReasoning(request, "sol", llmprotocol.OpenAIResponsesV1)
-	require.Equal(t, []llmprotocol.Content{one, two, said, call}, opened.Messages[1].Content)
-	require.Equal(t, []llmprotocol.Content{two}, opened.Messages[2].Content)
+	require.Equal(t, []llmprotocol.Content{encryptedItem("", "one"), encryptedItem("", "two"), said, call}, opened.Messages[1].Content)
+	require.Equal(t, []llmprotocol.Content{encryptedItem("", "two")}, opened.Messages[2].Content)
 	for model, target := range map[string]llmprotocol.WireFormat{"astra": llmprotocol.OpenAIResponsesV1, "sol": llmprotocol.OpenAIChatV1} {
 		closed := openSealedReasoning(request, model, target)
 		require.Len(t, closed.Messages, 2, "a message with nothing but a seal goes")
@@ -296,4 +301,28 @@ func TestWordsAndTheirSeal(t *testing.T) {
 	require.Equal(t, untouched, agentmatrix.Encode(request.Messages), "the client's request changed")
 	plain := llmprotocol.Request{Generation: 1, Messages: request.Messages[:1]}
 	require.Equal(t, plain, openSealedReasoning(plain, "sol", llmprotocol.OpenAIResponsesV1))
+}
+
+// A seal is estimated as what it holds, whichever client carries it: a GPT's state, a
+// Claude's signature, or the words of an open model.
+func TestASealIsEstimatedAsWhatItHolds(t *testing.T) {
+	estimate := func(content llmprotocol.Content) int {
+		return llmprotocol.EstimateInput(&llmprotocol.Request{Messages: []llmprotocol.Message{{Content: []llmprotocol.Content{content}}}}).Tokens
+	}
+	words := strings.Repeat(`It said "signature":"x" and "encrypted_content":"y". `, 100)
+	item := encryptedItem("rs_1", strings.Repeat("g", 8_548))
+	thoughts := map[*llmprotocol.Content]sealedThought{
+		&item: {Words: words, Encrypted: item.ReasoningDetail.Data.Value},
+		{Kind: llmprotocol.ContentReasoning, Signature: strings.Repeat("s", 41_224)}: {Words: words, Signature: strings.Repeat("s", 41_224)},
+		{Kind: llmprotocol.ContentReasoning, Text: words}:                            {Words: words},
+	}
+	for open, thought := range thoughts {
+		seals := []llmprotocol.Content{sealedDetail(sealThought(thought, "m")), encryptedItem("", sealThought(thought, "m"))}
+		if thought.Encrypted != "" {
+			seals = append(seals, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: sealReasoning(open.ReasoningDetail, "m")})
+		}
+		for _, seal := range seals {
+			require.InDelta(t, estimate(*open), estimate(seal), float64(estimate(*open))/4, "%.60s", seal.Signature)
+		}
+	}
 }

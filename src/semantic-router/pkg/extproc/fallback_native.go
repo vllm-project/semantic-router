@@ -72,6 +72,14 @@ func (f *sessionFallback) inFlight() **llmprotocol.Request {
 	return &f.session.ctx.responseGroundingRequest
 }
 
+// format is that of the call in flight.
+func (f *sessionFallback) format() llmprotocol.WireFormat {
+	if f.current != nil {
+		return f.current.dispatch.targetFormat
+	}
+	return f.session.ctx.TargetFormat
+}
+
 func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
 	ctx := f.session.ctx
 	// A length refusal changes which model windows are eligible, even when
@@ -95,14 +103,14 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 		return f.refused(callCtx, outcome), nil
 	}
 	for _, without := range []func(routing.Outcome) *routing.Call{
-		f.withoutRefusedThinking, f.withoutPinningIDs, f.withoutRefusedReasoning, f.withoutRefusedName,
+		f.withoutRefusedThinking, f.withoutPinningIDs, f.withoutRefusedReasoning, f.withoutRefusedName, f.withoutRefusedDisplay, f.withoutRefusedEffort,
 	} {
 		if again := without(outcome); again != nil {
+			if sent := f.session.ctx.sentPrompt; sent != nil { // The provider caches this one.
+				sent.body, sent.at = again.Request.Body, time.Now()
+			}
 			return routing.FallbackStep{Call: again, Again: true}, nil
 		}
-	}
-	if again := f.withoutRefusedDisplay(outcome); again != nil {
-		return routing.FallbackStep{Call: again, Again: true}, nil
 	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
@@ -271,7 +279,7 @@ func (f *sessionFallback) prepare(
 	}
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
-	call.Started = s.candidateStarted(candidate)
+	s.readCandidate(call, candidate)
 	candidate.trackInflight(ctx)
 	f.current, f.sent, f.leftOut = candidate, now, false
 	return routing.FallbackStep{Call: call}, prepared, nil
@@ -404,6 +412,7 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.ResponseVendor = resolveResponseVendor(candidate.dispatch.profile)
 	ctx.RequestModel = candidate.model
 	ctx.VSRSelectedModel = candidate.model
+	candidate.takeOver(ctx)
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
 	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)

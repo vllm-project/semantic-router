@@ -6,9 +6,9 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
 )
 
-// Jailbreak, PII and content-safety signals scan the text routing_input left
-// out next to the routing text, so a client cannot hide content from them
-// inside a skipped message or a stripped block.
+// Jailbreak, PII and content-safety signals scan what the routing text leaves
+// out next to it, so a client cannot hide content from them inside a skipped
+// message, such as one in a harness's form, or a stripped block.
 
 func safetyPieces(text string, routing routinginput.Outcome) []string {
 	if len(routing.ExcludedCurrent) == 0 {
