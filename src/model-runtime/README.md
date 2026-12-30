@@ -113,12 +113,12 @@ in `GET /v1/models`. For the pinned BF16 release on Ascend 910B2, expect
 checked twice against a native single-device recording). A failed group
 cannot fall back to a single device.
 
-**Check routing thresholds before switching devices.** In an earlier
-test with sharded K/V projections and a synthetic 4,096-token request,
-difficulty confidence was 0.2621 on one device, 0.3126 on TP2 and
-0.3077 on TP4. A rule requiring at least 0.30 would
-change its decision at both TP widths. Replay your inputs at the intended
-width before enabling TP for a threshold-sensitive route. See
+**TP4 has a known score discrepancy.** On a synthetic 4,096-token
+request, difficulty confidence was 0.2621 on one device, 0.2815 on TP2
+and 0.3006 on TP4. At a cutoff of 0.30 only TP4 triggers the rule.
+Even TP2 changes the decision at 0.27. Keep threshold-sensitive routes
+on their validated placement until you have replayed representative
+inputs. See
 [placement and verification](docs/design.md#1011-tensor-parallel-placement)
 for memory limits, numerical drift and recovery.
 

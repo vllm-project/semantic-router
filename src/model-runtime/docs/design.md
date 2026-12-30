@@ -1661,18 +1661,22 @@ can produce larger shifts in a weighted score or its confidence. Before
 deployment, replay representative inputs at each intended width and check
 the thresholds used by the application.
 
-An earlier test with sharded K/V projections on Ascend 910B2 used a synthetic
-3,966-token prefix and three question blocks (48, 42 and 40 tokens).
-The most likely difficulty level
-stayed at 0. A confidence threshold of 0.30 changed the routing decision.
+An Ascend 910B2 test used a synthetic 3,966-token prefix and three
+question blocks (48, 42 and 40 tokens). The most likely difficulty
+level stayed at 0. The full-width K/V projections improved agreement
+but TP4 still crossed a confidence threshold of 0.30.
 
 | Execution | Difficulty score | Confidence | Confidence ≥ 0.30 |
 | --- | ---: | ---: | --- |
 | Single device | 0.491959 | 0.262061 | No |
-| TP2 | 0.458263 | 0.312606 | Yes |
-| TP4 | 0.461561 | 0.307659 | Yes |
+| TP2, sharded K/V (earlier) | 0.458263 | 0.312606 | Yes |
+| TP4, sharded K/V (earlier) | 0.461561 | 0.307659 | Yes |
+| TP2, full K/V | 0.478994 | 0.281509 | No |
+| TP4, full K/V | 0.466241 | 0.300638 | Yes |
 
-The TP2 confidence difference of 0.050545 exceeds 0.02. The startup
+The TP2 confidence difference is 0.019448. On TP4, both the score
+difference (0.025718) and confidence difference (0.038577) exceed 0.02.
+Both widths matched the independent startup record. The startup
 tolerance applies to the checked golden requests and their available
 references. It gives no bound on differences from single-device scores
 on other requests. This example measures numerical agreement on a
