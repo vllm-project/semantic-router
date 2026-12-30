@@ -84,6 +84,29 @@ func TestPopulateEvalModelSelectionReturnsConcreteRuntimeChoice(t *testing.T) {
 	}
 }
 
+// Preview passes the selector the domain rule name for a label condition
+// ("domain:stem:physics") and for a mixed-case type ("Domain:math"), as the
+// live router does.
+func TestPopulateEvalModelSelectionPassesDomainRuleNameAsCategory(t *testing.T) {
+	for rule, want := range map[string]string{"domain:stem:physics": "stem", "Domain:math": "math"} {
+		selector := &evalModelSelectorStub{}
+		service := &ClassificationService{}
+		service.SetEvalModelSelector(selector)
+		service.populateEvalModelSelection(
+			&EvalResponse{},
+			intentSignalInput{requestFacts: classification.RequestFacts{Context: t.Context()}},
+			&decision.DecisionResult{
+				Decision:     &config.Decision{Name: "route", ModelRefs: []config.ModelRef{{Model: "model-a"}, {Model: "model-b"}}},
+				MatchedRules: []string{rule},
+			},
+			nil,
+		)
+		if selector.input.Category != want {
+			t.Errorf("matched rule %q -> category %q, want %q", rule, selector.input.Category, want)
+		}
+	}
+}
+
 func TestPopulateEvalModelSelectionDoesNotInventFirstRecommendedModel(t *testing.T) {
 	response := &EvalResponse{Recipe: "accuracy"}
 	service := &ClassificationService{}

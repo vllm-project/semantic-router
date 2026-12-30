@@ -529,6 +529,12 @@ def project(x: torch.Tensor, *projections: nn.Module) -> list[torch.Tensor]:
     slice's FP4 copy per input global scale is alive at a time.
     """
     first = projections[0] if projections else None
+    if any(getattr(type(p), "adapts", False) for p in projections):
+        # Branch adapters (``models/branch_lora.py``) act beside the products of the layers they wrap.
+        from .models.branch_lora import BranchLinear, adapted
+
+        bases = [p.base if isinstance(p, BranchLinear) else p for p in projections]
+        return adapted(x, projections, project(x, *bases))
     group = first.merged if isinstance(first, NVFP4Linear) else None
     if group is not None and group.is_all_of(projections):
         return group.project(x, projections)

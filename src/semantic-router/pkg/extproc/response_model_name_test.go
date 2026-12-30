@@ -139,18 +139,24 @@ func TestLooperSameFormatChatPreservesProviderFrames(t *testing.T) {
 	}
 }
 
-func TestLooperSameFormatChatHoldsToolArgumentsUntilFinish(t *testing.T) {
+func TestLooperSameFormatChatPreservesToolArgumentDeltas(t *testing.T) {
 	router, ctx, model := looperSameFormatChatTestContext(t)
 	first := []byte("data: {\"id\":\"response_1\",\"object\":\"chat.completion.chunk\",\"created\":1700000001,\"model\":\"source-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"city\\\":\"}}]},\"finish_reason\":null}]}\n\n")
 	firstResponse := router.handleSemanticStreamingResponseBody(first, false, ctx)
-	if body := firstResponse.GetResponseBody().GetResponse().GetBodyMutation().GetBody(); len(body) != 0 {
-		t.Fatalf("same-format Looper Chat exposed unfinished tool arguments:\n%s", body)
+	firstBody := firstResponse.GetResponseBody().GetResponse().GetBodyMutation().GetBody()
+	for _, want := range [][]byte{[]byte(model), []byte(`"created":1700000001`), []byte("lookup"), []byte("city")} {
+		if !bytes.Contains(firstBody, want) {
+			t.Fatalf("first same-format Looper Chat tool delta missing %q:\n%s", want, firstBody)
+		}
+	}
+	if bytes.Contains(firstBody, []byte("source-model")) {
+		t.Fatalf("first same-format Looper Chat tool delta exposed provider model:\n%s", firstBody)
 	}
 
 	last := []byte("data: {\"id\":\"response_1\",\"object\":\"chat.completion.chunk\",\"created\":1700000001,\"model\":\"source-model\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"Paris\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
 	lastResponse := router.handleSemanticStreamingResponseBody(last, true, ctx)
 	body := lastResponse.GetResponseBody().GetResponse().GetBodyMutation().GetBody()
-	for _, want := range [][]byte{[]byte(model), []byte(`"created":1700000001`), []byte(`{\"city\":`), []byte(`\"Paris\"}`)} {
+	for _, want := range [][]byte{[]byte(model), []byte("Paris"), []byte(`"finish_reason":"tool_calls"`)} {
 		if !bytes.Contains(body, want) {
 			t.Fatalf("completed same-format Looper Chat tool stream missing %q:\n%s", want, body)
 		}

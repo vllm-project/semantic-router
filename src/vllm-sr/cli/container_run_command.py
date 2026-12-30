@@ -2,6 +2,7 @@
 
 import functools
 import ipaddress
+import json
 import os
 import subprocess
 import sys
@@ -16,6 +17,7 @@ ORDINARY_PORT_MAPPING_LENGTH = 2
 HOST_GATEWAY_ALIAS = "host.docker.internal"
 HOST_GATEWAY_IP_ENV = "VLLM_SR_HOST_GATEWAY_IP"
 DOCKER_BRIDGE_PROBE_TIMEOUT_SECONDS = 10
+DOCKER_RUNTIME_PROBE_TIMEOUT_SECONDS = 10
 RESTART_POLICY_ENV = "VLLM_SR_RESTART_POLICY"
 RESTART_POLICIES = ("no", "on-failure", "unless-stopped", "always")
 
@@ -213,6 +215,30 @@ def maybe_append_amd_gpu_passthrough(cmd, enable_amd_gpu: bool):
         append_amd_gpu_passthrough(cmd, _normalize_platform(PLATFORM_ROCM))
 
 
+def _docker_should_use_nvidia_runtime() -> bool:
+    """Docker can handle GPU device requests without a named NVIDIA runtime."""
+    try:
+        result = subprocess.run(
+            ["docker", "info", "--format", "{{json .Runtimes}}"],
+            capture_output=True,
+            text=True,
+            timeout=DOCKER_RUNTIME_PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if result.returncode:
+            raise ValueError(
+                (result.stderr or "").strip() or f"exit code {result.returncode}"
+            )
+        runtimes = json.loads(result.stdout)
+        if not isinstance(runtimes, dict):
+            raise ValueError("expected a Docker runtime map")
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        # Preserve the previous command if the daemon cannot be inspected.
+        log.warning(f"Cannot query Docker runtimes ({exc}); keeping --runtime nvidia")
+        return True
+    return "nvidia" in runtimes
+
+
 def append_nvidia_gpu_passthrough(cmd, runtime: str):
     passthrough_enabled = os.getenv("VLLM_SR_NVIDIA_GPU_PASSTHROUGH", "1").lower()
     if passthrough_enabled in ["0", "false", "no", "off"]:
@@ -232,11 +258,11 @@ def append_nvidia_gpu_passthrough(cmd, runtime: str):
         )
         return
 
-    cmd.extend(["--gpus", "all"])
-    cmd.extend(["--runtime", "nvidia"])
-    log.info(
-        "NVIDIA GPU passthrough enabled (--gpus all --runtime nvidia)", extra=HEADLINE
-    )
+    flags = ["--gpus", "all"]
+    if _docker_should_use_nvidia_runtime():
+        flags.extend(["--runtime", "nvidia"])
+    cmd.extend(flags)
+    log.info(f"NVIDIA GPU passthrough enabled ({' '.join(flags)})", extra=HEADLINE)
 
 
 def maybe_append_nvidia_gpu_passthrough(cmd, enable_nvidia_gpu: bool, runtime: str):

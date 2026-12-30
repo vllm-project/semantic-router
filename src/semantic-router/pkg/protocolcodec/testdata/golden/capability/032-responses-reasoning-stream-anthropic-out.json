@@ -109,11 +109,5 @@
         "event": "message_stop"
       }
     ]
-  },
-  "diagnostics": [
-    {
-      "field": "output.status",
-      "action": "dropped"
-    }
-  ]
+  }
 }

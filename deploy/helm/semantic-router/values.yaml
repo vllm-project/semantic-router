@@ -114,7 +114,8 @@ service:
     enabled: true
     # -- Metrics port number
     port: 9190
-    # -- Metrics target port
+    # -- Metrics target port. The chart passes it to the Router as
+    # `-metrics-port`, so the Router serves metrics where the Service sends scrapes.
     targetPort: 9190
     # -- Metrics protocol
     protocol: TCP
@@ -585,6 +586,17 @@ env:
         name: hf-token-secret
         key: token
         optional: true # Alternative env var name used by huggingface-cli
+
+# Model download endpoint. The Router resolves model references through this
+# endpoint at startup; on a cluster without a direct route to the model hub,
+# point it at an approved mirror.
+modelDownload:
+  # -- Endpoint the Router's startup model download uses, rendered as the single
+  # HF_ENDPOINT container variable. Empty, the Router keeps its own
+  # https://huggingface.co default and the chart renders no variable; an
+  # HF_ENDPOINT entry in `env` or `extraEnv` is rejected only when this value
+  # sets one, so the pod never carries a duplicate key.
+  hfEndpoint: ""
 
 # Additional container env entries merged after `env` (e.g. E2E-only toggles).
 extraEnv: []
