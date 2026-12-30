@@ -65,7 +65,7 @@ func routeHarnessTurn(t *testing.T, router *OpenAIRouter, client harnessClient, 
 		headerValues[name] = value
 	}
 	ctx := &RequestContext{TraceContext: context.Background(), Headers: headerValues, SemanticRequest: &request}
-	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(&request), ctx)
+	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 	require.NoError(t, err)
 	require.NoError(t, commitAgenticSessionDecision(ctx))
 	return agentTurn{decision: decision, model: model, ctx: ctx}

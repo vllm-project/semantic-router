@@ -114,11 +114,7 @@ func (r *OpenAIRouter) noteDisplayRefusal(ctx *RequestContext, model string, for
 // asked for in it, when its provider refuses that, and nil after any other failure.
 // Like withoutRefusedName, it spends no candidate and no breaker hears of it.
 func (f *sessionFallback) withoutRefusedDisplay(outcome routing.Outcome) *routing.Call {
-	r, ctx := f.session.router, f.session.ctx
-	sent, format := &ctx.responseGroundingRequest, ctx.TargetFormat
-	if f.current != nil {
-		sent, format = &f.current.projectedRequest, f.current.dispatch.targetFormat
-	}
+	r, ctx, sent, format := f.session.router, f.session.ctx, f.inFlight(), f.format()
 	if outcome.Call == nil || !r.noteDisplayRefusal(ctx, ctx.backendModelForCandidate(f.model()), format, outcome.Status, failedReplyBody(outcome), *sent) {
 		return nil
 	}

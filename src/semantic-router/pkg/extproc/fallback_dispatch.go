@@ -50,6 +50,25 @@ func (r *OpenAIRouter) candidateReasoningChoice(ctx *RequestContext, candidateMo
 	return r.decisionReasoningChoice(ctx, candidateModel) && r.unstatedReasoningOffReason(ctx, candidateModel) == ""
 }
 
+// noteReasoningChoice is candidateReasoningChoice for a model that is about to be asked:
+// it notes the choice, and why it is off where the decision wants it on, for the trace.
+func (r *OpenAIRouter) noteReasoningChoice(ctx *RequestContext, ref config.ModelRef) bool {
+	model := candidateModelIdentity(ref)
+	wanted := r.decisionReasoningChoice(ctx, model)
+	if ref.UseReasoning != nil {
+		wanted = *ref.UseReasoning
+	}
+	ctx.VSRReasoningMode, ctx.VSRReasoningReason = "off", ""
+	if wanted {
+		ctx.VSRReasoningReason = r.unstatedReasoningOffReason(ctx, ctx.backendModelForCandidate(model))
+		wanted = ctx.VSRReasoningReason == ""
+	}
+	if wanted {
+		ctx.VSRReasoningMode = "on"
+	}
+	return wanted
+}
+
 func (r *OpenAIRouter) decisionReasoningChoice(ctx *RequestContext, candidateModel string) bool {
 	for i := range ctx.VSREligibleModelRefs {
 		ref := &ctx.VSREligibleModelRefs[i]
@@ -582,7 +601,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			return nil, evalResult, fmt.Errorf("fallback attempt evaluation: %s", evalResult.Reason)
 		}
 		ctx.FallbackRecord.FinalStatus = "policy_blocked"
-		r.settleFallbackCandidateUsage(ctx, attemptDuration)
+		r.settleFallbackCandidateUsage(ctx, candidate, attemptDuration)
 		policyPlan.commit()
 		metrics.RecordModelRouting(primaryModel, candidateModel)
 		candidateSucceeded = true
@@ -656,7 +675,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 
 	// Settle usage, cost, session state, and response-policy persistence only
 	// after the final public wire and the attempt itself are accepted.
-	r.settleFallbackCandidateUsage(ctx, attemptDuration)
+	r.settleFallbackCandidateUsage(ctx, candidate, attemptDuration)
 	policyPlan.commit()
 	if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
 		r.failAnsweredRouterReplay(ctx, http.StatusServiceUnavailable,
@@ -731,6 +750,19 @@ type fallbackCandidate struct {
 	projectedRequest *llmprotocol.Request
 	body             []byte
 	engine           *protocolcodec.Engine
+	// tracedMode and tracedReason are what the trace says of its reasoning.
+	tracedMode, tracedReason string
+}
+
+// takeOver has the reply, its record and the session's memory say how this candidate
+// was asked to think, and no longer how the one it answers for was.
+func (c *fallbackCandidate) takeOver(ctx *RequestContext) {
+	ctx.VSRReasoningMode, ctx.VSRReasoningReason = c.tracedMode, c.tracedReason
+	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = c.dispatch.reasoningMode, c.dispatch.reasoningEffort
+	if first := ctx.firstDispatch; first != nil {
+		// Its own losses are still to be counted.
+		ctx.protocolDiagnosticsReported = min(ctx.protocolDiagnosticsReported, len(first.callerDiagnostics))
+	}
 }
 
 // trackInflight moves the load as soon as the candidate is ready to send.
@@ -761,7 +793,9 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	if err := r.fallbackWindowSkip(ctx, candidateRef); err != nil {
 		return nil, fallback.EvaluationResult{CanFallback: true}, err
 	}
-	useReasoning := r.candidateReasoningChoice(ctx, candidateModel)
+	// What the trace says of this candidate's reasoning is true once it answers.
+	said := *ctx
+	useReasoning := r.noteReasoningChoice(&said, *candidateRef)
 	dispatch, err := r.resolveProviderDispatchForCandidate(
 		candidateModel, ctx.VSRSelectedDecisionName, useReasoning, ctx,
 	)
@@ -777,7 +811,6 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	}
 
 	requestBase := ctx.FallbackRequest
-	requestAlreadyPrepared := requestBase != nil
 	if requestBase == nil {
 		requestBase = ctx.SemanticRequest
 	}
@@ -790,26 +823,15 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		reqCopy.Stream = false
 		reqCopy.StreamOptions = llmprotocol.StreamOptions{}
 	}
-	r.applyCandidateReasoning(ctx, reqCopy, candidateRef, dispatch, useReasoning)
-
-	if requestAlreadyPrepared {
-		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !r.keepsClientEffort(ctx) && !r.passesReasoningThrough(ctx) {
-			r.applySemanticReasoningMode(
-				reqCopy, dispatch.logicalModel, dispatch.targetFormat, dispatch.useReasoning,
-				ctx.decisionForCandidate(dispatch.logicalModel),
-			)
-		}
-		// What the client asked for is back, and with it what the route limits of that.
-		if _, paramsErr := pluginruntime.ApplyRequestParams(reqCopy, r.dispatchRequestParams(ctx)); paramsErr != nil {
-			return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
-		}
-	} else {
-		if _, decisionErr := r.applyDispatchDecision(reqCopy, dispatch, ctx); decisionErr != nil {
-			return nil, fallback.EvaluationResult{CanFallback: true}, decisionErr
-		}
-		if _, paramsErr := r.applyDispatchRequestParams(reqCopy, ctx); paramsErr != nil {
-			return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
-		}
+	if first := ctx.firstDispatch; first != nil {
+		first.restoreCaller(reqCopy)
+		// What the client lost with the first model it need not lose with this one.
+		ctx.ProtocolDiagnostics = first.callerDiagnostics
+	}
+	r.applyDispatchReasoning(reqCopy, dispatch, &said)
+	// What the client asked for is back, and with it what the route limits of that.
+	if _, paramsErr := pluginruntime.ApplyRequestParams(reqCopy, r.dispatchRequestParams(ctx)); paramsErr != nil {
+		return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
 	}
 
 	previous := ctx.projectionObservations
@@ -866,6 +888,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
 		engine: engine, projectedRequest: projected,
+		tracedMode: said.VSRReasoningMode, tracedReason: said.VSRReasoningReason,
 	}, fallback.EvaluationResult{CanFallback: true}, nil
 }
 
@@ -902,6 +925,7 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
 	r.requestClientStore(ctx, dispatch.targetFormat, &projected)
 	r.keepPromptCached(&projected, ctx, dispatch.targetFormat, model)
+	defer projectionGuard(projected)()
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
@@ -924,10 +948,11 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	return body, &projected, admission, err
 }
 
-func (r *OpenAIRouter) settleFallbackCandidateUsage(ctx *RequestContext, attemptDuration time.Duration) {
+func (r *OpenAIRouter) settleFallbackCandidateUsage(ctx *RequestContext, candidate *fallbackCandidate, attemptDuration time.Duration) {
 	if r == nil || ctx == nil {
 		return
 	}
+	candidate.takeOver(ctx)
 	completionLatency := attemptDuration
 	if !ctx.StartTime.IsZero() {
 		completionLatency = time.Since(ctx.StartTime)

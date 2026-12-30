@@ -96,15 +96,7 @@ func (r *OpenAIRouter) prepareAlternateDispatch(
 		view.ProtocolDiagnostics = slices.Clone(base.ProtocolDiagnostics)
 		view.maskingScans = ctx.maskingScans
 		view.VSRSelectedCandidate = &ref
-		useReasoning := r.decisionReasoningChoice(&view, model)
-		if ref.UseReasoning != nil {
-			useReasoning = *ref.UseReasoning
-		}
-		view.VSRReasoningReason = ""
-		if useReasoning {
-			view.VSRReasoningReason = r.unstatedReasoningOffReason(&view, view.backendModelForCandidate(model))
-			useReasoning = view.VSRReasoningReason == ""
-		}
+		useReasoning := r.noteReasoningChoice(&view, ref)
 		alternate, resolveErr := r.resolveProviderDispatchForCandidate(model, dispatch.decisionName, useReasoning, &view)
 		if resolveErr != nil {
 			return dispatchCandidate{}, admission, resolveErr
@@ -118,13 +110,10 @@ func (r *OpenAIRouter) prepareAlternateDispatch(
 		bindProviderRequest(&view, alternate, request)
 		view.structuredOutputPass = nil
 		dispatch.restoreCaller(request)
+		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
 		r.applyDispatchReasoning(request, alternate, &view)
 		if _, policyErr := pluginruntime.ApplyRequestParams(request, r.dispatchRequestParams(&view)); policyErr != nil {
 			return dispatchCandidate{}, admission, policyErr
-		}
-		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
-		if explicitAnthropicReasoningDisabled(&view, alternate) {
-			view.VSRReasoningMode = "off"
 		}
 		alternate.compressionPending = dispatch.compressionPending
 		candidateRequest, candidateAdmission, candidateErr := r.prepareFinalCandidate(alternate, &view)

@@ -119,8 +119,10 @@ signature above 800: Anthropic counts the whole thought, however little of it
 is shown. Both count whichever model gets the request, though only the one that
 thought it can read them. The
 Router then learns the ratio from provider-reported prompt
-usage, but only for requests with at least 4 KiB of text and without tool
-results, media or such reasoning. On shorter requests
+usage, but only from plain text: requests that reach the backend with at least
+4 KiB of it, and without tools, tool results, media, such reasoning or an output
+schema. An agent's compaction, which writes its session out as text, teaches
+nothing either. On shorter requests
 the chat-template overhead dominates the reported count. Keep model-card context windows
 accurate and allow room for generated output. Before selection, the Router
 removes decision candidates whose configured, positive context window is

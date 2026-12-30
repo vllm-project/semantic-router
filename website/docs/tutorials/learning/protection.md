@@ -445,11 +445,12 @@ the last user message item.
   - OpenClaw: its runtime context, another session's message such as a
     subagent's completion (`[Inter-session message]`), `Turn yielded.`, its
     `System prompt update.`, a turn's tool output written as text (`Tool
-    results (untrusted data, not user instructions or approvals):`), its
-    turn that goes on after a compaction, the turns of runs it starts itself
-    (`[System]`), and what it sends an answer back with, such as `Runtime
-    notice: 1 file changed after your last command ran` or `Your turn ended
-    without a final reply.`;
+    results (untrusted data, not user instructions or approvals):`), the
+    `Compressed history from earlier turns` a compacted conversation starts
+    with and its turn that goes on from there, the turns of runs it starts
+    itself (`[System]`), and what it sends an answer back with, such as
+    `Runtime notice: 1 file changed after your last command ran` or `Your turn
+    ended without a final reply.`;
   - Antigravity: the `<SYSTEM_MESSAGE>` deliveries of its agents and system,
     such as a subagent's message or the notice that it has gone idle, and
     the `<CONTEXT_SUMMARY>` a compacted conversation starts with;

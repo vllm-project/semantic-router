@@ -427,10 +427,11 @@ backend:
 | Messages control | What happens |
 | --- | --- |
 | `thinking.type: adaptive` | The backend model's default reasoning behavior applies; `output_config.effort` is kept. |
+| `thinking.type: between_tools` | The same as `adaptive`. Only Claude Sonnet 5.5 has this type. A Messages backend whose request keeps the client's reasoning gets it as it came, and any other Claude refuses it. |
 | `thinking.display: omitted` | Reasoning is removed from the translated response, including streaming output. An answer whose output limit went to reasoning comes back with no content blocks and the `max_tokens` stop reason, buffered or streamed. |
 | `thinking.display: summarized` or `updates` (Claude Code sends these) | A Responses backend is [asked for a summary](#what-a-client-sees-of-the-reasoning), a Chat Completions backend returns its reasoning without being asked, and either comes back as thinking. |
 | `thinking.block_binding` | Omitted, since only Anthropic binds thinking to its conversation. `x-vsr-warnings` reports a `dropped` diagnostic for `thinking.block_binding`. |
-| `thinking.type: disabled` | Needs a configured reasoning family and an effective backend reasoning-off control. The backend runs with reasoning off whatever the decision chose, and the `reasoning` member of `x-vsr-trace` reads `off`. |
+| `thinking.type: disabled` | Needs a configured reasoning family and an effective backend reasoning-off control. The backend runs with reasoning off whatever the decision chose, and the `reasoning` member of `x-vsr-trace` reads `off`. An `output_config.effort` beside it is left out, since on these APIs an effort is how much to reason. |
 | A `context_management` edit `clear_thinking_20251015` with `keep: all` | Omitted, since it has no effect. Edits that would change history are rejected. |
 | `cache_control` boundaries, toward a Responses backend | Omitted, since Responses can't represent them. The prompt and tool result still dispatch, and `x-vsr-warnings` reports a `dropped` diagnostic for `cache_control`. |
 | `cache_control` boundaries, toward a Chat Completions backend | Kept where the backend reads them: a Claude model, `provider: openrouter` or `dashscope`, and a model that lists `cache_directives` in its `capabilities`. Omitted with the same diagnostic anywhere else, since OpenAI and Mistral refuse a request that has one. A Chat Completions client's own boundaries follow the same rule. |
@@ -692,21 +693,27 @@ the model writes from then on comes back to it. All else is as for
 
 The items of a GPT's reply have ids, such as `msg_…`, `rs_…` and `fc_…`, and come back
 with the conversation. A gateway in front of many deployments can take a conversation to
-the one that its ids come from. When the session goes on with another GPT, that
-deployment doesn't have it, and the gateway answers this request and every later one
-with a `503` that the conversation's pinned deployment is unavailable.
+the one that its ids come from. When that one is slow, every later step is. When it is
+away, or doesn't have the GPT that the session goes on with, the gateway answers this
+request and every later one with a `503` that the conversation's pinned deployment is
+unavailable.
 
-So the Router sends an item's id only to the model that gave it. Another model gets the
-same items without their ids, encrypted reasoning included, and misses nothing: a backend
-that gets the whole conversation needs no id. That holds for the history a Responses
-client sends and for a conversation the Router stores. The `id` a Chat client returns with
-a message goes to no Responses backend. Hosted tool calls and generated images keep
-theirs, which the API requires.
+A backend that gets the whole conversation needs no id: it reads an item, encrypted
+reasoning included, by what the item holds. So the ids stay behind, and any deployment
+can answer, for:
 
-When the Router doesn't know where an id comes from, as in a session from elsewhere, it
-goes along. If the gateway then refuses the request, the Router sends it once more
-without any, leaves the same ids out of the session's later requests, and logs
+- a Chat or a Messages client, which sends the whole conversation each time;
+- a Responses client with `store: false`, as Codex sends it.
+
+**When a Responses client has the provider store its conversation,** with `store: true` or
+without `store`, an id goes to the model that gave it, and another model gets the same
+items without. An id that the Router doesn't know, as in a session from elsewhere, goes
+along. If the gateway then refuses the request, the Router sends it once more without
+any, leaves the same ids out of the session's later requests, and logs
 `item_ids_left_out`.
+
+Hosted tool calls, generated images and reasoning that isn't encrypted always keep
+their ids, which the API requires.
 
 ### Auto mode's classifier context
 
@@ -1317,21 +1324,25 @@ request without `store` and reports a `dropped` diagnostic for `store` in
 `x-vsr-warnings`. Chat Completions and Responses backends still receive
 `store` as the client sent it (see [Responses state](#responses-state-custom-tools-and-verbosity)).
 
-### Chat reasoning budgets
+### Thinking budgets
 
-The Router maps Chat `reasoning_budget_tokens` to vLLM's
-`thinking_token_budget`. Clients should send the neutral field; the public Chat
-endpoint rejects vLLM-native `thinking_token_budget` input. Other Chat providers
-cannot honor the neutral budget, so the Router rejects the request with
-`lossy_translation` by default.
+A client can say how much a model may think by a number of tokens: Messages
+`thinking: {type: enabled, budget_tokens: 8192}`, or Chat
+`reasoning_budget_tokens`. Few models take a number. Each gets it in the way that
+it has:
 
-Listing `reasoning_budget_tokens` in `global.router.allow_lossy_translation`
-sends a non-vLLM Chat request without the budget and reports a `dropped`
-diagnostic in `x-vsr-warnings`. The Router preserves `reasoning_effort` and
-other request fields. If the source used `thinking.type: enabled`, the
-provider's default reasoning behavior applies after the budget is removed.
-This also applies when an Anthropic Messages request is routed to a non-vLLM
-Chat provider.
+| Model | What it gets |
+| --- | --- |
+| Chat, on a vLLM server | vLLM's `thinking_token_budget`. The public Chat endpoint takes only the neutral field from a client. |
+| Messages, with the mode `enabled` in its reasoning family, or without a family | `thinking.budget_tokens`, as the client sent it |
+| Any other that is known to take efforts, by its `reasoning_efforts` or its reasoning family | The nearest effort that it takes, on a Claude with `thinking.type: adaptive`. `x-vsr-warnings` reports the budget as `approximated`. |
+| One of which neither is known | The request is refused with `lossy_translation`. With `reasoning_budget_tokens` in `global.router.allow_lossy_translation` the model thinks by its default, and the budget is reported as `dropped`. |
+
+Agents make the number of a level that a person chose. The Router goes back to
+the level by the numbers of Pi, OpenClaw and OpenCode: 1024 tokens are `minimal`,
+2048 `low`, 8192 `medium`, 16384 `high` and 32768 `max`. An effort beside the
+budget stays as it is, and a decision's reasoning replaces both under
+[`reasoning_effort_policy: always`](model-reasoning#replace-or-keep-a-clients-effort).
 
 ### What a client sees of the reasoning
 
@@ -1651,7 +1662,7 @@ tools or error translation.
   for deferred tool loading, all described above,
   `reasoning.signature` for signed thinking in a response or in a Messages
   request's history (see signed reasoning above), `store` (see stored
-  completions above), `reasoning_budget_tokens` (see Chat reasoning budgets
+  completions above), `reasoning_budget_tokens` (see thinking budgets
   above), `tools.web_search` for OpenAI's hosted web search tool (see
   OpenAI hosted web search above), and `tools.custom.format` for a custom
   tool's grammar on a Messages backend (see custom tools above). Every other

@@ -8,6 +8,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
 )
 
 // An agent opens an image with a tool of its own, and sends it again with every
@@ -77,13 +78,14 @@ func (ctx *RequestContext) hasOtherCandidates() bool {
 // userSendsImage reports whether the user's newest message has an image, and the
 // request ends with that message. An image that came with tool results is a step of
 // the agent's loop, which must not end for it, and one further back has been
-// refused or answered before.
+// refused or answered before, as has one before the summary of a compaction.
 func userSendsImage(messages []llmprotocol.Message, authors turnAuthors) bool {
 	for index := len(messages) - 1; index >= 0; index-- {
 		message := messages[index]
 		switch {
 		case isInstructionRole(message.Role):
-		case message.Role != llmprotocol.RoleUser || message.WithToolResults:
+		case message.Role != llmprotocol.RoleUser || message.WithToolResults,
+			messageWriter(message, authors) == routinginput.Summary:
 			return false
 		case userMessageTurnKind(message, authors) == headers.TurnKindInstruction:
 			return bringsImage(message.Content, authors)

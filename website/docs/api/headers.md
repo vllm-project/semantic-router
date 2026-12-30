@@ -23,7 +23,7 @@ Hops name where a header travels: `request` (client to Router), `response` (Rout
 
 ## Response headers
 
-Every response of the routing pipeline carries the headers that apply to it: answers from the upstream model, response-cache hits, and the responses the Router produces itself, such as a block, a fast response or a routing error. Responses of the Router's own handlers, such as `GET /v1/models`, carry `x-vsr-config-version` only.
+Every response of the routing pipeline carries the headers that apply to it: answers from the upstream model, response-cache hits, and the responses the Router produces itself, such as a block, a fast response or a routing error, or in standalone mode the plain-text reply when no backend answers. Responses of the Router's own handlers, such as `GET /v1/models`, carry `x-vsr-config-version` only.
 
 | Header | Since | Description |
 | --- | --- | --- |
