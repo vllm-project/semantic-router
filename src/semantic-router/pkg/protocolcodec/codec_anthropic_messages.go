@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 const defaultAnthropicMaxOutputTokens int64 = 4096
@@ -451,7 +452,7 @@ func decodeAnthropicTool(toolBody json.RawMessage, policy llmprotocol.Policy, di
 	var discriminator struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(toolBody, &discriminator); err != nil {
+	if err := wirejson.Unmarshal(toolBody, &discriminator); err != nil {
 		return llmprotocol.Tool{}, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Anthropic tool is invalid", err)
 	}
 	if discriminator.Type != "" && discriminator.Type != "custom" {
@@ -590,8 +591,7 @@ func decodeAnthropicRequestContent(raw json.RawMessage, policy llmprotocol.Polic
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
 	}
 	return decodeAnthropicContentArray(raw, policy, false, decodeAnthropicRequestContentBlock)
