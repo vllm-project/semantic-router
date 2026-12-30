@@ -15,15 +15,20 @@ Measured on Ascend 950DT
 93.3%), every flip on a borderline leaf
 (two-option probability gap <= 0.02), the two flip directions opposite; the
 divergence does not compound across the 24 GDN layers (measured growth 0.96x
-on the 950DT, 0.50x on the 910B1) and does not grow with sequence length. The
-slot registers approximate, and
-stays off by default everywhere: the released BF16 decision packages keep
-exact kernels, and the quantized d3 accuracy record for this combination is
-pending (the quantized package is validated as its own model) -- registering
-the slot requires the explicit ``FLA_NPU_APPROXIMATE`` opt-in on top of the
-family's ``DtypePolicy.approximate_kernels`` consent, scoped to the npu
-(``approximate_accelerators``) so other accelerators' approximate kernels keep
-their own consent.
+on the 950DT, 0.50x on the 910B1) and does not grow with sequence length. On
+Ascend 910B3-class (``docs/records/npu-fla-chunk-ascend910_93.md``) the BF16
+d3-mini label-diff flips no decision (600 leaves, 100% agreement per answer
+type; one leaf moves 0.0209, the rest at most 0.0163), so the decision3
+family consents to the slot on that SoC alone
+(``approximate_accelerators={"npu:ascend910_93"}``): the 950DT round's 93.3%
+row agreement keeps the released BF16 packages exact there, the BF16 packages
+have no 910B1 record, and the quantized d3 accuracy record for this
+combination is pending (the quantized package is validated as its own model).
+The slot registers approximate and stays off by default everywhere:
+registering it requires the explicit ``FLA_NPU_APPROXIMATE`` opt-in on top of
+the family's ``DtypePolicy.approximate_kernels`` consent, scoped to the npu
+(and, for the BF16 decision packages, to ``ascend910_93``) so other
+accelerators' approximate kernels keep their own consent.
 
 fla-npu (https://github.com/flashserve/flash-linear-attention-npu) ships the
 Ascend C GDN ops vllm-ascend binds for Qwen3.5. Its README documents the
@@ -56,11 +61,12 @@ from .kernels import chunk_gated_delta_rule_ref
 # docs/records/npu-fla-chunk-ascend910_93.md.
 MEASURED = frozenset({"ascend950dt", "ascend910b", "ascend910_93"})
 
-# The default-off gate: approximate kernels change answers (the record's
+# The default-off gate: approximate kernels change answers (the 950DT record's
 # 93.3% row agreement), so the slot registers only on an explicit opt-in --
 # the engine-argument-stays-off-by-default rule of the model runtime's
-# AGENTS.md, at the accelerator where the family's consent alone cannot
-# distinguish the measured BF16 combination from the unmeasured quantized one.
+# AGENTS.md. The family's consent chooses which devices an opted-in serve
+# selects it on; the quantized d3 combination stays behind the opt-in too,
+# having no accuracy record on any SoC.
 _OPT_IN = "FLA_NPU_APPROXIMATE"
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 

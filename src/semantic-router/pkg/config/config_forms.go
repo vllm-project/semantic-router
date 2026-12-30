@@ -39,8 +39,8 @@ const (
 	// conditions and no retry count, which turns its default retries off.
 	CodeRetryOnWithoutCount = "retry_on_without_count"
 	// CodePromptCacheNotMessages warns of a provider model with automatic
-	// prompt-cache breakpoints that the Router reaches over an API other than
-	// Anthropic Messages, so none are ever added.
+	// prompt-cache breakpoints, or prompts to keep warm, that the Router
+	// reaches over an API other than Anthropic Messages, so none ever are.
 	CodePromptCacheNotMessages = "prompt_cache_not_messages"
 )
 

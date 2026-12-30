@@ -29,6 +29,12 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 			}
 			continue
 		}
+		if responsesItemType(itemBody) == responsesConfigurationUpdateItem {
+			if err := decodeResponsesConfigurationUpdate(itemBody, request, policy); err != nil {
+				return err
+			}
+			continue
+		}
 		item, err := decodeResponsesItemWire(itemBody, policy, false)
 		if err != nil {
 			return err
@@ -220,7 +226,6 @@ func validateResponsesInputItemMetadata(item responsesItemWire) error {
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"input.async":  item.Async,
 		"input.caller": item.Caller,
-		"input.phase":  item.Phase,
 	}); err != nil {
 		return err
 	}
@@ -296,12 +301,16 @@ func decodeResponsesMessageItem(item responsesItemWire, request *llmprotocol.Req
 	if err != nil {
 		return err
 	}
+	phase, err := decodeResponsesInputPhase(item)
+	if err != nil {
+		return err
+	}
 	// System and developer items before the conversation lead the request. A
 	// later one applies from where the client put it, so it stays in place.
 	if (role == llmprotocol.RoleSystem || role == llmprotocol.RoleDeveloper) && len(request.Messages) == 0 {
 		request.Instructions = append(request.Instructions, llmprotocol.InstructionBlock{Role: role, Content: content})
 	} else {
-		request.Messages = append(request.Messages, llmprotocol.Message{ID: item.ID, Role: role, Content: content})
+		request.Messages = append(request.Messages, llmprotocol.Message{ID: item.ID, Role: role, Content: content, Phase: phase})
 	}
 	return nil
 }
@@ -810,8 +819,7 @@ func unsupportedResponsesToolChoice(typeName string) bool {
 // codexItemMetadataField is the bookkeeping Codex CLI attaches to each input
 // message since 0.163 (content_item_kinds, turn_id, create_time). Like the
 // request's client_metadata it is client metadata, not model input, so it is
-// removed before the strict item decode and reported by
-// decodeResponsesDroppedFields.
+// removed before the strict item decode (responsesClientMetadata).
 const codexItemMetadataField = "internal_chat_message_metadata_passthrough"
 
 func withoutCodexItemMetadata(body json.RawMessage) json.RawMessage {

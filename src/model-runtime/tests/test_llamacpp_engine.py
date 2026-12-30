@@ -127,3 +127,16 @@ def test_bad_context_releases_model(lib):
         engine.LlamaCppModel(SPEC, CPU, EngineOptions())
     lib.llama_free.assert_called_once()
     lib.llama_model_free.assert_called_once()
+
+
+def test_metal_requires_offload_and_requests_all_layers(lib):
+    device = replace(CPU, accelerator="mps")
+    lib.llama_supports_gpu_offload.return_value = False
+    with pytest.raises(RuntimeError, match="Metal build"):
+        choose_engine("llamacpp", SPEC, device)
+    lib.llama_supports_gpu_offload.return_value = True
+    assert choose_engine("llamacpp", SPEC, device)[0] == "llamacpp"
+    model = engine.LlamaCppModel(SPEC, device, EngineOptions())
+    assert model.device_info == device
+    assert lib.llama_model_default_params.return_value.n_gpu_layers == -1
+    model.close()

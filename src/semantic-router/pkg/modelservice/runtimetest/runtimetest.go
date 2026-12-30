@@ -80,9 +80,11 @@ type Runtime struct {
 	timing     string
 	decisions  []api.DecisionRequest
 	// wordTime is how long the engine takes per word of a decisions state,
-	// and stateTime per state besides; engine holds it, one state at a time.
+	// and stateTime per state besides. The one place in engine holds it for a
+	// state at a time; it is a channel so that the time of a synctest bubble
+	// goes on while others wait for it.
 	wordTime, stateTime time.Duration
-	engine              sync.Mutex
+	engine              chan struct{}
 	// inFlight and maxInFlight count the /v1/bundle calls being answered.
 	inFlight, maxInFlight int
 }
@@ -101,7 +103,7 @@ var maxInputs = 2048
 
 // New serves models, all ready.
 func New(models ...Model) *Runtime {
-	r := &Runtime{models: make(map[string]Model), ready: make(map[string]bool), failed: make(map[string]string), apiVersion: APIVersion, surfaces: make(map[string]int), limits: defaultLimits}
+	r := &Runtime{engine: make(chan struct{}, 1), models: make(map[string]Model), ready: make(map[string]bool), failed: make(map[string]string), apiVersion: APIVersion, surfaces: make(map[string]int), limits: defaultLimits}
 	for _, model := range models {
 		if model.MaxInputTokens == 0 {
 			model.MaxInputTokens = 8192
@@ -192,8 +194,12 @@ func (r *Runtime) read(ctx context.Context, text string) {
 	if perWord <= 0 && perState <= 0 {
 		return
 	}
-	r.engine.Lock()
-	defer r.engine.Unlock()
+	select {
+	case r.engine <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-r.engine }()
 	timer := time.NewTimer(perState + time.Duration(len(strings.Fields(text)))*perWord)
 	defer timer.Stop()
 	select {

@@ -36,7 +36,7 @@ class LlamaCppModel(EngineModel):
         self.width = int(spec.backbone.config["hidden_size"])
         lib = self.lib = _backend()
         params = lib.llama_model_default_params()
-        params.n_gpu_layers = 0
+        params.n_gpu_layers = -1 if device.accelerator == "mps" else 0
         with ExitStack() as cleanup:
             model = lib.llama_model_load_from_file(
                 os.fsencode(spec.backbone.weight_files[0]), params
@@ -116,12 +116,12 @@ class LlamaCppEngine(Engine):
             **super().descriptor(),
             "architectures": ["qwen3_5_text_gguf"],
             "outputs": ["gathered"],
-            "devices": ["cpu"],
+            "devices": ["cpu", "mps"],
         }
 
     def supports(self, spec: ModelSpec, device: DeviceInfo) -> str | None:
-        if device.accelerator != "cpu":
-            return "the llama.cpp engine runs on CPU only"
+        if device.accelerator not in ("cpu", "mps"):
+            return "the llama.cpp engine runs on CPU or Metal only"
         backbone = spec.backbone
         if (
             spec.encoder
@@ -133,9 +133,11 @@ class LlamaCppEngine(Engine):
         ):
             return "the llama.cpp engine needs one noncausal Decision 3.0 GGUF backbone"
         try:
-            _backend()
+            lib = _backend()
         except (ImportError, OSError) as exc:
             return f"install the runtime's llamacpp extra to use llama.cpp ({exc})"
+        if device.accelerator == "mps" and not lib.llama_supports_gpu_offload():
+            return "the llama.cpp engine needs a Metal build of llama-cpp-python on MPS"
         return None
 
     def load(

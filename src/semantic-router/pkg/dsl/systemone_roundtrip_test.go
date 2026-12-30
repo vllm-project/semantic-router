@@ -1,12 +1,173 @@
 package dsl
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
+
+func TestSystemOneCandidateNamesRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		first        string
+		second       string
+		wantSubstrs  []string
+		forbidSubstr []string
+	}{
+		{
+			name:         "bare identifiers",
+			first:        "qwen-32b",
+			second:       "llama-8b",
+			wantSubstrs:  []string{`qwen-32b: "reasoning"`, `llama-8b: "fast"`},
+			forbidSubstr: []string{`"qwen-32b":`, `"llama-8b":`},
+		},
+		{
+			name:        "digit-led tags",
+			first:       "qwen3:32b",
+			second:      "llama3:8b",
+			wantSubstrs: []string{`"qwen3:32b": "reasoning"`, `"llama3:8b": "fast"`},
+		},
+		{
+			name:        "letter-led tag",
+			first:       "qwen3:latest",
+			second:      "llama3:8b",
+			wantSubstrs: []string{`"qwen3:latest": "reasoning"`, `"llama3:8b": "fast"`},
+		},
+		{
+			name:         "digit-only tag",
+			first:        "qwen3:32",
+			second:       "llama",
+			wantSubstrs:  []string{`"qwen3:32": "reasoning"`, `llama: "fast"`},
+			forbidSubstr: []string{`"llama":`},
+		},
+		{
+			name:         "unicode",
+			first:        "模型",
+			second:       "llama",
+			wantSubstrs:  []string{`"模型": "reasoning"`, `llama: "fast"`},
+			forbidSubstr: []string{`"llama":`},
+		},
+		{
+			name:         "mixed bare and tagged",
+			first:        "org/model-v1.5",
+			second:       "org/model:latest",
+			wantSubstrs:  []string{`org/model-v1.5: "reasoning"`, `"org/model:latest": "fast"`},
+			forbidSubstr: []string{`"org/model-v1.5":`},
+		},
+		{
+			name:        "escaped",
+			first:       `model"one`,
+			second:      `model\two`,
+			wantSubstrs: []string{`"model\"one": "reasoning"`, `"model\\two": "fast"`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := fmt.Sprintf(`version: v0.5
+providers:
+  defaults: {model: %[1]q}
+  models:
+    - name: %[1]q
+      backend_refs: [{name: local, endpoint: "127.0.0.1:8000", protocol: http, weight: 1}]
+    - name: %[2]q
+      backend_refs: [{name: local, endpoint: "127.0.0.1:8001", protocol: http, weight: 1}]
+recipes:
+  - name: default
+    decisions:
+      - name: pick_local
+        modelRefs: [{model: %[1]q}, {model: %[2]q}]
+        algorithm:
+          type: systemone
+          systemone:
+            instructions: Which model should answer?
+            candidates: {%[1]q: reasoning, %[2]q: fast}
+`, tc.first, tc.second)
+			cfg, err := config.ParseYAMLBytes([]byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			formatted, err := Decompile(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, substr := range tc.wantSubstrs {
+				if !strings.Contains(formatted, substr) {
+					t.Errorf("missing candidate field %s:\n%s", substr, formatted)
+				}
+			}
+			for _, substr := range tc.forbidSubstr {
+				if strings.Contains(formatted, substr) {
+					t.Errorf("unexpected quoted bare identifier %s:\n%s", substr, formatted)
+				}
+			}
+			diags, valErrs := Validate(formatted)
+			if len(valErrs) > 0 || len(diags) > 0 {
+				t.Fatalf("validate errors=%v diagnostics=%v\n%s", valErrs, diags, formatted)
+			}
+			compiled, errs := Compile(formatted)
+			if len(errs) > 0 {
+				t.Fatalf("compile errors: %v\n%s", errs, formatted)
+			}
+			want := map[string]string{tc.first: "reasoning", tc.second: "fast"}
+			if got := compiled.Decisions[0].Algorithm.SystemOne.Candidates; !reflect.DeepEqual(got, want) {
+				t.Errorf("round-tripped candidates = %#v, want %#v", got, want)
+			}
+			emitted, err := EmitYAMLFromConfig(compiled)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := config.ParseYAMLBytes(emitted); err != nil {
+				t.Fatalf("Router rejected the round-tripped candidates: %v", err)
+			}
+		})
+	}
+}
+
+func TestSystemOneHandQuotedCandidateKeys(t *testing.T) {
+	input := `ROUTE pick_local {
+  PRIORITY 1
+  MODEL "qwen-32b", "llama-8b", "qwen3:32b"
+  ALGORITHM systemone {
+    systemone: {
+      instructions: "Which model should answer?"
+      candidates: { "llama-8b": "fast", "qwen-32b": "reasoning", "qwen3:32b": "deep" }
+    }
+  }
+}
+`
+	diags, valErrs := Validate(input)
+	if len(valErrs) > 0 || len(diags) > 0 {
+		t.Fatalf("validate errors=%v diagnostics=%v", valErrs, diags)
+	}
+	compiled, errs := Compile(input)
+	if len(errs) > 0 {
+		t.Fatalf("compile errors: %v", errs)
+	}
+	want := map[string]string{
+		"llama-8b":  "fast",
+		"qwen-32b":  "reasoning",
+		"qwen3:32b": "deep",
+	}
+	if got := compiled.Decisions[0].Algorithm.SystemOne.Candidates; !reflect.DeepEqual(got, want) {
+		t.Fatalf("candidates = %#v, want %#v", got, want)
+	}
+	formatted, err := Format(input)
+	if err != nil {
+		t.Fatalf("format: %v", err)
+	}
+	for _, substr := range []string{`llama-8b: "fast"`, `qwen-32b: "reasoning"`, `"qwen3:32b": "deep"`} {
+		if !strings.Contains(formatted, substr) {
+			t.Errorf("formatted DSL missing %s:\n%s", substr, formatted)
+		}
+	}
+	for _, substr := range []string{`"llama-8b":`, `"qwen-32b":`} {
+		if strings.Contains(formatted, substr) {
+			t.Errorf("formatted DSL unexpectedly kept quotes on bare identifier %s:\n%s", substr, formatted)
+		}
+	}
+}
 
 // Every systemone rule field survives decompiling to the DSL and compiling
 // it again, and the DSL writes only the systemone signal and algorithm.
