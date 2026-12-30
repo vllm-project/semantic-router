@@ -122,6 +122,9 @@ var (
 		{taggedBlock("CONTEXT_SUMMARY"), headers.TurnKindContext},
 		{taggedBlock("ADDITIONAL_METADATA"), headers.TurnKindContext},
 		{taggedBlock("USER_SETTINGS_CHANGE"), headers.TurnKindContext},
+		// Copilot CLI's reminders and notifications.
+		{taggedBlock("system_reminder"), headers.TurnKindContext},
+		{taggedBlock("system_notification"), headers.TurnKindContext},
 		// OpenClaw's internal context, around a subagent's task.
 		{regexp.MustCompile(`(?s)` + regexp.QuoteMeta(openClawInternalContextBegin) + `.*?` + regexp.QuoteMeta(openClawInternalContextEnd)), headers.TurnKindContext},
 	}
@@ -130,6 +133,16 @@ var (
 	harnessTurnKinds = []string{
 		headers.TurnKindAgentMessage, headers.TurnKindCommand, headers.TurnKindInterrupt, headers.TurnKindContext,
 	}
+	// harnessOpenings are what a text of harnessBlocks, the caveat of a command
+	// and interrupt markers alone opens with.
+	harnessOpenings = func() []string {
+		openings := []string{claudeCodeCommandCaveat, "[Request interrupted by user"}
+		for _, block := range harnessBlocks {
+			opening, _ := block.pattern.LiteralPrefix()
+			openings = append(openings, opening)
+		}
+		return openings
+	}()
 )
 
 // harnessBlock is a block of text a harness wraps in its own markers, and the
@@ -211,13 +224,33 @@ func (ctx *RequestContext) harnessTurn() bool {
 	return isHarnessTurnKind(ctx.turnKind())
 }
 
+// toolLoopAnswersHarnessTurn reports whether the request's tool loop goes on
+// from user messages the agent's harness wrote. Copilot CLI follows its
+// notification of a background agent with a read_agent call it makes itself,
+// so the Router sees no request that ends with the notification, and the
+// user turn it adds was never an instruction.
+func (ctx *RequestContext) toolLoopAnswersHarnessTurn() bool {
+	if ctx.turnKind() != headers.TurnKindTool {
+		return false
+	}
+	messages := originalConversation(ctx).Messages
+	end := len(messages)
+	for end > 0 && (messages[end-1].Role != llmprotocol.RoleUser || messages[end-1].WithToolResults || messages[end-1].ToolResultMedia) {
+		end--
+	}
+	return isHarnessTurnKind(requestTurnKind(messages[:end], ctx.turnAuthors()))
+}
+
 // requestTurnKind is what the newest user turn of messages is: tool when the
 // newest input carries tool results or continues a tool call, else the kind
 // of the user messages after the model's last answer. They are the user's
 // instruction when any of them carries the user's words or anything but
 // text, and the harness's turn otherwise. In a subagent's conversation the
-// main agent's messages are its user's words. Empty when there is no input.
+// main agent's messages are its user's words. A message of the user's own that
+// came with tool results counts as one after them (ownUserMessages). Empty when
+// there is no input.
 func requestTurnKind(messages []llmprotocol.Message, authors turnAuthors) string {
+	messages = ownUserMessages(messages)
 	kind, users := "", 0
 	for index := len(messages) - 1; index >= 0; index-- {
 		message := messages[index]
@@ -287,7 +320,9 @@ func harnessTextKind(text string, authors turnAuthors) string {
 	if kind, whole := harnessTextOpening(text, authors.subagent); whole {
 		return kind
 	}
-	if claudeCodeQueuedUserMessage.MatchString(text) {
+	// Every user message of a conversation is asked, and most are the user's
+	// words, so those are not searched for blocks.
+	if !hasAnyPrefix(text, harnessOpenings) || claudeCodeQueuedUserMessage.MatchString(text) {
 		return headers.TurnKindInstruction
 	}
 	kind, rest := "", text
@@ -311,9 +346,10 @@ func harnessTextKind(text string, authors turnAuthors) string {
 // harnessTextOpening is the kind of a text whose opening says the harness
 // wrote all of it: Claude Code's messages from other sessions and agents and
 // its notifications, read after a reminder's opening as Claude Code reads
-// them, OpenCode's note before a tool the user ran and OpenClaw's runtime
-// context. In a subagent's conversation a message from the main agent is an
-// instruction. It reports false for any other text.
+// them, OpenCode's note before a tool the user ran, OpenClaw's runtime context
+// and Codex's and Copilot CLI's summaries. In a subagent's conversation a
+// message from the main agent is an instruction. It reports false for any
+// other text.
 func harnessTextOpening(text string, subagent bool) (string, bool) {
 	body := claudeCodeReminderOpening.ReplaceAllString(text, "")
 	switch {
@@ -322,7 +358,8 @@ func harnessTextOpening(text string, subagent bool) (string, bool) {
 	case hasAnyPrefix(body, claudeCodeSessionMessageOpenings), hasAnyPrefix(text, claudeCodeAgentMessageOpenings):
 		return headers.TurnKindAgentMessage, true
 	case hasAnyPrefix(body, claudeCodeNotificationOpenings), hasAnyPrefix(body, claudeCodeContinuationNotes),
-		strings.HasPrefix(text, claudeCodeActivityObserved), openClawRuntimeContext(text):
+		strings.HasPrefix(text, claudeCodeActivityObserved), openClawRuntimeContext(text), hasAnyPrefix(text, copilotSummaryOpenings),
+		strings.HasPrefix(text, codexSummaryPrefix):
 		return headers.TurnKindContext, true
 	case text == openCodeUserToolNote:
 		return headers.TurnKindCommand, true

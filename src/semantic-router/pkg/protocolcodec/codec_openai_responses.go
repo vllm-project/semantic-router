@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type OpenAIResponsesCodec struct{}
@@ -247,6 +248,7 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	}
 	dropped := dropNoOpRequestFields(map[string]*json.RawMessage{
 		"service_tier": &wire.ServiceTier, "safety_identifier": &wire.SafetyIdentifier,
+		"background": &wire.Background, "top_logprobs": &wire.TopLogprobs,
 	})
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"background": wire.Background, "context_management": wire.ContextManagement,
@@ -257,11 +259,11 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	}); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
-	diagnostics, droppedClientMetadata, err := decodeResponsesDroppedFields(wire, policy)
-	if err != nil {
+	if _, err := decodeResponsesInclude(wire.Include, policy); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
-	appendNoOpFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, dropped)
+	var diagnostics llmprotocol.Diagnostics
+	appendDroppedRequestFields(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, dropped)
 	if wire.MaxOutputTokens != nil && *wire.MaxOutputTokens < 16 {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, llmprotocol.NewError(
 			llmprotocol.ErrorInvalidRequest,
@@ -301,7 +303,7 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	if !request.ToolNameOrigins.Flattened() {
 		request.ToolNameOrigins = nil
 	}
-	if len(dropped) > 0 || droppedClientMetadata {
+	if len(dropped) > 0 || responsesClientMetadata(wire) {
 		request.Generation++
 	}
 	// Flattening a namespace or dropping a no-op value or client metadata
@@ -312,24 +314,11 @@ func (OpenAIResponsesCodec) DecodeRequest(body []byte, policy llmprotocol.Policy
 	return request, envelope, diagnostics, nil
 }
 
-// decodeResponsesDroppedFields reports client telemetry that is not model
-// input, and whether the request carried any.
-func decodeResponsesDroppedFields(wire responsesRequestWire, policy llmprotocol.Policy) (llmprotocol.Diagnostics, bool, error) {
-	var diagnostics llmprotocol.Diagnostics
-	_, err := decodeResponsesInclude(wire.Include, policy)
-	if err != nil {
-		return nil, false, err
-	}
-	dropped := false
-	if len(wire.ClientMetadata) > 0 {
-		dropped = true
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, "client_metadata", "client telemetry is not model input")
-	}
-	if bytes.Contains(wire.Input, []byte(`"`+codexItemMetadataField+`"`)) {
-		dropped = true
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, "input[]."+codexItemMetadataField, "client metadata is not model input")
-	}
-	return diagnostics, dropped, nil
+// responsesClientMetadata reports whether the request carries the client's own
+// bookkeeping, as Codex's does. It is dropped: no backend reads it, so nobody
+// loses it and it is not reported.
+func responsesClientMetadata(wire responsesRequestWire) bool {
+	return len(wire.ClientMetadata) > 0 || bytes.Contains(wire.Input, []byte(`"`+codexItemMetadataField+`"`))
 }
 
 func decodeResponsesInclude(raw json.RawMessage, policy llmprotocol.Policy) ([]string, error) {
@@ -513,7 +502,7 @@ func responsesToolDiscriminator(body json.RawMessage) (string, error) {
 	var discriminator struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(body, &discriminator); err != nil || discriminator.Type == "" {
+	if err := wirejson.Unmarshal(body, &discriminator); err != nil || discriminator.Type == "" {
 		return "", llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Responses tool type is required", err)
 	}
 	return discriminator.Type, nil
@@ -570,7 +559,7 @@ func decodeResponsesFunctionTool(
 
 func validateResponsesToolVariant(body json.RawMessage, toolType string) error {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
+	if err := wirejson.Unmarshal(body, &fields); err != nil {
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Responses tool is invalid", err)
 	}
 	allowed := map[string]struct{}{"type": {}}

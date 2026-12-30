@@ -67,3 +67,22 @@ export const FIRST_CALL = {
   response: FIRST_CALL_RESPONSE,
   responseNote: 'from the free API',
 }
+
+// How MOBIUS 1.0 compares, from each vendor's own docs (24 Dec 2026). `ext` follows MATRIX_EXTENSIONS.
+export const MATRIX_EXTENSIONS = ['Extract', 'Span', 'Verify', 'Relation', 'Box', 'Track']
+
+export const QUESTION_MATRIX = [
+  { name: 'MOBIUS-1', logo: '/img/blog/mobius-1/logos/mobius.webp', sub: '', ext: [true, true, true, true, true, true], open: true, us: true },
+  { name: 'Liquid', logo: '/img/blog/mobius-1/logos/liquid-ai.png', sub: 'd1.3', ext: [true, true, false, false, true, false], open: false },
+  { name: 'GLiNER2.5', logo: '/img/blog/mobius-1/logos/fastino.png', sub: 'Decide', ext: [true, true, false, true, false, false], open: true },
+  { name: 'Perplexity', logo: '/img/blog/mobius-1/logos/perplexity.png', sub: 'Decider v1.3', ext: [true, true, false, false, false, false], open: true },
+  { name: 'Amos 1', logo: '/img/blog/mobius-1/logos/amos.png', sub: 'large', ext: [true, false, false, false, true, false], open: true },
+  { name: 'Jev', logo: '/img/blog/mobius-1/logos/typesafe.png', sub: '1.16', ext: [false, false, false, false, true, false], open: false },
+  { name: 'Gemini', logo: '/img/blog/mobius-1/logos/google.png', sub: 'Decision 2', ext: [false, false, false, false, false, false], open: false },
+  { name: 'Microsoft', logo: '/img/blog/mobius-1/logos/microsoft.png', sub: 'Decision-1.1', ext: [false, false, false, false, false, false], open: false },
+  { name: 'GPT-6 Luna', logo: '/img/blog/mobius-1/logos/openai.png', sub: 'Decisions API', ext: [false, false, false, false, false, false], open: false },
+  { name: 'Nemotron 3.5', logo: '/img/blog/mobius-1/logos/nvidia.png', sub: 'Decision 8B', ext: [false, false, false, false, false, false], open: true },
+]
+
+// The loop every task of the MOBIUS 1.0 autoresearch ran through.
+export const TRAINING_LOOP = ['Charter', 'Pre-register', 'Run with gates', 'Verdict', 'Record', 'Release', 'Lesson']

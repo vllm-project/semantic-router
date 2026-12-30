@@ -144,6 +144,7 @@ def _initialize() -> None:
             agent_task,
             draco,
             legacy_mmlu,
+            legacy_reasoning,
             router_flow_gpqa,
         )
 
@@ -152,6 +153,7 @@ def _initialize() -> None:
             draco.adapter(),
             agent_task.adapter(),
             legacy_mmlu.ADAPTER,
+            *legacy_reasoning.ADAPTERS,
         ):
             _validate(diagnostic)
             found[diagnostic.id] = diagnostic

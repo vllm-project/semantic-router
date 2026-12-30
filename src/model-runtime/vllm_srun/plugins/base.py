@@ -69,7 +69,11 @@ class WorkItem(Protocol):
     ``ids`` (its token IDs) bound admission and batches. An item may also
     carry ``cost``, the tokens it costs a forward when it has no token IDs
     (images, audio), and ``cache_key``, a content hash of everything its
-    result depends on; both are optional attributes.
+    result depends on. Items of a plan that share a ``cache_group`` are answered
+    from the cache only if all of them are cached; otherwise all of them run
+    (one that was cached keeps its value if the run expires), so a grouped item
+    must stay runnable (no ``SurfacePlan.cache_lookups`` hit).
+    All three are optional attributes.
     """
 
     @property
@@ -160,12 +164,15 @@ class DtypePolicy:
     approximate kernels on GPUs and NPUs, ``approximate_cpu_kernels`` to the
     CPU accelerator's (``EngineOptions.exact_kernels_only`` off), each on the
     strength of a record on that device class: a GPU record says nothing about
-    a CPU kernel, and the reverse. ``approximate_cpu_kernels`` is True for every
-    slot, or the names of the slots (``linear``, ``sdpa``) the family's record
-    covers, so a kernel added to another slot later does not change its answers.
+    a CPU kernel, and the reverse. Each is True for every slot, or the names of
+    the slots (``linear``, ``sdpa``) the family's record covers, so a kernel
+    added to another slot later does not change its answers.
     ``approximate_accelerators`` scopes ``approximate_kernels`` to the named
-    accelerators (None: every GPU and NPU accelerator the spec runs on); the
-    CPU consent is ``approximate_cpu_kernels`` alone.
+    accelerators (None: every GPU and NPU accelerator the spec runs on); a bare
+    accelerator name covers every device of that accelerator, and an
+    ``accelerator:target`` entry covers only that target
+    (``Accelerator.kernel_target``: an NPU's CANN soc_version, a GPU's arch);
+    the CPU consent is ``approximate_cpu_kernels`` alone.
     ``cpu_bf16_references`` names the CPU hardware keys
     (``CPUAccelerator.golden_reference``) on which every golden request has a
     BF16 reference: on such a host ``--dtype auto`` holds BF16 instead of
@@ -184,24 +191,31 @@ class DtypePolicy:
     cpu_weights: str | None = None
     reduced_gpu: str | None = None
     reduced_cpu: str | None = None
-    approximate_kernels: bool = False
+    approximate_kernels: bool | frozenset[str] = False
     approximate_cpu_kernels: bool | frozenset[str] = False
     cpu_bf16_references: frozenset[str] = frozenset()
     approximate_accelerators: frozenset[str] | None = None
 
-    def consents_on(self, accelerator: str, cpu: bool) -> bool | frozenset[str]:
+    def consents_on(
+        self, accelerator: str, cpu: bool, target: str | None = None
+    ) -> bool | frozenset[str]:
         """The approximate kernels this policy consents to on ``accelerator`` (a CPU's or another device class's).
 
         ``approximate_accelerators`` scopes ``approximate_kernels`` only: the
-        CPU consent rests on a CPU record of its own.
+        CPU consent rests on a CPU record of its own. A bare accelerator name
+        covers every target of that accelerator; an ``accelerator:target``
+        entry (``target`` is ``Accelerator.kernel_target``) covers only that
+        target, and an unknown target matches no scoped entry.
         """
         if cpu:
             return self.approximate_cpu_kernels
-        if (
-            self.approximate_accelerators is not None
-            and accelerator not in self.approximate_accelerators
-        ):
-            return False
+        if self.approximate_accelerators is not None:
+            named = accelerator in self.approximate_accelerators or (
+                target is not None
+                and f"{accelerator}:{target}" in self.approximate_accelerators
+            )
+            if not named:
+                return False
         return self.approximate_kernels
 
     @property
@@ -386,7 +400,10 @@ class ModelSpec:
     device that lacks one. ``towers`` are a multimodal model's other
     backbones by name (an image or audio encoder next to the text backbone),
     each its own architecture and weights; an encoder batch runs one with
-    ``EncoderBatch.tower``.
+    ``EncoderBatch.tower``. ``static_media`` lays branched states with images
+    out as text states are, in the static layout whose graphs replay; where
+    it is off, such a forward runs eagerly in the layout of its own sizes,
+    which a family's records may have been read in.
     """
 
     name: str
@@ -400,6 +417,7 @@ class ModelSpec:
     graph_spin_us: Mapping[str, int] = field(default_factory=dict)
     requires: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     towers: Mapping[str, BackboneSpec] = field(default_factory=dict)
+    static_media: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -482,7 +500,9 @@ class ImageInputs:
     S/patch)`` per frame (tile or global view). ``features``, when given, are
     those features already computed (``EngineModel.tower_features``) and
     ``pixel_values`` is not read; ``videos`` are the rows' video inputs
-    (decoder batches only).
+    (decoder batches only). With ``levels`` ``[256]``, ``pixel_values`` holds
+    uint8 levels, a quarter of the bytes to copy, and the tower reads
+    ``levels[pixel_values]``.
     """
 
     pixel_values: torch.Tensor | None
@@ -491,6 +511,7 @@ class ImageInputs:
     tower: str = "vision"
     features: torch.Tensor | None = None
     videos: VideoInputs | None = None
+    levels: torch.Tensor | None = None
 
 
 @dataclass
@@ -640,6 +661,10 @@ class BranchBatch:
     forks: list[tuple[str, int] | None] | None = None
     # Per state, positions in it whose final hidden states ``branch_reads`` returns too; None: none.
     state_reads: list[tuple[int, ...] | None] | None = None
+    # Per state, a key that names everything its encoding depends on: an engine that ``keeps_contexts`` keeps the
+    # encoded state under it, and a later batch naming it branches its blocks without encoding it again. None:
+    # not kept. Keeping a state changes no answer of the batch that encodes it.
+    keys: list[Hashable | None] | None = None
 
 
 @dataclass
@@ -650,6 +675,29 @@ class BranchReads:
 
     blocks: torch.Tensor
     states: list[torch.Tensor | None]
+
+
+@dataclass
+class SegmentBatch:
+    """Segments of tokens that continue from one another (``EngineModel.segments``).
+
+    Segment ``i`` holds the tokens ``ids[i]`` and continues from segment
+    ``parents[i]``, which comes before it; without one it is a root: a state,
+    read from nothing. It sees its ancestors and its own tokens, both ways,
+    and nothing else, and its positions follow its parent's.
+    """
+
+    ids: list[list[int]]
+    parents: list[int | None]
+    # Per segment, the positions in it whose final hidden states are returned.
+    reads: list[tuple[int, ...]]
+    # Per segment, the branch adapter its rows run and the first layer that adapts them; None: the backbone alone.
+    adapters: list[tuple[str, int] | None] | None = None
+    # Per root, its image (and video) inputs.
+    media: list[ImageInputs | None] | None = None
+    # Per root, a key as ``BranchBatch.keys`` holds them: a state kept under it takes no rows, and one that is not
+    # is encoded and kept. A key names the root's reads and adapter too.
+    keys: list[Hashable | None] | None = None
 
 
 class EngineModel(ABC):
@@ -675,8 +723,20 @@ class EngineModel(ABC):
     lm_head: torch.Tensor | None = None
 
     @property
+    def keeps_contexts(self) -> bool:
+        """Whether a branched batch's states may be kept for later batches (``BranchBatch.keys``)."""
+        return False
+
+    def release(self, keys: Sequence[Hashable]) -> None:  # noqa: B027 - optional hook
+        """Forget the states kept under ``keys``, which no later batch names."""
+
+    @property
     def replays_graphs(self) -> bool:
         """Whether decoder forwards replay captured device graphs."""
+        return False
+
+    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
+        """Whether a decoder forward of this shape replays a captured graph or may still capture one."""
         return False
 
     @property
@@ -717,6 +777,15 @@ class EngineModel(ABC):
     def branch_reads(self, batch: BranchBatch) -> BranchReads:
         """``branch``, with the batch's branch adapters routed and its states' ``state_reads`` returned too."""
         raise NotImplementedError(f"{type(self).__name__} reads no state rows")
+
+    @property
+    def supports_segments(self) -> bool:
+        """Whether ``segments`` runs (the backbone's forward allows it)."""
+        return False
+
+    def segments(self, batch: SegmentBatch) -> list[torch.Tensor]:
+        """Each segment's read positions, ``[len(reads[i]), hidden]`` (backbones with a segmented forward)."""
+        raise NotImplementedError(f"{type(self).__name__} runs no segments")
 
     @property
     def supports_packed(self) -> bool:
@@ -864,6 +933,15 @@ class Accelerator(ABC):
         """The hardware reference keys to try, most specific first; callers own device-class fallback."""
         key = self.golden_reference(device)
         return (key,) if key else ()
+
+    def kernel_target(self, device: DeviceInfo) -> str | None:
+        """The device target this accelerator's kernel gates key on, for scoping approximate consent.
+
+        Defaults to ``device.arch`` (CUDA ``sm_90``, ROCm ``gfx942``); an
+        accelerator whose kernel gates key on another identifier overrides it
+        (an NPU's CANN soc_version, ``accel/npu_soc.py``).
+        """
+        return device.arch
 
     def lacks(self, device: DeviceInfo, capability: str) -> str:
         """Why ``device`` can't serve a model that requires ``capability`` (``ModelSpec.requires``), and the remedy."""
@@ -1077,12 +1155,16 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     ``assets`` as the client sent them, with its own asset types, members and
     limits: the runtime then leaves them unchecked (``assets.prepare`` reads
     image assets only).
+    ``request_options`` names the request options that ``plan_surface`` reads
+    beside the surface's own (``runtime.SURFACE_OPTIONS``); the runtime refuses
+    every other one.
     """
 
     info: ModelInfo
     engine_model: EngineModel
     device_thread: ClassVar[bool] = True
     reads_assets: ClassVar[bool] = False
+    request_options: ClassVar[frozenset[str]] = frozenset()
     shared_context_default: ClassVar[bool] = False
     merges_shared_batches: ClassVar[bool] = False
     splits_forwards: ClassVar[bool] = False
@@ -1090,6 +1172,9 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     batch_invariant: bool = False
     packs_rows: bool = False
     packs_merged_rows: bool = False
+    # Opt selected online jobs into their released, padded forwards. The
+    # scheduler checks serving limits before running any part of such a job.
+    strict_batches: Callable[[list[ItemT]], bool] | None = None
     # Planning can run a forward (a family that generates text while it plans).
     plans_run_forwards: bool = False
 
@@ -1203,6 +1288,20 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
         A positive value runs them through ``run_shared(items, value)``,
         0 batches them as usual, and None lets the scheduler find the common
         token prefix of decision items itself.
+        """
+        return None
+
+    def context_split(
+        self, items: list[ItemT], token_budget: int
+    ) -> list[tuple[list[int], int]] | None:
+        """How a shared-context request over ``token_budget`` runs in several forwards, or None to keep it whole.
+
+        Each forward is its item indices and the tokens it holds, in the order
+        they should run. For a model that keeps an encoded context between
+        forwards (``EngineModel.keeps_contexts``), so that splitting a request
+        costs nothing: only the forward that encodes a context counts its
+        tokens (an item's ``cost`` spreads them over the request instead), and
+        other requests run in between.
         """
         return None
 
@@ -1321,6 +1420,8 @@ class Job:
     group: int | None = None
     reference: bool = False
     alone: bool = False
+    # Unlike a golden reference, a strict online job must fit all serving limits.
+    strict: bool = False
 
 
 @dataclass
@@ -1333,7 +1434,8 @@ class Batch:
     ``lane`` is the ``LoadedModel.lane`` of its items when it merges requests.
     ``sub`` holds the batches of a turn that merges several lanes (``parts`` is
     then their union): each runs as its own forward and its rows are answered
-    as soon as it ran.
+    as soon as it ran. ``tokens`` is what one forward of a split request holds
+    (``LoadedModel.context_split``); None counts its items' costs.
     """
 
     parts: list[tuple[Job, list[int]]]
@@ -1341,6 +1443,7 @@ class Batch:
     exact: bool = True
     lane: str = "text"
     sub: tuple[Batch, ...] = ()
+    tokens: int | None = None
 
     def items(self) -> list[WorkItem]:
         return [job.items[index] for job, indices in self.parts for index in indices]
