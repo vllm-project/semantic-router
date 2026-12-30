@@ -159,3 +159,67 @@ The command writes:
 - `recipe_patch.json`
 - `experience_seed_pack.json`
 - candidate recipe YAML files when `--recipe-file` is provided
+
+Decision names are local to a recipe. If two recipes both select `shared`,
+`metrics.json` reports `analysis/shared` and `default/shared` separately under
+`per_decision`. Findings and suggestions carry the recorded `recipe` and
+`decision`. A suggestion with `recipe: analysis` and path
+`/decisions/shared/priority` changes only that recipe in the candidate YAML.
+
+The command matches by decision name alone when the replay record omits
+the recipe or when `--recipe-file` contains a single recipe with top-level
+`decisions` and no `name`. Otherwise, the recipe names must match too.
+
+The command writes a candidate YAML only when the target matches exactly
+one decision in the supplied file. Otherwise the suggestion remains in
+`recipe_patch.json` and the candidate in `summary.json` explains why it has
+no YAML.
+
+When you reuse `--output-dir`, the command uses the previous `summary.json`
+to identify obsolete candidate YAML files. It removes a file only if its
+contents still match the generated YAML. It preserves edited candidates,
+files supplied as inputs, and unrelated files.
+If a new output would overwrite an unrecognized file or a symbolic link,
+the command stops before updating the report. Choose a fresh directory
+to keep both versions.
+
+### Choose a default model from agent-run outcomes
+
+An agent run makes many model calls, but its outcome, such as whether the
+task's tests passed, belongs to the whole run. Report it once, as a
+`target: model` outcome on one of the run's replay records, and send the same
+`x-session-id` and `x-conversation-id` on every call of the run. Under the
+default `conversation` protection scope the router records the conversation
+only when both headers are present. Recipe learning then groups records into
+runs, adds up each run's recorded cost, and reports for each decision and
+model how many runs succeeded, with a 95% interval, and what a run cost:
+
+```bash
+vllm-sr optimize recipe-learning \
+  --replay-file replay.json \
+  --recipe-file config.yaml \
+  --value-per-success 1 --value-per-success 4 \
+  --output-dir ./router-learning-report
+```
+
+`--value-per-success` states what one successful run is worth in the replay's
+cost currency. For each value, `metrics.json` names the model with the highest
+expected value minus cost under `runs.per_decision`, keyed `recipe/decision`
+by the recipe that served the run. When that model wins even at the low end of
+its interval against every other model's high end, and it is not already the
+decision's first `modelRefs` entry in that recipe, the command adds a
+`default_model` finding and a patch that moves it to the front. Models
+need at least 20 runs with outcomes before they are compared. Without `--limit`,
+`--value-per-success` reads every replay record from the endpoint so runs are
+not cut short.
+
+A run whose calls went to more than one model is counted under
+`switched_runs` and left out of the rates, because its outcome and cost belong
+to several models. That covers a run the router moved, a harness falling back
+to another model, and a subagent that shares the run's session but runs on a
+different model.
+
+A call with no recorded price counts as unpriced, never as free. A run with
+one is still counted in the rates and under `unpriced_runs`, and a model with
+such runs is never named the confident default, since its real cost can only
+be higher.

@@ -182,6 +182,8 @@ describe('DSL structured field schemas', () => {
       'failed_test_result',
       'interrupted_turn',
       'repeated_instruction',
+      'turn_image',
+      'session_idle_seconds',
     ])
     expect(role.options).toContain('non_user')
   })

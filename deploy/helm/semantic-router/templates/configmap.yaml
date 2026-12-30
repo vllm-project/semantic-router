@@ -74,7 +74,7 @@
 {{- $_ := set $responseAPI "milvus" $milvus -}}
 {{- end -}}
 
-{{- if and $tracingEnabled .Values.dependencies.observability.jaeger.enabled -}}
+{{- if and $tracingEnabled .Subcharts.jaeger -}}
 {{- $_ := set $tracingExporter "endpoint" (include "semantic-router.jaeger.otlpEndpoint" .) -}}
 {{- $_ := set $tracing "exporter" $tracingExporter -}}
 {{- end -}}

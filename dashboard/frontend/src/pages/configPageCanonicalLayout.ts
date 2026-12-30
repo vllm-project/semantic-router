@@ -65,18 +65,26 @@ function profileOf(recipe: FlatRecipe | undefined): RoutingConfig {
   return profile as RoutingConfig
 }
 
-function takeModelCards(providers: ProviderModelConfig[]): RoutingModelCard[] {
+// The Router reads facts by this ID: the aliases of a catalog entry share them,
+// and only one of the aliases may state them.
+const cardID = (model: ProviderModelConfig) => model.catalog?.trim() || model.name
+
+function takeModelCards(next: ConfigData): RoutingModelCard[] {
   const cards: RoutingModelCard[] = []
-  for (const model of providers) {
+  next.fact_aliases = []
+  for (const model of next.providers?.models ?? []) {
     const record = model as unknown as MutableRecord
-    const card: MutableRecord = { name: model.name }
+    const card: MutableRecord = { name: cardID(model) }
     for (const key of MODEL_FACT_KEYS) {
       if (record[key] !== undefined) {
         card[key] = record[key]
         delete record[key]
       }
     }
-    if (Object.keys(card).length > 1) cards.push(card as unknown as RoutingModelCard)
+    if (Object.keys(card).length > 1) {
+      cards.push(card as unknown as RoutingModelCard)
+      next.fact_aliases.push(model.name)
+    }
   }
   return cards
 }
@@ -90,7 +98,7 @@ export function fromCanonicalLayout(config: ConfigData): ConfigData {
   const defaultRecipe = recipes.find((recipe) => recipe.name === name)
 
   next.routing = profileOf(defaultRecipe)
-  const cards = takeModelCards(next.providers?.models ?? [])
+  const cards = takeModelCards(next)
   if (cards.length > 0) next.routing.modelCards = cards
   next.default_recipe = { name, description: defaultRecipe?.description }
   next.recipes = recipes
@@ -129,10 +137,9 @@ function attachModelFacts(next: ConfigData, cards: RoutingModelCard[]) {
   if (!next.providers) next.providers = { models: [] }
   const models = next.providers.models
   for (const card of cards) {
-    let model = models.find((candidate) => candidate.name === card.name)
-    if (!model) {
-      model = models.find((candidate) => candidate.catalog?.trim() === card.name)
-    }
+    const aliases = models.filter((candidate) => cardID(candidate) === card.name)
+    // The facts go back to the alias that stated them.
+    let model = aliases.find(({ name }) => next.fact_aliases?.includes(name)) ?? aliases[0]
     if (!model) {
       model = { name: card.name }
       models.push(model)
@@ -188,6 +195,7 @@ export function toCanonicalLayout(view: ConfigData): ConfigData {
 
   delete next.routing
   delete next.default_recipe
+  delete next.fact_aliases
   next.version = CANONICAL_CONFIG_VERSION
   next.recipes = recipes as unknown as RecipeConfig[]
   if (entrypoints.length > 0) next.entrypoints = entrypoints

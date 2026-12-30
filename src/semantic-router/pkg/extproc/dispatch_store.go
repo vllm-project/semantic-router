@@ -13,10 +13,7 @@ func (r *OpenAIRouter) requestClientStore(ctx *RequestContext, format llmprotoco
 	if format != llmprotocol.OpenAIResponsesV1 || dispatchRequest == nil {
 		return
 	}
-	store := clientStore(ctx, dispatchRequest)
-	if r != nil && r.Config != nil && r.Config.HasCallerBackends() {
-		store = llmprotocol.Bool(false)
-	}
+	store := r.backendStore(ctx, dispatchRequest)
 	if sameStore(dispatchRequest.Store, store) {
 		return
 	}
@@ -25,19 +22,25 @@ func (r *OpenAIRouter) requestClientStore(ctx *RequestContext, format llmprotoco
 	dispatchRequest.Generation++
 }
 
-// clientStore is the store the client sent, nil when it sent none: a Responses
-// client's as the Router recorded it before taking it off the request,
-// another client's as its request still carries it.
-func clientStore(ctx *RequestContext, request *llmprotocol.Request) *bool {
-	if ctx != nil && ctx.ResponseObjectState != nil {
-		state := ctx.ResponseObjectState
-		if !state.StoreSet {
-			return nil
-		}
-		store := state.ShouldStore
-		return &store
+// backendStore is the store a Responses backend gets, nil for none: a Responses
+// client's as the Router recorded it before taking it off the request, another
+// client's, and a shadow's, as the request carries it.
+func (r *OpenAIRouter) backendStore(ctx *RequestContext, request *llmprotocol.Request) *bool {
+	switch {
+	case r != nil && r.Config != nil && r.Config.HasCallerBackends():
+		return llmprotocol.Bool(false)
+	case request.Store == nil && ctx != nil && ctx.ResponseObjectState != nil && ctx.ResponseObjectState.StoreSet:
+		return llmprotocol.Bool(ctx.ResponseObjectState.ShouldStore)
 	}
 	return request.Store
+}
+
+// storesItems reports whether a Responses backend keeps the items of a request
+// for a later one to name: those of a Responses client, unless it says otherwise.
+// Any other client has its whole conversation in every request.
+func (r *OpenAIRouter) storesItems(ctx *RequestContext, request *llmprotocol.Request) bool {
+	store := r.backendStore(ctx, request)
+	return request.Trusted.SourceFormat == llmprotocol.OpenAIResponsesV1 && (store == nil || *store)
 }
 
 func sameStore(left, right *bool) bool {

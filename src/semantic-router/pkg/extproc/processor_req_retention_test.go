@@ -1,11 +1,14 @@
 package extproc
 
 import (
+	"context"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/retention"
 )
@@ -61,5 +64,31 @@ func TestRetentionRestoreAfterNativeFallback(t *testing.T) {
 	ctx := &RequestContext{RetentionOutcome: &retention.Outcome{Status: retention.StatusTranslated}}
 	f := sessionFallback{session: &routingSession{ctx: ctx}, primary: &dispatchState{retention: primary}}
 	f.restore()
+	require.Same(t, primary, ctx.RetentionOutcome)
+}
+
+func TestRetentionRestoreAfterFailedFallbackDispatch(t *testing.T) {
+	router, _ := setupFallbackTestRouter(t, fallback.DefaultEnabledPolicy())
+	ctx := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
+	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
+	ctx.Retention = &config.DecisionRetention{PreferPrefixRetention: retBool(true)}
+	primary := &retention.Outcome{Status: retention.StatusTranslated}
+	ctx.RetentionOutcome = primary
+	router.RetentionAdapters = map[RetentionTarget]retention.Binding{
+		{Endpoint: "backend-primary", Address: "127.0.0.1:8001", Model: "model-primary"}: {
+			Backend: "fake", Version: "v1", Adapter: retentionHintStub{},
+		},
+	}
+
+	var candidate *retention.Outcome
+	router.fallbackCaller = func(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
+		candidate = ctx.RetentionOutcome
+		return nil, http.StatusServiceUnavailable, nil
+	}
+	router.handleUpstreamTransportError([]byte("upstream 503"), ctx)
+
+	require.NotNil(t, candidate)
+	require.Equal(t, retention.StatusUnsupported, candidate.Status)
+	require.Equal(t, "no_retention_adapter", candidate.Reason)
 	require.Same(t, primary, ctx.RetentionOutcome)
 }
