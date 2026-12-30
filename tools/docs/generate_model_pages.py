@@ -66,6 +66,7 @@ BYTES = {"FP8": 1, "BF16": 2, "FP32": 4}
 QUANTIZED = {
     "FP8": "FP8 projections, on a GPU with FP8 matrix units only",
     "INT4": "INT4 projections, unpacked as each layer runs, on a GPU",
+    "NVFP4": "NVFP4 projections, on an NVIDIA Blackwell GPU only",
 }
 BACKBONES = {
     "qwen3": "Qwen3",
@@ -569,8 +570,8 @@ def deploy_section(model: Model) -> list[str]:
         ("cpu", "CPU", "cpu"),
         ("rocm", "AMD GPU", "rocm"),
         ("cuda", "NVIDIA GPU", "cuda"),
-    ][1 if model.quantized else 0 :]
-    default = "rocm" if gpu_first else "cpu"
+    ][{None: 0, "NVFP4": 2}.get(model.quantized, 1) :]
+    default = "rocm" if gpu_first and model.quantized != "NVFP4" else tabs[0][0]
     lines = [
         "## Deploy it",
         "",
@@ -642,8 +643,17 @@ def deploy_section(model: Model) -> list[str]:
     yaml_lines += ["    system:", "      decision_model: {deployment: primary}"]
     lines += ['```yaml title="config.yaml"', *yaml_lines, "```", ""]
     lines += [
-        "`device: auto` takes the first validated GPU with enough free memory, else",
-        "the CPU; name `rocm:0` or `cuda:0` to pin a GPU.",
+        *(
+            [
+                "`device: auto` takes the first validated GPU with enough free memory;",
+                "name `cuda:0` to pin a GPU.",
+            ]
+            if model.quantized == "NVFP4"
+            else [
+                "`device: auto` takes the first validated GPU with enough free memory, else",
+                "the CPU; name `rocm:0` or `cuda:0` to pin a GPU.",
+            ]
+        ),
     ]
     if "span" not in model.question_types:
         lines += [
@@ -822,7 +832,9 @@ def render_page(model: Model) -> str:
         missing = [
             CLASSES[c]
             for c in CLASSES
-            if c not in classes and not (model.quantized and c == "cpu")
+            if c not in classes
+            and not (model.quantized and c == "cpu")
+            and not (model.quantized == "NVFP4" and c == "rocm")
         ]
         if class_and_hardware(model.references):
             lines += [
@@ -840,8 +852,7 @@ def render_page(model: Model) -> str:
     else:
         lines += [
             "No reference answers are recorded for this revision in the registry, so its",
-            "self-check reports `unverified`; its records compare it with the package's",
-            "own runtime.",
+            "self-check reports `unverified`; its records say why.",
         ]
     lines += [
         "[Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the",
