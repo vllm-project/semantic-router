@@ -400,6 +400,7 @@ func TestAClientsEffortInItsConversationIsOneTheModelTakes(t *testing.T) {
 		{"messages", inPlace, "medium", "none", "medium | u:easy a <low> u:easy", "low"},
 		// Claude refuses an effort in the conversation of a request without thinking.
 		{"messages", inPlace + "reasoning: {family: claude-effort-opt-in}, ", "none", "high", "low | u:easy a <high> u:easy", "high"},
+		{"messages", inPlace + "reasoning_efforts: [none, low, high], ", "none", "high", "low | u:easy a <high> u:easy", "high"},
 		{"responses", "reasoning_efforts: [none, low, high, max], ", "low", "medium", "high | u:easy a u:easy", "high"},
 		{"openai", "reasoning_efforts: [low, medium, high], ", "low", "max", "high | u:easy a u:easy", "high"},
 		{"openai", "reasoning: {family: grok-4.3}, ", "low", "max", "high | u:easy a u:easy", "high"},
