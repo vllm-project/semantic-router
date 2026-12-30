@@ -214,62 +214,97 @@ func TestSelectParallelRAG_BothFailuresKeepWrappedCauses(t *testing.T) {
 	}
 }
 
+type delayedRAGEmbedder struct {
+	plainRAGEmbedder
+	delay time.Duration
+}
+
+func (e *delayedRAGEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
+	if e.delay > 0 {
+		timer := time.NewTimer(e.delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return e.plainRAGEmbedder.Embed(ctx, text)
+}
+
 func TestRecallParallelPrimaryFastNoDataRace(t *testing.T) {
+	fallbackStarted := make(chan struct{}, 1)
+	releaseFallback := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		switch req.URL.Path {
-		case "/v1/vector_stores/primary/search":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"object":"list","data":[{"content":"primary context","score":0.9}]}`))
-		case "/v1/vector_stores/fallback/search":
-			time.Sleep(5 * time.Millisecond)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"object":"list","data":[{"content":"fallback context","score":0.5}]}`))
+		select {
+		case fallbackStarted <- struct{}{}:
 		default:
-			http.NotFound(w, req)
+		}
+		select {
+		case <-releaseFallback:
+		case <-req.Context().Done():
 		}
 	}))
 	defer server.Close()
+	defer close(releaseFallback)
 
+	embedder := &delayedRAGEmbedder{delay: 5 * time.Millisecond}
+	router, storeID := ragVectorStoreFixture(t, embedder)
 	ragConfig := &config.ContextSource{
 		Type:    config.ContextSourceRAG,
 		Backend: "hybrid",
 		BackendConfig: config.MustStructuredPayload(&config.HybridRAGConfig{
-			Primary:  "openai",
-			Fallback: "openai",
+			Primary:  "vectorstore",
+			Fallback: "external_api",
 			Strategy: "parallel",
-			PrimaryConfig: config.MustStructuredPayload(&config.OpenAIRAGConfig{
-				BaseURL:       server.URL,
-				APIKey:        "test-key",
-				VectorStoreID: "primary",
+			PrimaryConfig: config.MustStructuredPayload(&config.VectorStoreRAGConfig{
+				VectorStoreID: storeID,
 			}),
-			FallbackConfig: config.MustStructuredPayload(&config.OpenAIRAGConfig{
-				BaseURL:       server.URL,
-				APIKey:        "test-key",
-				VectorStoreID: "fallback",
+			FallbackConfig: config.MustStructuredPayload(&config.ExternalAPIRAGConfig{
+				Endpoint:        server.URL + "/fallback",
+				RequestFormat:   "custom",
+				RequestTemplate: `{"query":"{{.Query}}"}`,
 			}),
 		}),
 	}
 
-	router := &OpenAIRouter{}
-	for i := 0; i < 50; i++ {
-		ctx := &RequestContext{UserContent: "fast primary query"}
-		documents, err := router.recallFromHybrid(context.Background(), ctx, ragConfig, ctx.UserContent, config.MatchRecall{TopK: 5})
-		if err != nil {
-			t.Fatalf("iteration %d: unexpected error: %v", i, err)
+	t.Run("parallel_primary_fast", func(t *testing.T) {
+		// Use an in-memory vectorstore primary and an external_api fallback blocked
+		// on request cancellation so the two goroutines share no HTTP/logger locks
+		// that could introduce an accidental happens-before edge under -race.
+		overlapObserved := false
+		for attempt := 0; attempt < 5 && !overlapObserved; attempt++ {
+			embedder.delay = time.Duration(5<<attempt) * time.Millisecond
+			ctx := &RequestContext{UserContent: "fast primary query"}
+			documents, err := router.recallFromHybrid(context.Background(), ctx, ragConfig, ctx.UserContent, config.MatchRecall{TopK: 5})
+			if err != nil {
+				t.Fatalf("attempt %d: unexpected error: %v", attempt, err)
+			}
+			if got := recalledTexts(documents); got == "" {
+				t.Fatalf("attempt %d: expected non-empty primary documents", attempt)
+			}
+			if ctx.RAGRetrievalLatency <= 0 {
+				t.Fatalf("attempt %d: RAGRetrievalLatency = %v, want > 0", attempt, ctx.RAGRetrievalLatency)
+			}
+			select {
+			case <-fallbackStarted:
+				overlapObserved = true
+			default:
+			}
 		}
-		if got := recalledTexts(documents); got != "primary context" {
-			t.Fatalf("iteration %d: context = %q, want %q", i, got, "primary context")
+		if !overlapObserved {
+			t.Fatal("fallback backend never overlapped with primary retrieval")
 		}
-		if ctx.RAGRetrievalLatency <= 0 {
-			t.Fatalf("iteration %d: RAGRetrievalLatency = %v, want > 0", i, ctx.RAGRetrievalLatency)
-		}
-	}
+	})
 
-	documents, err := router.recallFromHybrid(context.Background(), nil, ragConfig, "nil ctx query", config.MatchRecall{TopK: 5})
-	if err != nil {
-		t.Fatalf("nil ctx: unexpected error: %v", err)
-	}
-	if got := recalledTexts(documents); got != "primary context" {
-		t.Fatalf("nil ctx: context = %q, want %q", got, "primary context")
-	}
+	t.Run("nil_context", func(t *testing.T) {
+		embedder.delay = 0
+		documents, err := router.recallFromHybrid(context.Background(), nil, ragConfig, "nil ctx query", config.MatchRecall{TopK: 5})
+		if err != nil {
+			t.Fatalf("nil ctx: unexpected error: %v", err)
+		}
+		if got := recalledTexts(documents); got == "" {
+			t.Fatal("nil ctx: expected non-empty primary documents")
+		}
+	})
 }

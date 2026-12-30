@@ -489,6 +489,11 @@ def _translate_env_vars(
 
     if env_vars:
         existing_names = {e["name"] for e in (*env_list, *extra_env)}
+        # The chart renders this profile value as HF_ENDPOINT itself. Do not
+        # also generate an entry from the host environment.
+        model_download = values.get("modelDownload")
+        if isinstance(model_download, dict) and model_download.get("hfEndpoint"):
+            existing_names.add("HF_ENDPOINT")
         for name, value in sorted(env_vars.items()):
             if name in sensitive_names or name in existing_names:
                 continue

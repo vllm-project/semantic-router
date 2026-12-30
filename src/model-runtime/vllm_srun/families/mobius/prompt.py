@@ -275,6 +275,10 @@ class PromptEncoder:
             ids, count = [self.bos, *ids], count + 1
         return Row(ids, count)
 
+    def listed(self, questions: Sequence[dict[str, Any]]) -> list[str]:
+        """The header lines that list ``questions``, as ``rows`` takes them."""
+        return header(questions)
+
     def rows(
         self,
         state: str,
@@ -334,13 +338,29 @@ class PromptEncoder:
         cut = len(block) - len(alone)
         return block[:cut] if cut > 0 and block[cut:] == alone else None
 
+    def state_spans(
+        self, state: str, question: dict[str, Any]
+    ) -> list[tuple[int, int, int]]:
+        """The state block's tokens that lie inside the state's text, in a row without a header or images: (token,
+        first character, end)."""
+        text = self.text(state, question, [])
+        body = state or EMPTY_STATE
+        start = text.find(STATE_MARK + body + QUESTION_MARK) + len(STATE_MARK)
+        end = start + len(body)
+        offsets = self.tokenizer.encode(text, add_special_tokens=False).offsets
+        return [
+            (i, a - start, b - start)
+            for i, (a, b) in enumerate(offsets)
+            if a >= start and a < b <= end
+        ]
+
     def readouts(
         self, state: str, question: dict[str, Any], lines: Sequence[str]
     ) -> tuple[int, ...]:
         """A box row's readouts before its last token: the offsets back from it of the tokens that end its top,
         bottom and left edge markers (``mobius_requests.extra_readouts``). Every image precedes the markers, so
         the row is read without them."""
-        text = self.text(state, question, lines)
+        text = self.text(state, question, [])
         return tuple(boxes.readout_offsets(_Offsets(self.tokenizer), text)[:-1])
 
     def code_ids(self) -> list[int]:

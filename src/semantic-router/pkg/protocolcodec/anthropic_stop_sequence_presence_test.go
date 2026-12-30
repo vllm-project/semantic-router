@@ -26,7 +26,9 @@ func TestAnthropicStopSequencePresenceConsistency(t *testing.T) {
 				if err != nil {
 					t.Fatalf("buffered %s: %v", target, err)
 				}
-				assertStopSequenceDiagnostic(t, result.Diagnostics, "stop_sequence", !present)
+				if len(result.Diagnostics) != 0 {
+					t.Fatalf("diagnostics = %+v, want none: nothing was there to lose", result.Diagnostics)
+				}
 			}
 			decoder := AnthropicMessagesCodec{}.NewDecoder(llmprotocol.StreamContext{Context: context.Background()}, llmprotocol.DefaultPolicy())
 			start := []byte("event: message_start\ndata: " + `{"type":"message_start","message":{"id":"msg1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null` + extra + `,"usage":{"input_tokens":1,"output_tokens":0}}}` + "\n\n")
@@ -34,50 +36,15 @@ func TestAnthropicStopSequencePresenceConsistency(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertStopSequenceDiagnostic(t, startDiagnostics, "message.stop_sequence", !present)
 			delta := []byte("event: message_delta\ndata: " + `{"type":"message_delta","delta":{"stop_reason":"end_turn"` + extra + `},"usage":{"input_tokens":1,"output_tokens":1}}` + "\n\n")
 			_, deltaDiagnostics, err := decoder.Push(delta)
 			if err != nil {
 				t.Fatalf("nullable stop_sequence must be accepted consistently: %v", err)
 			}
-			assertStopSequenceDiagnostic(t, deltaDiagnostics, "delta.stop_sequence", !present)
+			if len(startDiagnostics)+len(deltaDiagnostics) != 0 {
+				t.Fatalf("diagnostics = %+v %+v, want none: nothing was there to lose", startDiagnostics, deltaDiagnostics)
+			}
 		})
-	}
-}
-
-func assertStopSequenceDiagnostic(t *testing.T, diagnostics llmprotocol.Diagnostics, field string, expected bool) {
-	t.Helper()
-	count := 0
-	for _, diagnostic := range diagnostics {
-		if diagnostic.Field != field {
-			continue
-		}
-		count++
-		if diagnostic.Source != llmprotocol.AnthropicMessagesV1 || diagnostic.Action != llmprotocol.DiagnosticApproximated || diagnostic.Reason == "" {
-			t.Fatalf("missing compatibility diagnostic details: %+v", diagnostic)
-		}
-	}
-	want := 0
-	if expected {
-		want = 1
-	}
-	if count != want {
-		t.Fatalf("%s diagnostic count = %d, want %d: %+v", field, count, want, diagnostics)
-	}
-}
-
-func TestAnthropicNullablePresenceDiagnosticsRespectBatchLimit(t *testing.T) {
-	policy := llmprotocol.DefaultPolicy()
-	policy.Limits.Diagnostics = 1
-	decoder := AnthropicMessagesCodec{}.NewDecoder(llmprotocol.StreamContext{Context: context.Background()}, policy)
-	frames := []byte("event: message_start\ndata: " + `{"type":"message_start","message":{"id":"msg1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":0}}}` + "\n\n" +
-		"event: message_delta\ndata: " + `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":1,"output_tokens":1}}` + "\n\n")
-	events, diagnostics, err := decoder.Push(frames)
-	if err != nil || len(events) == 0 {
-		t.Fatalf("compatible response did not decode: events=%d error=%v", len(events), err)
-	}
-	if len(diagnostics) != policy.Limits.Diagnostics {
-		t.Fatalf("diagnostics not bounded: %+v", diagnostics)
 	}
 }
 

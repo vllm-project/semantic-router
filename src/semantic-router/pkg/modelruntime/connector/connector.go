@@ -272,7 +272,14 @@ func (c *Client) doRequest(ctx context.Context, operation Operation, request Req
 	}
 	defer c.release(key)
 	result, err := c.attempts(ctx, operation, request)
-	c.breaker.record(probe, countsAgainstBreaker(err))
+	switch {
+	case countsAgainstBreaker(err):
+		c.breaker.record(probe, true)
+	case answered(err):
+		c.breaker.record(probe, false)
+	default:
+		c.breaker.abandonProbe(probe)
+	}
 	return result, err
 }
 

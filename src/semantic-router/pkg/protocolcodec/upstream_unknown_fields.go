@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -27,8 +28,8 @@ func dropUnknownUpstreamFields(policy llmprotocol.Policy) bool {
 }
 
 // stripUnknownUpstreamFields removes the members targetType does not declare
-// and returns their sorted paths. It preserves the original bytes when no
-// member is removed.
+// and returns the sorted paths of those that carried a value. It preserves the
+// original bytes when no member is removed.
 func stripUnknownUpstreamFields(body []byte, targetType reflect.Type) ([]byte, []string) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -88,7 +89,11 @@ func stripUnknownFieldObject(
 		fieldType, found := fields[name]
 		if !found {
 			delete(object, name)
-			dropped[child] = struct{}{}
+			// The Router's own names are refused whatever they hold
+			// (rejectRouterExtensionFields).
+			if carriesValue(value) || llmprotocol.IsRouterExtensionField(child) {
+				dropped[child] = struct{}{}
+			}
 			changed = true
 			continue
 		}
@@ -178,21 +183,16 @@ func appendUnknownFieldDiagnostics(
 	fields []string,
 ) {
 	for _, field := range fields {
-		appendProviderFieldOmission(diagnostics, policy, source, field, unknownUpstreamFieldReason)
+		appendUnknownFieldDiagnostic(diagnostics, policy, source, field)
 	}
 }
 
-// DiagnosticsDroppedUnknownFields reports whether a decode dropped upstream
-// members its wire contract does not declare. Such a body is not canonical on
-// the wire, so a caller that persists a response for other clients must store
-// the canonical encoding instead of those bytes.
-func DiagnosticsDroppedUnknownFields(diagnostics llmprotocol.Diagnostics) bool {
-	for _, diagnostic := range diagnostics {
-		if diagnostic.Action == llmprotocol.DiagnosticDropped && diagnostic.Reason == unknownUpstreamFieldReason {
-			return true
-		}
+// appendUnknownFieldDiagnostic leaves out a member of the usage: how a provider
+// splits its counts is nothing a client asked for.
+func appendUnknownFieldDiagnostic(diagnostics *llmprotocol.Diagnostics, policy llmprotocol.Policy, source llmprotocol.WireFormat, field string) {
+	if !strings.HasPrefix(field, "usage.") && !strings.Contains(field, ".usage.") {
+		appendProviderFieldOmission(diagnostics, policy, source, field, unknownUpstreamFieldReason)
 	}
-	return false
 }
 
 // chatUsageCounterAliases maps the Anthropic-style usage counters that

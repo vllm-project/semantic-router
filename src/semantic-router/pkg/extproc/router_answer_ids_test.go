@@ -189,7 +189,7 @@ func primeCachedIDs(t *testing.T, router routing.Engine, engine *protocolcodec.E
 // tool, with history items before the prompt.
 func planCachedIDs(t *testing.T, router routing.Engine, prompt string, stream bool, history string) *routing.Plan {
 	t.Helper()
-	body := fmt.Sprintf(`{"model":"vllm-sr/auto","stream":%t,"store":false,`+
+	body := fmt.Sprintf(`{"model":"vllm-sr/auto","stream":%t,"store":true,`+
 		`"tools":[{"type":"function","name":"ls","parameters":{"type":"object","properties":{}}},{"type":"custom","name":"apply_patch"}],`+
 		`"input":[%s{"role":"user","content":%q}]}`, stream, history, prompt)
 	plan, err := router.Plan(t.Context(), globalPluginsRequest("/v1/responses", body))
