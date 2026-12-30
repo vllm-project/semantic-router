@@ -44,6 +44,9 @@ def test_workspace_follows_local_shapes_and_largest_attention_call(local):
     assert ws.score_area(packed) == 16 * 16
     assert ws.score_area(long) == 24 * 24
     assert ws.bytes_for(long) > ws.bytes_for(packed)
+    wide = replace(ws, kv_projection_width=32)
+    assert wide.bytes_for(packed) - ws.bytes_for(packed) == 32 * packed.token_count * 4
+    assert wide.kv_per_token == ws.kv_per_token
     assert ws.bytes_for(replace(packed, routes=(1, 2))) > ws.bytes_for(packed)
     assert replace(ws, inner=1024).bytes_for(packed) > ws.bytes_for(packed)
 

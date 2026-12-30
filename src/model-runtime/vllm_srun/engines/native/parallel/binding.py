@@ -165,7 +165,11 @@ def _bind_branches(
             elif isinstance(base, ColumnParallelLinear):
                 wrapper = RoutedColumnLinear(base, route, layers[name])
             elif isinstance(base, nn.Linear):
-                wrapper = BranchLinear(base, route, layers[name])
+                # A replicated output owns every column. Keep the same FP32
+                # adapter math under autocast without reducing duplicate work.
+                wrapper = RoutedColumnLinear(
+                    ColumnParallelLinear(base), route, layers[name]
+                )
             else:
                 raise ValueError(f"unsupported adapter projection: {name}")
             parent, _, key = name.rpartition(".")

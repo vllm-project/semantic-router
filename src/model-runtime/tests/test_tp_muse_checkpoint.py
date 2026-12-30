@@ -47,18 +47,25 @@ def package(tmp_path):
     return tp_weights.describe(MobiusFamily().verify(PackageRef(root)))
 
 
-def _bindings(package, shard):
+def _bindings(package, shard, full_kv):
     # Read the model's parameters rather than the loader's temporary target map.
     rank = shard.plan
+
+    def projection(path):
+        layer = shard.model.get_submodule(path)
+        if full_kv and path.endswith(("k_proj", "v_proj")):
+            return layer.projection
+        return layer
+
     for key, file in package.backbone.items():
         path, field = key.removeprefix(package.prefix).rsplit(".", 1)
-        layer = shard.model.get_submodule(path)
+        layer = projection(path)
         if isinstance(layer, BranchLinear):
             layer = layer.base
         yield file, key, getattr(layer, field), path
     for adapter in package.adapters:
         for path in adapter.targets:
-            layer = shard.model.get_submodule(path)
+            layer = projection(path)
             assert layer.route is shard.route
             a, b, scale = layer.factors[adapter.name]
             assert scale == adapter.alpha / adapter.rank
@@ -79,11 +86,12 @@ def _bindings(package, shard):
         yield head.file, head.key, value, ""
 
 
-def _offset(path, key, rank, config, shape):
+def _offset(path, key, rank, config, shape, full_kv):
     # Explicit Muse reference, independent of the planner and its copy specs.
     axis = int(path.endswith(("o_proj", "down_proj")))
     if (
         not path.endswith("_proj")
+        or (full_kv and path.endswith(("k_proj", "v_proj")))
         or (key.endswith(".lora_a") and not axis)
         or (key.endswith(".lora_b") and axis)
         or (key.endswith(".bias") and axis)
@@ -96,9 +104,9 @@ def _offset(path, key, rank, config, shape):
     return axis, (rank.rank * count // rank.size) * length, length
 
 
-def _compare(tensor, view, path, key, rank, config):
+def _compare(tensor, view, path, key, rank, config, full_kv):
     shape = view.get_shape()
-    axis, start, length = _offset(path, key, rank, config, shape)
+    axis, start, length = _offset(path, key, rank, config, shape, full_kv)
     shape[axis] = length
     assert tuple(tensor.shape) == tuple(shape)
     # Bound both CPU reference reads and device-to-host verification copies.
@@ -137,11 +145,12 @@ class _Inventory:
 class _Verify:
     package: tp_weights.TextPackage
     directory: Path
+    full_kv: bool
 
     def __call__(self, shard, receipt):
         rank = shard.plan
         files = defaultdict(list)
-        for file, key, tensor, path in _bindings(self.package, shard):
+        for file, key, tensor, path in _bindings(self.package, shard, self.full_kv):
             assert tensor.device == shard.device.device
             files[file].append((key, tensor, path))
         total = count = 0
@@ -151,7 +160,13 @@ class _Verify:
             ) as f:
                 for key, tensor, path in items:
                     _compare(
-                        tensor, f.get_slice(key), path, key, rank, self.package.config
+                        tensor,
+                        f.get_slice(key),
+                        path,
+                        key,
+                        rank,
+                        self.package.config,
+                        self.full_kv,
                     )
                     total += tensor.numel() * tensor.element_size()
                     count += 1
@@ -173,9 +188,9 @@ class _Verify:
         return Loaded(runner, receipt, lambda *_: False, runner.memory)
 
 
-def _exercise(tmp_path, package, size, backend, output=None):
+def _exercise(tmp_path, package, size, backend, output=None, *, full_kv):
     output = size - 1 if output is None else output
-    checkpoint = plan_muse(package, size, output_rank=output)
+    checkpoint = plan_muse(package, size, output_rank=output, full_kv=full_kv)
     logical = sum(
         torch.Size(t.shape).numel()
         for t in checkpoint.index.tensors
@@ -187,7 +202,7 @@ def _exercise(tmp_path, package, size, backend, output=None):
         backend,
         limits=(LIMIT,) * size,
         reserve_bytes=RESERVE,
-        bind_runner=_Verify(package, tmp_path),
+        bind_runner=_Verify(package, tmp_path, full_kv),
         max_batch_rows=1,
     )
     owner = WorkerGroupExecutor(
@@ -221,14 +236,17 @@ def _exercise(tmp_path, package, size, backend, output=None):
 
 
 @pytest.mark.parametrize("output", [0, 1])
-def test_small_muse_staged_load(tmp_path, package, output):
-    _exercise(tmp_path, package, 2, CPUBackend(), output)
+@pytest.mark.parametrize("full_kv", [False, True])
+def test_small_muse_staged_load(tmp_path, package, output, full_kv):
+    _exercise(tmp_path, package, 2, CPUBackend(), output, full_kv=full_kv)
 
 
 @pytest.mark.npu
 @NPU
-def test_small_muse_npu_load(tmp_path, package):
-    _exercise(tmp_path, package, 2, NPUBackend(NPUDevices((1, 0))))
+@pytest.mark.parametrize("full_kv", [False, True])
+def test_small_muse_npu_load(tmp_path, package, full_kv):
+    backend = NPUBackend(NPUDevices((1, 0)))
+    _exercise(tmp_path, package, 2, backend, full_kv=full_kv)
 
 
 @pytest.mark.npu
@@ -244,7 +262,7 @@ def test_pinned_muse_npu_load(tmp_path):
     assert len(package.files) == 22
     LOG.info("release=%s package=%s", package.model_sha256, package.digest)
     backend = NPUBackend(NPUDevices(tuple(reversed(range(size)))))
-    checkpoint = _exercise(tmp_path, package, size, backend)
+    checkpoint = _exercise(tmp_path, package, size, backend, full_kv=True)
     assert len(checkpoint.index.tensors) == 3975
     assert len(checkpoint.plan.ranks[0].branches) == 1664
     single = plan_muse(package, 1, 0)

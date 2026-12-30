@@ -141,7 +141,16 @@ class TextExecutor(WorkerGroup[MobiusItem, Read]):
     ) -> None:
         self.frontend = frontend
         size = len(limits)
-        checkpoint = plan_muse(package, size, output_rank)
+        # Preserve native BF16 projection width before selecting local KV heads.
+        # CPU BF16 kernels can also change extraction spans when the inner
+        # dot is split. Keep their dot width and distribute the outputs.
+        checkpoint = plan_muse(
+            package,
+            size,
+            output_rank,
+            full_kv=True,
+            gather_rows=backend.placement is None,
+        )
         load = stage_muse(
             checkpoint,
             backend,

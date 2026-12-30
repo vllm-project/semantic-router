@@ -94,7 +94,14 @@ class MuseCheckpoint:
             raise ValueError("Muse package differs from the compiled checkpoint")
 
 
-def plan_muse(source: MuseSource, size: int, output_rank: int) -> MuseCheckpoint:
+def plan_muse(
+    source: MuseSource,
+    size: int,
+    output_rank: int,
+    *,
+    full_kv: bool = False,
+    gather_rows: bool = False,
+) -> MuseCheckpoint:
     """Compile a single inventory, including adapters and output-only heads."""
     source.validate()
     index = inspect_headers(source.files)
@@ -120,7 +127,9 @@ def plan_muse(source: MuseSource, size: int, output_rank: int) -> MuseCheckpoint
                 take(adapter.file, b, torch.float32),
             )
         adapters.append(BranchAdapter(adapter.name, adapter.rank, adapter.alpha, pairs))
-    layout = muse_layout(source.config, base, adapters)
+    layout = muse_layout(
+        source.config, base, adapters, full_kv=full_kv, gather_rows=gather_rows
+    )
     if any(len(f"{b.projection}.lora.{b.adapter}") > MAX_TAG for b in layout.branches):
         raise ValueError("adapter collective tag exceeds the transport limit")
     outputs = []

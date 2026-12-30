@@ -25,6 +25,8 @@ class MuseWorkspace:
     window: int
     adapter_rank: int
     kv_per_token: int
+    kv_projection_width: int = 0
+    gather_width: int = 0
 
     @classmethod
     def from_plan(cls, config: Mapping[str, Any], plan: RankPlan) -> MuseWorkspace:
@@ -37,6 +39,10 @@ class MuseWorkspace:
         if sliding and window <= 0:
             raise ValueError("invalid sliding window")
         shapes = {w.name: w.shape for w in plan.weights}
+        gather = any(
+            w.axis == 0 and w.name == "layers.0.mlp.down_proj.weight"
+            for w in plan.weights
+        )
         return cls(
             int(config["hidden_size"]),
             shapes["layers.0.mlp.gate_proj.weight"][0],
@@ -52,6 +58,16 @@ class MuseWorkspace:
                 kv_heads=heads.kv_count,
                 head_dim=heads.head_dim,
                 element_bytes=FP32_BYTES,
+            ),
+            shapes["layers.0.self_attn.k_proj.weight"][0],
+            (
+                max(
+                    int(config["hidden_size"]),
+                    shapes["layers.0.self_attn.o_proj.weight"][1],
+                    shapes["layers.0.mlp.down_proj.weight"][1],
+                )
+                if gather
+                else 0
             ),
         )
 
@@ -88,6 +104,13 @@ class MuseWorkspace:
         # attention while forming the MLP. Include RoPE, copies and reduction
         # outputs. Kept KV is charged separately, concatenated keys here.
         common = n * (8 * self.hidden + 2 * self.dim + 6 * q) + 4 * keys * kv
+        if self.kv_projection_width > kv:
+            # K and V are projected consecutively. Each temporary survives
+            # only until its local heads have been copied into compact storage.
+            common += n * self.kv_projection_width
+        # A gathered input or output can coexist with the checked SUM copy
+        # and the conversion back to model precision.
+        common += 3 * n * self.gather_width
         # SDPA math can keep scores, probabilities and an isneginf bitmap
         # together. Also allow for mask conversion and GQA expansion of K/V.
         cells = self.score_area(data)
@@ -99,6 +122,8 @@ class MuseWorkspace:
         if data.routes and self.adapter_rank:
             # Routed projections can retain selected rows, partial and reduced
             # low-rank rows, deltas and an out-of-place index_add result.
-            width = max(self.hidden, self.inner, q)
+            width = max(
+                self.hidden, self.inner, q, self.kv_projection_width, self.gather_width
+            )
             common += n * (4 * width + 2 * self.adapter_rank)
         return common * FP32_BYTES + max(attention, mlp)

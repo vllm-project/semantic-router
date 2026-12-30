@@ -61,7 +61,7 @@ class MuseForward:
         self.workspace = MuseWorkspace.from_plan(model.config, shard.plan)
         self.dtype = model.embed_tokens.weight.dtype
         self.cast_rows = False
-        if self.dtype == torch.bfloat16:
+        if self.dtype == torch.bfloat16 and not self.workspace.gather_width:
             native = supports_wide_mm(shard.device.device)
             self.cast_rows = not native
             for layer in model.modules():

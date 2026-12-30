@@ -37,6 +37,35 @@ class ColumnParallelLinear(nn.Module):
         return F.linear(x, self.weight, self.bias)
 
 
+class GatheredColumnLinear(nn.Module):
+    """Shard outputs when a split inner product changes native BF16 rounding.
+
+    The input and output of this projection are both distributed by channel.
+    Materialize input rows, compute disjoint outputs (including local bias
+    and adapter), then reassemble them for the replicated residual stream.
+    """
+
+    def __init__(self, projection: nn.Module, group: TPGroup, tag: str) -> None:
+        super().__init__()
+        self.projection = projection
+        self.group = group
+        self.tag = tag
+
+    def _gather(self, x: torch.Tensor, phase: str) -> torch.Tensor:
+        # The checked SUM protocol also implements a gather when channel
+        # ranges are disjoint. Each element has exactly one nonzero source.
+        width = x.shape[-1]
+        shape = (*x.shape[:-1], self.group.size * width)
+        parts = x.new_zeros(shape, dtype=torch.float32)
+        parts.narrow(-1, self.group.rank * width, width).copy_(x)
+        full = self.group.all_reduce_sum(parts, tag=f"{self.tag}.{phase}")
+        return full.to(x.dtype)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        local = self.projection(self._gather(x, "input"))
+        return self._gather(local, "output")
+
+
 def _wide_mm(x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     # Older torch releases do not expose the out_dtype overload.
     mm: Any = torch.mm
