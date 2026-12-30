@@ -23,7 +23,7 @@ Hops name where a header travels: `request` (client to Router), `response` (Rout
 
 ## Response headers
 
-Every response of the routing pipeline carries the headers that apply to it: answers from the upstream model, response-cache hits, and the responses the Router produces itself, such as a block, a fast response or a routing error. Responses of the Router's own handlers, such as `GET /v1/models`, carry `x-vsr-config-version` only.
+Every response of the routing pipeline carries the headers that apply to it: answers from the upstream model, response-cache hits, and the responses the Router produces itself, such as a block, a fast response or a routing error, or in standalone mode the plain-text reply when no backend answers. Responses of the Router's own handlers, such as `GET /v1/models`, carry `x-vsr-config-version` only.
 
 | Header | Since | Description |
 | --- | --- | --- |
@@ -174,8 +174,9 @@ Projection scores and full projection traces stay in the Router Replay record ra
 | `search_unavailable` | No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`. |
 | `hosted_tool_executor` | No candidate of the decision runs the hosted tool the request is made for, so a model of its `hosted_tool_executors` answered it, with the `model` and the `reason`. |
 | `signal_failed` | One or more routing signals failed or timed out at runtime during request classification; per-signal details stay in the replay record. |
+| `thinking_left_out` | Blocks of thinking in the request's history are bound to another conversation, or encrypted by another provider or account, so the model answered without them, with the number of `blocks`. When the provider refused the request for them and the Router sent it again, `changed` names what differs from when they were written: `system`, `tools`, `messages`, `provider` or `unknown`. The session's later answers have `remembered` in its place. |
 | `fallback` | A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open. |
-| `protocol` | Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`. |
+| `protocol` | Protocol translation changed or dropped part of the request or of the reply, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`. |
 | `truncated` | Protocol warnings left out to keep the header within 4 KB, with their `count`. |
 
 ## Request headers

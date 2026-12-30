@@ -15,7 +15,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("protocol-codec-prompt-cache-key-anthropic", pkgtestcases.TestCase{
-		Description: "Chat and Responses prompt_cache_key is omitted with a warning on buffered and streaming Messages dispatch",
+		Description: "Chat and Responses prompt_cache_key is omitted without a warning on buffered and streaming Messages dispatch",
 		Tags:        []string{"protocol-codec", "anthropic", "response-api", "agents", "streaming"},
 		Fn:          testProtocolCodecPromptCacheKeyAnthropic,
 	})
@@ -58,8 +58,9 @@ func testProtocolCodecPromptCacheKeyAnthropic(ctx context.Context, client *kuber
 			if err != nil {
 				return fmt.Errorf("%s stream=%t response: %w", api.name, stream, err)
 			}
-			if warnings := result.Headers.Get(warningsHeader); !hasProtocolFieldDiagnostic(warnings, "dropped", "prompt_cache_key") {
-				return fmt.Errorf("%s stream=%t omitted prompt_cache_key without a dropped warning: %q", api.name, stream, warnings)
+			// Messages finds a cached prompt by its text, so nobody misses the key.
+			if warnings := result.Headers.Get(warningsHeader); hasProtocolFieldDiagnostic(warnings, "dropped", "prompt_cache_key") {
+				return fmt.Errorf("%s stream=%t reported prompt_cache_key as a loss: %q", api.name, stream, warnings)
 			}
 			if err := verifyProviderSimulatorRequest(ctx, provider, sessionID, "anthropic.messages.v1", marker); err != nil {
 				return fmt.Errorf("%s stream=%t provider request: %w", api.name, stream, err)

@@ -42,7 +42,14 @@ from .errors import (
     with_reason,
 )
 from .heads.task import answers_alike
-from .placement import Placement, check_device, device_kind, lm_head_parameters, place
+from .placement import (
+    Placement,
+    check_device,
+    device_kind,
+    lands_on_cpu,
+    lm_head_parameters,
+    place,
+)
 from .plugins import registry
 from .plugins.base import (
     DEADLINE,
@@ -287,7 +294,10 @@ class Prepared:
 
 @dataclass
 class _Lookup:
-    """A job group's result-cache hits and the items still to run, per member.
+    """A job group's cached values and the items still to run, per member.
+
+    An item that runs again with its ``cache_group`` is in both: its cached
+    value answers it if the run expires.
 
     ``futures`` is set when the planning thread already ran the misses
     (``Scheduler.run_now``), ``submitted`` when it tried to. ``run`` records
@@ -561,7 +571,7 @@ class ServedModel:
         neighbors = frozenset(
             planned_engine(served)
             for served in process.served_models()
-            if served is not config and device_kind(served.device) == "cpu"
+            if served is not config and lands_on_cpu(served.device)
         )
         if (
             self.engine == "onnxruntime"
@@ -1252,15 +1262,18 @@ class Runtime:
         """Load every model in order, then reload the ones that failed with back-off.
 
         A model whose package or golden answers are wrong, whose package
-        cannot honour its arguments (``UnsupportedArgumentError``), or that no
-        device it may use can serve (``UnsupportedDeviceError``), stays failed
-        at once. Any other failure (no device with enough free memory, a
-        download, a busy device) is retried ``load_attempts`` times in all,
-        waiting ``load_retry_seconds`` and doubling up to 300 s, while the
-        model reports ``loading``. The other models of its device keep serving
-        while an attempt reads the weights (``Engine.read``) and wait for its
-        device work: the copy to the device, the family's load and the golden
-        check. Every pass ends with ``freeze_heap``.
+        cannot honour its arguments (``UnsupportedArgumentError``), whose
+        ``--device`` is a wrong name, an index its accelerator does not have or
+        CUDA where it is not available, or that no device it may use can serve
+        (all ``UnsupportedDeviceError``), stays failed at once. Any other
+        failure (another accelerator that is not available, no device with
+        enough free memory, a download, a busy device) is retried
+        ``load_attempts`` times in all, waiting ``load_retry_seconds`` and
+        doubling up to 300 s, while the model reports ``loading``. The other
+        models of its device keep serving while an attempt reads the weights
+        (``Engine.read``) and wait for its device work: the copy to the device,
+        the family's load and the golden check. Every pass ends with
+        ``freeze_heap``.
         """
         if self.config.autotune_cache:
             freeze_autotune(self.config.autotune_cache)
@@ -1698,13 +1711,17 @@ class Runtime:
             ]
             timing.tokenize = time.monotonic() - received
         elif len(requests) == 1:
-            from starlette.concurrency import run_in_threadpool
+            from anyio import to_thread
 
             # The thread runs on when this task is cancelled (the client left); it stops between batches.
+            # Starlette's run_in_threadpool would wait for it to end first, with anyio 4.17 or newer.
             left = threading.Event()
             try:
-                prepared, lookups[0] = await run_in_threadpool(
-                    self._prepare_and_run, *requests[0], received, timing, left
+                prepared, lookups[0] = await to_thread.run_sync(
+                    partial(
+                        self._prepare_and_run, *requests[0], received, timing, left
+                    ),
+                    abandon_on_cancel=True,
                 )
             except asyncio.CancelledError:
                 left.set()
@@ -1747,6 +1764,7 @@ class Runtime:
         slots: list[list[tuple[int, int, str | None]]] = []
         for member, (_, prepared) in enumerate(members):
             items, member_slots = [], []
+            found: list[tuple[Any, str | None, bool, Any]] = []
             for position, item in enumerate(prepared.plan.items):
                 observed = prepared.plan.cache_lookups.get(position)
                 key = (
@@ -1754,16 +1772,25 @@ class Runtime:
                     if served.cache.entries > 0 or observed is not None
                     else None
                 )
+                hit, value = (
+                    (False, None) if key is None else observed or served.cache.get(key)
+                )
+                found.append((item, key, hit, value))
+            partial = {
+                getattr(item, "cache_group", None)
+                for item, _, hit, _ in found
+                if not hit
+            } - {None}
+            for position, (item, key, cached, value) in enumerate(found):
+                hit = cached and getattr(item, "cache_group", None) not in partial
+                if cached:
+                    values[(member, position)] = value
                 if key is not None:
-                    hit, value = (
-                        observed if observed is not None else served.cache.get(key)
-                    )
                     self.metrics.result_cache.labels(
                         model=served.label, outcome="hit" if hit else "miss"
                     ).inc()
-                    if hit:
-                        values[(member, position)] = value
-                        continue
+                if hit:
+                    continue
                 items.append(item)
                 member_slots.append((member, position, key))
             misses.append(items)
@@ -1817,11 +1844,11 @@ class Runtime:
                 outcomes[index] = _error_outcome(member_results)
                 continue
             for offset, (_, position, key) in enumerate(slots[member]):
-                value = (
-                    DEADLINE
-                    if isinstance(member_results, Expired)
-                    else member_results[offset]
-                )
+                if isinstance(member_results, Expired):
+                    # An item cached but run again with its group keeps its cached value.
+                    values.setdefault((member, position), DEADLINE)
+                    continue
+                value = member_results[offset]
                 values[(member, position)] = value
                 if key is not None and value is not DEADLINE and value is not None:
                     served.cache.put(key, value)

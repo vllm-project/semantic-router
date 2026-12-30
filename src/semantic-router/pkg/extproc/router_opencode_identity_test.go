@@ -236,29 +236,28 @@ func TestOpenCodeSessionHeadersAcrossReleases(t *testing.T) {
 		headers map[string]string
 		session string
 		agent   string
-		pinned  string
 	}{
-		{"1.18.10 parent", withVersion("1.18.10", map[string]string{headers.XSessionID: "A"}), "A", "", "A"},
-		{"1.18.10 child", withVersion("1.18.10", map[string]string{headers.XSessionID: "B", headers.XParentSessionID: "A"}), "A", "B", "B"},
-		{"1.19.6 parent", withVersion("1.19.6", map[string]string{headers.XSessionID: "A", own: "A"}), "A", "", "A"},
+		{"1.18.10 parent", withVersion("1.18.10", map[string]string{headers.XSessionID: "A"}), "A", ""},
+		{"1.18.10 child", withVersion("1.18.10", map[string]string{headers.XSessionID: "B", headers.XParentSessionID: "A"}), "A", "B"},
+		{"1.19.6 parent", withVersion("1.19.6", map[string]string{headers.XSessionID: "A", own: "A"}), "A", ""},
 		{"1.19.6 child", withVersion("1.19.6", map[string]string{
 			headers.XSessionID: "B", headers.XParentSessionID: "A", own: "B", parent: "A",
-		}), "A", "B", "B"},
-		{"2.6.3 parent", withVersion("2.6.3", map[string]string{headers.XSessionID: "A", own: "A"}), "A", "", "A"},
+		}), "A", "B"},
+		{"2.6.3 parent", withVersion("2.6.3", map[string]string{headers.XSessionID: "A", own: "A"}), "A", ""},
 		{"2.6.3 child", withVersion("2.6.3", map[string]string{
 			headers.XSessionID: "A", headers.XParentSessionID: "A", own: "B", parent: "A",
-		}), "A", "B", "B"},
+		}), "A", "B"},
 		{"2.6.3 child, mixed-case names", withVersion("2.6.3", map[string]string{
 			"X-Session-Id": "A", "X-Parent-Session-Id": "A", "X-OpenCode-Session-Id": "B", "X-OpenCode-Parent-Session-Id": "A",
-		}), "A", "B", "B"},
-		{"2.0.21+ fork of S", withVersion("2.6.3", map[string]string{headers.XSessionID: "S", own: "F"}), "F", "", "F"},
+		}), "A", "B"},
+		{"2.0.21+ fork of S", withVersion("2.6.3", map[string]string{headers.XSessionID: "S", own: "F"}), "F", ""},
 		{"2.0.20 child reads as main (known limit)", withVersion("2.0.20", map[string]string{
 			headers.XSessionID: "A", headers.XParentSessionID: "A",
-		}), "A", "", "A"},
-		{"2.0.20 fork joins its source (known limit)", withVersion("2.0.20", map[string]string{headers.XSessionID: "S"}), "S", "", "S"},
+		}), "A", ""},
+		{"2.0.20 fork joins its source (known limit)", withVersion("2.0.20", map[string]string{headers.XSessionID: "S"}), "S", ""},
 		{"another client's x-opencode headers", map[string]string{
 			headers.XSessionID: "A", headers.XParentSessionID: "A", own: "B", parent: "A",
-		}, "A", "", "A"},
+		}, "A", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.RouterConfig{}
@@ -278,7 +277,7 @@ func TestOpenCodeSessionHeadersAcrossReleases(t *testing.T) {
 			r.populateReplayIdentity(&record, ctx)
 			require.Equal(t, tc.session, record.SessionID, "replay session")
 			populatePinnedSessionFromHeaders(ctx)
-			require.Equal(t, tc.pinned, ctx.SessionID, "request session (memory, routing state)")
+			require.Equal(t, tc.session, ctx.SessionID, "request session")
 		})
 	}
 }

@@ -11,6 +11,27 @@ _RELEASE_SWITCH_ACTION = "release_switch"
 _RELEASE_KEPT_CURRENT_REASON = "release_kept_current"
 
 
+def escape_path_segment(name: str) -> str:
+    """Keep a slash in a name distinct from the recipe/decision separator."""
+    return name.replace("~", "~0").replace("/", "~1")
+
+
+@dataclass(frozen=True, order=True)
+class DecisionScope:
+    recipe: str
+    decision: str
+
+    @property
+    def key(self) -> str:
+        decision = escape_path_segment(self.decision)
+        if not self.recipe:
+            return decision
+        return f"{escape_path_segment(self.recipe)}/{decision}"
+
+
+ExperienceCounts = dict[tuple[DecisionScope, int, str], dict[str, int]]
+
+
 @dataclass
 class DecisionMetrics:
     records: int = 0
@@ -347,10 +368,10 @@ def update_budget_eval_metrics(
 
 
 def update_experience_counts(
-    experience_counts: dict[tuple[str, int, str], dict[str, int]],
+    experience_counts: ExperienceCounts,
+    scope: DecisionScope,
     record: dict[str, Any],
 ) -> None:
-    decision = record_decision(record)
     tier = record_decision_tier(record)
     for outcome in record.get("outcomes") or []:
         if not isinstance(outcome, dict) or outcome.get("target") != "model":
@@ -364,7 +385,7 @@ def update_experience_counts(
             "failed",
         }:
             continue
-        key = (decision, tier, model)
+        key = (scope, tier, model)
         counts = experience_counts.setdefault(
             key,
             {

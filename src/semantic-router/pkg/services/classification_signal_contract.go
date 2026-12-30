@@ -21,7 +21,7 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	input, err := req.resolveSignalInputWith(s.routingInputSelectorSnapshot())
+	input, err := req.resolveSignalInputWith(s.routingInputSnapshot())
 	if err != nil {
 		return nil, err
 	}
