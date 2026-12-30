@@ -236,23 +236,37 @@ func TestAnAnswerThatBreaksOffDoesNotPassForAWholeOne(t *testing.T) {
 	}
 }
 
+// overloaded and refused are a provider's error events, for a failure of its own and
+// for one of the request's.
+func overloaded(path string) string {
+	switch {
+	case strings.HasSuffix(path, "/messages"):
+		return `data: {"type":"error","error":{"type":"overloaded_error","message":"Not now."}}`
+	case strings.HasSuffix(path, "/responses"):
+		return `data: {"type":"error","sequence_number":4,"code":"server_error","message":"Not now.","param":null}`
+	}
+	return `data: {"error":{"type":"server_error","code":"server_error","message":"Not now."}}`
+}
+
+func refused(path string) string {
+	switch {
+	case strings.HasSuffix(path, "/messages"):
+		return `data: {"type":"error","error":{"type":"invalid_request_error","message":"Not now."}}`
+	case strings.HasSuffix(path, "/responses"):
+		return `data: {"type":"error","sequence_number":4,"code":"invalid_prompt","message":"Not now.","param":null}`
+	}
+	return `data: {"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"Not now."}}`
+}
+
 // A provider's own error event ends a stream too, also when the body ends right
 // after it, and so does an event the Router cannot read. The model's server did
-// not break off then: Replay names the event, and the circuit breaker counts
-// nothing.
+// not break off then: Replay names the event. The circuit breaker counts it all the
+// same, unless the error is the request's own.
 func TestAStreamThatFailsOtherwiseIsNotBrokenOff(t *testing.T) {
-	overloaded := func(path string) string {
-		switch {
-		case strings.HasSuffix(path, "/messages"):
-			return `data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
-		case strings.HasSuffix(path, "/responses"):
-			return `data: {"type":"error","sequence_number":4,"code":"server_error","message":"Overloaded","param":null}`
-		}
-		return `data: {"error":{"type":"server_error","code":"server_error","message":"Overloaded"}}`
-	}
 	for _, tc := range loopMoves {
 		for name, last := range map[string]func(path string) string{
 			"the provider's error": overloaded,
+			"the request's error":  refused,
 			"an unreadable event":  func(string) string { return "data: {\"type\":\n\n" },
 		} {
 			t.Run(tc.name+"/"+name, func(t *testing.T) {
@@ -268,8 +282,12 @@ func TestAStreamThatFailsOtherwiseIsNotBrokenOff(t *testing.T) {
 				read := agent.over(t, agent.h.serve(t), nil)
 				require.Equal(t, routerreplay.LifecycleFailed, read.record.LifecycleState)
 				require.Equal(t, "upstream_error_response", read.record.TerminalReason)
+				state := fallback.StateOpen
+				if name == "the request's error" {
+					state = fallback.StateClosed
+				}
 				breaker, backend := agent.breakerOf(t, tc.from)
-				require.Equal(t, fallback.StateClosed, breaker.GetState(backend))
+				require.Equal(t, state, breaker.GetState(backend))
 			})
 		}
 	}
@@ -438,6 +456,65 @@ func TestAModelThatKeepsBreakingOffHandsItsLoopOver(t *testing.T) {
 				broken = false
 				requireHeld(t, agent.toolTurn(t, "package b"), tc.to)
 			})
+		}
+	}
+}
+
+// A provider that says in its streams that it failed is one that failed, before a word of
+// the answer as well as after some: a client's first try goes to the same model, the next
+// one to another vendor. That holds for a client that leaves at the error, as coding
+// agents do, and for a stream that can't be read. An error of the request's own moves
+// nothing.
+func TestAModelWhoseStreamsKeepFailingHandsItsLoopOver(t *testing.T) {
+	unreadable := func(string) string { return `data: {"Not now."` }
+	for _, tc := range loopMoves {
+		for way := range 4 {
+			begins, leaves := way < 2, way%2 == 0
+			for name, last := range map[string]func(string) string{"overloaded": overloaded, "unreadable": unreadable, "refused": refused} {
+				to := tc.to
+				switch {
+				case name == "refused":
+					to = tc.from
+				case name == "unreadable" && leaves:
+					continue // Its client is told when the stream ends.
+				}
+				t.Run(fmt.Sprintf("%s/begins %v/leaves %v/%s", tc.name, begins, leaves, name), func(t *testing.T) {
+					agent := newLoopAgent(t, tc.client, withLoopModels(tc.from, tc.to), replacing(t, "  - name: agent\n", breakerAfterTwo),
+						replacing(t, "protection: {enabled: true,", "protection: {enabled: true, session_policy: {enabled: true, failover: {enabled: true}},"))
+					require.Equal(t, []string{tc.from}, agent.instruct(t, "WORK through the files").called)
+					whole, fails := agent.h.backend.answer, true
+					agent.h.backend.answer = func(w http.ResponseWriter, r *http.Request, body map[string]any) bool {
+						if !fails || body["model"] != tc.from {
+							return whole(w, r, body)
+						}
+						said := last(r.URL.Path)
+						if begins {
+							halfAnAnswer(w, r, tc.from, false)
+						} else {
+							said = strings.Replace(said, `"sequence_number":4`, `"sequence_number":0`, 1)
+						}
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = fmt.Fprint(w, said, "\n\n")
+						if leaves {
+							w.(http.Flusher).Flush()
+							<-r.Context().Done()
+						}
+						return true
+					}
+					agent.answer("package a")
+					agent.stream = true
+					url := agent.h.serve(t)
+					for range 2 {
+						read := agent.over(t, url, func(body string) bool {
+							return leaves && (strings.Contains(body, `"type":"error"`) || strings.Contains(body, `"error":{`))
+						})
+						require.Equal(t, "upstream_error_response", read.record.TerminalReason)
+						require.Equal(t, []string{tc.from}, agent.h.backend.models())
+					}
+					agent.stream, fails = false, to == tc.to
+					requireHeld(t, agent.send(t), to)
+				})
+			}
 		}
 	}
 }
