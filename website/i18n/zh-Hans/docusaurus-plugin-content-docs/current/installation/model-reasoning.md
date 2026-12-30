@@ -179,6 +179,8 @@ retention:
 
 **启用方式：** `provider: openai` 或 `provider: anthropic` 上的目录模型无需设置。对于网关，或使用自定义名称的模型，请先确认后端接受这种变更，再在该模型的 `capabilities` 中列出 `mid_conversation_effort`。Claude 前面的网关必须转发 `anthropic-beta` 头。
 
+**如果后端拒绝这种变更，** Router 会把 effort 写进请求自身的设置，再发送一次。此后发往该后端的每个请求都直接这样做，直到 Router 重启，并记录日志 `message_effort_refused`。在 Envoy 后面，拒绝会到达客户端，它的下一个请求可以正常通过。
+
 **以下情况下 effort 仍写在请求自身的设置中：** 其他任何模型；对话的第一条指令；harness 压缩历史之后；以及在 Claude 上于工具循环中途改变时，因为 Claude 只在用户的下一条消息处读取新的 effort。
 
 **客户端也可以在自己的对话中改变 effort。** 在支持的模型上，它的 `configuration_update` 或逐消息的 `output_config.effort` 留在原处，并优先于决策的 effort 生效。在其他模型上以决策的 effort 为准；决策没有设置时，使用客户端当前要求的 effort。模型不接受的 effort 会像请求自身的 effort 一样，改为模型接受的级别。

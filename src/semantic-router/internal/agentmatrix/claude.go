@@ -300,7 +300,9 @@ func (c *claudeRequest) turns() []claudeTurn {
 		}
 		blocks := c.contents(message["content"])
 		effort := object(message["output_config"])["effort"]
-		if given(effort) {
+		if given(effort) && c.session.steady {
+			c.refuse(claudeExtra, at+".output_config")
+		} else if given(effort) {
 			// https://platform.claude.com/docs/en/build-with-claude/effort-per-message
 			c.beta(at+".output_config", "mid-conversation-output-config-2026-07-01")
 		}
