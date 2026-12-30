@@ -109,24 +109,27 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 		return
 	}
 
-	recordModelUsageTokens(ctx.RequestModel, usage)
-	metrics.RecordModelCompletionLatency(ctx.RequestModel, completionLatency.Seconds())
 	inflight.End(ctx.InflightModel, ctx.InflightToken)
 	ctx.InflightToken = 0
 
-	if usage.completionTokens > 0 {
-		timePerToken := completionLatency.Seconds() / float64(usage.completionTokens)
-		metrics.RecordModelResponseDurationPerOutputToken(ctx.RequestModel, timePerToken)
-		logging.Debugf("Updating TPOT cache for model: %q, TPOT: %.4f", ctx.RequestModel, timePerToken)
-		latency.UpdateTPOT(ctx.RequestModel, timePerToken)
+	// A buffered Looper fallback settles usage across its panel and final call.
+	// That aggregate belongs to the request, not to the final model's metrics.
+	if !ctx.LooperStreamingActive {
+		recordModelUsageTokens(ctx.RequestModel, usage)
+		metrics.RecordModelCompletionLatency(ctx.RequestModel, completionLatency.Seconds())
+		if usage.completionTokens > 0 {
+			timePerToken := completionLatency.Seconds() / float64(usage.completionTokens)
+			metrics.RecordModelResponseDurationPerOutputToken(ctx.RequestModel, timePerToken)
+			logging.Debugf("Updating TPOT cache for model: %q, TPOT: %.4f", ctx.RequestModel, timePerToken)
+			latency.UpdateTPOT(ctx.RequestModel, timePerToken)
+		}
+		metrics.RecordModelWindowedRequest(
+			ctx.RequestModel,
+			completionLatency.Seconds(),
+			int64(usage.promptTokens),
+			int64(usage.completionTokens),
+		)
 	}
-
-	metrics.RecordModelWindowedRequest(
-		ctx.RequestModel,
-		completionLatency.Seconds(),
-		int64(usage.promptTokens),
-		int64(usage.completionTokens),
-	)
 	replayUsage := r.recordResponseCost(ctx, completionLatency, usage)
 	r.settleRequestSpend(ctx, &replayUsage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)

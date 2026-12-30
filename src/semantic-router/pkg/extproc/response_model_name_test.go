@@ -5,8 +5,12 @@ import (
 	"testing"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 )
 
 // A reply the backend produced names the model the backend reports, whatever
@@ -91,10 +95,15 @@ func TestLooperBufferedProviderJSONNamesLogicalModel(t *testing.T) {
 			ctx.LooperStreamingActive = true
 			ctx.LooperTargetModel = model
 			ctx.RequestModel = model
+			ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30}
 			openReplay(t, router, ctx, model, "looper-json-fallback")
 			if _, err := router.handleResponseHeaders(looperTransportHeaders(200, "application/json"), ctx); err != nil {
 				t.Fatal(err)
 			}
+			modelTokensBefore := testutil.ToFloat64(metrics.ModelTokens.WithLabelValues(model))
+			completionLatencyBefore := getHistogramSampleCount("llm_model_completion_latency_seconds", model)
+			tokenDurationBefore := getHistogramSampleCount("llm_model_response_duration_per_output_token_seconds", model)
+			cachedTPOTBefore, hadCachedTPOT := latency.GetTPOT(model)
 			providerBody := extProcResponseFixture(format)
 			if format == llmprotocol.OpenAIResponsesV1 {
 				providerBody = bytes.ReplaceAll([]byte(bufferedResponsesBody()), []byte("public-model"), []byte("source-model"))
@@ -115,6 +124,26 @@ func TestLooperBufferedProviderJSONNamesLogicalModel(t *testing.T) {
 			record, ok := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
 			if !ok || !bytes.Contains([]byte(record.ResponseBody), []byte(`"model":"`+model+`"`)) || bytes.Contains([]byte(record.ResponseBody), []byte("source-model")) {
 				t.Fatalf("buffered Looper replay = %+v, found %t", record, ok)
+			}
+			wantPrompt, wantCompletion := 22, 11
+			if format == llmprotocol.OpenAIResponsesV1 {
+				wantPrompt, wantCompletion = 21, 12
+			}
+			if record.PromptTokens == nil || *record.PromptTokens != wantPrompt ||
+				record.CompletionTokens == nil || *record.CompletionTokens != wantCompletion {
+				t.Fatalf("buffered Looper replay usage = %v/%v, want %d/%d", record.PromptTokens, record.CompletionTokens, wantPrompt, wantCompletion)
+			}
+			if got := testutil.ToFloat64(metrics.ModelTokens.WithLabelValues(model)); got != modelTokensBefore {
+				t.Errorf("buffered Looper added aggregate tokens to judge metric: %v -> %v", modelTokensBefore, got)
+			}
+			if got := getHistogramSampleCount("llm_model_completion_latency_seconds", model); got != completionLatencyBefore {
+				t.Errorf("buffered Looper added a judge completion latency sample: %d -> %d", completionLatencyBefore, got)
+			}
+			if got := getHistogramSampleCount("llm_model_response_duration_per_output_token_seconds", model); got != tokenDurationBefore {
+				t.Errorf("buffered Looper added a judge TPOT sample: %d -> %d", tokenDurationBefore, got)
+			}
+			if got, ok := latency.GetTPOT(model); got != cachedTPOTBefore || ok != hadCachedTPOT {
+				t.Errorf("buffered Looper changed judge TPOT cache: (%v, %t) -> (%v, %t)", cachedTPOTBefore, hadCachedTPOT, got, ok)
 			}
 		})
 	}
