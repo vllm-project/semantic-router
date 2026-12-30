@@ -31,8 +31,7 @@ func StaticFileServer(staticDir string) http.Handler {
 			strings.HasPrefix(p, "/r/") {
 			// These paths should have been handled by other handlers
 			// If we reach here, it means the proxy failed or route not found
-			w.Header().Set("Content-Type", "application/json")
-			http.Error(w, `{"error":"Route not found","message":"This path should have been handled by a proxy"}`, http.StatusBadGateway)
+			writeJSONErrorBody(w, http.StatusBadGateway, `{"error":"Route not found","message":"This path should have been handled by a proxy"}`)
 			return
 		}
 
@@ -80,6 +79,16 @@ func StaticFileServer(staticDir string) http.Handler {
 		// Otherwise let the file server handle it (will return 404)
 		fs.ServeHTTP(w, r)
 	})
+}
+
+// writeJSONErrorBody writes a fixed JSON error body. http.Error would label it
+// text/plain, whatever Content-Type the caller set before.
+func writeJSONErrorBody(w http.ResponseWriter, status int, body string) {
+	w.Header().Del("Content-Length")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body + "\n"))
 }
 
 // headTag finds the opening <head> tag of an HTML page.

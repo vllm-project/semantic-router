@@ -96,14 +96,24 @@ func registerAuthUnavailableRoutes(mux routeRegistrar) {
 	for _, spec := range dashboardAuthRouteSpecs {
 		if spec.method == "*" {
 			registerRouteFunc(mux, authRoutePolicy(spec), func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, authUnavailableResponse, http.StatusServiceUnavailable)
+				writeJSONErrorBody(w, http.StatusServiceUnavailable, authUnavailableResponse)
 			})
 			continue
 		}
 		registerAuthMethodRoute(mux, spec, func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, authUnavailableResponse, http.StatusServiceUnavailable)
+			writeJSONErrorBody(w, http.StatusServiceUnavailable, authUnavailableResponse)
 		})
 	}
+}
+
+// writeJSONErrorBody writes a fixed JSON error body. http.Error would label it
+// text/plain, whatever Content-Type the caller set before.
+func writeJSONErrorBody(w http.ResponseWriter, status int, body string) {
+	w.Header().Del("Content-Length")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body + "\n"))
 }
 
 func registerAuthProxyRoutes(mux routeRegistrar, authSvc *auth.Service) {
