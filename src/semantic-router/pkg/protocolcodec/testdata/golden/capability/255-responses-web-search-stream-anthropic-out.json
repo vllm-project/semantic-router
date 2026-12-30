@@ -164,15 +164,5 @@
         "event": "message_stop"
       }
     ]
-  },
-  "diagnostics": [
-    {
-      "field": "output.status",
-      "action": "dropped"
-    },
-    {
-      "field": "usage.cache",
-      "action": "dropped"
-    }
-  ]
+  }
 }

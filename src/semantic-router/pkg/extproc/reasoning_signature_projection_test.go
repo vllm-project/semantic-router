@@ -29,12 +29,17 @@ const thinkingHistory = `{"model":"vllm-sr/auto","max_tokens":64,"messages":[
 
 const signatureApproximated = `protocol;action=approximated;reason="the selected backend cannot accept a reasoning signature; the reasoning text is kept";field="reasoning.signature"`
 
-func thinkingHistoryRouter(t *testing.T, backend llmprotocol.WireFormat, lossy string) *OpenAIRouter {
+const reasoningRefused = `protocol;action=dropped;reason="the backend refuses a history with reasoning in it";field="reasoning"`
+
+func thinkingHistoryRouter(t *testing.T, backend llmprotocol.WireFormat, lossy string, chatProvider ...string) *OpenAIRouter {
 	t.Helper()
-	apiFormat, provider := config.APIFormatOpenAI, "openai"
+	apiFormat, provider := config.APIFormatOpenAI, "vllm"
+	if len(chatProvider) > 0 {
+		provider = chatProvider[0]
+	}
 	switch backend {
 	case llmprotocol.OpenAIResponsesV1:
-		apiFormat = config.APIFormatResponses
+		apiFormat, provider = config.APIFormatResponses, "openai"
 	case llmprotocol.AnthropicMessagesV1:
 		apiFormat, provider = config.APIFormatAnthropic, "anthropic"
 	}
@@ -140,6 +145,23 @@ func TestSignedThinkingHistoryReachesEveryBackendFormat(t *testing.T) {
 			require.NoError(t, err, "client body: %s", body)
 			require.Equal(t, "hello", answer.Output[0].Content[0].Text)
 		})
+	}
+}
+
+// A Chat backend that refuses reasoning in a history gets the replies without
+// their thinking, signed, redacted or not, once the operator accepts to lose the
+// signatures. The one warning says what went.
+func TestThinkingStaysOutOfAHistoryItsBackendRefuses(t *testing.T) {
+	for _, provider := range []string{"openai", "groq"} {
+		router := thinkingHistoryRouter(t, llmprotocol.OpenAIChatV1, "[reasoning.signature]", provider)
+		reply, ctx := sendThinkingHistory(t, router, "EqQBCkYIBxgCKkBexample")
+		require.Nil(t, reply.GetImmediateResponse(), "the conversation was refused")
+		sent := string(reply.GetRequestBody().GetResponse().GetBodyMutation().GetBody())
+		require.Contains(t, sent, "And 3+3?")
+		require.NotContains(t, sent, "simple arithmetic")
+		require.NotContains(t, sent, "reasoning_content")
+		warnings, _ := answerFromBackend(t, router, ctx, extProcResponseFixture(llmprotocol.OpenAIChatV1))
+		require.Equal(t, reasoningRefused, warnings)
 	}
 }
 

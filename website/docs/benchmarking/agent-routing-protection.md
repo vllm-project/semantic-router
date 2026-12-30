@@ -1,5 +1,6 @@
 ---
 title: Agent Routing Protection Baseline
+description: A runnable baseline that tests session protection and progress-gate behavior with versioned single-request and multi-turn fixtures.
 sidebar_position: 8
 ---
 
@@ -108,8 +109,9 @@ Covered contracts include:
 - Provider-bound response state and release with portable history.
 - Small score advantages being held and clear advantages allowing a switch.
 - Warm-cache sampling suppression.
-- Candidate-set changes preventing restoration of an ineligible previous model;
-  a hard-bound continuation with an excluded owner is rejected, not rerouted.
+- Candidate-set changes preventing restoration of an ineligible previous model:
+  a tool loop goes on with another candidate, and provider-bound state with an
+  excluded owner is rejected, not rerouted.
 - Session-scope continuity and conversation-scope isolation.
 - Missing identity, observe mode and bypass mode retaining their current semantics.
 - Cold-start and insufficient-evidence switch suppression.

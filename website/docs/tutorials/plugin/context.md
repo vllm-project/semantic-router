@@ -1,3 +1,8 @@
+---
+title: Context
+description: context assembles a request's context from retrieval sources and memory, and compresses it to a budget.
+---
+
 # Context
 
 ## Overview
@@ -197,8 +202,10 @@ about the latest user message, and the `match` block judges which matter:
   when the request is over it. `always` compresses every request.
 - `targets` sets each segment kind's mode (`preserve`, `extractive`,
   `truncate`, `recoverable`) and its `min_tokens` and `target_tokens`.
-  `target_tokens` must be lower than `min_tokens`. History, RAG, memory and
-  current-user text are preserved unless their target is enabled.
+  `target_tokens` must be lower than `min_tokens`. A JSON segment whose
+  structure alone reaches `target_tokens` keeps that structure, and its
+  strings get up to `target_tokens` more, at most half their size. History, RAG,
+  memory and current-user text are preserved unless their target is enabled.
 - `budget.max_tokens` is the input size compression aims for. `auto` (the
   default) is the model's context window less
   `budget.reserve_output_tokens`, by default the request's output limit. The
@@ -217,6 +224,13 @@ about the latest user message, and the `match` block judges which matter:
   latest plain-text user message keeps its beginning and end, separated by
   `[... context omitted by route compression ...]`. The middle is omitted, not
   summarized.
+
+- **The provider's prompt cache** holds as long as a message goes out the same in
+  every later request, as a compressed tool output does. With `history` a user's
+  message goes out whole in its own turn and compressed from the next one on.
+  `recoverable` lists what it can bring back in the schema of its tool, in front
+  of the conversation. Either has the provider read the prompt anew from there,
+  and current Claude models refuse the thinking behind the change.
 
 JSON strings compress only through their string leaves, OpenAI array content
 compresses text blocks and keeps images, and Anthropic `tool_result` content

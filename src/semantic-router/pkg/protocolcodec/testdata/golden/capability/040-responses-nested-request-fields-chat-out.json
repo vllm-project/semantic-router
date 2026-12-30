@@ -44,13 +44,7 @@
             }
           ],
           "model": "routed-model"
-        },
-        "diagnostics": [
-          {
-            "field": "reasoning.summary",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
