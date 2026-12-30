@@ -207,7 +207,7 @@ models:
     summary: >-
       Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans,
       and image input, with lower latency on a small GPU.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cpu-vela3-lite.md]
   vllm-sr/vela3-mini:
     page: vela3-mini
     summary: >-

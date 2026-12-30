@@ -13,7 +13,7 @@ meta:
   description: 'Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans, and image input, with lower latency
     on a small GPU.'
   date_added: '2026-10-17'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-30'
   tasks:
   - decision
   hardware:
@@ -50,6 +50,11 @@ variants:
     precision: bf16
 records:
 - source: src/model-runtime/docs/records/vela3-d3-parity.md
+  platforms:
+  - cpu
+  hardware:
+  - cpu
+- source: src/model-runtime/docs/records/cpu-vela3-lite.md
   platforms:
   - cpu
   hardware:
