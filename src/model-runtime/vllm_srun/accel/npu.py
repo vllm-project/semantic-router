@@ -10,7 +10,7 @@ import torch
 
 from ..engines.native.encoder import graph_module
 from ..plugins.base import Accelerator, DeviceInfo
-from . import npu_aclnn, npu_fla, npu_fused, npu_soc
+from . import npu_aclnn, npu_branch_attention, npu_fla, npu_fused, npu_soc
 from .kernels import Kernel, KernelSet, reference_kernels
 
 log = logging.getLogger(__name__)
@@ -124,6 +124,35 @@ class NPUAccelerator(Accelerator):
         ):
             for name, fn in npu_fused.approximate_wrappers().items():
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=False))
+        # Muse Glimmer / MOBIUS-1 approximate kernels (Ascend 910B): zero-copy
+        # shared-state FIA branch attention, fused Gemma centered RMSNorm, and
+        # fused Q/K norm + RoPE head prep. All register ``exact=False`` so only
+        # families that consent to those exact slots on ``npu:ascend910b`` select
+        # them; every other model keeps its reference path unchanged.
+        if soc is not None and soc in npu_fused.MEASURED_MOBIUS_APPROXIMATE:
+            for name, fn in npu_fused.mobius_approximate_wrappers().items():
+                kernels.register(Kernel(name, fn, "torch-npu-fused", exact=False))
+        if (
+            soc is not None
+            and npu_branch_attention.measured(soc)
+            and npu_branch_attention.available()
+        ):
+            problem = npu_branch_attention.self_test(device.index)
+            if problem is None:
+                kernels.register(
+                    Kernel(
+                        "branch_attention",
+                        npu_branch_attention.branch_attention,
+                        "torch-npu-fia",
+                        exact=False,
+                    )
+                )
+            else:
+                log.info(
+                    "torch-npu-fia: branch_attention stays on SegmentAttention on %s: %s",
+                    device.label,
+                    problem,
+                )
         # The fla-npu Ascend C chunk: approximate (a bounded rounding path of
         # the reference; per-call divergence at the BF16 GDN floor). It
         # registers only on the explicit FLA_NPU_APPROXIMATE opt-in (off by

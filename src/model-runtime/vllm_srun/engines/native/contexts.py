@@ -23,11 +23,19 @@ FREE_SHARE = 0.25
 
 def byte_limit(device: torch.device) -> int:
     """How many bytes of kept states ``device`` holds: a quarter of its free memory, at most ``MAX_BYTES``."""
-    if device.type != "cuda":
-        return MAX_BYTES // 8
-    free, _ = torch.cuda.mem_get_info(device)
-    cached = torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
-    return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
+    if device.type == "cuda":
+        free, _ = torch.cuda.mem_get_info(device)
+        cached = torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(
+            device
+        )
+        return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
+    if device.type == "npu":
+        npu = getattr(torch, "npu", None)
+        if npu is not None:
+            free, _ = npu.mem_get_info(device)
+            cached = npu.memory_reserved(device) - npu.memory_allocated(device)
+            return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
+    return MAX_BYTES // 8
 
 
 class Held(Protocol):

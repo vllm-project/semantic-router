@@ -54,6 +54,13 @@ APPROXIMATE_WRAPPERS: dict[str, tuple[str, ...]] = {
 # registers the slot, so ``FUSED_ATTN_ENV`` alone changes nothing.
 MEASURED_APPROXIMATE: frozenset[str] = frozenset()
 
+# SoCs where the Muse Glimmer approximate ops (``centered_rmsnorm``, ``head_prep``)
+# were measured (Ascend 910B2, CANN 9.1.0, torch_npu 2.10.0.post7).
+MEASURED_MOBIUS_APPROXIMATE = frozenset({"ascend910b"})
+
+# Cached unit weights for weightless RMSNorm (``plain_norm`` / ``head_prep``).
+_ONES_CACHE: dict[tuple[str, int | None, torch.dtype, int], torch.Tensor] = {}
+
 # The opt-in beside the measured SoC (the ``npu_fla`` precedent): a record
 # change alone does not turn it on for existing deployments.
 FUSED_ATTN_ENV = "VLLM_SRUN_FUSED_ATTN"
@@ -202,3 +209,97 @@ def rotary_half(
     q = module.npu_rotary_mul(query.float(), cos, sin, rotary_mode="half").to(dtype)
     k = module.npu_rotary_mul(key.float(), cos, sin, rotary_mode="half").to(dtype)
     return q, k
+
+
+def _ones(device: torch.device, dtype: torch.dtype, dim: int) -> torch.Tensor:
+    key = (device.type, device.index, dtype, dim)
+    ones = _ONES_CACHE.get(key)
+    if ones is None:
+        ones = torch.ones((dim,), dtype=dtype, device=device)
+        _ONES_CACHE[key] = ones
+    return ones
+
+
+def centered_rmsnorm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+    """``MuseGlimmerTextCenteredRMSNorm`` via ``torch_npu.npu_gemma_rms_norm`` (approximate).
+
+    Computes ``x * rsqrt(mean(x^2) + eps) * (1 + weight)`` inside CANN's fused
+    Gemma RMSNorm kernel in BF16 (4.4x faster than eager on Ascend 910B2,
+    ~3e-6 fraction of elements off by 1 BF16 ULP). Falls back to eager on
+    non-BF16 inputs or installs without the op.
+    """
+    module = _torch_npu()
+    if (
+        module is None
+        or not hasattr(module, "npu_gemma_rms_norm")
+        or x.dtype != torch.bfloat16
+        or weight.dtype != torch.bfloat16
+    ):
+        xf = x.float()
+        out = xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + eps)
+        return (out * (1.0 + weight.float())).type_as(x)
+    out = module.npu_gemma_rms_norm(x, weight, eps)
+    result: torch.Tensor = out[0] if isinstance(out, (tuple, list)) else out
+    return result
+
+
+def head_prep(
+    x: torch.Tensor,
+    eps: float,
+    scale: float | None,
+    rotary: tuple[torch.Tensor, torch.Tensor] | None,
+) -> torch.Tensor:
+    """Muse Glimmer Q/K preparation (``plain_norm``, optional scale, optional RoPE) on Ascend NPU.
+
+    Uses ``torch_npu.npu_rms_norm`` with unit weights (bit-exact against
+    ``plain_norm`` on Ascend 910B2) and ``torch_npu.npu_rotary_mul`` in half
+    mode (approximate: computes rotary products in FP32 vs eager BF16).
+    """
+    module = _torch_npu()
+    if (
+        module is None
+        or not hasattr(module, "npu_rms_norm")
+        or x.dtype != torch.bfloat16
+    ):
+        xf = x.float()
+        out = (xf * torch.pow(xf.pow(2).mean(-1, keepdim=True) + eps, -0.5)).type_as(x)
+    else:
+        res = module.npu_rms_norm(x, _ones(x.device, x.dtype, x.shape[-1]), eps)
+        out = res[0] if isinstance(res, (tuple, list)) else res
+    if scale is not None:
+        out = out * scale
+    if rotary is not None:
+        cos, sin = rotary
+        d = out.shape[-1]
+        if (
+            module is not None
+            and hasattr(module, "npu_rotary_mul")
+            and out.ndim == 3
+            and out.shape[1] < MAX_ROTARY_ROWS_HEADS
+            and d < MAX_ROTARY_HEAD_DIM
+            and d % 2 == 0
+        ):
+            out = module.npu_rotary_mul(
+                out.unsqueeze(0),
+                cos[None, :, None, :],
+                sin[None, :, None, :],
+                rotary_mode="half",
+            )[0]
+        else:
+            half = d // 2
+            rotated = torch.cat((-out[..., half:], out[..., :half]), dim=-1)
+            out = out * cos[:, None, :] + rotated * sin[:, None, :]
+    return out
+
+
+def mobius_approximate_wrappers() -> dict[str, Any]:
+    """The Muse Glimmer approximate wrappers whose torch_npu ops this install ships."""
+    module = _torch_npu()
+    if module is None:
+        return {}
+    out: dict[str, Any] = {}
+    if hasattr(module, "npu_gemma_rms_norm"):
+        out["centered_rmsnorm"] = centered_rmsnorm
+    if hasattr(module, "npu_rms_norm"):
+        out["head_prep"] = head_prep
+    return out

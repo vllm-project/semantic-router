@@ -1377,7 +1377,7 @@ class NativeEngineModel(EngineModel):
             if not self.contexts:
                 raise
         self.contexts.clear()
-        torch.cuda.empty_cache()
+        _empty_cache(self.device)
         return run()
 
     @staticmethod
@@ -2328,8 +2328,16 @@ class NativeEngineModel(EngineModel):
         self.reduced = {}
         self.encoder_graphs = {}
         self.reduced_graphs = {}
-        if self.device.type == "cuda":
-            torch.cuda.empty_cache()
+        _empty_cache(self.device)
+
+
+def _empty_cache(device: torch.device) -> None:
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    elif device.type == "npu":
+        npu = getattr(torch, "npu", None)
+        if npu is not None:
+            npu.empty_cache()
 
 
 def _forward_branches(

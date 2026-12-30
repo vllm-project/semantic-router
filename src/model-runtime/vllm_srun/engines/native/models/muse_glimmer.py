@@ -350,13 +350,15 @@ class Step:
     format its projections read, when all of them are FP8. ``contexts`` holds
     this layer's keys and values of the states kept from earlier forwards, and
     ``keep`` the rows whose keys and values to write for later ones. With
-    ``read`` (the last layer, under ``TiledAttention``) every row gives its key
-    and value, and only those rows run the rest.
+    ``read`` (the last layer, under a prunable branch attention kernel) every
+    row gives its key and value, and only those rows run the rest. ``kernels``
+    is the device's ``KernelSet`` for standalone BF16 kernels (such as Ascend
+    NPU's ``centered_rmsnorm`` and ``head_prep``) when ``fused`` is absent.
     """
 
     cos: torch.Tensor
     sin: torch.Tensor
-    attention: SegmentAttention | PackedAttention | TiledAttention
+    attention: Any
     fused: Any = None
     sandwich: bool = False
     following: CenteredRMSNorm | None = None
@@ -364,6 +366,7 @@ class Step:
     contexts: Sequence[tuple[torch.Tensor, torch.Tensor]] = ()
     keep: Sequence[tuple[slice, torch.Tensor, torch.Tensor]] = ()
     read: torch.Tensor | None = None
+    kernels: Any = None
 
 
 def bare(projection: nn.Module) -> nn.Module:
@@ -480,7 +483,8 @@ class Attention(nn.Module):
                 (at, scale if rows is None else scale[rows]), dtype, *projections
             )
 
-        read, fused, cos, sin = step.read, step.fused, step.cos, step.sin
+        read, cos, sin = step.read, step.cos, step.sin
+        prep = step.fused if step.fused is not None else step.kernels
         if read is None:
             q, k, v, gate = run(
                 None, self.q_proj, self.k_proj, self.v_proj, self.gate_proj
@@ -494,8 +498,8 @@ class Attention(nn.Module):
         tables = (cos, sin) if self.rope else None
         own = tables if read is None or tables is None else (cos[read], sin[read])
         return (
-            self.prepared(q, own, self.qk_scale, fused),
-            self.prepared(k, tables, None, fused),
+            self.prepared(q, own, self.qk_scale, prep),
+            self.prepared(k, tables, None, prep),
             v,
             gate,
         )
@@ -640,10 +644,19 @@ class Layer(nn.Module):
         sums a norm's row in another order.
         """
         attn, x, normed, fused = self.self_attn, row.x, row.normed, step.fused
+        centered = (
+            step.kernels("centered_rmsnorm")
+            if fused is None
+            and step.kernels is not None
+            and step.kernels.has("centered_rmsnorm")
+            else None
+        )
         if normed is None:
             norm = self.input_layernorm
             if fused is not None:
                 _, normed = fused("add_rmsnorm")(x, None, norm.plus_one(), norm.eps)
+            elif centered is not None:
+                normed = centered(x, norm.weight, norm.eps)
             else:
                 normed = norm(x)
         q, k, v, gate = attn.project(normed, row.scale, x.dtype, step)
@@ -656,11 +669,25 @@ class Layer(nn.Module):
         if step.read is None:
             attended = step.attention(attn, q, k, v)
         else:
-            assert isinstance(step.attention, TiledAttention)
             attended = step.attention(attn, q, k, v, last=True)
             x = x[step.read]
         if fused is not None:
             return self._fused_rest(x, gate, attended, step)
+        if centered is not None:
+            post_attn = self.post_attention_layernorm
+            pre_ff = self.pre_feedforward_layernorm
+            post_ff = self.post_feedforward_layernorm
+            x = x + centered(
+                attn.output(gate, attended), post_attn.weight, post_attn.eps
+            )
+            return Row(
+                x
+                + centered(
+                    self.mlp(centered(x, pre_ff.weight, pre_ff.eps)),
+                    post_ff.weight,
+                    post_ff.eps,
+                )
+            )
         x = x + self.post_attention_layernorm(attn.output(gate, attended))
         return Row(
             x
@@ -834,12 +861,12 @@ class MuseGlimmerBackbone(nn.Module):
         return Context(held[0], held[1], start)
 
     def tiled(self, x: torch.Tensor) -> Callable[..., torch.Tensor] | None:
-        """The one-launch attention kernel where the device registers it and this model's scores fit it."""
+        """The device's branch-attention kernel where registered and this model's scores fit it."""
         kernels = self.kernels
         name = "branch_attention"
         if (
             kernels is None
-            or not x.is_cuda
+            or x.device.type not in ("cuda", "npu")
             or x.dtype not in (torch.bfloat16, torch.float16)
             or not kernels.has(name)
         ):
@@ -901,18 +928,28 @@ class MuseGlimmerBackbone(nn.Module):
         flat = positions.reshape(-1, positions.shape[-1])[0]
         cos, sin = self.rotary(flat, x.dtype)
         kernel = self.tiled(x)
-        attention: SegmentAttention | PackedAttention | TiledAttention
+        attention: Any
         read = None if rows is None else rows.to(x.device)
         routed = self._routed()
         pruned = None if kernel is None or routed else read
         if kernel is not None:
             queries = None if rows is None or pruned is None else rows.tolist()
-            attention = TiledAttention(kernel, branches, self.window, queries)
+            planner = getattr(kernel, "planner", None)
+            attention = (
+                planner(branches, self.window, queries)
+                if planner is not None
+                else TiledAttention(kernel, branches, self.window, queries)
+            )
         elif WINDOWED and x.is_cuda and x.dtype in (torch.bfloat16, torch.float16):
             attention = PackedAttention(branches, self.window)
         else:
             attention = SegmentAttention(branches)
         fused = self.kernels if self.fuses(x) else None
+        step_kernels = (
+            self.kernels
+            if fused is None and self.kernels is not None and x.dtype == torch.bfloat16
+            else None
+        )
         sandwich = fused is not None and fused.has("norm_add_rmsnorm")
         # An adapter reads its projection's input itself, so a routed forward keeps the rows in BF16.
         codes = self._codes() if sandwich and not routed else None
@@ -941,6 +978,7 @@ class MuseGlimmerBackbone(nn.Module):
                     [(c.keys[index], c.values[index]) for c in contexts],
                     [(at, c.keys[index], c.values[index]) for at, c in written],
                     pruned if index == last else None,
+                    step_kernels,
                 ),
             )
         x = row.x

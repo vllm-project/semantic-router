@@ -27,6 +27,7 @@ import itertools
 import json
 import logging
 import math
+import os
 import re
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
@@ -112,6 +113,9 @@ GOLDEN_QUESTIONS = golden_questions("Anything else")
 CORE_TYPES = ("noul", "choice", "score")
 SET_THRESHOLD = 0.5
 VISION_TOWER = "vision"
+_NPU_APPROXIMATE_ENV = "NPU_MOBIUS_APPROXIMATE"
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
+_FALSY = frozenset({"0", "false", "no", "off"})
 # A release's vision pack: the image modules' tensors and their record (``mobius_mg_vision.write_pack``).
 VISION_FILES = ("vision/model.safetensors", "vision/VISION.json")
 # A state whose text is image placeholders only reads as the empty object, images in front: the release's guard.
@@ -470,6 +474,18 @@ class MobiusFamily(ModelFamily):
                 weight_files=(details.vision,),
                 weight_prefix=vision.prefix,
             )
+        approximate_accelerators = {"rocm"}
+        npu_override = os.environ.get(_NPU_APPROXIMATE_ENV, "").strip().lower()
+        if base.name == "muse_glimmer" and (
+            (quantized is None and npu_override not in _FALSY)
+            or (quantized is not None and npu_override in _TRUTHY)
+        ):
+            approximate_accelerators.add("npu:ascend910b")
+        unloaded = (
+            safetensors_elements(details.vision)
+            if details.vision is not None and not reads_images
+            else 0
+        )
         return ModelSpec(
             name=package.model_name,
             backbone=backbone,
@@ -483,12 +499,13 @@ class MobiusFamily(ModelFamily):
                 cpu_weights=None if quantized is None else "bfloat16",
                 bf16_resident=False,
                 approximate_kernels=base.approximate_kernels,
-                approximate_accelerators=frozenset({"rocm"}),
+                approximate_accelerators=frozenset(approximate_accelerators),
             ),
             max_input_tokens=MAX_POSITIONS,
             kernel_variants=base.kernel_variants,
             requires=backbone.requires,
             static_media=base.segments,
+            unloaded_parameters=unloaded,
         )
 
     def load(

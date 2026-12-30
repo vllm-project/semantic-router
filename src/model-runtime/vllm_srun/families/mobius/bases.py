@@ -22,10 +22,12 @@ from .prompt import IMAGE, LISTED_QUESTIONS, PromptEncoder, Rows, chat_template
 from .qwen_images import QwenImageProcessor
 from .qwen_prompt import QwenPromptEncoder, check_template
 
-# The approximate gfx942 kernels a record covers (docs/records/rocm-mobius-1-many-questions.md): the attention of
-# every state and block in one launch, the norms between two blocks in one, and the wide products with their
-# weights transposed.
-APPROXIMATE = frozenset({"branch_attention", "linear", "norm_add_rmsnorm"})
+# The approximate kernels a record covers for Muse Glimmer: gfx942's branch_attention, transposed linear and
+# sandwich norm (docs/records/rocm-mobius-1-many-questions.md), and Ascend 910B's FIA branch_attention, Gemma
+# centered_rmsnorm and head_prep (docs/records/npu-mobius-1-ascend910b2.md).
+APPROXIMATE = frozenset(
+    {"branch_attention", "linear", "norm_add_rmsnorm", "centered_rmsnorm", "head_prep"}
+)
 
 
 class Encoder(Protocol):
