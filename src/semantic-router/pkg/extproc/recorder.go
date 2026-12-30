@@ -472,7 +472,7 @@ func persistReplayRecord(
 	recorder *routerreplay.Recorder,
 	record routerreplay.RoutingRecord,
 ) bool {
-	replayID, err := recorder.AddRecord(record)
+	kept, err := recorder.KeepRecord(record)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "router_replay_persist_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -481,16 +481,11 @@ func persistReplayRecord(
 		})
 		return false
 	}
-	ctx.RouterReplayID = replayID
+	ctx.RouterReplayID = kept.ID
 	ctx.RouterReplayRecorder = recorder
 
-	if stored, ok := recorder.GetRecord(replayID); ok {
-		logging.ComponentEvent(
-			"extproc",
-			"router_replay_start",
-			routerreplay.LogFields(stored, "router_replay_start"),
-		)
-	}
+	// From the record in hand: a request waits for every trip to the store.
+	logging.ComponentEvent("extproc", "router_replay_start", routerreplay.LogFields(kept, "router_replay_start"))
 	return true
 }
 

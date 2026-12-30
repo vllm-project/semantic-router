@@ -188,7 +188,7 @@ func (r *OpenAIRouter) contextTokens(ctx *RequestContext, decision *config.Decis
 	case requestCarriesMedia(request):
 		err = errContextMedia
 	case key.shape != "":
-		request, err = selection.EffectiveCandidateRequest(request, decision)
+		request, err = selection.CandidateView(request, decision)
 	}
 	count := contextCount{}
 	if err == nil {

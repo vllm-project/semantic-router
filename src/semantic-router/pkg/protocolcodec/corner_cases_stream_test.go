@@ -537,7 +537,7 @@ func TestMatchedStopSequenceCannotSilentlyCrossWireFormats(t *testing.T) {
 }
 
 func TestStreamFinalizationPreservesCancellationCategory(t *testing.T) {
-	errorEvent := streamFinalizationError(context.Canceled, "incomplete")
+	errorEvent := streamFinalizationError(context.Canceled)
 	if !errors.Is(errorEvent, context.Canceled) || errorEvent.Code != "stream_canceled" {
 		t.Fatalf("cancellation = %+v", errorEvent)
 	}
