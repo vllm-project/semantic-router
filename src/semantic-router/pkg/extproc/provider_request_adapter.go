@@ -56,7 +56,7 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	}
 	turned := ""
 	if ctx != nil && dispatch != nil {
-		turned = r.offOrOn(ctx.SemanticRequest, dispatch)
+		turned = r.offOrOn(ctx, ctx.SemanticRequest, dispatch)
 	}
 	enabled := dispatch != nil && dispatch.useReasoning && turned != "off"
 	if mutation != nil {
@@ -232,8 +232,8 @@ func (r *OpenAIRouter) projectProviderRequest(
 	if dispatch == nil || ctx == nil {
 		return body, nil, nil
 	}
-	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch)
-	if (dispatch.decisionName == "" || r.keepsClientEffort(ctx) || r.passesReasoningThrough(ctx)) && !explicitDisable {
+	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch) || r.noneIsASwitch(ctx, dispatch)
+	if r.keepsClientReasoning(ctx, dispatch) && !explicitDisable {
 		return body, nil, nil
 	}
 	model := dispatch.effectiveBackendModel()

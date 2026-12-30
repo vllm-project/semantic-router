@@ -87,8 +87,8 @@ func TestAnEffortBesideThinkingOff(t *testing.T) {
 				if tc.effort != "" && (!tc.decided || policy != "always") {
 					want, _ = sjson.Set(want, "output_config.effort", tc.effort)
 					effort = tc.effort + " by the client, " + tc.effort
-					if tc.effort != "high" && policy != "when_client_unset" {
-						effort = tc.effort + " by the route, " + tc.effort // as of every effort that a model's list has changed
+					if tc.effort != "high" && policy == "always" {
+						effort = tc.effort + " by the route, " + tc.effort // which could have set one, and the model's list has changed the client's
 					}
 				}
 

@@ -1324,21 +1324,25 @@ request without `store` and reports a `dropped` diagnostic for `store` in
 `x-vsr-warnings`. Chat Completions and Responses backends still receive
 `store` as the client sent it (see [Responses state](#responses-state-custom-tools-and-verbosity)).
 
-### Chat reasoning budgets
+### Thinking budgets
 
-The Router maps Chat `reasoning_budget_tokens` to vLLM's
-`thinking_token_budget`. Clients should send the neutral field; the public Chat
-endpoint rejects vLLM-native `thinking_token_budget` input. Other Chat providers
-cannot honor the neutral budget, so the Router rejects the request with
-`lossy_translation` by default.
+A client can say how much a model may think by a number of tokens: Messages
+`thinking: {type: enabled, budget_tokens: 8192}`, or Chat
+`reasoning_budget_tokens`. Few models take a number. Each gets it in the way that
+it has:
 
-Listing `reasoning_budget_tokens` in `global.router.allow_lossy_translation`
-sends a non-vLLM Chat request without the budget and reports a `dropped`
-diagnostic in `x-vsr-warnings`. The Router preserves `reasoning_effort` and
-other request fields. If the source used `thinking.type: enabled`, the
-provider's default reasoning behavior applies after the budget is removed.
-This also applies when an Anthropic Messages request is routed to a non-vLLM
-Chat provider.
+| Model | What it gets |
+| --- | --- |
+| Chat, on a vLLM server | vLLM's `thinking_token_budget`. The public Chat endpoint takes only the neutral field from a client. |
+| Messages, with the mode `enabled` in its reasoning family, or without a family | `thinking.budget_tokens`, as the client sent it |
+| Any other that is known to take efforts, by its `reasoning_efforts` or its reasoning family | The nearest effort that it takes, on a Claude with `thinking.type: adaptive`. `x-vsr-warnings` reports the budget as `approximated`. |
+| One of which neither is known | The request is refused with `lossy_translation`. With `reasoning_budget_tokens` in `global.router.allow_lossy_translation` the model thinks by its default, and the budget is reported as `dropped`. |
+
+Agents make the number of a level that a person chose. The Router goes back to
+the level by the numbers of Pi, OpenClaw and OpenCode: 1024 tokens are `minimal`,
+2048 `low`, 8192 `medium`, 16384 `high` and 32768 `max`. An effort beside the
+budget stays as it is, and a decision's reasoning replaces both under
+[`reasoning_effort_policy: always`](model-reasoning#replace-or-keep-a-clients-effort).
 
 ### What a client sees of the reasoning
 
@@ -1658,7 +1662,7 @@ tools or error translation.
   for deferred tool loading, all described above,
   `reasoning.signature` for signed thinking in a response or in a Messages
   request's history (see signed reasoning above), `store` (see stored
-  completions above), `reasoning_budget_tokens` (see Chat reasoning budgets
+  completions above), `reasoning_budget_tokens` (see thinking budgets
   above), `tools.web_search` for OpenAI's hosted web search tool (see
   OpenAI hosted web search above), and `tools.custom.format` for a custom
   tool's grammar on a Messages backend (see custom tools above). Every other
