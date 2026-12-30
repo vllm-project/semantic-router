@@ -80,11 +80,11 @@ func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Poli
 				"messages[].output_config.effort", "Chat Completions cannot apply Anthropic per-message effort")
 		}
 	}
-	if request.ReasoningSummary != "" {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.summary", "Chat Completions cannot request a reasoning summary")
-	}
 	if request.ReasoningContext != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Chat Completions cannot choose which turns' reasoning a model reads")
+	}
+	if request.ReasoningPrefixMismatch != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "thinking.block_binding", "only Anthropic binds thinking to its conversation")
 	}
 	if len(request.Safeguards) > 0 {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "safeguards", "only Anthropic reviews auto mode's classifier context")
@@ -164,6 +164,13 @@ const chatToolResultImagesNote = "The tool results above returned these images."
 // only images.
 const chatToolResultImagesFollow = "The tool returned images, which follow in the next message."
 
+// blankChatReasoning stands for the reasoning of a reply that has none. DeepSeek
+// V4 Pro and Reflection's Beam refuse an empty string as they do a missing
+// field, and take a space:
+// https://github.com/NousResearch/hermes-agent/pull/17341
+// https://github.com/cline/cline/pull/15530
+const blankChatReasoning = " "
+
 func appendChatMessages(wire *chatRequestWire, request llmprotocol.Request) error {
 	for _, instruction := range request.Instructions {
 		encoded, err := encodeChatMessage(llmprotocol.Message{Role: instruction.Role, Content: instruction.Content, Name: instruction.Name})
@@ -194,6 +201,10 @@ func appendChatMessages(wire *chatRequestWire, request llmprotocol.Request) erro
 		encoded, images, err := encodeChatMessageWithToolImages(message)
 		if err != nil {
 			return err
+		}
+		if request.BlankReasoning && message.Role == llmprotocol.RoleAssistant && (encoded.Reasoning == nil || *encoded.Reasoning == "") {
+			blank := blankChatReasoning
+			encoded.Reasoning = &blank
 		}
 		wire.Messages = append(wire.Messages, encoded)
 		toolImages = append(toolImages, images...)

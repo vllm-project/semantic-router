@@ -35,6 +35,7 @@ func (c *Classifier) buildPrimarySignalDispatchers(input SignalEvaluationInput, 
 			func(context.Context) {
 				c.evaluateKeywordSignalWithSources(results, mu, KeywordMatchInput{
 					CurrentText:           textForSignal(config.SignalTypeKeyword),
+					HarnessTexts:          input.RequestFacts.RoutingInput.Harness,
 					ToolResultTexts:       input.ToolResultTexts,
 					ToolResultsIncomplete: input.ToolResultScanIncomplete,
 				}, input.PriorUserMessages)

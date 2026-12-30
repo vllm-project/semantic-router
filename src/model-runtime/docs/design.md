@@ -417,7 +417,33 @@ would follow timing noise), but never more than one forward does in 0.3 s
 memory holds. It logs the chosen values and their source, and `engine_args`
 reports them.
 
-The batcher (`scheduler/batching.py`) plans the rows of every queued request
+Decision 3.0 vision models with per-question states can preserve the released
+image batches for online requests. For example, use this entry in the file
+passed to `vllm-srun serve --models models.yaml`.
+
+```yaml
+models:
+  - model: vllm-sr/d3-mini
+    max_num_seqs: 8
+    max_num_batched_tokens: 4096
+    options:
+      strict_image_batches: true
+```
+
+This family option defaults to false. With it enabled, each request with
+images and no video keeps its own forwards in question order, up to eight
+questions per forward. The vision tower reads one image set per row, so the
+feature cache distinguishes the number of copies. This can use more memory
+and reduce batching across requests. If any released forward exceeds the
+serving row limit or the effective padded token budget (including the media
+lane limit), the whole request returns HTTP 413 `request_too_large` before
+any forward runs. This also applies when the `batch_invariant` probe detects
+different answers across batch sizes and lowers the serving row limit to one.
+Text and video batching and the startup golden check
+remain unchanged. This controls batch shapes, with no guarantee of identical
+floating-point answers across devices or kernels.
+
+By default the batcher (`scheduler/batching.py`) plans the rows of every queued request
 together (`coalesced`), one lane at a time (`LoadedModel.lane`; Decision 3.0:
 text rows and rows that read media), with a token budget per lane
 (`coalesced_token_budget(lane)`). Padded forwards take rows longest first; a
@@ -1219,9 +1245,11 @@ rows and `base(x)` itself on the others, so a forward with every adapter off
 is the base's. Fused layers call each gated Linear, so they keep the gate. Its
 graphs are captured per adapter and number of its rows (every adapter off
 included) and read the gated rows from device buffers each replay rewrites;
-d3-turbo's branched forwards, which run with every adapter off, replay their own.
-On a noncausal base (d3-lite, -mini and -flash), a span pass is a forward of the
-base's own layout, so its windows replay these graphs too.
+d3-turbo's branched forwards, which run with every adapter off, replay their own,
+and so do its noncausal forwards (vela3-turbo's replay rows and span windows),
+under the noncausal masks. On a noncausal base (d3-lite, -mini and -flash), a
+span pass is a forward of the base's own layout, so its windows replay these
+graphs too.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |
@@ -1580,9 +1608,12 @@ on a device cannot be interrupted, so on SIGTERM the server waits
 `--shutdown-grace-seconds` (8 s) for the requests and forwards in flight, then
 exits with status 4, logging each forward it abandoned. A model that fails
 to load releases its worker and device memory. A package or golden-answer
-failure, or a `--max-model-len` above the package's limit, is final; any
-other load failure (no device with enough free memory,
-a download, a busy device) is retried `--load-attempts` times in all (5),
+failure, a `--max-model-len` above the package's limit, a wrong `--device`
+name, an index its accelerator does not have, or a `cuda` device where CUDA is
+not available (PyTorch keeps its first CUDA device count until the process
+exits), is final; any other load failure (another accelerator that is not
+available, no device with enough free memory, a download, a busy
+device) is retried `--load-attempts` times in all (5),
 after `--load-retry-seconds` (5 s) doubling up to 300 s, while the model
 reports `loading` with the reason. An attempt, like the first load, reads the
 weights before it takes the device (`Engine.read`, section 5.2), so the other

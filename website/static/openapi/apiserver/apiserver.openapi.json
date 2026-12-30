@@ -21357,6 +21357,9 @@
                                   "learning": {
                                     "type": "string"
                                   },
+                                  "loop_release": {
+                                    "type": "string"
+                                  },
                                   "memory_cached_tokens": {
                                     "type": "integer"
                                   },
@@ -21671,6 +21674,9 @@
                                     "type": "string"
                                   },
                                   "learning": {
+                                    "type": "string"
+                                  },
+                                  "loop_release": {
                                     "type": "string"
                                   },
                                   "memory_cached_tokens": {
@@ -30150,6 +30156,9 @@
                             "learning": {
                               "type": "string"
                             },
+                            "loop_release": {
+                              "type": "string"
+                            },
                             "memory_cached_tokens": {
                               "type": "integer"
                             },
@@ -30464,6 +30473,9 @@
                               "type": "string"
                             },
                             "learning": {
+                              "type": "string"
+                            },
+                            "loop_release": {
                               "type": "string"
                             },
                             "memory_cached_tokens": {

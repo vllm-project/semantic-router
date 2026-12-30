@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -68,104 +69,112 @@ func evaluateJailbreakWith(classifier *Classifier, cfg *config.RouterConfig, tex
 // answer, and when it does not the rule fails as before, for the reason
 // overloaded.
 func TestAnOverloadedGuardCallIsAskedAgainWhileTheRequestWaitsForCapacity(t *testing.T) {
-	cfg := &config.RouterConfig{}
-	cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &config.RouterConfig{}
+		cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
 
-	decider := benignJailbreakDecider(150 * time.Millisecond)
-	results, elapsed := evaluateJailbreakWaiting(t, cfg, decider, 3*time.Second)
-	if results.SignalErrorMatches["jailbreak:attack"] || slices.Contains(results.MatchedJailbreakRules, "attack") || decider.calls() < 2 || elapsed > 2*time.Second {
-		t.Fatalf("capacity freed after 150 ms of a 3 s wait: matched %v, errors %v, %d calls in %v",
-			results.MatchedJailbreakRules, results.SignalErrors, decider.calls(), elapsed)
-	}
+		decider := benignJailbreakDecider(150 * time.Millisecond)
+		results, elapsed := evaluateJailbreakWaiting(t, cfg, decider, 3*time.Second)
+		if results.SignalErrorMatches["jailbreak:attack"] || slices.Contains(results.MatchedJailbreakRules, "attack") || decider.calls() < 2 || elapsed > 2*time.Second {
+			t.Fatalf("capacity freed after 150 ms of a 3 s wait: matched %v, errors %v, %d calls in %v",
+				results.MatchedJailbreakRules, results.SignalErrors, decider.calls(), elapsed)
+		}
 
-	decider = benignJailbreakDecider(time.Hour)
-	results, elapsed = evaluateJailbreakWaiting(t, cfg, decider, 300*time.Millisecond)
-	if !results.SignalErrorMatches["jailbreak:attack"] || results.SignalErrors["jailbreak:attack"] != signalErrorOverloaded || decider.calls() < 2 {
-		t.Fatalf("still overloaded after the wait: matched %v, errors %v, %d calls", results.MatchedJailbreakRules, results.SignalErrors, decider.calls())
-	}
-	if elapsed < 250*time.Millisecond || elapsed > 2*time.Second {
-		t.Fatalf("the wait of 300 ms took %v", elapsed)
-	}
+		decider = benignJailbreakDecider(time.Hour)
+		results, elapsed = evaluateJailbreakWaiting(t, cfg, decider, 300*time.Millisecond)
+		if !results.SignalErrorMatches["jailbreak:attack"] || results.SignalErrors["jailbreak:attack"] != signalErrorOverloaded || decider.calls() < 2 {
+			t.Fatalf("still overloaded after the wait: matched %v, errors %v, %d calls", results.MatchedJailbreakRules, results.SignalErrors, decider.calls())
+		}
+		if elapsed < 250*time.Millisecond || elapsed > 2*time.Second {
+			t.Fatalf("the wait of 300 ms took %v", elapsed)
+		}
+	})
 }
 
 // Without a wait (on_signal_overload absent, or refuse) an overloaded call
 // is asked once, as before. With one, a rule that does not fail closed is
 // asked again too, and stays unknown, unmatched, when the wait runs out.
 func TestAnOverloadedCallIsAskedOnceWithoutAWait(t *testing.T) {
-	cfg := &config.RouterConfig{}
-	cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
-	decider := benignJailbreakDecider(time.Hour)
-	results, _ := evaluateJailbreakWaiting(t, cfg, decider, 0)
-	if decider.calls() != 1 || !results.SignalErrorMatches["jailbreak:attack"] || results.SignalErrors["jailbreak:attack"] != signalErrorOverloaded {
-		t.Fatalf("without a wait: %d calls, errors %v", decider.calls(), results.SignalErrors)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &config.RouterConfig{}
+		cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
+		decider := benignJailbreakDecider(time.Hour)
+		results, _ := evaluateJailbreakWaiting(t, cfg, decider, 0)
+		if decider.calls() != 1 || !results.SignalErrorMatches["jailbreak:attack"] || results.SignalErrors["jailbreak:attack"] != signalErrorOverloaded {
+			t.Fatalf("without a wait: %d calls, errors %v", decider.calls(), results.SignalErrors)
+		}
 
-	cfg.JailbreakRules = []config.JailbreakRule{{Name: "lenient", Deployment: "kai", OnUnknown: string(config.RuleOnUnknownNoMatch)}}
-	decider = benignJailbreakDecider(time.Hour)
-	results, _ = evaluateJailbreakWaiting(t, cfg, decider, 300*time.Millisecond)
-	if decider.calls() < 2 || results.SignalErrorMatches["jailbreak:lenient"] || results.SignalErrors["jailbreak:lenient"] != signalErrorOverloaded {
-		t.Fatalf("a rule that does not fail closed: %d calls, matches %v, errors %v", decider.calls(), results.SignalErrorMatches, results.SignalErrors)
-	}
+		cfg.JailbreakRules = []config.JailbreakRule{{Name: "lenient", Deployment: "kai", OnUnknown: string(config.RuleOnUnknownNoMatch)}}
+		decider = benignJailbreakDecider(time.Hour)
+		results, _ = evaluateJailbreakWaiting(t, cfg, decider, 300*time.Millisecond)
+		if decider.calls() < 2 || results.SignalErrorMatches["jailbreak:lenient"] || results.SignalErrors["jailbreak:lenient"] != signalErrorOverloaded {
+			t.Fatalf("a rule that does not fail closed: %d calls, matches %v, errors %v", decider.calls(), results.SignalErrorMatches, results.SignalErrors)
+		}
+	})
 }
 
 // A request asks an overloaded deployment again in at most three rounds,
 // spread over its wait: one call is asked four times in all, the last near
 // the wait's end.
 func TestARequestAsksAnOverloadedDeploymentAgainInAtMostThreeRounds(t *testing.T) {
-	cfg := &config.RouterConfig{}
-	cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
-	decider := benignJailbreakDecider(time.Hour)
-	results, elapsed := evaluateJailbreakWaiting(t, cfg, decider, 2*time.Second)
-	if decider.calls() != 1+overloadRounds || results.SignalErrors["jailbreak:attack"] != signalErrorOverloaded {
-		t.Fatalf("a call to a deployment that stays overloaded: %d calls, errors %v", decider.calls(), results.SignalErrors)
-	}
-	if elapsed < 1500*time.Millisecond || elapsed > 3*time.Second {
-		t.Fatalf("the rounds of a 2 s wait ended after %v", elapsed)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &config.RouterConfig{}
+		cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
+		decider := benignJailbreakDecider(time.Hour)
+		results, elapsed := evaluateJailbreakWaiting(t, cfg, decider, 2*time.Second)
+		if decider.calls() != 1+overloadRounds || results.SignalErrors["jailbreak:attack"] != signalErrorOverloaded {
+			t.Fatalf("a call to a deployment that stays overloaded: %d calls, errors %v", decider.calls(), results.SignalErrors)
+		}
+		if elapsed < 1500*time.Millisecond || elapsed > 3*time.Second {
+			t.Fatalf("the rounds of a 2 s wait ended after %v", elapsed)
+		}
+	})
 }
 
 // Requests that wait for the same overloaded deployment take turns: one
 // request's round asks it per step, however many wait, and the first answer
 // opens it to all of them at once.
 func TestWaitingRequestsAskAnOverloadedDeploymentOneRoundAtATime(t *testing.T) {
-	const requests = 8
-	cfg := &config.RouterConfig{}
-	cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
-	wait := func(decider *busyDecider, wait time.Duration) ([]*SignalResults, time.Duration) {
-		classifier := newApplicationTestClassifier(t, cfg, decider)
-		results := make([]*SignalResults, requests)
-		started := time.Now()
-		var wg sync.WaitGroup
-		for i := range requests {
-			wg.Go(func() {
-				results[i], _ = evaluateJailbreakWith(classifier, cfg, fmt.Sprintf("hello %d", i), wait)
-			})
+	synctest.Test(t, func(t *testing.T) {
+		const requests = 8
+		cfg := &config.RouterConfig{}
+		cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
+		wait := func(decider *busyDecider, wait time.Duration) ([]*SignalResults, time.Duration) {
+			classifier := newApplicationTestClassifier(t, cfg, decider)
+			results := make([]*SignalResults, requests)
+			started := time.Now()
+			var wg sync.WaitGroup
+			for i := range requests {
+				wg.Go(func() {
+					results[i], _ = evaluateJailbreakWith(classifier, cfg, fmt.Sprintf("hello %d", i), wait)
+				})
+			}
+			wg.Wait()
+			return results, time.Since(started)
 		}
-		wg.Wait()
-		return results, time.Since(started)
-	}
 
-	decider := benignJailbreakDecider(time.Hour)
-	results, _ := wait(decider, time.Second)
-	if asked := decider.calls() - requests; asked < 1 || asked > 6 {
-		t.Fatalf("%d requests waiting 1 s for a deployment that stays overloaded asked it again %d times", requests, asked)
-	}
-	for _, result := range results {
-		if result.SignalErrors["jailbreak:attack"] != signalErrorOverloaded {
-			t.Fatalf("a request read its rule from a deployment that stayed overloaded: %v", result.SignalErrors)
+		decider := benignJailbreakDecider(time.Hour)
+		results, _ := wait(decider, time.Second)
+		if asked := decider.calls() - requests; asked < 1 || asked > 6 {
+			t.Fatalf("%d requests waiting 1 s for a deployment that stays overloaded asked it again %d times", requests, asked)
 		}
-	}
+		for _, result := range results {
+			if result.SignalErrors["jailbreak:attack"] != signalErrorOverloaded {
+				t.Fatalf("a request read its rule from a deployment that stayed overloaded: %v", result.SignalErrors)
+			}
+		}
 
-	decider = benignJailbreakDecider(300 * time.Millisecond)
-	results, elapsed := wait(decider, 3*time.Second)
-	for _, result := range results {
-		if len(result.SignalErrors) > 0 || slices.Contains(result.MatchedJailbreakRules, "attack") {
-			t.Fatalf("capacity freed after 300 ms of a 3 s wait: matched %v, errors %v", result.MatchedJailbreakRules, result.SignalErrors)
+		decider = benignJailbreakDecider(300 * time.Millisecond)
+		results, elapsed := wait(decider, 3*time.Second)
+		for _, result := range results {
+			if len(result.SignalErrors) > 0 || slices.Contains(result.MatchedJailbreakRules, "attack") {
+				t.Fatalf("capacity freed after 300 ms of a 3 s wait: matched %v, errors %v", result.MatchedJailbreakRules, result.SignalErrors)
+			}
 		}
-	}
-	if decider.calls() > 2*requests || elapsed > 2*time.Second {
-		t.Fatalf("once the deployment answered, %d requests took %d calls in all, in %v", requests, decider.calls(), elapsed)
-	}
+		if decider.calls() > 2*requests || elapsed > 2*time.Second {
+			t.Fatalf("once the deployment answered, %d requests took %d calls in all, in %v", requests, decider.calls(), elapsed)
+		}
+	})
 }
 
 // A stage takes one round for a deployment at a time, whichever round its

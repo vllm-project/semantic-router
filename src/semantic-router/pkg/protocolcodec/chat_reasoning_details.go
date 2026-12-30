@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -110,6 +111,12 @@ func decodeChatReasoningDetails(wires []chatReasoningDetailWire, role llmprotoco
 		contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: &detail})
 	}
 	return contents, nil
+}
+
+// hasProviderReasoning reports whether a provider, not the Router, wrote one of the
+// blocks.
+func hasProviderReasoning(wires []chatReasoningDetailWire) bool {
+	return slices.ContainsFunc(wires, func(wire chatReasoningDetailWire) bool { return wire.Format.Value != llmprotocol.ReasoningFormatSealed })
 }
 
 func chatChoicesHaveReasoningDetails(choices []chatChoiceWire) bool {
