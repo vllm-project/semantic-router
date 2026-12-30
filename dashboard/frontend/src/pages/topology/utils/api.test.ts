@@ -51,7 +51,7 @@ describe('live topology preview', () => {
     const config = await fetchTopologyConfig()
     expect(config.default_recipe?.name).toBe('balanced')
     expect(config.entrypoints).toEqual(entrypoints)
-    const scopes = listRoutingScopes({ ...config })
+    const scopes = listRoutingScopes({ ...config }, config.default_recipe?.name)
     for (const {
       model_names: [model],
       recipe,
@@ -62,6 +62,37 @@ describe('live topology preview', () => {
         previewRecipeName(scope?.id, model, config.entrypoints, config.default_recipe?.name),
       ).toBe(recipe)
     }
+  })
+
+  it('does not give a separate unbound default recipe the named default recipe’s Chat model', async () => {
+    const entrypoints = [{ model_names: ['public/balanced'], recipe: 'balanced', default: true }]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        Promise.resolve(
+          Response.json(
+            url.endsWith('/all')
+              ? {
+                  version: 'v0.5',
+                  entrypoints,
+                  recipes: [
+                    { name: 'default', decisions: [] },
+                    { name: 'balanced', decisions: [] },
+                  ],
+                }
+              : {},
+          ),
+        ),
+      ),
+    )
+
+    const config = await fetchTopologyConfig()
+    const scopes = listRoutingScopes({ ...config }, config.default_recipe?.name)
+    expect(scopes.find((scope) => scope.id === 'default')?.entrypointModelNames).toEqual([])
+    expect(scopes.find((scope) => scope.id === 'balanced')?.entrypointModelNames).toEqual([
+      'public/balanced',
+    ])
+    expect(config.entrypoints).toEqual(entrypoints)
   })
 
   it('preserves unavailable results and tolerates null arrays from older dashboards', async () => {
