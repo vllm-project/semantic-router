@@ -17,9 +17,9 @@ config:
             provider: vllm
             endpoint: vllm-llama3-8b-instruct.default.svc.cluster.local:8000
             weight: 1
-  # One recipe per signal, and three for projections, each behind its own
+  # One recipe per signal, and four for projections, each behind its own
   # entrypoint, so their decisions never compete for priority (#3178) and one
-  # deployment serves all fourteen cases.
+  # deployment serves all fifteen cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -52,6 +52,8 @@ config:
       recipe: projection_failure
     - model_names: [vllm-sr/projection-partition]
       recipe: projection_partition
+    - model_names: [vllm-sr/projection-values]
+      recipe: projection_values
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -851,6 +853,192 @@ config:
               use_reasoning: false
         - name: default-route
           description: Fallback route for requests with no known domain.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    # What a score reads from an input (value_source), and the confidence that a
+    # mapping's calibration gives its output.
+    - name: projection_values
+      signals:
+        safety:
+          - name: unsafe_request
+            description: Request that violates a safety policy.
+        conversation:
+          # Matches no case, so its count reaches a score only as a raw value.
+          - name: long_chat
+            description: At least ten user messages.
+            feature:
+              type: count
+              source:
+                type: message
+                role: user
+            predicate:
+              gte: 10
+        keywords:
+          - name: transfer_kw
+            description: Requests that mention a transfer.
+            operator: OR
+            keywords: [transfer]
+          - name: verified_kw
+            description: Requests that say they are verified.
+            operator: OR
+            keywords: [verified]
+          - name: invoice_kw
+            description: Requests that mention an invoice.
+            operator: OR
+            keywords: [invoice]
+          - name: overdue_kw
+            description: Requests that say something is overdue.
+            operator: OR
+            keywords: [overdue]
+      projections:
+        scores:
+          # The fixture's confidence is 0.97; a binary input would be 1.0.
+          - name: unsafe_confidence
+            method: weighted_sum
+            inputs:
+              - type: safety
+                name: unsafe_request
+                value_source: confidence
+                weight: 1.0
+          - name: user_message_count
+            method: weighted_sum
+            inputs:
+              - type: conversation
+                name: long_chat
+                value_source: raw
+                weight: 1.0
+          # verified_kw counts when it is missing.
+          - name: transfer_risk
+            method: weighted_sum
+            inputs:
+              - type: keyword
+                name: transfer_kw
+                weight: 1.0
+              - type: keyword
+                name: verified_kw
+                value_source: binary
+                match: 0
+                miss: 1.0
+                weight: 1.0
+          - name: review_score
+            method: weighted_sum
+            inputs:
+              - type: keyword
+                name: invoice_kw
+                weight: 0.9
+              - type: keyword
+                name: overdue_kw
+                weight: 1.1
+          # Reads the calibrated confidence of an output, not review_score.
+          - name: review_certainty
+            method: weighted_sum
+            inputs:
+              - type: projection
+                name: review_needed
+                value_source: confidence
+                weight: 1.0
+        mappings:
+          - name: unsafe_band
+            source: unsafe_confidence
+            method: threshold_bands
+            outputs:
+              - name: unsafe_likely
+                gte: 0.9
+                lt: 1.0
+          - name: history_band
+            source: user_message_count
+            method: threshold_bands
+            outputs:
+              - name: follow_up
+                gte: 2
+          - name: transfer_band
+            source: transfer_risk
+            method: threshold_bands
+            outputs:
+              - name: transfer_check
+                gte: 2
+          # Confidence is 1 / (1 + e^(-slope * distance from 0.5)). For
+          # invoice_kw alone that is 0.69, and 0.99 with the default slope, 12.
+          - name: review_band
+            source: review_score
+            method: threshold_bands
+            calibration:
+              method: sigmoid_distance
+              slope: 2
+            outputs:
+              - name: review_needed
+                gte: 0.5
+          - name: certainty_band
+            source: review_certainty
+            method: threshold_bands
+            outputs:
+              - name: review_certain
+                gte: 0.8
+              - name: review_uncertain
+                gt: 0
+      decisions:
+        - name: unsafe_likely_routing
+          description: Route requests that are probably unsafe.
+          priority: 140
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: unsafe_likely
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: follow_up_routing
+          description: Route conversations with at least two user messages.
+          priority: 130
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: follow_up
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: transfer_check_routing
+          description: Route transfers that do not say they are verified.
+          priority: 120
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: transfer_check
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: review_certain_routing
+          description: Route requests that certainly need a review.
+          priority: 110
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: review_certain
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: review_uncertain_routing
+          description: Route requests that may need a review.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: review_uncertain
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests with no matching output.
           priority: 10
           rules:
             operator: AND

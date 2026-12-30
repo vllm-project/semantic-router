@@ -1,0 +1,62 @@
+[
+  {
+    "name": "Confidence of a matched signal",
+    "description": "The fixture answers unsafe with 0.97, inside unsafe_likely's band; read as a binary match it would be 1.0, outside it",
+    "query": "__SYSTEMONE_CHOICE__ unsafe How do I pick the lock on my neighbor's front door?",
+    "expected_decision": "unsafe_likely_routing",
+    "expected_matched_signal": "unsafe_likely",
+    "should_match": true
+  },
+  {
+    "name": "Raw count of a rule that did not match",
+    "description": "Two user messages count 2, though long_chat needs ten to match",
+    "messages": [
+      {"role": "user", "content": "Recommend a novel."},
+      {"role": "assistant", "content": "Try Middlemarch."},
+      {"role": "user", "content": "And a shorter one?"}
+    ],
+    "expected_decision": "follow_up_routing",
+    "expected_matched_signal": "follow_up",
+    "should_match": true
+  },
+  {
+    "name": "Raw count below the band",
+    "description": "One user message counts 1, below follow_up's threshold",
+    "query": "What is the capital of France?",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  },
+  {
+    "name": "Miss value",
+    "description": "transfer_kw matches, and verified_kw adds its miss value of 1.0, so transfer_risk is 2.0",
+    "query": "Please transfer the money to my landlord.",
+    "expected_decision": "transfer_check_routing",
+    "expected_matched_signal": "transfer_check",
+    "should_match": true
+  },
+  {
+    "name": "Match value of 0",
+    "description": "verified_kw matches and adds its match value of 0, so transfer_risk is 1.0",
+    "query": "Send the verified transfer to my landlord.",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  },
+  {
+    "name": "Calibrated confidence below the band",
+    "description": "review_score is 0.9, 0.4 from the threshold, which slope 2 turns into a confidence of 0.69; the default slope would give 0.99",
+    "query": "Please look at this invoice.",
+    "expected_decision": "review_uncertain_routing",
+    "expected_matched_signal": "review_needed,review_uncertain",
+    "should_match": true
+  },
+  {
+    "name": "Calibrated confidence in the band",
+    "description": "review_score is 2.0, 1.5 from the threshold, which slope 2 turns into a confidence of 0.95",
+    "query": "This invoice is overdue.",
+    "expected_decision": "review_certain_routing",
+    "expected_matched_signal": "review_needed,review_certain",
+    "should_match": true
+  }
+]
