@@ -140,7 +140,8 @@ func workflowSkipsResumedAgent(ctx context.Context, cfg workflowsExecutionConfig
 
 // finishCurrentWorkflowStepAfterResume runs the rest of the step whose agent
 // just got its tool results. agentErr is that agent's failure, when the step
-// goes on without it.
+// goes on without it. ctx ends with the round. A step that runs out of time
+// keeps the answers it has, unless on_error is fail.
 func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 	ctx context.Context,
 	req *Request,
@@ -171,6 +172,13 @@ func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 
 	for modelIndex := state.ModelIndex + 1; modelIndex < len(step.Models); modelIndex++ {
 		modelName := step.Models[modelIndex]
+		if ctx.Err() != nil {
+			// The round is over, so the workers left are not called.
+			if cfg.OnError == config.WorkflowOnErrorFail {
+				return nil, nil, fmt.Errorf("workflow step %q ended before model %q: %w", step.ID, modelName, ctx.Err())
+			}
+			break
+		}
 		nextResp, callErr := l.callWorkflowModel(ctx, state.StepRequest, cfg, modelName, llmprotocol.TrustedStageCandidate, true, workflowResumeModelIteration(state, modelIndex), req)
 		if callErr != nil {
 			currentFailed = append(currentFailed, FusionFailedModel{Model: modelName, Error: modelFailureReason(callErr)})
@@ -181,9 +189,6 @@ func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 				return nil, nil, fmt.Errorf("workflow step %q failed for model %q: %w", step.ID, modelName, callErr)
 			}
 			lastErr = callErr
-			if ctx.Err() != nil && len(currentResponses) > 0 {
-				break
-			}
 			continue
 		}
 		if nextResp.HasToolCalls {
@@ -299,6 +304,9 @@ func (l *WorkflowsLooper) finishResumedWorkflow(
 ) (*Response, bool, error) {
 	original := extractOriginalContent(originalRequest)
 	finalResp, interrupt, err := l.synthesizeWorkflowFinal(ctx, req, cfg, state.Plan, original, results, state.PlannerResp, state.WorkerModels)
+	if err != nil && ctx.Err() != nil {
+		return nil, false, err
+	}
 	if finalResp, err = workflowFinalOrFallback(req, cfg, results, finalResp, err); err != nil {
 		return nil, false, err
 	}

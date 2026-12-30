@@ -772,7 +772,7 @@ func (l *WorkflowsLooper) resumeWorkflowToolCallWithState(
 	var agentErr error
 	switch {
 	case err == nil:
-	case workflowToolPhase(state) == workflowToolPhaseFinal:
+	case workflowToolPhase(state) == workflowToolPhaseFinal && ctx.Err() == nil:
 		resp, err = workflowFinalOrFallback(req, cfg, state.StepResults, nil, err)
 	case agentReq != nil && workflowSkipsResumedAgent(ctx, cfg, state, err):
 		agentErr, err = err, nil
@@ -791,6 +791,11 @@ func (l *WorkflowsLooper) resumeWorkflowToolCallWithState(
 	}
 
 	results, interrupt, err := l.finishCurrentWorkflowStepAfterResume(roundCtx, req, cfg, state, resp, agentErr, resumeCtx.originalRequest)
+	if err == nil && ctx.Err() != nil {
+		// The turn was cancelled, not only its round. Ending it with an error
+		// releases the claim, so the client can send the tool result again.
+		err = ctx.Err()
+	}
 	if err == nil && interrupt == nil {
 		results, interrupt, err = l.executeRemainingWorkflowStepsAfterResume(ctx, &resumeCtx.looperRequest, cfg, state, resumeCtx.originalRequest, results)
 	}
