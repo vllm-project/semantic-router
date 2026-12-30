@@ -458,7 +458,9 @@ class EngineOptions:
     engine's next forward on those cores. ``split`` runs the decoder layers in
     stages on several devices of one accelerator (``vllm_srun.split``).
     ``batch_invariant`` runs each kernel slot's ``invariant`` variant where the
-    device registers one (``KernelSet.use_invariant``).
+    device registers one (``KernelSet.use_invariant``). ``keep_stored`` keeps a
+    decoder's Linear weights in the BF16 they are stored in on a CPU that
+    computes FP32 (``accel.widened_linear``).
     """
 
     graphs: bool = True
@@ -470,6 +472,7 @@ class EngineOptions:
     cpu_neighbors: frozenset[str] = frozenset()
     split: Split | None = None
     batch_invariant: bool = False
+    keep_stored: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
