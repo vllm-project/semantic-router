@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from ..config import DEFAULT_MAX_NUM_BATCHED_TOKENS, DEFAULT_MAX_NUM_SEQS
+from ..errors import RuntimeServiceError
 from ..plugins.base import Batch, Job, LoadedModel, WorkItem
 from .planner import cost, exact_split, length_class, padded
 
@@ -423,7 +424,31 @@ class Batcher:
             self.model is not None and self.model.batch_invariant
         )
 
+    def _strict(self, job: Job, token_budget: int | None) -> list[Batch]:
+        """Keep a released split intact or reject the request before its first forward."""
+        model = self.model
+        assert model is not None
+        batches = reference(model, [job], token_budget)
+        for batch in batches:
+            rows = batch.items()
+            lane = model.lane(rows[0])
+            cap = min(
+                self.max_num_batched_tokens,
+                token_budget or self.max_num_batched_tokens,
+                model.coalesced_token_budget(lane) or self.max_num_batched_tokens,
+            )
+            tokens = padded(max(cost(row) for row in rows)) * len(rows)
+            if len(rows) > self.max_num_seqs or tokens > cap:
+                raise RuntimeServiceError(
+                    "request_too_large",
+                    f"strict batch needs {len(rows)} rows and {tokens} padded tokens, "
+                    f"above the serving limits of {self.max_num_seqs} rows or {cap} tokens",
+                )
+            batch.lane = lane
+        return batches
+
     def plan(self, jobs: list[Job], token_budget: int | None) -> list[Batch]:
+        isolated: list[Batch] | None = None
         trees: list[Batch] = []
         rest: list[Job] = []
         model = self.model
@@ -434,6 +459,13 @@ class Batcher:
         if family:
             shared_budget = min(shared_budget, family)
         for job in jobs:
+            if job.strict:
+                batches = self._strict(job, token_budget)
+                if isolated is None:
+                    isolated = batches
+                else:
+                    isolated.extend(batches)
+                continue
             prefix = self.shared.share(job.items, token_budget) if self.shared else 0
             if not prefix:
                 rest.append(job)
@@ -459,6 +491,9 @@ class Batcher:
                 model.splits_forwards,
                 model.packing_key,
             )
+        if isolated:
+            isolated.extend(trees)
+            trees = isolated
         if not rest:
             return trees
         if model is not None and model.batch_invariant:

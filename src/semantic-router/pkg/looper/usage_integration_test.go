@@ -126,7 +126,7 @@ func TestLooperCacheWriteAliasesReachAttemptReceipts(t *testing.T) {
 				req := usageBackendRequest(config.ModelRef{Model: "model-a"}, config.ModelRef{Model: "model-b"})
 				req.IsStreaming = streaming
 				writeRate := 2.0
-				pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 1, CachedInputPer1M: 0.1, CacheWritePer1M: &writeRate, CompletionPer1M: 3}
+				pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 1, CachedInputPer1M: float64Ptr(0.1), CacheWritePer1M: &writeRate, CompletionPer1M: 3}
 				req.ModelParams = map[string]config.ModelParams{
 					"model-a": {Pricing: pricing}, "model-b": {Pricing: pricing},
 				}

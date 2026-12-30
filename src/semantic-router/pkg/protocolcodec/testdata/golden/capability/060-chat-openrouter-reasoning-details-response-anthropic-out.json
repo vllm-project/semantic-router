@@ -50,38 +50,6 @@
         },
         "diagnostics": [
           {
-            "field": "choices.message.tool_calls.index",
-            "action": "dropped"
-          },
-          {
-            "field": "choices.native_finish_reason",
-            "action": "dropped"
-          },
-          {
-            "field": "provider",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.completion_tokens_details.image_tokens",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.cost",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.cost_details",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.is_byok",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.prompt_tokens_details.video_tokens",
-            "action": "dropped"
-          },
-          {
             "field": "reasoning_details",
             "action": "dropped"
           }
@@ -137,14 +105,6 @@
           }
         },
         "diagnostics": [
-          {
-            "field": "choices.native_finish_reason",
-            "action": "dropped"
-          },
-          {
-            "field": "provider",
-            "action": "dropped"
-          },
           {
             "field": "reasoning_details",
             "action": "dropped"

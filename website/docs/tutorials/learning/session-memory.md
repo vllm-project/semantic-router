@@ -456,15 +456,22 @@ that route's other models for the same request. With
 remembers:
 
 - **One retry of the routed model comes first.** A call of the routed model
-  that fails before any answer byte, with a server error and an empty body
-  (as a gateway's fast empty 500) or a connection the backend refused or
-  reset, goes once more to the same model and publisher after 250 ms, within
-  the request's budget, before any fallback. A retry that answers keeps the
-  session where it was routed and starts no cool-down; one that fails falls
-  back as below. The retry doesn't count against the fallback's
-  `max_attempts`, which counts candidates, so a retry that fails still leaves
-  the decision's other candidates. A call that timed out waiting for its
-  answer is not retried.
+  that fails before any answer byte goes once more to the same model and
+  publisher, within the request's budget, before any fallback. This applies to
+  a `500`, `502`, `503` or `529`, whatever its body says, and to a connection
+  the backend refused or reset. The Router waits 250 ms first, or up to two
+  seconds when the reply's `retry-after` or `retry-after-ms` asks for it. A
+  retry that answers keeps the session where it was routed and starts no
+  cool-down; one that fails falls back as below. The retry doesn't count
+  against the fallback's `max_attempts`, which counts candidates, so a retry
+  that fails still leaves the decision's other candidates.
+  - **What is not retried:** a call that failed after more than ten seconds or
+    timed out, a `429`, which the client waits out by its `Retry-After`, a
+    reply that asks for a longer wait or, with `x-should-retry: false`, for no
+    retry, and any other status, such as a `501` or `504`.
+  - **A decision with one model** has no fallback, but its model gets this
+    retry too, from the standalone gateway. When the retry fails, the client
+    gets that failure, with its `retry-after` and `x-should-retry`.
 - **The request's fallback** tries the candidates on another vendor first,
   nearest in rung to the step that failed, then the rest in the decision's
   order. A model's vendor is its card's publisher (`providers.models[].publisher`,
@@ -481,6 +488,15 @@ remembers:
   selection that lands on the vendor moves to the nearest-rung candidate on
   another vendor of the decision's ladder, and an instruction held on one of
   its models is not put back on it. A hard-locked selection does not move.
+- **An answer that breaks off** has reached the client in part, so nothing
+  falls back within the request, and the client asks again. Its first try goes
+  to the same model. When the vendor breaks off a second answer, or fails
+  otherwise, within ten minutes, the session keeps off it for
+  `cooldown_seconds`, and the rest of the instruction goes to the nearest-rung
+  candidate of another vendor, its tool loop included. The log says
+  `session_handed_over`. A buffered answer that breaks off counts too, and so
+  does a stream that ends with the vendor's own error, such as `overloaded_error`,
+  or that can't be read. An error that blames the request, or a rate limit, doesn't.
 - **The session returns to its anchor.** A fallback that answers notes the
   model it took the instruction from: the model the instruction was held on,
   or the one it was routed to. The instruction keeps the model that answered

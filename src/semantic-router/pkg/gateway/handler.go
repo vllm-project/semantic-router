@@ -178,7 +178,14 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request, x *exchan
 	}
 	defer release()
 	r = withAPIPath(r, serving.APIPath)
-	listing := r.Method == http.MethodGet && r.URL.Path == "/v1/models"
+	// A trailing slash names the same path everywhere else in the request
+	// path, so the listing is not sent to the listener's API gate as an
+	// unknown path.
+	listing := isModelsListing(r.Method, r.URL.Path)
+	if listing {
+		// Both the routing core and System One must see the canonical listing path.
+		r = withAPIPath(r, func(string) string { return "/v1/models" })
+	}
 	models := serving.Models
 	if serving.Gate != nil && !listing {
 		allowed, detail, served := serving.Gate(r.URL.Path)
@@ -226,6 +233,12 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request, x *exchan
 		route = serving.UnservedRoute(r.URL.Path)
 	}
 	h.serveRouted(w, r, serving, x, models, route)
+}
+
+// isModelsListing reports whether the request asks for the model list, with
+// or without the trailing slash a base URL may contribute.
+func isModelsListing(method, path string) bool {
+	return method == http.MethodGet && strings.TrimSuffix(path, "/") == "/v1/models"
 }
 
 // isSystemOnePath reports whether a path is one of the System One API's.
@@ -347,8 +360,8 @@ func (h *Handler) serve(ctx context.Context, w http.ResponseWriter, serving Serv
 //
 // A local reply skips the response phases: Envoy's ext_proc ends processing
 // on Envoy's own local replies, so behind Envoy the client gets the reply as
-// it is. The session then ends with the reply, as x.local, so it knows what
-// the client got.
+// it is. Here the session names the model in its header. It then ends with the
+// reply, as x.local, so it knows what the client got.
 func (h *Handler) forward(ctx context.Context, serving Serving, plan *routing.Plan, x *exchange) (*routing.Response, func(), error) {
 	sent := time.Now()
 	result, err := serving.Upstream.Execute(ctx, plan.Call, h.opts.Listener)
@@ -359,7 +372,7 @@ func (h *Handler) forward(ctx context.Context, serving Serving, plan *routing.Pl
 		x.record.UpstreamServiceTime = time.Since(sent)
 		reply := localReply(err)
 		x.local = &routing.LocalReply{Status: reply.StatusCode, Failure: string(upstream.KindOf(err))}
-		return verbatim(reply), func() {}, nil
+		return verbatim(reply, plan), func() {}, nil
 	}
 	x.record.UpstreamServiceTime = time.Since(sent)
 	if result.Immediate != nil {
@@ -373,7 +386,7 @@ func (h *Handler) forward(ctx context.Context, serving Serving, plan *routing.Pl
 	closeBody := func() { _ = resp.Body.Close() }
 	if resp.Local != nil {
 		x.local = &routing.LocalReply{Status: resp.StatusCode, Failure: string(resp.Local.Kind)}
-		return verbatim(resp), closeBody, nil
+		return verbatim(resp, plan), closeBody, nil
 	}
 	out, err := serving.Engine.Respond(ctx, plan, &routing.UpstreamResponse{
 		Status:   resp.StatusCode,
@@ -420,11 +433,11 @@ func localReply(err error) *upstream.Response {
 }
 
 // verbatim is a local reply as the client receives it, with no response
-// phase applied. Local replies are short plain text, so the body is read
-// whole.
-func verbatim(resp *upstream.Response) *routing.Response {
+// phase applied but what the plan's session says of it in the header. Local
+// replies are short plain text, so the body is read whole.
+func verbatim(resp *upstream.Response, plan *routing.Plan) *routing.Response {
 	body, _ := io.ReadAll(resp.Body)
-	return &routing.Response{Status: resp.StatusCode, Header: routingHeader(resp.Header), Body: body}
+	return &routing.Response{Status: resp.StatusCode, Header: append(routingHeader(resp.Header), plan.LocalReplyHeader()...), Body: body}
 }
 
 func routingHeader(h http.Header) routing.Header {
