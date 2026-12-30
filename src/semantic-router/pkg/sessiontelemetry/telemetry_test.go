@@ -364,7 +364,7 @@ func TestRecordTurn_ResponseAPI_PricingCostAccumulation(t *testing.T) {
 		Currency:         "USD",
 		PromptPer1M:      3.0,
 		CompletionPer1M:  12.0,
-		CachedInputPer1M: 1.5,
+		CachedInputPer1M: ratePtr(1.5),
 	}
 
 	RecordTurn(TurnParams{
@@ -488,7 +488,7 @@ func TestComputeCostIncludesCacheWrites(t *testing.T) {
 	pricing := TurnPricing{
 		Currency:         "USD",
 		PromptPer1M:      5,
-		CachedInputPer1M: 0.5,
+		CachedInputPer1M: ratePtr(0.5),
 		CacheWritePer1M:  &cacheWriteRate,
 		CompletionPer1M:  30,
 	}
@@ -513,3 +513,5 @@ func TestComputeCostIncludesTieredCacheWrites(t *testing.T) {
 	want := (400*3.0 + 200*3.75 + 400*6.25 + 100*15.0) / 1_000_000.0
 	assert.InDelta(t, want, got, 1e-9)
 }
+
+func ratePtr(v float64) *float64 { return &v }

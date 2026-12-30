@@ -315,7 +315,7 @@ func TestProgressRejectedRescueSurvivesFinalPolicy(t *testing.T) {
 func TestProgressEvidenceKeyUsesResponseTrackingIdentity(t *testing.T) {
 	ctx := &RequestContext{
 		SessionID:           "request-id",
-		ResponseObjectState: &ResponseObjectState{SessionTrackingID: "stable-session"},
+		ResponseObjectState: &ResponseObjectState{PreviousResponseID: "resp_root", SessionTrackingID: "stable-session"},
 	}
 	populateSessionTransitionFields(ctx)
 	if key := routingLearningStateKey(ctx); key != config.RoutingNamespaceKey("", "stable-session") {

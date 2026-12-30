@@ -651,7 +651,7 @@ func exceedsCostPer1M(pricing config.ModelPricing, selCtx *SelectionContext, cei
 
 func modelPricingConfigured(pricing config.ModelPricing) bool {
 	return strings.TrimSpace(pricing.Currency) != "" || pricing.PromptPer1M != 0 ||
-		pricing.CompletionPer1M != 0 || pricing.CachedInputPer1M != 0 || pricing.CacheWritePer1M != nil ||
+		pricing.CompletionPer1M != 0 || pricing.CachedInputPer1M != nil || pricing.CacheWritePer1M != nil ||
 		pricing.CacheWrite1hPer1M != nil
 }
 

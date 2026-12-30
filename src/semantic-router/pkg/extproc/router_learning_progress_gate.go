@@ -80,7 +80,7 @@ func (r *OpenAIRouter) switchGateVerdict(
 		snapshot, snapshotFound = ctx.learningPreview.session(sessionKey)
 	} else {
 		window = sessiontelemetry.RecentTurnOutcomesWithPolicy(sessionKey, now, gateCfg.WindowSize, windowTTL)
-		snapshot, snapshotFound = sessiontelemetry.GetRouterSessionSnapshot(sessionKey, now)
+		snapshot, snapshotFound = ctx.sessions.Snapshot(sessionKey, now)
 	}
 	evidence := selection.EvaluateProgressEvidence(turnOutcomeFacts(window))
 
@@ -101,11 +101,9 @@ func (r *OpenAIRouter) switchGateVerdict(
 	}
 	// Hard locks are authoritative: the gate may only suppress, so a locked
 	// session short-circuits with the lock's own reason.
-	if session := agenticSessionFromContext(learningCtx); session != nil {
-		if session.ActiveToolLoop || session.HasNonPortableContext {
-			in.HardConstraintConflict = true
-			in.HardConstraintReason = selection.GateReasonHardConstraint
-		}
+	if progressHardLock(learningCtx) != "" {
+		in.HardConstraintConflict = true
+		in.HardConstraintReason = selection.GateReasonHardConstraint
 	}
 
 	decision := selection.EvaluateSwitchGate(gateCfg, in)

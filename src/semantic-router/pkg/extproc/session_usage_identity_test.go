@@ -28,7 +28,7 @@ func TestRecordSessionTurnUsesDispatchOwner(t *testing.T) {
 				registry := selection.NewRegistry()
 				router := &OpenAIRouter{Config: routerLearningProtectionOnlyTestConfig(scope), ModelSelector: registry}
 				pricing := sessiontelemetry.TurnPricing{
-					Currency: "USD", PromptPer1M: 10, CachedInputPer1M: 1, CompletionPer1M: 20,
+					Currency: "USD", PromptPer1M: 10, CachedInputPer1M: extprocFloat64Ptr(1), CompletionPer1M: 20,
 				}
 				usage := responseUsageMetrics{
 					promptTokens: 11, cachedPromptTokens: 4, cachedPromptTokensReported: true, completionTokens: 3,
