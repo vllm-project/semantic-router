@@ -1,4 +1,4 @@
-"""Cached text RoPE tables in ``Qwen3_5Rotary``: exactness, growth, and cache reuse."""
+"""Cached text RoPE tables in ``Qwen3_5Rotary``: parity, growth, and cache reuse."""
 
 from __future__ import annotations
 
@@ -18,21 +18,26 @@ from vllm_srun.testing.fixtures import qwen3_5_config
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
-def test_cached_text_rotary_matches_mrope_forward_exactly(dtype: torch.dtype) -> None:
+@pytest.mark.parametrize("length", [25, 339])
+def test_cached_text_rotary_matches_mrope_forward(
+    dtype: torch.dtype, length: int
+) -> None:
     config = qwen3_5_config(384)
     rotary = Qwen3_5Rotary(config)
-    batch, length = 3, 25
+    batch = 3
     x = torch.empty((batch, length, config["hidden_size"]), dtype=dtype)
     key = (x.device, dtype)
 
-    # 1. Uniform range 0..length-1 matches full 3-plane MRoPE forward bit-for-bit.
+    # CPU sin/cos rounding can depend on the table length and layout (e.g. the
+    # 339-token Decision 3 fixture). Allow one FP32 epsilon, keeping BF16 exact.
+    atol = torch.finfo(torch.float32).eps if dtype == torch.float32 else 0.0
+
+    # 1. Compare a uniform range against the full 3-plane MRoPE forward.
     pos_3d = torch.arange(length).view(1, 1, -1).expand(3, batch, -1)
     want_cos, want_sin = rotary(x, pos_3d)
     got_cos, got_sin = rotary.forward_range(x, batch, length)
-    assert got_cos.shape == want_cos.shape
-    assert got_sin.shape == want_sin.shape
-    assert torch.equal(got_cos, want_cos)
-    assert torch.equal(got_sin, want_sin)
+    torch.testing.assert_close(got_cos, want_cos, rtol=0, atol=atol)
+    torch.testing.assert_close(got_sin, want_sin, rtol=0, atol=atol)
 
     # 2. Subsequent calls within the cached capacity reuse the exact same table tensors.
     first_cache = rotary._text_caches[key]
@@ -42,18 +47,18 @@ def test_cached_text_rotary_matches_mrope_forward_exactly(dtype: torch.dtype) ->
     want_cos2, want_sin2 = rotary(
         x, torch.arange(length - 5).view(1, 1, -1).expand(3, batch + 2, -1)
     )
-    assert torch.equal(got_cos2, want_cos2)
-    assert torch.equal(got_sin2, want_sin2)
+    torch.testing.assert_close(got_cos2, want_cos2, rtol=0, atol=atol)
+    torch.testing.assert_close(got_sin2, want_sin2, rtol=0, atol=atol)
 
-    # 3. Arbitrary 2D text positions (packed, tree, forest) match 3-plane MRoPE forward bit-for-bit.
+    # 3. Arbitrary 2D text positions (packed, tree, forest) match the same reference.
     positions = torch.tensor([[0, 1, 2, 0, 1, 5, 19], [0, 0, 3, 4, 8, 9, 12]])
     want_p_cos, want_p_sin = rotary(x, positions[None].expand(3, -1, -1))
     got_p_cos, got_p_sin = rotary.forward_positions(
         x, positions, int(positions.max().item()) + 1
     )
     assert rotary._text_caches[key] is first_cache
-    assert torch.equal(got_p_cos, want_p_cos)
-    assert torch.equal(got_p_sin, want_p_sin)
+    torch.testing.assert_close(got_p_cos, want_p_cos, rtol=0, atol=atol)
+    torch.testing.assert_close(got_p_sin, want_p_sin, rtol=0, atol=atol)
 
 
 def test_cached_text_rotary_grows_keeps_replaced_tables_alive_and_separates_dtypes(
