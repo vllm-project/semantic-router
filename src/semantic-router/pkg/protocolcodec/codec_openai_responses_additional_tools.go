@@ -23,10 +23,15 @@ type responsesAdditionalToolsWire struct {
 }
 
 func isResponsesAdditionalToolsItem(body json.RawMessage) bool {
+	return responsesItemType(body) == responsesAdditionalToolsItem
+}
+
+func responsesItemType(body json.RawMessage) string {
 	var discriminator struct {
 		Type string `json:"type"`
 	}
-	return json.Unmarshal(body, &discriminator) == nil && discriminator.Type == responsesAdditionalToolsItem
+	_ = json.Unmarshal(body, &discriminator)
+	return discriminator.Type
 }
 
 // decodeResponsesAdditionalToolsItem keeps an additional_tools item as sent and
@@ -165,4 +170,36 @@ func (placer inputToolItemPlacer) append(items []responsesItemWire, due func(llm
 		}
 	}
 	return items
+}
+
+// joiningTools are the names of the tools that join a request's conversation
+// where a message names them (llmprotocol.Message.JoiningTools), instead of
+// standing in its own list.
+func joiningTools(request llmprotocol.Request) map[string]bool {
+	joining := map[string]bool{}
+	for _, message := range request.Messages {
+		for _, name := range message.JoiningTools {
+			joining[name] = true
+		}
+	}
+	return joining
+}
+
+// appendJoiningTools has the tools that join behind a message do so, in an
+// additional_tools item.
+func appendJoiningTools(items []responsesItemWire, request llmprotocol.Request, message llmprotocol.Message) []responsesItemWire {
+	var tools []json.RawMessage
+	for _, name := range message.JoiningTools {
+		for _, tool := range request.Tools {
+			if tool.Name == name {
+				definition, _ := json.Marshal(encodeResponsesTool(tool))
+				tools = append(tools, definition)
+			}
+		}
+	}
+	if len(tools) == 0 {
+		return items
+	}
+	item, _ := json.Marshal(responsesAdditionalToolsWire{Type: responsesAdditionalToolsItem, Role: string(llmprotocol.RoleDeveloper), Tools: tools})
+	return append(items, responsesItemWire{Type: responsesAdditionalToolsItem, raw: item})
 }

@@ -73,8 +73,13 @@ from errors they are known to return, so no model is called.
 model" is one that shows its reasoning, such as DeepSeek or Kimi, by the rules
 of its own API.
 
-The numbers are known gaps. The test fails when a new one opens, and when one
-of these closes. To update the table, run this in `src/semantic-router`:
+The models have [`sealed_reasoning`](protocol-compatibility#reasoning-that-the-client-carries).
+Without it a session works as well, but with a client of another API the model misses
+what it thought before.
+
+A known gap has a number in its cell and stands below the table. The test fails when a
+new one opens, and when one closes. To update the table, run this in
+`src/semantic-router`:
 
 ```bash
 go test ./pkg/extproc -run TestAgentMatrixTable -update-agent-matrix

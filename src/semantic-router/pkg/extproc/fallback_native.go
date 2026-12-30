@@ -63,13 +63,32 @@ type dispatchState struct {
 	diagnostics llmprotocol.Diagnostics
 }
 
+// inFlight is where the request of the call in flight is kept, as it was made for
+// its model.
+func (f *sessionFallback) inFlight() **llmprotocol.Request {
+	if f.current != nil {
+		return &f.current.projectedRequest
+	}
+	return &f.session.ctx.responseGroundingRequest
+}
+
+// format is that of the call in flight.
+func (f *sessionFallback) format() llmprotocol.WireFormat {
+	if f.current != nil {
+		return f.current.dispatch.targetFormat
+	}
+	return f.session.ctx.TargetFormat
+}
+
 func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
+	ctx := f.session.ctx
 	// A length refusal changes which model windows are eligible, even when
-	// the status itself is retryable. Keep inspecting these bodies.
-	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge {
+	// the status itself is retryable, and one of where the conversation comes
+	// from is no overload. Keep inspecting these bodies.
+	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge ||
+		status == http.StatusServiceUnavailable && (sentEncryptedReasoning(ctx) || sentItemIDs(ctx)) {
 		return false
 	}
-	ctx := f.session.ctx
 	orch := f.session.router.fallbackOrchestratorForContext(ctx)
 	return nativeFallbackApplies(orch, ctx) && slices.Contains(orch.Policy().RetryableStatusCodes, status)
 }
@@ -83,15 +102,22 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if outcome.Failure == routing.FailureRefusal {
 		return f.refused(callCtx, outcome), nil
 	}
-	if again := f.withoutRefusedThinking(outcome); again != nil {
-		return routing.FallbackStep{Call: again, Again: true}, nil
+	for _, without := range []func(routing.Outcome) *routing.Call{
+		f.withoutRefusedThinking, f.withoutPinningIDs, f.withoutRefusedReasoning, f.withoutRefusedName, f.withoutRefusedDisplay, f.withoutRefusedEffort,
+	} {
+		if again := without(outcome); again != nil {
+			if sent := f.session.ctx.sentPrompt; sent != nil { // The provider caches this one.
+				sent.body, sent.at = again.Request.Body, time.Now()
+			}
+			return routing.FallbackStep{Call: again, Again: true}, nil
+		}
 	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
 	orch := r.fallbackOrchestratorForContext(ctx)
 	failure := attemptFailure{
 		status: outcome.Status, local: outcome.Local, failure: outcome.Failure,
-		body: outcome.Body, unread: outcome.BodySkipped, took: outcome.Duration,
+		hint: readRetryHint(outcome.Header.Get), took: outcome.Duration,
 	}
 	if !nativeFallbackApplies(orch, ctx) {
 		return f.retryAlone(callCtx, orch, outcome, failure), nil
@@ -99,7 +125,7 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	record := ensureFallbackRecord(orch, ctx, f.model())
 	evaluation := orch.EvaluateAttempt(callCtx, record, f.failedAttempt(outcome), fallbackCommitState(ctx))
 	if evaluation.CanFallback && failed == nil && !totalTimeoutSpent(orch, ctx, record) &&
-		r.sameModelRetry(ctx, orch, record, failure) && waitSameModelRetry(callCtx) {
+		r.sameModelRetry(ctx, orch, record, failure) && waitSameModelRetry(callCtx, failure.wait()) {
 		if step, _, err := f.prepare(callCtx, orch, ctx.VSRSelectedCandidate); err == nil {
 			return step, nil
 		}
@@ -139,7 +165,7 @@ func (f *sessionFallback) retryAlone(callCtx context.Context, orch *fallback.Orc
 		if retriesRoutedModel(ctx, failed.model) {
 			orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, f.failedAttempt(outcome), fallbackCommitState(ctx))
 		}
-	case orch != nil && ctx.SemanticRequest != nil && r.retriesFailure(ctx, failure) && waitSameModelRetry(callCtx):
+	case orch != nil && ctx.SemanticRequest != nil && r.retriesFailure(ctx, failure) && waitSameModelRetry(callCtx, failure.wait()):
 		record, attempt := ensureFallbackRecord(orch, ctx, f.model()), f.failedAttempt(outcome)
 		attempt.Retryable = true
 		record.Attempts = append(record.Attempts, attempt)
@@ -178,7 +204,8 @@ func (f *sessionFallback) refused(callCtx context.Context, outcome routing.Outco
 
 // endAfter ends the chain after the call outcome describes. When a candidate
 // made that call, the client gets the candidate's outcome, not the primary's:
-// see failedAttemptResponse. The primary's own failure goes on as it is.
+// see failedAttemptResponse. The primary's own failure goes on as it is, and its
+// retry's with what it says about another try.
 func (f *sessionFallback) endAfter(failed *fallbackCandidate, outcome routing.Outcome) routing.FallbackStep {
 	step := f.end()
 	if failed == nil {
@@ -186,6 +213,11 @@ func (f *sessionFallback) endAfter(failed *fallbackCandidate, outcome routing.Ou
 	}
 	r, ctx := f.session.router, f.session.ctx
 	answer := r.failedAttemptResponse(ctx, failedOutcomeAttempt(failed, outcome))
+	if retriesRoutedModel(ctx, failed.model) {
+		for _, name := range retryHeaders {
+			appendImmediateResponseHeader(answer, name, outcome.Header.Get(name))
+		}
+	}
 	appendConfigVersionToImmediateResponse(answer, ctx)
 	appendRoutedResponseHeaders(answer, ctx)
 	if effect, err := routingEffect(answer); err == nil {
@@ -301,7 +333,7 @@ func (f *sessionFallback) end() routing.FallbackStep {
 // request-graph hop follows its resolved policy too.
 func nativeFallbackApplies(orch *fallback.Orchestrator, ctx *RequestContext) bool {
 	return orch != nil && orch.Policy().Enabled && ctx.SemanticRequest != nil &&
-		len(ctx.VSREligibleModelRefs) > 1
+		ctx.hasOtherCandidates()
 }
 
 // totalTimeoutSpent ends the chain once the policy's total budget is spent,
@@ -380,6 +412,7 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.ResponseVendor = resolveResponseVendor(candidate.dispatch.profile)
 	ctx.RequestModel = candidate.model
 	ctx.VSRSelectedModel = candidate.model
+	candidate.takeOver(ctx)
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
 	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)

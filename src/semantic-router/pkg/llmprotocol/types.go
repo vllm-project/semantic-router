@@ -162,10 +162,12 @@ type Citation struct {
 }
 
 type Message struct {
-	ID              string
-	Role            Role
-	Content         []Content
-	ReasoningEffort string // Anthropic per-message output_config.effort.
+	ID      string
+	Role    Role
+	Content []Content
+	// ReasoningEffort is the effort from this system message on: Anthropic's
+	// per-message output_config.effort, OpenAI's configuration_update.
+	ReasoningEffort string
 	Name            string // Chat Completions participant name; formats without one drop it.
 	// Phase is the Responses label of an assistant message: commentary or
 	// final_answer. Formats without one drop it.
@@ -188,10 +190,14 @@ type Message struct {
 	// Router added. It is not a wire field.
 	SourcePosition int `json:",omitempty"`
 	// ToolChanges are the tool_addition and tool_removal blocks of an Anthropic
-	// system message, as sent: this one's own, or those of a system message with
-	// nothing else in it, which stood right after this message
+	// system message: this one's own, or those of a system message with nothing
+	// else in it, which stood right after this message
 	// (ProjectConversationChanges).
-	ToolChanges []json.RawMessage `json:",omitempty"`
+	ToolChanges []ToolChange `json:",omitempty"`
+	// JoiningTools names those of Request.Tools that join the conversation right
+	// after this message, for a Responses backend that takes an additional_tools
+	// item there (ConversationForms.AdditionalTools). A backend projection sets it.
+	JoiningTools []string `json:",omitempty"`
 	// ClearAt is when a turn-scoped Anthropic system message stops being read:
 	// next_user_message, or never.
 	ClearAt string `json:",omitempty"`
@@ -360,6 +366,10 @@ const (
 	ReasoningModeEnabled  ReasoningMode = "enabled"
 	ReasoningModeDisabled ReasoningMode = "disabled"
 	ReasoningModeAdaptive ReasoningMode = "adaptive"
+	// ReasoningModeBetweenTools is no thinking up front, but updates beside the tool
+	// calls. Claude Sonnet 5.5 has it, and for any other model it is adaptive:
+	// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
+	ReasoningModeBetweenTools ReasoningMode = "between_tools"
 )
 
 type Sampling struct {
@@ -426,7 +436,8 @@ type Request struct {
 	ReasoningEffort       string
 	ReasoningBudgetTokens *int64
 	// ReasoningSummary asks a Responses provider for a reasoning summary: auto,
-	// concise or detailed. Chat Completions and Messages cannot carry it.
+	// concise or detailed. A Messages provider is asked in ReasoningDisplay, and
+	// Chat Completions cannot ask.
 	ReasoningSummary string
 	// ReasoningContext tells a Responses provider which turns' reasoning the
 	// model reads: auto, current_turn or all_turns. Chat Completions and
@@ -507,6 +518,11 @@ type Request struct {
 	// turn-scoped system messages that the backend takes as the client sent them.
 	// A backend projection sets it; no wire carries it.
 	KeepConversationForms ConversationForms `json:",omitzero"`
+	// KeepMessageEfforts sends the efforts that messages set (Message.
+	// ReasoningEffort) to a Responses backend that takes such a change in the
+	// conversation. A backend projection sets it; no wire carries it. A Messages
+	// backend always gets them.
+	KeepMessageEfforts bool `json:",omitempty"`
 }
 
 // InputToolItem is a Responses additional_tools input item as sent, and where

@@ -352,10 +352,7 @@ func buildReplayRoutingRecord(
 		// Tool definitions are operator-authored, not user content, so they
 		// are kept even when the prompt is suppressed.
 		record.ToolDefinitions = toolDefinitions
-		record.ReasoningEffort = replayReasoningEffort(ctx)
-		if record.ReasoningEffort != "" {
-			record.ReasoningEffortSource = reasoningEffortSource(ctx)
-		}
+		record.ReasoningEffort, record.ReasoningEffortSource = replayReasoningEffort(ctx), reasoningEffortSource(ctx)
 		if !suppressBody {
 			policy := ctx.RouterReplayPluginConfig
 			if policy.CapturesRawContent() && policy.CapturesRequestText() {

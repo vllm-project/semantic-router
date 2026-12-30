@@ -33,6 +33,8 @@ func changingToolsRouter(t *testing.T, lossy string, models ...string) *OpenAIRo
 				`backend_refs: [{provider: anthropic-compatible, endpoint: "http://127.0.0.1:4000"}]`,
 			"deferring": `api_format: messages, capabilities: [chat, tools, deferred_tools], ` +
 				`backend_refs: [{provider: anthropic-compatible, endpoint: "http://127.0.0.1:4000"}]`,
+			"gpt": `api_format: responses, capabilities: [chat, tools, additional_tools], ` +
+				`backend_refs: [{provider: openai-compatible, endpoint: "http://127.0.0.1:4000/v1"}]`,
 			"vllm": `api_format: openai, backend_refs: [{provider: vllm, endpoint: "http://127.0.0.1:8000/v1"}]`,
 		}[model]
 		entries += fmt.Sprintf("    - {name: %s, %s}\n", model, settings)
@@ -87,6 +89,28 @@ func TestDeferredToolsReachAGatewayThatTakesNoToolChanges(t *testing.T) {
 	require.Empty(t, ctx.ProtocolDiagnostics)
 }
 
+// A GPT gets the tools that waited where the conversation named them, and its own
+// list never changes. Nobody has to accept a loss for that.
+func TestFoundToolsJoinAGPT(t *testing.T) {
+	response, ctx := sendThroughPlugins(t, changingToolsRouter(t, "[]", "gpt"), "/v1/messages", changingToolsRequest)
+	sent := forwardedJSON(t, response)
+	names := func(tools any) []string {
+		var names []string
+		for _, tool := range tools.([]any) {
+			names = append(names, tool.(map[string]any)["name"].(string))
+		}
+		return names
+	}
+	require.Equal(t, []string{"ToolSearch"}, names(sent["tools"]))
+	input := sent["input"].([]any)
+	require.Len(t, input, 4)
+	require.Equal(t, "function_call_output", input[2].(map[string]any)["type"])
+	last := input[3].(map[string]any)
+	require.Equal(t, "additional_tools", last["type"])
+	require.Equal(t, []string{"WebFetch", "mcp__docs__search"}, names(last["tools"]))
+	require.Empty(t, ctx.ProtocolDiagnostics)
+}
+
 // The Router's own cache mark stands on a tool that can carry one: the API
 // refuses it on a deferred tool.
 func TestTheRoutersCacheMarkPassesOverDeferredTools(t *testing.T) {
@@ -120,6 +144,8 @@ func TestToolChangesAreTranslatedForAnyOtherBackend(t *testing.T) {
 
 // A decision with both kinds of model goes on with the one that takes them.
 func TestToolChangesGoToTheModelThatTakesThem(t *testing.T) {
-	_, ctx := sendThroughPlugins(t, changingToolsRouter(t, "[]", "vllm", "anthropic"), "/v1/messages", changingToolsRequest)
-	require.Equal(t, "anthropic", ctx.VSRSelectedModel)
+	for _, takes := range []string{"anthropic", "gpt"} {
+		_, ctx := sendThroughPlugins(t, changingToolsRouter(t, "[]", "vllm", takes), "/v1/messages", changingToolsRequest)
+		require.Equal(t, takes, ctx.VSRSelectedModel)
+	}
 }

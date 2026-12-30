@@ -1,8 +1,10 @@
 package llmprotocol
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // An Anthropic client changes its request in the middle of a conversation
@@ -21,6 +23,13 @@ import (
 //
 // Request.Tools always holds what the model can call now, for routing and for
 // every backend without these forms.
+
+// ToolChange is one block that changes the tools.
+type ToolChange struct {
+	Raw     json.RawMessage // as sent
+	Name    string
+	Removes bool
+}
 
 // ToolChanges is how a request's tools became what they are.
 type ToolChanges struct {
@@ -49,19 +58,34 @@ type ConversationForms struct {
 	// Changes are ToolChanges and Message.ClearAt. Each has a beta header, which a
 	// gateway in front of the provider may not pass on.
 	Changes bool `json:",omitempty"`
+	// AdditionalTools is OpenAI's form for a tool that joins later, an
+	// additional_tools item in the input of a Responses request:
+	// https://developers.openai.com/api/docs/guides/prompt-caching
+	AdditionalTools bool `json:",omitempty"`
+}
+
+// on are the forms that the API of a target has at all.
+func (forms ConversationForms) on(target WireFormat) ConversationForms {
+	switch target {
+	case AnthropicMessagesV1:
+		return ConversationForms{DeferredTools: forms.DeferredTools, Changes: forms.Changes}
+	case OpenAIResponsesV1:
+		return ConversationForms{AdditionalTools: forms.AdditionalTools}
+	default:
+		return ConversationForms{}
+	}
 }
 
 // ProjectConversationChanges sends a backend the changes of the conversation in
 // the form it takes: as the client sent them where a Messages backend takes them
 // so. Without Changes it gets the tools the model can call now, and a system
-// message that stays. Without DeferredTools it gets each tool in full, and a
+// message that stays. With AdditionalTools each tool that waited joins where the
+// conversation first names it. Without either it gets each tool in full, and a
 // referenced one as its name. That is what the client asked not to send, so the
 // operator has to accept the loss (LossyFieldToolDeferLoading). The caller must
 // report the returned diagnostics.
 func ProjectConversationChanges(request Request, target WireFormat, takes ConversationForms, accepted []string) (Request, Diagnostics, error) {
-	if target != AnthropicMessagesV1 {
-		takes = ConversationForms{}
-	}
+	takes = takes.on(target)
 	flagged, referenced := defersTools(request)
 	clears := slices.ContainsFunc(request.Messages, func(message Message) bool { return message.ClearAt != "" })
 	if !flagged && !referenced && !clears && request.ToolChanges == nil {
@@ -71,7 +95,8 @@ func ProjectConversationChanges(request Request, target WireFormat, takes Conver
 	lost := func(field string, action DiagnosticAction, reason string) {
 		diagnostics = append(diagnostics, Diagnostic{Source: request.Trusted.SourceFormat, Target: target, Field: field, Action: action, Reason: reason})
 	}
-	inFull := !takes.DeferredTools && (flagged || referenced)
+	joins := takes.AdditionalTools && !searchedByAnthropic(request)
+	inFull := !takes.DeferredTools && !joins && (flagged || referenced)
 	if inFull {
 		if !slices.Contains(accepted, LossyFieldToolDeferLoading) {
 			return request, nil, refuseDeferredTools(referenced)
@@ -82,7 +107,11 @@ func ProjectConversationChanges(request Request, target WireFormat, takes Conver
 	if clears && !takes.Changes {
 		lost("messages[].clear_at", DiagnosticApproximated, "the backend can't end a system message, so it stays in force")
 	}
-	projected := WithoutBrokenToolChanges(request)
+	projected := request
+	if joins {
+		projected = joinTools(projected)
+	}
+	projected = WithoutBrokenToolChanges(projected)
 	if !takes.Changes && (clears || projected.ToolChanges != nil) {
 		projected = withoutToolChanges(projected)
 		for index := range projected.Messages {
@@ -90,13 +119,70 @@ func ProjectConversationChanges(request Request, target WireFormat, takes Conver
 		}
 		projected.Generation++ // The source envelope still has the client's forms.
 	}
-	if inFull {
+	if inFull || joins {
 		projected = withoutDeferredTools(projected)
 	} else {
 		projected = withoutLostTools(projected)
 	}
 	projected.KeepConversationForms = takes
 	return projected, diagnostics, nil
+}
+
+// searchedByAnthropic reports whether the client leaves the search for tools to
+// Anthropic, so that nothing would find them anywhere else.
+func searchedByAnthropic(request Request) bool {
+	return slices.ContainsFunc(request.Tools, func(tool Tool) bool {
+		return tool.Kind == ToolKindServer && strings.HasPrefix(tool.Name, "tool_search_tool")
+	})
+}
+
+// joinTools has each tool that waited, and each that a message defines, join
+// right after the message that first names it. The results of one reply's calls
+// stay together. A tool that nothing has named is left out: the model doesn't
+// know it yet. One whose message is gone stands in the list. All of this follows
+// from the conversation alone, so a tool joins at the same place in every later
+// request.
+func joinTools(request Request) Request {
+	waiting := map[string]bool{}
+	for _, tool := range request.Tools {
+		waiting[tool.Name] = tool.DeferLoading && tool.Name != request.ToolChoice.Name || request.ToolChanges.defines(tool.Name)
+	}
+	request.Messages = slices.Clone(request.Messages)
+	var joining []string
+	for index := range request.Messages {
+		message := &request.Messages[index]
+		for _, name := range toolsNamedIn(*message) {
+			if waiting[name] {
+				waiting[name] = false
+				joining = append(joining, name)
+			}
+		}
+		message.ToolChanges = nil
+		if index+1 == len(request.Messages) || message.Role != RoleTool || request.Messages[index+1].Role != RoleTool {
+			message.JoiningTools, joining = joining, nil
+		}
+	}
+	request.Tools = slices.DeleteFunc(slices.Clone(request.Tools), func(tool Tool) bool {
+		return waiting[tool.Name] && (request.ToolChanges == nil || !slices.Contains(request.ToolChanges.Offered, tool.Name))
+	})
+	request.ToolChanges = nil // The tools are those of now, each where it joins.
+	request.Generation++
+	return request
+}
+
+// toolsNamedIn are the tools a message brings to the model.
+func toolsNamedIn(message Message) []string {
+	var names []string
+	refersToTools(message.Content, func(name string) bool {
+		names = append(names, name)
+		return false
+	})
+	for _, change := range message.ToolChanges {
+		if !change.Removes {
+			names = append(names, change.Name)
+		}
+	}
+	return names
 }
 
 func refuseDeferredTools(referenced bool) error {

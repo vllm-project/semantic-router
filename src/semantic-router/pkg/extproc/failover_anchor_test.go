@@ -195,9 +195,9 @@ func TestARetryThatAnswersKeepsTheSessionOnItsModel(t *testing.T) {
 	require.Equal(t, []string{"flaky-model"}, send(history).called, "the next instruction stays on the model")
 }
 
-// The response-phase chain retries the routed model's empty 500 once too: a
-// retry that answers serves the request, and one that fails falls back, also
-// when the policy allows one attempt per candidate.
+// The response-phase chain retries the routed model's 500 once too: a retry
+// that answers serves the request, and one that fails falls back, also when
+// the policy allows one attempt per candidate.
 func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -213,7 +213,8 @@ func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 		{"the retry of a 503 answers", 0, http.StatusServiceUnavailable, true, 0, http.StatusOK, []string{"model-primary"}, "model-primary"},
 		{"the retry fails", 0, http.StatusInternalServerError, false, 0, http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
 		{"the retry fails with one attempt per candidate", 2, http.StatusInternalServerError, false, 0, http.StatusInternalServerError, []string{"model-primary", "model-fallback-1"}, "model-fallback-1"},
-		{"a 500 with a body gets none", 0, http.StatusInternalServerError, true, 0, http.StatusOK, []string{"model-fallback-1"}, "model-fallback-1"},
+		{"the retry of a 500 with a body answers", 0, http.StatusInternalServerError, true, 0, http.StatusOK, []string{"model-primary"}, "model-primary"},
+		{"a 504 gets none", 0, http.StatusGatewayTimeout, false, 0, http.StatusOK, []string{"model-fallback-1"}, "model-fallback-1"},
 		{"a late 503 gets none", 0, http.StatusServiceUnavailable, true, sameModelRetryWithin + time.Second, http.StatusOK, []string{"model-fallback-1"}, "model-fallback-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,23 +249,22 @@ func TestTheResponsePhaseRetriesTheRoutedModelOnce(t *testing.T) {
 	}
 }
 
-// Under the failover, a 500 whose headers do not prove an empty body keeps the
-// status-only fast path with BodySkipped set, skips the same-model retry and
-// still keeps the session off the failed vendor.
-func TestAFailoverSkipsSameModelRetryOnNonEmpty500(t *testing.T) {
+// Under the failover, a 504 skips the same-model retry, since its client has
+// waited, and still keeps the session off the failed vendor.
+func TestAFailoverSkipsSameModelRetryOn504(t *testing.T) {
 	resetHeldFailoversForTesting()
 	t.Cleanup(resetHeldFailoversForTesting)
 	h := newServedModelHarness(t, func(cfg string) string {
 		return strings.Replace(cfg, "protection: {enabled: true, scope: session}",
 			"protection: {enabled: true, scope: session, session_policy: {enabled: true, failover: {enabled: true}}}", 1)
 	}, replacing(t, "modelRefs: [{model: fail-model}, {model: cheap-model}]\n        fallback: {enabled: true, max_attempts: 2}",
-		"modelRefs: [{model: fail-model}, {model: cheap-model}]\n        fallback: {enabled: true, max_attempts: 2, retryable_status_codes: [500]}"))
+		"modelRefs: [{model: fail-model}, {model: cheap-model}]\n        fallback: {enabled: true, max_attempts: 2, retryable_status_codes: [504]}"))
 	h.backend.answer = func(w http.ResponseWriter, _ *http.Request, request map[string]any) bool {
 		if request["model"] != "fail-model" {
 			return false
 		}
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error":{"type":"server_error","message":"The request could not be processed."}}`))
+		w.WriteHeader(http.StatusGatewayTimeout)
+		_, _ = w.Write([]byte(`{"error":{"type":"timeout_error","message":"The request timed out while processing."}}`))
 		return true
 	}
 	session := routing.HeaderField{Name: "x-claude-code-session-id", Value: t.Name()}
@@ -277,7 +277,7 @@ func TestAFailoverSkipsSameModelRetryOnNonEmpty500(t *testing.T) {
 
 	served := h.send(t, "/v1/chat/completions", string(body), session)
 	require.Equal(t, http.StatusOK, served.status)
-	require.Equal(t, []string{"fail-model", "cheap-model"}, served.called, "a non-empty 500 goes straight to the fallback")
+	require.Equal(t, []string{"fail-model", "cheap-model"}, served.called, "a 504 goes straight to the fallback")
 	require.Equal(t, "cheap-model", served.record.SelectedModel)
 	outcome := fallbackOutcome(t, served.record)
 	require.Equal(t, "fail-model", outcome["anchor_model"])

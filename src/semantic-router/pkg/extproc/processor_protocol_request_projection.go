@@ -30,19 +30,25 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	target llmprotocol.WireFormat,
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
-	// First of all, since it decides which system messages there are.
+	request = r.projectItemIDs(ctx, request, model, target)
+	asked := request
+	request = r.fitReasoningEffort(r.projectMessageEfforts(ctx, request, model, target), model, target)
+	thinkingDiagnostics := thinksAnyway(asked, request, target)
+	// First of the messages, since it decides which system messages there are.
 	projected, changeDiagnostics, err := r.projectConversationChanges(ctx, request, model, target)
 	if err != nil {
 		return request, nil, err
 	}
 	projected, systemDiagnostics := r.projectSystemMessages(ctx, projected, model, target)
+	projected = openSealedReasoning(projected, model, target)
 	// An OpenAI-hosted Responses target leaves out unsigned thinking, so the
 	// signatures go before that projection runs.
 	projected, signatureDiagnostics, err := r.projectReasoningSignatures(ctx, projected, target)
 	if err != nil {
 		return request, nil, err
 	}
-	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(projected, model, target, shadows...)
+	projected, reasoningDiagnostics := r.projectResponsesReasoningForBackend(ctx, projected, model, target, shadows...)
+	projected = r.projectRefusedReasoning(ctx, projected, model, target)
 	projected, historyDiagnostics := r.projectReasoningHistory(projected, model, target)
 	if len(historyDiagnostics) > 0 {
 		signatureDiagnostics = nil // The signatures went with the reasoning they signed.
@@ -56,6 +62,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, samplingDiagnostics := r.projectSamplingForFormat(projected, target)
 	projected, toolChoiceDiagnostics := llmprotocol.ProjectToolChoiceNone(projected, target)
 	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
+	projected, imageDiagnostics := r.projectUnreadableImages(ctx, projected, model, target)
 	projected, storeDiagnostics := r.projectUnstoredRequest(ctx, projected, target)
 	projected, capabilityDiagnostics := r.projectUnsupportedCapabilities(projected, model, target)
 	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(ctx, projected, model, target)
@@ -68,21 +75,21 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	}
 	projected, cacheDiagnostics := r.projectCacheDirectives(projected, model, target)
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
-	projected = projectReasoningDisplay(projected, target)
+	projected, displayDiagnostics := r.projectReasoningDisplay(projected, model, target, len(shadows) > 0)
 	projected, bindingDiagnostics := r.projectBlockBinding(projected, model, target)
 	projected = r.projectControlTokens(projected, model)
 	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
-	return projected, slices.Concat(changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
-		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		customToolDiagnostics, cacheDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
+	return projected, slices.Concat(thinkingDiagnostics, changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
+		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, imageDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
+		customToolDiagnostics, cacheDiagnostics, displayDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
 }
 
 // projectConversationChanges sends the changes a Messages client made in the
 // middle of its conversation as it made them, as far as the backend is said to
 // take them so (config.ModelParams.DeferredTools and MidConversationChanges), and
-// translated otherwise.
+// translated otherwise: for a GPT into OpenAI's own form (AdditionalTools).
 func (r *OpenAIRouter) projectConversationChanges(
 	ctx *RequestContext,
 	request llmprotocol.Request,
@@ -92,9 +99,36 @@ func (r *OpenAIRouter) projectConversationChanges(
 	var takes llmprotocol.ConversationForms
 	if r != nil && r.Config != nil {
 		params := r.Config.ModelConfig[model]
-		takes = llmprotocol.ConversationForms{DeferredTools: params.DeferredTools, Changes: params.MidConversationChanges}
+		takes = llmprotocol.ConversationForms{
+			DeferredTools: params.DeferredTools, Changes: params.MidConversationChanges, AdditionalTools: params.AdditionalTools,
+		}
 	}
 	return llmprotocol.ProjectConversationChanges(request, target, takes, r.acceptedLosses(ctx))
+}
+
+// projectMessageEfforts leaves the efforts a client sets in its conversation in
+// their places for a backend that takes them there, and makes the last one the
+// request's own for any other. Each becomes a level of model's reasoning family
+// first, as the effort of the client's request does (keepClientEffort).
+func (r *OpenAIRouter) projectMessageEfforts(ctx *RequestContext, request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
+	if r != nil && !r.passesReasoningThrough(ctx) {
+		request = llmprotocol.WithMessageEfforts(request, func(effort string) string {
+			return effortTheModelAccepts(r.acceptedEfforts(model), effort)
+		})
+	}
+	return llmprotocol.ProjectMessageEfforts(request, target, r.takesMessageEfforts(request, model, target))
+}
+
+// takesMessageEfforts reports whether model's backend takes the efforts a client
+// sets in its conversation: one that is said to
+// (config.ModelParams.MidConversationEffort), and a Messages backend of a
+// Messages client, which asks for the feature itself, until it has refused one.
+func (r *OpenAIRouter) takesMessageEfforts(request llmprotocol.Request, model string, target llmprotocol.WireFormat) bool {
+	asked := target == llmprotocol.AnthropicMessagesV1 && request.Trusted.SourceFormat == target
+	if r == nil || r.Config == nil {
+		return asked
+	}
+	return (asked || r.Config.ModelConfig[model].MidConversationEffort) && !r.refusesMessageEfforts(model)
 }
 
 // refuseConversationChanges refuses deferred tools before anything is routed,
@@ -103,7 +137,7 @@ func (r *OpenAIRouter) projectConversationChanges(
 func (r *OpenAIRouter) refuseConversationChanges(ctx *RequestContext, request llmprotocol.Request) error {
 	if r.Config != nil {
 		for _, params := range r.Config.ModelConfig {
-			if params.DeferredTools {
+			if params.DeferredTools || params.AdditionalTools {
 				return nil
 			}
 		}
@@ -216,18 +250,6 @@ func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
 	}
 	projected, diagnostics := llmprotocol.ProjectUnsupportedReasoningBudget(request, target)
 	return projected, diagnostics, nil
-}
-
-// projectReasoningDisplay leaves out a reasoning display the backend's
-// protocol cannot carry: a display is a preference, applied where a model can
-// show its reasoning and never a reason to pass a model over.
-func projectReasoningDisplay(request llmprotocol.Request, target llmprotocol.WireFormat) llmprotocol.Request {
-	if request.ReasoningDisplay == "" || target == llmprotocol.AnthropicMessagesV1 {
-		return request
-	}
-	request.ReasoningDisplay = ""
-	request.Generation++
-	return request
 }
 
 // providerTypeForModel resolves the provider selected by the same primary

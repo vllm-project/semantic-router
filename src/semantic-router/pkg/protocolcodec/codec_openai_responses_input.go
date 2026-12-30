@@ -29,6 +29,12 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 			}
 			continue
 		}
+		if responsesItemType(itemBody) == responsesConfigurationUpdateItem {
+			if err := decodeResponsesConfigurationUpdate(itemBody, request, policy); err != nil {
+				return err
+			}
+			continue
+		}
 		item, err := decodeResponsesItemWire(itemBody, policy, false)
 		if err != nil {
 			return err
@@ -813,8 +819,7 @@ func unsupportedResponsesToolChoice(typeName string) bool {
 // codexItemMetadataField is the bookkeeping Codex CLI attaches to each input
 // message since 0.163 (content_item_kinds, turn_id, create_time). Like the
 // request's client_metadata it is client metadata, not model input, so it is
-// removed before the strict item decode and reported by
-// decodeResponsesDroppedFields.
+// removed before the strict item decode (responsesClientMetadata).
 const codexItemMetadataField = "internal_chat_message_metadata_passthrough"
 
 func withoutCodexItemMetadata(body json.RawMessage) json.RawMessage {

@@ -109,7 +109,7 @@ func keepAnthropicToolChanges(earlier, message []llmprotocol.Message, changes []
 	}
 	last := &holder[len(holder)-1]
 	for _, change := range changes {
-		last.ToolChanges = append(last.ToolChanges, change.raw)
+		last.ToolChanges = append(last.ToolChanges, llmprotocol.ToolChange{Raw: change.raw, Name: change.name, Removes: change.removes})
 	}
 	return true
 }
@@ -245,7 +245,7 @@ func anthropicRequestTools(request llmprotocol.Request) []llmprotocol.Tool {
 
 // appendAnthropicToolChanges writes a message's tool changes: into its own
 // content if it is a system message, else as a system message behind it.
-func appendAnthropicToolChanges(messages []anthropicMessageWire, changes []json.RawMessage) ([]anthropicMessageWire, error) {
+func appendAnthropicToolChanges(messages []anthropicMessageWire, changes []llmprotocol.ToolChange) ([]anthropicMessageWire, error) {
 	if len(changes) == 0 {
 		return messages, nil
 	}
@@ -257,7 +257,10 @@ func appendAnthropicToolChanges(messages []anthropicMessageWire, changes []json.
 	if err := json.Unmarshal(system.Content, &blocks); err != nil {
 		return nil, err
 	}
-	content, err := json.Marshal(append(blocks, changes...))
+	for _, change := range changes {
+		blocks = append(blocks, change.Raw)
+	}
+	content, err := json.Marshal(blocks)
 	system.Content = content
 	return messages, err
 }

@@ -337,16 +337,16 @@ func decodeAnthropicThinking(thinking *anthropicThinkingWire, request *llmprotoc
 		request.ReasoningMode = llmprotocol.ReasoningModeEnabled
 		request.ReasoningBudgetTokens = llmprotocol.Int64(*thinking.BudgetTokens)
 		request.ReasoningDisplay = thinking.Display
-	case "disabled":
+	case "disabled", "between_tools":
 		if thinking.BudgetTokens != nil || thinking.Display != "" || thinking.BlockBinding != nil {
 			return llmprotocol.NewError(
 				llmprotocol.ErrorInvalidRequest,
-				"invalid_disabled_thinking",
-				"disabled Anthropic thinking cannot include budget_tokens, display or block_binding",
+				"invalid_"+thinking.Type+"_thinking",
+				thinking.Type+" Anthropic thinking cannot include budget_tokens, display or block_binding",
 				nil,
 			)
 		}
-		request.ReasoningMode = llmprotocol.ReasoningModeDisabled
+		request.ReasoningMode = llmprotocol.ReasoningMode(thinking.Type)
 	case "adaptive":
 		if thinking.BudgetTokens != nil {
 			return llmprotocol.NewError(
