@@ -75,6 +75,13 @@ const (
 
 // RequestContext holds the context for processing a request.
 type RequestContext struct {
+	// sessions reads the state of the request's sessions: every read of it while
+	// the request is routed goes through this.
+	sessions sessiontelemetry.SessionReader
+	// memosRead are the memos the request asked the shared store for
+	// (getStoredFor).
+	memosRead map[string]bool
+
 	learningPreview           *routerLearningPreviewSnapshot // Request-local, read-only selection state; never used by generation.
 	AutomaticCandidateDemands map[string]selection.CandidateDemand
 	BenchmarkModelUsage       string // Router-owned bounded accounting receipt; never copied from client or cache.
@@ -114,8 +121,9 @@ type RequestContext struct {
 	RequestModel      string
 	RequestQuery      string
 	CacheRequestModel string
-	// RoutingInput records what global.router.routing_input changed in this
-	// request; UserContent holds the routing text it selected.
+	// RoutingInput records what the routing text of this request leaves out,
+	// as the agent's harness wrote it or global.router.routing_input names it;
+	// UserContent holds that text.
 	RoutingInput routinginput.Outcome
 	// CacheQuery is the semantic-cache lookup key (may include user scope); empty means fall back to RequestQuery.
 	CacheQuery                    string
@@ -176,6 +184,12 @@ type RequestContext struct {
 	// Request header reply held until a full-duplex body is routed.
 	fullDuplexHold *fullDuplexHeaderHold
 
+	// streamCut is what the upstream's streamed body broke off with, once it did.
+	streamCut *llmprotocol.ProtocolError
+	// passedInsideEvent: what the client has of a stream that is passed on as it
+	// comes ends inside an event.
+	passedInsideEvent bool
+
 	StreamingComplete      bool // True after neutral stream finalization runs once.
 	StreamingAborted       bool // True if the neutral stream ended abnormally.
 	ProtocolResponseStream *protocolcodec.StreamEngine
@@ -194,6 +208,9 @@ type RequestContext struct {
 	// UpstreamContentType is that reply's Content-Type, which describes an
 	// error reply the Router cannot read.
 	UpstreamContentType string
+	// upstreamRetryHint is what that reply says about sending a failed request
+	// again.
+	upstreamRetryHint retryHint
 
 	// ToolResultFailed is a request-scoped fact: the live semantic request
 	// carries a structured tool-result failure (ToolResult.IsError=true).
@@ -251,6 +268,9 @@ type RequestContext struct {
 	// providerRefusal is the provider's refusal of the request's answer and
 	// what the Router did with it, nil when no provider refused.
 	providerRefusal *providerRefusal
+	// thinkingLeftOut is the thinking the request was sent again without, nil
+	// when its provider refused none.
+	thinkingLeftOut *thinkingLeftOut
 	// identity names the headers the Router reads the caller's user and
 	// groups from: global.services.authz.identity, else the x-authz-* names.
 	identity config.IdentityConfig
@@ -340,6 +360,10 @@ type RequestContext struct {
 	// request contracts. Loopers consume this exact set; broader Router Learning
 	// candidate sets must independently apply the same request contracts.
 	VSREligibleModelRefs []config.ModelRef
+	// withoutImages are the candidates that the request's images alone keep from
+	// VSREligibleModelRefs, where others read them. The fallback goes to them last
+	// (goOnWithoutImages).
+	withoutImages []config.ModelRef
 	// VSRPolicyEligibleModelRefs is a selector's hard eligibility envelope.
 	// Unlike context-only filtering, it also constrains tier/global learning.
 	VSRPolicyEligibleModelRefs []config.ModelRef
@@ -436,7 +460,11 @@ type RequestContext struct {
 	// before the Router changed it; "" when it set none. keptClientEffort
 	// records that the request went with it instead of its decision's.
 	clientReasoningEffort string
-	keptClientEffort      bool
+	// clientCarries says that the client asked for what it returns to its model:
+	// thinking on the Messages API, whatever the decision makes of that, and
+	// encrypted reasoning on the Responses API.
+	clientCarries    bool
+	keptClientEffort bool
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams
@@ -524,6 +552,8 @@ type RequestContext struct {
 	// sentPrompt is the request as the provider of a model that keeps its
 	// prompts warm was last sent it, until the answer settles.
 	sentPrompt *sentPrompt
+	// placedEffort is where the request encoded last sets its effort.
+	placedEffort *placedEffort
 
 	// contentHold is what a stream sends its client before the model's first
 	// answer; nil until the stream's first part.
@@ -683,6 +713,7 @@ type RequestContext struct {
 	ResponseEnvelope         llmprotocol.Envelope
 	ResponseBodyNeedsRewrite bool // The decoded client wire differs from the provider body.
 	ProtocolDiagnostics      llmprotocol.Diagnostics
+	replyLosses              llmprotocol.Diagnostics // what the client misses of the reply at hand if the Router renders it (appendReplyLosses)
 	ResponseVendor           llmprotocol.ResponseVendor
 	ResponseUnknownFields    bool // Upstream response carried members its wire contract does not declare
 	// ResponseClientBodyReplayed is set by the client-facing encodeClientResponse
@@ -729,6 +760,9 @@ type RequestContext struct {
 	// RequestAutoStore snapshots the client's memory persistence override before
 	// provider preparation removes router controls. Nil uses configured defaults.
 	RequestAutoStore *bool
+	// routeOutputLimit reports that the client named no output limit, so the
+	// one its request goes out with is the route's.
+	routeOutputLimit bool
 	// unstatedReasoningOutputLimit snapshots the output limit of a client
 	// request that states no reasoning preference, before dispatch sets the
 	// reasoning controls; see outputBudgetTurnsReasoningOff.

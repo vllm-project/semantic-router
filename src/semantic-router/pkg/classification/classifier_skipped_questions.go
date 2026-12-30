@@ -7,6 +7,7 @@ const (
 	QuestionNotNeeded = "not_needed"
 	QuestionToolTurn  = "tool_turn"
 	QuestionNoInput   = "no_input"
+	QuestionSettled   = "settled"
 )
 
 // skipQuestion records why the request did not ask a systemone rule. The
@@ -25,7 +26,8 @@ func (r *SignalResults) skipQuestion(asked askedRule, reason string) {
 // did not ask, by rule, with why. A rule that neither a decision nor the
 // session policy reads is not needed. A tool turn that held its decision
 // asked none of the others but those in toolTurnSignals. Otherwise read, the
-// request's SkippedQuestions, names the rules it had nothing to ask about.
+// request's SkippedQuestions, names the rules it had nothing to ask about or
+// whose answer could not change its route.
 func (c *Classifier) SkippedQuestions(read map[string]string, toolTurn bool, toolTurnSignals map[string]bool) map[string]string {
 	var used map[string]bool
 	var skipped map[string]string

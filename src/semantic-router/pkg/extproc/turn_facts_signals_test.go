@@ -127,7 +127,7 @@ func routeTurnFacts(t *testing.T, router *OpenAIRouter, format llmprotocol.WireF
 	t.Helper()
 	request := decodeTurnFacts(t, format, body)
 	ctx := &RequestContext{TraceContext: context.Background(), Headers: map[string]string{}, SemanticRequest: request}
-	_, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(request), ctx)
+	_, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 	require.NoError(t, err)
 	return ctx, model
 }

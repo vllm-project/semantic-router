@@ -142,10 +142,16 @@ func neutralToolResult(callID, output string) llmprotocol.Message {
 	}}}
 }
 
+// liveConversationHistory is the history of the request of ctx as the data
+// plane reads it.
+func liveConversationHistory(router *OpenAIRouter, ctx *RequestContext) signalConversationHistory {
+	return signalConversationHistoryFromRequest(ctx.SemanticRequest, router.requestSignals(ctx, ctx.SemanticRequest))
+}
+
 func extractSignalConversationHistory(req *llmprotocol.Request) signalConversationHistory {
 	return extractSignalConversationHistoryWith(req, nil)
 }
 
 func extractSignalConversationHistoryWith(req *llmprotocol.Request, selector *routinginput.Selector) signalConversationHistory {
-	return signalConversationHistoryFromRequest(req, extractSemanticRequestSignalsWith(req, selector))
+	return signalConversationHistoryFromRequest(req, extractSemanticRequestSignalsWith(req, selector, nil))
 }

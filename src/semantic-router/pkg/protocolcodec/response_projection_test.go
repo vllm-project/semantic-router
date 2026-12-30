@@ -28,8 +28,8 @@ func TestEveryWayOutLeavesOutTheSame(t *testing.T) {
 		source, target llmprotocol.WireFormat
 		dropped        []string
 	}{
-		{"labels and namespaces for a Chat client", labelledReply, llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1, []string{"output.phase", "output.namespace"}},
-		{"labels and namespaces for a Messages client", labelledReply, llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1, []string{"output.phase", "output.namespace"}},
+		{"namespaces for a Chat client", labelledReply, llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1, []string{"output.namespace"}},
+		{"namespaces for a Messages client", labelledReply, llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1, []string{"output.namespace"}},
 		{"a stop sequence for a Chat client", stoppedReply, llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, []string{"matched_stop_sequence"}},
 		{"a stop sequence for a Responses client", stoppedReply, llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1, []string{"matched_stop_sequence"}},
 	} {

@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 
@@ -11,11 +12,12 @@ import (
 // clientReasoningEffort is the effort a client request sets for its answer: a
 // Chat or Responses reasoning effort, a Messages output_config.effort, a chat
 // template reasoning_effort, "budget" for a thinking budget alone, or "none"
-// for thinking turned off, as Claude Code's housekeeping calls do. It is ""
+// for thinking turned off alone, as Claude Code's housekeeping calls do. One set in the
+// conversation comes before the request's own. It is ""
 // for a request that sets none.
 func clientReasoningEffort(request llmprotocol.Request) string {
-	if request.ReasoningEffort != "" {
-		return request.ReasoningEffort
+	if effort := llmprotocol.EffortInForce(request); effort != "" {
+		return effort
 	}
 	if request.ReasoningMode == llmprotocol.ReasoningModeDisabled {
 		return "none"
@@ -64,12 +66,13 @@ func (r *OpenAIRouter) keepsClientThinkingOff(ctx *RequestContext) bool {
 // disabled, since Messages has no effort of none, and reports whether that
 // changed the request.
 func keepThinkingOff(request *llmprotocol.Request) bool {
+	dropped := dropPerMessageEfforts(request)
 	if request.ReasoningEffort == "" && request.ReasoningMode == llmprotocol.ReasoningModeDisabled &&
-		request.ReasoningBudgetTokens == nil && request.ReasoningDisplay == "" {
-		return false
+		request.ReasoningBudgetTokens == nil && request.ReasoningDisplay == "" && request.ReasoningPrefixMismatch == "" {
+		return dropped
 	}
 	request.ReasoningEffort, request.ReasoningMode = "", llmprotocol.ReasoningModeDisabled
-	request.ReasoningBudgetTokens, request.ReasoningDisplay = nil, ""
+	request.ReasoningBudgetTokens, request.ReasoningDisplay, request.ReasoningPrefixMismatch = nil, "", ""
 	return true
 }
 
@@ -131,11 +134,104 @@ func (r *OpenAIRouter) keepClientEffort(request *llmprotocol.Request, model stri
 	return true
 }
 
+// nearestEffort is what a model that takes only some efforts gets for another: the
+// nearest of them, and of two the higher, as DeepSeek takes medium for high. None
+// is below them all, and no other effort becomes none, unless the model takes
+// nothing else. A model with no list takes any.
+func nearestEffort(takes []string, effort string) string {
+	if effort == "" || len(takes) == 0 || slices.Contains(takes, effort) {
+		return effort
+	}
+	asked, nearest, distance := slices.Index(effortOrder, effort), takes[0], len(effortOrder)+1
+	for rank, other := range effortOrder {
+		if away := max(rank-asked, asked-rank); away <= distance && slices.Contains(takes, other) {
+			nearest, distance = other, away
+		}
+	}
+	return nearest
+}
+
+// messagesEfforts are those of the Messages API, which turns thinking off by
+// its mode and not by an effort.
+var messagesEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// fitReasoningEffort asks model only for efforts its backends take, for the request
+// and in its conversation, where they are known to refuse any other: by its own
+// list (config.ModelParams.ReasoningEfforts), or by that of the Messages API.
+// Whoever refuses none has a model that always thinks, and would think at its
+// default without an effort, so it gets its lowest. Anthropic says the same of a
+// Claude that refuses thinking disabled: "Use "thinking.type.adaptive" and to
+// minimize thinking, set "output_config.effort" to "low"."
+func (r *OpenAIRouter) fitReasoningEffort(request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
+	if r == nil || r.Config == nil {
+		return request
+	}
+	effort, takes := request.ReasoningEffort, r.Config.ModelConfig[model].ReasoningEfforts
+	if target == llmprotocol.AnthropicMessagesV1 {
+		switch family := r.getModelReasoningFamily(model); {
+		case thinkingIsOff(&request) && alwaysThinks(family):
+			request.ReasoningMode = llmprotocol.ReasoningModeAdaptive
+			request.Generation++
+			effort = cmp.Or(effort, "none")
+		// With its thinking off Claude refuses an effort in the conversation.
+		case effort == "none" && !request.KeepMessageEfforts && reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeDisabled)):
+			keepThinkingOff(&request)
+			request.Generation++
+			return request
+		}
+		if len(takes) == 0 {
+			takes = messagesEfforts
+		}
+	} else if r.turnsThinkingOffByEffort(request, model) {
+		effort, request.ReasoningMode = "none", ""
+		request.Generation++
+	}
+	request = llmprotocol.WithMessageEfforts(request, func(effort string) string { return nearestEffort(takes, effort) })
+	if effort = nearestEffort(takes, effort); effort != request.ReasoningEffort {
+		request.ReasoningEffort = effort
+		request.Generation++
+	}
+	return request
+}
+
+// alwaysThinks reports a family of Claudes that can't be told not to think.
+func alwaysThinks(family *config.ReasoningFamilyConfig) bool {
+	return reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeAdaptive)) &&
+		!reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeDisabled))
+}
+
+// thinksAnyway tells a client that wanted no thinking that the model was asked for
+// some, by the name its API has for that.
+func thinksAnyway(asked, sent llmprotocol.Request, target llmprotocol.WireFormat) llmprotocol.Diagnostics {
+	off := func(request llmprotocol.Request) bool {
+		return thinkingIsOff(&request) || llmprotocol.EffortInForce(request) == "none"
+	}
+	if !off(asked) || off(sent) {
+		return nil
+	}
+	field := map[llmprotocol.WireFormat]string{
+		llmprotocol.AnthropicMessagesV1: "thinking.type", llmprotocol.OpenAIResponsesV1: "reasoning.effort", llmprotocol.OpenAIChatV1: "reasoning_effort",
+	}[asked.Trusted.SourceFormat]
+	return llmprotocol.Diagnostics{{
+		Source: asked.Trusted.SourceFormat, Target: target, Field: field, Action: llmprotocol.DiagnosticApproximated,
+		Reason: "no way is known to turn the model's thinking off",
+	}}
+}
+
+// turnsThinkingOffByEffort reports whether a Messages client's thinking off is an
+// effort to model: its reasoning family has no switch for it, or it has no
+// family, but the efforts it takes are known.
+func (r *OpenAIRouter) turnsThinkingOffByEffort(request llmprotocol.Request, model string) bool {
+	return request.ReasoningMode == llmprotocol.ReasoningModeDisabled && r != nil && r.Config != nil &&
+		len(r.Config.ModelConfig[model].ReasoningEfforts) > 0 && !anthropicBackendCanDisableReasoning(r.getModelReasoningFamily(model))
+}
+
 // reasoningEffortSource is where the effort a request was sent with came
 // from: the client, when the request kept the client's effort or was sent the
 // effort the client set, else the route.
 func reasoningEffortSource(ctx *RequestContext) string {
-	if ctx.keptClientEffort || ctx.clientReasoningEffort != "" && ctx.dispatchReasoningEffort == ctx.clientReasoningEffort {
+	if ctx.keptClientEffort || ctx.clientReasoningEffort != "" && ctx.dispatchReasoningEffort == ctx.clientReasoningEffort ||
+		ctx.dispatchReasoningEffort == "none" && thinkingIsOff(ctx.SemanticRequest) {
 		return "client"
 	}
 	return "route"

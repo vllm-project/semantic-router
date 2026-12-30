@@ -21,8 +21,9 @@ const (
 // RAG query, memory retrieval and storage, the model-selection query, the
 // hallucination check, Replay's prompt and the routing preview use the
 // selected text; the request sent to the model is unchanged. Jailbreak, PII and
-// content-safety signals keep scanning the text it leaves out. Empty lists
-// route on the last user message that has text.
+// content-safety signals keep scanning the text it leaves out. Routing reads the
+// last user message that has text and that the agent's harness did not write
+// itself, which the Router knows without these lists.
 type RoutingInputConfig struct {
 	// SkipUserMessagesMatching lists RE2 patterns. A user message whose text
 	// matches one is never routing text and does not count as a user turn.

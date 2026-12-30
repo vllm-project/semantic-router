@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -23,7 +22,6 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	completionLatency time.Duration,
 	bodyReplaced bool,
 ) *ext_proc.ProcessingResponse {
-	diagnosticsBeforeBody := len(ctx.ProtocolDiagnostics)
 	semanticResponse, err := r.decodeClientResponse(responseBody, ctx)
 	if err != nil {
 		metrics.RecordRequestError(ctx.RequestModel, "parse_error")
@@ -43,7 +41,7 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	if retried := r.retryRefusedAnswer(ctx, semanticResponse); retried != nil {
 		return retried
 	}
-	second, err := r.structuredOutputAnswer(ctx, semanticResponse, diagnosticsBeforeBody)
+	second, err := r.structuredOutputAnswer(ctx, semanticResponse, len(ctx.ProtocolDiagnostics))
 	if err != nil {
 		r.settleNonStreamingUsage(ctx, semanticResponse, completionLatency)
 		return r.refuseStructuredOutput(ctx, err)
@@ -51,7 +49,6 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	if second != nil {
 		semanticResponse, completionLatency = second, time.Since(ctx.StartTime)
 	}
-	decodedDiagnosticsEnd := len(ctx.ProtocolDiagnostics)
 	clientBody := responseBody
 	// Same-format Chat usually forwards upstream bytes. When codec translation
 	// changed those bytes (for example, by dropping provider decorations or the
@@ -63,9 +60,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 		if err != nil {
 			return r.invalidUpstreamResponse(ctx, "The selected model returned an incompatible response")
 		}
-		ctx.ProtocolDiagnostics = deduplicateReencodedResponseDiagnostics(
-			ctx.ProtocolDiagnostics, diagnosticsBeforeBody, decodedDiagnosticsEnd,
-		)
+		if !ctx.ResponseClientBodyReplayed {
+			appendReplyLosses(ctx, ctx.replyLosses)
+		}
 	}
 	r.settleNonStreamingUsage(ctx, semanticResponse, completionLatency)
 
@@ -114,24 +111,6 @@ func (r *OpenAIRouter) settleNonStreamingUsage(ctx *RequestContext, response *ll
 	r.recordReplayUpstream(ctx, response)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
 	r.calibrateTokenEstimator(ctx, usage.promptTokens)
-}
-
-// Translation validates and renders the client wire before response policy
-// runs. The buffered path renders it again to apply response mutations; a
-// warning emitted by both renders describes one loss, not two.
-func deduplicateReencodedResponseDiagnostics(
-	diagnostics llmprotocol.Diagnostics,
-	existingStart, reencodeStart int,
-) llmprotocol.Diagnostics {
-	existing := diagnostics[existingStart:reencodeStart]
-	encoded := diagnostics[reencodeStart:]
-	kept := diagnostics[:reencodeStart]
-	for _, diagnostic := range encoded {
-		if !slices.Contains(existing, diagnostic) {
-			kept = append(kept, diagnostic)
-		}
-	}
-	return kept
 }
 
 // finalizeResponsePolicy runs the shared response-stage processing across normal and fallback paths:
@@ -268,10 +247,8 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 	if !changed {
 		return response, originalBody
 	}
-	diagnosticsBeforeEncode := len(ctx.ProtocolDiagnostics)
 	encoded, err := r.encodeClientResponse(*semanticResponse, ctx)
 	if err != nil {
-		ctx.ProtocolDiagnostics = ctx.ProtocolDiagnostics[:diagnosticsBeforeEncode]
 		logging.ComponentErrorEvent("extproc", "neutral_response_warning_encode_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
 			"format":     ctx.SourceFormat,
@@ -279,9 +256,9 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 		})
 		return response, originalBody
 	}
-	ctx.ProtocolDiagnostics = deduplicateReencodedResponseDiagnostics(
-		ctx.ProtocolDiagnostics, 0, diagnosticsBeforeEncode,
-	)
+	// The note has the reply rendered for a client that was to get the
+	// provider's bytes, or once more for another.
+	appendReplyLosses(ctx, ctx.replyLosses)
 	setResponseBodyMutation(response, encoded)
 	ctx.ResponseGuard.bodyNoteCodes = noteCodes
 	return response, encoded

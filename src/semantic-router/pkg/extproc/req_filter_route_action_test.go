@@ -251,7 +251,7 @@ func TestDecisionRouteActionHoldsTheOutputLimitInEveryCandidateOrder(t *testing.
 }
 
 // The check before dispatch and final admission agree on every window around
-// the point where the request stops fitting.
+// the point where the output limit stops fitting beside the input.
 func TestWindowHoldsOutputLimitAgreesWithFinalAdmission(t *testing.T) {
 	image := llmprotocol.Content{Kind: llmprotocol.ContentImage, URL: "https://example.invalid/image.png"}
 	for name, test := range map[string]struct {
@@ -270,7 +270,7 @@ func TestWindowHoldsOutputLimitAgreesWithFinalAdmission(t *testing.T) {
 				router := routeActionRouter(nil)
 				router.Config.ModelConfig = map[string]config.ModelParams{}
 				const limit = 500
-				held, refused := 0, 0
+				held, overrun := 0, 0
 				ctx := &RequestContext{SemanticRequest: testNeutralRequest("vllm-sr/auto", englishSentence+englishSentence+englishSentence)}
 				ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(limit)
 				test.change(ctx.SemanticRequest)
@@ -280,17 +280,18 @@ func TestWindowHoldsOutputLimitAgreesWithFinalAdmission(t *testing.T) {
 					if test.format != config.APIFormatResponses {
 						view.Truncation = "" // the backend's body does not carry it
 					}
-					_, err := router.admitFinalRequest(dispatchAdmission{Model: "model", ContextWindow: window}, &view, llmprotocol.OpenAIChatV1, ctx)
+					admission, err := router.admitFinalRequest(dispatchAdmission{Model: "model", ContextWindow: window}, &view, llmprotocol.OpenAIChatV1, ctx)
+					assert.NoError(t, err, "window %d has room for an answer", window)
 					holds := !router.outputLimitOverruns(ctx, nil, "model", limit)
-					assert.Equal(t, err == nil, holds, "window %d: %v", window, err)
+					assert.Equal(t, !router.crowdsOutputLimit(ctx, admission), holds, "window %d", window)
 					if holds {
 						held++
 					} else {
-						refused++
+						overrun++
 					}
 				}
 				assert.Positive(t, held)
-				assert.Positive(t, refused)
+				assert.Positive(t, overrun)
 			})
 		}
 	}

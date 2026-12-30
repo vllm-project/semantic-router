@@ -732,6 +732,7 @@ func (r *OpenAIRouter) buildLooperRequest(
 		"streaming":        streaming,
 		"response_api":     isResponseAPIRequest(reqCtx),
 	})
+	reqCtx.routeOutputLimit = request.Sampling.MaxOutputTokens == nil
 	if _, err := r.applyDispatchRequestParams(request, reqCtx); err != nil {
 		return nil, r.createErrorResponse(400, "Invalid request parameter policy")
 	}

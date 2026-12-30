@@ -254,13 +254,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -309,13 +303,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -521,13 +509,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "metadata",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -974,13 +956,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "provider",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1029,13 +1005,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1084,13 +1054,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1139,13 +1103,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1194,13 +1152,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1298,13 +1250,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "stats",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1402,13 +1348,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "time_info",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1556,13 +1496,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "x_groq",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     }
   ]
