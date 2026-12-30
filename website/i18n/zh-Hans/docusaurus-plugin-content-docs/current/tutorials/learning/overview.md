@@ -90,9 +90,15 @@ global:
           key_prefix: "vsr:router-session:v1:"
 ```
 
+### 共享状态 {#shared-state}
+
 共享存储是可选的。请求时读取使用严格超时，并失败开放到有界本地存储。响应侧更新会把同一快照写入 Redis，以便另一副本恢复对话防护状态。
 
-共享存储还保存 Router 对交给会话客户端的回复所记住的内容：每个短工具调用 ID 背后的提供方 ID、为每段推理签名的模型、被保持轮次的故障转移，以及最近一次服务每个 `prompt_cache_key` 的模型。每个 Router 都会写入这些内容，并在本地未命中时读取其他 Router 写入的内容，因此会话的下一个请求可以到达任何副本。`address` 可以留给共享连接 [`global.stores.redis`](../global/stores-and-tools.md#shared-redis-connection)，它可以跟随 Sentinel 主节点。
+一个请求会多次访问共享存储，因此 Router 不会一直等待已经停止的存储：连续三次调用没有得到回答之后，Router 只使用自己的内存，并记录日志 `session_state_store_rests`。它每秒询问一次存储是否已经恢复，恢复时记录 `session_state_store_answers`。
+
+共享存储还保存 Router 对交给会话客户端的回复所记住的内容：每个短工具调用 ID 背后的提供方 ID、每个工具调用的 `extra_content`、为每段推理签名的模型、每个工具调用所属的工具循环、被保持轮次的故障转移、最近一次服务每个 `prompt_cache_key` 的模型，以及被改写的开头所延续的对话。每个 Router 都会写入这些内容，并在本地未命中时读取其他 Router 写入的内容，因此会话的下一个请求可以到达任何副本。`address` 可以留给共享连接 [`global.stores.redis`](../global/stores-and-tools.md#shared-redis-connection)，它可以跟随 Sentinel 主节点。
+
+工具可能运行几个小时，也可能整夜等待某个人批准。因此，Router 会把工具循环需要的内容在最后一次使用之后保留一天：循环所保持的决策和模型，以及上述记录；`idle_timeout_seconds` 更长时，这些记录按它保留。`prompt_cache_key` 对应的模型保留一小时。在共享存储中，决策和模型的保留时间由 `ttl_seconds` 设定，未设置时为一天。如果设得更短，工具运行时间超过它的循环，在下一轮由另一个 Router 服务时会重新决策。
 
 决策局部控制应保持稀疏。大多数决策继承全局行为：
 

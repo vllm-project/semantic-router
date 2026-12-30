@@ -211,17 +211,11 @@ func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput
 	}
 	if ctx.learningPreview != nil {
 		key := routingSessionStateKey(ctx)
-		last := ctx.learningPreview.lastModel(key)
-		if last.Found {
-			ctx.PreviousModel = last.Model
-		}
-		snapshot, found := ctx.learningPreview.session(key)
-		if found {
-			if ctx.PreviousModel == "" {
-				ctx.PreviousModel = snapshot.CurrentModel
-			}
+		if snapshot, found := ctx.learningPreview.session(key); found {
+			ctx.PreviousModel = snapshot.CurrentModel
 			ctx.SessionIdleSeconds, ctx.SessionIdleKnown = snapshot.IdleFor.Seconds(), true
-		} else if last.Found {
+		} else if last := ctx.learningPreview.lastModel(key); last.Found {
+			ctx.PreviousModel = last.Model
 			ctx.SessionIdleSeconds, ctx.SessionIdleKnown = last.Idle.Seconds(), true
 		}
 	}

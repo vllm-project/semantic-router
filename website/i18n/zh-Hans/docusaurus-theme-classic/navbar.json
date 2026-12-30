@@ -31,10 +31,6 @@
     "message": "社区",
     "description": "Navbar item with label Community"
   },
-  "item.label.Leaderboard": {
-    "message": "排行榜",
-    "description": "Navbar item with label Leaderboard"
-  },
   "item.label.Governance": {
     "message": "治理机制",
     "description": "Navbar item with label Governance"
@@ -63,21 +59,9 @@
     "message": "路由配方",
     "description": "Navbar item with label Recipes"
   },
-  "item.label.Model Hub": {
-    "message": "模型库",
-    "description": "Navbar item with label Model Hub"
-  },
   "item.label.Hugging Face": {
     "message": "Hugging Face",
     "description": "Navbar item with label Hugging Face"
-  },
-  "item.label.Discussions": {
-    "message": "讨论区",
-    "description": "Navbar item with label Discussions"
-  },
-  "item.label.System Duo": {
-    "message": "System Duo",
-    "description": "Navbar item with label System Duo"
   },
   "item.label.GitHub": {
     "message": "GitHub",

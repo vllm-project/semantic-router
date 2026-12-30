@@ -268,6 +268,16 @@ export function ModelBreakdown({
                           · {formatPercent(row.errorRate)}
                         </span>
                       ) : null}
+                      {row.errorReasons && row.errorReasons.length > 0 ? (
+                        <div className="text-[11px] text-muted-foreground">
+                          {row.errorReasons
+                            .map(
+                              (entry) =>
+                                `${entry.reason.replace(/_/g, ' ')} ${formatCount(entry.count)}`,
+                            )
+                            .join(' · ')}
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell className="text-right tabular">
                       {formatSeconds(row.latency)}
