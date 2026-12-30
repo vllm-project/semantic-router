@@ -55,6 +55,12 @@ func (r *OpenAIRouter) updateResponseCache(ctx *RequestContext, responseBody []b
 		metrics.RecordCacheWriteSkipped("tool_call_cut")
 		return
 	}
+	// Responses and Messages have no field for a tool call's signature, so a hit
+	// would give another session the call without it.
+	if losesToolCallExtraContent(ctx) {
+		metrics.RecordCacheWriteSkipped("tool_call_extra_content")
+		return
+	}
 	// A cache hit runs no guard, so an answer is kept only as the guard let it
 	// through.
 	if reason := ctx.ResponseGuard.cacheSkipReason(); reason != "" {

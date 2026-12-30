@@ -6,6 +6,9 @@ support_tier: native
 protocols:
 - openai/chat-completions@1
 default_protocol: openai/chat-completions@1
+# https://ai.google.dev/gemini-api/docs/thought-signatures
+capabilities:
+- thought_signatures
 supported_operations:
 - openai/chat-completions@1#create
 path_overrides:

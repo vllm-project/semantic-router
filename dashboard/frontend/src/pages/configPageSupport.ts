@@ -664,6 +664,8 @@ export interface ConfigData {
   routing?: RoutingConfig
   /** The name and description of the recipe the manager edits as routing. */
   default_recipe?: { name: string; description?: string }
+  /** The aliases whose entries state the facts the manager edits as model cards. */
+  fact_aliases?: string[]
   entrypoints?: EntrypointConfig[]
   recipes?: RecipeConfig[]
   global?: CanonicalGlobalConfig

@@ -40,6 +40,8 @@ type warmProvider struct {
 	cached int
 	status int
 	stop   string
+	bound  bool // refuses thinking
+	steady bool // refuses an effort in the conversation
 }
 
 func (p *warmProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,8 +49,17 @@ func (p *warmProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&call.body)
 	p.mu.Lock()
 	p.calls = append(p.calls, call)
-	cached, status, stop := p.cached, p.status, p.stop
+	cached, status, stop, bound, steady := p.cached, p.status, p.stop, p.bound, p.steady
 	p.mu.Unlock()
+	if body, _ := json.Marshal(call.body); steady && effortsIn(body) > 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.2.output_config: Extra inputs are not permitted"}}`))
+		return
+	}
+	if places := thinkingIn(call.body); bound && len(places) > 0 {
+		refuseThinking(w, places[0], 1)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if call.body["model"] == "fail-model" {

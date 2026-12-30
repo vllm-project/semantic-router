@@ -527,6 +527,20 @@ export interface RouteInput {
   plugins: RoutePluginInput[]
 }
 
+/** One model of a MODEL statement. The saved route and the route preview both write it. */
+export function serializeModelRef(m: RouteModelInput): string {
+  const attrs: string[] = []
+  if (m.mode) attrs.push(`mode = ${quoteDSLString(m.mode)}`)
+  if (m.reasoning !== undefined) attrs.push(`reasoning = ${m.reasoning}`)
+  if (m.effort) attrs.push(`effort = ${quoteDSLString(m.effort)}`)
+  if (m.lora) attrs.push(`lora = ${quoteDSLString(m.lora)}`)
+  if (m.paramSize) attrs.push(`param_size = ${quoteDSLString(m.paramSize)}`)
+  if (m.weight !== undefined) attrs.push(`weight = ${formatDslNumber(m.weight)}`)
+  if (m.reasoningFamily) attrs.push(`reasoning_family = ${quoteDSLString(m.reasoningFamily)}`)
+  const attrStr = attrs.length > 0 ? ` (${attrs.join(', ')})` : ''
+  return `${quoteDSLString(m.model)}${attrStr}`
+}
+
 function serializeRouteBody(input: RouteInput): string {
   const lines: string[] = []
 
@@ -542,18 +556,7 @@ function serializeRouteBody(input: RouteInput): string {
 
   // Models
   if (input.models.length > 0) {
-    const modelParts = input.models.map((m) => {
-      const attrs: string[] = []
-      if (m.mode) attrs.push(`mode = "${m.mode}"`)
-      if (m.reasoning !== undefined) attrs.push(`reasoning = ${m.reasoning}`)
-      if (m.effort) attrs.push(`effort = ${quoteDSLString(m.effort)}`)
-      if (m.lora) attrs.push(`lora = ${quoteDSLString(m.lora)}`)
-      if (m.paramSize) attrs.push(`param_size = ${quoteDSLString(m.paramSize)}`)
-      if (m.weight !== undefined) attrs.push(`weight = ${formatDslNumber(m.weight)}`)
-      if (m.reasoningFamily) attrs.push(`reasoning_family = ${quoteDSLString(m.reasoningFamily)}`)
-      const attrStr = attrs.length > 0 ? ` (${attrs.join(', ')})` : ''
-      return `${quoteDSLString(m.model)}${attrStr}`
-    })
+    const modelParts = input.models.map(serializeModelRef)
     if (modelParts.length === 1) {
       lines.push(`  MODEL ${modelParts[0]}`)
     } else {

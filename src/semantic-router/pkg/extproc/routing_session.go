@@ -172,6 +172,14 @@ func (s *routingSession) ResponseBodyCut(cause error) (*routing.Effect, error) {
 	})
 }
 
+// ResponseStreamCut ends a streamed answer that its upstream broke off with the
+// error event of the client's protocol, or with nothing when the Router has no
+// codec for the stream.
+func (s *routingSession) ResponseStreamCut(cause error) (*routing.Effect, error) {
+	s.ctx.streamCut = cutStreamError(cause)
+	return s.ResponseBody(nil, true)
+}
+
 func (s *routingSession) Evidence() routing.Evidence {
 	return routingEvidence(s.ctx)
 }

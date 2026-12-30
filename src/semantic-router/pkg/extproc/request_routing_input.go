@@ -1,6 +1,10 @@
 package extproc
 
 import (
+	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
@@ -14,9 +18,42 @@ func (r *OpenAIRouter) routingInputSelector() *routinginput.Selector {
 	return routinginput.For(r.Config.RoutingInput)
 }
 
-// observeRoutingInput counts what routing_input removed and logs a request
-// it would have left without routing text, which routes on its last user
-// message instead.
+// requestSignals are a request's routing facts, read on the user's newest
+// instruction: past what the agent's harness wrote, and as routing_input says.
+func (r *OpenAIRouter) requestSignals(ctx *RequestContext, request *llmprotocol.Request) *requestSignalSnapshot {
+	authors := ctx.turnAuthors()
+	return extractSemanticRequestSignalsWith(request, r.routingInputSelector(), &authors)
+}
+
+// conversationSummaries open the user message a harness puts in place of the
+// turns that a compaction folded, or of a branch that the conversation left.
+var conversationSummaries = append([]string{
+	codexSummaryPrefix, openCodeCheckpoint, openClawCompressedHistory, antigravityContextSummary, deepSeekHarnessCheckpoint,
+	piCompactionSummary, piBranchSummary,
+}, copilotSummaryOpenings...)
+
+// messageWriter is who wrote a user message, all of it: the harness when it
+// gives no instruction (userMessageTurnKind), such as a notice, a reminder or a
+// subagent's report.
+func messageWriter(message llmprotocol.Message, authors turnAuthors) routinginput.Writer {
+	switch {
+	case !isHarnessTurnKind(userMessageTurnKind(message, authors)):
+		return routinginput.User
+	case hasAnyPrefix(strings.TrimSpace(semanticText(message.Content)), conversationSummaries):
+		return routinginput.Summary
+	}
+	return routinginput.Harness
+}
+
+// messageWriterInPreview is messageWriter for the agent a preview names. A
+// preview doesn't say which agent leads a subagent.
+func messageWriterInPreview(message llmprotocol.Message, agent classification.AgentFacts) routinginput.Writer {
+	return messageWriter(message, turnAuthors{harness: agent.Harness, subagent: agent.Role == config.AgentRoleSubagent})
+}
+
+// observeRoutingInput counts what the routing text leaves out and logs a request
+// that routing_input would have left without routing text, which routes on its
+// last user message instead.
 func observeRoutingInput(ctx *RequestContext, outcome routinginput.Outcome) {
 	metrics.RecordRoutingInputRemovals(outcome.SkippedMessages, outcome.StrippedBlocks)
 	if outcome.Fallback {
@@ -33,24 +70,31 @@ func observeRoutingInput(ctx *RequestContext, outcome routinginput.Outcome) {
 	}
 }
 
+// givesRoutingText reports whether a message is one the routing text can come
+// from. The label a client puts beside a tool result's media is not.
+func givesRoutingText(message llmprotocol.Message) bool {
+	return message.Role == llmprotocol.RoleUser && !message.ToolResultMedia
+}
+
 // routingUserTexts lists a request's user messages as routing_input reads
-// them, for a walk's fallback; none without a selector.
-func routingUserTexts(selector *routinginput.Selector, messages []llmprotocol.Message) []routinginput.UserText {
-	if selector == nil {
-		return nil
-	}
+// them; without authors the user wrote them all.
+func routingUserTexts(messages []llmprotocol.Message, authors *turnAuthors) []routinginput.UserText {
 	var texts []routinginput.UserText
 	for index, message := range messages {
-		if message.Role == llmprotocol.RoleUser {
-			texts = append(texts, routinginput.UserText{Index: index, Text: semanticText(message.Content), TextOnly: textOnlyMessage(message)})
+		if !givesRoutingText(message) {
+			continue
 		}
+		text := routinginput.UserText{Index: index, Text: semanticText(message.Content), TextOnly: textOnlyMessage(message)}
+		if authors != nil {
+			text.Writer = messageWriter(message, *authors)
+		}
+		texts = append(texts, text)
 	}
 	return texts
 }
 
 // replayPrompt is the prompt a Replay record keeps and its privacy check reads:
-// the routing text when routing_input changed the request, otherwise the last
-// user message.
+// the routing text when it leaves anything out, otherwise the last user message.
 func replayPrompt(ctx *RequestContext, request *llmprotocol.Request) string {
 	if ctx != nil && ctx.RoutingInput.Changed() {
 		return ctx.UserContent
