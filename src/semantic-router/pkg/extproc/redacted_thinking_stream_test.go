@@ -89,7 +89,7 @@ func TestExtProcRedactedThinkingKeepsScopeThroughResponse(t *testing.T) {
 
 // A part of a Claude's thinking can be redacted, in any step. The loop goes on with
 // every client, on the Claude and on the models that take over, at the first try. The
-// Claude reads all it thought in its turn where the client can carry it.
+// Claude reads all it thought in its turn.
 func TestALoopOutlivesRedactedThinking(t *testing.T) {
 	for _, harness := range matrixHarnesses {
 		for _, stream := range []bool{true, false} {
@@ -105,7 +105,7 @@ func TestALoopOutlivesRedactedThinking(t *testing.T) {
 						require.Equal(t, http.StatusOK, call.status, string(call.body))
 						requests := s.session.Take()
 						require.Len(t, requests, 1)
-						if model == "claude" && harness.name != "Codex" {
+						if model == "claude" {
 							require.Equal(t, 2*round, agentmatrix.Thoughts(requests[0].Prompt, s.mark+" ON claude: go on."))
 						}
 						reply := s.agent.read(call.body, s.stream)

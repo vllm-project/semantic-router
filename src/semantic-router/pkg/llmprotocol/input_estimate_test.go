@@ -75,7 +75,7 @@ func TestInputEstimateIncludesReasoningContinuityHistory(t *testing.T) {
 		{Kind: ContentReasoning, ReasoningDetail: &ReasoningDetail{Type: ReasoningDetailEncrypted, Data: OptionalString{Present: true, Value: "opaque-state"}}},
 	}
 	after := EstimateInput(&request)
-	if after.TextBytes-before.TextBytes != 8 || after.StructuredBytes-before.StructuredBytes != 6 || after.Tokens-before.Tokens != 9 || !after.HasNonText {
+	if after.TextBytes-before.TextBytes != 8 || after.StructuredBytes != before.StructuredBytes || after.Tokens-before.Tokens != 3 || !after.HasNonText {
 		t.Fatalf("continuity history was not reserved: before=%+v after=%+v", before, after)
 	}
 }
@@ -106,6 +106,35 @@ func TestEncryptedReasoningIsEstimatedNearWhatItCosts(t *testing.T) {
 		}
 		if after.Tokens-after.ReserveTokens != before.Tokens {
 			t.Errorf("a refusal rests on the estimate of encrypted reasoning: %+v", after)
+		}
+	}
+}
+
+// Blocks of thinking that Claude Sonnet 5.6 and Claude Opus 5.6 sent, and the tokens
+// they were counted as when they came back. The signature has the whole thought, and the
+// words are a summary, or none.
+func TestSignedThinkingIsEstimatedNearWhatItCosts(t *testing.T) {
+	for _, thought := range []struct{ signature, words, tokens int }{{840, 47, 8}, {1204, 495, 164}, {1356, 384, 215}, {41_224, 15_252, 16_639}} {
+		signature, words := strings.Repeat("s", thought.signature), strings.Repeat("w", thought.words)
+		present := func(value string) OptionalString { return OptionalString{Present: true, Value: value} }
+		for name, block := range map[string]Content{
+			"a summary": {Kind: ContentReasoning, Text: words, Signature: signature},
+			"no words":  {Kind: ContentReasoning, Signature: signature},
+			"typed":     {Kind: ContentReasoning, ReasoningDetail: &ReasoningDetail{Type: ReasoningDetailText, Text: present(words), Signature: present(signature)}},
+		} {
+			request := Request{Messages: []Message{{Role: RoleAssistant}}}
+			before := EstimateInput(&request)
+			request.Messages[0].Content = []Content{block}
+			after := EstimateInput(&request)
+			if got := after.Tokens - before.Tokens; got < thought.tokens || got > thought.tokens+thought.tokens/50+20 {
+				t.Errorf("%s: a thought of %d tokens is estimated at %d", name, thought.tokens, got)
+			}
+			if after.Tokens-after.ReserveTokens != before.Tokens+textRateTokens(after.TextBytes) {
+				t.Errorf("%s: a refusal rests on the estimate of a signature: %+v", name, after)
+			}
+			if !after.HasNonText {
+				t.Errorf("%s: the block teaches the Router how long text is", name)
+			}
 		}
 	}
 }

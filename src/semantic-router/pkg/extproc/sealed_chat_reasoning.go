@@ -9,18 +9,18 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// sealedThought is a piece of a reply's reasoning as a Chat client carries it. A Chat
-// message has one place for all of the reasoning, so it says where in the reply it
-// stood. It has its words as well: OpenCode sends reasoning_content back beside
-// reasoning_details, and Pi doesn't.
+// sealedThought is a piece of a reply's reasoning as a Chat or a Responses client
+// carries it. A Chat message has one place for all of the reasoning, so it says where
+// in the reply it stood. It has its words as well: OpenCode sends reasoning_content
+// back beside reasoning_details, and Pi doesn't. Codex returns a summary, and no other
+// words. They are all that an open model wants back.
 type sealedThought struct {
 	// Text and Calls count the bytes of text and the tool calls before it.
 	Text  int    `json:"text,omitempty"`
 	Calls int    `json:"calls,omitempty"`
 	Words string `json:"words,omitempty"`
-	// ID and Encrypted are of a GPT's item, Signature is of a Claude's block. A
-	// Redacted block is nothing else.
-	ID        string `json:"id,omitempty"`
+	// Encrypted is of a GPT's item, Signature is of a Claude's block. A Redacted
+	// block is nothing else.
 	Encrypted string `json:"encrypted_content,omitempty"`
 	Signature string `json:"signature,omitempty"`
 	Redacted  bool   `json:"redacted,omitempty"`
@@ -47,19 +47,21 @@ func openThought(seal, model string) (thought *sealedThought, own bool) {
 func (thought *sealedThought) content(target llmprotocol.WireFormat) (llmprotocol.Content, bool) {
 	switch {
 	case target == llmprotocol.OpenAIResponsesV1 && thought.Encrypted != "":
-		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: encryptedReasoning(thought.ID, thought.Encrypted)}, true
+		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: encryptedReasoning(thought.Encrypted)}, true
 	case target == llmprotocol.AnthropicMessagesV1 && thought.Redacted:
 		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: thought.Signature, Reasoning: llmprotocol.ReasoningScopeRedacted}, true
 	case target == llmprotocol.AnthropicMessagesV1 && thought.Signature != "":
 		return llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: thought.Words, Signature: thought.Signature, Reasoning: llmprotocol.ReasoningScopeText,
 		}, true
+	case target == llmprotocol.OpenAIChatV1 && thought.Encrypted == "" && thought.Signature == "":
+		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Text: thought.Words, Reasoning: llmprotocol.ReasoningScopeText}, true
 	}
 	return llmprotocol.Content{}, false
 }
 
-// sealChatEvent is sealEvent for a Chat client.
-func (sealer *reasoningSealer) sealChatEvent(event *llmprotocol.Event) {
+// sealDetailEvent is sealEvent for a Chat and a Responses client.
+func (sealer *reasoningSealer) sealDetailEvent(event *llmprotocol.Event) {
 	switch event.Type {
 	case llmprotocol.EventOutputTextDelta:
 		sealer.next.Text += len(event.Delta)
@@ -88,9 +90,9 @@ func (sealer *reasoningSealer) sealEnd(event *llmprotocol.Event) {
 	}
 }
 
-// sealChatContent is what a Chat client gets of a piece of a whole reply: of a thought
-// its words and its seal.
-func (sealer *reasoningSealer) sealChatContent(content llmprotocol.Content) []llmprotocol.Content {
+// sealDetail is what a Chat or a Responses client gets of a piece of a whole reply: of
+// a thought its words and its seal.
+func (sealer *reasoningSealer) sealDetail(content llmprotocol.Content) []llmprotocol.Content {
 	switch content.Kind {
 	case llmprotocol.ContentText:
 		sealer.next.Text += len(content.Text)
@@ -100,19 +102,19 @@ func (sealer *reasoningSealer) sealChatContent(content llmprotocol.Content) []ll
 		sealer.words.WriteString(content.Text)
 		seal, ended := sealer.endThought(content)
 		if !ended {
-			break
+			return []llmprotocol.Content{content}
 		}
 		var pieces []llmprotocol.Content
+		if seal != nil {
+			pieces = append(pieces, *seal)
+		}
 		if content.Text != "" {
 			content.Signature = ""
 			pieces = append(pieces, content)
 		}
-		if seal != nil {
-			pieces = append(pieces, *seal)
-		}
 		return pieces
 	}
-	return []llmprotocol.Content{content}
+	return append(sealer.endPlainThought(), content)
 }
 
 // endThought seals the thought that ends with content, a GPT's item or a Claude's
@@ -121,7 +123,7 @@ func (sealer *reasoningSealer) endThought(content llmprotocol.Content) (seal *ll
 	thought := sealer.next
 	switch {
 	case llmprotocol.IsResponsesReasoning(content.ReasoningDetail):
-		thought.ID, thought.Encrypted = content.ReasoningDetail.ID.Value, content.ReasoningDetail.Data.Value
+		thought.Encrypted = content.ReasoningDetail.Data.Value
 	case content.Signature != "":
 		thought.Signature, thought.Redacted = content.Signature, llmprotocol.IsRedactedReasoning(content)
 	default:
@@ -129,23 +131,54 @@ func (sealer *reasoningSealer) endThought(content llmprotocol.Content) (seal *ll
 	}
 	thought.Words = sealer.words.String()
 	sealer.words.Reset()
+	return sealer.sealThought(thought), true
+}
+
+// endPlainThought seals the words of a whole reply's thought when it is nothing else,
+// as an open model's. A Chat client returns such words itself.
+func (sealer *reasoningSealer) endPlainThought() []llmprotocol.Content {
+	if sealer.format != llmprotocol.ReasoningFormatResponses || sealer.words.Len() == 0 {
+		return nil
+	}
+	thought := sealedThought{Words: sealer.words.String()}
+	sealer.words.Reset()
+	if seal := sealer.sealThought(thought); seal != nil {
+		return []llmprotocol.Content{*seal}
+	}
+	return nil
+}
+
+// sealWords is endPlainThought for the item that a stream ends
+// (llmprotocol.StreamContext.EncryptReasoning).
+func (sealer *reasoningSealer) sealWords(words string) string {
+	if words == "" {
+		return ""
+	}
+	if seal := sealer.sealThought(sealedThought{Words: words}); seal != nil {
+		return seal.ReasoningDetail.Data.Value
+	}
+	return ""
+}
+
+// sealThought is a thought in the client's form, nil when it doesn't fit.
+func (sealer *reasoningSealer) sealThought(thought sealedThought) *llmprotocol.Content {
 	data := sealThought(thought, sealer.model)
 	if sealer.full = sealer.full || sealer.sealed+len(data) > sealedReplyBytes; sealer.full {
-		return nil, true
+		return nil
 	}
 	sealer.sealed += len(data)
 	index := sealer.count
 	sealer.count++
 	return &llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: &llmprotocol.ReasoningDetail{
 		Type: llmprotocol.ReasoningDetailEncrypted, Index: &index,
-		Format: llmprotocol.OptionalString{Present: true, Value: llmprotocol.ReasoningFormatSealed},
+		Format: llmprotocol.OptionalString{Present: true, Value: sealer.format},
 		Data:   llmprotocol.OptionalString{Present: true, Value: data},
-	}}, true
+	}}
 }
 
-// openReasoningDetails opens the seals in a Chat client's reply. The model that
-// thought it gets each thought where it stood. Any other gets the words in front of
-// the answer, once, as from every Chat client.
+// openReasoningDetails opens the seals in a Chat or a Responses client's reply. The
+// model that thought it gets each thought where it stood. Any other gets the words in
+// front of the answer, once, as from every such client.
 func openReasoningDetails(sealed []llmprotocol.Content, model string, target llmprotocol.WireFormat) []llmprotocol.Content {
 	var contents []llmprotocol.Content
 	var thoughts []sealedThought

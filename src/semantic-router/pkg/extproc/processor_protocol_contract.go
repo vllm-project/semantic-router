@@ -209,8 +209,8 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.RequestAutoStore = cloneBoolPtr(request.AutoStore)
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
-	ctx.clientReasoningEffort, ctx.clientReasoningDisplay = clientReasoningEffort(request), request.ReasoningDisplay
-	ctx.clientThinks = request.ReasoningMode == llmprotocol.ReasoningModeEnabled || request.ReasoningMode == llmprotocol.ReasoningModeAdaptive
+	ctx.clientReasoningEffort = clientReasoningEffort(request)
+	ctx.clientCarries = request.IncludeEncryptedReasoning || request.ReasoningMode != "" && request.ReasoningMode != llmprotocol.ReasoningModeDisabled
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream
@@ -302,6 +302,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 	requestBackendStreamUsage(format, &dispatchRequest)
 	r.requestClientStore(ctx, format, &dispatchRequest)
 	r.keepPromptCached(&dispatchRequest, ctx, format, model)
+	defer projectionGuard(dispatchRequest)()
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err

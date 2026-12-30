@@ -104,14 +104,18 @@ func chatReasoningStream() []byte {
 		chunk(`{"content":"answer"}`, "null") + chunk(`{}`, `"stop"`) + "data: [DONE]\n\n")
 }
 
+const (
+	thinkingDelta = "event: content_block_delta\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"check"}}` + "\n\n"
+	signatureDelta = "event: content_block_delta\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-1"}}` + "\n\n"
+)
+
 const signedThinkingStream = "event: message_start\n" +
 	`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":3,"output_tokens":0}}}` + "\n\n" +
 	"event: content_block_start\n" +
 	`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}` + "\n\n" +
-	"event: content_block_delta\n" +
-	`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"check"}}` + "\n\n" +
-	"event: content_block_delta\n" +
-	`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-1"}}` + "\n\n" +
+	thinkingDelta + signatureDelta +
 	"event: content_block_stop\n" +
 	`data: {"type":"content_block_stop","index":0}` + "\n\n" +
 	"event: message_delta\n" +
@@ -123,7 +127,8 @@ const signedThinkingStream = "event: message_start\n" +
 // backend that signs none reaches a Messages client with an empty one: on the
 // buffered block, and in a stream on content_block_start and in the
 // signature_delta that ends the block. A backend's own signature is the only
-// one a stream sends, and text blocks carry none.
+// one a stream sends, once and in that delta, wherever the backend has it and
+// whether the block shows any words. Text blocks carry none.
 func TestThinkingReachesMessagesClientsWithASignature(t *testing.T) {
 	translated, err := NewBuiltinEngine().TranslateResponse(llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, []byte(chatReasoningReply), nil)
 	if err != nil {
@@ -152,6 +157,15 @@ func TestThinkingReachesMessagesClientsWithASignature(t *testing.T) {
 		{"signed", llmprotocol.AnthropicMessagesV1, []byte(signedThinkingStream), [][]string{
 			{`start thinking signature=""`, "thinking_delta", `signature_delta "sig-1"`, "stop"},
 		}},
+		{"signed, with no words", llmprotocol.AnthropicMessagesV1, []byte(strings.Replace(signedThinkingStream, thinkingDelta, "", 1)), [][]string{
+			{`start thinking signature=""`, `signature_delta "sig-1"`, "stop"},
+		}},
+		{"signed at its start", llmprotocol.AnthropicMessagesV1, []byte(strings.NewReplacer(thinkingDelta, "", signatureDelta, "", `"signature":""`, `"signature":"sig-1"`).Replace(signedThinkingStream)), [][]string{
+			{`start thinking signature=""`, `signature_delta "sig-1"`, "stop"},
+		}},
+		{"signed at both", llmprotocol.AnthropicMessagesV1, []byte(strings.Replace(signedThinkingStream, `"signature":""`, `"signature":"sig-1"`, 1)), [][]string{
+			{`start thinking signature=""`, "thinking_delta", `signature_delta "sig-1"`, "stop"},
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			events := streamToMessagesClient(t, test.source, 0, test.payload)
@@ -161,6 +175,36 @@ func TestThinkingReachesMessagesClientsWithASignature(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The signature of an item that streamed nothing comes with its end.
+func TestAnItemThatOnlyEndsHasItsSignatureInADelta(t *testing.T) {
+	encoder := AnthropicMessagesCodec{}.NewEncoder(llmprotocol.StreamContext{Context: t.Context(), PublicModel: "model"}, llmprotocol.DefaultPolicy())
+	var got []string
+	for _, event := range []llmprotocol.Event{
+		{Type: llmprotocol.EventResponseStarted, ResponseID: "response_1", Model: "model"},
+		{Type: llmprotocol.EventOutputItemStarted, ItemID: "item_1", Role: llmprotocol.RoleAssistant, Content: &llmprotocol.Content{Kind: llmprotocol.ContentReasoning}},
+		{Type: llmprotocol.EventOutputItemCompleted, ItemID: "item_1", Content: &llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: "sig-1"}},
+	} {
+		frames, _, err := encoder.Push(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, frame := range frames {
+			parsed, err := parseSSEFrame(frame, len(frame))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sent messagesStreamEvent
+			if err := json.Unmarshal(parsed.Data, &sent); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, blockEvents([]messagesStreamEvent{sent}, 0)...)
+		}
+	}
+	if want := []string{`start thinking signature=""`, `signature_delta "sig-1"`, "stop"}; !slices.Equal(got, want) {
+		t.Fatalf("block = %q, want %q", got, want)
 	}
 }
 

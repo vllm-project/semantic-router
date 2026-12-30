@@ -52,7 +52,7 @@ func (c piConversation) keep(reply *agentmatrix.Reply) {
 // and what it got before from everybody else.
 func TestWhoCarriesReasoningOnChat(t *testing.T) {
 	off := func(cfg string) string {
-		return strings.NewReplacer("sealed_reasoning: [messages, chat]", "sealed_reasoning: [messages]", ", sealed_reasoning: [chat]", "").Replace(cfg)
+		return strings.NewReplacer("sealed_reasoning: [messages, chat]", "sealed_reasoning: [messages]", ", sealed_reasoning: [chat, responses]", "").Replace(cfg)
 	}
 	for _, model := range []string{"gpt", "claude"} {
 		for name, edits := range map[string][]func(string) string{"on": nil, "off": {off}} {
@@ -129,38 +129,37 @@ func signed(words, signature string) llmprotocol.Content {
 	return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Text: words, Signature: signature, Reasoning: llmprotocol.ReasoningScopeText}
 }
 
-// asChatMessage is the message a Chat client makes of a Claude's reply, whole or
-// streamed, with what the Router sealed of it.
-func asChatMessage(t *testing.T, reply []llmprotocol.Content, stream bool) string {
+// sealedReply is a Claude's reply, whole or streamed, as a client of another API gets
+// it, with what the Router seals of it.
+func sealedReply(t *testing.T, reply []llmprotocol.Content, format llmprotocol.WireFormat, stream bool) []byte {
 	t.Helper()
-	engine, sealer := protocolcodec.NewBuiltinEngine(), &reasoningSealer{model: "claude", chat: true}
+	client, router := &RequestContext{SourceFormat: format, clientCarries: true}, newSealedChat(t, true).h.router
+	engine, sealer := protocolcodec.NewBuiltinEngine(), router.reasoningSealer(client, llmprotocol.AnthropicMessagesV1, "claude")
 	response := llmprotocol.Response{
-		Generation: 1, ID: "msg_1", Model: "claude", StopReason: llmprotocol.StopEndTurn, Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Generation: 1, ID: "resp_1", Model: "claude", StopReason: llmprotocol.StopEndTurn, Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
 		Output: []llmprotocol.OutputItem{{ID: "item_1", Role: llmprotocol.RoleAssistant, Content: reply}},
 	}
 	if !stream {
 		sealer.sealResponse(&response)
-		wire, err := engine.EncodeResponse(llmprotocol.OpenAIChatV1, response, llmprotocol.Envelope{ResponseReencodeRequired: true})
+		wire, err := engine.EncodeResponse(format, response, llmprotocol.Envelope{ResponseReencodeRequired: true})
 		require.NoError(t, err)
 		require.Empty(t, wire.Diagnostics)
-		return gjson.GetBytes(wire.Body, "choices.0.message").Raw
+		return wire.Body
 	}
-	named := llmprotocol.StreamContext{Context: t.Context(), PublicModel: "claude"}
+	named := llmprotocol.StreamContext{Context: t.Context(), PublicModel: "claude", EncryptReasoning: sealer.sealWords}
 	events, _, err := engine.EncodeResponseStreamInDeltas(llmprotocol.AnthropicMessagesV1, response, named, 4)
 	require.NoError(t, err)
-	client := &RequestContext{SourceFormat: llmprotocol.OpenAIChatV1}
-	translated, err := engine.NewStreamWithMutation(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, named, clientStreamMutationWithIDs(client, llmprotocol.AnthropicMessagesV1, nil, sealer))
+	translated, err := engine.NewStreamWithMutation(llmprotocol.AnthropicMessagesV1, format, named, clientStreamMutationWithIDs(client, llmprotocol.AnthropicMessagesV1, nil, sealer))
 	require.NoError(t, err)
 	frames, _, _, err := translated.Push(events)
 	require.NoError(t, err)
 	last, _, _, err := translated.Finalize(nil)
 	require.NoError(t, err)
-	return agentmatrix.Encode(agentmatrix.ReadChat(bytes.Join(append(frames, last...), nil), true).Native[0])
+	return bytes.Join(append(frames, last...), nil)
 }
 
-// A Chat message has a reply's text, its calls and its reasoning in a place each. The
-// model gets them back in the order it wrote them, which its provider checks.
-func TestThoughtsGoBackWhereTheyStood(t *testing.T) {
+// thoughtfulReplies are replies with thoughts in every place.
+func thoughtfulReplies() map[string][]llmprotocol.Content {
 	said := func(text string) llmprotocol.Content {
 		return llmprotocol.Content{Kind: llmprotocol.ContentText, Text: text}
 	}
@@ -169,7 +168,7 @@ func TestThoughtsGoBackWhereTheyStood(t *testing.T) {
 	}
 	one, two, three := signed("First.", "s1="), signed("", "s2="), signed("Ünd: <b> & \"c\"\n", "s3=")
 	redacted := llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: "d1=", Reasoning: llmprotocol.ReasoningScopeRedacted}
-	for name, reply := range map[string][]llmprotocol.Content{
+	return map[string][]llmprotocol.Content{
 		"before everything":       {one, said("I look."), call("c1")},
 		"alone":                   {one},
 		"before a call":           {one, call("c1"), call("c2")},
@@ -179,10 +178,25 @@ func TestThoughtsGoBackWhereTheyStood(t *testing.T) {
 		"after everything":        {said("I look."), call("c1"), one},
 		"before and after a call": {one, call("c1"), two, three},
 		"with a redacted one":     {redacted, one, said("I look."), redacted, call("c1")},
-	} {
+	}
+}
+
+func thoughtIn(contents []llmprotocol.Content) (words string) {
+	for _, content := range contents {
+		if content.Kind == llmprotocol.ContentReasoning {
+			words += content.Text
+		}
+	}
+	return words
+}
+
+// A Chat message has a reply's text, its calls and its reasoning in a place each. The
+// model gets them back in the order it wrote them, which its provider checks.
+func TestThoughtsGoBackWhereTheyStood(t *testing.T) {
+	for name, reply := range thoughtfulReplies() {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, streamed %t", name, stream), func(t *testing.T) {
-				message := asChatMessage(t, reply, stream)
+				message := agentmatrix.Encode(agentmatrix.ReadChat(sealedReply(t, reply, llmprotocol.OpenAIChatV1, stream), stream).Native[0])
 				for index, entry := range gjson.Get(message, "reasoning_details.#.index").Array() {
 					require.EqualValues(t, index, entry.Int(), "a client may take two entries with one index for one")
 				}
@@ -194,12 +208,7 @@ func TestThoughtsGoBackWhereTheyStood(t *testing.T) {
 				require.Equal(t, agentmatrix.Encode(reply), agentmatrix.Encode(opened.Messages[1].Content))
 				require.Greater(t, opened.Generation, request.Generation)
 
-				words := ""
-				for _, content := range reply {
-					if content.Kind == llmprotocol.ContentReasoning {
-						words += content.Text
-					}
-				}
+				words := thoughtIn(reply)
 				for model, target := range map[string]llmprotocol.WireFormat{"another": llmprotocol.AnthropicMessagesV1, "claude": llmprotocol.OpenAIChatV1} {
 					other := openSealedReasoning(request, model, target).Messages[1].Content
 					require.Equal(t, words, other[0].Text)
@@ -279,10 +288,10 @@ func sealedDetail(seal string) llmprotocol.Content {
 // signature, in a stream and in one piece.
 func TestAChatReplyIsSealedAsFarAsItFits(t *testing.T) {
 	long := strings.Repeat("s", 700<<10)
-	sealer := &reasoningSealer{model: "claude", chat: true}
-	require.Len(t, sealer.sealChatContent(signed("One.", long)), 2)
+	sealer := &reasoningSealer{model: "claude", format: llmprotocol.ReasoningFormatSealed}
+	require.Len(t, sealer.sealDetail(signed("One.", long)), 2)
 	for _, signature := range []string{long, "s"} {
-		require.Equal(t, []llmprotocol.Content{signed("Two.", "")}, sealer.sealChatContent(signed("Two.", signature)), "nothing after a gap")
+		require.Equal(t, []llmprotocol.Content{signed("Two.", "")}, sealer.sealDetail(signed("Two.", signature)), "nothing after a gap")
 	}
 	event := &llmprotocol.Event{Type: llmprotocol.EventReasoningDelta, Content: &llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: "s"}}
 	require.False(t, sealer.sealEvent(event, false))
@@ -291,18 +300,24 @@ func TestAChatReplyIsSealedAsFarAsItFits(t *testing.T) {
 
 func TestAGPTsItemComesBackAsItWas(t *testing.T) {
 	item := encryptedItem("rs_1", "gAAA=.b")
-	pieces := (&reasoningSealer{model: "sol", chat: true}).sealChatContent(item)
-	require.Equal(t, []llmprotocol.Content{item}, openReasoningDetails(pieces, "sol", llmprotocol.OpenAIResponsesV1))
+	pieces := (&reasoningSealer{model: "sol", format: llmprotocol.ReasoningFormatSealed}).sealDetail(item)
+	require.Equal(t, []llmprotocol.Content{encryptedItem("", "gAAA=.b")}, openReasoningDetails(pieces, "sol", llmprotocol.OpenAIResponsesV1))
 	require.Empty(t, openReasoningDetails(pieces, "astra", llmprotocol.OpenAIResponsesV1), "it showed no words")
 }
 
 // A client gets a seal only of what its own API has no place for.
 func TestAClientOfTheModelsOwnAPIGetsNoSeal(t *testing.T) {
-	router := newSealedChat(t, true).h.router
-	for _, format := range []llmprotocol.WireFormat{llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1} {
-		client := &RequestContext{SourceFormat: format, clientThinks: true}
-		require.Nil(t, router.reasoningSealer(client, format, "gpt"))
-		require.NotNil(t, router.reasoningSealer(client, llmprotocol.OpenAIResponsesV1, "gpt"))
+	router := newSealedChat(t, true, replacing(t, "sealed_reasoning: [messages, chat]", "sealed_reasoning: [messages, chat, responses]")).h.router
+	messages, chat, responses := llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1
+	for client, sealed := range map[llmprotocol.WireFormat]map[llmprotocol.WireFormat]bool{
+		messages:  {messages: false, chat: false, responses: true}, // an open model's thinking is a block as it is
+		chat:      {messages: true, chat: false, responses: true},
+		responses: {messages: true, chat: true, responses: false},
+	} {
+		for backend, want := range sealed {
+			got := router.reasoningSealer(&RequestContext{SourceFormat: client, clientCarries: true}, backend, "gpt")
+			require.Equal(t, want, got != nil, "%s on %s", client, backend)
+		}
 	}
 }
 
@@ -310,9 +325,9 @@ func TestAClientOfTheModelsOwnAPIGetsNoSeal(t *testing.T) {
 // sealed as well, in a stream with its start, and comes back as what it was.
 func TestARedactedBlockIsSealed(t *testing.T) {
 	redacted := llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: "data", Reasoning: llmprotocol.ReasoningScopeRedacted}
-	pieces := (&reasoningSealer{model: "claude", chat: true}).sealChatContent(redacted)
+	pieces := (&reasoningSealer{model: "claude", format: llmprotocol.ReasoningFormatSealed}).sealDetail(redacted)
 	start := &llmprotocol.Event{Type: llmprotocol.EventOutputItemStarted, Content: &redacted}
-	require.False(t, (&reasoningSealer{model: "claude", chat: true}).sealEvent(start, false))
+	require.False(t, (&reasoningSealer{model: "claude", format: llmprotocol.ReasoningFormatSealed}).sealEvent(start, false))
 	require.Equal(t, []llmprotocol.Content{*start.Content}, pieces)
 	require.Equal(t, []llmprotocol.Content{redacted}, openReasoningDetails(pieces, "claude", llmprotocol.AnthropicMessagesV1))
 	require.Empty(t, openReasoningDetails(pieces, "gpt", llmprotocol.OpenAIResponsesV1))

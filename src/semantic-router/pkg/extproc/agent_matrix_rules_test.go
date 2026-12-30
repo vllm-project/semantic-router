@@ -145,6 +145,9 @@ func (cell *matrixCell) checkRequest(body []byte, does agentmatrix.Step, call se
 	for _, lost := range got.Lost {
 		cell.fault(matrixWhole, "%s", lost)
 	}
+	if named, _, _ := itemsIn(got.Body); named > 0 && !cell.direct {
+		cell.fault(matrixAccepted, "%d items have an id, by which a gateway takes the conversation to where they come from", named)
+	}
 	if want, back := cell.thought[got.Model], agentmatrix.Thoughts(got.Prompt, cell.words); back < want {
 		cell.fault(matrixWhole, "the model gets its reasoning of %d of the %d replies of this turn back", back, want)
 	}

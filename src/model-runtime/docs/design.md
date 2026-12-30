@@ -1553,7 +1553,13 @@ for the BF16-stored Linear weights of a `bf16_resident` family) plus a 2 GiB
 activation reserve, matched to the peaks in
 [the Decision 3.0 device memory record](records/decision3-device-memory.md) and
 [the BF16-resident one](records/bf16-resident-device-memory.md);
-`--memory-budget` caps it per model. A refusal names, per device, what the
+`--memory-budget` caps it per model. A decoder that a CPU computes in FP32, but
+whose FP32 weights exceed the memory the host (or its container) has available
+or the budget, keeps its BF16-stored Linear weights in BF16 and widens each for
+its product (`accel/widened_linear.py`,
+[record](records/cpu-bf16-held-fp32.md)): the same answers bit for bit in about
+two thirds of the memory, and a little slower. Its receipt says so
+(`linear_weights`). A refusal names, per device, what the
 model needs and how much is free; on a host with a GPU the GPU's reasons come
 first and the CPU's last. A model names the device capabilities it requires per
 accelerator (`ModelSpec.requires`; a backbone architecture declares its own
@@ -1608,9 +1614,12 @@ on a device cannot be interrupted, so on SIGTERM the server waits
 `--shutdown-grace-seconds` (8 s) for the requests and forwards in flight, then
 exits with status 4, logging each forward it abandoned. A model that fails
 to load releases its worker and device memory. A package or golden-answer
-failure, or a `--max-model-len` above the package's limit, is final; any
-other load failure (no device with enough free memory,
-a download, a busy device) is retried `--load-attempts` times in all (5),
+failure, a `--max-model-len` above the package's limit, a wrong `--device`
+name, an index its accelerator does not have, or a `cuda` device where CUDA is
+not available (PyTorch keeps its first CUDA device count until the process
+exits), is final; any other load failure (another accelerator that is not
+available, no device with enough free memory, a download, a busy
+device) is retried `--load-attempts` times in all (5),
 after `--load-retry-seconds` (5 s) doubling up to 300 s, while the model
 reports `loading` with the reason. An attempt, like the first load, reads the
 weights before it takes the device (`Engine.read`, section 5.2), so the other

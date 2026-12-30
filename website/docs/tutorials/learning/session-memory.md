@@ -494,7 +494,9 @@ remembers:
   otherwise, within ten minutes, the session keeps off it for
   `cooldown_seconds`, and the rest of the instruction goes to the nearest-rung
   candidate of another vendor, its tool loop included. The log says
-  `session_handed_over`. A buffered answer that breaks off counts too.
+  `session_handed_over`. A buffered answer that breaks off counts too, and so
+  does a stream that ends with the vendor's own error, such as `overloaded_error`,
+  or that can't be read. An error that blames the request, or a rate limit, doesn't.
 - **The session returns to its anchor.** A fallback that answers notes the
   model it took the instruction from: the model the instruction was held on,
   or the one it was routed to. The instruction keeps the model that answered

@@ -260,26 +260,31 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 		}
 	}
 	if wire.CompletionTokensDetails != nil {
-		usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
-			wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, llmprotocol.UsageDerived)
+		usage.OutputTotal, usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
+			wire.PromptTokens, wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, wire.TotalTokens, llmprotocol.UsageDerived)
 	}
 	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
 }
 
-// splitOutputUsage splits an output total into reasoning and other tokens. A
-// reasoning count above the total is an upstream accounting inconsistency, not
-// a reason to reject the response, so the breakdown stays unknown and only the
-// total is kept. A negative count still fails validation.
-func splitOutputUsage(total, reasoning int64, otherProvenance llmprotocol.UsageProvenance) (llmprotocol.TokenCount, llmprotocol.TokenCount) {
-	if reasoning < 0 {
-		return authoritative(reasoning), unknownCount()
+// splitOutputUsage is an output total with its reasoning and other tokens. Some
+// providers, such as xAI, count what a model thought beside their output, and their
+// total is that of all three. It is output here, as it is with the others, and the sum
+// is the provider's own, or nobody would pay for it (authoritativeTerminalTokenCount). A
+// reasoning count that fits neither way is an upstream accounting inconsistency, not
+// a reason to reject the response, so the breakdown stays unknown and only the total
+// is kept. A negative count still fails validation.
+func splitOutputUsage(input, output, reasoning, total int64, otherProvenance llmprotocol.UsageProvenance) (outputTotal, outputReasoning, outputOther llmprotocol.TokenCount) {
+	switch {
+	case reasoning < 0:
+		return authoritative(output), authoritative(reasoning), unknownCount()
+	case reasoning > 0 && total-input-output == reasoning:
+		return authoritative(output + reasoning), authoritative(reasoning), authoritative(output)
+	case reasoning > output:
+		return authoritative(output), unknownCount(), unknownCount()
 	}
-	if reasoning > total {
-		return unknownCount(), unknownCount()
-	}
-	return authoritative(reasoning), llmprotocol.TokenCount{
-		Value: llmprotocol.Int64(total - reasoning), Provenance: otherProvenance,
+	return authoritative(output), authoritative(reasoning), llmprotocol.TokenCount{
+		Value: llmprotocol.Int64(output - reasoning), Provenance: otherProvenance,
 	}
 }
 

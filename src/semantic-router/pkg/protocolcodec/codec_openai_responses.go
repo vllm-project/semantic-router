@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type OpenAIResponsesCodec struct{}
@@ -153,46 +154,31 @@ type responsesItemWire struct {
 	raw json.RawMessage
 }
 
-func (wire responsesItemWire) MarshalJSON() ([]byte, error) {
+func (wire responsesItemWire) MarshalJSON() ([]byte, error) { return wire.AppendJSON(nil) }
+
+func (wire responsesItemWire) AppendJSON(out []byte) ([]byte, error) {
 	if len(wire.raw) > 0 {
-		return wire.raw, nil
+		return appendRawJSON(out, wire.raw)
 	}
-	type itemAlias responsesItemWire
-	body, err := json.Marshal(itemAlias(wire))
-	if err != nil {
-		return nil, err
-	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
-		return nil, err
-	}
+	var always []string
 	switch wire.Type {
 	case "message":
 		if len(wire.Content) == 0 {
-			object["content"] = json.RawMessage(`[]`)
+			wire.Content = json.RawMessage(`[]`)
 		}
 	case "function_call":
-		arguments, err := json.Marshal(wire.Arguments)
-		if err != nil {
-			return nil, err
-		}
-		object["arguments"] = arguments
+		always = []string{"arguments"}
 	case "custom_tool_call":
-		input, err := json.Marshal(wire.Input)
-		if err != nil {
-			return nil, err
-		}
-		object["input"] = input
+		always = []string{"input"}
 	case "reasoning":
 		if len(wire.Summary) == 0 {
-			object["summary"] = json.RawMessage(`[]`)
+			wire.Summary = json.RawMessage(`[]`)
 		}
 	case "image_generation_call":
-		if wire.Result == nil {
-			object["result"] = json.RawMessage(`null`)
-		}
+		always = []string{"result"}
 	}
-	return json.Marshal(object)
+	type itemAlias responsesItemWire
+	return wirejson.AppendSorted(out, itemAlias(wire), always...)
 }
 
 type responsesContentWire struct {
@@ -210,26 +196,21 @@ type responsesContentWire struct {
 	PromptCacheBreakpoint json.RawMessage            `json:"prompt_cache_breakpoint,omitempty"`
 }
 
-func (wire responsesContentWire) MarshalJSON() ([]byte, error) {
-	type contentAlias responsesContentWire
-	body, err := json.Marshal(contentAlias(wire))
-	if err != nil {
-		return nil, err
-	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
-		return nil, err
-	}
+func (wire responsesContentWire) MarshalJSON() ([]byte, error) { return wire.AppendJSON(nil) }
+
+func (wire responsesContentWire) AppendJSON(out []byte) ([]byte, error) {
+	var always []string
 	switch wire.Type {
 	case "input_text", "output_text", "reasoning_text", "summary_text":
-		object["text"], _ = json.Marshal(wire.Text)
+		always = []string{"text"}
 	case "refusal":
-		object["refusal"], _ = json.Marshal(wire.Refusal)
+		always = []string{"refusal"}
 	}
 	if wire.Type == "output_text" && wire.Annotations == nil {
-		object["annotations"] = json.RawMessage(`[]`)
+		wire.Annotations = &[]responsesAnnotationWire{}
 	}
-	return json.Marshal(object)
+	type contentAlias responsesContentWire
+	return wirejson.AppendSorted(out, contentAlias(wire), always...)
 }
 
 type responsesAnnotationWire struct {
@@ -501,7 +482,7 @@ func responsesToolDiscriminator(body json.RawMessage) (string, error) {
 	var discriminator struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(body, &discriminator); err != nil || discriminator.Type == "" {
+	if err := wirejson.Unmarshal(body, &discriminator); err != nil || discriminator.Type == "" {
 		return "", llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Responses tool type is required", err)
 	}
 	return discriminator.Type, nil
@@ -558,7 +539,7 @@ func decodeResponsesFunctionTool(
 
 func validateResponsesToolVariant(body json.RawMessage, toolType string) error {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
+	if err := wirejson.Unmarshal(body, &fields); err != nil {
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Responses tool is invalid", err)
 	}
 	allowed := map[string]struct{}{"type": {}}

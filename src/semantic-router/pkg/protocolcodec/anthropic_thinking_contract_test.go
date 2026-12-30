@@ -143,6 +143,11 @@ func TestAnthropicThinkingValueDomainIsExplicit(t *testing.T) {
 			code: "invalid_disabled_thinking",
 		},
 		{
+			name: "between_tools carries display",
+			body: `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"between_tools","display":"updates"}}`,
+			code: "invalid_between_tools_thinking",
+		},
+		{
 			name: "block binding enum invalid",
 			body: `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"ignore"}}}`,
 			code: "invalid_reasoning_prefix_mismatch",

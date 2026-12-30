@@ -227,6 +227,7 @@ func TestWhichImagesTheUserSendsJustNow(t *testing.T) {
 		"answered":                       {"", []string{user(text("Look."), image), answered, user(text("And now?"))}, false},
 		"answered, and the harness adds": {store.HarnessClaudeCode, []string{user(text("Look."), image), answered, user(text("<system-reminder>\nThe date changed.\n</system-reminder>"))}, false},
 		"another message behind it":      {"", []string{user(text("Look."), image), user(text("Go on."))}, false},
+		"a summary behind it":            {store.HarnessCodex, []string{user(text("Look."), image), user(text(codexSummary))}, false},
 		"a tool's":                       {"", []string{user(text("Look.")), called, user(result(image))}, false},
 		// Claude Code sends what the user writes while it works beside the results.
 		"beside a tool's result": {store.HarnessClaudeCode, []string{user(text("Look.")), called, user(result(text("ok")), text("<system-reminder>\nThe user sent a new message while you were working: See this.\n</system-reminder>"), image)}, false},

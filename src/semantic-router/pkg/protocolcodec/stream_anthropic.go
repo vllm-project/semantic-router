@@ -16,11 +16,14 @@ type anthropicStreamDecoder struct {
 }
 type anthropicStreamEncoder struct {
 	streamState
-	blocks         map[streamContentKey]llmprotocol.ContentKind
-	blockIndexes   map[streamContentKey]int
-	blockStarted   map[streamContentKey]bool
-	blockStopped   map[streamContentKey]bool
+	blocks       map[streamContentKey]llmprotocol.ContentKind
+	blockIndexes map[streamContentKey]int
+	blockStarted map[streamContentKey]bool
+	blockStopped map[streamContentKey]bool
+	// blockSigned are the thinking blocks whose signature went out, and
+	// blockSignature the one that each began or was completed with.
 	blockSigned    map[streamContentKey]bool
+	blockSignature map[streamContentKey]string
 	blockRedacted  map[streamContentKey]bool
 	itemBlockKeys  map[int][]streamContentKey
 	activeBlock    streamContentKey
@@ -34,14 +37,15 @@ func (AnthropicMessagesCodec) NewDecoder(context llmprotocol.StreamContext, poli
 
 func (AnthropicMessagesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
 	return newSearchTranslatingEncoder(&anthropicStreamEncoder{
-		streamState:   streamState{context: context, policy: policy},
-		blocks:        make(map[streamContentKey]llmprotocol.ContentKind),
-		blockIndexes:  make(map[streamContentKey]int),
-		blockStarted:  make(map[streamContentKey]bool),
-		blockStopped:  make(map[streamContentKey]bool),
-		blockSigned:   make(map[streamContentKey]bool),
-		blockRedacted: make(map[streamContentKey]bool),
-		itemBlockKeys: make(map[int][]streamContentKey),
+		streamState:    streamState{context: context, policy: policy},
+		blocks:         make(map[streamContentKey]llmprotocol.ContentKind),
+		blockIndexes:   make(map[streamContentKey]int),
+		blockStarted:   make(map[streamContentKey]bool),
+		blockStopped:   make(map[streamContentKey]bool),
+		blockSigned:    make(map[streamContentKey]bool),
+		blockSignature: make(map[streamContentKey]string),
+		blockRedacted:  make(map[streamContentKey]bool),
+		itemBlockKeys:  make(map[int][]streamContentKey),
 	}, llmprotocol.AnthropicMessagesV1)
 }
 
@@ -807,12 +811,12 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicItemStart(
 			encoder.blockRedacted[key] = true
 			break
 		}
-		signature := ""
+		// As with Anthropic, a block begins empty and has its signature in a delta
+		// alone: a client may join what the start and the deltas say.
+		block.Type, block.Text, block.Thinking, block.Signature, block.signed = "thinking", "", "", "", true
 		if event.Content != nil {
-			signature = event.Content.Signature
+			encoder.blockSignature[key] = event.Content.Signature
 		}
-		block.Type, block.Text, block.Thinking, block.Signature, block.signed = "thinking", "", "", signature, true
-		encoder.blockSigned[key] = signature != ""
 	}
 	return anthropicEventWire{Type: "content_block_start", Index: anthropicIndex(encoder.blockIndexes[key]), ContentBlock: block}
 }
@@ -878,13 +882,14 @@ func (encoder *anthropicStreamEncoder) stopAnthropicBlock(key streamContentKey) 
 		return nil, nil
 	}
 	var frames [][]byte
-	// A thinking block ends with its signature, empty when the backend gave
+	// A thinking block ends with its signature, if no delta had it: the one that
+	// came with its start or its end, or an empty one when the backend gave
 	// none. A redacted block already carried its data in the start frame, so
 	// there is no signature delta to append.
 	if encoder.blocks[key] == llmprotocol.ContentReasoning && !encoder.blockSigned[key] && !encoder.blockRedacted[key] {
 		delta := anthropicEventWire{
 			Type: "content_block_delta", Index: anthropicIndex(encoder.blockIndexes[key]),
-			Delta: &anthropicDeltaWire{Type: "signature_delta"},
+			Delta: &anthropicDeltaWire{Type: "signature_delta", Signature: encoder.blockSignature[key]},
 		}
 		frame, err := encodeSSE(delta.Type, delta)
 		if err != nil {
@@ -995,7 +1000,7 @@ func (encoder *anthropicStreamEncoder) Finalize(reason error) ([][]byte, llmprot
 		return nil, nil, nil
 	}
 	encoder.terminal = true
-	protocolError := streamFinalizationError(reason, "stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	wire := anthropicEventWire{Type: "error", Error: &anthropicErrorWire{
 		Type: canonicalAnthropicErrorType(protocolError), Message: protocolError.Message,
 	}}

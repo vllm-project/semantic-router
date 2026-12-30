@@ -31,6 +31,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 		r.notePromptCacheRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.UpstreamStatusCode, body, sessionPromptCacheName(ctx))
 	}
 	r.noteDisplayRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.TargetFormat, ctx.UpstreamStatusCode, body, ctx.responseGroundingRequest)
+	r.noteEffortRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.TargetFormat, ctx.UpstreamStatusCode, body)
 	r.noteThinkingRefusal(ctx, body)
 	r.noteReasoningRefusal(ctx, body)
 	if r.shouldAttemptFallback(ctx) {
