@@ -185,7 +185,9 @@ func (f *sessionFallback) refused(callCtx context.Context, outcome routing.Outco
 	model := f.model()
 	refusal := r.noteProviderRefusal(ctx, model, true, false)
 	orch := r.fallbackOrchestratorForContext(ctx)
-	candidate := r.nextOtherVendor(ctx, orch, refusal)
+	chainCtx, cancel := chainContext(callCtx, orch, ctx)
+	defer cancel()
+	candidate := r.nextOtherVendor(chainCtx, ctx, orch, refusal)
 	if candidate == nil {
 		return f.end()
 	}
@@ -263,12 +265,14 @@ func (f *sessionFallback) prepare(
 	candidate, prepared, err := s.router.prepareFallbackCandidate(callCtx, ref, ctx, false)
 	if err != nil {
 		f.restore()
+		orch.ReleaseUncalled(ctx.FallbackRecord)
 		logSkippedFallbackCandidate(ctx, ref, prepared, err)
 		return routing.FallbackStep{}, prepared, err
 	}
 	call, err := s.candidateCall(candidate)
 	if err != nil {
 		f.restore()
+		orch.ReleaseUncalled(ctx.FallbackRecord)
 		prepared = fallback.EvaluationResult{CanFallback: true}
 		logSkippedFallbackCandidate(ctx, ref, prepared, err)
 		return routing.FallbackStep{}, prepared, err
@@ -339,7 +343,7 @@ func nativeFallbackApplies(orch *fallback.Orchestrator, ctx *RequestContext) boo
 // chainContext bounds a call the Router makes for the native chain by what
 // the policy's total budget has left, as the response-phase fallback's are.
 func chainContext(parent context.Context, orch *fallback.Orchestrator, ctx *RequestContext) (context.Context, context.CancelFunc) {
-	if orch == nil || orch.Policy().TotalTimeout <= 0 || ctx.ProcessingStartTime.IsZero() {
+	if orch == nil || !orch.Policy().Enabled || orch.Policy().TotalTimeout <= 0 || ctx.ProcessingStartTime.IsZero() {
 		return context.WithCancel(parent)
 	}
 	return context.WithDeadline(parent, ctx.ProcessingStartTime.Add(orch.Policy().TotalTimeout))

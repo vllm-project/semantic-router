@@ -184,12 +184,14 @@ func (r *OpenAIRouter) otherVendorCandidate(ctx *RequestContext, vendor string) 
 }
 
 // nextOtherVendor is the candidate from another vendor to ask in place of
-// refusal, picked as the request's fallback picks its next one: while
-// max_attempts leaves it a call, the first whose circuit breaker admits it.
+// refusal, picked as the request's fallback picks its next one: while callCtx
+// and max_attempts leave it a call, the first whose circuit breaker admits it.
 // With none it settles refusal, which the client gets, and returns nil.
-func (r *OpenAIRouter) nextOtherVendor(ctx *RequestContext, orch *fallback.Orchestrator, refusal *providerRefusal) *config.ModelRef {
+func (r *OpenAIRouter) nextOtherVendor(
+	callCtx context.Context, ctx *RequestContext, orch *fallback.Orchestrator, refusal *providerRefusal,
+) *config.ModelRef {
 	others := r.otherVendorCandidates(ctx, refusal.vendor)
-	if orch != nil && ctx.SemanticRequest != nil && len(others) > 0 {
+	if orch != nil && ctx.SemanticRequest != nil && len(others) > 0 && !isContextExpired(callCtx) {
 		record := ensureFallbackRecord(orch, ctx, refusal.model)
 		if orch.AttemptsLeft(record) {
 			index, err := orch.SelectNextCandidateIndex(record, len(others),
@@ -296,7 +298,7 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 	if refusal == nil {
 		return nil
 	}
-	candidate := r.nextOtherVendor(ctx, orch, refusal)
+	candidate := r.nextOtherVendor(callCtx, ctx, orch, refusal)
 	if candidate == nil {
 		return nil
 	}
@@ -329,7 +331,7 @@ func (r *OpenAIRouter) retryRefusedCandidate(
 	outcome.SuccessCounted = true
 	record.Attempts[refused].ErrorMessage, record.Attempts[refused].Discarded = refusedAttemptMessage, true
 
-	if candidate := r.nextOtherVendor(ctx, orch, refusal); candidate != nil {
+	if candidate := r.nextOtherVendor(callCtx, ctx, orch, refusal); candidate != nil {
 		rateLimit, diagnostics := ctx.RateLimitCtx, slices.Clone(ctx.ProtocolDiagnostics)
 		ctx.RateLimitCtx, ctx.ProtocolDiagnostics = before.rateLimit, before.diagnostics
 		answer, evaluation := r.askOtherVendor(callCtx, ctx, orch, refusal, candidate, commit)
@@ -351,18 +353,20 @@ func (r *OpenAIRouter) retryRefusedCandidate(
 // the stream has ended. A stream that refused before any of its answer
 // reached its client was retried or passed on before it started
 // (sessionFallback.refused); here, the client already holds part of the
-// answer, so under switch_vendor the rest of the instruction goes to another
-// vendor (handOverAfterRefusal).
+// answer, or gets a stream its response_guard held (releaseHeldStream), so
+// under switch_vendor the rest of the instruction goes to another vendor
+// (handOverAfterRefusal).
 func (r *OpenAIRouter) noteStreamedRefusal(ctx *RequestContext) {
 	state := ctx.SemanticStreamState
 	if state == nil || ctx.LooperRequest || ctx.Hop != nil || !state.refused() {
 		return
 	}
 	model := firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel)
-	if r.refusedAgain(ctx, model, true, state.sawContent) {
+	afterContent := state.sawContent && ctx.ResponseGuardHold == nil
+	if r.refusedAgain(ctx, model, true, afterContent) {
 		return
 	}
-	refusal := r.noteProviderRefusal(ctx, model, true, state.sawContent)
+	refusal := r.noteProviderRefusal(ctx, model, true, afterContent)
 	if onRefusal(ctx) != config.OnRefusalSwitchVendor || !r.handOverAfterRefusal(ctx, refusal) {
 		refusal.settle(ctx, refusalPassed)
 		return

@@ -349,6 +349,9 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	if callCtx == nil {
 		callCtx = context.Background()
 	}
+	// The outcome of a call settles its circuit breaker's probe; one that is
+	// left was the probe of a candidate dropped before its call.
+	defer orch.ReleaseUncalled(ctx.FallbackRecord)
 	attemptCtx := callCtx
 	if orch != nil {
 		var cancel context.CancelFunc

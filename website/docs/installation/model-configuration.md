@@ -724,7 +724,8 @@ recipes:
   from another vendor, and holds it for the rest of the instruction; the
   next instruction starts again from the model the session was held on.
   Claude Code's continuation note is a turn its harness wrote, so it is
-  held rather than decided.
+  held rather than decided. A refused stream that a `response_guard` held
+  and let through moves the next turn in the same way.
 - **Recorded either way:** `x-vsr-finish-reason` is `refusal` when the
   client's answer is the refusal and `refusal_retried` when another vendor
   answered, where the Router knows it before the response starts; Router

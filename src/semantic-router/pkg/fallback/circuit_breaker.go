@@ -164,6 +164,28 @@ func (s *backendBreakerState) admitProbeLocked(now time.Time) uint64 {
 	return s.nextToken
 }
 
+// ReleaseToken takes back the half-open probe that token admitted when its
+// attempt never reached backend, so the next caller may be the probe instead of
+// waiting for this one's outcome. Without another probe the breaker is open
+// again, its cool-down over.
+func (cb *BackendCircuitBreaker) ReleaseToken(backend string, token uint64) {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+
+	state, exists := cb.backends[backend]
+	if !exists {
+		return
+	}
+	if _, pending := state.probeTokens[token]; !pending {
+		return
+	}
+	delete(state.probeTokens, token)
+	state.halfOpenProbes = len(state.probeTokens)
+	if state.halfOpenProbes == 0 {
+		state.state = StateOpen
+	}
+}
+
 // RecordSuccess records a success that carries no admission token or request
 // start time. It resets a closed breaker but cannot close an open or half-open
 // one: it cannot prove that the success belongs to a probe rather than to an

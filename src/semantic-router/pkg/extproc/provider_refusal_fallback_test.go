@@ -433,9 +433,10 @@ func refusedChain(t *testing.T, policy fallback.FallbackPolicy) (*OpenAIRouter, 
 
 // In the standalone gateway as behind Envoy, a refused candidate's retry runs
 // in what total_timeout leaves the chain: once that is spent, no vendor is
-// asked.
+// asked, and one whose circuit breaker is ready for a probe still is.
 func TestARefusedFallbackCandidateKeepsToTheTotalTimeout(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
+	policy.CircuitBreaker = probedBreaker
 	for _, test := range []struct {
 		name    string
 		elapsed time.Duration
@@ -451,6 +452,8 @@ func TestARefusedFallbackCandidateKeepsToTheTotalTimeout(t *testing.T) {
 			require.NoError(t, err)
 			ensureFallbackRecord(router.FallbackOrchestrator, ctx, "model-primary")
 			ctx.nativeFallbackResponse = &nativeFallbackResponse{candidate: &fallbackCandidate{model: "model-fallback-2", dispatch: dispatch}, status: http.StatusOK}
+			breaker := router.FallbackOrchestrator.CircuitBreaker()
+			readyToProbe(breaker, "backend-fallback-1")
 			var asked []string
 			router.fallbackCaller = func(callCtx context.Context, model string, body []byte, header map[string]string) ([]byte, int, error) {
 				asked = append(asked, model)
@@ -459,7 +462,80 @@ func TestARefusedFallbackCandidateKeepsToTheTotalTimeout(t *testing.T) {
 			answer := router.retryRefusedAnswer(ctx, &llmprotocol.Response{StopReason: llmprotocol.StopContentFilter})
 			require.Equal(t, test.asked, asked)
 			require.Equal(t, test.asked != nil, answer != nil)
+			require.True(t, breaker.Allow("backend-fallback-1"), "the next request waits for a probe nobody sent")
 		})
+	}
+}
+
+// probedBreaker opens at a failure and lets one probe through once its
+// cool-down is over, or in place of a probe that has hung for as long.
+var probedBreaker = fallback.CircuitBreakerConfig{ConsecutiveFailures: 1, HalfOpenProbes: 1, CooldownPeriod: 300 * time.Millisecond}
+
+// readyToProbe opens breaker, a probedBreaker, for backend and waits until it
+// lets a probe through.
+func readyToProbe(breaker *fallback.BackendCircuitBreaker, backend string) {
+	breaker.RecordFailure(backend)
+	time.Sleep(probedBreaker.CooldownPeriod)
+}
+
+// probing gives h's fallback a circuit breaker that is ready to probe backend.
+func probing(h *servedModelHarness, backend string) *fallback.BackendCircuitBreaker {
+	breaker := fallback.NewBackendCircuitBreaker(probedBreaker)
+	h.router.FallbackOrchestrator = fallback.NewOrchestrator(h.router.FallbackOrchestrator.Policy(), breaker)
+	h.router.RecipeFallbackOrchestrators = nil
+	readyToProbe(breaker, backend)
+	return breaker
+}
+
+// A candidate dropped before its call, here for want of budget, leaves the
+// half-open probe its circuit breaker admitted it as to the next request,
+// whether it was to answer in place of a refusal or of a failure.
+func TestACandidateDroppedBeforeItsCallLeavesItsProbe(t *testing.T) {
+	for _, test := range []struct {
+		name, models string
+		stream       bool
+		called       []string
+	}{
+		{"a refusal", "{model: refuse-msg}, {model: down-chat}", false, []string{"refuse-model"}},
+		{"a stream's refusal", "{model: refuse-msg}, {model: down-chat}", true, []string{"refuse-model"}},
+		{"a candidate's refusal", "{model: fail-msg}, {model: refuse-msg}, {model: down-chat}", false, []string{"fail-model", "refuse-model"}},
+		{"a failure", "{model: fail-msg}, {model: down-chat}", false, []string{"fail-model"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			eachDeployment(t, func(t *testing.T, h *servedModelHarness) {
+				breaker := probing(h, "down-chat_fake-down-chat")
+				call := h.send(t, "/v1/messages", messagesBody(t, test.stream, agentUserText("REFUSEDFALLBACK explain the check")), newSession())
+				require.Equal(t, test.called, call.called)
+				require.True(t, breaker.Allow("down-chat_fake-down-chat"), "the next request waits for a probe nobody sent")
+			}, withRefusedFallback(test.models, switchVendor), withRunBudget(10000))
+		})
+	}
+}
+
+// A routed model's stream that is refused once total_timeout is spent reaches
+// the client as it was sent: no other vendor is asked, nor blamed for a call
+// that could not start in time. A decision without a fallback has no such
+// limit.
+func TestAStreamRefusedPastTheTotalTimeoutIsPassedOn(t *testing.T) {
+	for _, limited := range []bool{true, false} {
+		h := newServedModelHarness(t, withRefusedFallback("{model: refuse-msg}, {model: other-chat}", switchVendor))
+		breaker := probing(h, "other-chat_fake-other-chat")
+		policy := h.router.FallbackOrchestrator.Policy()
+		policy.Enabled, policy.TotalTimeout = limited, time.Nanosecond
+		h.router.FallbackOrchestrator = fallback.NewOrchestrator(policy, breaker)
+		for index := range h.router.Config.Decisions {
+			h.router.Config.Decisions[index].Fallback = nil
+		}
+		call := h.send(t, "/v1/messages", messagesBody(t, true, agentUserText("REFUSEDFALLBACK explain the check")))
+		require.Equal(t, http.StatusOK, call.status)
+		require.True(t, breaker.Allow("other-chat_fake-other-chat"), "a vendor nobody called was counted as failed")
+		if limited {
+			require.Equal(t, []string{"refuse-model"}, call.called)
+			require.Contains(t, string(call.body), `"stop_reason":"refusal"`)
+			require.Equal(t, headers.FinishReasonRefusal, call.header.Get(headers.VSRFinishReason))
+		} else {
+			require.Equal(t, []string{"refuse-model", "chat-only"}, call.called)
+		}
 	}
 }
 

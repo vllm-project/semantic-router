@@ -7,10 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
@@ -47,6 +49,17 @@ func withRefusalText(settings string) func(string) string {
 			"      - name: block\n", decisions.String()+"      - name: block\n",
 		).Replace(cfg)
 	}
+}
+
+// heldByGuard are the settings of a decision whose response_guard reads each
+// streamed answer before the client gets any of it, and blocks the answer to a
+// question that says WITHHOLD (withWithheldAnswers).
+const heldByGuard = "        plugins: [{type: response_guard, configuration: {hold_stream: true, rules: [{when: {type: keyword, name: withhold}, action: block}]}}]\n"
+
+// withWithheldAnswers adds the keyword heldByGuard blocks an answer for.
+func withWithheldAnswers(cfg string) string {
+	return strings.Replace(cfg, "        - {name: blockme, ", `        - {name: withhold, operator: OR, keywords: ["WITHHOLD"], case_sensitive: true}
+        - {name: blockme, `, 1)
 }
 
 const refusalText = "I cannot help with that."
@@ -135,6 +148,92 @@ func TestAStreamThatOnlyRefusesHandsTheNextTurnOn(t *testing.T) {
 	next := send(history)
 	require.Equal(t, []string{"chat-only"}, next.called, "the next turn stayed with the vendor that refused")
 	require.Equal(t, refusalSwitchReason, next.record.RouteDiagnostics.SessionReason)
+}
+
+// A refused stream that a response_guard held and let through is recorded as
+// one the client reads as it is sent, once: by Replay, by the metric and, as
+// the response starts only then, by its header.
+func TestAHeldStreamsRefusalIsRecordedOnce(t *testing.T) {
+	for question, model := range map[string]string{
+		"REFUSETEXTCHAT": "refuse-text-chat", "REFUSETEXTRESPONSES": "refuse-text-responses",
+	} {
+		t.Run(model, func(t *testing.T) {
+			eachDeployment(t, func(t *testing.T, h *servedModelHarness) {
+				passed, logs := metrics.ProviderRefusals.WithLabelValues(model, refusalPassed), observeRouterEvents(t)
+				before := testutil.ToFloat64(passed)
+				call := h.send(t, "/v1/chat/completions", streamedQuestion(question+" explain the check"))
+				require.Equal(t, http.StatusOK, call.status)
+				require.Contains(t, string(call.body), refusalText)
+				require.Equal(t, terminalReasonProviderRefusal, call.record.TerminalReason)
+				require.InDelta(t, 1, testutil.ToFloat64(passed)-before, 0)
+				require.Equal(t, headers.FinishReasonRefusal, call.header.Get(headers.VSRFinishReason))
+				logged := logs.FilterMessage("provider_refusal").All()
+				require.Len(t, logged, 1)
+				require.Equal(t, false, logged[0].ContextMap()["after_content"], "the client had none of the answer")
+			}, withRefusalText(heldByGuard), withWithheldAnswers)
+		})
+	}
+}
+
+// Under switch_vendor, a refused stream that a response_guard let through sends
+// the instruction's next turn to another vendor: one that refused in words or
+// stopped content_filter, the routed model's or a fallback candidate's.
+func TestAHeldStreamsRefusalHandsTheNextTurnOn(t *testing.T) {
+	settings := switchVendor + heldByGuard
+	words, filter := withRefusalText(settings), withRefusedFallback("{model: refuse-late-msg}, {model: other-chat}", settings)
+	chain := withRefusedFallback("{model: fail-msg}, {model: refuse-late-msg}, {model: other-chat}", settings)
+	for _, test := range []struct {
+		name, path, question string
+		config               func(string) string
+		envoy                bool
+		called               []string
+	}{
+		{"in words", "/v1/chat/completions", "REFUSETEXTCHAT", words, false, []string{"refuse-text-chat-model"}},
+		{"in words, behind Envoy", "/v1/chat/completions", "REFUSETEXTCHAT", words, true, []string{"refuse-text-chat-model"}},
+		{"content_filter", "/v1/messages", "REFUSEDFALLBACK", filter, false, []string{"refuse-late-model"}},
+		{"content_filter, behind Envoy", "/v1/messages", "REFUSEDFALLBACK", filter, true, []string{"refuse-late-model"}},
+		{"a fallback candidate's", "/v1/messages", "REFUSEDFALLBACK", chain, false, []string{"fail-model", "refuse-late-model"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resetCompactionContinuityForTesting()
+			t.Cleanup(resetCompactionContinuityForTesting)
+			resetHeldFailoversForTesting()
+			t.Cleanup(resetHeldFailoversForTesting)
+			h, session := newServedModelHarness(t, test.config, withWithheldAnswers, withConversationHold), newSession()
+			if test.envoy {
+				behindEnvoy(h)
+			}
+			history := []map[string]any{agentUserText(test.question + " write the check")}
+			refused := h.send(t, test.path, messagesBody(t, true, history...), session)
+			require.Equal(t, test.called, refused.called)
+			require.Equal(t, terminalReasonProviderRefusal, refused.record.TerminalReason)
+
+			history = append(history, agentAssistantText("Here is how"), agentUserText(claudeCodeRefusalNote))
+			next := h.send(t, test.path, messagesBody(t, true, history...), session)
+			require.Equal(t, []string{"chat-only"}, next.called, "the next turn stayed with the vendor that refused")
+			require.Equal(t, refusalSwitchReason, next.record.RouteDiagnostics.SessionReason)
+		})
+	}
+}
+
+// The client of a refused stream that its response_guard blocks gets the
+// guard's answer, not the refusal: nothing names a refusal, and the session
+// stays with the vendor.
+func TestARefusalTheGuardBlocksIsNotRecorded(t *testing.T) {
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	eachDeployment(t, func(t *testing.T, h *servedModelHarness) {
+		session := newSession()
+		history := []map[string]any{agentUserText("REFUSETEXTCHAT WITHHOLD write the check")}
+		blocked := h.send(t, "/v1/chat/completions", messagesBody(t, true, history...), session)
+		require.NotContains(t, string(blocked.body), refusalText)
+		require.Empty(t, blocked.header.Get(headers.VSRFinishReason))
+		require.Equal(t, replayTerminalRejected, blocked.record.TerminalReason)
+
+		history = append(history, agentAssistantText("Response blocked"), agentUserText(claudeCodeRefusalNote))
+		next := h.send(t, "/v1/chat/completions", messagesBody(t, true, history...), session)
+		require.Equal(t, []string{"refuse-text-chat-model"}, next.called)
+	}, withRefusalText(switchVendor+heldByGuard), withWithheldAnswers, withConversationHold)
 }
 
 // A stream that breaks off in a refusal may have had more to say: Replay names

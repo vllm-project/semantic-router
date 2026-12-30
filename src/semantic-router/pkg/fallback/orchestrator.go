@@ -320,6 +320,19 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 	return -1, ErrNoEligibleCandidates
 }
 
+// ReleaseUncalled gives the circuit breaker back the half-open probe it
+// admitted exec's selected candidate as, once the chain has dropped that
+// candidate before its call.
+func (o *Orchestrator) ReleaseUncalled(exec *ExecutionRecord) {
+	if o == nil || exec == nil {
+		return
+	}
+	for backend, token := range exec.circuitTokens {
+		o.circuitBreaker.ReleaseToken(backend, token)
+	}
+	exec.circuitTokens = nil
+}
+
 // CorrelateExecution ensures request identity continuity, assigns attempt IDs and ordinals,
 // and calculates non-duplicated token accounting summaries across all attempts.
 func CorrelateExecution(exec *ExecutionRecord) *ExecutionRecord {
