@@ -156,9 +156,6 @@ func (f *sessionFallback) withoutRefusedThinking(outcome routing.Outcome) *routi
 		"request_id": ctx.RequestID, "model": f.model(), "blocks": len(signatures), "changed": refusal.changed,
 		"refused_after_ms": outcome.Duration.Milliseconds(),
 	})
-	if ctx.sentPrompt != nil {
-		ctx.sentPrompt.body, ctx.sentPrompt.at = body, time.Now()
-	}
 	again := *outcome.Call
 	again.Request.Body = body
 	return &again
