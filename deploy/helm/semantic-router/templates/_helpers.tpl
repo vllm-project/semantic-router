@@ -219,6 +219,20 @@ Get the Router data directory PVC name
 {{- end }}
 
 {{/*
+"true" when extraVolumeMounts supplies the Router's model directory, which then
+replaces the chart's model volume.
+*/}}
+{{- define "semantic-router.customModelsMount" -}}
+{{- $custom := false -}}
+{{- range .Values.extraVolumeMounts -}}
+{{- if eq (trimSuffix "/" (.mountPath | default "")) "/app/models" -}}
+{{- $custom = true -}}
+{{- end -}}
+{{- end -}}
+{{- $custom -}}
+{{- end }}
+
+{{/*
 "true" when extraVolumeMounts supplies the Router's data directory, which then
 replaces the chart's data volume.
 */}}

@@ -179,9 +179,11 @@ with it
 ([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-zentorch-d3-bf16.md)). If a CPU's
 BF16 answers fail its golden check there (they differ from its class's
 reference, or two runs differ), `auto` loads the model again in FP32, and the
-model card's `reason` says which. That load is placed at the FP32 size, about
-twice the BF16 weights, so on these CPUs `--memory-budget` has to fit FP32 for
-the model to serve after a failed BF16 check.
+model card's `reason` says which. FP32 weights take about twice the memory of
+the BF16 ones. Where they don't fit the free memory or `--memory-budget`, the
+runtime keeps the BF16 weights and widens them as it computes: the same
+answers, a little slower
+([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-bf16-held-fp32.md)).
 
 Another value holds every weight of the backbone in that dtype and computes in
 it, with the reference kernels. A value that names the `auto` precision is the

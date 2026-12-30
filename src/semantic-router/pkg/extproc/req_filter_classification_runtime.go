@@ -61,11 +61,12 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 		SkipCompressionSignals:   signalInput.skipCompressionSignals,
 		ConversationFacts:        signalInput.conversationFacts,
 		RequestFacts:             facts,
+		Choice:                   decisionChoice(ctx, candidates),
 	}
 	var signals *classification.SignalResults
 	var authzErr error
-	if signalInput.toolResultGuards != nil {
-		signals = classifier.EvaluateToolResultGuards(input, signalInput.toolResultGuards)
+	if signalInput.toolTurnSignals != nil {
+		signals = classifier.EvaluateToolTurnSignals(input, signalInput.toolTurnSignals)
 	} else {
 		signals, authzErr = classifier.EvaluateAllSignalsWithHeaders(input)
 	}
@@ -88,7 +89,7 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 
 	signalLatency := time.Since(signalStart).Milliseconds()
 	r.applySignalResultsToContext(ctx, signals)
-	ctx.routingSignalsRead = signalInput.toolResultGuards == nil
+	ctx.routingSignalsRead, ctx.toolTurnSignals = signalInput.toolTurnSignals == nil, signalInput.toolTurnSignals
 	ctx.ResponseStage = responseStageInput(signalInput)
 	ensureContextTokenCount(ctx, signalInput)
 	logSignalEvaluationResults(ctx, signalLatency, signals)
@@ -100,10 +101,28 @@ func (r *OpenAIRouter) evaluateSignalsForDecision(
 	return signals, nil
 }
 
-// responseStageInput is what the request gives its response-stage rules.
+// decisionChoice is what the request's signals are evaluated for, nil without
+// candidates.
+func decisionChoice(ctx *RequestContext, candidates []config.Decision) *classification.DecisionChoice {
+	if candidates == nil {
+		return nil
+	}
+	choice := &classification.DecisionChoice{Candidates: candidates}
+	if recipe := ctx.Routing.SelectedRecipe(); recipe != nil {
+		choice.NoReading = recipe.Profile.NoReading
+	}
+	if request := ctx.routingMemory; request != nil {
+		choice.Instruction, choice.SideCall = request.instruction != "", request.side
+	}
+	return choice
+}
+
+// responseStageInput is what the request gives its response-stage rules. The
+// answer goes on from the instruction and from what the harness wrote after it.
 func responseStageInput(signalInput signalEvaluationInput) classification.ResponseInput {
+	answered := append([]string{signalInput.currentUserText}, signalInput.requestFacts.RoutingInput.Harness...)
 	return classification.ResponseInput{
-		Request: signalInput.currentUserText, PriorUserMessages: signalInput.priorUserMessages,
+		Request: strings.Join(answered, "\n\n"), PriorUserMessages: signalInput.priorUserMessages,
 		Turns: signalInput.requestFacts.Turns, ToolResultTexts: signalInput.toolResultTexts,
 		ToolResultsIncomplete: signalInput.toolResultScanIncomplete,
 		Images:                signalInput.requestFacts.Images, Videos: signalInput.requestFacts.Videos,
@@ -116,16 +135,8 @@ func ensureContextTokenCount(ctx *RequestContext, signalInput signalEvaluationIn
 	}
 	text := contextTokenText(signalInput)
 	floor := signalInput.requestFacts.ContextTokenFloor
-	ctx.VSRContextHasNonText = ctx.VSRContextHasNonText ||
-		signalInput.requestFacts.ContextHasNonText
 	if text == "" && floor <= 0 {
 		return
-	}
-	if ctx.VSRContextTextBytes <= 0 {
-		ctx.VSRContextTextBytes = signalInput.requestFacts.ContextTextBytes
-		if ctx.VSRContextTextBytes <= 0 {
-			ctx.VSRContextTextBytes = len(text)
-		}
 	}
 	if ctx.VSRContextEquivalentBytes <= 0 {
 		ctx.VSRContextEquivalentBytes = signalInput.requestFacts.ContextEquivalentBytes

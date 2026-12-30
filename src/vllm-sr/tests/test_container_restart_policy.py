@@ -71,6 +71,9 @@ def _storage_start_environment(monkeypatch, commands):
     )
     monkeypatch.setattr(container_services, "_is_port_in_use", lambda _port: False)
     monkeypatch.setattr(
+        container_services, "_running_container_for_network_alias", lambda *_: None
+    )
+    monkeypatch.setattr(
         container_services,
         "_run_service_start",
         lambda cmd, _label: commands.append(cmd) or (0, "", ""),
