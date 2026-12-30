@@ -19,6 +19,16 @@
           "code": "unsupported_capability"
         }
       }
+    },
+    {
+      "name": "adaptive with the prefix check's behavior",
+      "outcome": {
+        "status": "error",
+        "error": {
+          "category": "unsupported_feature",
+          "code": "unsupported_capability"
+        }
+      }
     }
   ]
 }

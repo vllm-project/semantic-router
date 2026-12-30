@@ -96,13 +96,13 @@ func (r *OpenAIRouter) prepareLooperResponseWithEngine(resp *looper.Response, re
 			items: make(map[int]*semanticStreamItem),
 		}
 		frames, events, diagnostics, streamErr := stream.Push(codecBody)
-		reqCtx.ProtocolDiagnostics = append(reqCtx.ProtocolDiagnostics, diagnostics...)
+		appendReplyLosses(reqCtx, diagnostics)
 		state.observe(events)
 		for _, frame := range frames {
 			body = append(body, frame...)
 		}
 		finalFrames, finalEvents, finalDiagnostics, finalErr := stream.Finalize(streamErr)
-		reqCtx.ProtocolDiagnostics = append(reqCtx.ProtocolDiagnostics, finalDiagnostics...)
+		appendReplyLosses(reqCtx, finalDiagnostics)
 		state.observe(finalEvents)
 		for _, frame := range finalFrames {
 			body = append(body, frame...)

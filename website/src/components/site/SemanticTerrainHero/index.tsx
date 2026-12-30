@@ -50,7 +50,7 @@ export default function SemanticTerrainHero(): JSX.Element {
           <a className={duo.btnPrimary} href="https://app.vllm-sr.ai/#try" target="_blank" rel="noreferrer">
             <PixelIcon name="bolt" size={20} className={duo.btnIcon} />
             <Translate id="homepage.hero.primaryCta">
-              Try System Duo
+              Try Duo
             </Translate>
           </a>
           <Link className={duo.btnAlt} to="/docs/installation/">

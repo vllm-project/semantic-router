@@ -1,4 +1,4 @@
-"""The native Decision 3.0 path is bit-identical to Transformers 5.17 as the released d3 runtime drives it.
+"""Compare native Decision 3.0 with Transformers 5.17 as the released d3 runtime drives it.
 
 The reference is ``Qwen3_5Model`` with SDPA attention, the released runtime's
 noncausal full-attention hook (adapted from perplexity-ai/pplx-decider-v1.1-27b,
@@ -136,8 +136,15 @@ def test_text_passes_match_transformers(case):
         "Merge two sorted lists in Python and explain the cost. " * 3, QUESTIONS
     )
     short = model.plan("hi", {"q": {"type": "noul", "instructions": "Greeting?"}})
+    # Allow FP32 CPU text RoPE rounding only. Keep the BF16 reference exact.
+    atol = 1e-6 if reference.dtype == torch.float32 else 0.0
     for items in (plan.items, plan.items[:1], plan.items[1:], short.items):
-        assert model.run(items) == reference_probabilities(reference, package, items)
+        torch.testing.assert_close(
+            model.run(items),
+            reference_probabilities(reference, package, items),
+            rtol=0,
+            atol=atol,
+        )
 
 
 def test_image_passes_match_transformers(case, png_url):

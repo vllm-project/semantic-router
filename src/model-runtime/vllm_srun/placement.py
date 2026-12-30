@@ -36,7 +36,7 @@ def parse_device(value: str) -> tuple[str, int | None]:
     match = DEVICE.fullmatch(value.strip().lower())
     names = registry.names("accelerators")
     if not match or (match["kind"] != "auto" and match["kind"] not in names):
-        raise PlacementError(
+        raise UnsupportedDeviceError(
             f"--device must be auto or one of {', '.join(names)}, optionally with :N; got {value!r}"
         )
     index = match["index"]
@@ -64,19 +64,37 @@ def device_kind(device: str) -> str:
     return "cpu"
 
 
+def lands_on_cpu(device: str) -> bool:
+    """Whether ``device_kind`` is the CPU; a wrong device name lands nowhere."""
+    try:
+        return device_kind(device) == "cpu"
+    except UnsupportedDeviceError:
+        return False
+
+
 def check_device(model: str, device: str) -> None:
-    """Refuse a ``--device`` this host has no such device for, before the model is resolved."""
+    """Refuse a ``--device`` this host has no such device for, before the model is resolved.
+
+    A wrong name, or an index the accelerator does not have, is final
+    (``UnsupportedDeviceError``). An accelerator that is not available, or lists
+    no device yet, may still be starting, so it is retried; except CUDA, whose
+    first device count PyTorch keeps until the process exits.
+    """
     kind, index = parse_device(device)
     if kind == "auto":
         return
+    refused = f"no device can serve {model}: {kind}"
+    absent = UnsupportedDeviceError if kind == "cuda" else PlacementError
     accelerator = registry.instantiate("accelerators", kind)
     if not accelerator.available():
-        reason = f"{kind}: not available on this host"
-    elif index is not None and all(d.index != index for d in accelerator.devices()):
-        reason = f"{kind}: no device {index}"
-    else:
+        raise absent(f"{refused}: not available on this host")
+    if index is None:
         return
-    raise PlacementError(f"no device can serve {model}: {reason}")
+    devices = accelerator.devices()
+    if any(d.index == index for d in devices):
+        return
+    error = UnsupportedDeviceError if devices else absent
+    raise error(f"{refused}: no device {index}")
 
 
 def resident_dtype(spec: ModelSpec, accelerator: str) -> str:

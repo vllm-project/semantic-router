@@ -1,61 +1,59 @@
-// The recipe diagram: an agent's turns -> the recipe's decisions, grouped by role -> the step each
-// starts on (a level or a pool) or the session move it makes. Widths are the recipe's example
-// prompts (probes.yaml), each on the decision it's written for, so no width stands for traffic.
-// Pure, so the static HTML and the client draw the same thing.
+// The map of a recipe: every kind of new task in the recipe's own examples, each led to the level or
+// pool it goes to, and what the next turns of a session do. Pure, so the static HTML and the client
+// draw the same thing.
 import { GROUPS, MOVES, groupOf, ruleText } from "./rules.js";
 
-// recipe: the page's recipe (decisions with rules, moves and prompt counts); setup: compose.py's
+// What a session move is called, the ones that climb first.
+export const MOVE_TITLES = [
+  { id: "up", title: "One step up" },
+  { id: "keep", title: "The same model" },
+  { id: "next_model", title: "Another model" },
+  { id: "down", title: "One step down" },
+];
+
+// recipe: the page's recipe (decisions with rules, moves and an example each); setup: compose.py's
 // setup() for one style; levels: the taxonomy's levels, cheapest first.
-export function diagramModel(recipe, setup, levels) {
+export function mapModel(recipe, setup, levels) {
   const bySetup = Object.fromEntries((setup?.decisions || []).map((d) => [d.name, d]));
   const decisions = recipe.decisions.map((d) => {
     const s = bySetup[d.name] || {};
     const binding = s.binding || recipe.bindings?.[d.name] || {};
     const step = (s.steps || [])[0] || null;
-    let target;
-    if (binding.ladder) target = "moves";
-    else if (binding.pool) target = `pool:${binding.pool}`;
-    else if (step?.level || binding.start) target = `level:${step?.level || binding.start}`;
-    else target = "answers";
+    const level = step?.level || binding.start;
     return {
       name: d.name,
       description: d.description,
+      example: d.example || d.description,
       group: d.group || groupOf(d),
       rule: d.rule || ruleText(d.rules, recipe.signals),
       move: d.move || null,
-      prompts: d.prompts || 0,
-      target,
+      target: d.move || binding.ladder ? null : binding.pool ? `pool:${binding.pool}` : level ? `level:${level}` : null,
       effort: step?.effort || binding.effort || null,
       models: step?.recommended || [],
     };
   });
 
-  // A recipe without probes is drawn at structural widths: one unit per decision.
-  const total = decisions.reduce((n, d) => n + d.prompts, 0);
-  for (const d of decisions) d.w = total ? Math.max(d.prompts, 0.5) : 1;
-
-  const groups = GROUPS.map((g) => ({ ...g, decisions: decisions.filter((d) => d.group === g.id) }))
-    .filter((g) => g.decisions.length);
-
-  const used = new Set(decisions.map((d) => d.target));
-  const levelTitle = Object.fromEntries(levels.map((l) => [l.id, l.title]));
-  // A level no decision starts on is drawn when the ladder climbs through it (session moves reach it).
-  const onLadder = new Set((recipe.ladder || []).map((s) => String(s.model).split(".")[0]));
+  const used = new Set(decisions.map((d) => d.target).filter(Boolean));
+  const modelsOf = (id) => (id.startsWith("pool:") ? setup?.pools?.[id.slice(5)] : setup?.levels?.[id.slice(6)]) || [];
+  // A pool is drawn in the color of the level that starts with its first model, but for a pool of
+  // models that see pictures.
+  const colorOf = (id) => (id.startsWith("level:") ? id.slice(6)
+    : id === "pool:vision" ? "vision" : recipe.levels.find((l) => (setup?.levels?.[l] || [])[0] === modelsOf(id)[0]) || recipe.levels[0]);
   const targets = [
-    ...[...recipe.levels].reverse().filter((id) => used.has(`level:${id}`) || onLadder.has(id)).map((id) => ({
-      id: `level:${id}`, kind: "level", level: id, title: levelTitle[id] || id, models: setup?.levels?.[id] || [],
-    })),
-    ...[...used].filter((t) => t.startsWith("pool:")).map((id) => ({
-      id, kind: "pool", title: `${poolTitle(id.slice(5))} pool`, models: setup?.pools?.[id.slice(5)] || [],
-    })),
-    ...(used.has("moves") ? [{ id: "moves", kind: "moves", title: "Session's step", models: [] }] : []),
-    ...(used.has("answers") ? [{ id: "answers", kind: "answers", title: "Answers itself", models: [] }] : []),
-  ].map((t) => {
-    const into = decisions.filter((d) => d.target === t.id);
-    return { ...t, value: into.reduce((n, d) => n + d.w, 0), prompts: into.reduce((n, d) => n + d.prompts, 0), decisions: into.length };
-  });
+    ...[...recipe.levels].reverse().map((id) => `level:${id}`).filter((id) => used.has(id)),
+    ...[...used].filter((id) => id.startsWith("pool:")).sort((a, b) => Number(a === "pool:vision") - Number(b === "pool:vision")),
+  ].map((id) => ({
+    id, color: colorOf(id), models: modelsOf(id),
+    title: id.startsWith("pool:") ? poolTitle(id.slice(5)) : levels.find((l) => l.id === id.slice(6))?.title || id.slice(6),
+  }));
 
-  return { total, weighting: total ? "probes" : "structure", groups, targets, decisions };
+  // Pictures last, so their way to the vision models crosses no other.
+  const place = (d) => targets.findIndex((t) => t.id === d.target);
+  const groups = [...GROUPS.filter((g) => g.id !== "pictures"), ...GROUPS.filter((g) => g.id === "pictures")]
+    .map((g) => ({ ...g, decisions: decisions.filter((d) => d.group === g.id && d.target).sort((a, b) => place(a) - place(b)) }))
+    .filter((g) => g.decisions.length);
+  const moves = MOVE_TITLES.map((m) => ({ ...m, decisions: decisions.filter((d) => d.move === m.id) })).filter((m) => m.decisions.length);
+  return { decisions, groups, targets, moves };
 }
 
 function poolTitle(id) {
@@ -65,69 +63,48 @@ function poolTitle(id) {
 
 export function stepText(d, title = (id) => id) {
   if (d.move) return MOVES[d.move] ? `Moves to ${MOVES[d.move]}` : `Moves ${d.move}`;
-  if (d.target === "answers") return "Answers without a model";
-  const where = d.target.startsWith("pool:") ? `${poolTitle(d.target.slice(5))} pool` : `${title(d.target.slice(6))}${d.effort ? `, ${d.effort} effort` : ""}`;
-  return where;
+  if (!d.target) return "Answers without a model";
+  return d.target.startsWith("pool:") ? poolTitle(d.target.slice(5)) : `${title(d.target.slice(6))}${d.effort ? `, ${d.effort} effort` : ""}`;
 }
 
-const band = (x0, y0t, y0b, x1, y1t, y1b) => {
-  const xm = (x0 + x1) / 2;
-  return `M${x0},${y0t}C${xm},${y0t} ${xm},${y1t} ${x1},${y1t}L${x1},${y1b}C${xm},${y1b} ${xm},${y0b} ${x0},${y0b}Z`;
+export const GEOMETRY = { width: 300, row: 46, groupGap: 22, strand: 14, slot: 66, flat: 26 };
+
+const strand = (y0, y1, g) => {
+  const [a, b] = [g.flat, g.width - g.flat];
+  const mid = (a + b) / 2;
+  const edge = (o) => `M0,${y0 + o}L${a},${y0 + o}C${mid},${y0 + o} ${mid},${y1 + o} ${b},${y1 + o}L${g.width},${y1 + o}`;
+  const back = (o) => `L${g.width},${y1 + o}L${b},${y1 + o}C${mid},${y1 + o} ${mid},${y0 + o} ${a},${y0 + o}L0,${y0 + o}Z`;
+  return { line: edge(0), body: edge(-g.strand / 2) + back(g.strand / 2) };
 };
 
-// slot: the least height a node takes in its column, so two-line labels never touch.
-export const GEOMETRY = { width: 1000, bar: 12, left: 150, middle: 460, right: 790, unit: 12, groupGap: 12, decisionGap: 2, targetGap: 10, emptyTarget: 6, slot: 30, pad: 8 };
-
-export function layoutDiagram(model, g = GEOMETRY) {
-  const u = g.unit;
-  // Middle column: groups with their decisions, top to bottom, each centered in its slot.
-  let y = g.pad;
-  const decisions = {};
-  const groups = model.groups.map((grp, gi) => {
+// Rows of one height with a gap between the kinds; the targets spread over the same height, each as
+// thick as the strands that end there, in the rows' order.
+export function layoutMap(model, g = GEOMETRY) {
+  let y = 0;
+  const rows = [];
+  model.groups.forEach((group, gi) => {
     if (gi) y += g.groupGap;
-    const h = grp.decisions.reduce((n, d) => n + d.w * u, 0) + g.decisionGap * (grp.decisions.length - 1);
-    const top = y + Math.max(g.slot - h, 0) / 2;
-    let dy = top;
-    grp.decisions.forEach((d, di) => {
-      if (di) dy += g.decisionGap;
-      const dh = d.w * u;
-      decisions[d.name] = { ...d, x: g.middle, y: dy, h: dh };
-      dy += dh;
+    group.decisions.forEach((d, di) => {
+      rows.push({ ...d, groupTitle: di ? null : group.title, y: y + g.row / 2 });
+      y += g.row;
     });
-    y += Math.max(h, g.slot);
-    return { ...grp, y: top, h };
   });
-  const middleHeight = y;
-
-  // Right column: the steps, each as tall as the prompts that land there.
-  y = g.pad;
-  const targets = model.targets.map((t, ti) => {
-    if (ti) y += g.targetGap;
-    const h = t.value ? t.value * u : g.emptyTarget;
-    const out = { ...t, x: g.right, y: y + Math.max(g.slot - h, 0) / 2, h, empty: !t.value };
-    y += Math.max(h, g.slot);
+  const height = y;
+  const count = (t) => rows.filter((r) => r.target === t.id).length;
+  const slots = model.targets.map((t) => Math.max(count(t) * g.strand, g.slot));
+  const gap = Math.max(height - slots.reduce((n, s) => n + s, 0), 0) / Math.max(model.targets.length, 1);
+  let ty = gap / 2;
+  const targets = model.targets.map((t, i) => {
+    const out = { ...t, y: ty + slots[i] / 2, h: count(t) * g.strand };
+    ty += slots[i] + gap;
     return out;
   });
-  const rightHeight = y;
-  const height = Math.max(middleHeight, rightHeight) + g.pad;
-
-  // Left column: one bar, centered, split in the middle column's order.
-  const order = groups.flatMap((grp) => grp.decisions.map((d) => decisions[d.name]));
-  const leftH = order.reduce((n, d) => n + d.h, 0);
-  const left = { x: g.left, y: (height - leftH) / 2, h: leftH };
-
-  const links = [];
-  let ly = left.y;
-  const filled = Object.fromEntries(targets.map((t) => [t.id, t.y]));
-  for (const d of order) {
-    links.push({ id: `in:${d.name}`, decision: d.name, group: d.group, d: band(left.x + g.bar, ly, ly + d.h, d.x, d.y, d.y + d.h) });
-    ly += d.h;
-    const t = targets.find((x) => x.id === d.target);
-    if (t && !t.empty) {
-      const ty = filled[t.id];
-      links.push({ id: `out:${d.name}`, decision: d.name, group: d.group, target: t.id, d: band(d.x + g.bar, d.y, d.y + d.h, t.x, ty, ty + d.h) });
-      filled[t.id] = ty + d.h;
-    }
-  }
-  return { width: g.width, height, bar: g.bar, left, groups, decisions: order, targets, links };
+  const filled = Object.fromEntries(targets.map((t) => [t.id, t.y - t.h / 2 + g.strand / 2]));
+  const strands = rows.map((r) => {
+    const t = targets.find((x) => x.id === r.target);
+    const to = filled[t.id];
+    filled[t.id] += g.strand;
+    return { name: r.name, target: t.id, color: t.color, rise: Math.abs(to - r.y), ...strand(r.y, to, g) };
+  });
+  return { width: g.width, height, rows, targets, strands };
 }
