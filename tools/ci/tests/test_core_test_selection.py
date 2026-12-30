@@ -488,6 +488,39 @@ class CoreTestSelectionTest(unittest.TestCase):
                 {"pkg/x": {"TestA"}}, {}, {}, {}, {"pkg/x": {"TestGone"}}
             )
 
+    def test_a_filtered_package_names_the_tests_it_runs(self):
+        # The names of the others would be too long for one argument.
+        extproc = f"{PREFIX}/pkg/extproc"
+        names = {"TestScan"} | {f"TestSlow{n:0100d}" for n in range(2000)}
+
+        def run_go(args, *_):
+            if "-list" in args:
+                return [{"Package": extproc, "Output": f"{n}\n"} for n in names]
+            return [{"Package": extproc, "Test": "TestScan", "Action": "pass"}]
+
+        with (
+            mock.patch.object(
+                runner,
+                "unit_exclusions",
+                return_value=({}, {"ginkgo_excluded_labels": []}),
+            ),
+            mock.patch.object(runner, "ginkgo_suites", return_value={}),
+            mock.patch.object(runner, "race_inventory", return_value={}),
+            mock.patch.object(runner, "execute_tool_units", return_value=([], [])),
+            mock.patch.object(runner, "run_go", side_effect=run_go) as go,
+        ):
+            result = runner.execute_selected_unit(
+                self.tmp_path,
+                {},
+                {
+                    "mode": "enforced",
+                    "selected_packages": [extproc],
+                    "test_filters": {extproc: ["TestScan"]},
+                },
+            )
+        assert go.call_args.args[0] == ["-run", "^(TestScan)$", extproc]
+        assert result["expected_cases"] == [f"{extproc}/TestScan"]
+
     def test_a_failure_the_filter_left_out_is_reported(self):
         log = self.tmp_path / "unit.jsonl"
         log.write_text(

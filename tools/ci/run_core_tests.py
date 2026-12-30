@@ -348,6 +348,19 @@ def batch_ordinary_unit_groups(
     }
 
 
+def name_flags(skipped: tuple[str, ...], collected: set[str]) -> list[str]:
+    """Name the tests to skip or the tests to run, whichever are fewer.
+
+    A package that runs one of its thousands of tests would skip the others by
+    name, and Linux starts no command with an argument of 128 KiB.
+    """
+    if not skipped:
+        return []
+    run = collected - set(skipped)
+    flag, names = ("-run", run) if len(run) < len(skipped) else ("-skip", skipped)
+    return [flag, "^(" + "|".join(map(re.escape, sorted(names))) + ")$"]
+
+
 def collected_go_inventory(events: list[dict]) -> dict[str, set[str]]:
     inventory: dict[str, set[str]] = {}
     for event in events:
@@ -481,16 +494,12 @@ def execute_selected_unit(output: Path, env: dict[str, str], selection: dict) ->
     groups, expected = unit_groups(inventory, excluded, suites, race_required, filters)
     groups = batch_ordinary_unit_groups(groups, inventory)
     for index, ((skipped, race), packages) in enumerate(groups.items()):
-        skip = (
-            ["-skip", "^(" + "|".join(map(re.escape, skipped)) + ")$"]
-            if skipped
-            else []
-        )
         if race:
             selected = set().union(*(race_required[package] for package in packages))
             flags = ["-race", "-run", "^(" + "|".join(sorted(selected)) + ")$"]
         else:
-            flags = skip
+            collected = set().union(*(inventory[package] for package in packages))
+            flags = name_flags(skipped, collected)
         events = run_go(
             [*flags, *packages],
             output / f"unit-{index}.jsonl",
