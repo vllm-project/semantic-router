@@ -12,6 +12,16 @@ func ProjectResponsesReasoning(request Request, target WireFormat, openAIHosted 
 			Field: field, Action: DiagnosticDropped, Reason: reason,
 		})
 	}
+	mayBeLeftOut := func(part Content) bool {
+		switch {
+		case part.Kind != ContentReasoning:
+			return false
+		case IsResponsesReasoning(part.ReasoningDetail):
+			return !openAIHosted
+		default:
+			return openAIHosted && part.ReasoningDetail == nil && part.Signature == ""
+		}
+	}
 	withheld := false
 	if request.IncludeEncryptedReasoning && !openAIHosted {
 		request.IncludeEncryptedReasoning = false
@@ -20,6 +30,10 @@ func ProjectResponsesReasoning(request Request, target WireFormat, openAIHosted 
 	}
 	messages := make([]Message, 0, len(request.Messages))
 	for _, message := range request.Messages {
+		if !slices.ContainsFunc(message.Content, mayBeLeftOut) {
+			messages = append(messages, message)
+			continue
+		}
 		content := make([]Content, 0, len(message.Content))
 		for at := 0; at < len(message.Content); {
 			block := message.Content[at]

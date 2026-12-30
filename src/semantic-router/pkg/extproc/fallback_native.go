@@ -279,7 +279,7 @@ func (f *sessionFallback) prepare(
 	}
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
-	call.Started = s.candidateStarted(candidate)
+	s.readCandidate(call, candidate)
 	candidate.trackInflight(ctx)
 	f.current, f.sent, f.leftOut = candidate, now, false
 	return routing.FallbackStep{Call: call}, prepared, nil

@@ -82,7 +82,7 @@
             {
               "data": {
                 "code": "stream_incomplete",
-                "message": "upstream stream ended before completion",
+                "message": "The upstream stream ended before completion. You can retry your request.",
                 "param": null,
                 "sequence_number": 3,
                 "type": "error"
