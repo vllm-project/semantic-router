@@ -348,7 +348,7 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 		return protocolError
 	}
 	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete",
-		"the model's stream ended before the answer was complete", streamErr)
+		"The model's stream ended before the answer was complete. You can retry your request.", streamErr)
 }
 
 // heldStreamFailureReason is why the record of a held stream that ended
