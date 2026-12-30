@@ -10,6 +10,7 @@
   ignore = 'if [ "$CONTEXT" = "production" ] && [ "$BRANCH" = "main" ]; then exit 1; else exit 0; fi'
   command = "make docs-build"
   publish = "website/build"
+  edge_functions = "website/netlify/edge-functions"
 
 [build.environment]
   NODE_VERSION = "22"
