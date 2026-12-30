@@ -69,6 +69,28 @@ def test_row_sums_before_bias_and_routes_only_selected_rows():
         assert torch.equal(routed, torch.tensor([[7536.0], [7542.0]]))
 
 
+@pytest.mark.parametrize("dtype,large", [(torch.float32, 1024), (torch.float64, 2**25)])
+def test_row_and_adapter_keep_the_residual_until_after_sum(dtype, large):
+    # The +1 disappears in a BF16 partial at 1024, and even in FP32 at 2**25.
+    weight = torch.tensor([[large, 1, -large, 0]], dtype=torch.bfloat16)
+
+    def run(group):
+        local = weight.chunk(2, dim=-1)[group.rank]
+        row = RowParallelLinear(_linear(local), group, "down")
+        row.sum_dtype = dtype
+        route = Route()
+        layer = RoutedRowLinear(row, route, 0)
+        layer.add("extra", local.float(), torch.ones(1, 1), 1.0)
+        with route.on({"extra": torch.tensor([1])}, 2):
+            result = layer(weight.new_ones(2, 2))
+        assert group.calls == ["down", "down.lora.extra"]
+        return result
+
+    for result in simulate(2, run):
+        assert result.dtype == torch.bfloat16
+        assert torch.equal(result, weight.new_tensor([[1], [2]]))
+
+
 @pytest.mark.parametrize("autocast", [False, True])
 def test_low_rank_sum_keeps_fp32_and_uses_agreed_order(autocast):
     def run(group):

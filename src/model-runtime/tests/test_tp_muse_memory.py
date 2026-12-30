@@ -53,6 +53,14 @@ def test_workspace_follows_local_shapes_and_largest_attention_call(local):
     assert ws.score_area(MuseInput((), blocks, 16)) == 8 * (16 + 8)
 
 
+def test_row_cast_budget_covers_the_largest_local_product(local):
+    ws = local.workspace
+    assert ws.row_cast_bytes(8, 4) == (64 * 48 + 8 * 48) * 4
+    assert ws.row_cast_bytes(8, 8) == (64 * 48 + 8 * (48 + 2 * 64)) * 8
+    wide = replace(ws, adapter_rank=96)
+    assert wide.row_cast_bytes(8, 8) == (96 * 64 + 8 * (48 + 2 * 96)) * 8
+
+
 def _step(data, access):
     return RankStep(
         1,

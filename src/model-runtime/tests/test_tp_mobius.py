@@ -1,4 +1,4 @@
-"""End-to-end text check against the ordinary single-device runtime."""
+"""End-to-end text checks against a full-width model, including native NPU."""
 
 import asyncio
 import os
@@ -27,6 +27,10 @@ from .test_mobius_extensions import QUESTIONS, ROLES, SPAN_QUESTIONS, SPAN_STATE
 CORE = {"state": SPAN_STATE, "questions": {"topic": QUESTIONS["topic"]}}
 MIXED = {"state": STATE, "roles": ROLES, "questions": QUESTIONS}
 SPAN = {"state": SPAN_STATE, "questions": SPAN_QUESTIONS}
+REPEATED_SPAN = {
+    "state": SPAN_STATE,
+    "questions": {f"who{i}": SPAN_QUESTIONS["who"] for i in range(3)},
+}
 
 
 def _call(runtime, body):
@@ -35,23 +39,23 @@ def _call(runtime, body):
     return {k: v for k, v in reply.items() if k not in ("model", "meta")}
 
 
-def _close(actual, expected):
+def _close(actual, expected, path=()):
     if isinstance(expected, dict):
-        assert actual.keys() == expected.keys()
+        assert actual.keys() == expected.keys(), path
         for key, value in expected.items():
             if key in ("usage", "thresholds"):
-                assert actual[key] == value
+                assert actual[key] == value, (*path, key)
             else:
-                _close(actual[key], value)
+                _close(actual[key], value, (*path, key))
     elif isinstance(expected, (list, tuple)):
-        for a, b in zip(actual, expected, strict=True):
-            _close(a, b)
+        for index, (a, b) in enumerate(zip(actual, expected, strict=True)):
+            _close(a, b, (*path, index))
     elif isinstance(expected, float):
         # Splitting the reduction can change which side of a BF16 rounding
         # boundary a row lands on. Labels, spans and usage remain exact.
-        assert actual == pytest.approx(expected, abs=0.02)
+        assert actual == pytest.approx(expected, abs=0.02), path
     else:
-        assert actual == expected
+        assert actual == expected, path
 
 
 @pytest.fixture(
@@ -96,11 +100,17 @@ def models(request, tmp_path_factory):
     direct = Runtime(config)
     direct.start(background=False)
     try:
-        expected = direct.lookup(None).answer_alone("decisions", CORE)
+        # Also check the replay request's decoded answer against the original
+        # single-device runtime before installing the CPU arithmetic oracle.
+        expected = [
+            (body, direct.lookup(None).answer_alone("decisions", body))
+            for body in (CORE, REPEATED_SPAN)
+        ]
 
         def verify(reference):
-            _close(reference("decisions", CORE), expected)
-            return GoldenResult("matched", 1, 1, "single-device-mobius")
+            for body, answer in expected:
+                _close(reference("decisions", body), answer)
+            return GoldenResult("matched", 2, 2, "single-device-mobius")
 
         def factory():
             package = MobiusFamily().verify(PackageRef(root))
@@ -116,6 +126,8 @@ def models(request, tmp_path_factory):
         group = Runtime(config, group_bindings={"fixture": factory})
         try:
             group.start(background=False)
+            if not npu:
+                _wide_reference(direct.lookup(None).model.engine_model.backbone)
             yield direct, group
         finally:
             assert not group.stop()
@@ -123,7 +135,7 @@ def models(request, tmp_path_factory):
         assert not direct.stop()
 
 
-@pytest.mark.parametrize("body", [CORE, MIXED, SPAN])
+@pytest.mark.parametrize("body", [CORE, MIXED, SPAN, REPEATED_SPAN])
 def test_text_answers_and_usage(models, body):
     direct, group = models
     expected = _call(direct, body)
@@ -144,24 +156,49 @@ def test_text_only_image_error_explains_the_execution_mode(models, png_url):
         assert reply["error"]["message"].endswith(reason)
 
 
+class _FullRow(torch.nn.Module):
+    """Independent, unsharded dot product with one final BF16 rounding."""
+
+    def __init__(self, base):
+        super().__init__()
+        assert base.bias is None and base.weight.dtype == torch.bfloat16
+        self.weight = base.weight
+
+    def forward(self, x):
+        return torch.nn.functional.linear(x.double(), self.weight.double()).to(x.dtype)
+
+
+def _wide_reference(backbone):
+    # CPU BF16 kernels can round a full-width dot differently across ISAs.
+    # Give the unsharded CPU oracle the same accumulator precision as Gloo,
+    # without sharing its slicing, route code, summation order or collectives.
+    # Startup above and all NPU checks use the unmodified native runtime.
+    for layer in backbone.layers:
+        for row in (layer.self_attn.o_proj, layer.mlp.down_proj):
+            row.base = _FullRow(row.base)
+            row.factors = {
+                k: (a.double(), b.double(), scale)
+                for k, (a, b, scale) in row.factors.items()
+            }
+
+
 def test_cached_text_replay(models, monkeypatch):
     direct, group = models
     executor = group.lookup(None).binding.executor
     model = executor.frontend
     original = direct.lookup(None).model
-    body = {
-        "state": SPAN_STATE,
-        "questions": {f"who{i}": SPAN_QUESTIONS["who"] for i in range(3)},
-    }
-    request = SurfaceRequest("decisions", body, None, False, 0.0)
+    request = SurfaceRequest("decisions", REPEATED_SPAN, None, False, 0.0)
     items = model.plan_surface("decisions", request).items
     assert len(items) >= 3
     expected = original.run(original.plan_surface("decisions", request).items)
-    monkeypatch.setattr(model, "limit", max(len(item.ids) for item in items))
     batch = BatchInput(items, False, 0, "text", False)
     control_args = SimpleNamespace(nested=False, wrap=lambda f: f)
+    whole = executor.run(batch, control_args)
+    _close(whole, expected)
+    monkeypatch.setattr(model, "limit", max(len(item.ids) for item in items))
     cached = executor.run(batch, control_args)
     _close(cached, expected)
+    _close(cached, whole)
     control = executor._control
     exchange = control._exchange
     steps, probes = [], []
@@ -187,6 +224,7 @@ def test_cached_text_replay(models, monkeypatch):
     # A replay includes the prefix in its matmuls. Its BF16 roundoff can
     # differ from a cache hit even though the logical rows are identical.
     _close(actual, cached)
+    _close(actual, expected)
     assert probes[0] == [(0,) if i == 1 else (1,) for i in range(len(probes[0]))]
     assert probes[-1] == [(1,)] * len(probes[0])
     assert steps[:2] == [(Access.SAVE, 1), (Access.SAVE, 2)]

@@ -71,22 +71,23 @@ class RowParallelLinear(nn.Module):
         self.bias = base.bias
         self.group = group
         self.tag = tag
-        self.fp32_sum = False
+        self.sum_dtype: torch.dtype | None = None
         self.wide_mm = False
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        if self.fp32_sum:
+        dtype = self.sum_dtype
+        if dtype is not None:
             # Rounding each partial to BF16 before a cancellation can erase
             # the full product. Round only after SUM and the single bias add.
             with torch.autocast(x.device.type, enabled=False):
                 partial = (
                     _wide_mm(x, self.weight)
                     if self.wide_mm
-                    else F.linear(x.float(), self.weight.float())
+                    else F.linear(x.to(dtype), self.weight.to(dtype))
                 )
                 full = self.group.all_reduce_sum(partial, tag=self.tag)
                 if self.bias is not None:
-                    full = full + self.bias.float()
+                    full = full + self.bias.to(dtype)
                 return full.to(x.dtype)
         partial = F.linear(x, self.weight)
         full = self.group.all_reduce_sum(partial, tag=self.tag)
@@ -142,10 +143,11 @@ class RoutedRowLinear(_DynamicLinear):
                 continue
             a, b, scale = factors
             selected = x.index_select(dim, rows)
-            partial = F.linear(selected.float(), a)
+            dtype = self.base.sum_dtype or a.dtype
+            partial = F.linear(selected.to(dtype), a.to(dtype))
             z = self.base.group.all_reduce_sum(
                 partial, tag=f"{self.base.tag}.lora.{name}"
             )
-            delta = (F.linear(z, b) * scale).to(y.dtype)
+            delta = (F.linear(z, b.to(dtype)) * scale).to(y.dtype)
             y = y.index_add(dim, rows, delta)
         return y
