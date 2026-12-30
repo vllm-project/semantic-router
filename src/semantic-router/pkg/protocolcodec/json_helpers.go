@@ -908,8 +908,16 @@ func decodeDataURL(raw string) (mediaType, data string, ok bool) {
 	return mediaType, data, true
 }
 
+// appendRawJSON appends a value that was kept as it was written.
+func appendRawJSON(out []byte, raw json.RawMessage) ([]byte, error) {
+	if appended, ok := wirejson.AppendCompact(out, raw); ok {
+		return appended, nil
+	}
+	return nil, fmt.Errorf("a value kept as it was written is not JSON")
+}
+
 func marshalWire(value any) ([]byte, error) {
-	body, err := json.Marshal(value)
+	body, err := wirejson.Marshal(value)
 	if err != nil {
 		return nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "encode_wire", "wire response could not be encoded", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type anthropicContentBlockDecoder func(json.RawMessage, llmprotocol.Policy) (llmprotocol.Content, error)
@@ -737,7 +738,7 @@ func appendAnthropicTools(wire *anthropicRequestWire, tools []llmprotocol.Tool) 
 		return nil
 	}
 	var err error
-	wire.Tools, err = json.Marshal(encoded)
+	wire.Tools, err = wirejson.Marshal(encoded)
 	return err
 }
 
@@ -822,7 +823,7 @@ func encodeAnthropicContent(contents []llmprotocol.Content) (json.RawMessage, er
 		}
 		blocks = append(blocks, block)
 	}
-	return json.Marshal(blocks)
+	return wirejson.Marshal(blocks)
 }
 
 func encodeAnthropicContentBlock(content llmprotocol.Content) (anthropicContentWire, error) {

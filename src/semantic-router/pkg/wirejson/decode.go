@@ -303,8 +303,9 @@ func decodeSlice(r *reading, at, depth int, target reflect.Value) int {
 
 // structField is a member of a struct by its name.
 type structField struct {
-	name  string
-	index int
+	name                string
+	index               int
+	omitEmpty, omitZero bool
 }
 
 // structFields are the members of a struct type. ok is false for one whose members
@@ -328,7 +329,7 @@ func structFields(t reflect.Type) (fields []structField, ok bool) {
 			return nil, false
 		}
 		names[name] = true
-		fields = append(fields, structField{name: name, index: index})
+		fields = append(fields, structField{name: name, index: index, omitEmpty: options == "omitempty", omitZero: options == "omitzero"})
 	}
 	return fields, len(fields) <= 64
 }
