@@ -138,7 +138,7 @@ def test_gguf_readout_uses_output_type_and_code_order(tmp_path, monkeypatch):
     rows = gguf.readout(tmp_path, ids, 256, 2)
     assert rows.tolist() == tensor.data[ids].tolist()
     assert dequantize.call_args.args[1] == "Q6_K"
-    with pytest.raises(PackageError, match="output.weight"):
+    with pytest.raises(PackageError, match=r"output\.weight"):
         gguf.readout(tmp_path, ids, 256, 3)
 
 
