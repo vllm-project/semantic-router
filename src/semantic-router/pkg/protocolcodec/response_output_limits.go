@@ -32,11 +32,10 @@ func (engine *Engine) ValidateEncodedResponse(body []byte, streaming bool) error
 	return nil
 }
 
-// NewChatPublicStreamFilter shares this engine's configured frame limit, the
-// output limit of the request whose stream it filters and the configured JSON
-// depth.
+// NewChatPublicStreamFilter shares this engine's configured frame limit and
+// the output limit of the request whose stream it filters.
 func (engine *Engine) NewChatPublicStreamFilter(includeUsage bool) *ChatUsageStreamFilter {
-	filter := NewChatPublicStreamFilter(engine.policy.Limits.SSEFrameBytes, includeUsage, engine.policy.Limits.JSONDepth)
+	filter := NewChatPublicStreamFilter(engine.policy.Limits.SSEFrameBytes, includeUsage)
 	filter.outputLimit = engine.policy.RequestOutputLimit
 	return filter
 }

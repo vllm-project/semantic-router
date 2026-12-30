@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 func responsesIncludes(raw json.RawMessage, value string) bool {
@@ -19,7 +20,7 @@ func decodeResponsesEncryptedReasoning(item responsesItemWire, policy llmprotoco
 		return nil, nil
 	}
 	var data string
-	if err := json.Unmarshal(item.EncryptedContent, &data); err != nil {
+	if err := wirejson.Unmarshal(item.EncryptedContent, &data); err != nil {
 		return nil, responsesItemDecodeError(provider, "encrypted_content must be a string", err)
 	}
 	// Empty ciphertext carries no continuation state.

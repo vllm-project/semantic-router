@@ -33,7 +33,7 @@ global:
 | `--enable-shared-context`, `--no-enable-shared-context` | `enable_shared_context` | the model family's | Compute the shared state of a multi-question decision request once. |
 | `--max-model-len` | `max_model_len` | the package's limit | Most input tokens one question of a Decision model may have; lowers the package's limit ([below](#input-limit)). |
 | `--layer-yield-tokens` | not yet | `0` (off) | Lets a long forward pause between its layers so waiting short requests run first ([below](#layer-yields)). |
-| `--batch-invariant`, `--no-batch-invariant` | none yet (`vllm-srun` only) | off | Answer every row the same alone or in any batch: the kernels' invariant variants where the device has them, else each row alone. Needs `--dtype auto` and no shared context. |
+| `--batch-invariant`, `--no-batch-invariant` | `batch_invariant` | off | Answer every row the same alone or in any batch: the kernels' invariant variants where the device has them, else each row alone. Needs `--dtype auto` and no shared context. |
 
 ## Batching
 
@@ -179,9 +179,11 @@ with it
 ([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-zentorch-d3-bf16.md)). If a CPU's
 BF16 answers fail its golden check there (they differ from its class's
 reference, or two runs differ), `auto` loads the model again in FP32, and the
-model card's `reason` says which. That load is placed at the FP32 size, about
-twice the BF16 weights, so on these CPUs `--memory-budget` has to fit FP32 for
-the model to serve after a failed BF16 check.
+model card's `reason` says which. FP32 weights take about twice the memory of
+the BF16 ones. Where they don't fit the free memory or `--memory-budget`, the
+runtime keeps the BF16 weights and widens them as it computes: the same
+answers, a little slower
+([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-bf16-held-fp32.md)).
 
 Another value holds every weight of the backbone in that dtype and computes in
 it, with the reference kernels. A value that names the `auto` precision is the

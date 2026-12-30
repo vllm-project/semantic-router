@@ -479,8 +479,7 @@ def execute_selected_unit(output: Path, env: dict[str, str], selection: dict) ->
             p: names for p, names in race_required.items() if p in relative
         }
     groups, expected = unit_groups(inventory, excluded, suites, race_required, filters)
-    if not enforce:
-        groups = batch_ordinary_unit_groups(groups, inventory)
+    groups = batch_ordinary_unit_groups(groups, inventory)
     for index, ((skipped, race), packages) in enumerate(groups.items()):
         skip = (
             ["-skip", "^(" + "|".join(map(re.escape, skipped)) + ")$"]

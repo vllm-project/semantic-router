@@ -13,6 +13,10 @@
     {
       "name": "adaptive omitted",
       "patch": {"thinking": {"type": "adaptive", "display": "omitted"}}
+    },
+    {
+      "name": "adaptive with the prefix check's behavior",
+      "patch": {"thinking": {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}}
     }
   ]
 }

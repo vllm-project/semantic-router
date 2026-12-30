@@ -69,6 +69,13 @@ def engine_args_error(deployment: dict) -> str | None:
                 "max_model_len applies only to a managed worker, "
                 "not to an attached endpoint or replicas"
             )
+    invariant = deployment.get("batch_invariant")
+    if invariant is not None and not isinstance(invariant, bool):
+        return "batch_invariant must be a boolean"
+    if invariant and shared:
+        return "batch_invariant runs without enable_shared_context"
+    if invariant and dtype not in (None, "auto"):
+        return "batch_invariant runs at dtype auto only"
     return None
 
 

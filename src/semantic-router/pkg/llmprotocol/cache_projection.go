@@ -2,6 +2,20 @@ package llmprotocol
 
 import "fmt"
 
+// OmitCacheDirectives leaves the prompt-cache markers out of a request whose
+// backend is not known to read them. They belong to Anthropic's API: OpenAI and
+// Mistral refuse a request that has one. A marker is a hint and no part of the
+// prompt, so only the provider's cache could have used it. The caller must
+// surface the returned diagnostic.
+func OmitCacheDirectives(request Request, target WireFormat) (Request, Diagnostics) {
+	projected, dropped := withoutCacheDirectives(request)
+	if dropped == 0 {
+		return request, nil
+	}
+	return projected, cacheDroppedDiagnostics(request, target,
+		fmt.Sprintf("the backend is not known to read the client's %d prompt-cache markers", dropped))
+}
+
 // ProjectAnthropicCacheDirectives omits the Anthropic prompt-cache boundaries
 // a dispatch format cannot represent. Responses has no per-block cache
 // directive, so every boundary goes. Chat Completions keeps the boundaries on
@@ -27,6 +41,13 @@ func ProjectAnthropicCacheDirectives(request Request, target WireFormat) (Reques
 }
 
 func projectResponsesCacheDirectives(request Request) (Request, Diagnostics) {
+	projected, dropped := withoutCacheDirectives(request)
+	return projected, cacheDroppedDiagnostics(request, OpenAIResponsesV1,
+		fmt.Sprintf("Responses cannot represent %d Anthropic prompt-cache boundaries", dropped))
+}
+
+// withoutCacheDirectives is request without its markers, and how many it had.
+func withoutCacheDirectives(request Request) (Request, int) {
 	projected := request
 	dropped := 0
 	projected.Tools = append([]Tool(nil), request.Tools...)
@@ -45,8 +66,7 @@ func projectResponsesCacheDirectives(request Request) (Request, Diagnostics) {
 		projected.Messages[index].Content = contentWithoutCacheDirectives(request.Messages[index].Content, &dropped)
 	}
 	projected.Generation++ // The source envelope still contains cache_control.
-	return projected, cacheDroppedDiagnostics(OpenAIResponsesV1,
-		fmt.Sprintf("Responses cannot represent %d Anthropic prompt-cache boundaries", dropped))
+	return projected, dropped
 }
 
 func contentWithoutCacheDirectives(contents []Content, dropped *int) []Content {
@@ -89,7 +109,7 @@ func projectChatCacheDirectives(request Request) (Request, Diagnostics) {
 		projected.Messages[index].Content = contents
 	}
 	projected.Generation++ // The source envelope still contains cache_control.
-	return projected, cacheDroppedDiagnostics(OpenAIChatV1, fmt.Sprintf(
+	return projected, cacheDroppedDiagnostics(request, OpenAIChatV1, fmt.Sprintf(
 		"Chat Completions cannot represent %d Anthropic prompt-cache boundaries on tool calls, reasoning, refusals or empty tool results", dropped))
 }
 
@@ -109,9 +129,9 @@ func chatOmitsCacheDirective(content Content) bool {
 	}
 }
 
-func cacheDroppedDiagnostics(target WireFormat, reason string) Diagnostics {
+func cacheDroppedDiagnostics(request Request, target WireFormat, reason string) Diagnostics {
 	return Diagnostics{{
-		Source: AnthropicMessagesV1,
+		Source: request.Trusted.SourceFormat,
 		Target: target,
 		Field:  "cache_control",
 		Action: DiagnosticDropped,

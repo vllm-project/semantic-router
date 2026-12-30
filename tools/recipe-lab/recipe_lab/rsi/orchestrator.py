@@ -454,7 +454,12 @@ class RSIOrchestrator:
         new_ver = self._materialize_version(picked, active, goal, verdicts, mode=mode)
         new_ver.traffic_percent = percent
         new_ver.rollback_target = active.id
-        self.actuator.apply(new_ver.document, mode=mode, traffic_percent=percent)
+        self.actuator.apply(
+            new_ver.document,
+            mode=mode,
+            traffic_percent=percent,
+            base_document=active.document if mode == "canary" else None,
+        )
         self.versions.put(new_ver, activate=True)
         self.promotions_today += 1
         if mode == "canary":
@@ -595,8 +600,16 @@ class RSIOrchestrator:
         ]
         doc = apply_sites(version.document, sites)
         version.document = doc
+        parent = (
+            self.versions.get(version.parent_id)
+            if version.traffic_mode == "canary" and version.parent_id
+            else None
+        )
         self.actuator.apply(
-            doc, mode=version.traffic_mode, traffic_percent=version.traffic_percent
+            doc,
+            mode=version.traffic_mode,
+            traffic_percent=version.traffic_percent,
+            base_document=parent.document if parent is not None else None,
         )
         self.versions.put(
             version,

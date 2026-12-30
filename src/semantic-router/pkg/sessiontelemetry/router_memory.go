@@ -279,6 +279,9 @@ func RecordSessionUsage(p SessionUsageParams) {
 		ReleaseSessionTokens(p.SessionID, p.Reservation)
 		return
 	}
+	// An answer often ends after another Router recorded the session's next turn.
+	// Read that turn first, so this usage adds to its totals.
+	_, _ = GetRouterSessionSnapshot(p.SessionID, p.Timestamp)
 	s := globalRouterSessionMemory
 	defer persistRouterSessionState(p.SessionID)
 	s.mu.Lock()
@@ -294,7 +297,8 @@ func RecordSessionUsage(p SessionUsageParams) {
 		st.currentModel = p.Model
 		st.modelAt = now
 	}
-	st.lastSeen = now
+	// The turn another Router recorded can be later than this answer.
+	st.lastSeen = laterTime(st.lastSeen, now)
 	st.closeReservation(p.Reservation)
 	usage := modelpricing.Normalize(modelpricing.Usage{
 		PromptTokens:       p.PromptTokens,
@@ -358,24 +362,54 @@ func cloneCacheReceipt(receipt *modelpricing.Receipt) *modelpricing.Receipt {
 
 // GetRouterSessionSnapshot returns a clone of the router-owned session memory.
 func GetRouterSessionSnapshot(sessionID string, now time.Time) (RouterSessionSnapshot, bool) {
-	return routerSessionSnapshot(sessionID, now, true)
+	snapshot, found, _ := routerSessionSnapshot(sessionID, now, true, true)
+	return snapshot, found
+}
+
+// SessionReader reads the sessions of one request. It asks the shared store for
+// a session once, for what another Router recorded since this one did, and
+// reads this Router's memory after that, where the request's own writes are
+// too. So what a request routes by does not change under it, and a request
+// that looks at its session a dozen times makes one call. A store that did not
+// answer is asked again.
+type SessionReader struct {
+	asked map[string]bool
+}
+
+// Snapshot is GetRouterSessionSnapshot for the reader's request.
+func (r *SessionReader) Snapshot(sessionID string, now time.Time) (RouterSessionSnapshot, bool) {
+	snapshot, found, answered := routerSessionSnapshot(sessionID, now, true, !r.asked[sessionID])
+	if answered {
+		if r.asked == nil {
+			r.asked = make(map[string]bool)
+		}
+		r.asked[sessionID] = true
+	}
+	return snapshot, found
 }
 
 // PeekRouterSessionSnapshot reads the same routing state without expiring local
 // entries or hydrating shared storage into the live session cache.
 func PeekRouterSessionSnapshot(sessionID string, now time.Time) (RouterSessionSnapshot, bool) {
-	return routerSessionSnapshot(sessionID, now, false)
+	snapshot, found, _ := routerSessionSnapshot(sessionID, now, false, true)
+	return snapshot, found
 }
 
-func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (RouterSessionSnapshot, bool) {
+// routerSessionSnapshot reads the session as this Router holds it or, with
+// shared, as another Router recorded it since. answered reports that the shared
+// store was asked and answered.
+func routerSessionSnapshot(sessionID string, now time.Time, mutate, shared bool) (snapshot RouterSessionSnapshot, found, answered bool) {
 	if sessionID == "" {
-		return RouterSessionSnapshot{}, false
+		return RouterSessionSnapshot{}, false, false
 	}
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	st := s.sessions[sessionID]
 	if st == nil {
 		s.mu.Unlock()
+		if !shared {
+			return RouterSessionSnapshot{}, false, false
+		}
 		return loadSharedRouterSessionSnapshotMode(sessionID, now, mutate)
 	}
 	if now.IsZero() {
@@ -390,14 +424,31 @@ func routerSessionSnapshot(sessionID string, now time.Time, mutate bool) (Router
 			delete(s.sessions, sessionID)
 		}
 		s.mu.Unlock()
-		return RouterSessionSnapshot{}, false
+		return RouterSessionSnapshot{}, false, false
 	}
-	snapshot := st.snapshotLocked(idleFor)
+	snapshot = st.snapshotLocked(idleFor)
 	s.mu.Unlock()
-	if shared, ok := newerSharedRouterSessionSnapshot(snapshot, now, mutate); ok {
-		return shared, true
+	if shared {
+		var newer RouterSessionSnapshot
+		if newer, found, answered = newerSharedRouterSessionSnapshot(snapshot, now, mutate); found {
+			return newer, true, answered
+		}
 	}
-	return snapshot, true
+	return snapshot, true, answered
+}
+
+// LocalDecisionTurn is the DecisionTurn of the session as this Router last knew
+// it, without asking the shared store. It reports false for a session this
+// Router remembers nothing of.
+func LocalDecisionTurn(sessionID string, now time.Time) (int, bool) {
+	s := globalRouterSessionMemory
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.sessions[sessionID]
+	if st == nil || now.Sub(st.lastSeen) > routerMemoryTTL {
+		return 0, false
+	}
+	return st.decisionTurn, true
 }
 
 // snapshotLocked clones the live state without consulting shared storage.

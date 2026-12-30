@@ -42,6 +42,9 @@ type ModelDeployment struct {
 	// deployment may have: it lowers the package's limit and never raises it.
 	// Unset keeps the package's limit; attached endpoints and replicas refuse it.
 	MaxModelLen *int `yaml:"max_model_len,omitempty" json:"max_model_len,omitempty"`
+	// BatchInvariant answers every row the same alone or in any batch (runtime
+	// default off); it needs dtype auto and no shared context.
+	BatchInvariant *bool `yaml:"batch_invariant,omitempty" json:"batch_invariant,omitempty"`
 	// Endpoint attaches a model_runtime deployment to an engine the Router does
 	// not manage (unix:///path, http://host:port or https://host:port). For a
 	// systemone deployment it is the URL its System One API answers POST
