@@ -2,10 +2,12 @@ package extproc
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -156,5 +158,41 @@ func TestSessionContextTierLeavesTheSelection(t *testing.T) {
 		{name: "an algorithm that runs several models", served: tierTurns("wide-a"), selected: "small", decision: looper, want: "small"},
 	} {
 		t.Run(tc.name, tc.run)
+	}
+}
+
+// A turn counts once, for the model whose answer the client gets, and an
+// error in a 200 or an answer without output counts for none.
+func TestCountServedTurn(t *testing.T) {
+	fallback := &fallbackCandidate{model: "wide", ref: &config.ModelRef{Model: "wide"}}
+	answer := &llmprotocol.Response{Output: []llmprotocol.OutputItem{{}}}
+	for _, tc := range []struct {
+		name      string
+		answer    *llmprotocol.Response
+		candidate *fallbackCandidate
+		native    *nativeFallbackResponse
+		want      map[string]int
+	}{
+		{name: "the routed model", answer: answer, want: map[string]int{"narrow": 1}},
+		{name: "a stream's last event", want: map[string]int{"narrow": 1}},
+		{name: "a fallback", answer: answer, candidate: fallback, want: map[string]int{"wide": 1}},
+		{name: "a native fallback", native: &nativeFallbackResponse{candidate: fallback}, want: map[string]int{"wide": 1}},
+		{name: "an error in a 200", answer: &llmprotocol.Response{Error: &llmprotocol.ProtocolError{}}, candidate: fallback},
+		{name: "no output", answer: &llmprotocol.Response{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetSessionMemory(t)
+			owner := sessiontelemetry.SessionDecisionParams{SessionID: "s", SelectedModel: "narrow", Timestamp: time.Now()}
+			sessiontelemetry.RecordSessionDecision(owner)
+			ctx := &RequestContext{committedSessionDecision: &owner, SemanticResponse: tc.answer, nativeFallbackResponse: tc.native}
+			countServedTurn(ctx, tc.candidate)
+			countServedTurn(ctx, tc.candidate)
+			snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot("s", time.Now())
+			require.True(t, ok)
+			require.Len(t, snapshot.ModelTurns, len(tc.want))
+			for model, turns := range tc.want {
+				require.Equal(t, turns, snapshot.ModelTurns[model])
+			}
+		})
 	}
 }

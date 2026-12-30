@@ -185,7 +185,6 @@ func (s *routingSession) ResponseStreamCut(cause error) (*routing.Effect, error)
 // decision and the Replay record.
 func (s *routingSession) LocalReplyHeader() routing.Header {
 	s.router.finishRequestSpend(s.ctx) // The call has cost nothing.
-	giveBackFailedTurn(s.ctx)
 	s.ctx.ResponsePath = headers.ResponsePathError
 	mutation := routingHeaderMutation(buildResponseHeaderMutation(s.ctx))
 	if mutation == nil {

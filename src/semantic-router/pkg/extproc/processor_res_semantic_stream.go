@@ -156,6 +156,9 @@ func (r *OpenAIRouter) handleSemanticStreamingResponseBody(
 	// It is recorded before the stream settles, because the turn's session
 	// evidence is written there and takes the latency it has by then.
 	recordStreamingTTFT(ctx)
+	if state := ctx.SemanticStreamState; buffers.streamErr == nil && state.delivered() && state.sawContent {
+		countServedTurn(ctx, nil)
+	}
 	if endOfStream {
 		buffers.finalize(ctx)
 		if replayed := r.replayFilteredEmptyStream(ctx, buffers.streamErr); replayed != nil {
@@ -890,6 +893,7 @@ func (r *OpenAIRouter) finalizeSemanticStreamingResponseWith(
 	}
 	if semanticResponse := r.completeSemanticStreamWith(ctx, streamErr, replace); semanticResponse != nil {
 		if !ctx.StreamingAborted {
+			countServedTurn(ctx, nil)
 			r.finishNativeFallbackResponse(ctx, "")
 		}
 		r.commitStreamedAnswer(ctx, semanticResponse)

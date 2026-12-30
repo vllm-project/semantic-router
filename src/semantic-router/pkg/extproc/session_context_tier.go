@@ -54,15 +54,26 @@ func (r *OpenAIRouter) sessionContextTier(ctx *RequestContext, selCtx *selection
 	return widest, tier
 }
 
-// giveBackFailedTurn takes the request's turn off the model it was dispatched to,
-// once no backend has served it: a session has no tier from a model that only
-// failed it.
-func giveBackFailedTurn(ctx *RequestContext) {
-	if ctx == nil || ctx.committedSessionDecision == nil || ctx.failedTurnGivenBack {
+// countServedTurn counts the request's turn, once, for the model whose whole
+// answer the client gets: a fallback candidate's, or the routed one's. A stream
+// is counted at its last event, before the client can send its next turn.
+func countServedTurn(ctx *RequestContext, candidate *fallbackCandidate) {
+	if ctx == nil || ctx.committedSessionDecision == nil || ctx.servedTurnCounted {
 		return
 	}
-	ctx.failedTurnGivenBack = true
-	sessiontelemetry.RecordSessionFailedModel(ctx.committedSessionDecision.SessionID, ctx.committedSessionDecision.SelectedModel)
+	if answer := ctx.SemanticResponse; answer != nil && (answer.Error != nil || len(answer.Output) == 0) {
+		return // An error in a 200, or nothing at all.
+	}
+	ctx.servedTurnCounted = true
+	owner := ctx.committedSessionDecision
+	model := owner.SelectedModel
+	if candidate == nil && ctx.nativeFallbackResponse != nil {
+		candidate = ctx.nativeFallbackResponse.candidate
+	}
+	if candidate != nil && candidate.ref != nil && !retriesRoutedModel(ctx, candidate.model) {
+		model = candidate.ref.Model
+	}
+	sessiontelemetry.RecordSessionServedTurn(owner.SessionID, model)
 }
 
 // holdSessionContextTier moves a selection whose context window is below the

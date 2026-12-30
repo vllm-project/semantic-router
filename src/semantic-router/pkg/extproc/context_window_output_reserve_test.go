@@ -59,6 +59,8 @@ type mixedTierGateway struct {
 	mu sync.Mutex
 	// beforeDeepseek, when set, runs before the 1M backend answers a call.
 	beforeDeepseek func()
+	// insteadOfDeepseek, when set, answers in the 1M backend's place.
+	insteadOfDeepseek http.HandlerFunc
 }
 
 func newMixedTierGateway(t *testing.T, adapter func(*OpenAIRouter) routing.Engine, customize func(string) string) *mixedTierGateway {
@@ -68,10 +70,14 @@ func newMixedTierGateway(t *testing.T, adapter func(*OpenAIRouter) routing.Engin
 	deepseek := &umbrellaBackend{t: t, format: llmprotocol.OpenAIChatV1}
 	deepseekServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
-		before := g.beforeDeepseek
+		before, instead := g.beforeDeepseek, g.insteadOfDeepseek
 		g.mu.Unlock()
 		if before != nil {
 			before()
+		}
+		if instead != nil {
+			instead(w, r)
+			return
 		}
 		deepseek.ServeHTTP(w, r)
 	}))
@@ -99,6 +105,12 @@ func (g *mixedTierGateway) holdDeepseek(before func()) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.beforeDeepseek = before
+}
+
+func (g *mixedTierGateway) answerForDeepseek(answer http.HandlerFunc) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.insteadOfDeepseek = answer
 }
 
 func (g *mixedTierGateway) post(path, body string, headers map[string]string) *httptest.ResponseRecorder {

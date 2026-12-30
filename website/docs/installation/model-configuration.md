@@ -567,8 +567,8 @@ algorithm, and the log records `session_context_tier_held`.
 - **Failures.** Fallback, vendor failover and the final check keep every
   eligible candidate, so a turn whose wide model fails can still be served by
   a narrower one. That turn does not lower the session's window: the next
-  turn goes back to a wide model when one is eligible. A model that answers
-  with an error has not served the session, so its window does not count.
+  turn goes back to a wide model when one is eligible. Only a whole
+  answer counts: a turn that failed, broke off or was cancelled does not.
   Without fallback, a session on a wide window gets its model's errors, even
   where a narrower model could serve the turn.
 - **What overrides it.** A decision's fresh gate and session policy, and a

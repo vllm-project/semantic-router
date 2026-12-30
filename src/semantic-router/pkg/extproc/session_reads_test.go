@@ -92,7 +92,7 @@ func TestARequestReadsItsSessionsOnce(t *testing.T) {
 	before.instruct(t, "WORK through the files")
 
 	require.Equal(t, map[string]int{
-		"session read": 5, "session written": 3, // the conversation is new, so its first decision reads it once more
+		"session read": 5, "session written": 4, // the conversation is new, so its first decision reads it once more, and its model's first answer is stored
 		"compaction-continuity read": 2, "held-failovers read": 1, "routing-memory read": 3, "routing-memory written": 2,
 		"compaction-continuity written": 2, // when it comes, and when its reply calls a tool
 		"reasoning-signers written":     2, "loop-calls read": 1, "loop-calls written": 1,
@@ -115,7 +115,7 @@ func TestARequestReadsItsSessionsOnce(t *testing.T) {
 	side := agent.beside()
 	side.extra = []routing.HeaderField{{Name: "x-claude-code-request-class", Value: "auxiliary"}}
 	require.Equal(t, map[string]int{
-		"session read": 6, "session written": 3,
+		"session read": 6, "session written": 4, // a session of its own
 		"compaction-continuity read": 1, "held-failovers read": 1, "routing-memory read": 3, "routing-memory written": 2,
 	}, calls.during(func() { side.instruct(t, "Give this session a title") }), "a side call")
 }

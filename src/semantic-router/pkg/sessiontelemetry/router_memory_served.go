@@ -33,30 +33,31 @@ func recordSessionServedModel(sessionID string, decisionTurn *int, routed, serve
 	}
 	st.currentModel = served
 	st.currentCandidate = cloneSessionCandidate(candidate)
-	if st.modelTurns[routed]--; st.modelTurns[routed] <= 0 {
-		delete(st.modelTurns, routed)
-	}
-	st.modelTurns[served]++
 	s.mu.Unlock()
 	RecordLastModel(sessionID, served)
 	persistRouterSessionState(sessionID)
 	return true
 }
 
-// RecordSessionFailedModel takes back the turn that RecordSessionDecision counted
-// for routed when it was dispatched: its backend answered with an error, and no
-// fallback served it, so the session was not served on that model. Ownership is
-// left alone. A shared store keeps the larger count of its replicas, so another
-// Router may still count the turn.
-func RecordSessionFailedModel(sessionID, routed string) {
-	s := globalRouterSessionMemory
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := s.sessions[sessionID]
-	if st == nil {
+// RecordSessionServedTurn counts a turn for the model whose whole answer the
+// session got. The dispatch counts nothing, so a call that failed, broke off or
+// was abandoned leaves no trace here. A model's first turn is stored at once;
+// the session's next record stores the later ones.
+func RecordSessionServedTurn(sessionID, model string) {
+	if sessionID == "" || model == "" {
 		return
 	}
-	if st.modelTurns[routed]--; st.modelTurns[routed] <= 0 {
-		delete(st.modelTurns, routed)
+	s := globalRouterSessionMemory
+	s.mu.Lock()
+	st := s.sessions[sessionID]
+	if st == nil {
+		s.mu.Unlock()
+		return
+	}
+	st.modelTurns[model]++
+	first := st.modelTurns[model] == 1
+	s.mu.Unlock()
+	if first {
+		persistRouterSessionState(sessionID)
 	}
 }

@@ -166,6 +166,7 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	if delivered != nil {
 		r.updateResponseCache(ctx, delivered)
 	}
+	countServedTurn(ctx, nil)
 	r.finishNativeFallbackResponse(ctx, "")
 	plan.commit()
 	response := heldStreamPart(frames)
