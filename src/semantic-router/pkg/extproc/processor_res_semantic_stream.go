@@ -244,9 +244,18 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 	if err != nil {
 		return nil, false
 	}
+	providerModel := response.Model
+	if ctx.LooperStreamingActive {
+		if model := firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel); model != "" {
+			response.Model = model
+		}
+	}
 	frames, encoded, err := engine.EncodeResponseStream(target, response, responseStreamContext(ctx, source, target))
 	if err != nil || len(frames) == 0 {
 		return nil, false
+	}
+	if ctx.LooperStreamingActive {
+		ctx.LooperBufferedProviderModel = providerModel
 	}
 	// The synthesized stream cannot report what decoding already stripped, so
 	// the buffered path's diagnostics are recorded here.
@@ -839,7 +848,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 	if ctx.LooperStreamingActive && ctx.ProtocolResponseStream != nil {
 		// Public Looper events are normalized to the logical model. The upstream
 		// span still records the distinct model identity the provider reported.
-		responseModel = firstNonEmpty(ctx.ProtocolResponseStream.ObservedProviderModel(), responseModel)
+		responseModel = firstNonEmpty(ctx.LooperBufferedProviderModel, ctx.ProtocolResponseStream.ObservedProviderModel(), responseModel)
 	}
 	observeUpstreamResponse(ctx, responseModel, usage)
 	if responseErr == nil {

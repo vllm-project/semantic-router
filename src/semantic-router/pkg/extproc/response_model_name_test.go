@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"testing"
 
+	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
@@ -73,6 +75,49 @@ func TestLooperStreamNamesTheLogicalSelectedModel(t *testing.T) {
 			t.Errorf("reconstructed Looper stream names %+v, want %q", ctx.SemanticResponse, model)
 		}
 	})
+}
+
+func TestLooperBufferedProviderJSONNamesLogicalModel(t *testing.T) {
+	for _, format := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1} {
+		t.Run(string(format), func(t *testing.T) {
+			router, model := routingTestRouterForFormat(format)
+			request := testNeutralRequest(model, "hello")
+			request.Stream = true
+			ctx := routingTestContext(format, request)
+			ctx.ExpectStreamingResponse = true
+			if _, err := router.prepareProviderDispatch(request, model, "", false, ctx); err != nil {
+				t.Fatal(err)
+			}
+			ctx.LooperStreamingActive = true
+			ctx.LooperTargetModel = model
+			ctx.RequestModel = model
+			openReplay(t, router, ctx, model, "looper-json-fallback")
+			if _, err := router.handleResponseHeaders(looperTransportHeaders(200, "application/json"), ctx); err != nil {
+				t.Fatal(err)
+			}
+			providerBody := extProcResponseFixture(format)
+			if format == llmprotocol.OpenAIResponsesV1 {
+				providerBody = bytes.ReplaceAll([]byte(bufferedResponsesBody()), []byte("public-model"), []byte("source-model"))
+			}
+			response, err := router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{
+				ResponseBody: &ext_proc.HttpBody{Body: providerBody, EndOfStream: true},
+			}, ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := response.GetResponseBody().GetResponse().GetBodyMutation().GetBody()
+			if !bytes.Contains(body, []byte(`"model":"`+model+`"`)) || bytes.Contains(body, []byte("source-model")) {
+				t.Fatalf("buffered Looper answer model = %s, want %q", body, model)
+			}
+			if ctx.SemanticResponse == nil || ctx.SemanticResponse.Model != model || ctx.LooperBufferedProviderModel != "source-model" {
+				t.Fatalf("buffered Looper identities = response %+v, provider %q", ctx.SemanticResponse, ctx.LooperBufferedProviderModel)
+			}
+			record, ok := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
+			if !ok || !bytes.Contains([]byte(record.ResponseBody), []byte(`"model":"`+model+`"`)) || bytes.Contains([]byte(record.ResponseBody), []byte("source-model")) {
+				t.Fatalf("buffered Looper replay = %+v, found %t", record, ok)
+			}
+		})
+	}
 }
 
 func TestLooperSameFormatChatPreservesProviderFrames(t *testing.T) {
