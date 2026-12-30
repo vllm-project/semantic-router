@@ -108,13 +108,15 @@ models:
 ```
 
 Check `GET /health` and the model's `device`, `modalities` and `golden.status`
-in `GET /v1/models`. The pinned release reports `unverified` after its
-startup checks because it lacks an independent NPU answer record. A failed
-group cannot fall back to a single device.
+in `GET /v1/models`. For the pinned BF16 release on Ascend 910B2, expect
+`matched`, reference `npu:Ascend910B2`, and six matches (three questions
+checked twice against a native single-device recording). A failed group
+cannot fall back to a single device.
 
-**Check routing thresholds before switching devices.** On a synthetic
-4,096-token request, difficulty confidence was 0.2621 on one device,
-0.3126 on TP2 and 0.3077 on TP4. A rule requiring at least 0.30 would
+**Check routing thresholds before switching devices.** In an earlier
+test with sharded K/V projections and a synthetic 4,096-token request,
+difficulty confidence was 0.2621 on one device, 0.3126 on TP2 and
+0.3077 on TP4. A rule requiring at least 0.30 would
 change its decision at both TP widths. Replay your inputs at the intended
 width before enabling TP for a threshold-sensitive route. See
 [placement and verification](docs/design.md#1011-tensor-parallel-placement)

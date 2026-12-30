@@ -1630,21 +1630,40 @@ outside the allocator and that step's reserved peak. A peak violation
 after dispatch invalidates the group. This accounting cannot reserve
 memory against other processes.
 
+The text group projects K and V at the published width, including their
+adapter contributions, then copies only the KV heads owned by each rank.
+For this release each rank computes 256 channels and retains 128 per
+projection. The load plan counts the extra weights and the step budget
+includes the wider temporary output. Cached states retain the local width.
+Attention output and MLP down projections still reduce FP32 partials on
+Ascend. The internal CPU verifier instead partitions those two projections
+by output channel, gathering disjoint inputs and outputs to preserve the
+native BF16 dot-product length. CPU parity alone cannot establish HCCL
+parity.
+
 At startup, workers check device identities and HCCL reductions. The runtime
 then runs each golden request twice through the group. Missing or malformed
 answers, non-finite scores, changes in answer structure or numerical drift
 above 0.02 in any comparable value fail readiness. If an NPU reference
 exists, both runs must also match its selections, probabilities, scores and
-confidence values. Without one, `unverified` records a successful self-check.
-This check cannot establish agreement with a single-device run. Changing
+confidence values. The pinned BF16 release has a hardware-specific
+`npu:Ascend910B2` record in `registry/golden_answers_mobius.json`. It comes
+from native single-device inference before the TP implementation, using
+PyTorch 2.10.0+cpu and torch_npu 2.10.0.post7. The check compares both runs
+of the three published questions against that record. An unrelated device
+cannot inherit it. Without an applicable reference, `unverified` records a
+successful self-check.
+
+The startup check covers only these three questions and their input. Changing
 the width of a projection or the order of a reduction can move a BF16
 result across a rounding boundary. Even small changes in probabilities
 can produce larger shifts in a weighted score or its confidence. Before
 deployment, replay representative inputs at each intended width and check
 the thresholds used by the application.
 
-For example, on Ascend 910B2 with a synthetic 3,966-token prefix and three
-question blocks (48, 42 and 40 tokens), the most likely difficulty level
+An earlier test with sharded K/V projections on Ascend 910B2 used a synthetic
+3,966-token prefix and three question blocks (48, 42 and 40 tokens).
+The most likely difficulty level
 stayed at 0. A confidence threshold of 0.30 changed the routing decision.
 
 | Execution | Difficulty score | Confidence | Confidence ≥ 0.30 |

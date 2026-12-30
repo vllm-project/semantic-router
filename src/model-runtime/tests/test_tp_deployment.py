@@ -153,7 +153,12 @@ def test_text_service_from_cli():
         card = client.get("/v1/models").json()["data"][0]
         assert card["device"] == label
         assert card["modalities"] == ["text"]
-        assert card["golden"]["status"] in ("unverified", "matched")
+        assert card["golden"] == {
+            "status": "matched",
+            "reference": "npu:Ascend910B2",
+            "checked": 6,
+            "matched": 6,
+        }
         response = client.post(
             "/v1/decisions",
             json={"state": GOLDEN_STATE, "questions": GOLDEN_QUESTIONS},
