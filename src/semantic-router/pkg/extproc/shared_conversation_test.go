@@ -106,6 +106,13 @@ var sharedConversationPlugins = map[string]string{
 `,
 }
 
+// A Messages client may set a cache boundary on a tool call. A Chat backend that reads
+// such boundaries has no place for this one. No recording has it.
+const cachedToolCall = `{"max_tokens":1000,"tools":[{"name":"list","input_schema":{"type":"object"}}],"messages":[
+{"role":"user","content":"List the files."},
+{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"list","input":{},"cache_control":{"type":"ephemeral"}}]},
+{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"a.txt"}]}]}`
+
 // The conversation that a client sent is shared: the kept history gives every
 // reader the same values, a fallback goes out from what the first model got, and
 // what is kept as raw JSON is a part of the client's body. So nobody may write
@@ -146,6 +153,11 @@ func TestNobodyWritesIntoTheClientsConversation(t *testing.T) {
 						}
 					}
 				}
+				for model, params := range router.Config.ModelConfig {
+					params.CacheDirectives = true
+					router.Config.ModelConfig[model] = params
+				}
+				requireNothingWritten(t, router, "/v1/messages", []byte(cachedToolCall))
 				require.NotZero(t, fallbacks)
 				// What the plugins do has to be in what was sent, or they never ran.
 				does := []string{"ANSWER IN ONE LINE", "RETRIEVED: ", "[MASKED_0]"}
