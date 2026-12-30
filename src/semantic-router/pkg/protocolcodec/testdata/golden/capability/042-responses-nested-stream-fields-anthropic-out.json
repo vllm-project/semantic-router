@@ -78,7 +78,7 @@
             {
               "data": {
                 "error": {
-                  "message": "upstream stream ended before completion",
+                  "message": "The upstream stream ended before completion. You can retry your request.",
                   "type": "api_error"
                 },
                 "type": "error"

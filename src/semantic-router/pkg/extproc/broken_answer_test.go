@@ -159,19 +159,19 @@ var breaks = map[string]struct {
 }{
 	"the connection closes": {
 		func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
-		"upstream_stream_incomplete", http.StatusBadGateway, "The selected model broke off its answer",
+		"upstream_stream_incomplete", http.StatusBadGateway, "The selected model broke off its answer. You can retry your request.",
 	},
 	"the connection closes inside an event": {
 		func(w http.ResponseWriter, _ *http.Request) { insideAnEvent(w); panic(http.ErrAbortHandler) },
-		"upstream_stream_incomplete", http.StatusBadGateway, "",
+		"upstream_stream_incomplete", http.StatusBadGateway, "You can retry your request.",
 	},
 	"the body ends": {
 		func(http.ResponseWriter, *http.Request) {},
-		"upstream_stream_incomplete", http.StatusBadGateway, "",
+		"upstream_stream_incomplete", http.StatusBadGateway, "You can retry your request.",
 	},
 	"the body ends inside an event": {
 		func(w http.ResponseWriter, _ *http.Request) { insideAnEvent(w) },
-		"upstream_stream_incomplete", http.StatusBadGateway, "",
+		"upstream_stream_incomplete", http.StatusBadGateway, "You can retry your request.",
 	},
 	"the stream goes silent": {
 		func(_ http.ResponseWriter, r *http.Request) {
@@ -180,7 +180,7 @@ var breaks = map[string]struct {
 			case <-time.After(10 * time.Second):
 			}
 		},
-		"upstream_timeout", http.StatusGatewayTimeout, "The selected model stopped answering",
+		"upstream_timeout", http.StatusGatewayTimeout, "The selected model stopped answering. You can retry your request.",
 	},
 }
 
