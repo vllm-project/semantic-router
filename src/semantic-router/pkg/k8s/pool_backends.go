@@ -55,6 +55,11 @@ func (c *CRDConverter) applyPoolBackends(pool *v1alpha1.IntelligentPool, cfg *co
 		if strings.Contains(entry.Name, "$") {
 			return fmt.Errorf("invalid IntelligentPool model name: dollar signs are not allowed in Service-backed aliases")
 		}
+		for i, lora := range entry.LoRAs {
+			if strings.Contains(lora.Name, "$") {
+				return fmt.Errorf("IntelligentPool model %q: loras[%d].name: dollar signs are not allowed in Service-backed LoRA names", entry.Name, i)
+			}
+		}
 		if err := c.applyPoolBackend(pool.Namespace, entry, models[entry.Name]); err != nil {
 			return fmt.Errorf("IntelligentPool model %q: %w", entry.Name, err)
 		}
