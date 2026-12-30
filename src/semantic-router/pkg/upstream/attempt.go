@@ -50,6 +50,9 @@ type call struct {
 	served *stream
 	// retrySlot frees the circuit-breaker retry the call holds, if any.
 	retrySlot func()
+	// started reports that the attempt's answer has started where it is read whole, so
+	// that the call's ResponseStartDeadline no longer ends it.
+	started atomic.Bool
 }
 
 // try runs one attempt and returns its response once it is ready to commit.
@@ -57,6 +60,7 @@ type call struct {
 // returned, so a retry decision can still act on it.
 func (c *call) try(ctx context.Context) (*Response, *Error) {
 	start := time.Now()
+	c.started.Store(false)
 	if failure := c.responseStartFailure(ctx); failure != nil {
 		return nil, failure
 	}
@@ -206,7 +210,7 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	}
 	resp, err := c.cluster.pool.transport.RoundTrip(out)
 	var head []byte
-	if err == nil && enabled(c.policy.Timeouts.FirstByte) && !c.req.usePrimaryStatus(resp.StatusCode) {
+	if err == nil && (enabled(c.policy.Timeouts.FirstByte) || c.req.Streamed != nil) && !c.req.usePrimaryStatus(resp.StatusCode) {
 		head, err = firstChunk(resp.Body)
 		if err == nil && c.req.Started != nil && streamsAnswer(resp) {
 			head, err = readUntilStarted(resp.Body, head, c.req.Started)
@@ -217,6 +221,7 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	}
 	whole := false
 	if err == nil && c.req.Streamed != nil && streamsAnswer(resp) {
+		c.started.Store(true)
 		head, err = r.readWhole(resp, head, c.req.Streamed.Read(), c.policy.Timeouts.Idle)
 		whole = err == nil
 	}

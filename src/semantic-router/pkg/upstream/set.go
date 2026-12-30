@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/http/httpguts"
@@ -175,8 +176,8 @@ func (s *Set) do(ctx context.Context, req *Request, fallbackCandidate bool) (*Re
 	}
 	policy := s.policy(req, c)
 	callCtx, endCall := s.callContext(ctx, policy.Timeouts.Total)
-	startCtx, stopStartDeadline, endStart := responseStartContext(callCtx, req.ResponseStartDeadline)
 	cl := &call{req: req.under(policy), cluster: c, defaultRoute: defaultRoute, policy: policy, rnd: s.rnd, clock: s.clock}
+	startCtx, stopStartDeadline, endStart := responseStartContext(callCtx, req.ResponseStartDeadline, &cl.started)
 	// done ends the call and lets go of its hold on the cluster's names, so
 	// it runs after the call's last metric write. The hold goes before exit,
 	// so a Close that drained in time has dropped the names when it returns.
@@ -271,15 +272,20 @@ func (s *Set) callContext(parent context.Context, total time.Duration) (context.
 var errResponseStartDeadline = &timeoutCause{stage: StageTotal}
 
 // responseStartContext lets a selected response keep using its transport
-// context after the deadline is disarmed. The caller still cancels the context
-// when the response body ends, and the parent retains its total timeout.
-func responseStartContext(parent context.Context, deadline time.Time) (context.Context, func(), func()) {
+// context after the deadline is disarmed, and an answer that has started go
+// past it. The caller still cancels the context when the response body ends,
+// and the parent retains its total timeout.
+func responseStartContext(parent context.Context, deadline time.Time, started *atomic.Bool) (context.Context, func(), func()) {
 	if deadline.IsZero() {
 		return parent, func() {}, func() {}
 	}
 	ctx, cancel := context.WithCancelCause(parent)
 	var finish sync.Once
-	expire := func() { cancel(errResponseStartDeadline) }
+	expire := func() {
+		if !started.Load() {
+			cancel(errResponseStartDeadline)
+		}
+	}
 	timer := time.AfterFunc(time.Until(deadline), func() { finish.Do(expire) })
 	stop := func() {
 		finish.Do(func() {

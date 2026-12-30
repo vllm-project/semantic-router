@@ -71,7 +71,44 @@ func TestAWholeAnswerThatStallsFallsOver(t *testing.T) {
 			require.Equal(t, called, answer.called, "%s, %s", path, text)
 			require.Equal(t, http.StatusOK, answer.status)
 			require.Contains(t, string(answer.body), "ok from cheap-model")
-			require.NotContains(t, answer.bodies[len(answer.bodies)-1], "stream", "a model without a first-byte timeout is asked as before")
+			require.Equal(t, true, answer.bodies[len(answer.bodies)-1]["stream"], "a model that takes over has a deadline to start")
+		}
+	}
+}
+
+// A model that takes over has per_attempt_timeout to start its answer, not to have written
+// all of it, also for a client that doesn't stream. One that stalls is left as before.
+func TestAModelThatTakesOverHasItsTime(t *testing.T) {
+	h := newServedModelHarness(t, thenPlain(""), func(document string) string {
+		document = strings.ReplaceAll(document, "      reliability: {first_byte_timeout: 300ms}\n", "")
+		document = strings.Replace(document, "[{model: fail-model}, {model: cheap-model}]", "[{model: fail-model}, {model: musing-model}]", 1)
+		return strings.NewReplacer("max_attempts: 2}", "max_attempts: 2, per_attempt_timeout: 300ms}", "max_attempts: 3}", "max_attempts: 3, per_attempt_timeout: 300ms}").Replace(document)
+	})
+	h.backend.answer = func(w http.ResponseWriter, _ *http.Request, body map[string]any) bool {
+		if body["model"] != "musing-model" || body["stream"] == true {
+			return false
+		}
+		time.Sleep(600 * time.Millisecond) // for as long as it writes
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","created":1,"model":"musing-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok from musing-model"},"finish_reason":"stop"}]}`))
+		return true
+	}
+	for path, question := range wholeQuestions {
+		for _, tc := range []struct {
+			text   string
+			called []string
+		}{
+			{"FAILOVER question", []string{"fail-model", "musing-model"}},
+			{"STALLCANDIDATE question", []string{"fail-model", "stall-model", "cheap-model"}},
+			{"STEADY question", []string{"cheap-model"}},
+		} {
+			start := time.Now()
+			answer := h.send(t, path, fmt.Sprintf(question, tc.text))
+			require.Equal(t, http.StatusOK, answer.status, "%s, %s: %s", path, tc.text, answer.body)
+			require.Equal(t, tc.called, answer.called, "%s, %s", path, tc.text)
+			require.Less(t, time.Since(start), 5*time.Second)
+			require.Contains(t, string(answer.body), "ok from "+tc.called[len(tc.called)-1])
+			require.NotContains(t, answer.bodies[0], "stream", "the first model has no timeout for its first byte")
 		}
 	}
 }
