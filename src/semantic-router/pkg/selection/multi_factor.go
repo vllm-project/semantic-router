@@ -592,7 +592,7 @@ func (s *MultiFactorSelector) candidateCostContext(candidate config.ModelRef, ct
 	if ctx == nil {
 		return nil
 	}
-	output, hasCandidateOutput := ctx.CandidateOutputTokens[candidate.Model]
+	output, hasCandidateOutput := ctx.CandidateOutputTokens[CandidateIdentity(candidate)]
 	if s.config.ExpectedOutputTokens == nil {
 		if !hasCandidateOutput {
 			return ctx

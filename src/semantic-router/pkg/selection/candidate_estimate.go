@@ -135,7 +135,7 @@ func (s *MultiFactorSelector) candidateOutputCapacity(candidate config.ModelRef,
 		}
 	}
 	if selCtx != nil {
-		if output, ok := selCtx.CandidateOutputTokens[candidate.Model]; ok {
+		if output, ok := selCtx.CandidateOutputTokens[CandidateIdentity(candidate)]; ok {
 			bound(output)
 		} else {
 			bound(selCtx.ExpectedOutputTokens)

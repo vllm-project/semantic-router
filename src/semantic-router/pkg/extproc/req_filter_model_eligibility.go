@@ -165,11 +165,11 @@ func candidateOutputBudgets(
 	request *llmprotocol.Request,
 	decision *config.Decision,
 	refs []config.ModelRef,
-) map[string]int {
+) map[selection.CandidateID]int {
 	if request == nil || len(refs) == 0 {
 		return nil
 	}
-	budgets := make(map[string]int, len(refs))
+	budgets := make(map[selection.CandidateID]int, len(refs))
 	for i := range refs {
 		ref := &refs[i]
 		if strings.TrimSpace(ref.Model) == "" {
@@ -183,7 +183,7 @@ func candidateOutputBudgets(
 		if view.Sampling.MaxOutputTokens != nil && *view.Sampling.MaxOutputTokens > 0 {
 			output = int(*view.Sampling.MaxOutputTokens)
 		}
-		budgets[ref.Model] = output
+		budgets[selection.CandidateIdentity(*ref)] = output
 	}
 	if len(budgets) == 0 {
 		return nil

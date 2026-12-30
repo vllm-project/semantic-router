@@ -21,6 +21,10 @@ func TestCandidateIdentityUsesControlValues(t *testing.T) {
 	if CandidateIdentity(ref) != CandidateIdentity(copy) {
 		t.Fatal("a ladder rung changed the candidate")
 	}
+	copy.RequestParams = &config.RequestParamsPluginConfig{DefaultMaxTokens: config.FixedOutputTokenDefault(128)}
+	if CandidateIdentity(ref) != CandidateIdentity(copy) {
+		t.Fatal("request_params pointer changed the candidate identity")
+	}
 	for _, mutate := range []func(*config.ModelRef){
 		func(r *config.ModelRef) { r.UseReasoning = nil },
 		func(r *config.ModelRef) { r.UseReasoning = &off },

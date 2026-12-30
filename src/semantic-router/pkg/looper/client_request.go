@@ -13,7 +13,7 @@ func prepareModelCallBody(req *openai.ChatCompletionNewParams, target ModelTarge
 	// Clone and modify the request with the target model
 	modifiedReq := cloneRequest(req)
 	modifiedReq.Model = target.Name
-	if err := capLooperStageOutput(options.candidateRequest, modifiedReq); err != nil {
+	if err := capLooperStageOutput(options.candidateRequest, modifiedReq, target.Name); err != nil {
 		return nil, err
 	}
 

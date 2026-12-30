@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
@@ -57,7 +58,11 @@ func (r *OpenAIRouter) takesPromptCacheName(ctx *RequestContext, model string) b
 	if r == nil || r.Config == nil || slices.Contains(r.Config.ModelConfig[model].UnsupportedCapabilities, promptCacheKeyField) {
 		return false
 	}
-	params := r.dispatchRequestParams(ctx)
+	var ref *config.ModelRef
+	if ctx != nil {
+		ref = ctx.candidateModelRef(model)
+	}
+	params := r.dispatchRequestParamsForRef(ctx, ref)
 	if params != nil && slices.ContainsFunc(params.BlockedParams, func(name string) bool { return strings.TrimSpace(name) == promptCacheKeyField }) {
 		return false
 	}

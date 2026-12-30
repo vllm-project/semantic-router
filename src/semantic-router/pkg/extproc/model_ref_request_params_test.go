@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -393,6 +394,122 @@ entrypoints: [{model_names: [auto], recipe: default, default: true}]
 	}
 }
 
+func TestGatewayRatingsPerModelRefDefaultMaxTokensWithAndWithoutDecisionDefault(t *testing.T) {
+	backendA, srvA := newUmbrellaBackend(t, llmprotocol.OpenAIChatV1)
+	backendB, srvB := newUmbrellaBackend(t, llmprotocol.OpenAIChatV1)
+	doc := fmt.Sprintf(`version: v0.5
+listeners: [{name: public, address: 127.0.0.1, port: 8899}]
+providers:
+  defaults: {model: model-a}
+  models:
+    - name: model-a
+      capabilities: [chat]
+      context_window_size: 8192
+      max_output_tokens: 2048
+      backend_refs: [{name: primary, endpoint: %q, protocol: http, provider: vllm}]
+    - name: model-b
+      capabilities: [chat]
+      context_window_size: 1100
+      max_output_tokens: 2048
+      backend_refs: [{name: secondary, endpoint: %q, protocol: http, provider: vllm}]
+recipes:
+  - name: default
+    signals:
+      keywords:
+        - name: with_decision
+          operator: OR
+          keywords: [with-decision-default]
+    candidate_requirements:
+      capabilities: declared
+      context: known_limits
+    decisions:
+      - name: ratings_with_decision_default
+        priority: 2
+        rules:
+          operator: AND
+          conditions: [{type: keyword, name: with_decision}]
+        algorithm:
+          type: ratings
+          ratings: {max_concurrent: 2}
+        modelRefs:
+          - model: model-a
+            request_params:
+              default_max_tokens: 128
+          - model: model-b
+            request_params:
+              default_max_tokens: 1024
+        plugins:
+          - type: request_params
+            configuration:
+              default_max_tokens: 512
+      - name: ratings_modelref_only_default
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        algorithm:
+          type: ratings
+          ratings: {max_concurrent: 2}
+        modelRefs:
+          - model: model-a
+            request_params:
+              default_max_tokens: 128
+          - model: model-b
+            request_params:
+              default_max_tokens: 1024
+entrypoints: [{model_names: [auto], recipe: default, default: true}]
+`, strings.TrimPrefix(srvA.URL, "http://"), strings.TrimPrefix(srvB.URL, "http://"))
+
+	cfg, err := config.ParseYAMLBytes([]byte(doc))
+	require.NoError(t, err)
+	router := newLooperRouter(t, cfg)
+	pools := router.upstreamSet()
+
+	for mode, adapter := range looperAdapters {
+		t.Run(mode, func(t *testing.T) {
+			handler, err := gateway.NewHandler(gateway.Options{
+				Listener: "public",
+				Serving:  gateway.Static(gateway.Serving{Engine: adapter(router), Upstream: pools}),
+			})
+			require.NoError(t, err)
+
+			// 1. Decision default_max_tokens: 512 must not overwrite omitted caller max_tokens before hops run;
+			// model-a receives 128 and model-b receives 1024.
+			req1 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"auto","messages":[{"role":"user","content":"with-decision-default compare"}]}`))
+			req1.Header.Set("Content-Type", "application/json")
+			w1 := httptest.NewRecorder()
+			handler.ServeHTTP(w1, req1)
+			require.Equal(t, http.StatusOK, w1.Code, w1.Body.String())
+
+			callsA1 := backendA.ownCalls()
+			require.Len(t, callsA1, 1)
+			require.NotNil(t, callsA1[0].Sampling.MaxOutputTokens)
+			require.Equal(t, int64(128), *callsA1[0].Sampling.MaxOutputTokens)
+
+			callsB1 := backendB.ownCalls()
+			require.Len(t, callsB1, 1)
+			require.NotNil(t, callsB1[0].Sampling.MaxOutputTokens)
+			require.Equal(t, int64(1024), *callsB1[0].Sampling.MaxOutputTokens)
+
+			// 2. ModelRef-only default_max_tokens (no decision request_params plugin) under context: known_limits:
+			// stage candidate validation sees each hop's effective output budget (128 and 1024) rather than nil.
+			req2 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"auto","messages":[{"role":"user","content":"modelref-only compare"}]}`))
+			req2.Header.Set("Content-Type", "application/json")
+			w2 := httptest.NewRecorder()
+			handler.ServeHTTP(w2, req2)
+			require.Equal(t, http.StatusOK, w2.Code, w2.Body.String())
+
+			callsA2 := backendA.ownCalls()
+			require.Len(t, callsA2, 1)
+			require.NotNil(t, callsA2[0].Sampling.MaxOutputTokens)
+			require.Equal(t, int64(128), *callsA2[0].Sampling.MaxOutputTokens)
+
+			callsB2 := backendB.ownCalls()
+			require.Len(t, callsB2, 1)
+			require.NotNil(t, callsB2[0].Sampling.MaxOutputTokens)
+			require.Equal(t, int64(1024), *callsB2[0].Sampling.MaxOutputTokens)
+		})
+	}
+}
+
 func TestModelRefRequestParamsPreviewAndMixedAutoProjectCandidateBeforeDemand(t *testing.T) {
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		var body map[string]any
@@ -635,4 +752,137 @@ func TestModelRefRequestParamsContextOverflowUsesCandidateDemandAndBudget(t *tes
 	require.Equal(t, ctx.VSRSelectedDecision.Name, name)
 	require.Equal(t, model, selected)
 	require.Contains(t, ctx.SemanticRequest.Messages[0].Content[0].Text, "context omitted by route compression")
+
+	// Also verify a Messages candidate under strict candidate_requirements when the ModelRef sets
+	// an OpenAI-only optional sampling default (min_p: 0.05) alongside default_max_tokens: 512:
+	// prepareDecisionContextOverflow must project the candidate request through the Anthropic codec
+	// before DemandForRequest so min_p is dropped rather than disqualifying the candidate before compression.
+	rMsg, ctxMsg := overflowFixture(t, original)
+	msgModel := ctxMsg.VSRSelectedDecision.ModelRefs[0].Model
+	msgParams := rMsg.Config.ModelConfig[msgModel]
+	msgParams.ContextWindowSize = 4096
+	msgParams.MaxOutputTokens = 1024
+	msgParams.APIFormat = config.ClientProtocolAnthropic
+	msgParams.Capabilities = []string{"chat"}
+	rMsg.Config.ModelConfig[msgModel] = msgParams
+	rMsg.Config.CandidateRequirements = &config.CandidateRequirements{
+		Capabilities: config.CandidateCapabilitiesDeclared,
+		Context:      config.CandidateContextKnownLimits,
+	}
+	minP := 0.05
+	ctxMsg.SemanticRequest.Sampling.MaxOutputTokens = nil
+	ctxMsg.VSRSelectedDecision.ModelRefs[0].RequestParams = &config.RequestParamsPluginConfig{
+		DefaultMaxTokens: config.FixedOutputTokenDefault(512),
+		MinP:             &minP,
+	}
+
+	nameMsg, _, _, selectedMsg, errMsg := rMsg.finalizeDecisionEvaluation(
+		&decision.DecisionResult{Decision: ctxMsg.VSRSelectedDecision, Confidence: 1},
+		"vllm-sr/auto",
+		original,
+		ctxMsg,
+	)
+	require.NoError(t, errMsg)
+	require.Equal(t, ctxMsg.VSRSelectedDecision.Name, nameMsg)
+	require.Equal(t, msgModel, selectedMsg)
+	require.Contains(t, ctxMsg.SemanticRequest.Messages[0].Content[0].Text, "context omitted by route compression")
+}
+
+func TestModelRefRequestParamsMultiFactorLoRACandidatesKeepSeparateOutputBudgets(t *testing.T) {
+	cheapRef := config.ModelRef{
+		Model:    "shared-base",
+		LoRAName: "lora-cheap",
+		RequestParams: &config.RequestParamsPluginConfig{
+			DefaultMaxTokens: config.FixedOutputTokenDefault(1),
+		},
+	}
+	expensiveRef := config.ModelRef{
+		Model:    "shared-base",
+		LoRAName: "lora-expensive",
+		RequestParams: &config.RequestParamsPluginConfig{
+			DefaultMaxTokens: config.FixedOutputTokenDefault(1000),
+		},
+	}
+
+	for _, tc := range []struct {
+		name string
+		refs []config.ModelRef
+	}{
+		{name: "cheap_first", refs: []config.ModelRef{cheapRef, expensiveRef}},
+		{name: "expensive_first", refs: []config.ModelRef{expensiveRef, cheapRef}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := `version: v0.5
+listeners: [{name: public, address: 127.0.0.1, port: 8899}]
+providers:
+  defaults: {model: shared-base}
+  models:
+    - name: shared-base
+      context_window_size: 8192
+      max_output_tokens: 4096
+      pricing: {prompt_per_1m: 1, completion_per_1m: 50}
+      loras:
+        - name: lora-cheap
+        - name: lora-expensive
+      backend_refs: [{name: primary, endpoint: 127.0.0.1:18080, protocol: http, provider: vllm}]
+recipes:
+  - name: default
+    decisions:
+      - name: lora-cost-routed
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        algorithm:
+          type: multi_factor
+          multi_factor:
+            on_no_candidates: fail
+            slo:
+              max_cost_per_1m: 5.0
+            weights:
+              cost: 1.0
+        modelRefs:
+          - model: shared-base
+            lora_name: lora-cheap
+          - model: shared-base
+            lora_name: lora-expensive
+entrypoints: [{model_names: [auto], recipe: default, default: true}]
+`
+			cfg, err := config.ParseYAMLBytes([]byte(doc))
+			require.NoError(t, err)
+			cfg.Decisions[0].ModelRefs = slices.Clone(tc.refs)
+			cfg.Recipes[0].Profile.Decisions[0].ModelRefs = slices.Clone(tc.refs)
+
+			router := newLooperRouter(t, cfg)
+			classifier, err := classification.NewClassifier(router.Config)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = classifier.Close() })
+			router.Classifier = classifier
+
+			decisionCfg := &router.Config.Decisions[0]
+			req := testNeutralRequest("auto", strings.Repeat("word ", 200))
+			ctx := routingTestContext(llmprotocol.OpenAIChatV1, req)
+			ctx.VSRSelectedDecision = decisionCfg
+			ctx.TraceContext = context.Background()
+
+			_, _, _, selectedModel, err := router.finalizeDecisionEvaluation(
+				&decision.DecisionResult{Decision: decisionCfg, Confidence: 1},
+				"auto",
+				req.Messages[0].Content[0].Text,
+				ctx,
+			)
+			require.NoError(t, err)
+			require.Equal(t, "lora-cheap", selectedModel)
+
+			service := services.NewClassificationService(classifier, router.Config)
+			service.SetEvalModelSelector(router)
+			preview, err := service.ClassifyIntentForEval(context.Background(), services.IntentRequest{
+				Model: "auto",
+				Messages: []services.IntentMessage{
+					{Role: "user", Content: json.RawMessage(fmt.Sprintf("%q", req.Messages[0].Content[0].Text))},
+				},
+			})
+			require.NoError(t, err)
+			require.Equal(t, services.EvalSelectionSelected, preview.SelectionStatus, preview.SelectionReason)
+			require.Equal(t, "lora-cheap", preview.SelectedModel)
+		})
+	}
 }

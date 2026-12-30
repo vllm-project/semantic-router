@@ -795,9 +795,12 @@ func (r *OpenAIRouter) buildLooperRequest(
 					ToolStageGate:         r.looperToolStageGate(request, decision, reqCtx),
 					AnswerChecks:          r.escalateAnswerChecker(decision.Algorithm),
 				}
-				if params := decision.GetRequestParamsConfig(); params != nil && params.MaxTokensLimit != nil {
-					limit := *params.MaxTokensLimit
-					looperReq.MaxTokensLimit = &limit
+				if params := config.RequestParamsPluginOf(requestPlugins(r.Config, reqCtx)); params != nil {
+					looperReq.RequestParams = params.Clone()
+					if params.MaxTokensLimit != nil {
+						limit := *params.MaxTokensLimit
+						looperReq.MaxTokensLimit = &limit
+					}
 				}
 				return looperReq, nil
 			}

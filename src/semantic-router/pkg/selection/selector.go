@@ -133,7 +133,7 @@ type SelectionContext struct {
 	// Cost-aware selectors use both to compare request-shaped estimated cost.
 	InputTokens           int
 	ExpectedOutputTokens  int
-	CandidateOutputTokens map[string]int
+	CandidateOutputTokens map[CandidateID]int
 	// CandidateDemands contains provider-rendered budgets for automatic output.
 	CandidateDemands map[string]CandidateDemand
 

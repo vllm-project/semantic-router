@@ -361,14 +361,12 @@ func (r *OpenAIRouter) applyDispatchRequestParams(
 		return false, nil
 	}
 	basePolicy := &config.RequestParamsPluginConfig{
-		DefaultMaxTokens: policy.DefaultMaxTokens,
-		MaxTokensLimit:   policy.MaxTokensLimit,
-		MaxN:             policy.MaxN,
+		MaxN: policy.MaxN,
 	}
-	// Shared Looper request construction applies decision output-token and
-	// candidate-count bounds while deferring blocked_params and sampling
+	// Shared Looper request construction applies only candidate-count bounds
+	// while deferring output-token bounds, blocked_params, and sampling
 	// defaults to each candidate hop so per-ModelRef overrides can clear or
-	// replace the blocklist and supply their own defaults.
+	// replace the blocklist and supply their own output and sampling defaults.
 	var decisionName string
 	if ctx != nil && ctx.VSRSelectedDecision != nil {
 		decisionName = ctx.VSRSelectedDecision.Name

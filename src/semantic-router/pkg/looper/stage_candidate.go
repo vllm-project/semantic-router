@@ -7,6 +7,7 @@ import (
 
 	"github.com/openai/openai-go"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -58,26 +59,87 @@ func validateLooperStageCandidate(base *Request, body []byte, model string, logp
 	return selection.ValidateCandidateCodec(base.CandidateRequirements, model, codec.Capabilities(), demand)
 }
 
-func capLooperStageOutput(base *Request, request *openai.ChatCompletionNewParams) error {
-	if base == nil || base.MaxTokensLimit == nil {
+func capLooperStageOutput(base *Request, request *openai.ChatCompletionNewParams, model string) error {
+	if base == nil {
+		return nil
+	}
+	policy := effectiveLooperStageRequestParams(base, model)
+	limit := base.MaxTokensLimit
+	if policy != nil && policy.MaxTokensLimit != nil {
+		limit = policy.MaxTokensLimit
+	}
+	if policy == nil && limit == nil {
 		return nil
 	}
 	if request.MaxTokens.Valid() && request.MaxCompletionTokens.Valid() && request.MaxTokens.Value != request.MaxCompletionTokens.Value {
 		return fmt.Errorf("%w: looper stage has conflicting output limits", selection.ErrNoEligibleCandidates)
 	}
+	hasCompletion := request.MaxCompletionTokens.Valid()
+	hasMaxTokens := request.MaxTokens.Valid()
 	view := llmprotocol.Request{}
-	if request.MaxCompletionTokens.Valid() {
+	if hasCompletion {
 		view.Sampling.MaxOutputTokens = llmprotocol.Int64(request.MaxCompletionTokens.Value)
-	} else if request.MaxTokens.Valid() {
+	} else if hasMaxTokens {
 		view.Sampling.MaxOutputTokens = llmprotocol.Int64(request.MaxTokens.Value)
 	}
-	if llmprotocol.CapOutputTokens(&view, base.MaxTokensLimit) {
-		if request.MaxCompletionTokens.Valid() {
-			request.MaxCompletionTokens = openai.Int(*view.Sampling.MaxOutputTokens)
+	changed := false
+	if policy != nil {
+		for _, blocked := range policy.BlockedParams {
+			switch blocked {
+			case "max_tokens", "max_completion_tokens", "max_output_tokens":
+				if view.Sampling.MaxOutputTokens != nil {
+					view.Sampling.MaxOutputTokens = nil
+					changed = true
+				}
+			}
 		}
-		if request.MaxTokens.Valid() {
-			request.MaxTokens = openai.Int(*view.Sampling.MaxOutputTokens)
+		if defaultMax := policy.DefaultMaxTokens.Fixed(); defaultMax != nil && *defaultMax > 0 && view.Sampling.MaxOutputTokens == nil {
+			v := int64(*defaultMax)
+			view.Sampling.MaxOutputTokens = &v
+			changed = true
 		}
 	}
+	if llmprotocol.CapOutputTokens(&view, limit) {
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if view.Sampling.MaxOutputTokens == nil {
+		request.MaxCompletionTokens = openai.ChatCompletionNewParams{}.MaxCompletionTokens
+		request.MaxTokens = openai.ChatCompletionNewParams{}.MaxTokens
+		return nil
+	}
+	if hasCompletion {
+		request.MaxCompletionTokens = openai.Int(*view.Sampling.MaxOutputTokens)
+	}
+	if hasMaxTokens || !hasCompletion {
+		request.MaxTokens = openai.Int(*view.Sampling.MaxOutputTokens)
+	}
 	return nil
+}
+
+func effectiveLooperStageRequestParams(base *Request, model string) *config.RequestParamsPluginConfig {
+	if base == nil {
+		return nil
+	}
+	var over *config.RequestParamsPluginConfig
+	if model != "" {
+		for i := range base.ModelRefs {
+			ref := &base.ModelRefs[i]
+			if ref.LoRAName == model || (ref.LoRAName == "" && ref.Model == model) {
+				over = ref.RequestParams
+				break
+			}
+		}
+		if over == nil {
+			for i := range base.ModelRefs {
+				if base.ModelRefs[i].Model == model {
+					over = base.ModelRefs[i].RequestParams
+					break
+				}
+			}
+		}
+	}
+	return config.MergeRequestParamsConfig(base.RequestParams, over)
 }
