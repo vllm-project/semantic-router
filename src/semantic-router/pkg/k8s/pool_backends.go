@@ -52,6 +52,9 @@ func (c *CRDConverter) applyPoolBackends(pool *v1alpha1.IntelligentPool, cfg *co
 			}
 			continue
 		}
+		if strings.Contains(entry.Name, "$") {
+			return fmt.Errorf("invalid IntelligentPool model name: dollar signs are not allowed in Service-backed aliases")
+		}
 		if err := c.applyPoolBackend(pool.Namespace, entry, models[entry.Name]); err != nil {
 			return fmt.Errorf("IntelligentPool model %q: %w", entry.Name, err)
 		}
@@ -79,13 +82,19 @@ func (c *CRDConverter) applyPoolBackend(namespace string, entry v1alpha1.ModelCo
 	if service.Port < 1 || service.Port > 65535 {
 		return fmt.Errorf("invalid Service port %d", service.Port)
 	}
-	if strings.TrimSpace(entry.ProviderModelID) != entry.ProviderModelID || len(entry.ProviderModelID) > 256 {
+	modelID := entry.ProviderModelID
+	if modelID == "" {
+		modelID = entry.Name
+	}
+	// These CR fields are literal identifiers. The canonical parser expands
+	// environment variables, so reject substitution syntax before parsing.
+	if strings.TrimSpace(modelID) != modelID || len(modelID) > 256 || strings.Contains(modelID, "$") {
 		return fmt.Errorf("invalid providerModelId")
 	}
-	model.ProviderModelID = entry.ProviderModelID
-	if model.ProviderModelID == "" {
-		model.ProviderModelID = entry.Name
-	}
+	model.ProviderModelID = modelID
+	// Per-provider static IDs take precedence in the catalog. The Pool owns
+	// the model ID for the Service backend it supplies.
+	model.ExternalModelIDs = nil
 	host := service.Name + "." + namespace + "." + c.serviceDNSSuffix
 	model.BackendRefs = []config.CanonicalBackendRef{{
 		Name: service.Name, Provider: "vllm", Protocol: "http", Weight: 1,
