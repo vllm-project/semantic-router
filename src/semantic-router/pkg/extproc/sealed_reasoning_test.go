@@ -198,9 +198,13 @@ func encryptedItem(id, data string) llmprotocol.Content {
 }
 
 func TestASealOpensAsItWasMade(t *testing.T) {
-	for _, item := range []llmprotocol.Content{encryptedItem("rs_1.2", "gAAA=.b.c"), encryptedItem("", "x")} {
-		seal := sealReasoning(item.ReasoningDetail, "sol")
-		require.Equal(t, item.ReasoningDetail, openReasoning(seal, "sol"))
+	const older = "cnNfMS4y.gAAA=.b.c" // with the item's id, "rs_1.2", before its state
+	seals := map[string]string{"vsr1.r." + shortDigest("sol") + "." + shortDigest("sol", older) + "." + older: "gAAA=.b.c"}
+	for _, state := range []string{"gAAA=.b.c", "x"} {
+		seals[sealReasoning(encryptedItem("rs_1.2", state).ReasoningDetail, "sol")] = state
+	}
+	for seal, state := range seals {
+		require.Equal(t, encryptedItem("", state).ReasoningDetail, openReasoning(seal, "sol"))
 		require.Nil(t, openReasoning(seal, "astra"))
 		for at := range seal {
 			require.Nil(t, openReasoning(seal[:at], "sol"), "cut at %d", at)
@@ -286,8 +290,8 @@ func TestWordsAndTheirSeal(t *testing.T) {
 	}}
 	untouched := agentmatrix.Encode(request.Messages)
 	opened := openSealedReasoning(request, "sol", llmprotocol.OpenAIResponsesV1)
-	require.Equal(t, []llmprotocol.Content{one, two, said, call}, opened.Messages[1].Content)
-	require.Equal(t, []llmprotocol.Content{two}, opened.Messages[2].Content)
+	require.Equal(t, []llmprotocol.Content{encryptedItem("", "one"), encryptedItem("", "two"), said, call}, opened.Messages[1].Content)
+	require.Equal(t, []llmprotocol.Content{encryptedItem("", "two")}, opened.Messages[2].Content)
 	for model, target := range map[string]llmprotocol.WireFormat{"astra": llmprotocol.OpenAIResponsesV1, "sol": llmprotocol.OpenAIChatV1} {
 		closed := openSealedReasoning(request, model, target)
 		require.Len(t, closed.Messages, 2, "a message with nothing but a seal goes")
@@ -308,7 +312,7 @@ func TestASealIsEstimatedAsWhatItHolds(t *testing.T) {
 	words := strings.Repeat(`It said "signature":"x" and "encrypted_content":"y". `, 100)
 	item := encryptedItem("rs_1", strings.Repeat("g", 8_548))
 	thoughts := map[*llmprotocol.Content]sealedThought{
-		&item: {Words: words, ID: "rs_1", Encrypted: item.ReasoningDetail.Data.Value},
+		&item: {Words: words, Encrypted: item.ReasoningDetail.Data.Value},
 		{Kind: llmprotocol.ContentReasoning, Signature: strings.Repeat("s", 41_224)}: {Words: words, Signature: strings.Repeat("s", 41_224)},
 		{Kind: llmprotocol.ContentReasoning, Text: words}:                            {Words: words},
 	}

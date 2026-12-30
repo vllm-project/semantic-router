@@ -2,7 +2,6 @@ package extproc
 
 import (
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"slices"
 	"strings"
@@ -20,7 +19,7 @@ import (
 // (config.ModelParams.SealedReasoning), and the model gets it from there again:
 //
 //   - A Messages client that asks for thinking gets a GPT's item as the signature of a
-//     thinking block: vsr1.r.<model>.<check>.<item>.<state>
+//     thinking block: vsr1.r.<model>.<check>..<state>
 //   - A Chat client gets a GPT's or a Claude's in an entry of reasoning_details, a
 //     field of OpenRouter's: vsr1.c.<model>.<check>.<sealedThought>
 //   - A Responses client that asks for encrypted reasoning gets a Claude's and an open
@@ -47,9 +46,10 @@ func shortDigest(parts ...string) string {
 	return hex.EncodeToString(sum[:4])
 }
 
-// sealReasoning is an encrypted reasoning item of model's as a signature.
+// sealReasoning is an encrypted reasoning item of model's as a signature. The item's
+// id stays behind (item_ids.go). Older seals have it in the place that is empty.
 func sealReasoning(detail *llmprotocol.ReasoningDetail, model string) string {
-	item := base64.RawURLEncoding.EncodeToString([]byte(detail.ID.Value)) + "." + detail.Data.Value
+	item := "." + detail.Data.Value
 	return sealPrefix + strings.Join([]string{sealedResponsesReasoning, shortDigest(model), shortDigest(model, item), item}, ".")
 }
 
@@ -61,15 +61,13 @@ func openReasoning(signature, model string) *llmprotocol.ReasoningDetail {
 		parts[2] != shortDigest(model, parts[3]+"."+parts[4]) {
 		return nil
 	}
-	id, _ := base64.RawURLEncoding.DecodeString(parts[3])
-	return encryptedReasoning(string(id), parts[4])
+	return encryptedReasoning(parts[4])
 }
 
-func encryptedReasoning(id, state string) *llmprotocol.ReasoningDetail {
+func encryptedReasoning(state string) *llmprotocol.ReasoningDetail {
 	return &llmprotocol.ReasoningDetail{
 		Type:   llmprotocol.ReasoningDetailEncrypted,
 		Format: llmprotocol.OptionalString{Present: true, Value: llmprotocol.ReasoningFormatResponses},
-		ID:     llmprotocol.OptionalString{Present: id != "", Value: id},
 		Data:   llmprotocol.OptionalString{Present: true, Value: state},
 	}
 }
