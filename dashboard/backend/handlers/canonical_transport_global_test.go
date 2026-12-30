@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -400,4 +401,133 @@ func TestSetupKeepsTheEvaluationSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireEvaluation("activated config", activated)
+}
+
+// previewSavedConfig returns the saved config as the deploy preview shows it.
+func previewSavedConfig(t *testing.T, saved string) string {
+	t.Helper()
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	response := requireTransportHTTPResult(t, DeployPreviewHandler(configPath, false), "/api/router/config/deploy/preview",
+		mustJSONRaw(t, DeployRequest{YAML: "recipes: []", Mode: DeployModeMerge}))
+	var preview DeployPreviewResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	return preview.Current
+}
+
+const previewConfigHead = "version: v0.5\nlisteners: []\nrecipes:\n  - name: default\n"
+
+// The Builder offers the preview text as a config.yaml download, so a value
+// the config does not set must not appear in it as 0 or false.
+func TestDeployPreviewLeavesUnsetGlobalValuesOut(t *testing.T) {
+	saved := previewConfigHead + `global:
+  router:
+    config_source: file
+  stores:
+    response_cache:
+      backend_type: memory
+`
+	shown := previewSavedConfig(t, saved)
+	for _, key := range []string{"max_entries:", "ttl_seconds:", "clear_route_cache:"} {
+		if strings.Contains(shown, key) {
+			t.Errorf("the preview shows %s, which the config does not set", key)
+		}
+	}
+	assertTransportGlobalParity(t, []byte(saved), []byte(shown))
+}
+
+// The transport cannot resolve these global blocks. The preview still shows them.
+func TestDeployPreviewShowsGlobalTheTransportRefuses(t *testing.T) {
+	const cache = "  stores:\n    response_cache:\n      max_entries: 7\n"
+	for name, tc := range map[string]struct {
+		global string
+		loads  bool
+		want   string
+	}{
+		"reference in a checked field": {"global:\n  router:\n    strategy: ${ROUTER_STRATEGY:-priority}\n" + cache, true, "strategy: ${ROUTER_STRATEGY:-priority}"},
+		"value the Router refuses":     {"global:\n  router:\n    strategy: nonsense\n" + cache, false, "strategy: nonsense"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			saved := previewConfigHead + tc.global
+			if err := routerconfig.ValidateYAMLBytesDeferringEnv([]byte(saved)); (err == nil) != tc.loads {
+				t.Fatalf("Router accepts the config = %t, want %t: %v", err == nil, tc.loads, err)
+			}
+			shown := previewSavedConfig(t, saved)
+			for _, line := range []string{tc.want, "max_entries: 7"} {
+				if !strings.Contains(shown, line) {
+					t.Errorf("the preview does not show %q:\n%s", line, shown)
+				}
+			}
+		})
+	}
+}
+
+// Both sides of the preview take the same path: a reference on one side only
+// changes one line, and values that neither side sets stay out.
+func TestDeployPreviewShowsOneChangeForAReference(t *testing.T) {
+	const literal, reference = "strategy: priority", "strategy: ${ROUTER_STRATEGY:-priority}"
+	for name, sides := range map[string][2]string{
+		"in the imported config": {literal, reference},
+		"in the saved config":    {reference, literal},
+	} {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			global := previewConfigHead + "global:\n  router:\n    "
+			if err := os.WriteFile(configPath, []byte(global+sides[0]+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			response := requireTransportHTTPResult(t, DeployPreviewHandler(configPath, false), "/api/router/config/deploy/preview",
+				mustJSONRaw(t, DeployRequest{YAML: "recipes:\n  - name: default\n", BaseYAML: global + sides[1] + "\n", Mode: DeployModeReplace}))
+			var preview DeployPreviewResponse
+			if err := json.Unmarshal(response.Body.Bytes(), &preview); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(preview.Current, sides[0]) {
+				t.Fatalf("the preview does not show %q:\n%s", sides[0], preview.Current)
+			}
+			if want := strings.Replace(preview.Current, sides[0], sides[1], 1); preview.Preview != want {
+				t.Errorf("preview:\n%s\nwant:\n%s", preview.Preview, want)
+			}
+		})
+	}
+}
+
+// YAML 1.1 forms such as no and off are valid in a config, and so is an escaped
+// control character. The preview text must load as the same settings, because
+// the Builder offers it as a download.
+func TestDeployPreviewKeepsPlainValuesLoadable(t *testing.T) {
+	saved := previewConfigHead + `global:
+  router:
+    clear_route_cache: no
+    model_selection:
+      enabled: off
+  services:
+    observability:
+      tracing:
+        resource:
+          service_name: "a\x7fb"
+          service_version: 2026-12-30
+`
+	assertTransportGlobalParity(t, []byte(saved), []byte(previewSavedConfig(t, saved)))
+}
+
+// The Router's YAML library reads some unquoted values differently than this
+// package's. The preview text loads the same settings as the config.
+func TestDeployPreviewShowsUnquotedValuesAsTheRouterReadsThem(t *testing.T) {
+	for _, value := range []string{"yes", "off", "&anchor No"} {
+		saved := previewConfigHead + `global:
+  services:
+    observability:
+      tracing:
+        resource:
+          service_name: "on"
+          service_version: 2026-12-30
+  router:
+    clear_route_cache: ` + value + "\n"
+		assertTransportGlobalParity(t, []byte(saved), []byte(previewSavedConfig(t, saved)))
+	}
 }
