@@ -175,11 +175,14 @@ func (r *OpenAIRouter) unstreamedAnswer(ctx *RequestContext) (*llmprotocol.Respo
 	if err != nil {
 		return nil, err
 	}
-	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return model }))
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat,
+		r.toolCallIDShortener(ctx, func() string { return model }), r.reasoningSealer(ctx, dispatch.targetFormat, model))
 	translated, err := engine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, body, mutation)
 	if err != nil {
 		return nil, err
 	}
+	ctx.replyLosses = translated.Diagnostics // not those of the filtered stream, which nobody gets
+	reportStreamLosses(ctx, ctx.replyLosses)
 	answer := translated.Response
 	answer.ID = heldStreamResponseID(ctx)
 	if answer.Model == "" {
@@ -212,7 +215,7 @@ func (r *OpenAIRouter) encodeUnstreamedRequest(dispatch *providerDispatch, ctx *
 		return nil, err
 	}
 	r.requestClientStore(ctx, format, &request)
-	r.applyAutomaticPromptCache(&request, ctx, format, model)
+	r.keepPromptCached(&request, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, request, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err

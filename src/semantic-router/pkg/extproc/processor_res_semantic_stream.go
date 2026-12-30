@@ -61,12 +61,16 @@ type semanticStreamItem struct {
 	// phase is a message item's label, from its start.
 	phase llmprotocol.MessagePhase
 	// textParts are the item's text parts by content index.
-	textParts        map[int]*semanticTextPart
-	hasText          bool
-	refusal          string
-	reasoning        string
-	reasoningSig     string
-	reasoningScope   llmprotocol.ReasoningScope
+	textParts      map[int]*semanticTextPart
+	hasText        bool
+	refusal        string
+	reasoning      string
+	reasoningSig   string
+	reasoningScope llmprotocol.ReasoningScope
+	// thinks marks an item of reasoning, which can end with nothing that the
+	// client gets: a GPT's without a summary, whose encrypted part has no place in
+	// the client's API.
+	thinks           bool
 	toolCall         *llmprotocol.ToolCall
 	image            *llmprotocol.GeneratedImage
 	completed        bool
@@ -318,7 +322,7 @@ func (r *OpenAIRouter) bridgeBufferedResponsesBody(body []byte, ctx *RequestCont
 	}
 	// The synthesized stream cannot report what decoding already stripped, so
 	// the buffered path's diagnostics are recorded here.
-	observeProtocolStream(ctx, nil, append(diagnostics, encoded...))
+	reportStreamLosses(ctx, append(diagnostics, encoded...))
 	return frames, true
 }
 
@@ -348,13 +352,23 @@ func observeProtocolStream(
 	events []llmprotocol.Event,
 	diagnostics []llmprotocol.Diagnostic,
 ) {
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
-	// Streaming headers have already been emitted. Keep late compatibility
-	// warnings observable through the same counter and structured diagnostics
-	// as buffered responses instead of retaining them only in request state.
-	recordProtocolDiagnostics(ctx, diagnostics)
-	ctx.protocolDiagnosticsReported = len(ctx.ProtocolDiagnostics)
+	if requiresClientResponseRewrite(ctx) {
+		reportStreamLosses(ctx, diagnostics)
+	} else {
+		ctx.replyLosses = append(ctx.replyLosses, diagnostics...)
+	}
 	ctx.SemanticStreamState.observe(events)
+}
+
+// reportStreamLosses adds what the client of a stream misses of it. Streaming
+// headers have already been emitted. Keep late compatibility warnings
+// observable through the same counter and structured diagnostics as buffered
+// responses instead of retaining them only in request state.
+func reportStreamLosses(ctx *RequestContext, losses llmprotocol.Diagnostics) {
+	known := len(ctx.ProtocolDiagnostics)
+	appendReplyLosses(ctx, losses)
+	recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[known:])
+	ctx.protocolDiagnosticsReported = len(ctx.ProtocolDiagnostics)
 }
 
 func estimateAbortedLooperOutputTokens(state *semanticResponseStreamState) int {
@@ -505,7 +519,11 @@ func (r *OpenAIRouter) ensureSemanticResponseStream(ctx *RequestContext) error {
 	source, target := responseWireFormats(ctx)
 	streamContext := responseStreamContext(ctx, source, target)
 	shortenToolCallIDs := r.toolCallIDShortener(ctx, func() string { return ctx.VSRSelectedModel })
-	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs)
+	sealer := r.reasoningSealer(ctx, source, firstNonEmpty(ctx.VSRSelectedModel, ctx.RequestModel))
+	if sealer != nil {
+		streamContext.EncryptReasoning = sealer.sealWords
+	}
+	mutation := clientStreamMutationWithIDs(ctx, source, shortenToolCallIDs, sealer)
 	stream, err := engine.NewStreamWithMutation(source, target, streamContext, mutation)
 	if err != nil {
 		return err
@@ -580,8 +598,12 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 						}
 					}
 				case llmprotocol.ContentReasoning:
+					item.thinks = true
 					item.reasoningSig = event.Content.Signature
 					item.reasoningScope = event.Content.Reasoning
+					if detail := event.Content.ReasoningDetail; detail != nil {
+						item.reasoningDetails = map[int]llmprotocol.ReasoningDetail{event.ContentIndex: *detail}
+					}
 				case llmprotocol.ContentServerTool:
 					item.keepServerTool(*event.Content)
 				}
@@ -825,6 +847,9 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 			image := *item.image
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentGeneratedImage, GeneratedImage: &image})
 		}
+		if len(contents) == 0 && item.thinks {
+			continue
+		}
 		if len(contents) == 0 {
 			return nil, fmt.Errorf("semantic stream output item is empty")
 		}
@@ -957,22 +982,11 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		}
 	}
 
-	calibrationPromptTokens := usage.promptTokens
-	if ctx.LooperStreamingActive {
-		calibrationPromptTokens = 0
-		if ctx.SemanticResponse != nil {
-			synthesisUsage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
-			if !synthesisUsage.invalid {
-				calibrationPromptTokens = synthesisUsage.promptTokens
-			}
-		}
+	if state := ctx.SemanticStreamState; state != nil {
+		// The count of this one call. usage may have a Looper's calls before it too, or the
+		// second one for an answer that the stream did not have.
+		r.calibrateTokenEstimator(ctx, responseUsageFromSemanticUsage(state.usage).promptTokens)
 	}
-	r.calibrateTokenEstimatorForModel(
-		ctx,
-		calibrationTargetModel(ctx),
-		streamingCalibrationByteLen(ctx),
-		calibrationPromptTokens,
-	)
 
 	if ctx.LooperStreamingActive && (responseErr != nil || usage.invalid) {
 		ctx.StreamingAborted = true
@@ -1063,19 +1077,6 @@ func (r *OpenAIRouter) commitStreamedAnswer(ctx *RequestContext, semanticRespons
 		r.persistResponseObject(ctx)
 	}
 	r.attachRouterReplayResponse(ctx, attachLooperTraceToReplaySnapshot(ctx, encoded), true)
-}
-
-func streamingCalibrationByteLen(ctx *RequestContext) int {
-	if ctx == nil {
-		return 0
-	}
-	if ctx.LooperStreamingActive {
-		if ctx.LooperSynthesisTextBytes > 0 {
-			return ctx.LooperSynthesisTextBytes
-		}
-		return 0
-	}
-	return tokenCalibrationByteLen(ctx)
 }
 
 func attachLooperTraceToReplaySnapshot(ctx *RequestContext, encoded []byte) []byte {

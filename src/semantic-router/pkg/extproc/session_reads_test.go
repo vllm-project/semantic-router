@@ -86,14 +86,16 @@ func TestARequestReadsItsSessionsOnce(t *testing.T) {
 	agent := newLoopAgent(t, llmprotocol.AnthropicMessagesV1, withLoopModels("claude-a", "claude-b"),
 		replacing(t, "  - name: agent\n", "  - name: agent\n    fallback: {enabled: true, max_attempts: 2}\n"),
 		replacing(t, "protection: {enabled: true,", "protection: {enabled: true, session_policy: {enabled: true, failover: {enabled: true}},"))
+	agent.extra = []routing.HeaderField{{Name: "x-claude-code-session-id", Value: agent.session}}
 	before := agent.beside() // gives the store the scripts, which it then knows
 	before.session = "before"
 	before.instruct(t, "WORK through the files")
 
 	require.Equal(t, map[string]int{
 		"session read": 5, "session written": 3, // the conversation is new, so its first decision reads it once more
-		"compaction-continuity read": 1, "held-failovers read": 1, "routing-memory read": 3, "routing-memory written": 2,
-		"reasoning-signers written": 2, "loop-calls read": 1, "loop-calls written": 1,
+		"compaction-continuity read": 2, "held-failovers read": 1, "routing-memory read": 3, "routing-memory written": 2,
+		"compaction-continuity written": 2, // when it comes, and when its reply calls a tool
+		"reasoning-signers written":     2, "loop-calls read": 1, "loop-calls written": 1,
 	}, calls.during(func() { agent.instruct(t, "WORK through the files") }), "a first instruction")
 	require.Equal(t, map[string]int{
 		"session read": 4, "session written": 3,
@@ -107,7 +109,7 @@ func TestARequestReadsItsSessionsOnce(t *testing.T) {
 		"session read": 4, "session written": 3,
 		"held-failovers read": 1, "routing-memory read": 3, "routing-memory written": 2,
 		"reasoning-signers read":    5, // the last reply is none that this Router gave
-		"reasoning-signers written": 2, "loop-calls read": 1, "loop-calls written": 1,
+		"reasoning-signers written": 2, "loop-calls read": 1, "loop-calls written": 1, "compaction-continuity written": 2,
 	}, calls.during(func() { agent.instruct(t, "WORK on the notes") }), "the next instruction")
 
 	side := agent.beside()

@@ -9,11 +9,15 @@ import (
 )
 
 // Claude is Anthropic's Messages API in front of a model of the 5.6
-// generation. The words of a refusal are the API's own, from
+// generation, or of one before that can do without thinking. The words of a refusal
+// are the API's own, from
 // https://platform.claude.com/docs/en/api/errors and
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/troubleshooting-tool-use,
 // where they are published there.
-type Claude struct{}
+type Claude struct {
+	// Thinks says that it always does, as all of the 5.6 generation do.
+	Thinks bool
+}
 
 func (Claude) cache() promptCache {
 	// 512 tokens for this generation:
@@ -36,15 +40,19 @@ var (
 		"redacted_thinking": {"type", "data"},
 		"tool_use":          {"type", "id", "name", "input", "cache_control", "caller"},
 		"tool_result":       {"type", "tool_use_id", "content", "is_error", "cache_control"},
+		"tool_addition":     {"type", "tool", "cache_control"},
+		"tool_removal":      {"type", "tool"},
 	}
 )
 
 // claudeRequest is a Messages request while it is read.
 type claudeRequest struct {
 	*exchange
-	prompt Prompt
-	marks  int
-	calls  map[string]bool // every tool_use id so far
+	thinks  bool // Claude.Thinks
+	prompt  Prompt
+	marks   int
+	calls   map[string]bool  // every tool_use id so far
+	waiting map[string]Piece // deferred tools that nothing has named yet
 }
 
 // claudeTurn is what one role says without a break. The API joins messages of
@@ -54,13 +62,24 @@ type claudeTurn struct {
 	blocks []claudeBlock
 }
 
+// asks says that a turn brings new input, where a new effort starts. "A turn that
+// holds only tool_result blocks doesn't count as new input."
+// https://platform.claude.com/docs/en/build-with-claude/effort-per-message#when-the-new-level-starts
+func (turn claudeTurn) asks() bool {
+	return turn.role == "user" && slices.ContainsFunc(turn.blocks, func(block claudeBlock) bool { return block.kind != "tool_result" })
+}
+
+// effortOnly is a system message that only sets the effort. It goes anywhere, and
+// the thinking behind it is bound to it.
+const effortOnly = "effort"
+
 type claudeBlock struct {
 	at, kind string
 	members  map[string]json.RawMessage
 }
 
-func (Claude) read(x *exchange) Prompt {
-	c := &claudeRequest{exchange: x, calls: map[string]bool{}}
+func (claude Claude) read(x *exchange) Prompt {
+	c := &claudeRequest{exchange: x, thinks: claude.Thinks, calls: map[string]bool{}, waiting: map[string]Piece{}}
 	c.only("", x.members, "model", "messages", "system", "max_tokens", "metadata", "stop_sequences", "stream", "temperature",
 		"top_p", "top_k", "tools", "tool_choice", "thinking", "output_config", "context_management", "service_tier",
 		"container", "inference_geo", "cache_control")
@@ -105,10 +124,18 @@ func (c *claudeRequest) settings() {
 	thinking, output := object(c.members["thinking"]), object(c.members["output_config"])
 	c.only("thinking", thinking, "type", "display")
 	c.only("output_config", output, "effort", "format")
+	c.Effort = text(output["effort"])
 	switch kind := text(thinking["type"]); kind {
 	case "", "adaptive", "disabled":
 	default:
 		c.refuse(`"thinking.type.%s" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.`, kind)
+	}
+	if text(thinking["type"]) == "disabled" && c.thinks {
+		c.refuse(`"thinking.type.disabled" is not supported for this model. Use "thinking.type.adaptive" and to minimize thinking, set "output_config.effort" to "low".`)
+	} else if text(thinking["type"]) == "disabled" && (c.Effort == "xhigh" || c.Effort == "max") {
+		// "Off, at high or lower", as with Opus 5 and Haiku 5.5:
+		// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration#thinking-types-by-model
+		c.refuse("output_config.effort '%s' is not supported when thinking is disabled on this model", c.Effort)
 	}
 	if text(thinking["display"]) == "updates" {
 		c.beta("thinking.adaptive.display", "thinking-display-updates-2026-08-18")
@@ -124,27 +151,78 @@ func (c *claudeRequest) settings() {
 
 func (c *claudeRequest) tools() {
 	names := map[string]bool{}
-	for index, raw := range list(c.members["tools"]) {
-		at, tool := fmt.Sprintf("tools.%d", index), object(raw)
-		c.only(at, tool, "name", "description", "input_schema", "type", "cache_control", "strict", "eager_input_streaming", "input_examples", "allowed_callers")
-		name := text(tool["name"])
-		if !claudeToolName.MatchString(name) {
-			c.refuse("%s.custom.name: String should match pattern '^[a-zA-Z0-9_-]{1,128}$'", at)
-		}
-		if names[name] {
+	tools := list(c.members["tools"])
+	for index, raw := range tools {
+		tool := object(raw)
+		piece := c.tool(fmt.Sprintf("tools.%d", index), tool)
+		if names[piece.Name] {
 			c.refuse("tools: Tool names must be unique.")
 		}
-		names[name] = true
-		if text(object(tool["input_schema"])["type"]) != "object" {
-			c.refuse("%s.custom.input_schema.type: Input should be 'object'", at)
+		names[piece.Name] = true
+		// "It isn't in Claude's context until something refers to it":
+		// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks#what-doesnt-count
+		if string(tool["defer_loading"]) == "true" {
+			if piece.marked {
+				// https://github.com/anthropics/claude-code/issues/30920
+				c.refuse("Tool '%s' cannot have both defer_loading=true and cache_control set. Tools with defer_loading cannot use prompt caching.", piece.Name)
+			}
+			c.waiting[piece.Name] = piece
+			continue
 		}
-		opening := fmt.Sprintf("\n[tool %s] %s ", name, text(tool["description"]))
-		c.prompt = append(c.prompt, Piece{
-			Kind: PieceTool, At: at, Name: name, Said: Ordered(tool["input_schema"]),
-			Text: opening + Ordered(tool["input_schema"]), meaning: opening + Sorted(tool["input_schema"]),
-			marked: c.marked(at, tool),
-		})
+		c.prompt = append(c.prompt, piece)
 	}
+	if len(tools) > 0 && len(c.waiting) == len(tools) {
+		c.refuse("At least one tool must have defer_loading=false.")
+	}
+}
+
+// tool reads the definition of one.
+func (c *claudeRequest) tool(at string, tool map[string]json.RawMessage) Piece {
+	c.only(at, tool, "name", "description", "input_schema", "type", "cache_control", "strict", "eager_input_streaming", "input_examples", "allowed_callers", "defer_loading")
+	name := text(tool["name"])
+	if !claudeToolName.MatchString(name) {
+		c.refuse("%s.custom.name: String should match pattern '^[a-zA-Z0-9_-]{1,128}$'", at)
+	}
+	if text(object(tool["input_schema"])["type"]) != "object" {
+		c.refuse("%s.custom.input_schema.type: Input should be 'object'", at)
+	}
+	opening := fmt.Sprintf("\n[tool %s] %s ", name, text(tool["description"]))
+	return Piece{
+		Kind: PieceTool, At: at, Name: name, Said: Ordered(tool["input_schema"]),
+		Text: opening + Ordered(tool["input_schema"]), meaning: opening + Sorted(tool["input_schema"]),
+		marked: c.marked(at, tool),
+	}
+}
+
+// changed reads a block that changes the tools from its place on. A definition
+// needs a beta header that is newer than the one for a name:
+// https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages#mid-conversation-tool-changes
+func (c *claudeRequest) changed(block claudeBlock) Piece {
+	tool := object(block.members["tool"])
+	name := text(tool["name"])
+	switch kind := text(tool["type"]); {
+	case kind == "tool_definition" && block.kind == "tool_addition":
+		c.beta(block.at+".tool_addition.tool.tool_definition", "inline-tools-2026-09-15")
+		return c.tool(block.at+".tool.definition", object(tool["definition"]))
+	case kind != "tool_reference":
+		c.refuse("%s.tool: Input tag '%s' found using 'type' does not match any of the expected tags", block.at, kind)
+	case !strings.Contains(strings.Join(c.header.Values("anthropic-beta"), ","), "inline-tools-2026-09-15"):
+		c.beta(block.at+"."+block.kind, "mid-conversation-tool-changes-2026-07-01")
+	}
+	if block.kind == "tool_removal" {
+		return Piece{Kind: PieceSystem, At: block.at, Text: "\n[no tool " + name + "]"}
+	}
+	return c.named(block.at, name)
+}
+
+// named is a deferred tool at the place that names it.
+func (c *claudeRequest) named(at, name string) Piece {
+	piece, ok := c.waiting[name]
+	if !ok {
+		c.refuse("%s: tool reference '%s' not found in available tools", at, name)
+	}
+	piece.At = at
+	return piece
 }
 
 // marked reads a cache mark.
@@ -173,7 +251,22 @@ func (c *claudeRequest) contents(raw json.RawMessage) []json.RawMessage {
 // messages reads the conversation turn by turn.
 func (c *claudeRequest) messages() {
 	turns := c.turns()
+	next := c.Effort
 	for index, turn := range turns {
+		if turn.blocks[0].kind == effortOnly {
+			next = text(object(turn.blocks[0].members["output_config"])["effort"])
+			if text(object(c.members["thinking"])["type"]) == "disabled" {
+				c.refuse("%s: effort cannot change when thinking is disabled", turn.blocks[0].at)
+			}
+			if index > 0 && turns[index-1].asks() {
+				c.Effort = next
+			}
+			c.prompt = append(c.prompt, Piece{Kind: PieceSettings, At: turn.blocks[0].at, Text: "\n[effort " + next + "]", binds: true})
+			continue
+		}
+		if turn.asks() {
+			c.Effort = next
+		}
 		if turn.role == "system" {
 			c.system(turns, index)
 		}
@@ -197,12 +290,26 @@ func (c *claudeRequest) turns() []claudeTurn {
 	var turns []claudeTurn
 	for index, raw := range list(c.members["messages"]) {
 		at, message := fmt.Sprintf("messages.%d", index), object(raw)
-		c.only(at, message, "role", "content", "output_config")
+		c.only(at, message, "role", "content", "output_config", "clear_at")
+		if given(message["clear_at"]) {
+			c.beta(at+".clear_at", "mid-conversation-system-clear-at-2026-08-21")
+		}
 		role := text(message["role"])
 		if !slices.Contains([]string{"user", "assistant", "system"}, role) {
 			c.refuse("%s.role: Input should be 'user', 'assistant' or 'system'", at)
 		}
 		blocks := c.contents(message["content"])
+		effort := object(message["output_config"])["effort"]
+		if given(effort) && c.session.steady {
+			c.refuse(claudeExtra, at+".output_config")
+		} else if given(effort) {
+			// https://platform.claude.com/docs/en/build-with-claude/effort-per-message
+			c.beta(at+".output_config", "mid-conversation-output-config-2026-07-01")
+		}
+		if len(blocks) == 0 && role == "system" && given(effort) {
+			turns = append(turns, claudeTurn{role: role, blocks: []claudeBlock{{at: at + ".output_config", kind: effortOnly, members: message}}})
+			continue
+		}
 		if len(blocks) == 0 {
 			c.refuse("%s: messages must have non-empty content", at)
 			continue
@@ -290,19 +397,35 @@ func (c *claudeRequest) block(block claudeBlock, role PieceKind) {
 		piece.Text = "\n[text] " + piece.Said
 	case "thinking", "redacted_thinking":
 		piece = c.thought(block, role)
+	case "tool_addition", "tool_removal":
+		marked := piece.marked
+		piece = c.changed(block)
+		piece.marked = piece.marked || marked
 	case "tool_use":
 		piece = c.call(block, piece)
 	case "tool_result":
 		piece.Kind, piece.ID = PieceResult, text(block.members["tool_use_id"])
 		for index, raw := range c.contents(block.members["content"]) {
-			c.only(fmt.Sprintf("%s.content.%d", block.at, index), object(raw), "type", "text", "source", "cache_control")
-			if inner := object(raw); text(inner["type"]) == "text" {
+			at := fmt.Sprintf("%s.content.%d", block.at, index)
+			if inner := object(raw); text(inner["type"]) == "tool_reference" {
+				c.prompt = append(c.prompt, c.named(at, text(inner["tool_name"])))
+				piece.Said += text(inner["tool_name"])
+				continue
+			}
+			c.only(at, object(raw), "type", "text", "source", "cache_control")
+			switch inner := object(raw); text(inner["type"]) {
+			case "text":
 				piece.Said += text(inner["text"])
-			} else {
+			case "image":
+				piece.Said += picture(inner)
+			default:
 				piece.Said += Ordered(inner["source"])
 			}
 		}
 		piece.Text = fmt.Sprintf("\n[result %s%s] %s", piece.ID, map[bool]string{true: ", failed"}[string(block.members["is_error"]) == "true"], piece.Said)
+	case "image":
+		piece.Said = picture(block.members)
+		piece.Text = "\n" + piece.Said
 	default:
 		piece.Said = Ordered(block.members["source"])
 		piece.Text = fmt.Sprintf("\n[%s] %s", block.kind, piece.Said)
@@ -352,7 +475,8 @@ func (c *claudeRequest) thought(block claudeBlock, role PieceKind) Piece {
 	case sealed.model != c.Model:
 		c.refuse("%s: 500 with no body: a thinking block that %s signed", block.at, sealed.model)
 	case sealed.bound != binding(c.prompt) || c.thinking != "" && sealed.after != c.thinking:
-		c.refuse("%s: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".", block.at)
+		c.refuse("%s: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".%s",
+			block.at, sealed.bound.changed(binding(c.prompt)))
 	}
 	c.thinking = signature
 	return Piece{Kind: PieceThinking, At: block.at, ID: signature, Said: text(block.members["thinking"]), Text: "\n[thinking] " + signature}
@@ -385,12 +509,18 @@ func (Claude) shows(x *exchange) string {
 }
 
 func (Claude) remembers() bool { return true }
+func (Claude) oneSystem() bool { return false }
 
 // write answers as the API does. A block of thinking without text still has to
 // come back:
 // https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks
 func (Claude) write(x *exchange) {
 	var content []map[string]any
+	if x.Step.Redacts {
+		data := x.opaque("EmwKAhgB", 200)
+		x.seal(data, "")
+		content = append(content, map[string]any{"type": "redacted_thinking", "data": data})
+	}
 	if x.Step.Thinking != "" {
 		signature := x.opaque("EqQBCgIYAhIM", 240)
 		x.seal(signature, "")
@@ -446,6 +576,9 @@ func claudeStream(message map[string]any, content []map[string]any, stop string,
 				deltas = append(deltas, map[string]any{"type": "thinking_delta", "thinking": part})
 			}
 			deltas = append(deltas, map[string]any{"type": "signature_delta", "signature": block["signature"]})
+		case "redacted_thinking":
+			start["data"] = block["data"]
+			deltas = append(deltas, map[string]any{"type": "thinking_delta", "thinking": "", "estimated_tokens": 50})
 		case "text":
 			start["text"] = ""
 			for _, part := range halves(block["text"].(string)) {
