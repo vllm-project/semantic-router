@@ -107,6 +107,9 @@ type chatMessageWire struct {
 	ToolCallID             string               `json:"tool_call_id,omitempty"`
 	Annotations            []chatAnnotationWire `json:"annotations,omitempty"`
 	Name                   json.RawMessage      `json:"name,omitempty"`
+	// Gemini signs a text answer here, and a client sends the object back with
+	// the message. Replies still treat it as a member the API does not define.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 type chatAudioOutputWire struct {
@@ -241,7 +244,7 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 	// schemas, so the source bytes no longer describe the request and must not
 	// be replayed upstream.
 	if metadata.removed || len(dropped) > 0 || chatMessagesDropReasoningAlias(wire.Messages) || chatToolsHaveNullSchema(wire.Tools) ||
-		chatCallsHaveNullExtraContent(wire.Messages) {
+		chatHistoryHasNullExtraContent(wire.Messages) {
 		envelope.Request = nil
 	}
 	var diagnostics llmprotocol.Diagnostics
@@ -426,12 +429,15 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 				nil,
 			)
 		}
-		if err := validateChatExtraContent(call.ExtraContent); err != nil {
+		if err := validateChatExtraContent("messages[].tool_calls[].extra_content", call.ExtraContent); err != nil {
 			return llmprotocol.Message{}, err
 		}
 	}
 	role, err := validateChatMessageEnvelope(wire)
 	if err != nil {
+		return llmprotocol.Message{}, err
+	}
+	if err = validateChatMessageExtraContent(role, wire.ExtraContent); err != nil {
 		return llmprotocol.Message{}, err
 	}
 	contents, err := decodeChatRequestMessageContent(wire.Content, role, policy)
@@ -445,7 +451,12 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 	// Returned history carries the same text in both forms. The typed blocks
 	// are what the provider needs back, so the alias is not forwarded twice. What
 	// the Router sealed is no form of the text.
-	return assembleChatMessage(wire, index, role, details, !hasProviderReasoning(wire.ReasoningDetails), contents, policy)
+	message, err := assembleChatMessage(wire, index, role, details, !hasProviderReasoning(wire.ReasoningDetails), contents, policy)
+	if err != nil {
+		return llmprotocol.Message{}, err
+	}
+	message.ExtraContent = chatExtraContent(wire.ExtraContent)
+	return message, nil
 }
 
 func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotocol.Policy) (llmprotocol.Message, error) {

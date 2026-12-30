@@ -79,11 +79,12 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, bindingDiagnostics := r.projectBlockBinding(projected, model, target)
 	projected = r.projectControlTokens(projected, model)
 	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
+	projected, messageExtraDiagnostics := r.projectMessageExtraContent(projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
 	return projected, slices.Concat(thinkingDiagnostics, changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
 		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, imageDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		customToolDiagnostics, cacheDiagnostics, displayDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
+		customToolDiagnostics, cacheDiagnostics, displayDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics, messageExtraDiagnostics), err
 }
 
 // projectConversationChanges sends the changes a Messages client made in the

@@ -486,6 +486,10 @@ cache, since a hit would give another session the call without its signature.
 The Router keeps the session's record, which also says which model made a call,
 for at least a day after its last use. After that, only a Gemini model receives
 an object the client sends back.
+An assistant message may carry `extra_content` too, where Gemini signs its text
+answers. The Router sends it back to Gemini models as the client sent it, and
+leaves it out for every other model with the same report. Gemini doesn't require
+this signature, so the Router doesn't restore one that the client drops.
 
 Responses separately carries its own encrypted reasoning state as
 `encrypted_content` on reasoning items, including items with no text. Send
