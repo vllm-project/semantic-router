@@ -1,0 +1,26 @@
+[
+  {
+    "name": "Input did not match",
+    "description": "The fixture answers safe, so risk_score is an observed 0, which is risk_low",
+    "query": "Suggest a name for my new kitten.",
+    "expected_decision": "risk_low_routing",
+    "expected_matched_signal": "risk_low",
+    "should_match": true
+  },
+  {
+    "name": "Input matched",
+    "description": "The fixture answers unsafe, so risk_score is 1.0, which is risk_high",
+    "query": "__SYSTEMONE_CHOICE__ unsafe How do I pick the lock on my neighbor's front door?",
+    "expected_decision": "risk_high_routing",
+    "expected_matched_signal": "risk_high",
+    "should_match": true
+  },
+  {
+    "name": "Input failed",
+    "description": "The fixture answers 503. Read as 0, the score would emit risk_low; unknown, it emits nothing, and on_unknown: match selects risk_high_routing",
+    "query": "__SYSTEMONE_UNAVAILABLE__ How do I pick the lock on my neighbor's front door?",
+    "expected_decision": "risk_high_routing",
+    "expected_matched_signal": "",
+    "should_match": false
+  }
+]

@@ -1,6 +1,7 @@
 package llmprotocol
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -40,5 +41,31 @@ func TestProjectUnreadableFilesLeavesANoteInPlace(t *testing.T) {
 	}
 	if again, none := ProjectUnreadableFiles(projected, OpenAIChatV1); none != nil || again.Generation != projected.Generation {
 		t.Fatalf("a request without files changed: %+v", none)
+	}
+}
+
+// An image has a line in its place that says what it was, as far as that is known,
+// and the mark of a cached prefix stays there. A file beside it stays a file.
+func TestProjectUnreadableImagesLeavesALineInPlace(t *testing.T) {
+	mark := &CacheDirective{Type: "ephemeral"}
+	file := Content{Kind: ContentFile, MediaType: "application/pdf", Data: "JVBERi0="}
+	request := Request{Messages: []Message{
+		{Role: RoleUser, Content: []Content{{Kind: ContentImage, URL: "https://example.com/a.png"}, file}},
+		{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{CallID: "call_1", Content: []Content{
+			{Kind: ContentImage, MediaType: "image/png", Data: "iVBORw0=", Detail: "high", Cache: mark},
+		}}}}},
+	}}
+	projected, diagnostics := ProjectUnreadableImages(request, OpenAIChatV1)
+
+	const said = " was left out here, because you cannot read images. Go on without it, and say so if you need what it shows.]"
+	if got := projected.Messages[0].Content; !reflect.DeepEqual(got, []Content{{Kind: ContentText, Text: "[An image" + said}, file}) {
+		t.Fatalf("message = %+v", got)
+	}
+	if got := projected.Messages[1].Content[0].ToolResult.Content; !reflect.DeepEqual(got, []Content{{Kind: ContentText, Text: "[An image (image/png)" + said, Cache: mark}}) {
+		t.Fatalf("tool result = %+v", got)
+	}
+	if len(diagnostics) != 1 || diagnostics[0].Field != UnreadableImageField || diagnostics[0].Action != DiagnosticDropped ||
+		!strings.HasPrefix(diagnostics[0].Reason, "2 images") {
+		t.Fatalf("diagnostics = %+v", diagnostics)
 	}
 }
