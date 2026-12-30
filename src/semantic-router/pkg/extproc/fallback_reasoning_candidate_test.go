@@ -221,9 +221,11 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 		{responsesAPI, `"reasoning":{"effort":"none"}`},
 		{chatAPI, `"safety_identifier":"someone"`}, // which no model gets, so the client reads of it whoever answers
 		{chatAPI, `"reasoning_effort":"none"`},
+		{chatAPI, `"reasoning_budget_tokens":3000`},
+		{messagesAPI, `"thinking":{"type":"enabled","budget_tokens":2048}`},
 	}
 	off := []wish{{messagesAPI, thinkingOff}, {messagesAPI, thinkingOffAndEffort}}
-	claudes := []wish{off[0], off[1], {messagesAPI, `"thinking":{"type":"enabled","budget_tokens":2048}`}, {messagesAPI, `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`}}
+	claudes := []wish{off[0], off[1], {messagesAPI, `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`}}
 	inABudget := []func(string) string{replacing(t, "{name: other, api_format: messages, reasoning: {family: claude-effort-adaptive}",
 		"{name: other, api_format: messages, reasoning: {type: reasoning_effort, parameter: effort, levels: [medium], modes: [enabled, disabled], default_mode: enabled}")}
 	aSwitch := []func(string) string{replacing(t, "{name: open,", "{name: open, reasoning: {family: qwen3.8},"), replacing(t, "provider: deepseek", "provider: vllm")}
@@ -254,7 +256,7 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 		} {
 			edits := append(slices.Clone(next.edits), replacing(t, "reasoning_effort_policy: always", "reasoning_effort_policy: "+route.policy),
 				replacing(t, "modelRefs: [", route.plugins+"modelRefs: ["), replacing(t, "{name: other,", "{name: other, capabilities: [chat, thinking_block_binding],"),
-				replacing(t, "router: {", "router: {headers: {debug: any}, "))
+				replacing(t, "router: {allow_lossy_translation: [", "router: {headers: {debug: any}, allow_lossy_translation: [reasoning_budget_tokens, "))
 			traced := []routing.HeaderField{{Name: headers.VSRDebug, Value: "true"}}
 			type answer struct{ asked, says string }
 			want, first := map[wish]answer{}, newViewer(t, "{model: "+next.ref+"}", edits...)
@@ -284,9 +286,6 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 						v.tooLong(name)
 					}
 					for _, wish := range slices.Concat(anyone, next.more) {
-						if name == "gpt" && strings.Contains(wish.asks, "budget") {
-							continue // The first model can't take it, so the request goes nowhere.
-						}
 						t.Run(fmt.Sprintf("%s %s, %s {%s}, %s, %s %s", route.policy, route.plugins, wish.client, wish.asks, next.ref, failed, way), func(t *testing.T) {
 							asked, _, call := v.ask(t, wish.client, wish.asks, false)
 							require.JSONEq(t, want[wish].asked, string(asked.Body))

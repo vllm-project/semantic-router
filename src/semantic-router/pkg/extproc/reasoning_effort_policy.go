@@ -56,6 +56,39 @@ func (r *OpenAIRouter) passesReasoningThrough(ctx *RequestContext) bool {
 		r.Config.ReasoningEffortPolicyFor(ctx.entrypoint) == config.ReasoningEffortNever
 }
 
+// keepsClientReasoning reports whether a request goes to its model with the reasoning
+// that its client set or left open: no decision chose the model, or the policy says so.
+func (r *OpenAIRouter) keepsClientReasoning(ctx *RequestContext, dispatch *providerDispatch) bool {
+	return dispatch.decisionName == "" || r.keepsClientEffort(ctx) || r.passesReasoningThrough(ctx)
+}
+
+// decisionSetsReasoning reports whether model gets the reasoning of the decision that
+// chose it, whatever its client asked for.
+func (r *OpenAIRouter) decisionSetsReasoning(ctx *RequestContext, model string) bool {
+	return ctx != nil && ctx.VSRSelectedDecision != nil && !r.keepsClientEffort(ctx) && !r.passesReasoningThrough(ctx) &&
+		r.getModelReasoningFamily(model) != nil
+}
+
+// noneIsASwitch reports a Chat or a Responses client's effort none that a request
+// keeps, to a model whose reasoning family turns thinking off in another way, such as
+// by enable_thinking. The model gets that then, as for a Messages client's thinking
+// off: it can take the effort none and think all the same.
+func (r *OpenAIRouter) noneIsASwitch(ctx *RequestContext, dispatch *providerDispatch) bool {
+	return ctx != nil && dispatch != nil && ctx.clientReasoningEffort == "none" && dispatch.targetFormat != llmprotocol.AnthropicMessagesV1 &&
+		r.keepsClientReasoning(ctx, dispatch) && r.hasSwitch(dispatch.effectiveBackendModel())
+}
+
+// hasSwitch reports a model whose thinking its reasoning family turns off by
+// something else than an effort of none.
+func (r *OpenAIRouter) hasSwitch(model string) bool {
+	if !r.canTurnReasoningOff(model) {
+		return false
+	}
+	family := r.getModelReasoningFamily(model)
+	effort := family.Type == config.ReasoningFamilyTypeReasoningEffort || family.Type == config.ReasoningFamilyTypeTopLevelReasoningEffort
+	return !effort || family.ActivationParameter != "" || family.Disabled != "" && family.Disabled != "none"
+}
+
 // keepsClientThinkingOff reports whether a request keeps its client's thinking
 // off: the effort it keeps is none.
 func (r *OpenAIRouter) keepsClientThinkingOff(ctx *RequestContext) bool {
@@ -151,6 +184,19 @@ func nearestEffort(takes []string, effort string) string {
 	return nearest
 }
 
+// knownEfforts are the efforts above none that model is known to take: those of its own
+// list, or else of its reasoning family, or of the Messages API.
+func (r *OpenAIRouter) knownEfforts(model string, target llmprotocol.WireFormat) []string {
+	takes := r.Config.ModelConfig[model].ReasoningEfforts
+	if len(takes) == 0 {
+		takes = r.acceptedEfforts(model)
+	}
+	if len(takes) == 0 && target == llmprotocol.AnthropicMessagesV1 {
+		takes = messagesEfforts
+	}
+	return slices.DeleteFunc(slices.Clone(takes), func(effort string) bool { return effort == "none" })
+}
+
 // messagesEfforts are those of the Messages API, which turns thinking off by
 // its mode and not by an effort.
 var messagesEfforts = []string{"low", "medium", "high", "xhigh", "max"}
@@ -187,6 +233,9 @@ func (r *OpenAIRouter) fitReasoningEffort(request llmprotocol.Request, model str
 		request.Generation++
 	}
 	request = llmprotocol.WithMessageEfforts(request, func(effort string) string { return nearestEffort(takes, effort) })
+	if effort == "none" && target != llmprotocol.AnthropicMessagesV1 && r.hasSwitch(model) {
+		return request // which takes its place (noneIsASwitch)
+	}
 	if effort = nearestEffort(takes, effort); effort != request.ReasoningEffort {
 		request.ReasoningEffort = effort
 		request.Generation++
