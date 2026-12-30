@@ -311,6 +311,11 @@ needs no setting. For a gateway, or a model under a name of its own, list
 backend takes it. A gateway in front of Claude has to pass on the
 `anthropic-beta` header.
 
+**If the backend refuses such a change,** the Router sends the request once more with
+the effort in its own setting. It does so at once for every later request to that
+backend until the Router restarts, and logs `message_effort_refused`. Behind Envoy the
+refusal reaches the client, and its next request goes through.
+
 **The effort still goes into the request's own setting** for any other model, for
 the first instruction, after the harness compacted its history, and on Claude when
 it changes in the middle of a tool loop, since Claude reads a new effort only with

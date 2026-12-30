@@ -2204,13 +2204,17 @@ class Runtime:
             ]
             timing.tokenize = time.monotonic() - received
         elif len(requests) == 1:
-            from starlette.concurrency import run_in_threadpool
+            from anyio import to_thread
 
             # The thread runs on when this task is cancelled (the client left); it stops between batches.
+            # Starlette's run_in_threadpool would wait for it to end first, with anyio 4.17 or newer.
             left = threading.Event()
             try:
-                prepared, lookups[0] = await run_in_threadpool(
-                    self._prepare_and_run, *requests[0], received, timing, left
+                prepared, lookups[0] = await to_thread.run_sync(
+                    partial(
+                        self._prepare_and_run, *requests[0], received, timing, left
+                    ),
+                    abandon_on_cancel=True,
                 )
             except asyncio.CancelledError:
                 left.set()

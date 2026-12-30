@@ -122,12 +122,13 @@ func (r *OpenAIRouter) projectMessageEfforts(ctx *RequestContext, request llmpro
 // takesMessageEfforts reports whether model's backend takes the efforts a client
 // sets in its conversation: one that is said to
 // (config.ModelParams.MidConversationEffort), and a Messages backend of a
-// Messages client, which asks for the feature itself.
+// Messages client, which asks for the feature itself, until it has refused one.
 func (r *OpenAIRouter) takesMessageEfforts(request llmprotocol.Request, model string, target llmprotocol.WireFormat) bool {
-	if target == llmprotocol.AnthropicMessagesV1 && request.Trusted.SourceFormat == target {
-		return true
+	asked := target == llmprotocol.AnthropicMessagesV1 && request.Trusted.SourceFormat == target
+	if r == nil || r.Config == nil {
+		return asked
 	}
-	return r != nil && r.Config != nil && r.Config.ModelConfig[model].MidConversationEffort
+	return (asked || r.Config.ModelConfig[model].MidConversationEffort) && !r.refusesMessageEfforts(model)
 }
 
 // refuseConversationChanges refuses deferred tools before anything is routed,

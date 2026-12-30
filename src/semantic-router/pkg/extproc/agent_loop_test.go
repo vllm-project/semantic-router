@@ -194,6 +194,7 @@ type loopAgent struct {
 	session   string                // none when empty
 	extra     []routing.HeaderField // headers it sends beside its session's
 	stream    bool
+	stores    bool   // as OpenAI does for a client that says nothing of store
 	model     string // "vllm-sr/auto" when empty
 	maxTokens int    // 0 sends no output limit, which only Messages requires
 	history   []any
@@ -225,7 +226,9 @@ func (agent *loopAgent) request(t *testing.T) (string, string) {
 		body["tools"] = []any{map[string]any{"name": "read", "input_schema": schema}}
 	case llmprotocol.OpenAIResponsesV1:
 		path, body["max_output_tokens"], body["input"] = "/v1/responses", agent.maxTokens, agent.history
-		body["store"], body["include"] = false, []string{"reasoning.encrypted_content"}
+		if body["include"] = []string{"reasoning.encrypted_content"}; !agent.stores {
+			body["store"] = false
+		}
 		body["tools"] = []any{map[string]any{"type": "function", "name": "read", "parameters": schema}}
 	default:
 		path, body["max_completion_tokens"], body["messages"] = "/v1/chat/completions", agent.maxTokens, agent.history
