@@ -830,7 +830,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	if ctx != nil && ctx.callerRequestParams != nil {
 		ctx.callerRequestParams.restore(reqCopy, ctx.appliedRequestParams, true)
 	}
-	if ctx.FallbackRequest == nil {
+	if ctx.FallbackRequest == nil && !ctx.VSRInjectedSystemPrompt {
 		if _, decisionErr := r.applyDispatchDecision(reqCopy, dispatch, &said); decisionErr != nil {
 			return nil, fallback.EvaluationResult{CanFallback: true}, decisionErr
 		}

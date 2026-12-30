@@ -83,7 +83,7 @@ type RequestContext struct {
 	memosRead map[string]bool
 
 	learningPreview           *routerLearningPreviewSnapshot // Request-local, read-only selection state; never used by generation.
-	AutomaticCandidateDemands map[string]selection.CandidateDemand
+	AutomaticCandidateDemands map[selection.CandidateID]selection.CandidateDemand
 	BenchmarkModelUsage       string // Router-owned bounded accounting receipt; never copied from client or cache.
 	// BenchmarkConfigHash is the runtime document hash a config-bound
 	// evaluation request was admitted on, and BenchmarkInferenceCalls the

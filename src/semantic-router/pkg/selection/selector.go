@@ -135,7 +135,7 @@ type SelectionContext struct {
 	ExpectedOutputTokens  int
 	CandidateOutputTokens map[CandidateID]int
 	// CandidateDemands contains provider-rendered budgets for automatic output.
-	CandidateDemands map[string]CandidateDemand
+	CandidateDemands map[CandidateID]CandidateDemand
 
 	// UserID identifies the user for session telemetry and learning traces (optional)
 	UserID string

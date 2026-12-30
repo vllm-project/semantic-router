@@ -20,6 +20,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/gateway"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
@@ -641,7 +642,7 @@ entrypoints: [{model_names: [auto], recipe: default, default: true}]
 	ctx.VSRSelectedDecision = mixedDecision
 	ctx.TraceContext = context.Background()
 	require.NoError(t, router.prepareDecisionContextOverflow(ctx, "auto"))
-	require.Contains(t, ctx.AutomaticCandidateDemands, "no-files")
+	require.Contains(t, ctx.AutomaticCandidateDemands, selection.CandidateIdentity(config.ModelRef{Model: "no-files"}))
 }
 
 func TestModelRefRequestParamsMultiFactorPerCandidateOutputPricingAndSLO(t *testing.T) {
@@ -805,11 +806,15 @@ func TestModelRefRequestParamsMultiFactorLoRACandidatesKeepSeparateOutputBudgets
 	}
 
 	for _, tc := range []struct {
-		name string
-		refs []config.ModelRef
+		name           string
+		refs           []config.ModelRef
+		decisionAuto   bool
+		expectedOutput *int
 	}{
 		{name: "cheap_first", refs: []config.ModelRef{cheapRef, expensiveRef}},
 		{name: "expensive_first", refs: []config.ModelRef{expensiveRef, cheapRef}},
+		{name: "cheap_first_auto_decision", refs: []config.ModelRef{cheapRef, expensiveRef}, decisionAuto: true, expectedOutput: intPtr(1000)},
+		{name: "expensive_first_auto_decision", refs: []config.ModelRef{expensiveRef, cheapRef}, decisionAuto: true, expectedOutput: intPtr(1000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := `version: v0.5
@@ -850,6 +855,19 @@ entrypoints: [{model_names: [auto], recipe: default, default: true}]
 			require.NoError(t, err)
 			cfg.Decisions[0].ModelRefs = slices.Clone(tc.refs)
 			cfg.Recipes[0].Profile.Decisions[0].ModelRefs = slices.Clone(tc.refs)
+			if tc.expectedOutput != nil {
+				cfg.Decisions[0].Algorithm.MultiFactor.ExpectedOutputTokens = tc.expectedOutput
+				cfg.Recipes[0].Profile.Decisions[0].Algorithm.MultiFactor.ExpectedOutputTokens = tc.expectedOutput
+			}
+			if tc.decisionAuto {
+				payload, payloadErr := config.NewStructuredPayload(&config.RequestParamsPluginConfig{
+					DefaultMaxTokens: &config.OutputTokenDefault{Auto: true},
+				})
+				require.NoError(t, payloadErr)
+				plugins := []config.DecisionPlugin{{Type: config.DecisionPluginRequestParams, Configuration: payload}}
+				cfg.Decisions[0].Plugins = slices.Clone(plugins)
+				cfg.Recipes[0].Profile.Decisions[0].Plugins = slices.Clone(plugins)
+			}
 
 			router := newLooperRouter(t, cfg)
 			classifier, err := classification.NewClassifier(router.Config)
@@ -860,8 +878,12 @@ entrypoints: [{model_names: [auto], recipe: default, default: true}]
 			decisionCfg := &router.Config.Decisions[0]
 			req := testNeutralRequest("auto", strings.Repeat("word ", 200))
 			ctx := routingTestContext(llmprotocol.OpenAIChatV1, req)
+			ctx.Routing.SelectRecipe(&router.Config.Recipes[0])
 			ctx.VSRSelectedDecision = decisionCfg
 			ctx.TraceContext = context.Background()
+			if tc.decisionAuto {
+				require.NoError(t, router.prepareDecisionContextOverflow(ctx, "auto"))
+			}
 
 			_, _, _, selectedModel, err := router.finalizeDecisionEvaluation(
 				&decision.DecisionResult{Decision: decisionCfg, Confidence: 1},
@@ -883,6 +905,113 @@ entrypoints: [{model_names: [auto], recipe: default, default: true}]
 			require.NoError(t, err)
 			require.Equal(t, services.EvalSelectionSelected, preview.SelectionStatus, preview.SelectionReason)
 			require.Equal(t, "lora-cheap", preview.SelectedModel)
+		})
+	}
+}
+
+func TestGatewayRatingsLoRAAndBaseModelRefStageParamsAndMaxNOverride(t *testing.T) {
+	backendBase, srvBase := newUmbrellaBackend(t, llmprotocol.OpenAIChatV1)
+	loraRef := config.ModelRef{
+		Model:    "shared-base",
+		LoRAName: "lora-override",
+		RequestParams: &config.RequestParamsPluginConfig{
+			DefaultMaxTokens: config.FixedOutputTokenDefault(128),
+			MaxN:             intPtr(2),
+		},
+	}
+	baseRef := config.ModelRef{
+		Model: "shared-base",
+	}
+
+	for _, tc := range []struct {
+		name string
+		refs []config.ModelRef
+	}{
+		{name: "lora_then_base", refs: []config.ModelRef{loraRef, baseRef}},
+		{name: "base_then_lora", refs: []config.ModelRef{baseRef, loraRef}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := fmt.Sprintf(`version: v0.5
+listeners: [{name: public, address: 127.0.0.1, port: 8899}]
+providers:
+  defaults: {model: shared-base}
+  models:
+    - name: shared-base
+      capabilities: [chat]
+      context_window_size: 8192
+      max_output_tokens: 2048
+      loras:
+        - name: lora-override
+      backend_refs: [{name: primary, endpoint: %q, protocol: http, provider: vllm}]
+recipes:
+  - name: default
+    candidate_requirements:
+      capabilities: declared
+      context: known_limits
+    decisions:
+      - name: ratings_lora_and_base
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        algorithm:
+          type: ratings
+          ratings: {max_concurrent: 2}
+        modelRefs:
+          - model: shared-base
+            lora_name: lora-override
+          - model: shared-base
+        plugins:
+          - type: request_params
+            configuration:
+              default_max_tokens: 512
+              max_n: 1
+entrypoints: [{model_names: [auto], recipe: default, default: true}]
+`, strings.TrimPrefix(srvBase.URL, "http://"))
+
+			cfg, err := config.ParseYAMLBytes([]byte(doc))
+			require.NoError(t, err)
+			cfg.Decisions[0].ModelRefs = slices.Clone(tc.refs)
+			cfg.Recipes[0].Profile.Decisions[0].ModelRefs = slices.Clone(tc.refs)
+
+			router := newLooperRouter(t, cfg)
+			pools := router.upstreamSet()
+
+			for mode, adapter := range looperAdapters {
+				t.Run(mode, func(t *testing.T) {
+					_ = backendBase.ownCalls()
+					handler, err := gateway.NewHandler(gateway.Options{
+						Listener: "public",
+						Serving:  gateway.Static(gateway.Serving{Engine: adapter(router), Upstream: pools}),
+					})
+					require.NoError(t, err)
+
+					req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"auto","n":2,"messages":[{"role":"user","content":"compare"}]}`))
+					req.Header.Set("Content-Type", "application/json")
+					w := httptest.NewRecorder()
+					handler.ServeHTTP(w, req)
+					require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+					calls := backendBase.ownCalls()
+					require.Len(t, calls, 2)
+					byModel := make(map[string]llmprotocol.Request, len(calls))
+					for _, call := range calls {
+						byModel[call.Model] = call
+					}
+
+					loraCall, ok := byModel["lora-override"]
+					require.True(t, ok, "expected call for lora-override, got %+v", byModel)
+					require.NotNil(t, loraCall.Sampling.MaxOutputTokens)
+					require.Equal(t, int64(128), *loraCall.Sampling.MaxOutputTokens)
+					require.NotNil(t, loraCall.CandidateCount)
+					require.Equal(t, int64(2), *loraCall.CandidateCount)
+
+					baseCall, ok := byModel["shared-base"]
+					require.True(t, ok, "expected call for shared-base, got %+v", byModel)
+					require.NotNil(t, baseCall.Sampling.MaxOutputTokens)
+					require.Equal(t, int64(512), *baseCall.Sampling.MaxOutputTokens)
+					require.NotNil(t, baseCall.CandidateCount)
+					require.Equal(t, int64(1), *baseCall.CandidateCount)
+				})
+			}
 		})
 	}
 }

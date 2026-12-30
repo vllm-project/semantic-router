@@ -74,7 +74,7 @@ func TestAutomaticOutputCapabilityFilterStillRejectsInvalidCandidates(t *testing
 			case "missing-render":
 				ctx.AutomaticCandidateDemands = nil
 			case "unresolved-render":
-				ctx.AutomaticCandidateDemands[refs[0].Model] = selection.CandidateDemand{Known: true, AutomaticOutput: true}
+				ctx.AutomaticCandidateDemands[selection.CandidateIdentity(refs[0])] = selection.CandidateDemand{Known: true, AutomaticOutput: true}
 			case "changed-capabilities":
 				ctx.SemanticRequest.ImageGeneration = &llmprotocol.ImageGenerationOptions{}
 			case "invalid-policy":

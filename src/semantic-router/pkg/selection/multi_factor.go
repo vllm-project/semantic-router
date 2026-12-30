@@ -610,7 +610,7 @@ func (s *MultiFactorSelector) candidateCostContext(candidate config.ModelRef, ct
 	if expected > 0 {
 		view.ExpectedOutputTokens = min(view.ExpectedOutputTokens, expected)
 	}
-	if demand, ok := ctx.CandidateDemands[candidate.Model]; ok {
+	if demand, ok := ctx.CandidateDemands[CandidateIdentity(candidate)]; ok {
 		view.InputTokens = demand.InputTokens
 		if demand.MaxOutputTokens != nil {
 			view.ExpectedOutputTokens = min(view.ExpectedOutputTokens, int(*demand.MaxOutputTokens))

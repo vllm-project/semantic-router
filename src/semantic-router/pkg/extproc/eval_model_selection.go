@@ -352,8 +352,8 @@ func (r *OpenAIRouter) selectEvalCandidate(
 		if input.Demand.MaxOutputTokens != nil && *input.Demand.MaxOutputTokens > 0 {
 			selectionContext.ExpectedOutputTokens = int(*input.Demand.MaxOutputTokens)
 		}
-		selectionContext.CandidateOutputTokens = candidateOutputBudgets(input.SemanticRequest, decision, decision.ModelRefs)
 	}
+	selectionContext.CandidateOutputTokens = candidateOutputBudgets(input.SemanticRequest, decision, decision.ModelRefs)
 	selector := r.selectorForDecisionMethod(method, decision.Algorithm, requestContext)
 	if selector == nil {
 		return unavailableLearningFallback(requestContext, defaultCandidate, method, "selector is unavailable")

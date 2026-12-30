@@ -75,7 +75,7 @@ func (r *OpenAIRouter) projectCandidateRequest(
 // dispatch. Unannotated models retain the existing wire-only qualification.
 // Without countReserves, the known-limits check uses the input estimate
 // without its reserves.
-func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref config.ModelRef, request *llmprotocol.Request, decision *config.Decision, requirements *config.CandidateRequirements, automaticDemands map[string]selection.CandidateDemand, countReserves bool) error {
+func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref config.ModelRef, request *llmprotocol.Request, decision *config.Decision, requirements *config.CandidateRequirements, automaticDemands map[selection.CandidateID]selection.CandidateDemand, countReserves bool) error {
 	if request == nil {
 		return nil // Eval/selector-only callers have no full inference envelope.
 	}
@@ -102,7 +102,7 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 		// Selection already rendered this candidate without mutating ingress.
 		// Keep freshly projected capabilities, but qualify the exact rendered
 		// budget instead of rejecting the intentionally absent caller limit.
-		rendered, ok := automaticDemands[ref.Model]
+		rendered, ok := automaticDemands[selection.CandidateIdentity(ref)]
 		if !ok || !rendered.Known || !rendered.AutomaticOutput || rendered.InputTokens < 0 || rendered.MaxOutputTokens == nil || *rendered.MaxOutputTokens <= 0 {
 			return automaticOutputUnsupported("a resolved candidate budget before capability selection")
 		}

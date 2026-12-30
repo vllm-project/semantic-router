@@ -42,7 +42,7 @@ func (r *OpenAIRouter) selectAutomaticEvalCandidate(input services.EvalModelSele
 		refs = []config.ModelRef{ref}
 	}
 	for _, ref := range refs {
-		if ref.LoRAName != "" {
+		if ref.LoRAName != "" && candidateUsesAutomaticOutput(input.SemanticRequest, decision, &ref) {
 			return automaticEvalExecutionRequired(decision, "automatic output preview does not resolve LoRA requests")
 		}
 	}
@@ -62,7 +62,7 @@ func (r *OpenAIRouter) selectAutomaticEvalCandidate(input services.EvalModelSele
 	ctx.AutomaticCandidateDemands = demands
 	eligible := make([]config.ModelRef, 0, len(refs))
 	for _, ref := range refs {
-		if _, ok := demands[ref.Model]; ok {
+		if _, ok := demands[selection.CandidateIdentity(ref)]; ok {
 			eligible = append(eligible, ref)
 		}
 	}

@@ -106,8 +106,8 @@ func (r *OpenAIRouter) prepareAutomaticCandidates(ctx *RequestContext, refs []co
 	return overflowBudgetError("The compressed input still exceeds the provider context window")
 }
 
-func (r *OpenAIRouter) renderAutomaticCandidates(ctx *RequestContext, refs []config.ModelRef) (map[string]selection.CandidateDemand, []config.ModelRef, error) {
-	demands := make(map[string]selection.CandidateDemand, len(refs))
+func (r *OpenAIRouter) renderAutomaticCandidates(ctx *RequestContext, refs []config.ModelRef) (map[selection.CandidateID]selection.CandidateDemand, []config.ModelRef, error) {
+	demands := make(map[selection.CandidateID]selection.CandidateDemand, len(refs))
 	overflow := []config.ModelRef{}
 	for _, ref := range refs {
 		if err := selectionRequestContext(ctx).Err(); err != nil {
@@ -130,7 +130,7 @@ func (r *OpenAIRouter) renderAutomaticCandidates(ctx *RequestContext, refs []con
 			if demandErr := r.validateModelDemand(r.candidateRequirements(ctx), ref.Model, demand); demandErr != nil {
 				continue
 			}
-			demands[ref.Model] = demand
+			demands[selection.CandidateIdentity(ref)] = demand
 			continue
 		}
 		// Preserve the existing capability/known-metadata filter before the
@@ -164,7 +164,7 @@ func (r *OpenAIRouter) renderAutomaticCandidates(ctx *RequestContext, refs []con
 		if err := r.validateModelDemand(r.candidateRequirements(ctx), ref.Model, demand); err != nil {
 			continue
 		}
-		demands[ref.Model] = demand
+		demands[selection.CandidateIdentity(ref)] = demand
 	}
 	return demands, overflow, nil
 }
@@ -186,7 +186,7 @@ func (r *OpenAIRouter) automaticEligibleRefs(refs []config.ModelRef, ctx *Reques
 	}
 	eligible := make([]config.ModelRef, 0, len(refs))
 	for _, ref := range refs {
-		if _, ok := ctx.AutomaticCandidateDemands[ref.Model]; ok {
+		if _, ok := ctx.AutomaticCandidateDemands[selection.CandidateIdentity(ref)]; ok {
 			eligible = append(eligible, ref)
 		}
 	}

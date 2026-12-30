@@ -184,7 +184,7 @@ func TestCandidateEstimateIsBoundedByOutputCapacity(t *testing.T) {
 	limit := int64(3000)
 	result, err := selector.Select(context.Background(), &SelectionContext{
 		CandidateModels:  []config.ModelRef{effortRef("bounded", ""), effortRef("capped", ""), effortRef("free", "")},
-		CandidateDemands: map[string]CandidateDemand{"bounded": {MaxOutputTokens: &limit}},
+		CandidateDemands: map[CandidateID]CandidateDemand{CandidateIdentity(effortRef("bounded", "")): {MaxOutputTokens: &limit}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -91,7 +91,14 @@ func capLooperStageOutput(base *Request, request *openai.ChatCompletionNewParams
 					view.Sampling.MaxOutputTokens = nil
 					changed = true
 				}
+			case "n":
+				if request.N.Valid() {
+					request.N = openai.ChatCompletionNewParams{}.N
+				}
 			}
+		}
+		if policy.MaxN != nil && *policy.MaxN > 0 && request.N.Valid() && request.N.Value > int64(*policy.MaxN) {
+			request.N = openai.Int(int64(*policy.MaxN))
 		}
 		if defaultMax := policy.DefaultMaxTokens.Fixed(); defaultMax != nil && *defaultMax > 0 && view.Sampling.MaxOutputTokens == nil {
 			v := int64(*defaultMax)
@@ -125,14 +132,16 @@ func effectiveLooperStageRequestParams(base *Request, model string) *config.Requ
 	}
 	var over *config.RequestParamsPluginConfig
 	if model != "" {
+		matched := false
 		for i := range base.ModelRefs {
 			ref := &base.ModelRefs[i]
 			if ref.LoRAName == model || (ref.LoRAName == "" && ref.Model == model) {
 				over = ref.RequestParams
+				matched = true
 				break
 			}
 		}
-		if over == nil {
+		if !matched {
 			for i := range base.ModelRefs {
 				if base.ModelRefs[i].Model == model {
 					over = base.ModelRefs[i].RequestParams

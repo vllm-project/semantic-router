@@ -353,32 +353,13 @@ func (r *OpenAIRouter) writeDispatchReasoning(request *llmprotocol.Request, disp
 }
 
 func (r *OpenAIRouter) applyDispatchRequestParams(
-	request *llmprotocol.Request,
-	ctx *RequestContext,
+	_ *llmprotocol.Request,
+	_ *RequestContext,
 ) (bool, error) {
-	policy := config.RequestParamsPluginOf(requestPlugins(r.Config, ctx))
-	if policy == nil {
-		return false, nil
-	}
-	basePolicy := &config.RequestParamsPluginConfig{
-		MaxN: policy.MaxN,
-	}
-	// Shared Looper request construction applies only candidate-count bounds
-	// while deferring output-token bounds, blocked_params, and sampling
-	// defaults to each candidate hop so per-ModelRef overrides can clear or
-	// replace the blocklist and supply their own output and sampling defaults.
-	var decisionName string
-	if ctx != nil && ctx.VSRSelectedDecision != nil {
-		decisionName = ctx.VSRSelectedDecision.Name
-	}
-	var recipeName config.RecipeName
-	if ctx != nil {
-		recipeName = ctx.Routing.RecipeName()
-	}
-	return r.applySemanticRequestParams(
-		basePolicy, request,
-		config.RoutingDecisionKey(recipeName, decisionName),
-	)
+	// Shared Looper request construction defers candidate-count bounds,
+	// output-token bounds, blocked_params, and sampling defaults to each
+	// candidate hop so per-ModelRef overrides can supply their own policy.
+	return false, nil
 }
 
 func (r *OpenAIRouter) applyDispatchRequestParamsForModel(

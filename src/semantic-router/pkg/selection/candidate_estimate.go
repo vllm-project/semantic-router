@@ -107,7 +107,7 @@ func (s *MultiFactorSelector) candidateEstimate(
 	if capacity > 0 {
 		estimate.OutputCapacity = &capacity
 	}
-	if cost, currency, priced := s.estimatedCost(candidate.Model, tokens, selCtx); priced {
+	if cost, currency, priced := s.estimatedCost(candidate, tokens, selCtx); priced {
 		estimate.EstimatedCost, estimate.Currency = &cost, currency
 	}
 	return estimate
@@ -140,7 +140,7 @@ func (s *MultiFactorSelector) candidateOutputCapacity(candidate config.ModelRef,
 		} else {
 			bound(selCtx.ExpectedOutputTokens)
 		}
-		if demand, ok := selCtx.CandidateDemands[candidate.Model]; ok && demand.MaxOutputTokens != nil {
+		if demand, ok := selCtx.CandidateDemands[CandidateIdentity(candidate)]; ok && demand.MaxOutputTokens != nil {
 			bound(int(min(*demand.MaxOutputTokens, math.MaxInt32)))
 		}
 	}
@@ -152,15 +152,15 @@ func (s *MultiFactorSelector) candidateOutputCapacity(candidate config.ModelRef,
 
 // estimatedCost prices the request's input tokens, as multi_factor's cost
 // factor counts them, and the expected output tokens at the model's rates.
-func (s *MultiFactorSelector) estimatedCost(model string, outputTokens int, selCtx *SelectionContext) (float64, string, bool) {
-	params, ok := s.modelParams[model]
+func (s *MultiFactorSelector) estimatedCost(candidate config.ModelRef, outputTokens int, selCtx *SelectionContext) (float64, string, bool) {
+	params, ok := s.modelParams[candidate.Model]
 	if !ok || !modelPricingConfigured(params.Pricing) {
 		return 0, "", false
 	}
 	inputTokens := 0
 	if selCtx != nil {
 		inputTokens = max(selCtx.InputTokens, 0)
-		if demand, ok := selCtx.CandidateDemands[model]; ok {
+		if demand, ok := selCtx.CandidateDemands[CandidateIdentity(candidate)]; ok {
 			inputTokens = max(demand.InputTokens, 0)
 		}
 	}
