@@ -178,6 +178,14 @@ func (p *Plan) Finish(err error) {
 	p.finish.Do(func() { p.session.Close(err) })
 }
 
+// LocalReplyHeader is what the session adds to a local reply for the planned call.
+func (p *Plan) LocalReplyHeader() Header {
+	if session, ok := p.session.(LocalReplySession); ok {
+		return session.LocalReplyHeader()
+	}
+	return nil
+}
+
 func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 	if req == nil {
 		return nil, errors.New("routing: nil request")

@@ -166,7 +166,7 @@ providers:
 - 重试优先选择该请求尚未尝试过的副本。
 - 响应的任何部分一旦到达客户端，就不再重试。
 - 健康检查失败或被剔除的副本会退出轮转。如果健康副本少于一半，Router 会把请求分散到所有副本，而不是压垮剩下的副本。
-- 没有任何尝试得到响应时，客户端收到 `503`（超时则为 `504`），即 Envoy 的纯文本本地回复，例如 `upstream connect error or disconnect/reset before headers. reset reason: remote connection failure`。响应阶段不会在它上面运行，因此它不是客户端 API 的错误格式。
+- 没有任何尝试得到响应时，客户端收到 `503`（超时则为 `504`），即 Envoy 的纯文本本地回复，例如 `upstream connect error or disconnect/reset before headers. reset reason: remote connection failure`。响应阶段不会在它上面运行，因此它不是客户端 API 的错误格式。在 standalone 模式下，它的头与其他响应一样给出模型（`x-vsr-selected-model`）。
 
 Envoy 数据面没有首字节超时，因此设置了 `first_byte_timeout` 的配置会在 Router 渲染其 Envoy 配置时失败。
 
