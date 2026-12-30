@@ -18,6 +18,8 @@ from storage_inventory import ROOT, ginkgo_storage_suites, go_storage_tests
 MODULE = ROOT / "src/semantic-router"
 MODULE_NAME = "github.com/vllm-project/semantic-router/src/semantic-router"
 SERVICES = ("milvus", "qdrant", "redis", "valkey", "postgres")
+# Linux starts no command with an argument of 128 KiB, its final NUL included.
+MAX_ARGUMENT_BYTES = 128 * 1024 - 1
 
 
 def package_id(package: str) -> str:
@@ -320,7 +322,8 @@ def batch_ordinary_unit_groups(
     groups: dict[tuple[tuple[str, ...], bool], list[str]],
     inventory: dict[str, set[str]],
 ) -> dict[tuple[tuple[str, ...], bool], list[str]]:
-    """Share a Go invocation only when its package-wide skip filter is exact."""
+    """Share a Go invocation only when its package-wide name filter is exact
+    and fits in one argument."""
     batches: list[tuple[set[str], set[str], list[str], bool]] = []
     for (skipped, race), packages in groups.items():
         excluded = set(skipped)
@@ -334,6 +337,9 @@ def batch_ordinary_unit_groups(
                 not batch_race
                 and excluded.isdisjoint(batch_selected)
                 and batch_excluded.isdisjoint(selected)
+                and fits_one_argument(
+                    batch_excluded | excluded, batch_selected | selected
+                )
             ):
                 batch_excluded.update(excluded)
                 batch_selected.update(selected)
@@ -359,6 +365,13 @@ def name_flags(skipped: tuple[str, ...], collected: set[str]) -> list[str]:
     run = collected - set(skipped)
     flag, names = ("-run", run) if len(run) < len(skipped) else ("-skip", skipped)
     return [flag, "^(" + "|".join(map(re.escape, sorted(names))) + ")$"]
+
+
+def fits_one_argument(skipped: set[str], selected: set[str]) -> bool:
+    # go test starts the test binary with -test.run=<names> or -test.skip=<names>.
+    flags = name_flags(tuple(skipped), skipped | selected)
+    argument = "=".join(flags).replace("-", "-test.", 1)
+    return len(argument.encode()) <= MAX_ARGUMENT_BYTES
 
 
 def collected_go_inventory(events: list[dict]) -> dict[str, set[str]]:
