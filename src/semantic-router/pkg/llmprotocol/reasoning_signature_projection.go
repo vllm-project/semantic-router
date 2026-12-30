@@ -7,9 +7,10 @@ import (
 
 // ProjectReasoningSignatures sends the signed reasoning in a request's history
 // to a backend whose wire format cannot carry the signature: each block keeps
-// its text and loses its signature. A Messages client sends back the thinking
-// an Anthropic backend signed, so without this a session that moves to another
-// backend fails on every later call. A Messages target keeps the signatures.
+// its text and loses its signature. A redacted block has no text and stays out,
+// and so does a message that held nothing else. A Messages client sends back the
+// thinking an Anthropic backend signed, so without this a session that moves to
+// another backend fails on every later call. A Messages target keeps the signatures.
 // The caller applies it only when the operator lists
 // LossyFieldReasoningSignature and the target lacks
 // CapabilityReasoningSignature, and must report the returned diagnostic.
@@ -17,18 +18,18 @@ func ProjectReasoningSignatures(request Request, target WireFormat) (Request, Di
 	if target == AnthropicMessagesV1 {
 		return request, nil
 	}
-	var messages []Message
-	for i, message := range request.Messages {
-		content, unsigned := withoutReasoningSignatures(message.Content)
-		if !unsigned {
-			continue
+	messages, changed := make([]Message, 0, len(request.Messages)), false
+	for _, message := range request.Messages {
+		if content, unsigned := withoutReasoningSignatures(message.Content); unsigned {
+			changed = true
+			if len(content) == 0 {
+				continue
+			}
+			message.Content = content
 		}
-		if messages == nil {
-			messages = append([]Message(nil), request.Messages...)
-		}
-		messages[i].Content = content
+		messages = append(messages, message)
 	}
-	if messages == nil {
+	if !changed {
 		return request, nil
 	}
 	projected := request
@@ -50,8 +51,8 @@ func ProjectReasoningSignatures(request Request, target WireFormat) (Request, Di
 // model. Anthropic takes a thinking block back only with the signature its
 // model made, and an Anthropic-compatible gateway answers one without it with
 // an empty 500, so the call, and every fallback to a Messages backend, would
-// fail. A message left with no content goes too. Other targets get the
-// request as it is.
+// fail. A message left with no content goes too, but not one that sets an
+// effort. Other targets get the request as it is.
 func ProjectUnsignedReasoning(request Request, target WireFormat) (Request, Diagnostics) {
 	if target != AnthropicMessagesV1 {
 		return request, nil
@@ -70,7 +71,7 @@ func ProjectUnsignedReasoning(request Request, target WireFormat) (Request, Diag
 		return request, nil
 	}
 	projected := request
-	projected.Messages = slices.DeleteFunc(messages, func(message Message) bool { return len(message.Content) == 0 })
+	projected.Messages = slices.DeleteFunc(messages, func(message Message) bool { return len(message.Content) == 0 && message.ReasoningEffort == "" })
 	projected.Generation++ // The source envelope still carries the reasoning.
 	return projected, Diagnostics{{
 		Source: request.Trusted.SourceFormat,
@@ -91,36 +92,41 @@ func unsignedReasoning(content Content) bool {
 }
 
 // withoutReasoningSignatures copies contents without their reasoning
-// signatures, those inside tool results included, and reports whether there
-// were any. It never edits the caller's slices.
+// signatures and redacted reasoning, those inside tool results included, and
+// reports whether there were any. It never edits the caller's slices.
 func withoutReasoningSignatures(contents []Content) ([]Content, bool) {
-	var out []Content
-	for i, content := range contents {
+	if !slices.ContainsFunc(contents, carriesReasoningSignature) {
+		return contents, false
+	}
+	out, unsigned := make([]Content, 0, len(contents)), false
+	for _, content := range contents {
 		switch {
-		case content.Kind == ContentReasoning && content.Reasoning == ReasoningScopeRedacted:
-			// There is no text-only rendering of an opaque redacted block.
-			// Leave it intact so the capability check still refuses it, even
-			// when the operator opted into lossy signature projection.
+		case IsRedactedReasoning(content):
+			unsigned = true
 			continue
 		case content.Kind == ContentReasoning && content.Signature != "":
-			content.Signature = ""
+			content.Signature, unsigned = "", true
 		case content.Kind == ContentToolResult && content.ToolResult != nil:
-			nested, unsigned := withoutReasoningSignatures(content.ToolResult.Content)
-			if !unsigned {
-				continue
+			if nested, changed := withoutReasoningSignatures(content.ToolResult.Content); changed {
+				result := *content.ToolResult
+				result.Content = nested
+				content.ToolResult, unsigned = &result, true
 			}
-			result := *content.ToolResult
-			result.Content = nested
-			content.ToolResult = &result
-		default:
-			continue
 		}
-		if out == nil {
-			out = append([]Content(nil), contents...)
-		}
-		out[i] = content
+		out = append(out, content)
 	}
-	return out, out != nil
+	return out, unsigned
+}
+
+func carriesReasoningSignature(content Content) bool {
+	return IsRedactedReasoning(content) || content.Kind == ContentReasoning && content.Signature != "" ||
+		content.Kind == ContentToolResult && content.ToolResult != nil && slices.ContainsFunc(content.ToolResult.Content, carriesReasoningSignature)
+}
+
+// IsRedactedReasoning reports reasoning that a Claude's provider redacted: state
+// that the model wants back, without a text.
+func IsRedactedReasoning(content Content) bool {
+	return content.Kind == ContentReasoning && content.Reasoning == ReasoningScopeRedacted
 }
 
 // RefuseReasoningSignatures refuses a request whose history holds signed

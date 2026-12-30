@@ -259,6 +259,7 @@ type rawModelRef struct {
 
 // ModelOpt: key = value inside model options
 type ModelOpt struct {
+	Pos   lexer.Position
 	Key   string `parser:"@Ident '='"`
 	Value *Val   `parser:"@@"`
 }
@@ -344,6 +345,7 @@ type ArrayVal struct {
 
 // Program is the root AST node, representing a complete DSL file.
 type Program struct {
+	SessionNamespace      string
 	CandidateRequirements *config.CandidateRequirements
 	ModelBindings         map[string]config.ModelBinding
 	// RecipePlugins are ROUTING plugins: the plugins every decision of the

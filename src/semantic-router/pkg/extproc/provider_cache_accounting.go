@@ -71,7 +71,7 @@ func buildProviderCacheAccounting(ctx *RequestContext, pricing *config.ModelPric
 		rate      float64
 	}{
 		{&result.UncachedInput, rates.PromptPer1M},
-		{&result.CacheRead, rates.CachedInputPer1M},
+		{&result.CacheRead, rates.EffectiveCachedInputPer1M()},
 		{&result.Output, rates.CompletionPer1M},
 		{&result.CacheWrite5m, rates.EffectiveCacheWritePer1M()},
 		{&result.CacheWrite1h, rates.EffectiveCacheWrite1hPer1M()},
