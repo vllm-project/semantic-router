@@ -866,7 +866,7 @@ class MuseGlimmerBackbone(nn.Module):
         name = "branch_attention"
         if (
             kernels is None
-            or x.device.type not in ("cuda", "npu")
+            or x.device.type == "cpu"
             or x.dtype not in (torch.bfloat16, torch.float16)
             or not kernels.has(name)
         ):

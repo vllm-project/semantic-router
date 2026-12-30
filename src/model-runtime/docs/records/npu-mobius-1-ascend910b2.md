@@ -51,8 +51,11 @@ within `0.0022`.
      from the placement estimate (`60.26 GiB -> 56.32 GiB`), allowing
      `--device npu` to place `vllm-sr/mobius-1` cleanly within 60.59 GiB free
      HBM on a single 910B2.
-   - `contexts.byte_limit`, `calibration.gpu_memory`, and `empty_cache`
-     dispatch to `torch.npu` alongside `torch.cuda`.
+   - `contexts.byte_limit`, `calibration.gpu_memory`, `engine._empty_cache`, and
+     `runtime.release_device_cache` dispatch through `torch.accelerator` and
+     fall back to `torch.<device>` on older PyTorch releases or backends whose
+     allocator is not yet a `c10::DeviceAllocator` (such as `torch_npu` on
+     PyTorch 2.10); `MuseGlimmerBackbone.tiled` only excludes CPU tensors.
 4. **Golden answers and default consent** (`registry/golden_answers_mobius.json`,
    `families/mobius/bases.py`, `families/mobius/family.py`): recorded
    `npu:Ascend910B2` golden answers via `tools/golden_answers.py`. Unquantized
@@ -162,6 +165,35 @@ Note: requests with more than `LISTED_QUESTIONS` (128) omit the question list
 from the state header, so `N=128` (`context_split`, ~1,800-token state) runs
 faster than `N=64` (listed header pushing the state past the 2,048-token
 sliding window).
+
+## Ascend 950DT compatibility
+
+Verified compatibility of the same branch on a single Ascend 950DT card
+(`soc_version`: `ascend950dt`, 80.25 GiB HBM, CANN 9.2.1, PyTorch 2.13.0,
+`torch_npu` 2.13.0.post1):
+
+- **`torch.accelerator` runtime helpers:** `contexts.byte_limit`,
+  `calibration.gpu_memory`, `engine._empty_cache`, and
+  `runtime.release_device_cache` execute natively through `torch.accelerator`
+  (`byte_limit = 8.00 GiB`, `avail = 79.51 GiB`, exact `256.0 MiB` peak delta
+  on a 256 MiB BF16 allocation).
+- **Conservative SoC gating:** `NPUAccelerator.kernels()` resolves
+  `kernel_target = "ascend950dt"`, registers only exact `rotary_half`
+  (`torch-npu-fused`), and leaves `branch_attention`, `centered_rmsnorm`, and
+  `head_prep` unregistered; `MobiusFamily` sets
+  `consents_on("npu", False, "ascend950dt") = False` until real-weight parity
+  is recorded on 950DT. Because PyTorch 2.13 ships Lanczos resize
+  (`images.lanczos_available() = True`), `MobiusFamily.describe()` keeps the
+  vision tower loaded (`unloaded_parameters = 0`).
+- **End-to-end & op checks:** synthetic `Runtime` HTTP requests succeeded for
+  both Muse Glimmer MOBIUS (all 4 core question types, all 4 text extensions
+  including forked `span`, vision, and `context_split` with `0.000000` max
+  diff) and Qwen3.5 MOBIUS; direct op probes confirmed
+  `npu_fused_infer_attention_score` (12-case FIA vs `SegmentAttention` max diff
+  `0.015625`), `npu_gemma_rms_norm` (`0.031250`), and
+  `npu_rms_norm + npu_rotary_mul` (`0.031250`) run cleanly on 950DT silicon;
+  the NPU, kept-context, and calibration pytest suite passed on-device
+  (`70 passed, 2 skipped`).
 
 ## Limitations & environment notes
 

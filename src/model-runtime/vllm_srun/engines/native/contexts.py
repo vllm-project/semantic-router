@@ -23,18 +23,40 @@ FREE_SHARE = 0.25
 
 def byte_limit(device: torch.device) -> int:
     """How many bytes of kept states ``device`` holds: a quarter of its free memory, at most ``MAX_BYTES``."""
-    if device.type == "cuda":
-        free, _ = torch.cuda.mem_get_info(device)
-        cached = torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(
-            device
+    if device.type == "cpu":
+        return MAX_BYTES // 8
+    mod = getattr(torch, device.type, None)
+    has_mod = mod is not None and all(
+        hasattr(mod, name)
+        for name in ("mem_get_info", "memory_reserved", "memory_allocated")
+    )
+    acc = getattr(torch, "accelerator", None)
+    if (
+        acc is not None
+        and acc.is_available()
+        and (current := acc.current_accelerator()) is not None
+        and current.type == device.type
+        and all(
+            hasattr(acc, name)
+            for name in ("get_memory_info", "memory_reserved", "memory_allocated")
         )
-        return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
-    if device.type == "npu":
-        npu = getattr(torch, "npu", None)
-        if npu is not None:
-            free, _ = npu.mem_get_info(device)
-            cached = npu.memory_reserved(device) - npu.memory_allocated(device)
+    ):
+        try:
+            free, _ = acc.get_memory_info(device)
+            cached = acc.memory_reserved(device) - acc.memory_allocated(device)
             return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
+        except NotImplementedError:
+            pass
+        except RuntimeError:
+            # Backends whose allocator does not yet inherit from c10::DeviceAllocator
+            # (e.g. torch_npu on PyTorch 2.10) fail in torch.accelerator memory hooks;
+            # fall back to torch.<device> when present.
+            if not has_mod:
+                raise
+    if has_mod and mod is not None:
+        free, _ = mod.mem_get_info(device)
+        cached = mod.memory_reserved(device) - mod.memory_allocated(device)
+        return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
     return MAX_BYTES // 8
 
 

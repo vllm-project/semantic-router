@@ -250,10 +250,45 @@ def test_npu_fused_centered_rmsnorm_and_head_prep_match_eager(
     torch.testing.assert_close(got.float(), eager.float(), atol=5e-2, rtol=2e-2)
 
 
-def test_contexts_byte_limit_and_calibration_gpu_memory_support_npu(
+def test_contexts_byte_limit_and_calibration_gpu_memory_support_accelerator(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from vllm_srun import runtime as runtime_mod
+    from vllm_srun.engines.native import engine as native_engine
+
     gib = 1 << 30
+    emptied: list[str] = []
+    fake_acc = SimpleNamespace(
+        is_available=lambda: True,
+        current_accelerator=lambda: SimpleNamespace(type="npu"),
+        get_memory_info=lambda dev: (12 * gib, 64 * gib),
+        memory_allocated=lambda dev: 50 * gib,
+        memory_reserved=lambda dev: 52 * gib,
+        max_memory_allocated=lambda dev: 51 * gib,
+        reset_peak_memory_stats=lambda dev: None,
+        synchronize=lambda dev: None,
+        empty_cache=lambda: emptied.append("acc"),
+    )
+    monkeypatch.setattr(torch, "accelerator", fake_acc, raising=False)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    dev = SimpleNamespace(type="npu", index=0)
+    # 0.25 * (12 GiB free + 2 GiB cached) = 3.5 GiB
+    assert contexts.byte_limit(dev) == int(0.25 * 14 * gib)  # type: ignore[arg-type]
+    assert contexts.byte_limit(torch.device("cpu")) == 1 * gib
+
+    probe = calibration.gpu_memory(dev)
+    assert probe is not None
+    avail, peak = probe()
+    assert avail == 14 * gib
+    assert peak() == 1 * gib
+    assert calibration.gpu_memory(torch.device("cpu")) is None
+
+    native_engine._empty_cache(dev)  # type: ignore[arg-type]
+    native_engine._empty_cache(torch.device("cpu"))
+    runtime_mod.release_device_cache()
+    assert emptied == ["acc", "acc"]
+
+    # Fallback when torch.accelerator is absent (PyTorch < 2.10): uses device module without hardcoding.
     fake_npu = SimpleNamespace(
         mem_get_info=lambda dev: (12 * gib, 64 * gib),
         memory_allocated=lambda dev: 50 * gib,
@@ -261,17 +296,72 @@ def test_contexts_byte_limit_and_calibration_gpu_memory_support_npu(
         max_memory_allocated=lambda dev: 51 * gib,
         reset_peak_memory_stats=lambda dev: None,
         synchronize=lambda dev: None,
+        empty_cache=lambda: emptied.append("mod"),
     )
+    monkeypatch.setattr(torch, "accelerator", None, raising=False)
     monkeypatch.setattr(torch, "npu", fake_npu, raising=False)
-    dev = SimpleNamespace(type="npu", index=0)
-    # 0.25 * (12 GiB free + 2 GiB cached) = 3.5 GiB
     assert contexts.byte_limit(dev) == int(0.25 * 14 * gib)  # type: ignore[arg-type]
+    probe_fb = calibration.gpu_memory(dev)
+    assert probe_fb is not None
+    assert probe_fb()[0] == 14 * gib
+    native_engine._empty_cache(dev)  # type: ignore[arg-type]
+    assert emptied == ["acc", "acc", "mod"]
 
-    probe = calibration.gpu_memory(dev)
-    assert probe is not None
-    avail, peak = probe()
-    assert avail == 14 * gib
-    assert peak() == 1 * gib
+    # Backend whose torch.accelerator.get_memory_info raises NotImplementedError and
+    # whose torch.<device> lacks mem_get_info degrades cleanly to default limit / None probe.
+    def _raise_ni(_dev: object) -> tuple[int, int]:
+        raise NotImplementedError
+
+    unsupported_acc = SimpleNamespace(
+        is_available=lambda: True,
+        current_accelerator=lambda: SimpleNamespace(type="xdev"),
+        get_memory_info=_raise_ni,
+        memory_allocated=lambda _dev: 0,
+        memory_reserved=lambda _dev: 0,
+        max_memory_allocated=lambda _dev: 0,
+        reset_peak_memory_stats=lambda _dev: None,
+        synchronize=lambda _dev: None,
+    )
+    monkeypatch.setattr(torch, "accelerator", unsupported_acc, raising=False)
+    monkeypatch.setattr(
+        torch,
+        "xdev",
+        SimpleNamespace(empty_cache=lambda: emptied.append("xdev")),
+        raising=False,
+    )
+    xdev = SimpleNamespace(type="xdev", index=0)
+    assert contexts.byte_limit(xdev) == 1 * gib  # type: ignore[arg-type]
+    assert calibration.gpu_memory(xdev) is None
+    runtime_mod.release_device_cache()
+    assert emptied == ["acc", "acc", "mod", "xdev"]
+
+    # Backend whose allocator is not yet a c10::DeviceAllocator (e.g. torch_npu on PyTorch 2.10)
+    # raises RuntimeError in torch.accelerator memory/cache hooks and falls back to torch.<device>.
+    def _raise_not_device_allocator(*_args: object) -> object:
+        raise RuntimeError("Allocator for npu is not a DeviceAllocator.")
+
+    legacy_acc = SimpleNamespace(
+        is_available=lambda: True,
+        current_accelerator=lambda: SimpleNamespace(type="npu"),
+        get_memory_info=_raise_not_device_allocator,
+        memory_allocated=_raise_not_device_allocator,
+        memory_reserved=_raise_not_device_allocator,
+        max_memory_allocated=_raise_not_device_allocator,
+        reset_peak_memory_stats=_raise_not_device_allocator,
+        synchronize=lambda _dev: None,
+        empty_cache=_raise_not_device_allocator,
+    )
+    monkeypatch.setattr(torch, "accelerator", legacy_acc, raising=False)
+    monkeypatch.setattr(torch, "npu", fake_npu, raising=False)
+    assert contexts.byte_limit(dev) == int(0.25 * 14 * gib)  # type: ignore[arg-type]
+    probe_legacy = calibration.gpu_memory(dev)
+    assert probe_legacy is not None
+    avail_legacy, peak_legacy = probe_legacy()
+    assert avail_legacy == 14 * gib
+    assert peak_legacy() == 1 * gib
+    native_engine._empty_cache(dev)  # type: ignore[arg-type]
+    runtime_mod.release_device_cache()
+    assert emptied == ["acc", "acc", "mod", "xdev", "mod", "mod"]
 
 
 def test_mobius_describe_tracks_unloaded_vision_and_npu_consent(
