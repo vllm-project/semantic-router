@@ -124,7 +124,7 @@ func TestAbortedLooperStreamKeepsTheChargeOfItsFinalPrompt(t *testing.T) {
 
 			require.NoError(t, router.handleProcessReceiveError(ctx, context.Canceled))
 
-			require.EqualValues(t, tc.spent, before-remaining())
+			require.Equal(t, tc.spent, before-remaining())
 		})
 	}
 }
