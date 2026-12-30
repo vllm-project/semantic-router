@@ -221,7 +221,11 @@ func (r *OpenAIRouter) settleRequestSpend(ctx *RequestContext, replayUsage *rout
 		return
 	}
 	r.chargeRouterModelCalls(ctx, spend)
-	if cost, currency, priced := r.settledRequestSpendCost(ctx); priced && currency == spend.currency {
+	var looperUsage *llmprotocol.Usage
+	if ctx.SemanticResponse != nil {
+		looperUsage = &ctx.SemanticResponse.Usage
+	}
+	if cost, currency, priced := r.settledRequestSpendCost(ctx, looperUsage); priced && currency == spend.currency {
 		spend.settle(cost, store.BudgetSettledUsage)
 	} else {
 		spend.settle(spend.estimate, store.BudgetSettledEstimate)
@@ -297,26 +301,12 @@ func (r *OpenAIRouter) priceSemanticUsageForModel(model string, semUsage llmprot
 	return cost, normalizeReplayCurrency(currency), true
 }
 
-func (r *OpenAIRouter) settledRequestSpendCost(ctx *RequestContext) (float64, string, bool) {
+func (r *OpenAIRouter) settledRequestSpendCost(ctx *RequestContext, looperUsage *llmprotocol.Usage) (float64, string, bool) {
 	if ctx.LooperStreamingActive {
-		if ctx.SemanticResponse == nil {
+		if looperUsage == nil {
 			return 0, "", false
 		}
-		return r.priceSemanticUsageForModel(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel), ctx.SemanticResponse.Usage)
-	}
-	if ctx.RequestCostPriced {
-		return ctx.RequestCost, normalizeReplayCurrency(ctx.RequestCostCurrency), true
-	}
-	return 0, "", false
-}
-
-func (r *OpenAIRouter) settledPartialSpendCost(ctx *RequestContext) (float64, string, bool) {
-	if ctx.LooperStreamingActive {
-		state := ctx.SemanticStreamState
-		if state == nil || (state.terminal && state.failed == nil) {
-			return 0, "", false
-		}
-		return r.priceSemanticUsageForModel(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel), state.usage)
+		return r.priceSemanticUsageForModel(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel), *looperUsage)
 	}
 	if ctx.RequestCostPriced {
 		return ctx.RequestCost, normalizeReplayCurrency(ctx.RequestCostCurrency), true
@@ -348,7 +338,11 @@ func (r *OpenAIRouter) finishRequestSpend(ctx *RequestContext) {
 	spend := ctx.spend
 	changed := r.chargeRouterModelCalls(ctx, spend)
 	if spend.hold != nil {
-		if cost, currency, priced := r.settledPartialSpendCost(ctx); priced && currency == spend.currency {
+		var looperUsage *llmprotocol.Usage
+		if state := ctx.SemanticStreamState; state != nil && (!state.terminal || state.failed != nil) {
+			looperUsage = &state.usage
+		}
+		if cost, currency, priced := r.settledRequestSpendCost(ctx, looperUsage); priced && currency == spend.currency {
 			spend.settle(cost, store.BudgetSettledPartialUsage)
 		} else if ctx.UpstreamStatusCode >= http.StatusOK && ctx.UpstreamStatusCode < http.StatusMultipleChoices {
 			spend.settle(spend.estimate, store.BudgetSettledEstimate)
