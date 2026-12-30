@@ -46,6 +46,24 @@ describe('finding a route header', () => {
   })
 })
 
+describe('a string with a backslash at the end of a CRLF line', () => {
+  const crlf = (source: string) => source.replace(/\n/g, '\r\n')
+  const model = crlf('MODEL m {\n  description: "a \\\nb"\n}\n')
+
+  it('saves the route below it', () => {
+    expect(edit(model + crlf(route), 'r')).toBe(model + savedRoute)
+  })
+  it('deletes the route below it', () => {
+    expect(deleteRoute(model + crlf(route), 'r')).toBe(model)
+  })
+  it('saves the route of a recipe below it', () => {
+    const source = model + crlf(`RECIPE office {\n${route.replace(/^(?=.)/gm, '  ')}}\n`)
+    const saved = edit(source, 'r', 'office')
+    expect(saved.startsWith(model)).toBe(true)
+    expect(saved).toContain('PRIORITY 777')
+  })
+})
+
 describe('finding the other block headers', () => {
   const signal = 'SIGNAL keyword k {\n  operator: "OR"\n}\n'
   // A block whose string holds a line that looks like a header. To show where a new block of a

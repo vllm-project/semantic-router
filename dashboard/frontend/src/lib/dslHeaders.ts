@@ -31,12 +31,13 @@ interface Token {
 }
 
 // In lexer order: the first rule that matches at a position wins, as in participle's simple lexer.
-// \s in Go's RE2 is [\t\n\f\r ].
+// \s in Go's RE2 is [\t\n\f\r ]. Its . matches \r, as in a string with a backslash at the end of a
+// CRLF line; JavaScript's needs the s flag for that. As in findBlockClose, \n then matches too.
 const TOKEN_RULES: Array<[TokenKind, RegExp]> = [
   ['comment', /#[^\n]*/y],
   ['space', /[\t\n\f\r ]+/y],
   ['number', /[+-]?[0-9]+(?:\.[0-9]+)?/y],
-  ['string', /"(?:[^"\\]|\\.)*"/y],
+  ['string', /"(?:[^"\\]|\\.)*"/sy],
   ['punct', /->|→/y],
   ['ident', /[a-zA-Z_][a-zA-Z0-9_\-./]*/y],
 ]

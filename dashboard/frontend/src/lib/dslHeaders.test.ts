@@ -31,6 +31,12 @@ describe('findDslBlockHeaders', () => {
     expect(findDslBlockHeaders(source).map((header) => header.name)).toEqual(['o', 's'])
   })
 
+  // Valid only with CRLF: in the lexer's string rule, `.` matches \r but not \n.
+  it('reads on after a string with a backslash at the end of a CRLF line', () => {
+    const source = 'SIGNAL keyword k {\r\n  keywords: ["a \\\r\nb"]\r\n}\r\nROUTE r {\r\n}\r\n'
+    expect(findDslBlockHeaders(source).map((header) => header.name)).toEqual(['k', 'r'])
+  })
+
   it('skips strings and comments', () => {
     const source = '# ROUTE a {\nSIGNAL keyword k {\n  keywords: ["\nROUTE b {\n}"]\n}\nROUTE c {\n}\n'
     expect(findDslBlockHeaders(source).map((header) => header.name)).toEqual(['k', 'c'])
