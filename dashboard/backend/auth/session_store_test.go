@@ -333,7 +333,7 @@ func TestDisableUserWithRevokedAdminActorLeavesTargetSessionsActive(t *testing.T
 	}
 
 	actor := AuthContext{UserID: admin.ID, SessionID: adminClaims.ID}
-	if _, disableErr := svc.store.UpdateUserRoleOrStatusAuthorized(ctx, actor, target.ID, "", "inactive"); !errors.Is(disableErr, errAdminSessionInvalid) {
+	if _, disableErr := svc.store.UpdateUserRoleOrStatusAuthorized(ctx, actor, target.ID, "", "inactive", AuditOrigin{}); !errors.Is(disableErr, errAdminSessionInvalid) {
 		t.Fatalf("UpdateUserRoleOrStatusAuthorized() error = %v, want %v", disableErr, errAdminSessionInvalid)
 	}
 

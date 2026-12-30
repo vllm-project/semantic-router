@@ -98,6 +98,21 @@ func RegisterAdminRoutes(mux RouteRegistrar, svc *Service) {
 	), adminSignupSettingsHandler(svc))
 }
 
+func auditOrigin(r *http.Request) AuditOrigin {
+	if r == nil {
+		return AuditOrigin{}
+	}
+	origin := AuditOrigin{
+		Method:    r.Method,
+		IP:        r.RemoteAddr,
+		UserAgent: r.UserAgent(),
+	}
+	if r.URL != nil {
+		origin.Path = r.URL.Path
+	}
+	return origin
+}
+
 func writeAudit(r *http.Request, svc *Service, action, resource, actorID string) {
 	if err := svc.store.AddAuditLog(r.Context(), AuditLog{
 		UserID:     actorID,

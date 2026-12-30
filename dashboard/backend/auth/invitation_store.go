@@ -89,18 +89,21 @@ func (s *Store) CreateInvitation(
 	kind, email, name, role, digest, createdBy string,
 	maxUses int,
 	expiresAt int64,
-	actors ...AuthContext,
+	actor *AuthContext,
+	origin AuditOrigin,
 ) (*Invitation, error) {
 	now := nowUnix()
 	id := uuid.NewString()
-	err := s.withAdminMutation(ctx, optionalAdminActor(actors), func(tx *sql.Tx) error {
+	err := s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
 		if kind == InvitationPersonal {
 			if _, updateErr := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET status=?,revoked_at=? WHERE email=? AND kind=? AND status=?`, InvitationRevoked, now, email, InvitationPersonal, InvitationPending); updateErr != nil {
 				return updateErr
 			}
 		}
-		_, insertErr := tx.ExecContext(ctx, `INSERT INTO dashboard_invitations(id,email,name,role,kind,max_uses,used_count,token_digest,status,expires_at,created_at,created_by) VALUES(?,?,?,?,?,?,0,?,?,?,?,?)`, id, email, name, role, kind, maxUses, digest, InvitationPending, expiresAt, now, createdBy)
-		return insertErr
+		if _, insertErr := tx.ExecContext(ctx, `INSERT INTO dashboard_invitations(id,email,name,role,kind,max_uses,used_count,token_digest,status,expires_at,created_at,created_by) VALUES(?,?,?,?,?,?,0,?,?,?,?,?)`, id, email, name, role, kind, maxUses, digest, InvitationPending, expiresAt, now, createdBy); insertErr != nil {
+			return insertErr
+		}
+		return auditAdminTx(ctx, tx, actor, origin, "invitation.create", "dashboard-invitations", auditExtra{InvitationID: id})
 	})
 	if err != nil {
 		return nil, err
@@ -134,16 +137,16 @@ func (s *Store) ListInvitations(ctx context.Context) ([]*Invitation, error) {
 	return items, rows.Err()
 }
 
-func (s *Store) RotateInvitation(ctx context.Context, id, digest string, expiresAt int64, actors ...AuthContext) (*Invitation, error) {
-	err := s.withAdminMutation(ctx, optionalAdminActor(actors), func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET token_digest=?,expires_at=? WHERE id=? AND status=?`, digest, expiresAt, id, InvitationPending)
-		if err != nil {
-			return err
+func (s *Store) RotateInvitation(ctx context.Context, id, digest string, expiresAt int64, actor *AuthContext, origin AuditOrigin) (*Invitation, error) {
+	err := s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
+		result, execErr := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET token_digest=?,expires_at=? WHERE id=? AND status=?`, digest, expiresAt, id, InvitationPending)
+		if execErr != nil {
+			return execErr
 		}
 		if affected, _ := result.RowsAffected(); affected != 1 {
 			return ErrInvitationUnavailable
 		}
-		return nil
+		return auditAdminTx(ctx, tx, actor, origin, "invitation.rotate", "dashboard-invitations/"+id, auditExtra{InvitationID: id})
 	})
 	if err != nil {
 		return nil, err
@@ -152,17 +155,17 @@ func (s *Store) RotateInvitation(ctx context.Context, id, digest string, expires
 	return item, err
 }
 
-func (s *Store) RevokeInvitation(ctx context.Context, id string, actors ...AuthContext) error {
+func (s *Store) RevokeInvitation(ctx context.Context, id string, actor *AuthContext, origin AuditOrigin) error {
 	now := nowUnix()
-	return s.withAdminMutation(ctx, optionalAdminActor(actors), func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET status=?,revoked_at=? WHERE id=? AND status=?`, InvitationRevoked, now, id, InvitationPending)
-		if err != nil {
-			return err
+	return s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
+		result, execErr := tx.ExecContext(ctx, `UPDATE dashboard_invitations SET status=?,revoked_at=? WHERE id=? AND status=?`, InvitationRevoked, now, id, InvitationPending)
+		if execErr != nil {
+			return execErr
 		}
 		if affected, _ := result.RowsAffected(); affected != 1 {
 			return ErrInvitationUnavailable
 		}
-		return nil
+		return auditAdminTx(ctx, tx, actor, origin, "invitation.revoke", "dashboard-invitations/"+id, auditExtra{InvitationID: id})
 	})
 }
 

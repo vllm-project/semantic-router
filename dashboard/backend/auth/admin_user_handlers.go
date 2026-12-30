@@ -196,7 +196,7 @@ func handleAdminUserPatch(
 	if RejectRevokedMutation(w, r) {
 		return
 	}
-	user, err := svc.store.UpdateUserRoleOrStatusAuthorized(r.Context(), ac, userID, normalizedRole, normalizedStatus)
+	user, err := svc.store.UpdateUserRoleOrStatusAuthorized(r.Context(), ac, userID, normalizedRole, normalizedStatus, auditOrigin(r))
 	if err != nil {
 		if writeAdminMutationAuthorizationError(w, err) {
 			return
@@ -206,7 +206,6 @@ func handleAdminUserPatch(
 		return
 	}
 
-	writeAudit(r, svc, "user.update", "/api/admin/users/", ac.UserID)
 	respondJSON(w, user)
 }
 
@@ -256,7 +255,7 @@ func handleAdminUserDelete(
 	if RejectRevokedMutation(w, r) {
 		return
 	}
-	if err := svc.store.DeleteUserAuthorized(r.Context(), ac, userID); err != nil {
+	if err := svc.store.DeleteUserAuthorized(r.Context(), ac, userID, auditOrigin(r)); err != nil {
 		if writeAdminMutationAuthorizationError(w, err) {
 			return
 		}
@@ -265,7 +264,6 @@ func handleAdminUserDelete(
 		return
 	}
 
-	writeAudit(r, svc, "user.delete", "/api/admin/users/", ac.UserID)
 	w.WriteHeader(http.StatusNoContent)
 }
 

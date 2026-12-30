@@ -63,7 +63,7 @@ func TestSignupSearchTreatsLikeWildcardsLiterally(t *testing.T) {
 	ctx := context.Background()
 
 	for _, email := range []string{"first_last@example.com", "firstxlast@example.com", "firstlast@example.com"} {
-		if _, createErr := store.CreateSignupUser(ctx, email, "User", "hash", "net", time.Now()); createErr != nil {
+		if _, createErr := store.CreateSignupUser(ctx, email, "User", "hash", "net", time.Now(), AuditOrigin{}); createErr != nil {
 			t.Fatalf("CreateSignupUser(%q) error = %v", email, createErr)
 		}
 	}

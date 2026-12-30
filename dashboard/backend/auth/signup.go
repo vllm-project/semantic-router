@@ -331,7 +331,7 @@ func emailDomainAllowed(email string, domains []string) bool {
 }
 
 // Signup creates a viewer account for the visitor at addr and signs it in.
-func (s *Service) Signup(ctx context.Context, request SignupRequest, addr netip.Addr) (string, *User, error) {
+func (s *Service) Signup(ctx context.Context, request SignupRequest, addr netip.Addr, origin AuditOrigin) (string, *User, error) {
 	if !s.SignupOpen(ctx) {
 		return "", nil, ErrSignupClosed
 	}
@@ -365,7 +365,7 @@ func (s *Service) Signup(ctx context.Context, request SignupRequest, addr netip.
 	if err != nil {
 		return "", nil, err
 	}
-	user, err := s.store.CreateSignupUser(ctx, email, name, hash, network, now)
+	user, err := s.store.CreateSignupUser(ctx, email, name, hash, network, now, origin)
 	if err != nil {
 		return "", nil, err
 	}

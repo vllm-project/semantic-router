@@ -117,7 +117,16 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+type userDB interface {
+	authExecer
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 func (s *Store) CreateUser(ctx context.Context, email, name, hash, role, status string) (*User, error) {
+	return createUser(ctx, s.db, email, name, hash, role, status)
+}
+
+func createUser(ctx context.Context, q authExecer, email, name, hash, role, status string) (*User, error) {
 	if status == "" {
 		status = defaultUserStatusActive
 	}
@@ -133,12 +142,39 @@ func (s *Store) CreateUser(ctx context.Context, email, name, hash, role, status 
 	}
 	id := uuid.NewString()
 	createdAt := nowUnix()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO users(id, email, name, password_hash, role, status, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?)`, id, strings.ToLower(email), name, hash, role, status, createdAt, createdAt)
+	normalizedEmail := strings.ToLower(email)
+	_, err = q.ExecContext(ctx, `INSERT INTO users(id, email, name, password_hash, role, status, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?)`, id, normalizedEmail, name, hash, role, status, createdAt, createdAt)
 	if err != nil {
 		return nil, err
 	}
-	return &User{ID: id, Email: strings.ToLower(email), Name: name, Role: role, Status: status, CreatedAt: createdAt, UpdatedAt: createdAt}, nil
+	return &User{ID: id, Email: normalizedEmail, Name: name, Role: role, Status: status, CreatedAt: createdAt, UpdatedAt: createdAt}, nil
+}
+
+func (s *Store) BootstrapCreateAdmin(ctx context.Context, email, name, hash string, origin AuditOrigin) (*User, error) {
+	var admin *User
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		var exists bool
+		if scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists); scanErr != nil {
+			return scanErr
+		}
+		if exists {
+			return ErrBootstrapClosed
+		}
+		created, createErr := createUser(ctx, tx, email, name, hash, RoleAdmin, defaultUserStatusActive)
+		if createErr != nil {
+			return createErr
+		}
+		admin = created
+		return auditTx(ctx, tx, origin, AuditLog{
+			Action:   "user.bootstrap",
+			Resource: "/api/auth/bootstrap/register",
+		}, auditExtra{TargetUserID: created.ID})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return admin, nil
 }
 
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (id, emailOut, name, role, status string, createdAt, updatedAt int64, lastLogin *int64, hash string, err error) {
@@ -161,24 +197,27 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (id, emailOut,
 }
 
 func (s *Store) GetUserByID(ctx context.Context, userID string) (*User, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, email, name, role, status, created_at, updated_at, last_login_at FROM users WHERE id = ?`, userID)
+	return getUserByID(ctx, s.db, userID)
+}
+
+func getUserByID(ctx context.Context, q userDB, userID string) (*User, error) {
+	row := q.QueryRowContext(ctx, `SELECT id, email, name, role, status, created_at, updated_at, last_login_at FROM users WHERE id = ?`, userID)
 	return scanUser(row)
 }
 
 func (s *Store) UpdateUserRoleOrStatus(ctx context.Context, userID, role, status string) (*User, error) {
-	return s.updateUserRoleOrStatus(ctx, nil, userID, role, status)
+	return s.updateUserRoleOrStatus(ctx, nil, userID, role, status, AuditOrigin{})
 }
 
-func (s *Store) UpdateUserRoleOrStatusAuthorized(ctx context.Context, actor AuthContext, userID, role, status string) (*User, error) {
-	return s.updateUserRoleOrStatus(ctx, &actor, userID, role, status)
+func (s *Store) UpdateUserRoleOrStatusAuthorized(ctx context.Context, actor AuthContext, userID, role, status string, origin AuditOrigin) (*User, error) {
+	return s.updateUserRoleOrStatus(ctx, &actor, userID, role, status, origin)
 }
 
-func (s *Store) updateUserRoleOrStatus(ctx context.Context, actor *AuthContext, userID, role, status string) (*User, error) {
+func (s *Store) updateUserRoleOrStatus(ctx context.Context, actor *AuthContext, userID, role, status string, origin AuditOrigin) (*User, error) {
 	if role == "" && status == "" {
 		return s.GetUserByID(ctx, userID)
 	}
 
-	updatedAt := nowUnix()
 	if role != "" {
 		normalizedRole, err := normalizeRole(role)
 		if err != nil {
@@ -187,30 +226,14 @@ func (s *Store) updateUserRoleOrStatus(ctx context.Context, actor *AuthContext, 
 		role = normalizedRole
 	}
 	err := s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
-		var res sql.Result
-		var writeErr error
-		switch {
-		case role != "" && status != "":
-			res, writeErr = tx.ExecContext(ctx, `UPDATE users SET role = ?, status = ?, updated_at = ? WHERE id = ?`, role, status, updatedAt, userID)
-		case role != "":
-			res, writeErr = tx.ExecContext(ctx, `UPDATE users SET role = ?, updated_at = ? WHERE id = ?`, role, updatedAt, userID)
-		default:
-			res, writeErr = tx.ExecContext(ctx, `UPDATE users SET status = ?, updated_at = ? WHERE id = ?`, status, updatedAt, userID)
+		if updateErr := updateUserRoleOrStatusTx(ctx, tx, userID, role, status); updateErr != nil {
+			return updateErr
 		}
-		if writeErr != nil {
-			return writeErr
-		}
-		affected, affectedErr := res.RowsAffected()
-		if affectedErr != nil {
-			return affectedErr
-		}
-		if affected == 0 {
-			return sql.ErrNoRows
-		}
-		if status != "" && status != defaultUserStatusActive {
-			return revokeUserSessionsTx(ctx, tx, userID, updatedAt)
-		}
-		return nil
+		return auditAdminTx(ctx, tx, actor, origin, "user.update", "/api/admin/users/", auditExtra{
+			TargetUserID: userID,
+			Role:         role,
+			Status:       status,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -218,26 +241,64 @@ func (s *Store) updateUserRoleOrStatus(ctx context.Context, actor *AuthContext, 
 	return s.GetUserByID(ctx, userID)
 }
 
+func updateUserRoleOrStatusTx(ctx context.Context, tx *sql.Tx, userID, role, status string) error {
+	updatedAt := nowUnix()
+	var res sql.Result
+	var writeErr error
+	switch {
+	case role != "" && status != "":
+		res, writeErr = tx.ExecContext(ctx, `UPDATE users SET role = ?, status = ?, updated_at = ? WHERE id = ?`, role, status, updatedAt, userID)
+	case role != "":
+		res, writeErr = tx.ExecContext(ctx, `UPDATE users SET role = ?, updated_at = ? WHERE id = ?`, role, updatedAt, userID)
+	default:
+		res, writeErr = tx.ExecContext(ctx, `UPDATE users SET status = ?, updated_at = ? WHERE id = ?`, status, updatedAt, userID)
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	affected, affectedErr := res.RowsAffected()
+	if affectedErr != nil {
+		return affectedErr
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	if status != "" && status != defaultUserStatusActive {
+		return revokeUserSessionsTx(ctx, tx, userID, updatedAt)
+	}
+	return nil
+}
+
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	return s.deleteUser(ctx, nil, userID)
+	return s.deleteUser(ctx, nil, userID, AuditOrigin{})
 }
 
-func (s *Store) DeleteUserAuthorized(ctx context.Context, actor AuthContext, userID string) error {
-	return s.deleteUser(ctx, &actor, userID)
+func (s *Store) DeleteUserAuthorized(ctx context.Context, actor AuthContext, userID string, origin AuditOrigin) error {
+	return s.deleteUser(ctx, &actor, userID, origin)
 }
 
-func (s *Store) deleteUser(ctx context.Context, actor *AuthContext, userID string) error {
+func (s *Store) deleteUser(ctx context.Context, actor *AuthContext, userID string, origin AuditOrigin) error {
 	return s.withAdminMutation(ctx, actor, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)
-		if err != nil {
-			return err
+		if deleteErr := deleteUserTx(ctx, tx, userID); deleteErr != nil {
+			return deleteErr
 		}
-		affected, _ := res.RowsAffected()
-		if affected == 0 {
-			return sql.ErrNoRows
-		}
-		return nil
+		return auditAdminTx(ctx, tx, actor, origin, "user.delete", "/api/admin/users/", auditExtra{TargetUserID: userID})
 	})
+}
+
+func deleteUserTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (s *Store) UpdatePassword(ctx context.Context, userID, passwordHash string) error {
@@ -263,7 +324,12 @@ func (s *Store) updatePassword(ctx context.Context, actor *AuthContext, userID, 
 }
 
 func (s *Store) UpdateLoginTime(ctx context.Context, userID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`, nowUnix(), nowUnix(), userID)
+	return updateLoginTime(ctx, s.db, userID)
+}
+
+func updateLoginTime(ctx context.Context, q authExecer, userID string) error {
+	now := nowUnix()
+	_, err := q.ExecContext(ctx, `UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`, now, now, userID)
 	return err
 }
 

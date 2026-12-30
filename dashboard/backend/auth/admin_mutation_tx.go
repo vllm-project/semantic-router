@@ -10,11 +10,16 @@ import (
 
 var errAdminSessionInvalid = errors.New("admin session is no longer active")
 
-func optionalAdminActor(actors []AuthContext) *AuthContext {
-	if len(actors) == 0 {
-		return nil
+func (s *Store) withTx(ctx context.Context, mutate func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return &actors[0]
+	defer func() { _ = tx.Rollback() }()
+	if err = mutate(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // withAdminMutation serializes the actor check and the account write on the
@@ -24,20 +29,14 @@ func optionalAdminActor(actors []AuthContext) *AuthContext {
 // Direct in-process callers without a Dashboard session retain the existing
 // store API behavior.
 func (s *Store) withAdminMutation(ctx context.Context, actor *AuthContext, mutate func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if actor != nil && actor.SessionID != "" {
-		if err := checkAdminActorInTransaction(ctx, tx, *actor); err != nil {
-			return err
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if actor != nil && actor.SessionID != "" {
+			if err := checkAdminActorInTransaction(ctx, tx, *actor); err != nil {
+				return err
+			}
 		}
-	}
-	if err := mutate(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+		return mutate(tx)
+	})
 }
 
 func checkAdminActorInTransaction(ctx context.Context, tx *sql.Tx, actor AuthContext) error {
