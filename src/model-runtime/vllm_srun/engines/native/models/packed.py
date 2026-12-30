@@ -57,8 +57,18 @@ class Packed:
         self.cu_seqlens_int32 = self.cu_seqlens.to(torch.int32)
         self.positions = torch.cat([torch.arange(n) for n in lengths]).to(device)
         self.last = torch.tensor([end - 1 for end in ends], dtype=torch.long).to(device)
+        self._actual_seq_lengths: torch.Tensor | None = None
         self.device = device
         self._gaps: dict[int, torch.Tensor] = {}
+
+    @property
+    def actual_seq_lengths(self) -> torch.Tensor:
+        """Per-row lengths as int32 on device, created on first access."""
+        if self._actual_seq_lengths is None:
+            self._actual_seq_lengths = torch.tensor(
+                self.lengths, dtype=torch.int32, device=self.device
+            )
+        return self._actual_seq_lengths
 
     def _real(self, window: int) -> torch.Tensor:
         """Where each token sits in the gapped layout: ``window - 1`` zero rows before every row."""
@@ -138,9 +148,12 @@ def packed_rule(
 ) -> torch.Tensor:
     """The chunked gated delta rule over every packed row from a zero state ([1, T, ...] inputs)."""
     if varlen(rule):
+        extra: dict[str, Any] = {}
+        if getattr(rule, "accepts_actual_seq_lengths", False):
+            extra["actual_seq_lengths"] = packed.actual_seq_lengths
         out, _ = rule(
             q, k, v, g=g, beta=beta, initial_state=None, output_final_state=False, use_qk_l2norm_in_kernel=True,
-            cu_seqlens=packed.cu_seqlens, cu_seqlens_cpu=packed.cu_seqlens_cpu,
+            cu_seqlens=packed.cu_seqlens, cu_seqlens_cpu=packed.cu_seqlens_cpu, **extra,
         )  # fmt: skip
         return out
     outputs = []

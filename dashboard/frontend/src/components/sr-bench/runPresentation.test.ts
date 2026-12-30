@@ -139,7 +139,67 @@ describe('Run table values', () => {
     expect(
       runCost(run({ summary: { targets: [complete('one', 0.5, 0.25), complete('two', 0.4)] } })),
     ).toBeNull()
+    expect(
+      runCost(run({ summary: { targets: [{ ...complete('one', 0.5), cost_usd: null }] } })),
+    ).toBeNull()
     expect(runCost(run())).toBeNull()
+  })
+
+  it('keeps total cost unknown when total_spend_usd is explicitly null instead of falling back to subject cost', () => {
+    const unknownEvaluationTotal: TargetMetrics = {
+      ...complete('one', 0.5, 1),
+      evaluation_cost_usd: null,
+      total_spend_usd: null,
+    }
+    const pricedTwoDollars: TargetMetrics = {
+      ...complete('two', 0.4, 2),
+      evaluation_cost_usd: 0,
+      total_spend_usd: 2,
+    }
+
+    expect(
+      runCost(run({ status: 'completed', summary: { targets: [unknownEvaluationTotal] } })),
+    ).toBeNull()
+    expect(
+      runCost(run({ status: 'failed', summary: { targets: [unknownEvaluationTotal] } })),
+    ).toBeNull()
+    expect(
+      runCost(
+        run({
+          status: 'completed',
+          summary: { targets: [unknownEvaluationTotal, pricedTwoDollars] },
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      runCost(
+        run({
+          status: 'completed',
+          summary: { targets: [pricedTwoDollars, unknownEvaluationTotal] },
+        }),
+      ),
+    ).toBeNull()
+  })
+
+  it('sums priced total spend including evaluation overhead and preserves priced zero cost', () => {
+    const pricedWithJudge: TargetMetrics = {
+      ...complete('one', 0.5, 1),
+      evaluation_cost_usd: 0.25,
+      total_spend_usd: 1.25,
+    }
+    const zeroTotal: TargetMetrics = {
+      ...complete('two', 0.4, 0),
+      evaluation_cost_usd: 0,
+      total_spend_usd: 0,
+    }
+
+    expect(runCost(run({ status: 'completed', summary: { targets: [pricedWithJudge] } }))).toBe(
+      1.25,
+    )
+    expect(runCost(run({ status: 'completed', summary: { targets: [zeroTotal] } }))).toBe(0)
+    expect(
+      runCost(run({ status: 'completed', summary: { targets: [complete('one', 0.5, 0)] } })),
+    ).toBe(0)
   })
 
   it('confirms questions from the frozen dataset rather than attempt totals', () => {

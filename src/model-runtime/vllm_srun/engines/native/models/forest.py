@@ -105,7 +105,7 @@ def forest_gated_delta(
         query = query.reshape(n, length, -1, m.head_k_dim)
         key = key.reshape(n, length, -1, m.head_k_dim)
         value = value.reshape(n, length, -1, m.head_v_dim)
-        query, key = gated_delta_heads(rule, query, key, value)
+
         return query, key, value
 
     def gates(h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -118,8 +118,11 @@ def forest_gated_delta(
     def cast(t: torch.Tensor) -> torch.Tensor:
         return t.to(dtype).contiguous()
 
+    rule = kernels("chunk_gated_delta_rule")
     qp, kp, vp = split(conv_prefix, rows, width)
     qb, kb, vb = split(conv_blocks, count, block_width)
+    qp, kp = gated_delta_heads(rule, qp, kp, vp)
+    qb, kb = gated_delta_heads(rule, qb, kb, vb)
     gp, bp = gates(prefix)
     gb, bb = gates(blocks)
     out_prefix, state = rule(

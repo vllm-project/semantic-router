@@ -178,6 +178,32 @@ true becomes a candidate, and ranking then picks one of them:
 Name ascending is the final tie-break, so ranking never depends on map or file
 order.
 
+### What is asked {#what-is-asked}
+
+The Router first reads what needs no model: the heuristic signals and the
+caller's roles. Then it asks the models what can still change the result, in
+one call per deployment:
+
+- **A decision that matches on those alone settles the ones that rank behind
+  it.** Nothing is asked for their sake, nor for a decision that is already
+  ruled out.
+- **Where confidence can rank them, all are asked:** decisions of one priority,
+  and every decision of a tier under `strategy: confidence`.
+- **What reads an answer after the choice counts too,** for the decisions that
+  can still win: a `response_guard` condition, memory as a context source, the
+  recipe's `no_reading` policy, and the session policy for an agent's
+  instruction.
+
+A request that needs none of it makes no model call, such as an agent's title
+or compaction that the recipe's first decisions recognize. Keyword rules are
+read first in up to 16 KiB of text, and beside the call in a longer one.
+
+`llm_decision_match_total` counts matches among the decisions that could still
+win, so not one behind the decision that settled the request. A Router Replay
+record has no `signal_values` for a question that was not asked, and lists it
+as `settled` under `skipped_questions`. `POST /api/v1/routing/preview` still
+evaluates every signal.
+
 ### Confidence
 
 Confidence ranks only a comparable pool: one tier under tiered ranking, and

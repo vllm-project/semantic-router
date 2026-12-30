@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -41,13 +42,16 @@ func (OpenAIResponsesCodec) EncodeRequest(request llmprotocol.Request, envelope 
 		return nil, diagnostics, err
 	}
 	for _, message := range request.Messages {
-		if message.ReasoningEffort != "" {
+		if message.ReasoningEffort != "" && !request.KeepMessageEfforts {
 			appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat,
-				"messages[].output_config.effort", "Responses cannot apply Anthropic per-message effort")
+				"messages[].output_config.effort", "the backend is not known to take a change of the effort in the conversation")
 		}
 	}
-	if hasParticipantNames(request) {
+	if llmprotocol.HasParticipantNames(request) {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "messages[].name", "Responses has no participant names")
+	}
+	if request.ReasoningPrefixMismatch != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "thinking.block_binding", "only Anthropic binds thinking to its conversation")
 	}
 	if len(request.Safeguards) > 0 {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "safeguards", "only Anthropic reviews auto mode's classifier context")
@@ -156,19 +160,27 @@ func encodeResponsesRequestItems(request llmprotocol.Request) ([]responsesItemWi
 	items = placer.afterMessages(items, 0)
 	for index, message := range request.Messages {
 		var err error
-		if items, err = appendResponsesRequestMessage(items, message, callKinds); err != nil {
+		if items, err = appendResponsesRequestMessage(items, request, message, callKinds); err != nil {
 			return nil, err
 		}
-		items = placer.afterMessages(items, index+1)
+		items = placer.afterMessages(appendJoiningTools(items, request, message), index+1)
 	}
 	return placer.rest(items), nil
 }
 
-func appendResponsesRequestMessage(items []responsesItemWire, message llmprotocol.Message, callKinds map[string]llmprotocol.ToolKind) ([]responsesItemWire, error) {
+func appendResponsesRequestMessage(
+	items []responsesItemWire,
+	request llmprotocol.Request,
+	message llmprotocol.Message,
+	callKinds map[string]llmprotocol.ToolKind,
+) ([]responsesItemWire, error) {
 	for _, content := range message.Content {
 		if content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil {
 			callKinds[content.ToolCall.ID] = content.ToolCall.Kind
 		}
+	}
+	if message.ReasoningEffort != "" && request.KeepMessageEfforts {
+		items = append(items, encodeResponsesConfigurationUpdate(message))
 	}
 	if len(message.Content) == 0 && message.ReasoningEffort != "" {
 		return items, nil
@@ -261,7 +273,7 @@ func encodeResponsesMessage(message llmprotocol.Message, textDirection string) (
 	if message.Role == llmprotocol.RoleAssistant && !hasResponsesInputMedia(message.Content) {
 		contentDirection = "output"
 	}
-	state := responsesMessageEncodingState{messageID: message.ID, role: role, textDirection: textDirection, contentDirection: contentDirection}
+	state := responsesMessageEncodingState{messageID: message.ID, role: role, phase: message.Phase, textDirection: textDirection, contentDirection: contentDirection}
 	for _, content := range message.Content {
 		if err := state.appendContent(content); err != nil {
 			return nil, err
@@ -288,6 +300,7 @@ func hasResponsesInputMedia(contents []llmprotocol.Content) bool {
 type responsesMessageEncodingState struct {
 	messageID        string
 	role             string
+	phase            llmprotocol.MessagePhase
 	textDirection    string
 	contentDirection string
 	ordinary         []llmprotocol.Content
@@ -310,6 +323,11 @@ func (state *responsesMessageEncodingState) appendContent(content llmprotocol.Co
 	case llmprotocol.ContentReasoning:
 		if err := state.flushOrdinary(); err != nil {
 			return err
+		}
+		if content.ReasoningDetail != nil && slices.ContainsFunc(state.reasoning, hasReasoningDetail) {
+			if err := state.flushReasoning(); err != nil { // Each state has an item of its own.
+				return err
+			}
 		}
 		state.reasoning = append(state.reasoning, content)
 	case llmprotocol.ContentGeneratedImage:
@@ -371,6 +389,7 @@ func (state *responsesMessageEncodingState) flushOrdinary() error {
 	item := responsesItemWire{
 		Type: "message", ID: state.itemID("message"),
 		Role: state.role, Content: content,
+		Phase: encodeResponsesPhase(state.phase),
 	}
 	if state.textDirection == "output" {
 		item.Status = "completed"
@@ -415,6 +434,8 @@ func (state *responsesMessageEncodingState) appendToolResult(result *llmprotocol
 	state.items = append(state.items, item)
 	return nil
 }
+
+func hasReasoningDetail(content llmprotocol.Content) bool { return content.ReasoningDetail != nil }
 
 func (state *responsesMessageEncodingState) flushReasoning() error {
 	if len(state.reasoning) == 0 {
@@ -476,11 +497,24 @@ func responsesItemID(messageID string, index int, kind string) string {
 func (state *responsesMessageEncodingState) itemID(kind string) string {
 	if state.textDirection == "input" {
 		if len(state.items) == 0 {
-			return state.messageID
+			return responsesInputItemID(state.messageID, kind)
 		}
 		return ""
 	}
 	return responsesItemID(state.messageID, len(state.items), kind)
+}
+
+// responsesInputItemID is the id an input item of kind goes out with: its own,
+// as a client sent it or an OpenAI backend made it. An OpenAI backend refuses
+// one that doesn't begin as ids of its type do, and needs none, so the id of
+// a stored item that the Router named, or of another provider's answer, is
+// left out.
+func responsesInputItemID(id, kind string) string {
+	prefix := responseapi.OutputItemIDPrefix(kind)
+	if known := prefix != responseapi.ItemIDPrefix; known != strings.HasPrefix(id, prefix) {
+		return ""
+	}
+	return id
 }
 
 func decodeResponsesReasoning(

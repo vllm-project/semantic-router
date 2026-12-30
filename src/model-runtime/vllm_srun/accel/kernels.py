@@ -295,9 +295,9 @@ def gated_delta_heads(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Expand query and key to the value-head count unless ``rule`` takes grouped key heads itself.
 
-    The released callers repeat q/k to the value heads before the chunked gated
-    delta rule. A kernel that accepts fewer key heads (fla-npu's grouped value
-    heads) marks itself ``grouped_heads`` and receives them unexpanded.
+    A kernel that accepts fewer key heads natively (such as CANN ACLNN or
+    fla-npu grouped value heads) marks itself ``grouped_heads = True`` and
+    receives ``query`` and ``key`` unexpanded.
     """
     repeat = value.shape[2] // query.shape[2]
     if repeat > 1 and not getattr(rule, "grouped_heads", False):

@@ -1,7 +1,6 @@
 package protocolcodec
 
 import (
-	"bytes"
 	"encoding/json"
 	"reflect"
 
@@ -77,18 +76,17 @@ func (AnthropicMessagesCodec) DecodeResponse(body []byte, policy llmprotocol.Pol
 	unknownFields = append(unknownFields, anthropicContentUnknownFields(wire.Content, policy)...)
 	var diagnostics llmprotocol.Diagnostics
 	appendUnknownFieldDiagnostics(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, unknownFields)
-	stopSequenceDiagnostics, err := anthropicStopSequenceDiagnostics(body, "", policy)
-	if err != nil {
-		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
-	}
-	diagnostics = appendDiagnostics(diagnostics, stopSequenceDiagnostics, policy.Limits.Diagnostics)
 	diagnostics = appendDiagnostics(diagnostics, anthropicResponseMetadataDiagnostics(wire, policy), policy.Limits.Diagnostics)
 	response, err := decodeAnthropicResponseResource(wire, policy)
 	if err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
 	}
-	appendAnthropicResponseUsage(&response, wire.Usage, policy, &diagnostics)
-	return response, responseEnvelope(llmprotocol.AnthropicMessagesV1, body, response.Generation, response.SourceStopReason, policy), diagnostics, nil
+	if wire.Usage != nil {
+		response.Usage = decodeAnthropicUsage(*wire.Usage)
+	}
+	envelope := responseEnvelope(llmprotocol.AnthropicMessagesV1, body, response.Generation, response.SourceStopReason, policy)
+	envelope.UndeclaredMembers = len(unknownFields) > 0
+	return response, envelope, diagnostics, nil
 }
 
 // anthropicContentUnknownFields reports the members of reply content blocks
@@ -115,18 +113,13 @@ func anthropicContentUnknownFields(raw json.RawMessage, policy llmprotocol.Polic
 
 func anthropicResponseMetadataDiagnostics(wire anthropicResponseWire, policy llmprotocol.Policy) llmprotocol.Diagnostics {
 	var diagnostics llmprotocol.Diagnostics
-	if len(wire.Container) > 0 && !bytes.Equal(bytes.TrimSpace(wire.Container), []byte("null")) {
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, "container", "container execution metadata is not model output")
-	}
-	if len(wire.StopDetails) > 0 && !bytes.Equal(bytes.TrimSpace(wire.StopDetails), []byte("null")) {
+	if carriesValue(wire.StopDetails) {
 		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, "stop_details", "structured refusal detail has no neutral representation")
 	}
-	if len(wire.Diagnostics) > 0 && !bytes.Equal(bytes.TrimSpace(wire.Diagnostics), []byte("null")) {
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, "diagnostics", "prompt-cache miss diagnostics have no neutral representation")
-	}
-	if len(wire.ContextManagement) > 0 && !bytes.Equal(bytes.TrimSpace(wire.ContextManagement), []byte("null")) {
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, "context_management", "applied context edits have no protocol-neutral representation")
-	}
+	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
+		"container": carriesValue(wire.Container), "diagnostics": carriesValue(wire.Diagnostics),
+		"context_management": carriesValue(wire.ContextManagement),
+	}, anthropicReplyMetadataReason)
 	return diagnostics
 }
 
@@ -156,31 +149,14 @@ func decodeAnthropicResponseResource(wire anthropicResponseWire, policy llmproto
 	return response, nil
 }
 
-func appendAnthropicResponseUsage(
-	response *llmprotocol.Response,
-	usage *anthropicUsageWire,
-	policy llmprotocol.Policy,
-	diagnostics *llmprotocol.Diagnostics,
-) {
-	if usage == nil {
-		return
-	}
-	response.Usage = decodeAnthropicUsage(*usage, policy, diagnostics)
-	appendProviderFieldOmissions(diagnostics, policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
-		"usage.inference_geo": usage.InferenceGeo != "",
-		"usage.server_tool_use": usage.ServerToolUse.WebFetchRequests != 0 ||
-			usage.ServerToolUse.WebSearchRequests != 0,
-		"usage.service_tier": usage.ServiceTier != "",
-		"usage.speed":        usage.Speed != "",
-		"usage.iterations":   len(usage.Iterations) > 0,
-	}, anthropicUsageMetadataReason)
-}
+// anthropicReplyMetadataReason names what a Messages client can ask for: the
+// container its tools ran in, why its cache missed, which context edits were
+// applied.
+const anthropicReplyMetadataReason = "execution, cache and context-edit metadata have no protocol-neutral representation"
 
-const anthropicUsageMetadataReason = "provider usage metadata has no neutral accounting bucket"
-
-func decodeAnthropicUsage(wire anthropicUsageWire, policy llmprotocol.Policy, diagnostics *llmprotocol.Diagnostics) llmprotocol.Usage {
+func decodeAnthropicUsage(wire anthropicUsageWire) llmprotocol.Usage {
 	cacheWrite := wire.CacheCreationInputTokens
-	cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(wire.CacheCreation, cacheWrite, policy, diagnostics)
+	cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(wire.CacheCreation, cacheWrite)
 	if derivedAggregate != nil {
 		cacheWrite = *derivedAggregate
 	}
@@ -235,9 +211,7 @@ func (AnthropicMessagesCodec) EncodeResponse(response llmprotocol.Response, enve
 			"usage", "backend response omitted usage; emitted an explicit zero-valued usage object",
 		)
 	}
-	appendAnthropicPartialCacheOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	appendAnthropicPartialOutputOmission(&diagnostics, policy, envelope.Format, response.Usage)
-	appendAnthropicTierSplitOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	if len(response.Alternatives) > 0 {
 		if err := appendLossy(&diagnostics, policy, envelope.Format, llmprotocol.AnthropicMessagesV1, "response.alternatives", "Messages has one output sequence"); err != nil {
 			return nil, diagnostics, err

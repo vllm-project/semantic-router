@@ -1370,15 +1370,15 @@ def branch_gated_delta(
 
     run_conv.channels_last = getattr(conv, "channels_last", False)  # type: ignore[attr-defined]
     mixed = branches.convolved(mixed, window, run_conv)
-    delta = delta_kernel(kernels, branches)
+    kernel = delta_kernel(kernels, branches)
     return _delta_output(
         m,
         mixed,
         z,
         b,
         a,
-        delta,
-        lambda *inputs: branch_rule(delta, branches, *inputs),
+        kernel,
+        lambda *inputs: branch_rule(kernel, branches, *inputs),
     )
 
 
@@ -1421,15 +1421,15 @@ def question_gated_delta(
         m.conv1d.bias,
         activation=m.activation,
     ).transpose(1, 2)
-    delta = delta_kernel(kernels, branches)
+    kernel = delta_kernel(kernels, branches)
     return _delta_output(
         m,
         branches.questions_ungapped(convolved, window),
         z,
         b,
         a,
-        delta,
-        partial(question_rule, delta, branches, memory=memory),
+        kernel,
+        partial(question_rule, kernel, branches, memory=memory),
     )
 
 
@@ -1439,7 +1439,7 @@ def _delta_output(
     z: torch.Tensor,
     b: torch.Tensor,
     a: torch.Tensor,
-    delta: Callable[..., Any],
+    kernel: Callable[..., tuple[torch.Tensor, torch.Tensor | None]],
     rule: Callable[..., torch.Tensor],
 ) -> torch.Tensor:
     """The gated-delta layer from its convolved projections on, eager ops."""
@@ -1450,8 +1450,8 @@ def _delta_output(
     value = value.reshape(1, length, -1, m.head_v_dim)
     beta = b.sigmoid()
     g = -m.A_log.float().exp() * F.softplus(a.float() + m.dt_bias)
-    query, key = gated_delta_heads(delta, query, key, value)
-    if not getattr(delta, "grouped_heads", False):
+    query, key = gated_delta_heads(kernel, query, key, value)
+    if not getattr(kernel, "grouped_heads", False):
         query, key, value = query.contiguous(), key.contiguous(), value.contiguous()
     core = rule(query, key, value, g, beta)
     core = m.norm(core.reshape(-1, m.head_v_dim), z.reshape(-1, m.head_v_dim))
