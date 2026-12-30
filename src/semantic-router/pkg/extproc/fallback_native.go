@@ -1,7 +1,6 @@
 package extproc
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -64,13 +63,30 @@ type dispatchState struct {
 	diagnostics llmprotocol.Diagnostics
 }
 
+// inFlight is where the request of the call in flight is kept, as it was made for
+// its model.
+func (f *sessionFallback) inFlight() **llmprotocol.Request {
+	if f.current != nil {
+		return &f.current.projectedRequest
+	}
+	return &f.session.ctx.responseGroundingRequest
+}
+
+// format is that of the call in flight.
+func (f *sessionFallback) format() llmprotocol.WireFormat {
+	if f.current != nil {
+		return f.current.dispatch.targetFormat
+	}
+	return f.session.ctx.TargetFormat
+}
+
 func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
 	ctx := f.session.ctx
 	// A length refusal changes which model windows are eligible, even when
-	// the status itself is retryable, and one of encrypted reasoning is no
-	// overload. Keep inspecting these bodies.
+	// the status itself is retryable, and one of where the conversation comes
+	// from is no overload. Keep inspecting these bodies.
 	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge ||
-		status == http.StatusServiceUnavailable && sentEncryptedReasoning(ctx) {
+		status == http.StatusServiceUnavailable && (sentEncryptedReasoning(ctx) || sentItemIDs(ctx)) {
 		return false
 	}
 	orch := f.session.router.fallbackOrchestratorForContext(ctx)
@@ -86,8 +102,15 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 	if outcome.Failure == routing.FailureRefusal {
 		return f.refused(callCtx, outcome), nil
 	}
-	if again := cmp.Or(f.withoutRefusedThinking(outcome), f.withoutRefusedReasoning(outcome)); again != nil {
-		return routing.FallbackStep{Call: again, Again: true}, nil
+	for _, without := range []func(routing.Outcome) *routing.Call{
+		f.withoutRefusedThinking, f.withoutPinningIDs, f.withoutRefusedReasoning, f.withoutRefusedName, f.withoutRefusedDisplay, f.withoutRefusedEffort,
+	} {
+		if again := without(outcome); again != nil {
+			if sent := f.session.ctx.sentPrompt; sent != nil { // The provider caches this one.
+				sent.body, sent.at = again.Request.Body, time.Now()
+			}
+			return routing.FallbackStep{Call: again, Again: true}, nil
+		}
 	}
 	r, ctx := f.session.router, f.session.ctx
 	failed := f.current
@@ -256,7 +279,7 @@ func (f *sessionFallback) prepare(
 	}
 	now := time.Now()
 	call.ResponseStartDeadline = f.candidateDeadline(orch, now)
-	call.Started = s.candidateStarted(candidate)
+	s.readCandidate(call, candidate)
 	candidate.trackInflight(ctx)
 	f.current, f.sent, f.leftOut = candidate, now, false
 	return routing.FallbackStep{Call: call}, prepared, nil
@@ -310,7 +333,7 @@ func (f *sessionFallback) end() routing.FallbackStep {
 // request-graph hop follows its resolved policy too.
 func nativeFallbackApplies(orch *fallback.Orchestrator, ctx *RequestContext) bool {
 	return orch != nil && orch.Policy().Enabled && ctx.SemanticRequest != nil &&
-		len(ctx.VSREligibleModelRefs) > 1
+		ctx.hasOtherCandidates()
 }
 
 // totalTimeoutSpent ends the chain once the policy's total budget is spent,
@@ -389,6 +412,7 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.ResponseVendor = resolveResponseVendor(candidate.dispatch.profile)
 	ctx.RequestModel = candidate.model
 	ctx.VSRSelectedModel = candidate.model
+	candidate.takeOver(ctx)
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
 	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)

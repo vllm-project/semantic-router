@@ -16,11 +16,14 @@ type anthropicStreamDecoder struct {
 }
 type anthropicStreamEncoder struct {
 	streamState
-	blocks         map[streamContentKey]llmprotocol.ContentKind
-	blockIndexes   map[streamContentKey]int
-	blockStarted   map[streamContentKey]bool
-	blockStopped   map[streamContentKey]bool
+	blocks       map[streamContentKey]llmprotocol.ContentKind
+	blockIndexes map[streamContentKey]int
+	blockStarted map[streamContentKey]bool
+	blockStopped map[streamContentKey]bool
+	// blockSigned are the thinking blocks whose signature went out, and
+	// blockSignature the one that each began or was completed with.
 	blockSigned    map[streamContentKey]bool
+	blockSignature map[streamContentKey]string
 	blockRedacted  map[streamContentKey]bool
 	itemBlockKeys  map[int][]streamContentKey
 	activeBlock    streamContentKey
@@ -34,14 +37,15 @@ func (AnthropicMessagesCodec) NewDecoder(context llmprotocol.StreamContext, poli
 
 func (AnthropicMessagesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
 	return newSearchTranslatingEncoder(&anthropicStreamEncoder{
-		streamState:   streamState{context: context, policy: policy},
-		blocks:        make(map[streamContentKey]llmprotocol.ContentKind),
-		blockIndexes:  make(map[streamContentKey]int),
-		blockStarted:  make(map[streamContentKey]bool),
-		blockStopped:  make(map[streamContentKey]bool),
-		blockSigned:   make(map[streamContentKey]bool),
-		blockRedacted: make(map[streamContentKey]bool),
-		itemBlockKeys: make(map[int][]streamContentKey),
+		streamState:    streamState{context: context, policy: policy},
+		blocks:         make(map[streamContentKey]llmprotocol.ContentKind),
+		blockIndexes:   make(map[streamContentKey]int),
+		blockStarted:   make(map[streamContentKey]bool),
+		blockStopped:   make(map[streamContentKey]bool),
+		blockSigned:    make(map[streamContentKey]bool),
+		blockSignature: make(map[streamContentKey]string),
+		blockRedacted:  make(map[streamContentKey]bool),
+		itemBlockKeys:  make(map[int][]streamContentKey),
 	}, llmprotocol.AnthropicMessagesV1)
 }
 
@@ -217,9 +221,12 @@ func (decoder *anthropicStreamDecoder) decodeEvent(
 		}
 		return events, diagnostics, err
 	case "content_block_start":
-		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentStart(wire))
+		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentStart(wire, thinkingScope(decoder.policy)))
 	case "content_block_delta":
-		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentDelta(wire))
+		if decoder.estimatesRedacted(wire) {
+			return nil, nil, nil
+		}
+		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentDelta(wire, thinkingScope(decoder.policy)))
 	case "content_block_stop":
 		return decoder.emitAnthropicEvent(llmprotocol.Event{Type: llmprotocol.EventOutputItemCompleted, ItemIndex: anthropicEventIndex(wire)})
 	case "message_delta":
@@ -354,7 +361,7 @@ func (decoder *anthropicStreamDecoder) emitAnthropicEvent(
 	return []llmprotocol.Event{normalized}, nil, nil
 }
 
-func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, error) {
+func decodeAnthropicContentStart(wire anthropicEventWire, thinking llmprotocol.ReasoningScope) (llmprotocol.Event, error) {
 	event := llmprotocol.Event{Type: llmprotocol.EventOutputItemStarted, ItemIndex: anthropicEventIndex(wire), Role: llmprotocol.RoleAssistant}
 	if wire.ContentBlock == nil {
 		return event, nil
@@ -369,7 +376,7 @@ func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, er
 	case "thinking":
 		event.Content = &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Signature: wire.ContentBlock.Signature,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
 		}
 	case "redacted_thinking":
 		// The block carries only opaque data. Signature is the field the
@@ -391,7 +398,15 @@ func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, er
 	return event, nil
 }
 
-func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, error) {
+// estimatesRedacted reports Anthropic's estimate of the tokens behind a redacted block,
+// a thinking_delta without text. It says nothing of the block.
+// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks#showing-progress
+func (decoder *anthropicStreamDecoder) estimatesRedacted(wire anthropicEventWire) bool {
+	return wire.Delta != nil && wire.Delta.Type == "thinking_delta" && wire.Delta.Thinking == "" &&
+		decoder.reasoningScopes[streamContentKey{item: anthropicEventIndex(wire)}] == llmprotocol.ReasoningScopeRedacted
+}
+
+func decodeAnthropicContentDelta(wire anthropicEventWire, thinking llmprotocol.ReasoningScope) (llmprotocol.Event, error) {
 	if wire.Delta == nil {
 		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_stream_delta", "Anthropic stream delta is missing", nil)
 	}
@@ -405,14 +420,14 @@ func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, er
 		}
 		event.Type, event.Delta, event.Content = llmprotocol.EventReasoningDelta, wire.Delta.Thinking, &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: wire.Delta.Thinking,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
 		}
 	case "input_json_delta":
 		event.Type, event.ToolCall = llmprotocol.EventToolCallDelta, &llmprotocol.ToolCall{Arguments: wire.Delta.PartialJSON}
 	case "signature_delta":
 		event.Type, event.Content = llmprotocol.EventReasoningDelta, &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Signature: wire.Delta.Signature,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
 		}
 	case "citations_delta":
 		citations := append(append([]byte("["), wire.Delta.Citation...), ']')
@@ -583,6 +598,11 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicItemStartEvent(
 	kind := llmprotocol.ContentText
 	if event.Content.Kind != "" {
 		kind = event.Content.Kind
+	}
+	// Reasoning starts with its words or its signature. An item that has neither,
+	// such as a GPT's without a summary, gets no block (completeAnthropicItem).
+	if kind == llmprotocol.ContentReasoning && event.Content.Text == "" && event.Content.Signature == "" {
+		return nil, nil, nil
 	}
 	frames, key, err := encoder.ensureAnthropicBlockStarted(event, kind)
 	if err == nil {
@@ -791,12 +811,12 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicItemStart(
 			encoder.blockRedacted[key] = true
 			break
 		}
-		signature := ""
+		// As with Anthropic, a block begins empty and has its signature in a delta
+		// alone: a client may join what the start and the deltas say.
+		block.Type, block.Text, block.Thinking, block.Signature, block.signed = "thinking", "", "", "", true
 		if event.Content != nil {
-			signature = event.Content.Signature
+			encoder.blockSignature[key] = event.Content.Signature
 		}
-		block.Type, block.Text, block.Thinking, block.Signature, block.signed = "thinking", "", "", signature, true
-		encoder.blockSigned[key] = signature != ""
 	}
 	return anthropicEventWire{Type: "content_block_start", Index: anthropicIndex(encoder.blockIndexes[key]), ContentBlock: block}
 }
@@ -862,13 +882,14 @@ func (encoder *anthropicStreamEncoder) stopAnthropicBlock(key streamContentKey) 
 		return nil, nil
 	}
 	var frames [][]byte
-	// A thinking block ends with its signature, empty when the backend gave
+	// A thinking block ends with its signature, if no delta had it: the one that
+	// came with its start or its end, or an empty one when the backend gave
 	// none. A redacted block already carried its data in the start frame, so
 	// there is no signature delta to append.
 	if encoder.blocks[key] == llmprotocol.ContentReasoning && !encoder.blockSigned[key] && !encoder.blockRedacted[key] {
 		delta := anthropicEventWire{
 			Type: "content_block_delta", Index: anthropicIndex(encoder.blockIndexes[key]),
-			Delta: &anthropicDeltaWire{Type: "signature_delta"},
+			Delta: &anthropicDeltaWire{Type: "signature_delta", Signature: encoder.blockSignature[key]},
 		}
 		frame, err := encodeSSE(delta.Type, delta)
 		if err != nil {

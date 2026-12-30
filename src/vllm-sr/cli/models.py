@@ -3092,6 +3092,13 @@ class Model(ModelFacts):
         "asks for, the higher of two, and the lowest for none. It needs no reasoning "
         "family.",
     )
+    sealed_reasoning: Optional[List[Literal["messages", "chat", "responses"]]] = Field(
+        default=None,
+        description="The client APIs whose clients carry the model's reasoning for "
+        "it, sealed in a field that they send back as they got it, so that the model "
+        "has it in the next step of a tool loop: messages for a GPT, chat for a GPT "
+        "or a Claude, responses for a Claude or an open model. Omitted, none does.",
+    )
     max_tools: Optional[int] = Field(
         default=None,
         ge=0,

@@ -192,6 +192,12 @@ func TestClaudeTakesARequestByItsRules(t *testing.T) {
 		{"a member it does not know", func(r map[string]any) { r["reasoning_effort"] = "high" }, "reasoning_effort: Extra inputs are not permitted"},
 		{"no limit", func(r map[string]any) { delete(r, "max_tokens") }, "max_tokens: Field required"},
 		{"an old thinking mode", func(r map[string]any) { member(r, "thinking")["type"] = "enabled" }, "not supported for this model"},
+		{"no thinking, at a high effort", func(r map[string]any) {
+			r["thinking"], r["output_config"] = map[string]any{"type": "disabled"}, map[string]any{"effort": "high"}
+		}, ""},
+		{"no thinking, at a higher one", func(r map[string]any) {
+			r["thinking"], r["output_config"] = map[string]any{"type": "disabled"}, map[string]any{"effort": "max"}
+		}, "output_config.effort 'max' is not supported when thinking is disabled"},
 		{"a conversation the assistant ends", func(r map[string]any) { cut(r, "messages", 6) }, "must end with a user message"},
 		{"a system message after the assistant", func(r map[string]any) {
 			messages := at(r, "messages").([]any)
@@ -201,6 +207,12 @@ func TestClaudeTakesARequestByItsRules(t *testing.T) {
 	talk := startClaudeTalk(t)
 	talk.header = http.Header{}
 	require.Len(t, talk.send(t, talk.good, thinks(4)).Refusals, 2, "two members need a beta header")
+}
+
+func TestAClaudeThatAlwaysThinksRefusesAnOff(t *testing.T) {
+	talk := startClaudeTalk(t)
+	talk.providers.Models["m"] = Claude{Thinks: true}
+	talk.check(t, []rule{{"no thinking", func(r map[string]any) { r["thinking"] = map[string]any{"type": "disabled"} }, `"thinking.type.disabled" is not supported for this model`}})
 }
 
 // A deferred tool that nothing names is no part of the prompt, so it can come
@@ -278,6 +290,8 @@ func TestAnotherEffortByEachProvidersRules(t *testing.T) {
 			}, "reasoning.effort has an invalid value: none"},
 		})
 		require.Equal(t, "high", talk.send(t, talk.changed(t, func(r map[string]any) { insert(r, "input", -1, update) }), thinks(5)).Effort)
+		talk.session.Steady()
+		talk.check(t, []rule{{"one effort for all turns", func(r map[string]any) { insert(r, "input", -1, update) }, "not supported with this model"}})
 	})
 	t.Run("Anthropic", func(t *testing.T) {
 		change := map[string]any{"role": "system", "content": []any{}, "output_config": map[string]any{"effort": "high"}}
@@ -302,6 +316,8 @@ func TestAnotherEffortByEachProvidersRules(t *testing.T) {
 				}
 			}), thinks(5)).Effort)
 		}
+		talk.session.Steady()
+		talk.check(t, []rule{{"one effort for all turns", func(r map[string]any) { insert(r, "messages", -1, change) }, "output_config: Extra inputs are not permitted"}})
 	})
 }
 
@@ -376,6 +392,13 @@ func TestAnOlderGPTWantsTheNamespaceOfAToolThatJoined(t *testing.T) {
 const chatOpening = `{"model":"m","tools":[{"type":"function","function":{"name":"run","description":"Runs.","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}}],
 	"messages":[{"role":"system","content":"FILLER"},{"role":"user","content":"Go on. MARK"}]}`
 
+var chatPicture = map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,iVBORw0KGgo="}}
+
+// illustrate puts a picture behind the words of a message.
+func illustrate(message map[string]any) {
+	message["content"] = []any{map[string]any{"type": "text", "text": message["content"]}, chatPicture}
+}
+
 func keepChat(request map[string]any, reply *Reply) {
 	messages := append(at(request, "messages").([]any), reply.Native[0])
 	for _, call := range reply.Calls {
@@ -394,6 +417,8 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 		startTalk(t, OpenAIChat(), chatOpening, ReadChat, keepChat).check(t, append(results,
 			rule{"a member it does not know", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "Hm." }, "Unknown parameter: 'messages[2].reasoning_content'"},
 			rule{"a long call id", func(r map[string]any) { member(r, "messages", 2, "tool_calls", 0)["id"] = strings.Repeat("c", 65) }, "is no id this provider takes"},
+			rule{"a picture of the user's", func(r map[string]any) { illustrate(member(r, "messages", 1)) }, ""},
+			rule{"a picture in a result", func(r map[string]any) { illustrate(member(r, "messages", 3)) }, "but this message with role 'tool' contains an image URL"},
 		))
 	})
 	t.Run("Mistral", func(t *testing.T) {
@@ -439,6 +464,7 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"a space for reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = " " }, ""},
 			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "System message must be at the beginning"},
 			rule{"an effort between its own", func(r map[string]any) { r["reasoning_effort"] = "medium" }, "invalid value: medium. Allowed values are: none, low, high, max."},
+			rule{"a picture", func(r map[string]any) { illustrate(member(r, "messages", 1)) }, "unknown variant `image_url`, expected `text`"},
 		))
 	})
 }
@@ -504,6 +530,18 @@ func TestDifferencesNameWhatATranslationLosesOrMakesUp(t *testing.T) {
 
 // An instruction may lose its place and be joined to another. It stays one as
 // long as the model reads it as one.
+// A picture is the same to its model in every API.
+func TestAPictureIsTheSameInEveryAPI(t *testing.T) {
+	for name, part := range map[string]string{
+		"Messages":  `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}`,
+		"Responses": `{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo=","detail":"high"}`,
+		"Chat":      Encode(chatPicture),
+	} {
+		require.Equal(t, "[picture iVBORw0KGgo=]", picture(object([]byte(part))), name)
+	}
+	require.Empty(t, picture(object([]byte(`{"type":"text","text":"image_url"}`))))
+}
+
 func TestDemotedNamesInstructionsThatBecameTheUsersWords(t *testing.T) {
 	client := Prompt{{Kind: PieceSystem, At: "system", Said: "Be brief."}, {Kind: PieceUser, Said: "Go."}, {Kind: PieceSystem, At: "messages.1", Said: "Run no command."}}
 	require.Empty(t, Demoted(client, client))
