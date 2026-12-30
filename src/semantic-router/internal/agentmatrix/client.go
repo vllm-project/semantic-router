@@ -176,6 +176,9 @@ func (reply *Reply) messageOf(events []event) []byte {
 			var block map[string]any
 			_ = json.Unmarshal(next.members["content_block"], &block)
 			if block["type"] == "thinking" {
+				if block["thinking"] != "" || block["signature"] != "" {
+					reply.fault("a thinking block that doesn't start empty: a client may join its start and its deltas")
+				}
 				block["thinking"], block["signature"] = "", "" // Claude Code reads the deltas alone.
 			}
 			blocks, partial, open = append(blocks, block), "", true

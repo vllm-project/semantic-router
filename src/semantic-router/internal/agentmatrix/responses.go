@@ -331,6 +331,9 @@ func (c *responsesRequest) sealed(item responsesItem, index int) {
 // updated reads a change of the effort, which counts from its place on:
 // https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation
 func (c *responsesRequest) updated(item responsesItem, index int) {
+	if c.session.steady {
+		c.refuse("The 'configuration_update' item type is not supported with this model.")
+	}
 	reasoning := object(item.members["reasoning"])
 	c.only(item.at+".reasoning", reasoning, "effort")
 	c.asks(item.at+".reasoning.effort", reasoning["effort"], responsesEfforts)

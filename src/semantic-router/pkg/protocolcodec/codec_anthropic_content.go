@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type anthropicContentBlockDecoder func(json.RawMessage, llmprotocol.Policy) (llmprotocol.Content, error)
@@ -39,25 +41,31 @@ func decodeAnthropicContentArray(
 }
 
 func decodeAnthropicRequestContentBlock(body json.RawMessage, policy llmprotocol.Policy) (llmprotocol.Content, error) {
-	if content, ok, err := decodeAnthropicToolReference(body, policy); ok {
-		return content, err
-	}
-	if content, ok := decodeAnthropicServerToolBlock(body); ok {
-		return content, nil
-	}
-	typeName, err := anthropicRequestContentType(body)
+	typeName, err := anthropicContentDiscriminator(body)
 	if err != nil {
+		return llmprotocol.Content{}, err
+	}
+	if typeName == "tool_reference" {
+		return decodeAnthropicToolReference(body, policy)
+	}
+	if isAnthropicServerToolBlock(typeName) {
+		return anthropicServerToolContent(body), nil
+	}
+	if err := supportedAnthropicRequestContent(typeName); err != nil {
 		return llmprotocol.Content{}, err
 	}
 	return decodeAnthropicContentBlock(body, typeName, policy, false)
 }
 
 func decodeAnthropicResponseContentBlock(body json.RawMessage, policy llmprotocol.Policy) (llmprotocol.Content, error) {
-	if content, ok := decodeAnthropicServerToolBlock(body); ok {
-		return content, nil
-	}
-	typeName, err := anthropicResponseContentType(body)
+	typeName, err := anthropicContentDiscriminator(body)
 	if err != nil {
+		return llmprotocol.Content{}, err
+	}
+	if isAnthropicServerToolBlock(typeName) {
+		return anthropicServerToolContent(body), nil
+	}
+	if err := supportedAnthropicResponseContent(typeName); err != nil {
 		return llmprotocol.Content{}, err
 	}
 	return decodeAnthropicContentBlock(body, typeName, policy, true)
@@ -94,8 +102,11 @@ func decodeAnthropicContentBlock(
 	return content, err
 }
 
-func validateAnthropicContentVariant(body json.RawMessage, typeName string, providerOutput bool) error {
-	allowedByType := map[string][]string{
+// The members of each type of content block: those that a request's may have, those that a
+// provider's may, and those that it can't do without. anthropicContentFields are all there
+// are.
+var (
+	anthropicRequestContentFields = map[string][]string{
 		"text":              {"cache_control", "citations", "text", "type"},
 		"thinking":          {"signature", "thinking", "type"},
 		"redacted_thinking": {"data", "type"},
@@ -104,30 +115,13 @@ func validateAnthropicContentVariant(body json.RawMessage, typeName string, prov
 		"tool_use":          {"cache_control", "caller", "id", "input", "name", "toolset_name", "type"},
 		"tool_result":       {"cache_control", "content", "is_error", "tool_use_id", "toolset_name", "type"},
 	}
-	if providerOutput {
-		allowedByType = map[string][]string{
-			"text":              {"citations", "text", "type"},
-			"thinking":          {"signature", "thinking", "type"},
-			"redacted_thinking": {"data", "type"},
-			"tool_use":          {"caller", "id", "input", "name", "toolset_name", "type"},
-		}
+	anthropicOutputContentFields = map[string][]string{
+		"text":              {"citations", "text", "type"},
+		"thinking":          {"signature", "thinking", "type"},
+		"redacted_thinking": {"data", "type"},
+		"tool_use":          {"caller", "id", "input", "name", "toolset_name", "type"},
 	}
-	allowed, recognized := allowedByType[typeName]
-	if !recognized {
-		return nil
-	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
-		return err
-	}
-	if err := requireAnthropicContentFields(object, typeName, providerOutput); err != nil {
-		return err
-	}
-	return rejectAnthropicContentVariantFields(object, allowed, providerOutput)
-}
-
-func requireAnthropicContentFields(object map[string]json.RawMessage, typeName string, providerOutput bool) error {
-	requiredByType := map[string][]string{
+	anthropicRequiredContentFields = map[string][]string{
 		"text":              {"text"},
 		"thinking":          {"thinking"},
 		"redacted_thinking": {"data"},
@@ -139,7 +133,34 @@ func requireAnthropicContentFields(object map[string]json.RawMessage, typeName s
 		// decodes to an empty tool result.
 		"tool_result": {"tool_use_id"},
 	}
-	for _, name := range requiredByType[typeName] {
+	anthropicContentFields = []string{
+		"cache_control", "caller", "citations", "content", "context", "data", "file_id", "id", "input",
+		"is_error", "name", "signature", "source", "text", "thinking", "title", "tool_use_id",
+		"toolset_name", "transformations", "type",
+	}
+)
+
+func validateAnthropicContentVariant(body json.RawMessage, typeName string, providerOutput bool) error {
+	allowedByType := anthropicRequestContentFields
+	if providerOutput {
+		allowedByType = anthropicOutputContentFields
+	}
+	allowed, recognized := allowedByType[typeName]
+	if !recognized {
+		return nil
+	}
+	object, err := jsonMembers(body)
+	if err != nil {
+		return err
+	}
+	if err := requireAnthropicContentFields(object, typeName, providerOutput); err != nil {
+		return err
+	}
+	return rejectAnthropicContentVariantFields(object, allowed, providerOutput)
+}
+
+func requireAnthropicContentFields(object map[string]json.RawMessage, typeName string, providerOutput bool) error {
+	for _, name := range anthropicRequiredContentFields[typeName] {
 		if _, present := object[name]; present {
 			continue
 		}
@@ -161,20 +182,8 @@ func rejectAnthropicContentVariantFields(
 	allowed []string,
 	providerOutput bool,
 ) error {
-	known := []string{
-		"cache_control", "caller", "citations", "content", "context", "data", "file_id", "id", "input",
-		"is_error", "name", "signature", "source", "text", "thinking", "title", "tool_use_id",
-		"toolset_name", "transformations", "type",
-	}
-	allowedSet := make(map[string]struct{}, len(allowed))
-	for _, name := range allowed {
-		allowedSet[name] = struct{}{}
-	}
-	for _, name := range known {
-		if _, present := object[name]; !present {
-			continue
-		}
-		if _, valid := allowedSet[name]; valid {
+	for _, name := range anthropicContentFields {
+		if _, present := object[name]; !present || slices.Contains(allowed, name) {
 			continue
 		}
 		category := llmprotocol.ErrorInvalidRequest
@@ -191,38 +200,28 @@ func rejectAnthropicContentVariantFields(
 }
 
 func anthropicContentDiscriminator(body json.RawMessage) (string, error) {
-	var discriminator struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(body, &discriminator); err != nil || discriminator.Type == "" {
+	typeName, err := jsonType(body)
+	if err != nil || typeName == "" {
 		return "", llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "content_type_required", "Anthropic content type is required", err)
 	}
-	return discriminator.Type, nil
+	return typeName, nil
 }
 
-func anthropicRequestContentType(body json.RawMessage) (string, error) {
-	typeName, err := anthropicContentDiscriminator(body)
-	if err != nil {
-		return "", err
-	}
+func supportedAnthropicRequestContent(typeName string) error {
 	switch typeName {
 	case "text", "thinking", "redacted_thinking", "image", "document", "tool_use", "tool_result":
-		return typeName, nil
+		return nil
 	default:
-		return "", llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic content type "+strconv.Quote(typeName)+" is unsupported", nil)
+		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic content type "+strconv.Quote(typeName)+" is unsupported", nil)
 	}
 }
 
-func anthropicResponseContentType(body json.RawMessage) (string, error) {
-	typeName, err := anthropicContentDiscriminator(body)
-	if err != nil {
-		return "", err
-	}
+func supportedAnthropicResponseContent(typeName string) error {
 	switch typeName {
 	case "text", "thinking", "redacted_thinking", "tool_use":
-		return typeName, nil
+		return nil
 	default:
-		return "", llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic response content type "+strconv.Quote(typeName)+" is unsupported", nil)
+		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic response content type "+strconv.Quote(typeName)+" is unsupported", nil)
 	}
 }
 
@@ -620,8 +619,8 @@ func encodeAnthropicBaseRequest(request llmprotocol.Request) (anthropicRequestWi
 		wire.MaxTokens = llmprotocol.Int64(*request.Sampling.MaxOutputTokens)
 	}
 	switch request.ReasoningMode {
-	case llmprotocol.ReasoningModeDisabled:
-		wire.Thinking = &anthropicThinkingWire{Type: "disabled"}
+	case llmprotocol.ReasoningModeDisabled, llmprotocol.ReasoningModeBetweenTools:
+		wire.Thinking = &anthropicThinkingWire{Type: string(request.ReasoningMode)}
 	case llmprotocol.ReasoningModeAdaptive:
 		wire.Thinking = &anthropicThinkingWire{Type: "adaptive", Display: request.ReasoningDisplay}
 	case llmprotocol.ReasoningModeEnabled:
@@ -739,7 +738,7 @@ func appendAnthropicTools(wire *anthropicRequestWire, tools []llmprotocol.Tool) 
 		return nil
 	}
 	var err error
-	wire.Tools, err = json.Marshal(encoded)
+	wire.Tools, err = wirejson.Marshal(encoded)
 	return err
 }
 
@@ -824,7 +823,7 @@ func encodeAnthropicContent(contents []llmprotocol.Content) (json.RawMessage, er
 		}
 		blocks = append(blocks, block)
 	}
-	return json.Marshal(blocks)
+	return wirejson.Marshal(blocks)
 }
 
 func encodeAnthropicContentBlock(content llmprotocol.Content) (anthropicContentWire, error) {

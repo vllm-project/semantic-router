@@ -25,6 +25,8 @@ providers:
   models:
     - {name: claude, api_format: messages, reasoning: {family: claude-effort-adaptive}, backend_refs: [{name: fake-claude, endpoint: BACKEND, protocol: http, provider: anthropic}]}
     - {name: other, api_format: messages, reasoning: {family: claude-effort-adaptive}, backend_refs: [{name: fake-other, endpoint: BACKEND, protocol: http, provider: anthropic}]}
+    - {name: plain, api_format: messages, backend_refs: [{name: fake-plain, endpoint: BACKEND, protocol: http, provider: anthropic}]}
+    - {name: always, api_format: messages, reasoning: {family: claude-effort-always-on}, backend_refs: [{name: fake-always, endpoint: BACKEND, protocol: http, provider: anthropic}]}
     - {name: gpt, api_format: responses, reasoning: {family: gpt-5.6}, backend_refs: [{name: fake-gpt, endpoint: BACKEND, protocol: http, provider: openai}]}
     - {name: open, api_format: openai, backend_refs: [{name: fake-open, endpoint: BACKEND, protocol: http, provider: deepseek}]}
 entrypoints:
@@ -52,6 +54,7 @@ type viewer struct {
 	h       *servedModelHarness
 	session *agentmatrix.Session
 	mark    string
+	headers []routing.HeaderField // of its requests
 	// answers comes before the models, and reports whether it answered.
 	answers func(w http.ResponseWriter, model string, body []byte) bool
 }
@@ -60,7 +63,7 @@ type viewer struct {
 func newViewer(t *testing.T, models string, edits ...func(string) string) *viewer {
 	t.Helper()
 	providers := &agentmatrix.Providers{Models: map[string]agentmatrix.Family{
-		"claude": agentmatrix.Claude{}, "other": agentmatrix.Claude{}, "gpt": agentmatrix.Responses{}, "open": agentmatrix.OpenModel(),
+		"claude": agentmatrix.Claude{}, "other": agentmatrix.Claude{}, "plain": agentmatrix.Claude{}, "always": agentmatrix.Claude{Thinks: true}, "gpt": agentmatrix.Responses{}, "open": agentmatrix.OpenModel(),
 	}}
 	v := &viewer{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +107,7 @@ func (v *viewer) ask(t *testing.T, client llmprotocol.WireFormat, asks string, s
 		asks += ","
 	}
 	v.session.Script(agentmatrix.Step{Thinking: thought, Text: "Done."})
-	call := v.h.exchange(t, path, fmt.Sprintf(`{"model":"vllm-sr/auto","stream":%t,%s`+question+`}`, stream, asks, v.mark+" Read the notes."))
+	call := v.h.exchange(t, path, fmt.Sprintf(`{"model":"vllm-sr/auto","stream":%t,%s`+question+`}`, stream, asks, v.mark+" Read the notes."), v.headers...)
 	require.Equal(t, http.StatusOK, call.status, string(call.body))
 	requests := v.session.Take()
 	require.Len(t, requests, 1)

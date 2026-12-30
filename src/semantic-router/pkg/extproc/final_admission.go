@@ -153,6 +153,11 @@ func (r *OpenAIRouter) admitFinalRequest(result dispatchAdmission, projected *ll
 		limit = reserve
 		return result, overflowBudgetError(fmt.Sprintf("The final request counts about %d input tokens with %d reserved for output in a %d-token context window", count, reserve, window))
 	}
+	// No tokenizer reads what the model thought in earlier replies, and the backend
+	// counts it.
+	if hidden := llmprotocol.EstimateInput(projected).ReasoningTokens; r.bandVerdict(window, count+hidden, tokenizer.kind) != contextFits {
+		markContextInBand(ctx, model)
+	}
 	if cfg == nil && r.fitCountedOutputLimit(projected, format, window, count, 0, tokenizer.kind) {
 		fitted := int(*projected.Sampling.MaxOutputTokens)
 		result.ReservedOutputTokens = &fitted

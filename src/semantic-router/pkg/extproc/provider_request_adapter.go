@@ -54,7 +54,11 @@ func (r *OpenAIRouter) adaptProviderRequest(
 		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
 			"the selected backend has no effective reasoning-off control", nil)
 	}
-	enabled := dispatch != nil && dispatch.useReasoning && !explicitAnthropicReasoningDisabled(ctx, dispatch)
+	turned := ""
+	if ctx != nil && dispatch != nil {
+		turned = r.offOrOn(ctx, ctx.SemanticRequest, dispatch)
+	}
+	enabled := dispatch != nil && dispatch.useReasoning && turned != "off"
 	if mutation != nil {
 		ctx.observeProjection(func() { r.observeReasoningMutation(mutation, enabled) })
 	}
@@ -62,6 +66,9 @@ func (r *OpenAIRouter) adaptProviderRequest(
 		dispatch.reasoningMode = r.sentReasoningMode(dispatch, mutation, enabled)
 		if mutation == nil && r.passesReasoningThrough(ctx) {
 			dispatch.reasoningMode = ""
+		}
+		if turned == "on" {
+			dispatch.reasoningMode = turned
 		}
 		dispatch.reasoningEffort = sentReasoningEffort(body, mutation, enabled)
 		if ctx != nil && ctx.placedEffort != nil {
@@ -225,8 +232,8 @@ func (r *OpenAIRouter) projectProviderRequest(
 	if dispatch == nil || ctx == nil {
 		return body, nil, nil
 	}
-	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch)
-	if (dispatch.decisionName == "" || r.keepsClientEffort(ctx) || r.passesReasoningThrough(ctx)) && !explicitDisable {
+	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch) || r.noneIsASwitch(ctx, dispatch)
+	if r.keepsClientReasoning(ctx, dispatch) && !explicitDisable {
 		return body, nil, nil
 	}
 	model := dispatch.effectiveBackendModel()
