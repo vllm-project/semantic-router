@@ -53,7 +53,7 @@ func TestExtractConversationHistoryUsesNeutralMessages(t *testing.T) {
 		{Role: llmprotocol.RoleTool, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolResult}}},
 	}}
 
-	history := router.extractConversationHistory(request)
+	history := router.extractConversationHistory(&RequestContext{}, request)
 	if len(history) != 2 {
 		t.Fatalf("conversation history = %#v", history)
 	}

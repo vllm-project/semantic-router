@@ -9,11 +9,15 @@ import (
 )
 
 // Claude is Anthropic's Messages API in front of a model of the 5.6
-// generation. The words of a refusal are the API's own, from
+// generation, or of one before that can do without thinking. The words of a refusal
+// are the API's own, from
 // https://platform.claude.com/docs/en/api/errors and
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/troubleshooting-tool-use,
 // where they are published there.
-type Claude struct{}
+type Claude struct {
+	// Thinks says that it always does, as all of the 5.6 generation do.
+	Thinks bool
+}
 
 func (Claude) cache() promptCache {
 	// 512 tokens for this generation:
@@ -44,6 +48,7 @@ var (
 // claudeRequest is a Messages request while it is read.
 type claudeRequest struct {
 	*exchange
+	thinks  bool // Claude.Thinks
 	prompt  Prompt
 	marks   int
 	calls   map[string]bool  // every tool_use id so far
@@ -57,13 +62,24 @@ type claudeTurn struct {
 	blocks []claudeBlock
 }
 
+// asks says that a turn brings new input, where a new effort starts. "A turn that
+// holds only tool_result blocks doesn't count as new input."
+// https://platform.claude.com/docs/en/build-with-claude/effort-per-message#when-the-new-level-starts
+func (turn claudeTurn) asks() bool {
+	return turn.role == "user" && slices.ContainsFunc(turn.blocks, func(block claudeBlock) bool { return block.kind != "tool_result" })
+}
+
+// effortOnly is a system message that only sets the effort. It goes anywhere, and
+// the thinking behind it is bound to it.
+const effortOnly = "effort"
+
 type claudeBlock struct {
 	at, kind string
 	members  map[string]json.RawMessage
 }
 
-func (Claude) read(x *exchange) Prompt {
-	c := &claudeRequest{exchange: x, calls: map[string]bool{}, waiting: map[string]Piece{}}
+func (claude Claude) read(x *exchange) Prompt {
+	c := &claudeRequest{exchange: x, thinks: claude.Thinks, calls: map[string]bool{}, waiting: map[string]Piece{}}
 	c.only("", x.members, "model", "messages", "system", "max_tokens", "metadata", "stop_sequences", "stream", "temperature",
 		"top_p", "top_k", "tools", "tool_choice", "thinking", "output_config", "context_management", "service_tier",
 		"container", "inference_geo", "cache_control")
@@ -108,10 +124,18 @@ func (c *claudeRequest) settings() {
 	thinking, output := object(c.members["thinking"]), object(c.members["output_config"])
 	c.only("thinking", thinking, "type", "display")
 	c.only("output_config", output, "effort", "format")
+	c.Effort = text(output["effort"])
 	switch kind := text(thinking["type"]); kind {
 	case "", "adaptive", "disabled":
 	default:
 		c.refuse(`"thinking.type.%s" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.`, kind)
+	}
+	if text(thinking["type"]) == "disabled" && c.thinks {
+		c.refuse(`"thinking.type.disabled" is not supported for this model. Use "thinking.type.adaptive" and to minimize thinking, set "output_config.effort" to "low".`)
+	} else if text(thinking["type"]) == "disabled" && (c.Effort == "xhigh" || c.Effort == "max") {
+		// "Off, at high or lower", as with Opus 5 and Haiku 5.5:
+		// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration#thinking-types-by-model
+		c.refuse("output_config.effort '%s' is not supported when thinking is disabled on this model", c.Effort)
 	}
 	if text(thinking["display"]) == "updates" {
 		c.beta("thinking.adaptive.display", "thinking-display-updates-2026-08-18")
@@ -227,7 +251,22 @@ func (c *claudeRequest) contents(raw json.RawMessage) []json.RawMessage {
 // messages reads the conversation turn by turn.
 func (c *claudeRequest) messages() {
 	turns := c.turns()
+	next := c.Effort
 	for index, turn := range turns {
+		if turn.blocks[0].kind == effortOnly {
+			next = text(object(turn.blocks[0].members["output_config"])["effort"])
+			if text(object(c.members["thinking"])["type"]) == "disabled" {
+				c.refuse("%s: effort cannot change when thinking is disabled", turn.blocks[0].at)
+			}
+			if index > 0 && turns[index-1].asks() {
+				c.Effort = next
+			}
+			c.prompt = append(c.prompt, Piece{Kind: PieceSettings, At: turn.blocks[0].at, Text: "\n[effort " + next + "]", binds: true})
+			continue
+		}
+		if turn.asks() {
+			c.Effort = next
+		}
 		if turn.role == "system" {
 			c.system(turns, index)
 		}
@@ -260,6 +299,17 @@ func (c *claudeRequest) turns() []claudeTurn {
 			c.refuse("%s.role: Input should be 'user', 'assistant' or 'system'", at)
 		}
 		blocks := c.contents(message["content"])
+		effort := object(message["output_config"])["effort"]
+		if given(effort) && c.session.steady {
+			c.refuse(claudeExtra, at+".output_config")
+		} else if given(effort) {
+			// https://platform.claude.com/docs/en/build-with-claude/effort-per-message
+			c.beta(at+".output_config", "mid-conversation-output-config-2026-07-01")
+		}
+		if len(blocks) == 0 && role == "system" && given(effort) {
+			turns = append(turns, claudeTurn{role: role, blocks: []claudeBlock{{at: at + ".output_config", kind: effortOnly, members: message}}})
+			continue
+		}
 		if len(blocks) == 0 {
 			c.refuse("%s: messages must have non-empty content", at)
 			continue
@@ -363,13 +413,19 @@ func (c *claudeRequest) block(block claudeBlock, role PieceKind) {
 				continue
 			}
 			c.only(at, object(raw), "type", "text", "source", "cache_control")
-			if inner := object(raw); text(inner["type"]) == "text" {
+			switch inner := object(raw); text(inner["type"]) {
+			case "text":
 				piece.Said += text(inner["text"])
-			} else {
+			case "image":
+				piece.Said += picture(inner)
+			default:
 				piece.Said += Ordered(inner["source"])
 			}
 		}
 		piece.Text = fmt.Sprintf("\n[result %s%s] %s", piece.ID, map[bool]string{true: ", failed"}[string(block.members["is_error"]) == "true"], piece.Said)
+	case "image":
+		piece.Said = picture(block.members)
+		piece.Text = "\n" + piece.Said
 	default:
 		piece.Said = Ordered(block.members["source"])
 		piece.Text = fmt.Sprintf("\n[%s] %s", block.kind, piece.Said)
@@ -460,6 +516,11 @@ func (Claude) oneSystem() bool { return false }
 // https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks
 func (Claude) write(x *exchange) {
 	var content []map[string]any
+	if x.Step.Redacts {
+		data := x.opaque("EmwKAhgB", 200)
+		x.seal(data, "")
+		content = append(content, map[string]any{"type": "redacted_thinking", "data": data})
+	}
 	if x.Step.Thinking != "" {
 		signature := x.opaque("EqQBCgIYAhIM", 240)
 		x.seal(signature, "")
@@ -515,6 +576,9 @@ func claudeStream(message map[string]any, content []map[string]any, stop string,
 				deltas = append(deltas, map[string]any{"type": "thinking_delta", "thinking": part})
 			}
 			deltas = append(deltas, map[string]any{"type": "signature_delta", "signature": block["signature"]})
+		case "redacted_thinking":
+			start["data"] = block["data"]
+			deltas = append(deltas, map[string]any{"type": "thinking_delta", "thinking": "", "estimated_tokens": 50})
 		case "text":
 			start["text"] = ""
 			for _, part := range halves(block["text"].(string)) {

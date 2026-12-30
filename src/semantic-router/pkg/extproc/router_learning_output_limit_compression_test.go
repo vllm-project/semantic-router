@@ -214,9 +214,10 @@ func TestLearningStillExploresAModelThatHoldsATurnThatBypassesCompression(t *tes
 }
 
 // A loop protection binds to narrow keeps it when its requests bypass
-// compression: the client's own 400, never a 503, and the loop goes on once the
-// limit fits again. A turn that bypasses nothing is compressed and served there.
-func TestABoundLoopThatBypassesCompressionKeepsItsModelAndItsError(t *testing.T) {
+// compression, with the limit the window holds beside the whole prompt. A turn
+// that bypasses nothing is compressed, and gets the whole limit there.
+func TestABoundLoopThatBypassesCompressionKeepsItsModel(t *testing.T) {
+	const lowered = `^narrow 5\d{3}$`
 	for _, protection := range []string{moveProtected, moveHeld} {
 		t.Run(protection, func(t *testing.T) {
 			g := newMoveGateway(t, moveShortWindow, moveGlobalPlugin(moveLearningRecipe("tier", protection, "[{model: wide}]", ""), moveCompression(true, moveControls)))
@@ -227,12 +228,12 @@ func TestABoundLoopThatBypassesCompressionKeepsItsModelAndItsError(t *testing.T)
 			q.limit = moveShrunkLimit
 			for turn := 1; turn <= 3; turn++ {
 				q.steps = append(moveSteps(turn-1), moveLongOutput())
-				require.Equal(t, moveOpenAIRefusal, g.send(q), "turn %d", turn)
+				require.Regexp(t, lowered, g.send(q), "turn %d", turn)
 			}
 			q.headers = nil
 			require.Equal(t, "narrow 6000", g.send(q), "compressed")
 			q.headers = moveControl("bypass")
-			require.Equal(t, moveOpenAIRefusal, g.send(q), "and not")
+			require.Regexp(t, lowered, g.send(q), "and not")
 			q.limit = 1_024
 			require.Equal(t, "narrow 1024", g.send(q))
 		})
@@ -274,7 +275,9 @@ func TestOutputLimitOverrunsReadsTheControlsCompressionDoes(t *testing.T) {
 			require.NoError(t, router.applySemanticContextCompression(ran, &dispatched))
 			bypassed := ran.ContextCompressionSkipReason == "bypassed"
 
-			ctx := &RequestContext{SemanticRequest: &text, Headers: sent}
+			limited := text
+			limited.Sampling.MaxOutputTokens = llmprotocol.Int64(window - 1_000)
+			ctx := &RequestContext{SemanticRequest: &limited, Headers: sent}
 			require.Equal(t, bypassed, router.outputLimitOverruns(ctx, decision, "exact", window-1_000), "%v %v", controls, sent)
 			require.Empty(t, ctx.ContextCompressionSkipReason)
 			require.Nil(t, ctx.ContextCompressionTargetTokens)

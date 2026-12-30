@@ -382,14 +382,14 @@ func parseResponseAPIInputItems(input json.RawMessage) []responseapi.InputItem {
 	var items []responseapi.InputItem
 	if json.Unmarshal(input, &items) == nil {
 		for index := range items {
+			if items[index].Type == "" {
+				items[index].Type = responseapi.ItemTypeMessage
+			}
 			if items[index].ID == "" {
-				items[index].ID = responseapi.GenerateItemID()
+				items[index].ID = responseapi.GenerateItemID(items[index].Type)
 			}
 			if items[index].Status == "" {
 				items[index].Status = responseapi.StatusCompleted
-			}
-			if items[index].Type == "" {
-				items[index].Type = responseapi.ItemTypeMessage
 			}
 		}
 		return items
@@ -397,7 +397,7 @@ func parseResponseAPIInputItems(input json.RawMessage) []responseapi.InputItem {
 	var text string
 	if json.Unmarshal(input, &text) == nil {
 		return []responseapi.InputItem{{
-			ID: responseapi.GenerateItemID(), Type: responseapi.ItemTypeMessage,
+			ID: responseapi.GenerateItemID(responseapi.ItemTypeMessage), Type: responseapi.ItemTypeMessage,
 			Role: responseapi.RoleUser, Content: append(json.RawMessage(nil), input...),
 			Status: responseapi.StatusCompleted,
 		}}

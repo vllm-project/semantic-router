@@ -730,6 +730,34 @@ func appendProviderFieldOmissions(
 	}
 }
 
+// carriesValue reports whether a JSON member holds anything: null, an empty
+// string, list or object, and one of nothing but those, hold nothing. Providers
+// send such members by default, as OpenAI does "logprobs": [] with every delta.
+func carriesValue(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	switch string(trimmed) {
+	case "", "null", `""`, "[]", "{}":
+		return false
+	}
+	switch trimmed[0] {
+	case '[':
+		var items []json.RawMessage
+		return json.Unmarshal(trimmed, &items) != nil || slices.ContainsFunc(items, carriesValue)
+	case '{':
+		var members map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &members) != nil {
+			return true
+		}
+		for _, member := range members {
+			if carriesValue(member) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
 func canonicalRole(value string) (llmprotocol.Role, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "system":
