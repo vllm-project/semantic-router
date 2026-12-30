@@ -129,6 +129,7 @@ func catalogProviderBinding(
 		Name: instanceName, Catalog: providerID, BaseURL: canonicalBackendURL(backend),
 		Credentials: modelcatalog.CredentialsRef{APIKey: backend.APIKey},
 		Headers:     copyStringMap(backend.Headers), APIVersion: backend.APIVersion, ChatPath: backend.ChatPath,
+		ReasoningTransport: modelcatalog.ReasoningTransport(strings.TrimSpace(backend.ReasoningTransport)),
 	}
 	if auth := backend.Auth; auth != nil {
 		instance.Credentials.APIKeyEnv, instance.Credentials.APIKeyFile = auth.APIKeyEnv, auth.APIKeyFile
@@ -251,7 +252,7 @@ func catalogProtocolForAPIFormat(apiFormat string) string {
 		return "anthropic/messages@1"
 	case APIFormatChatCompletions:
 		return "openai/chat-completions@1"
-	case APIFormatImages:
+	case APIFormatImages, APIFormatImageEdits:
 		return "openai/images@1"
 	case APIFormatSpeech:
 		return "openai/audio-speech@1"

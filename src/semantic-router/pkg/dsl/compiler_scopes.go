@@ -34,6 +34,7 @@ func (c *Compiler) compileRecipes() map[config.RecipeName]struct{} {
 	top := config.RoutingRecipe{
 		Name: config.DefaultRecipeName,
 		Profile: config.RoutingProfile{
+			SessionNamespace:      c.config.SessionNamespace,
 			ModelBindings:         cloneModelBindings(c.config.ModelBindings),
 			CandidateRequirements: c.config.CandidateRequirements.Clone(),
 			Plugins:               c.config.Plugins,
@@ -77,6 +78,7 @@ func (c *Compiler) compileRecipes() map[config.RecipeName]struct{} {
 			Name:        name,
 			Description: recipe.Description,
 			Profile: config.RoutingProfile{
+				SessionNamespace:      child.config.SessionNamespace,
 				ModelBindings:         cloneModelBindings(child.config.ModelBindings),
 				CandidateRequirements: child.config.CandidateRequirements.Clone(),
 				Plugins:               child.config.Plugins,
@@ -110,7 +112,7 @@ func (c *Compiler) entrypointMaps(recipe config.RecipeName) bool {
 
 // emptyProfile reports whether a profile declares no routing.
 func emptyProfile(profile config.RoutingProfile) bool {
-	if profile.Strategy != "" || len(profile.ModelBindings) > 0 || profile.CandidateRequirements != nil ||
+	if profile.Strategy != "" || profile.SessionNamespace != "" || len(profile.ModelBindings) > 0 || profile.CandidateRequirements != nil ||
 		len(profile.Plugins) > 0 || len(profile.Decisions) > 0 {
 		return false
 	}
@@ -136,10 +138,20 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			c.addError(entrypoint.Pos, "ENTRYPOINT references unknown recipe %q", entrypoint.Recipe)
 			continue
 		}
+		if err := entrypoint.ClientAuth.Validate("client_auth"); err != nil {
+			c.addError(entrypoint.Pos, "ENTRYPOINT %v", err)
+			continue
+		}
 		api := entrypointAPI(entrypoint)
 		if api != config.ChatAPI && api != config.SystemOneAPI {
 			c.addError(entrypoint.Pos, "ENTRYPOINT api must be chat or systemone, got %q", entrypoint.API)
 			continue
+		}
+		switch entrypoint.ReasoningEffortPolicy {
+		case "", config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever:
+		default:
+			c.addError(entrypoint.Pos, "ENTRYPOINT reasoning_effort_policy must be %s, %s or %s, got %q",
+				config.ReasoningEffortAlways, config.ReasoningEffortWhenClientUnset, config.ReasoningEffortNever, entrypoint.ReasoningEffortPolicy)
 		}
 		if entrypoint.Default {
 			switch {
@@ -170,10 +182,12 @@ func (c *Compiler) compileEntrypoints(recipeNames map[config.RecipeName]struct{}
 			ModelNames:  append([]string(nil), entrypoint.ModelNames...),
 			Recipe:      recipeName,
 			Default:     entrypoint.Default,
+			ClientAuth:  entrypoint.ClientAuth.Clone(),
 			ReviewModel: entrypoint.ReviewModel,
 			MemoryModel: entrypoint.MemoryModel,
 
 			AllowLossyTranslation: cloneStringList(entrypoint.AllowLossyTranslation),
+			ReasoningEffortPolicy: entrypoint.ReasoningEffortPolicy,
 		})
 	}
 	switch {
@@ -229,6 +243,7 @@ func newScopedCompiler(prog *Program) *Compiler {
 	}
 	c.config.Strategy = config.RoutingStrategy(prog.Strategy)
 	c.config.ModelBindings = cloneModelBindings(prog.ModelBindings)
+	c.config.SessionNamespace = config.RecipeName(prog.SessionNamespace)
 	c.config.CandidateRequirements = prog.CandidateRequirements.Clone()
 	c.config.Plugins = append([]config.DecisionPlugin(nil), prog.RecipePlugins...)
 	return c

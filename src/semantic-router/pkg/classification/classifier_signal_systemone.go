@@ -89,6 +89,7 @@ type ConversationTurn struct {
 
 // The labels of a text state's sections (SystemOneInput.Render).
 const (
+	textLabelSessionTasks        = "Session tasks:"
 	textLabelPreviousInstruction = "Previous instruction:"
 	textLabelPreviousAnswer      = "Previous answer:"
 	textLabelCurrentInstruction  = "Current instruction:"
@@ -126,6 +127,16 @@ func tailCap(s string, limit int) string {
 	return marker + s[len(s)-limit:]
 }
 
+// currentTurnCap keeps the current turn within limit bytes as its head and
+// its tail, as a routing view does: a long turn's instruction often opens it
+// and its question closes it. A limit of 0 keeps it whole.
+func currentTurnCap(s string, limit int) string {
+	if limit <= 0 {
+		return s
+	}
+	return routingView(s, limit, config.DefaultRoutingViewHeadShare)
+}
+
 type systemOneReading struct {
 	request               string
 	requestIncomplete     bool
@@ -141,6 +152,7 @@ type systemOneReading struct {
 	images                []string
 	videos                []string
 	videosIncomplete      bool
+	sessionMemory         string
 }
 
 // previousAnswer is the last assistant turn before the current user turn,
@@ -218,6 +230,9 @@ func (r systemOneReading) textSections(input config.SystemOneInput) []textSectio
 			sections = append(sections, textSection{label: label, text: tailCap(text, input.MaxStateBytes)})
 		}
 	}
+	if input.ReadsSessionMemory() {
+		add(textLabelSessionTasks, r.sessionMemory)
+	}
 	for index, turn := range r.turns {
 		switch {
 		case !read[index]:
@@ -227,8 +242,8 @@ func (r systemOneReading) textSections(input config.SystemOneInput) []textSectio
 			add(textLabelPreviousInstruction, turn.Text)
 		}
 	}
-	if input.ReadsRequest() {
-		add(textLabelCurrentInstruction, r.request)
+	if input.ReadsRequest() && strings.TrimSpace(r.request) != "" {
+		sections = append(sections, textSection{label: textLabelCurrentInstruction, text: currentTurnCap(r.request, input.MaxStateBytes)})
 	}
 	return sections
 }
@@ -270,6 +285,9 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 		}
 		parts[name] = tailCap(text, input.MaxStateBytes)
 	}
+	if input.ReadsSessionMemory() {
+		add("session_memory", r.sessionMemory)
+	}
 	if input.ReadsHistory() {
 		add("history", strings.Join(r.historyTexts(input), "\n\n"))
 	}
@@ -293,9 +311,11 @@ func (r systemOneReading) state(rule config.SystemOneRule) modelservice.Request 
 	if input.Answer {
 		add("answer", r.answer)
 	}
-	request := modelservice.Request{State: tailCap(r.request, input.MaxStateBytes)}
+	request := modelservice.Request{State: currentTurnCap(r.request, input.MaxStateBytes)}
 	if len(parts) > 0 {
-		add("request", r.request)
+		if strings.TrimSpace(r.request) != "" {
+			parts["request"] = request.State
+		}
 		request = modelservice.Request{Parts: parts}
 	}
 	return r.withMedia(input, request)
@@ -395,6 +415,10 @@ type askedRule struct {
 	path        string
 	unread      string
 	minCoverage float64
+	// fallbacks is whether an application rule goes down its deployment's
+	// fallbacks (config.ApplicationRule.FailsOver); a systemone rule always
+	// does.
+	fallbacks bool
 }
 
 func systemOneAsked(rule config.SystemOneRule) askedRule {
@@ -402,7 +426,16 @@ func systemOneAsked(rule config.SystemOneRule) askedRule {
 }
 
 func applicationAsked(rule config.ApplicationRule) askedRule {
-	return askedRule{signalType: rule.Type, rule: rule.Rule, preset: rule.Preset, failClosed: rule.FailClosed, minCoverage: rule.MinCoverage}
+	return askedRule{
+		signalType: rule.Type, rule: rule.Rule, preset: rule.Preset, failClosed: rule.FailClosed, minCoverage: rule.MinCoverage,
+		fallbacks: rule.FailsOver,
+	}
+}
+
+// failsOver reports whether the rule's question is asked of its deployment's
+// fallbacks when the deployment gives no answer.
+func (a askedRule) failsOver() bool {
+	return a.signalType == config.SignalTypeSystemOne || a.fallbacks
 }
 
 // questionID is the ID of the question whose answer the rule reads.
@@ -417,13 +450,17 @@ func (a askedRule) questionID() string {
 // requestAlone is whether that state is the request text and nothing else.
 type systemOneCall struct {
 	deployment string
-	// fallbackChain includes the primary and is set for configured System One
-	// signals only. For these calls, request keeps the rule's input before any
-	// deployment's routing view is applied.
+	// fallbackChain includes the primary and is set for rules that fail over
+	// only (askedRule.failsOver). For these calls, request keeps the rule's
+	// input before any deployment's routing view is applied.
 	fallbackChain []string
-	request       modelservice.Request
-	rules         []askedRule
-	requestAlone  bool
+	// sections are what a fallback call's text state renders, when its rules
+	// read one (input.render: text): each deployment bounds them to its own
+	// view, so a long earlier turn never pushes the current one out.
+	sections     []textSection
+	request      modelservice.Request
+	rules        []askedRule
+	requestAlone bool
 	// scan is the guard scan a window call reads a window of, and window
 	// that window's index.
 	scan   *guardScan
@@ -461,7 +498,7 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 		asked.unread = reading.unread(asked.rule)
 		deployment := c.Config.SystemOneRuleDeployment(asked.rule)
 		var chain []string
-		if asked.signalType == config.SignalTypeSystemOne && len(c.Config.ModelDeployments[deployment].Fallbacks) != 0 {
+		if asked.failsOver() && len(c.Config.ModelDeployments[deployment].Fallbacks) != 0 {
 			chain = c.Config.DecisionDeploymentChain(deployment)
 		}
 		state := reading.state(asked.rule)
@@ -471,17 +508,22 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 				asked.unread = unreadImage
 			}
 		}
+		var sections []textSection
 		switch {
 		case guardScanned(asked):
 			if scan := c.guardScanOf(&scans, deployment, state, reading); scan != nil {
 				scan.rules = append(scan.rules, asked)
 				continue
 			}
+		case len(chain) > 0 && !asked.rule.FullCoverage() && asked.rule.Input.RendersText():
+			sections = reading.textSections(asked.rule.Input)
 		case len(chain) == 0 && !asked.rule.FullCoverage():
-			budget, headShare := c.routingViewBudget(deployment)
 			if asked.rule.Input.RendersText() {
-				state.State = boundedTextState(reading.textSections(asked.rule.Input), budget, headShare)
+				sections := reading.textSections(asked.rule.Input)
+				budget, headShare := c.routingViewBudget(deployment, sectionTexts(sections)...)
+				state.State = boundedTextState(sections, budget, headShare)
 			} else {
+				budget, headShare := c.routingViewBudget(deployment, stateTexts(state)...)
 				state = boundedState(state, budget, headShare)
 			}
 		}
@@ -493,6 +535,9 @@ func (c *Classifier) systemOneCalls(rules []askedRule, reading systemOneReading)
 		if index < 0 {
 			calls = append(calls, &systemOneCall{deployment: deployment, fallbackChain: chain, request: state, requestAlone: state.Parts == nil && state.State == reading.request})
 			index = len(calls) - 1
+		}
+		if calls[index].sections == nil {
+			calls[index].sections = sections
 		}
 		calls[index].rules = append(calls[index].rules, asked)
 	}
@@ -598,12 +643,16 @@ func (c *Classifier) askSystemOneRules(ctx context.Context, results *SignalResul
 	reading.images, reading.imagesIncomplete = decodedImages(reading.images)
 	reading.videos, reading.videosIncomplete = decodedVideos(reading.videos)
 	for _, asked := range rules {
-		if reason := reading.unread(asked.rule); reason != "" && !reading.hasInput(asked.rule) {
-			mu.Lock()
+		if reading.hasInput(asked.rule) {
+			continue
+		}
+		mu.Lock()
+		if reason := reading.unread(asked.rule); reason != "" {
 			c.recordGuardRead(results, asked, false)
 			c.resolveUnread(results, asked, c.Config.SystemOneRuleDeployment(asked.rule), reason)
-			mu.Unlock()
 		}
+		results.skipQuestion(asked, QuestionNoInput)
+		mu.Unlock()
 	}
 	calls, scans := c.systemOneCalls(rules, reading)
 	work := make([]func(), 0, len(calls))
@@ -772,6 +821,7 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resu
 		if err != nil {
 			c.recordGuardRead(results, asked, false)
 			results.SignalErrors[key] = systemOneSignalErrorPrefix + modelservice.ErrorReason(err)
+			recordSignalErrorDeployment(results, key, deployment)
 			c.applyFailClosed(results, asked, deployment, modelservice.ErrorReason(err))
 			continue
 		}
@@ -800,6 +850,7 @@ func (c *Classifier) applyCall(results *SignalResults, call *systemOneCall, resu
 				}
 			}
 			results.SignalErrors[key] = systemOneSignalErrorPrefix + reason
+			recordSignalErrorDeployment(results, key, deployment)
 			modelservice.RecordUnknown(deployment, reason, 1)
 			c.applyFailClosed(results, asked, deployment, reason)
 			continue
@@ -950,12 +1001,24 @@ func (c *Classifier) resolveUnread(results *SignalResults, asked askedRule, depl
 		c.applyUnscanned(results, asked, deployment, reason)
 	case config.SystemOneUnscannedNoMatch:
 	case config.SystemOneUnscannedUnknown:
-		results.SignalErrors[signalConfidenceKey(asked.signalType, asked.rule.Name)] = systemOneSignalErrorPrefix + reason
+		key := signalConfidenceKey(asked.signalType, asked.rule.Name)
+		results.SignalErrors[key] = systemOneSignalErrorPrefix + reason
+		recordSignalErrorDeployment(results, key, deployment)
 		c.applyFailClosed(results, asked, deployment, reason)
 	default:
 		return false
 	}
 	return true
+}
+
+func recordSignalErrorDeployment(results *SignalResults, key, deployment string) {
+	if deployment == "" {
+		return
+	}
+	if results.SignalErrorDeployments == nil {
+		results.SignalErrorDeployments = make(map[string]string)
+	}
+	results.SignalErrorDeployments[key] = deployment
 }
 
 // applyFailClosed resolves a fail-closed rule whose deployment gave no answer

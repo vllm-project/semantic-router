@@ -49,15 +49,15 @@ type responseGuardHold struct {
 }
 
 // holdStreamedAnswer asks the gateway to buffer a streamed answer whose
-// response_guard can refuse or rewrite it, or whose structured output pass
-// can replace it, so that no byte reaches the client before the Router has
-// read the whole answer. A gateway that streams the body anyway still sends
-// the client nothing early: the Router holds every part itself.
+// response_guard enforces or has opted into holding, or whose structured
+// output pass can replace it, so that no byte reaches the client before the
+// Router has read the whole answer. A gateway that streams the body anyway
+// still sends the client nothing early: the Router holds every part itself.
 func holdStreamedAnswer(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
 	if ctx == nil || !ctx.IsStreamingResponse {
 		return
 	}
-	guarded := requestResponseGuard(ctx).Enforces()
+	guarded := requestResponseGuard(ctx).HoldsStream()
 	if !guarded && ctx.structuredOutputPass == nil {
 		return
 	}
@@ -119,6 +119,7 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 		return r.endUnreadStream(ctx, responseGuardIncomplete, heldStreamFailure(ctx, buffers.streamErr), heldStreamFailureReason(ctx, clean))
 	}
 	if passErr == nil && ctx.structuredOutputPass != nil && ctx.structuredOutputPass.answered {
+		appendReplyLosses(ctx, ctx.replyLosses)
 		hold.frames, passErr = r.encodeClientStream(ctx, *semanticResponse)
 	}
 	if passErr != nil {
@@ -320,7 +321,7 @@ func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmproto
 		Context: ctx.TraceContext, Source: format, Target: format,
 		Options: clientStreamOptions(ctx), ResponseRender: responseObjectRender(ctx),
 	})
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
+	appendReplyLosses(ctx, diagnostics)
 	return body, err
 }
 
@@ -347,7 +348,7 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 		return protocolError
 	}
 	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete",
-		"the model's stream ended before the answer was complete", streamErr)
+		"The model's stream ended before the answer was complete. You can retry your request.", streamErr)
 }
 
 // heldStreamFailureReason is why the record of a held stream that ended
@@ -357,6 +358,9 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 func heldStreamFailureReason(ctx *RequestContext, clean bool) string {
 	state := ctx.SemanticStreamState
 	switch {
+	case ctx.streamCut != nil:
+		reason, _ := brokenStream(ctx.streamCut)
+		return reason
 	case state != nil && state.failed != nil:
 		return "upstream_error_response"
 	case clean && state.delivered():

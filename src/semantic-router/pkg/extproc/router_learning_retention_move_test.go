@@ -131,8 +131,9 @@ func retentionTraceOf(t *testing.T, ctx *RequestContext) string {
 
 // A move routes from the model the conversation holds, a rung at a time:
 // to the first model of the next rung up or down, with only that rung's
-// other models as its failover, and stays on the held model at the
-// ladder's ends. Each instruction asks the decision model once.
+// other models as its failover, or the nearest rungs' for a model alone on
+// its rung, and stays on the held model at the ladder's ends. Each
+// instruction asks the decision model once.
 func TestRetentionMoveClimbsTheLadderFromTheHeldModel(t *testing.T) {
 	router, decider := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"),
 		"start", "keep", "up", "up", "down", "down", "down")
@@ -146,11 +147,11 @@ func TestRetentionMoveClimbsTheLadderFromTheHeldModel(t *testing.T) {
 		action          routerLearningAction
 	}{
 		{"keep", "mid-b", []string{"mid-b", "mid-a"}, routerLearningActionHoldCurrent},
-		{"up", "top", []string{"top"}, routerLearningActionMoveUp},
-		{"up", "top", []string{"top"}, routerLearningActionHoldCurrent},
+		{"up", "top", []string{"top", "mid-a", "mid-b"}, routerLearningActionMoveUp},
+		{"up", "top", []string{"top", "mid-a", "mid-b"}, routerLearningActionHoldCurrent},
 		{"down", "mid-a", []string{"mid-a", "mid-b"}, routerLearningActionMoveDown},
-		{"down", "small", []string{"small"}, routerLearningActionMoveDown},
-		{"down", "small", []string{"small"}, routerLearningActionHoldCurrent},
+		{"down", "small", []string{"small", "mid-a", "mid-b"}, routerLearningActionMoveDown},
+		{"down", "small", []string{"small", "mid-a", "mid-b"}, routerLearningActionHoldCurrent},
 	} {
 		turn := session.instruct("Go on.")
 		if turn.decision != step.decision || turn.model != step.model || !slices.Equal(eligibleModels(turn.ctx), step.failover) {
@@ -295,24 +296,121 @@ func TestRetentionMoveNeedsARungThatServes(t *testing.T) {
 	}
 }
 
-// ladderTarget moves one distinct rung at a time and stays at the ends.
-func TestLadderTargetMovesOneRungAtATime(t *testing.T) {
+// nextRung moves one distinct rung at a time, from a rung or from between
+// two, and finds none past the ends.
+func TestNextRungMovesOneRungAtATime(t *testing.T) {
 	refs := []config.ModelRef{{Model: "a", Rung: 0}, {Model: "b", Rung: 3}, {Model: "c", Rung: 3}, {Model: "d", Rung: 7}}
 	for _, tc := range []struct {
-		from int
-		move string
-		want int
+		from      float64
+		direction int
+		want      int
+		ok        bool
 	}{
-		{0, config.RetentionMoveUp, 3},
-		{3, config.RetentionMoveUp, 7},
-		{7, config.RetentionMoveUp, 7},
-		{7, config.RetentionMoveDown, 3},
-		{3, config.RetentionMoveDown, 0},
-		{0, config.RetentionMoveDown, 0},
-		{3, config.RetentionMoveKeep, 3},
+		{0, 1, 3, true},
+		{3, 1, 7, true},
+		{2.5, 1, 3, true},
+		{7, 1, 0, false},
+		{7, -1, 3, true},
+		{3.5, -1, 3, true},
+		{3, -1, 0, true},
+		{0, -1, 0, false},
 	} {
-		if got := ladderTarget(refs, tc.from, tc.move); got != tc.want {
-			t.Fatalf("%s from %d = %d, want %d", tc.move, tc.from, got, tc.want)
+		if got, ok := nextRung(refs, tc.from, tc.direction); got != tc.want || ok != tc.ok {
+			t.Fatalf("from %v by %d = %d, %v; want %d, %v", tc.from, tc.direction, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// Under scope session the held model's shortcut keeps a session on its model,
+// but a move up to a model alone on its rung, whose failover lists the held
+// model, still routes to that rung; at the top the move holds.
+func TestARetentionMoveLeavesTheHeldModelUnderScopeSession(t *testing.T) {
+	router, _ := agentSessionRouter(t, ladderConfig("{enabled: true, scope: session}"), "start", "up", "up")
+	session := &ladderSession{t: t, router: router}
+	if turn := session.instruct("Plan the cache migration."); turn.model != "mid-b" {
+		t.Fatalf("start routes to %s", turn.model)
+	}
+	for index, step := range []struct {
+		model  string
+		action routerLearningAction
+	}{
+		{"top", routerLearningActionMoveUp},
+		{"top", routerLearningActionHoldCurrent},
+	} {
+		turn := session.instruct("Go on.")
+		policy, _ := turn.ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
+		if turn.model != step.model || policy.Action != step.action {
+			t.Fatalf("move %d: %s by %s with failover %v, want %s by %s",
+				index+1, turn.model, policy.Action, eligibleModels(turn.ctx), step.model, step.action)
+		}
+		if index == 0 && !slices.Contains(eligibleModels(turn.ctx), "mid-b") {
+			t.Fatalf("the top rung's failover %v leaves out the held mid-b", eligibleModels(turn.ctx))
+		}
+	}
+}
+
+// A step alone on its rung fails over only to the neighbouring models that
+// can serve the request: a model of the nearest rung the request cannot
+// reach is left out, and the next one in order takes its place.
+func TestALoneStepFailsOverOnlyToNeighboursThatServe(t *testing.T) {
+	small := config.ModelRef{Model: "small", Rung: 0}
+	midA := config.ModelRef{Model: "mid-a", Rung: 1}
+	midB := config.ModelRef{Model: "mid-b", Rung: 1}
+	move := retentionMove{direction: -1, to: small, rung: []config.ModelRef{small}, failover: []config.ModelRef{midA, midB}}
+
+	candidates := move.candidates([]config.ModelRef{small, midB})
+	models := make([]string, len(candidates))
+	for index, ref := range candidates {
+		models[index] = ref.Model
+	}
+	if !slices.Equal(models, []string{"small", "mid-b"}) {
+		t.Fatalf("failover of a lone step = %v, want [small mid-b]", models)
+	}
+	if got := move.candidates([]config.ModelRef{midA, midB}); len(got) != 0 {
+		t.Fatalf("a rung whose step cannot serve the request has candidates %v", got)
+	}
+}
+
+// Claude Code asks a side request for a line on what an agent is doing on a
+// copy of the agent's own request, tools included, whose prompt the provider
+// has cached for the agent. A decision that keeps serves it on the step the
+// agent is held on, whatever that is, and moves nothing for the agent.
+func TestASideRequestOnItsAgentsConversationKeepsTheAgentsStep(t *testing.T) {
+	router, _ := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"),
+		"start", "up", "keep", "keep", "keep", "down", "keep")
+	tools := []map[string]any{{"name": "bash", "input_schema": map[string]any{"type": "object"}}}
+	aside := map[string]string{headers.XClaudeCodeRequestClass: config.AgentRequestClassAuxiliary}
+	history := []map[string]any{agentUserText("Fix the parser.")}
+	ask := func(text string) []map[string]any {
+		return append(slices.Clone(history), agentAssistantText("Done."), agentUserText(text))
+	}
+
+	if turn := routeAgentRequest(t, router, "s1", history, tools, nil); turn.model != "mid-b" {
+		t.Fatalf("the agent starts on %q, want mid-b", turn.model)
+	}
+	history = ask("That is wrong.")
+	if turn := routeAgentRequest(t, router, "s1", history, tools, nil); turn.model != "top" {
+		t.Fatalf("the agent moved to %q, want top", turn.model)
+	}
+
+	// Without the agent's tools a call shares no prompt with the agent: it
+	// keeps what its own class holds, which is nothing yet.
+	if turn := routeAgentRequest(t, router, "s1", ask("Name this session."), nil, aside); turn.decision != "catch_all" || turn.model != "small" {
+		t.Fatalf("the call without tools got %s on %q, want catch_all on small", turn.decision, turn.model)
+	}
+	if turn := routeAgentRequest(t, router, "s1", ask("Describe your work in five words."), tools, aside); turn.decision != "keep" || turn.model != "top" {
+		t.Fatalf("the side request got %s on %q, want keep on the agent's model top", turn.decision, turn.model)
+	}
+	other := []map[string]any{agentUserText("Another conversation.")}
+	if turn := routeAgentRequest(t, router, "s1", other, tools, aside); turn.decision != "catch_all" || turn.model != "small" {
+		t.Fatalf("a side request on another conversation got %s on %q, want catch_all on small", turn.decision, turn.model)
+	}
+
+	history = ask("Now something easier.")
+	if turn := routeAgentRequest(t, router, "s1", history, tools, nil); turn.model != "mid-a" {
+		t.Fatalf("the agent moved down to %q, want mid-a: the side requests left its step alone", turn.model)
+	}
+	if turn := routeAgentRequest(t, router, "s1", ask("And in five words now?"), tools, aside); turn.model != "mid-a" {
+		t.Fatalf("the next side request is on %q, want the agent's new model mid-a", turn.model)
 	}
 }

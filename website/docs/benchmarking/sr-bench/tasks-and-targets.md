@@ -1,5 +1,6 @@
 ---
 title: Prepare reusable tasks and targets
+description: Prepare frozen sr-bench tasks, and choose the targets an evaluation runs them against.
 ---
 
 # Prepare reusable tasks and targets
@@ -183,6 +184,185 @@ retest families; these options don't introduce a new unseen-only scoring
 aggregate.
 :::
 
+## Legacy plain reasoning diagnostics
+
+The opt-in `legacy-*` adapters preserve the registered plain-prompt reasoning
+configurations from `bench/reasoning`. They use the native formatters, answer
+extraction and boolean correctness rules at a fixed source revision. They are
+separate from the published benchmark protocols and do not change their weights.
+Each configuration has its own benchmark ID and report entry.
+
+| Native configuration | Source dataset and configuration | Native source splits |
+| --- | --- | --- |
+| `arc`, `arc-easy`, `arc-challenge` | `allenai/ai2_arc`, `ARC-Easy` and/or `ARC-Challenge` | `test` |
+| `gpqa-main`, `gpqa-extended`, `gpqa-diamond` | `Idavidrein/gpqa`, `gpqa_main`, `gpqa_extended`, `gpqa_diamond` respectively | `train` |
+| `gsm8k` | `gsm8k`, `main` | `test` |
+| `aqua-rat` | `aqua_rat` | `test` |
+| `drop` | `ucinlp/drop` | `validation` |
+| `strategyqa` | `ChilleD/StrategyQA` | `test` |
+| `sciq` | `sciq` | `test` |
+| `openbookqa` | `openbookqa` | `test` |
+| `truthfulqa` | `truthful_qa`, `multiple_choice` | `validation` |
+| `commonsenseqa` | `commonsense_qa` | `train`, then `validation` |
+| `hellaswag` | `hellaswag` | `train`, then `validation` |
+
+The exporter accepts `gpqa` as an alias for `gpqa-main`; both produce
+`legacy-gpqa-main` cases. Add the `legacy-` prefix to any other configuration
+above to get its benchmark ID. MMLU-Pro has its separate legacy diagnostic.
+MATH, OpenMathReasoning, explicit-CoT/XC and reasoning-mode evaluation are not part
+of this catalog. Existing runners and plots remain available.
+
+Install the optional environment on the preparation host and execution worker:
+
+```bash
+vllm-sr benchmark setup --benchmark legacy-reasoning --install
+```
+
+This installs a pinned native library and dependency lock in its own Python 3.12
+environment. It does not download datasets or call models. Default `setup` does
+not install this environment. The base CLI and Dashboard environment do not
+import or install the native reasoning dependencies. Override its location with
+`SR_BENCH_LEGACY_REASONING_ROOT` and `SR_BENCH_LEGACY_REASONING_PYTHON` when needed.
+If upgrading from an older pin, install into a fresh `SR_BENCH_HOME` and
+re-export the cases. Previously exported manifests retain their original
+source revision.
+
+Supply authorized local JSONL records in the native source schema. A bundle
+maps the native dataset, configuration and split to each file. Use regular JSONL
+files in the bundle directory or its subdirectories. Absolute paths, `..`
+components and symbolic links are not accepted. Each entry needs a declared
+revision; the exporter also hashes the exact file bytes. It records local
+provenance, not a verified upstream download. Gated datasets still require the
+operator's access approval and source records. The exporter never attempts a
+network fallback.
+
+For a synthetic GSM8K fixture, save this as `gsm8k.jsonl`:
+
+```json
+{"question":"There are two pairs of socks. How many socks are there?","answer":"Two times two is four. #### 4"}
+```
+
+Save its bundle as `sources.json`:
+
+```json
+{
+  "version": 1,
+  "kind": "fixture",
+  "sources": [
+    {
+      "dataset": "gsm8k",
+      "configuration": "main",
+      "split": "test",
+      "path": "gsm8k.jsonl",
+      "revision": "synthetic-fixture-v1"
+    }
+  ]
+}
+```
+
+Use `"kind": "local-import"` for an authorized dataset snapshot, retaining its
+access and license records separately. Omit `configuration` for source calls
+without one. ARC's combined configuration needs both source entries; CommonsenseQA
+and HellaSwag need both native splits even when sampling.
+
+Start with an ordinary JSON run template containing targets and limits, but no
+`cases` or `dataset`. Export a complete run manifest and review its plan:
+
+```bash
+python -m cli.sr_bench.legacy_reasoning_export \
+  --dataset gsm8k --source-bundle sources.json \
+  --manifest run-template.json --output legacy-run.json \
+  --seed 42 --samples-per-category 1
+vllm-sr benchmark plan --manifest legacy-run.json
+```
+
+The exporter preserves native order and sampling, including GPQA's seeded choice
+shuffle. SciQ shuffles choices across questions and reproduces the same order
+for the same source and seed. Repeat `--category` to pass native category
+filters. Omitting `--samples-per-category` keeps every native-selected question,
+within the native export bounds of 64 MiB of source/output data and 50,000
+cases. The service accepts at most 8 MiB per request. Before writing the file,
+the exporter checks both the draft and frozen inline run requests as the CLI
+encodes them, including JSON escaping. If either is too large, select fewer
+samples or categories. At submission the CLI checks the complete encoded request,
+including any `--idempotency-key`, before contacting the service. The exporter
+never truncates cases.
+
+Native IDs, source digests, selection parameters, protocol and dependency lock
+are frozen in the manifest. Some native IDs are assigned after sampling, so
+case IDs also bind the source and selection. When a native ID repeats, the
+exporter keeps every question and binds later occurrences to their position
+among that ID's selected rows. It preserves the native ID and reference record.
+These are selection-bound
+identities, not cross-seed task equivalence or exposure-history evidence.
+Reference answers, solutions and native metadata stay inside the private
+`answer` field. The output file is owner-readable and refuses overwrite.
+Live runner provenance records the observed interpreter, installed packages
+and source revision once under `legacy-reasoning`, even when a run uses
+multiple legacy diagnostics.
+
+Run the exported manifest through the ordinary service:
+
+```bash
+vllm-sr benchmark run --manifest legacy-run.json
+```
+
+Model requests use the same streaming transport, journal, limits and accounting
+as other sr-bench tasks. Native grading sees only the completed visible final
+string. GSM8K grading keeps fractions distinct from integers: `ANSWER: 1/2`
+does not match a reference of `12`. The grader does not recover hidden
+reasoning, send judge requests or retry model calls. An output-limit response
+remains a failed quality outcome, and reports
+retain every planned case after transport or native-grader failures.
+
+Use only `smoke` or `quick`. Neither the seed nor the native source split
+establishes a holdout; `standard` is rejected. Native grading quirks remain
+visible: for example, `Answer: AB` against an index reference raises the native
+`TypeError` and leaves a failed case with its call and harness log.
+`make test-sr-bench-legacy-reasoning` exercises all configurations on synthetic
+records through a real local HTTP server and isolated workers. This fixture
+coverage is not model-quality or full native-corpus qualification.
+
+## Enable local workload project storage
+
+Workload projects use opt-in Postgres storage. Create a separate database with
+a dedicated login role that owns it and has permission to run the workload
+schema migrations. Set `SR_WORKLOAD_DATABASE_URL` in the environment before
+starting `vllm-sr serve --dashboard`. Use a database address reachable from
+the sr-bench container. If you run sr-bench separately, set the variable in
+that service's environment.
+
+The Router and Dashboard can start while workload storage is unavailable.
+The workload status endpoint reports the setup failure and retries
+initialization on a subsequent workload request after five seconds. Projects
+are visible to their owners, including users with Dashboard administrator
+access.
+
+## Router Flow GPQA diagnostic
+
+The opt-in `router-flow-gpqa-evalscope` adapter reuses the maintained Router Flow
+GPQA smoke prompts and EvalScope 1.8.1 grader through a separate pinned harness.
+It is distinct from the published `gpqa-diamond` adapter. The Dashboard can
+discover it without having its harness or native data installed; discovery
+does not imply readiness.
+
+An operator runs `vllm-sr benchmark setup --benchmark
+router-flow-gpqa-evalscope --install` on the worker, then uses the
+[local Router Flow exporter](https://github.com/vllm-project/semantic-router/tree/main/bench/router_flow/real_eval#evalscope-derived-sr-bench-smoke-diagnostic)
+with an authorized native source snapshot. It emits inline cases for the
+normal plan/run commands, rather than automatically downloading or selecting
+another GPQA dataset. The default selection is the first 20 native cases with
+seed 42; smaller limits are labeled custom smoke subsets.
+
+The frozen manifest carries its source revision and digest, suite digest,
+choice order and generation settings. Keep it with the report. For a managed
+worker, the operator must also register the targets and matching benchmark
+options in its store, as with other optional harnesses.
+
+This diagnostic retains sr-bench's streaming, final-only extraction, no-retry
+behavior and output-limit failures. It does not establish unchanged EvalScope
+parity, an unseen holdout or authority to retire the native runner.
+
 ## Register targets
 
 Register operator-owned targets for Dashboard:
@@ -287,6 +467,118 @@ router's listener needs a credential.
   digest-pinned sandbox images are still required.
 
 Preflight reports missing prerequisites before dispatch.
+
+## Scripted agent-task Chat diagnostic
+
+The opt-in `agent-task-chat-v1` adapter runs the maintained tasks from
+`bench/agent_task_live_benchmark.py`. It shares their task definitions, prompts and
+substring grader with the retained script. Each call receives the scripted full
+history, including tool-result fixtures. The diagnostic does not execute tools or
+use earlier model replies to construct later requests.
+
+| Suite | Tasks per repetition | Requests per repetition | Maximum calls per task |
+| --- | --- | --- | --- |
+| `smoke` | 4 | 12 | 3 |
+| `long-horizon` | 28 | 163 | 6 |
+| `all` | 32 | 175 | 6 |
+
+Prepare the bundled tasks locally on the worker host:
+
+```bash
+python -m cli.sr_bench.agent_task \
+  --suite smoke --task-repetitions 2 \
+  --store ./data/sr-bench > agent-task-dataset.json
+```
+
+Use the returned dataset object in a run manifest with `profile: quick` and
+`seed: 0`. Preparation preserves native task order and freezes all scripted turns,
+repetition identities and the bundled kernel digest. Repetitions must be positive
+and fit the dataset case limit; invalid values are rejected rather than clamped.
+The supported profiles are `smoke` and `quick`, not a Standard holdout.
+
+Set the subject target's `session_mode` to `session_aware`. The shared worker
+sends one stable session ID per task instance. Keep `max_calls_per_case` large
+enough for the selected suite, and freeze generation settings in the usual
+`sampling` or target `request_params` fields. The retained defaults are
+`temperature: 0` and `max_tokens: 96`. Set these benchmark options:
+
+```json
+{
+  "agent-task-chat-v1": {
+    "grader_version": "agent-task-native-substrings-v1"
+  }
+}
+```
+
+The shared streaming transport reads visible final content only and stops on
+unexpected failures or truncated output. Failed and unattempted task grades stay
+missing. It does not copy the retained runner's continuation after HTTP failures
+or its grading of truncated or hidden content. Both targets must support streaming
+for a live sr-bench comparison. Missing usage or model observations remain unknown;
+use `capability_only` when complete pricing evidence is unavailable.
+
+The CLI registers this adapter directly, including workers that copy the CLI
+without package metadata. Its shared kernel uses only the standard library.
+The source-only retained runner requires Python 3.10+ and an installed CLI;
+the bench distribution, Looper dependencies and Python floor remain unchanged.
+Responses, previous-response-ID continuation and existing plots remain in the
+retained runner. Real-model qualification and owner review still gate retirement.
+
+See [token-coverage results](./results.md#scripted-agent-task-diagnostics) before
+interpreting the diagnostic.
+
+## DRACO final-answer diagnostic
+
+The opt-in `draco-routed-answer-v1` adapter preserves the existing grounded-fusion
+rubric and runs subject and judge calls through the shared worker. It does not
+change the published benchmark suite or provide a cached-panel policy comparison.
+
+Prepare an existing DRACO JSON export locally on the worker host:
+
+```bash
+python -m cli.sr_bench.draco \
+  --source-path "$DRACO_PATH" --revision "$DRACO_REVISION" \
+  --source-partition "$DRACO_PARTITION" \
+  --domains Medicine,Law --seed 42 --max-samples 8 \
+  --store ./data/sr-bench > draco-dataset.json
+```
+
+The source revision and upstream partition are required. The output freezes
+source bytes, native task identities and the legacy domain filter, shuffle and
+cap. Use its dataset object in a run manifest with the same profile and seed.
+Only smoke/quick diagnostics are supported; missing inputs require local
+preparation, not an automatic download or an inferred holdout.
+
+Register a fixed single-model auxiliary judge and set these benchmark options:
+
+```json
+{
+  "draco-routed-answer-v1": {
+    "judge": "rubric-judge",
+    "grader_version": "draco-legacy-rubric-strict-v1",
+    "batch_size": 8
+  }
+}
+```
+
+Both endpoints must support OpenAI-compatible streaming. The legacy
+grounded-fusion Ollama proxy returns buffered JSON and cannot serve as this
+adapter's judge endpoint. Freeze generation settings rather than bypassing the
+transport's parameter policy. Each case needs one subject call plus one judge
+call per criterion batch; preflight rejects an insufficient call budget.
+
+For a Fusion subject, use `kind: mom`, `cost_policy: capability_only` and omit
+`max_inference_calls`. The Router's priced-call gate supports a direct call limit
+of one, not a Fusion bound. Do not relabel a compound route as a single model to
+obtain a price; missing child usage or prices must remain unknown.
+
+The adapter is registered in the trusted CLI initializer, including worker images
+that copy the CLI without distribution metadata. Python 3.10+ and the updated CLI
+are also required by the retained grounded-fusion commands that share its rubric
+kernel. Reasoning/Looper distribution requirements are unchanged.
+
+See [weighted diagnostic results](./results.md#weighted-rubric-diagnostics) before
+interpreting a run.
 
 ## Next
 

@@ -160,7 +160,7 @@ not become optional merely because their filenames contain `test`.
 | --- | --- |
 | PR | Affected checks run automatically. Required expensive checks wait for `/ci run`. While authorization is the only missing requirement, qualification shows **Waiting for committer approval**. |
 | PR with `/ci run full` | The complete versioned CPU inventory, including baseline stress cases. |
-| Main push | Automatic affected source, deterministic router and product checks, then the commit's complete development image/CLI set: six multi-arch images under the commit SHA, `latest`, the development CLI, and the `0.0.0-latest` chart when the chart changed. A newer push cancels this run while it is queued or qualifying, and checks this commit's changes itself; a publication that started always finishes. `latest` moves only forward: a run whose commit main has already published past keeps only its SHA tags. The CLI publishes only after its images succeed. Reviewed PRs and the merge queue own affected live qualification. |
+| Main push | Automatic affected source, deterministic router and product checks, then the commit's complete development image/CLI set: six multi-arch images under the commit SHA, `latest`, the development CLI, and the `0.0.0-latest` chart when the chart changed. Once this run starts qualifying it finishes; while it still waits, a newer push replaces it and checks this commit's changes itself; a publication that started always finishes. `latest` moves only forward: a run whose commit main has already published past keeps only its SHA tags. The CLI publishes only after its images succeed. Reviewed PRs and the merge queue own affected live qualification. |
 | Main dispatch with `publish=true` | Full CPU qualification, then the same publication, including the chart. |
 | Nightly Qualification | Daily full CPU qualification of the newest main commit and nightly-channel image/Helm publication. Images and chart share the run's date, and a published date never moves: a later run on the same date publishes nothing. A scheduled run skips a commit that another run already passed or is still qualifying; a dispatch cancels the qualification it supersedes and a scheduled run waits for one, never cancelling a publication; a failed first attempt re-runs its failed jobs once while it is still main's newest commit, so don't re-run it by hand first. |
 | Release tag | Artifact/version pipeline: build and publish images, Helm, and Python with aligned versions. It does not invoke another full CPU suite; the catalog retains a release qualification profile for explicit use. |
@@ -188,6 +188,13 @@ image builds. `/ci run full` adds the full CPU inventory. Authorized reruns reus
 successful automatic receipts from the same repository PR workflow run only
 when the head, merge revision, base, and contract digest match; missing, failed,
 or invalid evidence runs again.
+
+Model Runtime can reuse the type check and CPU tests from a successful job
+without reinstalling the Transformers reference environment. The worker still
+runs `make model-runtime-fresh-check` in a new environment without Transformers,
+including the CPU suite and the latest-tokenizers check, before publishing a
+receipt. If the handoff is unavailable or the worker cannot reproduce the
+receipt digest, it runs all three Make targets.
 
 Command feedback uses 👀 for receipt, 🚀 after the rerun API succeeds, and 😕
 with an actionable bot reply for rejected requests or a trigger that could not

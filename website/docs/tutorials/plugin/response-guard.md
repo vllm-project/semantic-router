@@ -1,3 +1,8 @@
+---
+title: Response Guard
+description: response_guard is a route-local plugin that blocks or annotates the model's answer on the signals it is checked with.
+---
+
 # Response Guard
 
 ## Overview
@@ -21,9 +26,10 @@ decision's rules do, and applies its action when its condition holds.
 Routing picks a model before it answers, so a decision cannot act on what the
 model said. `response_guard` is the step after the answer: it reads the
 response-stage signals over the answer and the request-stage ones over the
-request, and refuses, flags or passes the answer accordingly. From the primary
-answer it reads assistant text, refusals, and the name and arguments of each
-function or custom tool call sent to the client. Hidden reasoning stays separate.
+request, and refuses, flags or passes the answer accordingly. From each choice
+of the answer it reads assistant text, refusals, and the name and arguments of
+each function or custom tool call sent to the client. Hidden reasoning stays
+separate.
 
 ## When to Use
 
@@ -76,12 +82,18 @@ recipes:
 | `rules[].action` | `block` refuses the answer: with HTTP 400, an `invalid_request_error` with code `response_blocked` in the client's protocol, or, for a streamed answer, with the block's message as the answer the stream ends with; `annotate` delivers it with the rule's warning codes in `x-vsr-warnings`; `none` only records the outcome. |
 | `rules[].details` | With `annotate`, also writes a note at the head of the answer. The hallucination note names the unsupported spans. |
 | `on_unknown` | What a rule does when a response-stage signal it reads could not be read: the detector failed or timed out, the answer had no text, or there was no grounding context to check it against. `block`, `annotate` (the default) or `none`. |
+| `hold_stream` | Hold a streamed answer until the guard has read all of it, so an annotate-only guard's codes reach `x-vsr-warnings`. Costs time to first token; default `false` keeps true streaming. See [Streamed Answers](#streamed-answers). |
 | `enabled` | `false` turns off the guard a decision inherits from `global.plugins` or its recipe's plugins; `rules` is then not required. |
 
 Rules are read in order, and the first rule that blocks ends the read. A
 response-stage signal is evaluated only when a rule reaches it, and once per
-answer however many rules read it. A request for a concrete model bypasses the
-recipe's signals, so it runs no guard, not even one in `global.plugins`.
+answer however many rules read it. An answer with several choices (Chat `n`
+above 1, or a `ratings` decision) is read choice by choice, so the signals are
+evaluated once per choice: the first choice a rule blocks refuses them all,
+and every choice's warnings and notes apply to the whole answer. Router Replay
+marks an outcome on a later choice with its `choice` index. A request for a
+concrete model bypasses the recipe's signals, so it runs no guard, not even one
+in `global.plugins`.
 
 The warning codes a rule adds are `hallucination` (`unverified_factual` when
 the answer could not be checked), `response_jailbreak`, and `response_guard`
@@ -118,7 +130,8 @@ and
 ## Streamed Answers
 
 A guard that can refuse or rewrite an answer (a `block` rule, an `annotate`
-rule with `details`, or `on_unknown: block`) applies to streamed answers too.
+rule with `details`, or `on_unknown: block`), or any guard that opts in with
+`hold_stream: true`, applies to streamed answers too.
 When the client of such a decision asks for a stream (`stream: true` on Chat
 Completions, Responses or Messages), the Router holds the model's stream
 until it ends and the guard has read the whole answer. The client then
@@ -166,13 +179,23 @@ answer is bounded at 64 MiB, the size the Router accepts for any model
 response, and Envoy's own buffer limit applies before it. A larger answer is
 blocked unread, with a message that says so as the answer, and a stream that
 ends without a complete answer sends only its failure: nothing the guard has
-not read reaches the client.
+not read reaches the client. This applies to every held stream, including one
+held only because of `hold_stream: true`: even an annotate-only guard gets the
+blocked answer when the answer exceeds the hold bound, because the Router
+cannot deliver a code it has not finished reading. A guard that opts into the
+hold therefore trades a time-to-first-token cost and this all-or-nothing bound
+for its codes in `x-vsr-warnings`.
 
 A guard whose rules only `annotate` without `details` or record (`none`)
-keeps true streaming. The client receives the answer as it is generated; the
-guard reads it once the stream ends and records the outcome in
+keeps true streaming by default. The client receives the answer as it is
+generated; the guard reads it once the stream ends and records the outcome in
 [Router Replay](./router-replay), but its codes cannot reach
-`x-vsr-warnings`, which left with the first token.
+`x-vsr-warnings`, which left with the first token. Set `hold_stream: true` on
+such a guard to hold its streamed answers as described above: the client then
+gets the model's events with the guard's codes in `x-vsr-warnings`, at the
+cost of time to first token and the same bounds (64 MiB, idle timeouts,
+Envoy's buffer limit), including the refusal of an answer over the bound. The
+opt-in changes no other guard and leaves the default unchanged.
 
 Router Replay records the outcomes of a streamed answer with `stream:
 buffered` or `stream: unbuffered`. `x-vsr-trace` carries the guard's outcome
@@ -196,7 +219,8 @@ and `details: true`, the router delivers the warning in `x-vsr-warnings` and
 skips the cache write.
 
 Changing the guard or upgrading to a new guard evaluation version, such as one
-that inspects tool-call arguments, starts the decision's cache fresh. Changing a
+that inspects tool-call arguments or every choice, starts the decision's cache
+fresh. Changing a
 signal it reads, such as a jailbreak rule's `predicate`, does not: set a new
 `revision.policy_revision` in the decision's `response_cache` configuration.
 See [With a response guard](./response-cache.md#with-a-response-guard).

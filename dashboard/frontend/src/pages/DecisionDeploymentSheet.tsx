@@ -13,12 +13,13 @@ import {
   SectionLabel,
   useRetainedValue,
 } from '../ui'
-import type { DecisionDeploymentRow } from './decisionDeploymentRows'
+import { groupTaskBindings, type DecisionDeploymentRow } from './decisionDeploymentRows'
 import { CapabilityChips } from './DecisionModelChips'
 import { questionTypeLabel } from './decisionQuestionTypes'
 import DecisionReplicaPanel from './DecisionReplicaPanel'
 import { decisionStageStatus } from './decisionModelManagement'
 import DecisionStatusTrack from './DecisionStatusTrack'
+import DecisionExternalStats from './DecisionExternalStats'
 import type { DecisionModelManagement } from './useDecisionModelManagement'
 
 const shown = (value?: string | number) =>
@@ -84,26 +85,32 @@ export default function DecisionDeploymentSheet({
       <DetailSheetBody className="flex flex-col gap-6 px-5 py-5">
         <DecisionStatusTrack progress={row.progress} />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <MiniStat
-            label="Readiness"
-            value={
-              row.replicas.ready === null ? (
-                <span className="text-muted-foreground">unknown</span>
-              ) : (
-                `${row.replicas.ready}/${row.replicas.desired}`
-              )
-            }
-            hint="replicas ready"
-          />
-          <MiniStat
-            label="Device"
-            value={<span className="font-mono text-base">{row.device || '—'}</span>}
-          />
-          <MiniStat
-            label="Engine"
-            value={<span className="font-mono text-base">{observed?.engine || '—'}</span>}
-          />
-          <MiniStat label="Restarts" value={observed?.restarts ?? '—'} />
+          {row.external ? (
+            <DecisionExternalStats endpoint={row.external.endpoint} health={row.external.health} />
+          ) : (
+            <>
+              <MiniStat
+                label="Readiness"
+                value={
+                  row.replicas.ready === null ? (
+                    <span className="text-muted-foreground">unknown</span>
+                  ) : (
+                    `${row.replicas.ready}/${row.replicas.desired}`
+                  )
+                }
+                hint="replicas ready"
+              />
+              <MiniStat
+                label="Device"
+                value={<span className="font-mono text-base">{row.device || '—'}</span>}
+              />
+              <MiniStat
+                label="Engine"
+                value={<span className="font-mono text-base">{observed?.engine || '—'}</span>}
+              />
+              <MiniStat label="Restarts" value={observed?.restarts ?? '—'} />
+            </>
+          )}
         </div>
         <section className="flex flex-col gap-2">
           <SectionLabel>Serves</SectionLabel>
@@ -137,19 +144,16 @@ export default function DecisionDeploymentSheet({
                   </Badge>
                 </li>
               ))}
-              {row.taskBindings.map((binding) => (
+              {groupTaskBindings(row.taskBindings).map((group) => (
                 <li
-                  key={`${binding.recipe}:${binding.consumer}:${binding.task_id}`}
+                  key={`task:${group.name}`}
                   className="flex items-center gap-3 border-b border-border px-3 py-2 last:border-0"
                 >
-                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="shrink-0 text-xs text-subtle-foreground">
-                      {binding.recipe} ·
-                    </span>
-                    <span className="truncate font-mono text-[12.5px]">{binding.consumer}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">
+                    {group.name}
                   </span>
                   <Badge tone="outline" size="sm">
-                    Task binding
+                    {group.count === 1 ? 'Task in 1 recipe' : `Task in ${group.count} recipes`}
                   </Badge>
                 </li>
               ))}

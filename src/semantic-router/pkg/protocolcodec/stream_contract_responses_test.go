@@ -23,6 +23,7 @@ var officialSupportedResponsesStreamEvents = fields(
 	"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done",
 	"response.reasoning_text.delta", "response.reasoning_text.done",
 	"response.refusal.delta", "response.refusal.done",
+	"response.web_search_call.completed", "response.web_search_call.in_progress", "response.web_search_call.searching",
 )
 
 var officialUnsupportedResponsesStreamEvents = fields(
@@ -35,7 +36,6 @@ var officialUnsupportedResponsesStreamEvents = fields(
 	"response.mcp_list_tools.completed", "response.mcp_list_tools.failed", "response.mcp_list_tools.in_progress",
 	"response.shell_call_command.added", "response.shell_call_command.delta", "response.shell_call_command.done",
 	"response.shell_call_output_content.delta", "response.shell_call_output_content.done",
-	"response.web_search_call.completed", "response.web_search_call.in_progress", "response.web_search_call.searching",
 )
 
 func TestOfficialResponsesStreamDiscriminatorInventoryIsClosed(t *testing.T) {
@@ -495,7 +495,7 @@ var officialResponsesStreamMarkers = []map[string]any{
 	{
 		"type": "response.output_text.done", "sequence_number": 6,
 		"item_id": "item_1", "output_index": 0, "content_index": 0,
-		"text": "done", "logprobs": []any{}, "obfuscation": "padding",
+		"text": "done", "logprobs": []any{map[string]any{"token": "done", "logprob": -0.1, "top_logprobs": []any{}}}, "obfuscation": "padding",
 	},
 	{
 		"type": "response.content_part.done", "sequence_number": 7,

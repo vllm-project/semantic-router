@@ -21,6 +21,19 @@ COMMENT_MARKER = "<!-- netlify-preview -->"
 COMMENT_AUTHOR = "github-actions[bot]"
 
 
+def preview_name() -> str:
+    """Each site's previews keep their own status context and PR comment."""
+    return os.environ.get("NETLIFY_PREVIEW_NAME") or "netlify-preview"
+
+
+def status_context(number: int) -> str:
+    return f"{preview_name()}/PR-{number}"
+
+
+def comment_marker() -> str:
+    return f"<!-- {preview_name()} -->"
+
+
 class PreviewError(RuntimeError):
     """A safe, credential-free error for workflow logs and summaries."""
 
@@ -109,7 +122,7 @@ def status(
         f"repos/{repo}/statuses/{sha}",
         method="POST",
         payload={
-            "context": f"netlify-preview/PR-{number}",
+            "context": status_context(number),
             "state": state,
             "description": message,
             "target_url": url or run_url(repo),
@@ -136,7 +149,7 @@ def already_requested(client, repo: str, number: int, sha: str) -> bool:
             f"repos/{repo}/commits/{sha}/statuses?per_page={API_PAGE_SIZE}&page={page}"
         )
         for entry in entries:
-            if entry.get("context") != f"netlify-preview/PR-{number}":
+            if entry.get("context") != status_context(number):
                 continue
             if entry.get("state") == "success":
                 return True
@@ -171,7 +184,26 @@ def credentials() -> tuple[str, str]:
     return token, site
 
 
-def authorize(client, event: dict) -> dict:
+def touches(client, repo: str, number: int, prefixes: tuple[str, ...]) -> bool:
+    """Whether the PR changes a file under one of the prefixes (the API lists 3000 at most)."""
+    page = 1
+    while True:
+        files = client.request(
+            f"repos/{repo}/pulls/{number}/files?per_page={API_PAGE_SIZE}&page={page}"
+        )
+        for changed in files:
+            names = (
+                changed.get("filename") or "",
+                changed.get("previous_filename") or "",
+            )
+            if any(name.startswith(prefixes) for name in names if name):
+                return True
+        if len(files) < API_PAGE_SIZE or page * API_PAGE_SIZE >= 3000:
+            return False
+        page += 1
+
+
+def authorize(client, event: dict, paths: tuple[str, ...] = ()) -> dict:
     result = {"build": "false"}
     outputs(result)
     issue, comment = event.get("issue", {}), event.get("comment", {})
@@ -208,6 +240,11 @@ def authorize(client, event: dict) -> dict:
         r"[\w.-]+/[\w.-]+", head_repo
     ):
         raise PreviewError("The PR head is unavailable or invalid.")
+    if paths and not touches(client, repo, number, paths):
+        summary(
+            f"Preview skipped: PR #{number} changes nothing under {', '.join(paths)}."
+        )
+        return result
     credentials()
     if already_requested(client, repo, number, sha):
         summary(
@@ -299,10 +336,11 @@ def deploy_static(client, site: str, directory: Path, number: int, sha: str) -> 
 
 
 def preview_comment(client, repo: str, number: int, sha: str, url: str) -> None:
-    """Keep one workflow-owned PR comment that links the newest preview."""
+    """Keep one workflow-owned PR comment per site that links its newest preview."""
+    title = os.environ.get("NETLIFY_PREVIEW_TITLE") or "Netlify preview"
     body = (
-        f"{COMMENT_MARKER}\n"
-        f"**Netlify preview** for `{sha[:12]}`: {url}\n\n"
+        f"{comment_marker()}\n"
+        f"**{title}** for `{sha[:12]}`: {url}\n\n"
         "Comment `/netlify` again after new commits to refresh it."
     )
     page = 1
@@ -313,7 +351,7 @@ def preview_comment(client, repo: str, number: int, sha: str, url: str) -> None:
         for comment in comments:
             if comment.get("user", {}).get("login") == COMMENT_AUTHOR and (
                 comment.get("body") or ""
-            ).startswith(COMMENT_MARKER):
+            ).startswith(comment_marker()):
                 client.request(
                     f"repos/{repo}/issues/comments/{comment['id']}",
                     method="PATCH",
@@ -372,13 +410,20 @@ def publish(client, directory: Path, netlify=None) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("authorize").add_argument("--event", type=Path, required=True)
+    authorize_parser = commands.add_parser("authorize")
+    authorize_parser.add_argument("--event", type=Path, required=True)
+    authorize_parser.add_argument(
+        "--paths",
+        nargs="+",
+        default=(),
+        help="Build only when the PR changes a file under one of these prefixes.",
+    )
     commands.add_parser("publish").add_argument("--directory", type=Path, required=True)
     args = parser.parse_args()
     try:
         client = GitHubClient()
         if args.command == "authorize":
-            authorize(client, json.loads(args.event.read_text()))
+            authorize(client, json.loads(args.event.read_text()), tuple(args.paths))
         else:
             publish(client, args.directory)
     except PreviewError as error:

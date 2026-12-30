@@ -2,9 +2,11 @@ from dataclasses import replace
 
 import pytest
 from vllm_srun.errors import PackageError
+from vllm_srun.plugins.decisions import compare_answers
 from vllm_srun.registry import builtin, policy
 from vllm_srun.registry.artifacts import read_json
 from vllm_srun.registry.resolve import pinned_revision, resolve
+from vllm_srun.supervision.readiness import GPU_TOLERANCE
 
 
 def test_builtin_table_pins_every_phase1_model():
@@ -104,6 +106,24 @@ def test_every_builtin_model_has_cpu_rocm_and_cuda_golden_answers():
             ), model.repo_id
 
 
+def test_the_pico_models_have_cpu_and_gpu_golden_answers():
+    for model in builtin.all_models("vela3_pico"):
+        cpu = model.golden_answers["cpu"]
+        for device in ("cuda:sm_90", "rocm:gfx942"):
+            gpu = model.golden_answers[device]
+            assert set(gpu) == set(cpu), model.repo_id
+            assert compare_answers(gpu, cpu, GPU_TOLERANCE) == (len(cpu), len(cpu))
+
+
+def test_mobius_has_its_mi300x_golden_answers():
+    from vllm_srun.plugins.decisions import well_formed
+
+    for model in builtin.all_models("mobius"):
+        answers = model.golden_answers["rocm:gfx942"]
+        assert set(answers) == {"domain", "reasoning", "difficulty"}, model.repo_id
+        assert all(well_formed(answer) for answer in answers.values())
+
+
 def test_a_later_revision_with_the_same_identity_gets_the_table_references(tmp_path):
     from vllm_srun.families.decision2.family import Decision2Family
     from vllm_srun.plugins.base import (
@@ -142,8 +162,17 @@ def test_every_family_has_a_table_and_lookups_cover_them():
         "vela3_d3",
         "vela3_pico",
         "multimodal_embedding",
+        "mobius",
     }
     assert all(model.family == "decision2" for model in builtin.all_models("decision2"))
+    assert {model.repo_id for model in builtin.all_models("mobius")} == {
+        "vllm-sr/mobius-1",
+        "vllm-sr/mobius-1-FP8",
+        "vllm-sr/mobius-1-INT4",
+        "vllm-sr/mobius-1-flash",
+        "vllm-sr/mobius-1-flash-FP8",
+        "vllm-sr/mobius-1-flash-INT4",
+    }
     assert {model.repo_id for model in builtin.all_models("vela3_pico")} == {
         "vllm-sr/vela3.1-pico-380m",
         "vllm-sr/vela3.1-pico-150m",
@@ -164,6 +193,7 @@ def test_every_family_has_a_table_and_lookups_cover_them():
             "d3-flash",
             "d3-mini",
             "d3-nano",
+            "d3.1-nano",
             "d3-lite",
             "d3-edge",
         )

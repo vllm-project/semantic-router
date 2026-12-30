@@ -270,3 +270,49 @@ func TestEntrypointAllowLossyTranslationRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestEntrypointReasoningEffortPolicyRoundTrip(t *testing.T) {
+	line := `reasoning_effort_policy: "when_client_unset"`
+	source := strings.Replace(scopedRoutingDSL, "recipe: \"alpha\"", "recipe: \"alpha\"\n  "+line, 1)
+	cfg, errs := Compile(source)
+	if len(errs) > 0 {
+		t.Fatalf("compile: %v", errs)
+	}
+	alpha, _ := cfg.ResolveEntrypoint(config.ChatAPI, "router/alpha")
+	beta, _ := cfg.ResolveEntrypoint(config.ChatAPI, "router/beta")
+	if alpha.ReasoningEffortPolicy != config.ReasoningEffortWhenClientUnset || beta.ReasoningEffortPolicy != "" {
+		t.Fatalf("compiled reasoning_effort_policy = %q and %q", alpha.ReasoningEffortPolicy, beta.ReasoningEffortPolicy)
+	}
+	text, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, line) {
+		t.Fatalf("reasoning_effort_policy lost: %s", text)
+	}
+	next, errs := Compile(text)
+	if len(errs) > 0 {
+		t.Fatalf("recompile: %v", errs)
+	}
+	if !reflect.DeepEqual(cfg.Entrypoints, next.Entrypoints) {
+		t.Fatalf("entrypoints changed: %+v => %+v", cfg.Entrypoints, next.Entrypoints)
+	}
+	prog, parseErrs := Parse(source)
+	if len(parseErrs) > 0 {
+		t.Fatalf("parse: %v", parseErrs)
+	}
+	if ast := ProgramToJSON(prog).Entrypoints[0].ReasoningEffortPolicy; ast != config.ReasoningEffortWhenClientUnset {
+		t.Fatalf("AST reasoningEffortPolicy = %q", ast)
+	}
+	decompiled := ""
+	for _, entrypoint := range DecompileToAST(cfg).Entrypoints {
+		decompiled += entrypoint.ReasoningEffortPolicy
+	}
+	if decompiled != config.ReasoningEffortWhenClientUnset {
+		t.Fatalf("decompiled AST reasoning_effort_policy = %q", decompiled)
+	}
+	_, errs = Compile(strings.Replace(source, line, `reasoning_effort_policy: "sometimes"`, 1))
+	if len(errs) == 0 || !strings.Contains(errs[0].Error(), "reasoning_effort_policy") {
+		t.Fatalf("invalid policy accepted: %v", errs)
+	}
+}

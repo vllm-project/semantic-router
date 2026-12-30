@@ -45,6 +45,13 @@ type ConversationFacts struct {
 	// JSON object at all. The client resends the history every turn, so the
 	// count needs no session state and reads the same on every replica.
 	InvalidToolCalls int
+	// TurnImages counts the images in the messages since the assistant last
+	// spoke, those in tool results included.
+	TurnImages int
+	// SessionIdleSeconds is how long ago the session's last answer ended, as
+	// its routing memory knows it; 0 for a session it does not remember.
+	SessionIdleSeconds int
+	TurnOutcome
 }
 
 // toolFailureRecoveryRun is how many consecutive successful tool results
@@ -263,6 +270,16 @@ func resolveConversationRawCount(feature config.ConversationFeature, facts Conve
 		return facts.FailedToolResults
 	case "invalid_tool_call":
 		return facts.InvalidToolCalls
+	case "failed_test_result":
+		return facts.FailedTestRuns
+	case "interrupted_turn":
+		return conversationBoolCount(facts.InterruptedTurn)
+	case "repeated_instruction":
+		return facts.InstructionRepeats
+	case "turn_image":
+		return facts.TurnImages
+	case "session_idle_seconds":
+		return facts.SessionIdleSeconds
 	default:
 		return 0
 	}

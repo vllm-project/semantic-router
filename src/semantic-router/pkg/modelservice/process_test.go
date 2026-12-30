@@ -79,6 +79,17 @@ func TestCPUThreadOverrideChangesOnlyOwnedCPUWorkerIdentity(t *testing.T) {
 	}
 }
 
+func TestADeviceListReachesOneWorkerUnchanged(t *testing.T) {
+	resource := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/Decision-2.0-Vega-27B", Device: "cuda:0,cuda:1"}
+	plans := planProcesses(map[string]config.ModelDeployment{"primary": resource}, nil, "", 32, "cuda:0")
+	if len(plans) != 1 || len(plans[0].models) != 1 {
+		t.Fatalf("a split model is one worker: %+v", plans)
+	}
+	if plans[0].models[0].Device != "cuda:0,cuda:1" || plans[0].threads != 0 {
+		t.Fatalf("the runtime must receive the whole device list: %+v", plans[0])
+	}
+}
+
 func TestWorkerAttemptTimeoutKeepsItsProcess(t *testing.T) {
 	resource := config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/vela3-fast", Device: "cpu"}
 	before := planProcesses(map[string]config.ModelDeployment{"local": resource}, nil, "", 16, "cpu")[0]

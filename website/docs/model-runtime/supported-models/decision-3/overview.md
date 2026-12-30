@@ -8,7 +8,8 @@ description: The d3 family answers choice, noul and score questions about text, 
 
 Decision 3.0 (d3) answers your own `choice`, `noul` and `score` questions about
 text, images and video, zero-shot. Every question in a request sees the same
-images and videos. The family runs on a GPU and returns no spans.
+images and videos. The family runs on a GPU, or on a CPU from the CPU image,
+and returns no spans.
 
 ```bash title="Start the smallest size on an AMD GPU"
 vllm-sr serve vllm-sr/d3-edge -e --platform rocm
@@ -23,6 +24,7 @@ vllm-sr serve vllm-sr/d3-edge -e --platform rocm
 | [d3-edge](./d3-edge) | 0.595B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-lite](./d3-lite) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-nano](./d3-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
+| [d3.1-nano](./d3-1-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
 | [d3-mini](./d3-mini) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
 | [d3-flash](./d3-flash) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
 | [d3](./d3) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |

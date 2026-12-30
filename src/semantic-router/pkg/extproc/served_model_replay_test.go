@@ -84,6 +84,20 @@ providers:
       api_format: messages
       pricing: {currency: USD, prompt_per_1m: 1.0, cached_input_per_1m: 0.1, cache_write_per_1m: 1.25, completion_per_1m: 5.0}
       backend_refs: [{name: fake-slow-msg, endpoint: BACKEND, protocol: http, provider: anthropic}]
+    - name: stall-model
+      provider_model_id: stall-model
+      api_format: openai
+      reliability: {first_byte_timeout: 300ms}
+      backend_refs: [{name: fake-stall, endpoint: BACKEND, protocol: http, provider: vllm}]
+    - name: musing-model
+      provider_model_id: musing-model
+      api_format: openai
+      reliability: {first_byte_timeout: 300ms}
+      backend_refs: [{name: fake-musing, endpoint: BACKEND, protocol: http, provider: vllm}]
+    - name: stream-model
+      provider_model_id: stream-model
+      api_format: openai
+      backend_refs: [{name: fake-stream, endpoint: BACKEND, protocol: http, provider: vllm}]
 entrypoints:
   - {model_names: [vllm-sr/auto], recipe: agent, default: true}
   - {model_names: [vllm-sr/cc], recipe: cc}
@@ -102,6 +116,9 @@ recipes:
         - {name: silent, operator: OR, keywords: ["SILENTANSWER"], case_sensitive: true}
         - {name: slow, operator: OR, keywords: ["SLOWSTREAM"], case_sensitive: true}
         - {name: cut, operator: OR, keywords: ["CUTSTREAM"], case_sensitive: true}
+        - {name: stall, operator: OR, keywords: ["STALLSTREAM"], case_sensitive: true}
+        - {name: musing, operator: OR, keywords: ["MUSINGSTREAM"], case_sensitive: true}
+        - {name: stallcandidate, operator: OR, keywords: ["STALLCANDIDATE"], case_sensitive: true}
     decisions:
       - name: block
         priority: 300
@@ -146,6 +163,21 @@ recipes:
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: cut}]}
         modelRefs: [{model: cut-msg}]
+      - name: stall
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: stall}]}
+        modelRefs: [{model: stall-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 2}
+      - name: musing
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: musing}]}
+        modelRefs: [{model: musing-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 2}
+      - name: stallcandidate
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: stallcandidate}]}
+        modelRefs: [{model: fail-model}, {model: stall-model}, {model: stream-model}]
+        fallback: {enabled: true, max_attempts: 3}
       - name: nothink
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: nothink}]}
@@ -187,6 +219,21 @@ global:
 type servedModelBackend struct {
 	mu    sync.Mutex
 	calls []map[string]any
+	// failedOnce holds the models that already answered a request bearing
+	// failingOnceMarker(model) with their one empty 500.
+	failedOnce map[string]bool
+	// thought is closed when think-long-model may stop thinking and answer.
+	thought chan struct{}
+	// answer, when set, answers a request in place of the models below and
+	// reports whether it did.
+	answer func(w http.ResponseWriter, r *http.Request, body map[string]any) bool
+}
+
+// failingOnceMarker in the last message makes model answer its first such
+// request with an empty 500 and every later one as usual, as a gateway's
+// transient error does.
+func failingOnceMarker(model string) string {
+	return "__fail_once_" + model + "__"
 }
 
 func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +243,9 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	b.calls = append(b.calls, body)
 	b.mu.Unlock()
+	if b.answer != nil && b.answer(w, r, body) {
+		return
+	}
 	model, _ := body["model"].(string)
 	switch model {
 	case "invalid-model":
@@ -205,9 +255,61 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "empty-model":
 		writeEmptyAnthropicAnswer(w, body["stream"] == true)
 		return
+	case "refuse-model", "refuse-late-model":
+		writeAnthropicRefusal(w, body["stream"] == true, model == "refuse-late-model")
+		return
+	case "think-long-model":
+		writeAnthropicLongThinking(w, r, b.thought)
+		return
+	case "wrapped-error-model":
+		writeGatewayWrappedRefusal(w)
+		return
 	case "slow-model", "cut-model":
 		writeStalledAnthropicStream(w, r, model == "cut-model")
 		return
+	case "stall-model":
+		writeChatStream(w, r, model, chatStreamDelta{after: 10 * time.Second, delta: `{"content":"too late"}`})
+		return
+	case "musing-model":
+		writeChatStream(w, r, model, chatStreamDelta{delta: `{"reasoning_content":"Checking the question."}`},
+			chatStreamDelta{after: 600 * time.Millisecond, delta: `{"content":"ok from musing-model"}`})
+		return
+	case "stream-model":
+		writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from stream-model"}`})
+		return
+	case "late-model":
+		writeChatStream(w, r, model, chatStreamDelta{after: 700 * time.Millisecond, delta: `{"content":"ok from late-model"}`})
+		return
+	case "search-gpt", "plain-responses":
+		writeResponsesSearchAnswer(w, r, body, model)
+		return
+	case "image-gpt":
+		writeGatewayImageAnswer(w, body)
+		return
+	case "reason-gpt", "continuity-gpt":
+		writeReasoningSearchAnswer(w, r, body, model)
+		return
+	case "search-claude":
+		writeAnthropicSearchAnswer(w, r, body)
+		return
+	case "chat-only", "gemini-chat":
+		if body["stream"] == true {
+			writeChatStream(w, r, model, chatStreamDelta{delta: `{"content":"ok from ` + model + `"}`})
+			return
+		}
+	case "filtered-model", "filtered-late-model", "filtered-thinking-model":
+		if body["stream"] == true {
+			writeFilteredChatStream(w, model, filteredOpenings[model])
+			return
+		}
+	case "flaky-model", "astra-model":
+		if messages, _ := body["messages"].([]any); len(messages) > 0 {
+			last, _ := json.Marshal(messages[len(messages)-1])
+			if strings.Contains(string(last), failingTurnMarker(model)) || b.failOnce(model, string(last)) {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if model == "fail-model" {
@@ -215,22 +317,50 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"error":{"message":"overloaded","type":"server_error"}}`))
 		return
 	}
+	// The effort models report how many output tokens went to reasoning.
+	reasons := strings.HasPrefix(model, "effort-")
 	if strings.HasSuffix(r.URL.Path, "/messages") {
+		usage := map[string]any{"input_tokens": 200, "output_tokens": 100, "cache_read_input_tokens": 1500, "cache_creation_input_tokens": 300}
+		if reasons {
+			usage["output_tokens_details"] = map[string]any{"thinking_tokens": 40}
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id": "msg-1", "type": "message", "role": "assistant", "model": model, "stop_reason": "end_turn",
 			"content": []any{map[string]any{"type": "text", "text": "ok from " + model}},
-			"usage":   map[string]any{"input_tokens": 200, "output_tokens": 100, "cache_read_input_tokens": 1500, "cache_creation_input_tokens": 300},
+			"usage":   usage,
 		})
 		return
+	}
+	usage := map[string]any{
+		"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100,
+		"prompt_tokens_details": map[string]any{"cached_tokens": 1500, "cache_write_tokens": 300},
+	}
+	if reasons {
+		usage["completion_tokens_details"] = map[string]any{"reasoning_tokens": 60}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"id": "chat-1", "object": "chat.completion", "created": 1, "model": model,
 		"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": "ok from " + model}}},
-		"usage": map[string]any{
-			"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100,
-			"prompt_tokens_details": map[string]any{"cached_tokens": 1500, "cache_write_tokens": 300},
-		},
+		"usage":   usage,
 	})
+}
+
+// failOnce reports whether model answers this request, whose last message
+// is last, with its one empty 500.
+func (b *servedModelBackend) failOnce(model, last string) bool {
+	if !strings.Contains(last, failingOnceMarker(model)) {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failedOnce[model] {
+		return false
+	}
+	if b.failedOnce == nil {
+		b.failedOnce = map[string]bool{}
+	}
+	b.failedOnce[model] = true
+	return true
 }
 
 // takeCalls returns the bodies the backend got since the last call.
@@ -243,10 +373,11 @@ func (b *servedModelBackend) takeCalls() []map[string]any {
 }
 
 type servedModelHarness struct {
-	router  *OpenAIRouter
-	engine  routing.Engine
-	set     *upstream.Set
-	backend *servedModelBackend
+	router   *OpenAIRouter
+	engine   routing.Engine
+	set      *upstream.Set
+	backend  *servedModelBackend
+	document string
 }
 
 // newServedModelHarness serves servedModelConfig, after any edits, against a
@@ -258,31 +389,54 @@ func newServedModelHarness(t *testing.T, edits ...func(string) string) *servedMo
 	backend := &servedModelBackend{}
 	server := httptest.NewServer(backend)
 	t.Cleanup(server.Close)
-	document := strings.ReplaceAll(servedModelConfig, "BACKEND", strings.TrimPrefix(server.URL, "http://"))
+	h := &servedModelHarness{backend: backend, document: strings.ReplaceAll(servedModelConfig, "BACKEND", strings.TrimPrefix(server.URL, "http://"))}
+	h.load(t, edits...)
+	return h
+}
+
+// load serves the harness's config after edits from now on. On a harness that
+// has served requests it is a hot reload: what the Router remembers of its
+// sessions stays.
+func (h *servedModelHarness) load(t *testing.T, edits ...func(string) string) {
+	t.Helper()
 	for _, edit := range edits {
-		document = edit(document)
+		h.document = edit(h.document)
 	}
-	cfg, err := config.ParseYAMLBytes([]byte(document))
+	cfg, err := config.ParseYAMLBytes([]byte(h.document))
 	require.NoError(t, err)
 	router := newLooperRouter(t, cfg)
+	inheritRouterLearningState(h.router, router)
 	opts := routing.DefaultOptions
 	opts.ExecutesFallback = true
-	return &servedModelHarness{router: router, engine: routing.NewEngine(router, opts), set: router.upstreamSet(), backend: backend}
+	h.router, h.engine, h.set = router, routing.NewEngine(router, opts), router.upstreamSet()
 }
 
 // servedCall is one request sent through the standalone gateway's path, with
 // the Replay record it left and the models its upstream calls named.
 type servedCall struct {
 	status int
+	header routing.Header
 	body   []byte
 	record routerreplay.RoutingRecord
 	called []string
 	bodies []map[string]any
 }
 
-// send serves one request the way the standalone gateway does: plan it, send
-// the planned call with its fallback, run the response phases, and end it.
+// send serves one request (exchange) and reads the Replay record it left.
 func (h *servedModelHarness) send(t *testing.T, path, body string, header ...routing.HeaderField) servedCall {
+	t.Helper()
+	call := h.exchange(t, path, body, header...)
+	id := call.header.Get("x-vsr-replay-id")
+	require.NotEmpty(t, id, "the request left no Replay record")
+	record, found := h.router.findRouterReplayRecord(id)
+	require.True(t, found, "record %s", id)
+	call.record = record
+	return call
+}
+
+// exchange serves one request the way the standalone gateway does: plan it,
+// send the planned call with its fallback, run the response phases, and end it.
+func (h *servedModelHarness) exchange(t *testing.T, path, body string, header ...routing.HeaderField) servedCall {
 	t.Helper()
 	request := append(routing.Header{
 		{Name: ":method", Value: "POST"},
@@ -297,9 +451,13 @@ func (h *servedModelHarness) send(t *testing.T, path, body string, header ...rou
 	plan, err := h.engine.Plan(ctx, &routing.Request{Header: request, Body: []byte(body)})
 	require.NoError(t, err)
 	answer := plan.Immediate
+	var result *upstream.Result
 	if answer == nil {
-		result, err := h.set.Execute(ctx, plan.Call, looperListener)
+		result, err = h.set.Execute(ctx, plan.Call, looperListener)
 		require.NoError(t, err)
+		answer = result.Immediate
+	}
+	if answer == nil {
 		require.NotNil(t, result.Response)
 		answer, err = h.engine.Respond(ctx, plan, &routing.UpstreamResponse{
 			Status: result.Response.StatusCode, Header: routingHeaderOf(result.Response.Header), Body: result.Response.Body,
@@ -315,16 +473,11 @@ func (h *servedModelHarness) send(t *testing.T, path, body string, header ...rou
 		_ = result.Response.Body.Close()
 	}
 	plan.Finish(nil)
-	call := servedCall{status: answer.Status, body: answer.Body, bodies: h.backend.takeCalls()}
+	call := servedCall{status: answer.Status, header: answer.Header, body: answer.Body, bodies: h.backend.takeCalls()}
 	for _, upstreamBody := range call.bodies {
 		model, _ := upstreamBody["model"].(string)
 		call.called = append(call.called, model)
 	}
-	id := answer.Header.Get("x-vsr-replay-id")
-	require.NotEmpty(t, id, "the request left no Replay record")
-	record, found := h.router.findRouterReplayRecord(id)
-	require.True(t, found, "record %s", id)
-	call.record = record
 	return call
 }
 

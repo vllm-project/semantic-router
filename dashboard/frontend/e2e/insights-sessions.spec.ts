@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mockAuthenticatedAppShell } from './support/auth'
 
-// Agent runs as the router files them: a Claude Code session whose main agent
+// Sessions as the router files them: a Claude Code session whose main agent
 // started an Explore subagent, compacted, read a picture and was refused once
 // by the guard; a Cursor conversation the router keyed by how it starts, with a
 // request for one of Cursor's own models; and an OpenClaw session.
@@ -212,6 +212,8 @@ const aggregate = {
   available_models: ['deepseek/deepseek-v4.1-flash', CURSOR_MODEL],
 }
 
+const RUNS_REFRESHED_AT = '2026-12-17T14:00:00Z'
+
 async function setup(page: Page, sessionRuns = runs, requestRecords = records) {
   await mockAuthenticatedAppShell(page)
   const replays = '**/api/router/api/v1/observability/replays'
@@ -267,6 +269,7 @@ async function setup(page: Page, sessionRuns = runs, requestRecords = records) {
         limit,
         offset,
         has_more: offset + limit < matches.length,
+        refreshed_at: RUNS_REFRESHED_AT,
         data,
       },
     })
@@ -275,6 +278,19 @@ async function setup(page: Page, sessionRuns = runs, requestRecords = records) {
     route.fulfill({ json: { object: 'router_replay.run', run: claudeRun, calls: claudeCalls } }),
   )
 }
+
+test('shows the runs scan freshness in dedicated and filtered session views', async ({ page }) => {
+  await setup(page)
+
+  await page.goto('/observe/requests?tab=sessions')
+  await expect(page.locator(`[data-refreshed-at="${RUNS_REFRESHED_AT}"]`)).toBeVisible()
+
+  await page.goto('/observe/requests?tab=sessions&harness=claude_code')
+  await expect(page.locator(`[data-refreshed-at="${RUNS_REFRESHED_AT}"]`)).toBeVisible()
+
+  await page.goto('/observe/requests?view=sessions&harness=claude_code')
+  await expect(page.locator(`[data-refreshed-at="${RUNS_REFRESHED_AT}"]`)).toBeVisible()
+})
 
 test('filters the session list, pager and harness signals by model', async ({ page }) => {
   const extraRuns = Array.from({ length: 23 }, (_, index) => ({
@@ -289,7 +305,7 @@ test('filters the session list, pager and harness signals by model', async ({ pa
   await setup(page, [...runs, ...extraRuns], [...records, ...extraRecords])
   await page.goto('/observe/requests?view=sessions&range=all')
 
-  const sessions = page.getByRole('region', { name: 'Sessions' })
+  const sessions = page.getByRole('region', { name: 'Requests by session' })
   const signals = sessions.getByRole('table', { name: 'Signals by harness' })
   await sessions.getByRole('button', { name: 'Next page' }).click()
   await expect(sessions.getByText('26–26 of 26 sessions')).toBeVisible()
@@ -321,7 +337,7 @@ test('shows sessions as a tree of agents and turns with the shared agent events'
   await setup(page)
   await page.goto('/observe/requests?view=sessions')
 
-  const sessions = page.getByRole('region', { name: 'Sessions' })
+  const sessions = page.getByRole('region', { name: 'Requests by session' })
   const claude = sessions.locator(`[data-session="${CLAUDE}"]`)
   await expect(claude).toContainText('Fix the failing mean test')
   await expect(claude.getByRole('img', { name: 'Claude Code' })).toBeVisible()

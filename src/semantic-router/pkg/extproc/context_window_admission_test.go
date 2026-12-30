@@ -282,7 +282,7 @@ func TestTheRoutersCountDoesNotDriftWithDenseTraffic(t *testing.T) {
 	recipe, ok := router.Config.RecipeByName("default")
 	require.True(t, ok)
 	for range 40 {
-		ctx := &RequestContext{VSRContextTextBytes: 290_000}
+		ctx := &RequestContext{responseGroundingRequest: testNeutralRequest("model", strings.Repeat("a", 290_000))}
 		ctx.Routing.SelectRecipe(recipe)
 		router.calibrateTokenEstimator(ctx, 100_000)
 	}
@@ -716,7 +716,7 @@ func TestFallbackAfterALengthRefusalGoesOnlyToWiderWindows(t *testing.T) {
 			called = append(called, model)
 			return []byte(anthropicFallbackSuccess), http.StatusOK, nil
 		}
-		resp := router.maybeExecuteFallback(nil, ctx)
+		resp := router.maybeExecuteFallback(nil, false, ctx)
 		require.NotNil(t, resp.GetImmediateResponse())
 		require.Equal(t, []string{"model-fallback-2"}, called)
 		requireOneSkippedCandidate(t, logs, "model-fallback-1")
@@ -735,7 +735,7 @@ func TestFallbackAfterALengthRefusalGoesOnlyToWiderWindows(t *testing.T) {
 			}
 			return []byte(anthropicFallbackSuccess), http.StatusOK, nil
 		}
-		resp := router.maybeExecuteFallback(nil, ctx)
+		resp := router.maybeExecuteFallback(nil, false, ctx)
 		require.NotNil(t, resp.GetImmediateResponse())
 		require.Equal(t, []string{"model-fallback-1", "model-fallback-2"}, called)
 		require.Equal(t, 65_536, ctx.fallbackMinWindow)
@@ -750,7 +750,7 @@ func TestFallbackAfterALengthRefusalGoesOnlyToWiderWindows(t *testing.T) {
 			t.Fatalf("called %s", model)
 			return nil, 0, nil
 		}
-		require.Nil(t, router.maybeExecuteFallback(nil, ctx))
+		require.Nil(t, router.maybeExecuteFallback(nil, false, ctx))
 		require.Zero(t, ctx.fallbackMinWindow)
 	})
 
@@ -762,4 +762,22 @@ func TestFallbackAfterALengthRefusalGoesOnlyToWiderWindows(t *testing.T) {
 		require.Nil(t, step.Call)
 		require.Nil(t, step.Immediate, "the primary's own refusal goes to the client")
 	})
+}
+
+// Behind Envoy the Router calls the candidates itself. One with too little room gives
+// way to one with more.
+func TestACandidatesLengthRefusalBehindEnvoy(t *testing.T) {
+	v := newViewer(t, "{model: gpt}, {model: claude}, {model: open}", replacing(t, "max_attempts: 2", "max_attempts: 3"),
+		replacing(t, "{name: claude,", "{name: claude, context_window_size: 65536,"), replacing(t, "{name: open,", "{name: open, context_window_size: 1048576,")).behindEnvoy()
+	v.answers = func(w http.ResponseWriter, model string, _ []byte) bool {
+		switch model {
+		case "gpt":
+			http.Error(w, "The model is not available at the moment.", http.StatusGatewayTimeout)
+		case "claude":
+			http.Error(w, `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 65537 tokens > 65536 maximum"}}`, http.StatusBadRequest)
+		}
+		return model != "open"
+	}
+	got, _, _ := v.ask(t, chatAPI, "", false)
+	require.Equal(t, "open", got.Model)
 }

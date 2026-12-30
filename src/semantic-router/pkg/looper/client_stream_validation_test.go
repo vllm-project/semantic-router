@@ -18,7 +18,7 @@ func TestDecodeModelStreamRequiresSuccessfulTerminal(t *testing.T) {
 		valid bool
 	}{
 		{"complete", prefix + finish + "data: [DONE]\n\n", true},
-		{"missing_sentinel", prefix + finish, false},
+		{"missing_sentinel", prefix + finish, true}, // a clean EOF after finish_reason completes (#5655)
 		{"missing_finish", prefix + "data: [DONE]\n\n", false},
 		{"empty", "", false},
 		{"error", prefix + "event: error\ndata: {\"error\":{\"type\":\"server_error\",\"message\":\"failed\"}}\n\n", false},

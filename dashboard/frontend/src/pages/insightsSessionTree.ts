@@ -59,6 +59,7 @@ export function isDerivedSession(sessionId: string): boolean {
   return (
     /(^|:)(cc|cursor|openclaw)-start-[0-9a-f]{8,}$/.test(sessionId) ||
     /(^|:)cc-[0-9a-f]{8,}$/.test(sessionId) ||
+    /(^|:)resp-root-[0-9a-f]{8,}$/.test(sessionId) ||
     /(^|:)respapi:(standalone|lineage):/.test(sessionId)
   )
 }

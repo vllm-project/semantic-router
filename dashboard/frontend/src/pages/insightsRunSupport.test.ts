@@ -8,6 +8,7 @@ import {
   filterRunCalls,
   formatRunCost,
   formatRunDuration,
+  getRoutingMemoryPath,
   getRunPath,
   oneLine,
   orderRunAgents,
@@ -149,6 +150,8 @@ describe('run labels', () => {
   it('reads durations from milliseconds to hours', () => {
     expect(formatRunDuration(420)).toBe('420ms')
     expect(formatRunDuration(4_200)).toBe('4.2s')
+    expect(formatRunDuration(119_900)).toBe('2m 0s')
+    expect(formatRunDuration(3_599_900)).toBe('1h 0m')
     expect(formatRunDuration(125_000)).toBe('2m 5s')
     expect(formatRunDuration(7_260_000)).toBe('2h 1m')
   })
@@ -157,6 +160,17 @@ describe('run labels', () => {
     expect(runAgentTreeText(summary)).toBe('main, 2 subagents')
     expect(getRunPath('tenant:a/b', 'rec-1')).toBe(
       '/observe/runs?session=tenant%3Aa%2Fb&step=rec-1',
+    )
+  })
+
+  it('links a run to its Memory view in a window that lists it, once the Router names it', () => {
+    expect(getRoutingMemoryPath(summary)).toBeUndefined()
+    const named = { ...summary, routing_memory_ref: '5be0c3d1a2b4c6d8' }
+    expect(getRoutingMemoryPath(named, START + 3_600_000)).toBe(
+      '/observe/routing-memory?session=5be0c3d1a2b4c6d8',
+    )
+    expect(getRoutingMemoryPath(named, START + 3 * 86_400_000)).toBe(
+      '/observe/routing-memory?session=5be0c3d1a2b4c6d8&range=7d',
     )
   })
 })

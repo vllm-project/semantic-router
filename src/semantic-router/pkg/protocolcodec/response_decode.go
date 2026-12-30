@@ -39,6 +39,7 @@ func (engine *Engine) DecodeResponse(
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
 	diagnostics = appendDiagnostics(diagnostics, engine.stopAtRequestOutputLimit(format, &response, &envelope), engine.policy.Limits.Diagnostics)
+	trimDecodedAnswerSeparator(pair.buffered, false, &response, &envelope)
 	diagnostics = appendDiagnostics(diagnostics, llmprotocol.ReconcileUsageTotals(&response.Usage), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return response, envelope, diagnostics, err
@@ -126,6 +127,7 @@ type responseAccumulator struct {
 type responseAccumulatorItem struct {
 	id       string
 	role     llmprotocol.Role
+	phase    llmprotocol.MessagePhase
 	contents map[int]*llmprotocol.Content
 	call     *llmprotocol.ToolCall
 }
@@ -218,6 +220,7 @@ func (accumulator *responseAccumulator) applyItemEvent(event llmprotocol.Event) 
 
 func (accumulator *responseAccumulator) completeResponse(event llmprotocol.Event) error {
 	accumulator.result.StopReason = event.StopReason
+	accumulator.result.SourceStopReason = event.SourceStopReason
 	accumulator.result.MatchedStopSequence = event.MatchedStopSequence
 	accumulator.terminal = true
 	return nil
@@ -238,6 +241,9 @@ func (accumulator *responseAccumulator) applyEventMetadata(event llmprotocol.Eve
 	if event.Model != "" {
 		accumulator.result.Model = event.Model
 	}
+	if event.Reported != (llmprotocol.ReportedIdentity{}) {
+		accumulator.result.Reported = event.Reported
+	}
 	if !event.CreatedAt.IsZero() {
 		accumulator.result.CreatedAt = event.CreatedAt
 	}
@@ -250,7 +256,7 @@ func (accumulator *responseAccumulator) startItem(event llmprotocol.Event) error
 	if _, found := accumulator.items[event.ItemIndex]; found {
 		return fmt.Errorf("neutral stream item %d started twice", event.ItemIndex)
 	}
-	item := &responseAccumulatorItem{id: event.ItemID, role: event.Role, contents: make(map[int]*llmprotocol.Content)}
+	item := &responseAccumulatorItem{id: event.ItemID, role: event.Role, phase: event.Phase, contents: make(map[int]*llmprotocol.Content)}
 	if item.role == "" {
 		item.role = llmprotocol.RoleAssistant
 	}
@@ -405,12 +411,16 @@ func (accumulator *responseAccumulator) completeItem(event llmprotocol.Event) er
 	if event.Role != "" {
 		item.role = event.Role
 	}
+	if event.Phase != "" {
+		item.phase = event.Phase
+	}
 	if event.ToolCall != nil {
 		call := *event.ToolCall
 		item.call = &call
 	}
 	if event.Content != nil && event.Content.Kind != "" &&
-		(event.Content.Text != "" || event.Content.Kind == llmprotocol.ContentGeneratedImage) {
+		(event.Content.Text != "" || event.Content.Kind == llmprotocol.ContentGeneratedImage ||
+			event.Content.Kind == llmprotocol.ContentServerTool && len(event.Content.Raw) > 0) {
 		content := *event.Content
 		item.contents[event.ContentIndex] = &content
 	}
@@ -455,7 +465,7 @@ func (accumulator *responseAccumulator) response() (llmprotocol.Response, error)
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentToolCall, ToolCall: &call})
 		}
 		accumulator.result.Output = append(accumulator.result.Output, llmprotocol.OutputItem{
-			ID: item.id, Role: item.role, Content: contents,
+			ID: item.id, Role: item.role, Content: contents, Phase: item.phase,
 		})
 	}
 	return accumulator.result, nil

@@ -3,8 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"reflect"
-	"sort"
 	"testing"
 
 	yamlv3 "gopkg.in/yaml.v3"
@@ -34,16 +32,6 @@ var maintainedFullConfigAssets = []string{
 	repoRel("bench", "hallucination", "config-7b.yaml"),
 }
 
-var maintainedRecipeFiles = []string{
-	"README.md",
-	"config.yaml",
-	"metadata.yaml",
-	"probes.yaml",
-	"recipe.dsl",
-}
-
-const builtInRecipeCatalogDirectory = "built-in"
-
 var maintainedEmbeddedConfigAssets = []string{
 	"deploy/kserve/configmap-router-config.yaml",
 	"deploy/kserve/configmap-router-config-simulator.yaml",
@@ -70,6 +58,7 @@ var maintainedValuesConfigAssets = []string{
 	repoRel("e2e", "profiles", "response-api-redis", "values.yaml"),
 	repoRel("e2e", "profiles", "response-api", "values.yaml"),
 	repoRel("e2e", "profiles", "routing-strategies", "values.yaml"),
+	repoRel("e2e", "profiles", "selector-algorithms", "values.yaml"),
 	repoRel("e2e", "profiles", "streaming", "values.yaml"),
 }
 
@@ -121,64 +110,6 @@ func TestIstioEnvoyFilterRouterNameIsUnique(t *testing.T) {
 	if routerFilters == 0 {
 		t.Fatalf("%s has no ext_proc router filter patch", rel)
 	}
-}
-
-func TestMaintainedRecipeDirectoriesAreCompleteAndSymmetric(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "..", "config", "recipes")
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		t.Fatalf("read recipe catalog: %v", err)
-	}
-
-	var actualDirectories []string
-	for _, entry := range entries {
-		if entry.IsDir() {
-			if entry.Name() == builtInRecipeCatalogDirectory {
-				continue
-			}
-			actualDirectories = append(actualDirectories, entry.Name())
-			continue
-		}
-		if entry.Name() != "README.md" && entry.Name() != "CONFORMANCE.md" {
-			t.Errorf("recipe catalog root contains non-catalog file %q", entry.Name())
-		}
-	}
-	sort.Strings(actualDirectories)
-	if len(actualDirectories) == 0 {
-		t.Fatal("recipe catalog must contain at least one maintained recipe")
-	}
-
-	for _, name := range actualDirectories {
-		t.Run(name, func(t *testing.T) {
-			assertRecipeDirectoryContract(t, root, name)
-		})
-	}
-}
-
-func assertRecipeDirectoryContract(t *testing.T, root, name string) {
-	t.Helper()
-	directory := filepath.Join(root, name)
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatalf("read %s: %v", directory, err)
-	}
-	actual := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			if entry.Name() == ".vllm-sr" {
-				continue
-			}
-			t.Fatalf("%s contains unexpected nested directory %q", directory, entry.Name())
-		}
-		actual = append(actual, entry.Name())
-	}
-	sort.Strings(actual)
-	if !reflect.DeepEqual(actual, maintainedRecipeFiles) {
-		t.Fatalf("%s files = %v, want exactly %v", directory, actual, maintainedRecipeFiles)
-	}
-
-	configRel := filepath.ToSlash(filepath.Join("config", "recipes", name, "config.yaml"))
-	validateMaintainedConfigAsset(t, configRel, readMaintainedConfigAsset(t, configRel))
 }
 
 func readMaintainedConfigAsset(t *testing.T, rel string) []byte {

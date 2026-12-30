@@ -1,0 +1,68 @@
+{
+  "status": "ok",
+  "body": {
+    "input": [
+      {
+        "content": [
+          {
+            "text": "What is the latest stable Linux kernel?",
+            "type": "input_text"
+          }
+        ],
+        "role": "user",
+        "type": "message"
+      },
+      {
+        "action": {
+          "queries": [
+            "latest stable Linux kernel"
+          ],
+          "query": "latest stable Linux kernel",
+          "type": "search"
+        },
+        "id": "ws_history_1",
+        "status": "completed",
+        "type": "web_search_call"
+      },
+      {
+        "content": [
+          {
+            "annotations": [
+              {
+                "end_index": 9,
+                "start_index": 0,
+                "title": "The Linux Kernel Archives",
+                "type": "url_citation",
+                "url": "https://www.kernel.org/"
+              }
+            ],
+            "text": "Linux 7.2 is the latest stable kernel.",
+            "type": "output_text"
+          }
+        ],
+        "id": "msg_history_1",
+        "role": "assistant",
+        "type": "message"
+      },
+      {
+        "content": [
+          {
+            "text": "When was it released?",
+            "type": "input_text"
+          }
+        ],
+        "role": "user",
+        "type": "message"
+      }
+    ],
+    "model": "routed-model",
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "external_web_access": false,
+        "search_context_size": "medium",
+        "type": "web_search"
+      }
+    ]
+  }
+}

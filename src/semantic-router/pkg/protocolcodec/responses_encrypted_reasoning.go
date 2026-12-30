@@ -3,14 +3,16 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
-func responsesRequestsEncryptedReasoning(raw json.RawMessage) bool {
+func responsesIncludes(raw json.RawMessage, value string) bool {
 	var include []string
 	_ = json.Unmarshal(raw, &include)
-	return len(include) > 0
+	return slices.Contains(include, value)
 }
 
 func decodeResponsesEncryptedReasoning(item responsesItemWire, policy llmprotocol.Policy, provider bool) (*llmprotocol.Content, error) {
@@ -18,7 +20,7 @@ func decodeResponsesEncryptedReasoning(item responsesItemWire, policy llmprotoco
 		return nil, nil
 	}
 	var data string
-	if err := json.Unmarshal(item.EncryptedContent, &data); err != nil {
+	if err := wirejson.Unmarshal(item.EncryptedContent, &data); err != nil {
 		return nil, responsesItemDecodeError(provider, "encrypted_content must be a string", err)
 	}
 	// Empty ciphertext carries no continuation state.

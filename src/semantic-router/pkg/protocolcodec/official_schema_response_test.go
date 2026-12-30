@@ -346,7 +346,7 @@ func assertOfficialAnthropicIdentityState(t *testing.T, engine *Engine) {
 	}
 }
 
-func TestOfficialProviderResponseShapesDecodeWithoutSilentLoss(t *testing.T) {
+func TestOfficialProviderResponseShapesDecodeWithoutLoss(t *testing.T) {
 	engine := NewBuiltinEngine()
 	assertOfficialResponsesProviderShape(t, engine)
 	assertOfficialAnthropicProviderShape(t, engine)
@@ -367,8 +367,8 @@ func assertOfficialResponsesProviderShape(t *testing.T, engine *Engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(response.Output) != 1 || response.Output[0].Content[0].Text != "done" || len(diagnostics) == 0 {
-		t.Fatalf("Responses output or explicit omission diagnostics missing: response=%+v diagnostics=%+v", response, diagnostics)
+	if len(response.Output) != 1 || response.Output[0].Content[0].Text != "done" || len(diagnostics) != 0 {
+		t.Fatalf("Responses output missing, or a loss reported that is none: response=%+v diagnostics=%+v", response, diagnostics)
 	}
 }
 
@@ -389,12 +389,12 @@ func assertOfficialAnthropicProviderShape(t *testing.T, engine *Engine) {
 	if tokenValue(response.Usage.InputUncached) != 10 || tokenValue(response.Usage.InputCacheWrite) != 3 ||
 		tokenValue(response.Usage.InputCacheRead) != 4 || tokenValue(response.Usage.InputTotal) != 17 ||
 		tokenValue(response.Usage.OutputReasoning) != 2 || tokenValue(response.Usage.OutputOther) != 4 ||
-		tokenValue(response.Usage.Total) != 23 || len(diagnostics) == 0 {
-		t.Fatalf("Anthropic accounting or explicit omission diagnostics missing: usage=%+v diagnostics=%+v", response.Usage, diagnostics)
+		tokenValue(response.Usage.Total) != 23 || len(diagnostics) != 0 {
+		t.Fatalf("Anthropic accounting wrong, or a loss reported that is none: usage=%+v diagnostics=%+v", response.Usage, diagnostics)
 	}
 }
 
-func TestOfficialResponseMetadataIsExplicitlyDiagnosed(t *testing.T) {
+func TestOfficialResponseMetadataIsNoLoss(t *testing.T) {
 	engine := NewBuiltinEngine()
 	chatBody := []byte(`{
 		"id":"chatcmpl_1","object":"chat.completion","created":1,"model":"m",
@@ -406,7 +406,8 @@ func TestOfficialResponseMetadataIsExplicitlyDiagnosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiagnosticFields(t, diagnostics, "metadata", "moderation", "usage.compute_units")
+	assertDiagnosticFields(t, diagnostics, "moderation")
+	assertNotReported(t, diagnostics, "metadata", "usage.compute_units")
 
 	responsesBody := []byte(`{
 		"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"m",
@@ -421,11 +422,23 @@ func TestOfficialResponseMetadataIsExplicitlyDiagnosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiagnosticFields(
-		t, diagnostics, "background", "conversation", "max_tool_calls", "moderation", "output.content.logprobs", "output.phase", "output_text",
+	assertDiagnosticFields(t, diagnostics, "moderation")
+	assertNotReported(
+		t, diagnostics, "background", "conversation", "max_tool_calls", "output.content.logprobs", "output_text",
 		"output.status", "prompt", "prompt_cache_key", "prompt_cache_options", "prompt_cache_retention",
 		"safety_identifier", "service_tier", "top_logprobs", "usage.compute_units",
 	)
+}
+
+// assertNotReported checks members that no client misses: they describe the
+// reply, or carry nothing.
+func assertNotReported(t *testing.T, diagnostics llmprotocol.Diagnostics, fields ...string) {
+	t.Helper()
+	for _, field := range fields {
+		if hasDiagnostic(diagnostics, field, llmprotocol.DiagnosticDropped) {
+			t.Errorf("%s was reported as a loss: %+v", field, diagnostics)
+		}
+	}
 }
 
 func assertDiagnosticFields(t *testing.T, diagnostics llmprotocol.Diagnostics, expected ...string) {

@@ -36,8 +36,41 @@ func TestVLLMRouterHealthyReplicaAggregation(t *testing.T) {
 	if got.Models["a"] != (runtimemetrics.Model{HealthyReplicas: 2, Inflight: 506, Load: 3}) {
 		t.Fatalf("wrong aggregate: %+v", got.Models)
 	}
-	if got.Models["b"].HealthyReplicas != 0 || len(got.Models) != 2 {
+	if got.Models["b"].HealthyReplicas != 0 || got.Models["pd"].HealthyPool || len(got.Models) != 3 {
 		t.Fatalf("wrong health/PD handling: %+v", got.Models)
+	}
+}
+
+func TestVLLMRouterMarksCompleteHealthyPDPoolWithoutRegularLoad(t *testing.T) {
+	got, err := decodeWorkers([]byte(`{"workers":[
+		{"url":"p","model_id":"m","worker_type":"prefill","is_healthy":true,"load":12},
+		{"url":"d","model_id":"m","worker_type":"decode","is_healthy":true,"load":7}
+	]}`), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Models["m"] != (runtimemetrics.Model{HealthyPool: true}) {
+		t.Fatalf("PD pool was not represented without regular load: %+v", got.Models)
+	}
+}
+
+func TestVLLMRouterDoesNotMarkIncompletePDPoolHealthy(t *testing.T) {
+	for name, fixture := range map[string]string{
+		"prefill only": `{"workers":[{"url":"p","model_id":"m","worker_type":"prefill","is_healthy":true}]}`,
+		"unhealthy decode": `{"workers":[
+			{"url":"p","model_id":"m","worker_type":"prefill","is_healthy":true},
+			{"url":"d","model_id":"m","worker_type":"decode","is_healthy":false}
+		]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := decodeWorkers([]byte(fixture), time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Models["m"].HealthyPool {
+				t.Fatalf("incomplete PD pool was marked healthy: %+v", got.Models["m"])
+			}
+		})
 	}
 }
 
@@ -96,5 +129,19 @@ func TestRegistryBuildsRegisteredAdapterAndSharesDefaultOptions(t *testing.T) {
 	got, err := registry.Source(runtimemetrics.Options{Type: Type, Endpoint: server.URL}).Snapshot(t.Context())
 	if err != nil || got.Models["m"].Inflight != 2 {
 		t.Fatalf("registered adapter did not observe the fleet: %+v %v", got, err)
+	}
+}
+
+func TestMetricsBaseKeepsEscapedSegment(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.RequestURI
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	router := &VLLMRouter{URL: server.URL + "/gateway/tenant%2Fblue", Client: server.Client()}
+	_, _ = router.Snapshot(context.Background())
+	if got != "/gateway/tenant%2Fblue/workers" {
+		t.Fatalf("request target = %q", got)
 	}
 }

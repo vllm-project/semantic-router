@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, test, routeActiveConfig } from './support/compiler'
 
 test.use({ screenshot: 'only-on-failure' })
 
@@ -35,7 +35,7 @@ test.beforeEach(async ({ page }) => {
 test('shows automatic load failure and preserves the detailed error during manual import recovery', async ({
   page,
 }) => {
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: invalidConfig }))
+  await routeActiveConfig(page, invalidConfig)
   await page.goto('/builder')
   await expect(page.getByRole('button', { name: 'Import', exact: true })).toBeEnabled()
   await test.info().attach('real-compiler-error', {
@@ -74,12 +74,10 @@ test('shows automatic load failure and preserves the detailed error during manua
 })
 
 test('shows a failed router request and recovers through Load from Router', async ({ page }) => {
-  await page.route('**/api/router/config/yaml', (route) =>
-    route.fulfill({ status: 503, body: 'unavailable' }),
-  )
+  await routeActiveConfig(page, { status: 503, body: 'unavailable' })
   await page.goto('/builder')
   await expect(page.getByRole('alert')).toContainText('HTTP 503')
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: validConfig }))
+  await routeActiveConfig(page, validConfig)
   await page.getByRole('button', { name: 'Import', exact: true }).click()
   await page.getByRole('button', { name: 'Load from Router' }).click()
   await expect(page.getByRole('dialog')).not.toBeVisible()
@@ -90,7 +88,7 @@ test('shows a failed router request and recovers through Load from Router', asyn
 test('shows Format parser errors in the DSL view and clears them after correction', async ({
   page,
 }) => {
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: validConfig }))
+  await routeActiveConfig(page, validConfig)
   await page.goto('/builder')
   await expect(page.getByText('model-a', { exact: true }).first()).toBeVisible()
   await page.getByRole('radio', { name: 'DSL', exact: true }).click()

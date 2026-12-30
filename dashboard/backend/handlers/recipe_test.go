@@ -56,7 +56,7 @@ func TestRecipeHandlerUnmanagedDescriptorAndProbeBoundary(t *testing.T) {
 
 func TestRecipeHandlerETagRoundTripsIntoActionPrecondition(t *testing.T) {
 	service := recipe.NewService(recipe.Options{
-		Directory: filepath.Join("..", "..", "..", "config", "recipes", "accuracy"),
+		Directory: filepath.Join("..", "recipe", "testdata", "recipes", "accuracy"),
 	})
 	probes, err := service.ListProbes(recipe.ListOptions{Page: 1, PageSize: 1})
 	if err != nil || len(probes.Items) != 1 {
@@ -98,7 +98,7 @@ func TestRecipeProbeValidationRejectsRevokedPermissionBeforeRouterCall(t *testin
 	}))
 	defer router.Close()
 	service := recipe.NewService(recipe.Options{
-		Directory:    filepath.Join("..", "..", "..", "config", "recipes", "accuracy"),
+		Directory:    filepath.Join("..", "recipe", "testdata", "recipes", "accuracy"),
 		RouterAPIURL: router.URL,
 	})
 	probes, err := service.ListProbes(recipe.ListOptions{Page: 1, PageSize: 1})

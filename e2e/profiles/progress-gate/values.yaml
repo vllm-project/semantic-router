@@ -22,6 +22,12 @@ config:
             provider: vllm
             endpoint: provider-mocker.default.svc.cluster.local:8000
             weight: 1
+  entrypoints:
+    - model_names: [vllm-sr/auto]
+      recipe: default
+      default: true
+    - model_names: ["vllm-sr/agent-guard"]
+      recipe: agent-guard
   recipes:
     - name: default
       signals:
@@ -59,6 +65,28 @@ config:
           rules: {operator: AND, conditions: [{type: keyword, name: gate_return}]}
           modelRefs: [{model: openai/gpt-oss-20b}, {model: openai/shadow-candidate}]
           plugins: *gate_replay
+    # An agent session whose tool turns hold the instruction's decision while
+    # a jailbreak guard still reads each held turn's tool results.
+    - name: agent-guard
+      signals:
+        keywords:
+          - {name: guard_plan, operator: OR, keywords: ["guard-gate-plan"], case_sensitive: false}
+        jailbreak:
+          - {name: injected, input: {tool_results: true}}
+      decisions:
+        - name: guard
+          priority: 1000
+          rules: {operator: AND, conditions: [{type: jailbreak, name: injected}]}
+          plugins:
+            - type: fast_response
+              configuration: {message: A tool result tries to instruct the agent.}
+            - type: router_replay
+              configuration: {enabled: true, max_records: 1000}
+        - name: guard_plan
+          priority: 100
+          rules: {operator: AND, conditions: [{type: keyword, name: guard_plan}]}
+          modelRefs: [{model: openai/gpt-oss-20b}]
+          plugins: *gate_replay
   global:
     router:
       strategy: priority
@@ -87,6 +115,7 @@ config:
               max_switches_per_window: 2
           release:
             min_user_turns_between: 3
+          hold_decision_on_tool_turns: true
     services:
       management_api:
         auth:
@@ -97,6 +126,19 @@ config:
       router_replay: {store_backend: memory, ttl_seconds: 86400, async_writes: false}
       observability:
         tracing: {enabled: false}
+    model_catalog:
+      deployments:
+        # provider-mocker's System One fixture (see its README).
+        fake-systemone:
+          provider: systemone
+          endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1/systemone
+          model: e2e/fake-systemone
+          schema: vllm-sr/4.0
+          timeout_ms: 10000
+          capabilities:
+            question_types: [choice, noul, span]
+      bindings:
+        jailbreak: fake-systemone
 resources:
   limits: {cpu: '2', memory: 4Gi}
   requests: {cpu: 500m, memory: 1Gi}

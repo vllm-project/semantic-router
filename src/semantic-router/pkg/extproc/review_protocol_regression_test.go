@@ -15,7 +15,7 @@ import (
 
 // A response-policy body warning renders the client response a second time.
 // That render must not report the same translation loss a second time.
-func TestReviewBufferedPolicyBodyRewriteReportsCacheWarningOnce(t *testing.T) {
+func TestReviewBufferedPolicyBodyRewriteReportsALossOnce(t *testing.T) {
 	router := &OpenAIRouter{}
 	ctx := &RequestContext{
 		SourceFormat:        llmprotocol.AnthropicMessagesV1,
@@ -24,10 +24,10 @@ func TestReviewBufferedPolicyBodyRewriteReportsCacheWarningOnce(t *testing.T) {
 		TraceContext:        t.Context(),
 		VSRSelectedDecision: responseGuardDecision(groundedGuard(config.ResponseGuardAnnotate, true, "")),
 	}
-	const reason = "Messages requires numeric cache buckets; the unreported bucket is zero-filled for representation, while settlement retains unknown usage"
+	const reason = "backend response omitted usage; emitted an explicit zero-valued usage object"
 	counter := metrics.TranslationLossyTotal.WithLabelValues("anthropic", "openai", "dropped", reason)
 	before := testutil.ToFloat64(counter)
-	body := []byte(`{"id":"response_1","model":"source-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":1}}}`)
+	body := []byte(`{"id":"response_1","model":"source-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
 
 	response := router.handleNonStreamingResponseBody(body, ctx, 0, false)
 	common := response.GetResponseBody().GetResponse()
@@ -38,11 +38,11 @@ func TestReviewBufferedPolicyBodyRewriteReportsCacheWarningOnce(t *testing.T) {
 		t.Fatalf("response-policy body rewrite did not run: %q", got)
 	}
 	warning := protocolDiagnosticsHeader(common.GetHeaderMutation())
-	if got := strings.Count(warning, `field="usage.cache`); got != 1 {
-		t.Fatalf("usage.cache appears %d times after body rewrite: %q", got, warning)
+	if got := strings.Count(warning, `field="usage"`); got != 1 {
+		t.Fatalf("usage appears %d times after body rewrite: %q", got, warning)
 	}
 	if got := testutil.ToFloat64(counter) - before; got != 1 {
-		t.Fatalf("usage.cache metric increased by %v, want 1", got)
+		t.Fatalf("usage metric increased by %v, want 1", got)
 	}
 }
 
@@ -80,7 +80,7 @@ func TestReviewWarningHeaderEncodesControlBytes(t *testing.T) {
 		Reason: "vendor extension",
 		Field:  "vendor\x00\x1f\x7f;%",
 	}}
-	value, included := formatWarnings(nil, diagnostics)
+	value, included := formatWarnings(nil, nil, diagnostics)
 	if included != 1 {
 		t.Fatalf("included %d diagnostics, want 1", included)
 	}
@@ -115,7 +115,7 @@ func TestReviewBufferedDiagnosticTruncationCountsOnlyReportedEntries(t *testing.
 	if !ok {
 		t.Fatal("buffered diagnostics were not reported")
 	}
-	formatted, included := formatWarnings(nil, ctx.ProtocolDiagnostics)
+	formatted, included := formatWarnings(nil, nil, ctx.ProtocolDiagnostics)
 	if included == 0 || included >= len(ctx.ProtocolDiagnostics) || warning != formatted ||
 		!strings.Contains(warning, "truncated;count=") {
 		t.Fatalf("warning was not bounded: included=%d warning=%q", included, warning)
@@ -153,7 +153,7 @@ func TestReviewBufferedWarningsListReleaseRefusalLastAndTruncateItFirst(t *testi
 	if !ok {
 		t.Fatal("buffered diagnostics were not reported")
 	}
-	_, included := formatWarnings(nil, ctx.ProtocolDiagnostics)
+	_, included := formatWarnings(nil, nil, ctx.ProtocolDiagnostics)
 	truncated := fmt.Sprintf("truncated;count=%d", len(ctx.ProtocolDiagnostics)+1-included)
 	if included == 0 || included >= len(ctx.ProtocolDiagnostics) || !strings.HasSuffix(warning, truncated) ||
 		strings.Contains(warning, "x-vsr-protection-release") {
@@ -179,7 +179,7 @@ func TestReviewBufferedWarningsReleaseRefusalKeepsTranslationReserve(t *testing.
 	}
 	last := 1
 	for {
-		if _, included := formatWarnings(nil, append(slices.Clone(diagnostics), diagnostic(last+1))); included < 9 {
+		if _, included := formatWarnings(nil, nil, append(slices.Clone(diagnostics), diagnostic(last+1))); included < 9 {
 			break
 		}
 		last++

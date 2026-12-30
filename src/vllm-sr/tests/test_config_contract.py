@@ -103,8 +103,9 @@ def test_ladder_keys_survive_the_cli():
     ref = ModelRef(model="mid-a", rung=1)
     assert ref.model_dump(exclude_none=True) == {"model": "mid-a", "rung": 1}
     assert DecisionRetention(move="up").move == "up"
+    assert DecisionRetention(move="next_model").move == "next_model"
     for retention, message in (
-        ({"move": "sideways"}, "'up', 'down' or 'keep'"),
+        ({"move": "sideways"}, "'up', 'down', 'keep' or 'next_model'"),
         ({"move": "keep", "keep_current_model": True}, "use move: keep"),
     ):
         with pytest.raises(ValueError, match=re.escape(message)):

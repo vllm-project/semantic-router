@@ -19,9 +19,11 @@ import StatusRuntimePanel from './StatusRuntimePanel'
 import { fetchDashboardJson } from './dashboardPageRequests'
 import type { RouterConfig } from './dashboardPageTypes'
 import { decisionModelHealth } from './dashboardRouterIntelligenceSupport'
+import { configuredDecisionTransport } from './decisionModelSupport'
 import type { ModelRuntimeInventory } from './decisionModelManagement'
 import { formatElapsed } from './statusPageSupport'
 import { createVisibilityAwareRequest } from './visibilityAwareRequest'
+import { useDecisionObservations } from './useDecisionObservations'
 
 const REFRESH_MS = 10_000
 
@@ -64,6 +66,10 @@ const StatusPage: React.FC = () => {
   const inventory = useDashboardObservation<ModelRuntimeInventory>(
     '/api/router/api/v1/inventory/model-runtime',
   )
+  // An external decision API's state is what its recent calls show, as on Home.
+  const decisionObservations = useDecisionObservations(
+    configuredDecisionTransport(config.data).provider === 'systemone',
+  )
 
   const fetchStatus = useCallback(async () => {
     setChecking(true)
@@ -101,7 +107,7 @@ const StatusPage: React.FC = () => {
 
   const live = Boolean(lastUpdated && !error)
   const decisionModel = config.data
-    ? decisionModelHealth(config.data, inventory.data, status?.models)
+    ? decisionModelHealth(config.data, inventory.data, status?.models, decisionObservations.data)
     : null
 
   return (

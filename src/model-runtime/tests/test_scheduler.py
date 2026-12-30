@@ -390,6 +390,9 @@ def test_the_cpu_row_cap_never_binds_at_the_cpu_token_budget():
         ({"max_num_seqs": 0}, "max_num_seqs must be at least 1"),
         ({"max_num_batched_tokens": 4}, "max_num_batched_tokens must be at least 8"),
         ({"batch_window_ms": -1.0}, "batch_window_ms must be between 0 and 1000"),
+        ({"layer_yield_tokens": -1}, "layer_yield_tokens must be at least 0"),
+        ({"layer_yield_tokens": 1.5}, "layer_yield_tokens must be an integer"),
+        ({"layer_yield_tokens": True}, "layer_yield_tokens must be an integer"),
         ({"dtype": "fp16"}, "dtype must be one of auto, float32, bfloat16, float16"),
         ({"enable_shared_context": "yes"}, "enable_shared_context must be a boolean"),
     ],
@@ -454,6 +457,39 @@ def test_merged_forwards_hold_one_lane_so_text_rows_are_not_padded_to_image_rows
     assert all(not b.exact for b in turn.sub)
     text = turn.sub[1].items()
     assert len(text) * max(len(r.ids) for r in text) == 120
+
+
+def test_padded_forwards_cut_at_a_shorter_length_class_once_they_hold_cut_tokens():
+    rows = [item("a", 500), item("b", 496), item("c", 490), item("d", 100)]
+    # Without a cut every row pads to the longest in one forward.
+    assert [len(b.items()) for b in coalesced([job(rows)], 65_536, 256)] == [4]
+    # Past 1000 padded tokens, c still shares the longest row's length class and
+    # stays; d is of a shorter class and starts the next forward.
+    cut = coalesced([job(rows)], 65_536, 256, cut_tokens=1000)
+    assert [sorted(r.question_id for r in b.items()) for b in cut] == [
+        ["a", "b", "c"],
+        ["d"],
+    ]
+    # A forward below the cut keeps the shorter rows: splitting it costs more
+    # than its padding.
+    assert [
+        len(b.items()) for b in coalesced([job(rows)], 65_536, 256, cut_tokens=2000)
+    ] == [4]
+    # Packed forwards never pad, so the cut does not apply.
+    packed = coalesced([job(rows)], 65_536, 256, packed=True, cut_tokens=1000)
+    assert [len(b.items()) for b in packed] == [4]
+
+
+def test_the_batcher_cuts_by_length_only_for_a_model_that_sets_length_cut_tokens():
+    rows = [item("a", 500), item("b", 400), item("c", 100), item("d", 90)]
+    args = EngineArgs(max_num_seqs=256, max_num_batched_tokens=65_536)
+    model = FakeModel()
+    assert [len(b.items()) for b in batcher(model, args).plan([job(rows)], None)] == [4]
+    model.length_cut_tokens = 1000
+    assert [len(b.items()) for b in batcher(model, args).plan([job(rows)], None)] == [
+        2,
+        2,
+    ]
 
 
 def test_packed_forwards_count_real_tokens_in_arrival_order():

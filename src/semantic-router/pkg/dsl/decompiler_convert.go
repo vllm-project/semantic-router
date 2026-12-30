@@ -137,13 +137,14 @@ func (d *decompiler) decisionToRoute(dec *config.Decision) *RouteDecl {
 	// MODEL
 	for _, mr := range dec.ModelRefs {
 		ref := &ModelRef{
-			Model:     mr.Model,
-			Reasoning: mr.UseReasoning,
-			Mode:      mr.ReasoningMode,
-			Effort:    mr.ReasoningEffort,
-			LoRA:      mr.LoRAName,
-			Weight:    mr.Weight,
-			Rung:      mr.Rung,
+			Model:                mr.Model,
+			Reasoning:            mr.UseReasoning,
+			Mode:                 mr.ReasoningMode,
+			Effort:               mr.ReasoningEffort,
+			ReasoningDescription: mr.ReasoningDescription,
+			LoRA:                 mr.LoRAName,
+			Weight:               mr.Weight,
+			Rung:                 mr.Rung,
 		}
 		ref.ParamSize = routeParamSize(d.cfg.ModelConfig, mr.Model)
 		route.Models = append(route.Models, ref)
@@ -195,12 +196,13 @@ func candidateIterationConfigToDecl(iter config.CandidateIterationConfig) *Candi
 
 func configModelRefToDSLModelRef(model config.ModelRef) *ModelRef {
 	return &ModelRef{
-		Model:     model.Model,
-		Reasoning: model.UseReasoning,
-		Mode:      model.ReasoningMode,
-		Effort:    model.ReasoningEffort,
-		LoRA:      model.LoRAName,
-		Weight:    model.Weight,
+		Model:                model.Model,
+		Reasoning:            model.UseReasoning,
+		Mode:                 model.ReasoningMode,
+		Effort:               model.ReasoningEffort,
+		ReasoningDescription: model.ReasoningDescription,
+		LoRA:                 model.LoRAName,
+		Weight:               model.Weight,
 	}
 }
 
@@ -298,6 +300,9 @@ func modelRefOptions(mr *config.ModelRef, modelConfig map[string]config.ModelPar
 	}
 	if mr.ReasoningMode != "" {
 		opts = append(opts, fmt.Sprintf("mode = %q", mr.ReasoningMode))
+	}
+	if mr.ReasoningDescription != "" {
+		opts = append(opts, fmt.Sprintf("reasoning_description = %q", mr.ReasoningDescription))
 	}
 	if mr.LoRAName != "" {
 		opts = append(opts, fmt.Sprintf("lora = %q", mr.LoRAName))

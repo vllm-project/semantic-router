@@ -203,13 +203,14 @@ read it.
 - **`--gateway extproc`.** A listener's keys stay in `api_keys`, as written:
   the CLI writes them into the Envoy configuration it generates. Write them as
   `"${NAME}"` references to keep them out of the Router's configuration.
-- **Your own file, copied as written.** `vllm-sr serve`, and the fallback of
-  `vllm-sr config apply` when a change needs a restart, copy the file you give
-  them into `.vllm-sr/runtime-config.yaml` as it is, so the Router loads it at
-  its next start, and the Router's configuration history records that load.
-  No key store runs on that path, so a literal key you wrote in your own file
-  is in that copy and that history entry too, until the next Dashboard or
-  management API save moves it. Keep keys out of your own file with
+- **Your own file, copied as written.** `vllm-sr serve` copies the file you
+  give it into `.vllm-sr/runtime-config.yaml` as it is, so the Router loads it
+  at its next start, and the Router's configuration history records that load.
+  When a change needs a restart, `vllm-sr config apply` saves that copy beside
+  it, in `.vllm-sr/runtime-config.pending-restart.json`, until the next `serve`
+  moves it in. No key store runs on that path, so a literal key you wrote in
+  your own file is in those copies and that history entry too, until the next
+  Dashboard or management API save moves it. Keep keys out of your own file with
   `${NAME}` or `auth.api_key_file`.
 
 A Dashboard user without the `config.secrets.read` permission, such as the
@@ -448,7 +449,7 @@ someone else, or be used without the person's request:
   of one model share one credential, so failing over between them never moves
   a request from the person's plan to a key. Other models may sit beside the
   caller's, with a key of their own or none, such as a local model for easy
-  turns ([mixing a login with other models](agent-harness#mixing-a-login-with-other-models)).
+  turns ([mixing a login with other models](agent-harness-router#mixing-a-login-with-other-models)).
   They never receive the login, nor the `chatgpt-account-id` that names the
   ChatGPT account it acts for.
 - **The issuer only.** The endpoint is `https://api.anthropic.com` for
@@ -474,13 +475,13 @@ API: Messages for Anthropic, Responses or Chat Completions for OpenAI. A request
 that reaches a caller backend without a login, or on another provider's API, is
 answered `401` with `caller_credential_missing`, so a Claude login never reaches
 OpenAI and a ChatGPT login never reaches Anthropic. A Responses backend is sent
-`store: false`: the Router keeps response state itself, and ChatGPT's Codex
-backend refuses a request without it. The Router keeps the login and the
-`chatgpt-account-id` beside it for the request only, in memory, and sends the
-account only to OpenAI: it does not log them, and takes both out of an upstream
-error body or a stored response that echoes them. A caller backend's `401`,
-`403` or `429` speaks of one person's login or plan, so it never opens the
-circuit breaker other requests share.
+`store: false` here whatever the client sent: the Router keeps response state
+itself, and ChatGPT's Codex backend refuses a request without it. The Router
+keeps the login and the `chatgpt-account-id` beside it for the request only, in
+memory, and sends the account only to OpenAI: it does not log them, and takes
+both out of an upstream error body or a stored response that echoes them. A
+caller backend's `401`, `403` or `429` speaks of one person's login or plan, so
+it never opens the circuit breaker other requests share.
 
 A login is for its owner's own use, and the provider's terms for it apply to
 every call made with it. Anthropic documents Claude Code on a gateway with only

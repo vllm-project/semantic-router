@@ -21,7 +21,7 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:apodex
   monogram: A
   monochrome: false
 conformance:

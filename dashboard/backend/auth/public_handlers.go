@@ -46,6 +46,9 @@ func bootstrapRegisterHandler(svc *Service) http.HandlerFunc {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if svc.refusePasswordLogin(w) {
+			return
+		}
 
 		if !svc.OpenBootstrapEnabled() {
 			http.Error(w, "open bootstrap is disabled; provision an admin via DASHBOARD_ADMIN_* or set DASHBOARD_ALLOW_OPEN_BOOTSTRAP=true to enable web-form bootstrap", http.StatusForbidden)
@@ -53,7 +56,7 @@ func bootstrapRegisterHandler(svc *Service) http.HandlerFunc {
 		}
 
 		var req BootstrapRegistrationRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPublicAuthBodyBytes)).Decode(&req); err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
@@ -118,6 +121,10 @@ func bootstrapRegisterHandler(svc *Service) http.HandlerFunc {
 	}
 }
 
+// maxPublicAuthBodyBytes bounds the body a request without a session may send:
+// bootstrap registration, login and invitation acceptance read short strings.
+const maxPublicAuthBodyBytes = 8 << 10
+
 func loginHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -125,8 +132,11 @@ func loginHandler(svc *Service) http.HandlerFunc {
 			return
 		}
 
+		if svc.refusePasswordLogin(w) {
+			return
+		}
 		var req LoginRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPublicAuthBodyBytes)).Decode(&req); err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}

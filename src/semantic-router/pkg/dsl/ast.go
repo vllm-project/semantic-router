@@ -259,6 +259,7 @@ type rawModelRef struct {
 
 // ModelOpt: key = value inside model options
 type ModelOpt struct {
+	Pos   lexer.Position
 	Key   string `parser:"@Ident '='"`
 	Value *Val   `parser:"@@"`
 }
@@ -309,6 +310,14 @@ type FieldEntry struct {
 	Value *Val   `parser:"@@"`
 }
 
+// ObjectEntry represents a key-value entry inside a map literal, where keys
+// may be bare identifiers or quoted strings.
+type ObjectEntry struct {
+	Pos   lexer.Position
+	Key   string `parser:"','? @(Ident | String) ':'"`
+	Value *Val   `parser:"@@"`
+}
+
 // Val: value union (string, int, float, bool, array, object, bare ident)
 type Val struct {
 	Pos      lexer.Position
@@ -323,7 +332,7 @@ type Val struct {
 
 // ObjectVal preserves the presence of an empty object independently of its fields.
 type ObjectVal struct {
-	Fields []*FieldEntry `parser:"'{' @@* '}'"`
+	Fields []*ObjectEntry `parser:"'{' @@* '}'"`
 }
 
 // ArrayVal wraps array parsing to handle empty arrays.
@@ -336,6 +345,7 @@ type ArrayVal struct {
 
 // Program is the root AST node, representing a complete DSL file.
 type Program struct {
+	SessionNamespace      string
 	CandidateRequirements *config.CandidateRequirements
 	ModelBindings         map[string]config.ModelBinding
 	// RecipePlugins are ROUTING plugins: the plugins every decision of the
@@ -361,6 +371,7 @@ type EntrypointDecl struct {
 	ModelNames  []string
 	Recipe      string
 	Default     bool
+	ClientAuth  *config.EntrypointClientAuth
 	ReviewModel string
 	MemoryModel string
 	Pos         Position
@@ -368,6 +379,9 @@ type EntrypointDecl struct {
 	// AllowLossyTranslation is nil when the entrypoint takes the global
 	// accepted losses.
 	AllowLossyTranslation *[]string
+	// ReasoningEffortPolicy is empty when the entrypoint takes the global
+	// policy.
+	ReasoningEffortPolicy string
 }
 
 // RecipeDecl is an isolated routing scope. Program contains only recipe-local
@@ -606,13 +620,14 @@ func (s *SignalRefExpr) GetPos() Position { return s.Pos }
 
 // ModelRef represents a model reference in a ROUTE.
 type ModelRef struct {
-	Model     string
-	Reasoning *bool
-	Mode      string
-	Effort    string
-	LoRA      string
-	ParamSize string
-	Weight    float64
+	Model                string
+	Reasoning            *bool
+	Mode                 string
+	Effort               string
+	ReasoningDescription string
+	LoRA                 string
+	ParamSize            string
+	Weight               float64
 	// Rung is the model's place on the route's ladder (RETENTION move).
 	Rung int
 	Pos  Position

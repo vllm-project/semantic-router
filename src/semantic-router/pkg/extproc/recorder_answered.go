@@ -32,7 +32,7 @@ func (r *OpenAIRouter) recordFastResponse(ctx *RequestContext, response *ext_pro
 // decision, such as a rate limit. A request answered before routing has no
 // route to record.
 func (r *OpenAIRouter) openRoutedRouterReplay(ctx *RequestContext) {
-	if ctx == nil || ctx.VSRSelectedDecision == nil && ctx.VSRSelectedModel == "" {
+	if ctx == nil || ctx.refusedBeforeRouting || ctx.VSRSelectedDecision == nil && ctx.VSRSelectedModel == "" {
 		return
 	}
 	decisionName := ctx.VSRSelectedDecisionName
@@ -80,13 +80,16 @@ func requestAnswerReason(ctx *RequestContext, status int) string {
 }
 
 // endStreamRouterReplay ends the record of a stream whose answer the Router
-// did not keep: failed when the stream carried the upstream's error event,
+// did not keep: failed when the upstream broke it off or sent its error event,
 // and complete when it reached its terminal event and the Router read it
 // cleanly, since its client then has the whole stream. Any other stream
 // ended early and stays an abort.
 func (r *OpenAIRouter) endStreamRouterReplay(ctx *RequestContext, clean bool) {
 	state := ctx.SemanticStreamState
 	switch {
+	case ctx.streamCut != nil:
+		reason, _ := brokenStream(ctx.streamCut)
+		r.failStreamedRouterReplay(ctx, nil, reason)
 	case state != nil && state.failed != nil:
 		r.failStreamedRouterReplay(ctx, nil, "upstream_error_response")
 	case clean && state.delivered() && r.routerReplayInProgress(ctx):

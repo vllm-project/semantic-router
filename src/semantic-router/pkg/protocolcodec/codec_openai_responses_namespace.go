@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -80,11 +81,28 @@ type responsesNamespaceEncodeWire struct {
 
 // encodeResponsesToolList is the tools array of a Responses request: each
 // tool as it is, or, where the request keeps namespaces, a tool flattened
-// from one back under its namespace with its own name and description.
+// from one back under its namespace with its own name and description. A tool
+// an additional_tools item declared stays in the item when the item reaches
+// the backend, leaving the top-level definition it replaced, if any. One that
+// joins behind a message stands there alone.
 func encodeResponsesToolList(request llmprotocol.Request) []any {
 	tools := make([]any, 0, len(request.Tools)+1)
 	namespaces := make(map[string]int)
+	keepItems, joining := keepsInputToolItems(request), joiningTools(request)
 	for _, tool := range request.Tools {
+		if joining[tool.Name] {
+			continue
+		}
+		if keepItems && tool.InputItem > 0 {
+			if tool.Replaced == nil {
+				continue
+			}
+			tool = *tool.Replaced
+		}
+		if tool.Kind == llmprotocol.ToolKindServer {
+			tools = append(tools, tool.Raw)
+			continue
+		}
 		if !request.KeepToolNamespaces || tool.Namespace == "" {
 			tools = append(tools, encodeResponsesTool(tool))
 			continue
@@ -188,19 +206,31 @@ func projectToolCallNamespaces(source, target llmprotocol.WireFormat, response *
 		return nil
 	}
 	var diagnostics llmprotocol.Diagnostics
-	for _, item := range response.Output {
+	var output []llmprotocol.OutputItem
+	for itemIndex, item := range response.Output {
+		copied := false
 		for index := range item.Content {
 			if item.Content[index].ToolCall == nil || item.Content[index].ToolCall.Namespace == "" {
 				continue
 			}
+			if output == nil {
+				output = slices.Clone(response.Output)
+			}
+			if !copied {
+				output[itemIndex].Content = slices.Clone(item.Content)
+				copied = true
+			}
 			call := *item.Content[index].ToolCall
 			call.Namespace = ""
-			item.Content[index].ToolCall = &call
+			output[itemIndex].Content[index].ToolCall = &call
 			diagnostics = append(diagnostics, llmprotocol.Diagnostic{
 				Source: source, Target: target, Field: "output.namespace",
 				Action: llmprotocol.DiagnosticDropped, Reason: "the client format has no tool namespaces",
 			})
 		}
+	}
+	if output != nil {
+		response.Output = output
 	}
 	return diagnostics
 }

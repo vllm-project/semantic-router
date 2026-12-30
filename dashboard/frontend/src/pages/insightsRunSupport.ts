@@ -1,4 +1,5 @@
 import type { BadgeProps, StatusTone } from '../ui'
+import { formatMinutesSeconds } from '../utils/dateTime'
 import { formatInsightsCost, isInsightsNoCurrency } from '../utils/insightsCost'
 
 import { displaySessionId, sessionParam } from './insightsAgentIdentity'
@@ -11,6 +12,7 @@ import type {
   RunReportedOutcome,
   RunSummary,
 } from './insightsRunTypes'
+import { DEFAULT_SESSION_WINDOW, sessionWindowHolding } from './sessionWindows'
 
 // How a run ended, as a status: only state is colored.
 export const RUN_STATUS_TONES: Record<string, StatusTone> = {
@@ -97,6 +99,28 @@ export function getRunPath(sessionId: string, step?: string) {
   const query = new URLSearchParams({ session: sessionParam(sessionId) })
   if (step) query.set('step', step)
   return `/observe/runs?${query.toString()}`
+}
+
+/** A session's page opened on its routing replay, which starts playing. */
+export function getReplayPath(sessionId: string, step?: string) {
+  const query = new URLSearchParams({ session: sessionParam(sessionId), replay: '1' })
+  if (step) query.set('step', step)
+  return `/observe/runs?${query.toString()}`
+}
+
+/**
+ * A run's session on the Memory page, in the shortest window that lists it;
+ * none for a Router that doesn't name the session there.
+ */
+export function getRoutingMemoryPath(
+  run: Pick<RunSummary, 'routing_memory_ref' | 'ended_at'>,
+  now = Date.now(),
+): string | undefined {
+  if (!run.routing_memory_ref) return undefined
+  const query = new URLSearchParams({ session: run.routing_memory_ref })
+  const window = sessionWindowHolding(run.ended_at, now)
+  if (window !== DEFAULT_SESSION_WINDOW) query.set('range', window)
+  return `/observe/routing-memory?${query.toString()}`
 }
 
 const isCurrency = (currency?: string) =>
@@ -190,8 +214,8 @@ export function formatRunDuration(ms: number): string {
   if (ms < 1_000) return `${Math.round(ms)}ms`
   const seconds = ms / 1_000
   if (seconds < 60) return `${seconds.toFixed(1)}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${Math.round(seconds % 60)}s`
+  const minutes = Math.floor(Math.round(seconds) / 60)
+  if (minutes < 60) return formatMinutesSeconds(seconds)
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 

@@ -1,7 +1,9 @@
 ---
+title: API 与可观测性
+description: 整台 Router 的设置：暴露 Router 的 API、指标、追踪、路由回放和花费预算。
 is_mtpe: false
 translation:
-  source_commit: "89058cbbb57fd9b4aa273d7e18a28140910ba2b3"
+  source_commit: "eddfada667fb2fe53fba98f42c02c596d33e6590"
   source_file: "docs/tutorials/global/api-and-observability.md"
   outdated: false
 ---
@@ -143,7 +145,7 @@ global:
 
 一旦请求进入预算检查，对它的每个回复都会为该请求最紧的预算带上 `x-vsr-budget-remaining` 和 `x-vsr-budget-scope`（`run` 或 `user/<name>`）：提供方的回复、拒绝，以及 Router 自己的回答，例如 Looper 的回答、所有候选都失败的回退链，或它无法读取的回复。非流式回复报告扣除调用成本后的预算，失败调用的回复报告其预留结束后的预算，流报告其预留之后的预算。Looper 的回答还带有 `x-vsr-cost`，即在每次调用都有价格时其所有调用的价格。Replay 记录在 `cost_accounting.budget` 中保存同样的内容，其中 Looper 请求的记录计入其运行的每次调用，每个跳转的记录只计入它自己的调用。被拒绝的请求是一条 `failed` 记录，`terminal_reason` 为 `budget_exceeded`，记在客户端请求的模型下。参见 [Router API 错误](../../api/router.md#routing-errors)。
 
-各 harness 对拒绝的处理方式（使用 Claude Code 2.1.325、Codex 0.166.0 和 Pi 1.5.2 测得）：
+各 harness 对拒绝的处理方式：
 
 | 拒绝 | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
@@ -173,7 +175,30 @@ global:
 
 未指定存储的配置，在其 `redis` 块指定了服务器（`address`、`cluster_addresses` 或 `config_path`）时使用 `redis`，与 `redis` 还是默认值时编写的配置一样；否则使用 `memory`，因此无需其他服务即可使用 Responses API。`vllm-sr serve` 会为其技术栈运行 Redis，并在配置未指定存储时选择它。
 
-`redis` 存储需要 `redis.address`（集群模式下为 `cluster_addresses`）。存储无法启动时，路由器仍会启动，记录 `response_api_store_init_failed`，并对每个 `/v1/responses` 请求返回 503 和错误码 `response_store_unavailable`。设置 `enabled: false` 则完全不提供 Responses API，请求返回 404。
+`redis` 存储需要 `redis.address`（集群模式下为 `cluster_addresses`）。存储无法启动时，路由器仍会启动，记录 `response_api_store_init_failed`，并对每个 `/v1/responses` 请求返回 503 和错误码 `response_store_unavailable`。如果存储已配置，但在路由器加载配置之后一直没有应答，则只有需要它的请求会得到这个结果：要保留的响应（`store` 为 `true` 或未设置）、带有 `previous_response_id` 的请求，以及读取或删除已保留的响应。`store: false` 且自带完整对话的请求（Codex 就是这样发送的）仍会得到服务。启动中的路由器会在 `/ready` 等到存储首次应答；此后它保持就绪，即使在存储不可用时加载了新配置。设置 `enabled: false` 则完全不提供 Responses API，请求返回 404。
+
+保留存储设置不变的配置重载会保留所有已存储的响应（两种后端皆然），因此 `previous_response_id` 链可以跨越重载继续。
+
+#### 加密已存储的 Responses
+
+已存储的响应包含对话文本。若不想让这些文本以明文存放在 Redis 中，可以在写入前对每条响应和会话记录进行加密封装：
+
+```yaml
+global:
+  services:
+    response_api:
+      store_backend: redis
+      encryption:
+        key_env: RESPONSES_ENCRYPTION_KEY
+        previous_key_env: RESPONSES_ENCRYPTION_KEY_PREVIOUS # 可选，轮换期间使用
+```
+
+- 每个字段填写一个环境变量名，该变量保存 32 字节密钥，可用 base64 或 hex 表示（例如 `openssl rand -base64 32`）。密钥本身不会出现在配置、日志或 dashboard 中。
+- 记录使用 AES-256-GCM 加密，并绑定到各自的 Redis 键，复制到其他键的记录无法解开。
+- 开启加密前写入的记录仍可读取，并会在下次写入时被加密，因此开启加密无需迁移。
+- 轮换密钥时，把当前密钥移到 `previous_key_env`，再设置新的 `key_env`；旧记录过期（`ttl_seconds`）后即可删除 `previous_key_env`。
+- 指定的变量未设置或不是 32 字节密钥时，存储会失败（503 `response_store_unavailable`），路由器绝不会退回写入明文记录。
+- 加密只作用于 `store_backend: redis`；内存存储从不离开进程。
 
 ### 可观测性 {#observability}
 
@@ -215,13 +240,13 @@ global:
 | RAG | `rag_retrieval_attempts_total`, `rag_retrieval_latency_seconds`, `rag_cache_hits_total`, `rag_cache_misses_total` |
 | Router Memory | `llm_memory_retrieval_total` （`backend`、`status`）, `llm_memory_retrieval_latency_seconds`, `llm_memory_retrieval_results`, `llm_memory_store_operations_total`, `llm_memory_cache_hits_total`, `llm_memory_cache_misses_total`, `llm_memory_extraction_total` |
 | 会话 | `llm_session_model_transitions_total`, `llm_session_turn_prompt_tokens`, `llm_session_turn_completion_tokens`, `llm_session_turn_cost` |
-| 翻译与请求参数策略 | `llm_translation_lossy_total`（按 `reason`，其中的数量写作 `N`）, `sr_request_params_blocked_total` |
+| 翻译与请求参数策略 | `llm_translation_lossy_total`（按 `reason`，其中的数量写作 `N`）, `llm_thinking_left_out_total`（按 `model` 和 `changed`），见[前文发生变化的 thinking](../../installation/protocol-compatibility#thinking-whose-prefix-changed)和[后端无法读取的加密推理](../../installation/protocol-compatibility#encrypted-reasoning-a-backend-cant-read), `sr_request_params_blocked_total` |
 | 信号 | `llm_signal_extraction_total`, `llm_signal_match_total`, `llm_signal_extraction_latency_seconds` |
 | 配置生命周期 | `llm_config_updates_total` （`source`、`result`、`stage`）, `llm_config_update_duration_seconds`, `llm_config_active_version`, `llm_config_active_info` （`version`、`hash`）, `llm_config_last_rejection_timestamp_seconds` |
 | 远程模型调用 | `llm_remote_connector_requests_total` （按 `operation`、`outcome`）, `llm_remote_connector_request_duration_seconds`, `llm_remote_connector_retries_total` |
 | Recipe 路由 | `llm_entrypoint_requests_total`, `llm_recipe_selections_total`, `llm_routing_stage_duration_seconds` （阶段 `signals`、`decision`、`algorithm`、`prompt_compression`）, `llm_prompt_compression_total` （按 `recipe` 和 `outcome`：`compressed`、`skipped_disabled`、`skipped_min_length`、`skipped_max_tokens`） |
 | 上下文窗口 | `llm_context_window_checks_total` （按 `count`：`exact` 或 `proxy`，以及 `verdict`：`fits`、`in_band` 或 `exceeds`）, `llm_context_window_refusals_total` （按 `count`）, `llm_context_window_margin` （按 `count`）, `llm_context_window_wait_seconds`, `llm_context_window_tokenizer_loaded` （按 `tokenizer`），来自[上下文窗口检查](../../installation/model-configuration#check-prompts-against-the-context-window) |
-| 路由输入 | `llm_routing_input_removed_total` （按 `kind`：`skipped_message`、`stripped_block`），来自 [`global.router.routing_input`](../signal/overview#choose-the-user-text-signals-read) |
+| 路由输入 | `llm_routing_input_removed_total` （按 `kind`：`skipped_message`、`stripped_block`），即[路由文本](../signal/overview#choose-the-user-text-signals-read)略去的内容：智能体 harness 自己的消息，以及 `global.router.routing_input` 指定的内容 |
 | 流式请求体 | `llm_streamed_body_arrival_seconds`, `llm_streamed_body_bytes`, `llm_streamed_body_chunks` （按 `recipe`；仅 STREAMED 和 FULL_DUPLEX_STREAMED 模式） |
 | 投影 | `llm_projection_score` （按配置中的 Recipe 和投影名称） |
 | Trace 导出 | `llm_trace_export_spans_total` （按导出批次结果） |

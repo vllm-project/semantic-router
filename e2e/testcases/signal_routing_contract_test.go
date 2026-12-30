@@ -24,6 +24,13 @@ var signalRoutingContracts = []struct {
 	{profile: "signal-routing", testCase: "fact-check-routing"},
 	{profile: "signal-routing", testCase: "safety-routing"},
 	{profile: "signal-routing", testCase: "systemone-text-state-routing"},
+	{profile: "signal-routing", testCase: "agent-routing"},
+	{profile: "signal-routing", testCase: "domain-scope-routing"},
+	{profile: "signal-routing", testCase: "projection-routing"},
+	{profile: "signal-routing", testCase: "projection-failure-routing"},
+	{profile: "signal-routing", testCase: "projection-partition-routing"},
+	{profile: "authz-rbac", testCase: "authz-routing"},
+	{profile: "authz-rbac", testCase: "authz-header-spoofing"},
 	{profile: "envoy-ai-gateway", testCase: "context-safety-overlap"},
 }
 
