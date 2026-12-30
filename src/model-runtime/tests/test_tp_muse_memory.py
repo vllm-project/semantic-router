@@ -55,10 +55,9 @@ def test_workspace_follows_local_shapes_and_largest_attention_call(local):
 
 def test_row_cast_budget_covers_the_largest_local_product(local):
     ws = local.workspace
-    assert ws.row_cast_bytes(8, 4) == (64 * 48 + 8 * 48) * 4
-    assert ws.row_cast_bytes(8, 8) == (64 * 48 + 8 * (48 + 2 * 64)) * 8
-    wide = replace(ws, adapter_rank=96)
-    assert wide.row_cast_bytes(8, 8) == (96 * 64 + 8 * (48 + 2 * 96)) * 8
+    assert ws.row_cast_bytes(8) == (64 * 48 + 8 * 48) * 4
+    wide = replace(ws, heads=4)
+    assert wide.row_cast_bytes(8) == (64 * 64 + 8 * 64) * 4
 
 
 def _step(data, access):

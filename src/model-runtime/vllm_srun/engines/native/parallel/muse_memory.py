@@ -74,17 +74,10 @@ class MuseWorkspace:
             )
         return area
 
-    def row_cast_bytes(self, tokens: int, element_bytes: int) -> int:
-        """Temporary casts for a row product without native wide output."""
+    def row_cast_bytes(self, tokens: int) -> int:
+        """One FP32 weight and input cast when wide output is unavailable."""
         width = max(self.inner, self.heads * self.dim)
-        weight = self.hidden * width
-        per_token = width
-        if element_bytes > FP32_BYTES:
-            # The CPU verifier also casts A or B and holds both the local
-            # and reduced rows. Only one weight is widened at a time.
-            weight = max(weight, self.adapter_rank * max(width, self.hidden))
-            per_token += 2 * max(self.hidden, self.adapter_rank)
-        return (weight + tokens * per_token) * element_bytes
+        return (self.hidden + tokens) * width * FP32_BYTES
 
     def bytes_for(self, data: MuseInput) -> int:
         """Conservative simultaneous storage, independent of kernel fast paths."""

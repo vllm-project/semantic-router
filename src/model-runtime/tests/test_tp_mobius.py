@@ -1,4 +1,4 @@
-"""End-to-end text checks against a full-width model, including native NPU."""
+"""End-to-end text checks against the unmodified single-device runtime."""
 
 import asyncio
 import os
@@ -100,8 +100,7 @@ def models(request, tmp_path_factory):
     direct = Runtime(config)
     direct.start(background=False)
     try:
-        # Also check the replay request's decoded answer against the original
-        # single-device runtime before installing the CPU arithmetic oracle.
+        # Keep the single-device runtime in its native precision throughout.
         expected = [
             (body, direct.lookup(None).answer_alone("decisions", body))
             for body in (CORE, REPEATED_SPAN)
@@ -126,8 +125,6 @@ def models(request, tmp_path_factory):
         group = Runtime(config, group_bindings={"fixture": factory})
         try:
             group.start(background=False)
-            if not npu:
-                _wide_reference(direct.lookup(None).model.engine_model.backbone)
             yield direct, group
         finally:
             assert not group.stop()
@@ -156,49 +153,18 @@ def test_text_only_image_error_explains_the_execution_mode(models, png_url):
         assert reply["error"]["message"].endswith(reason)
 
 
-class _FullRow(torch.nn.Module):
-    """Independent, unsharded dot product with one final BF16 rounding."""
-
-    def __init__(self, base):
-        super().__init__()
-        assert base.bias is None and base.weight.dtype == torch.bfloat16
-        self.weight = base.weight
-
-    def forward(self, x):
-        return torch.nn.functional.linear(x.double(), self.weight.double()).to(x.dtype)
-
-
-def _wide_reference(backbone):
-    # CPU BF16 kernels can round a full-width dot differently across ISAs.
-    # Give the unsharded CPU oracle the same accumulator precision as Gloo,
-    # without sharing its slicing, route code, summation order or collectives.
-    # Startup above and all NPU checks use the unmodified native runtime.
-    for layer in backbone.layers:
-        for row in (layer.self_attn.o_proj, layer.mlp.down_proj):
-            row.base = _FullRow(row.base)
-            row.factors = {
-                k: (a.double(), b.double(), scale)
-                for k, (a, b, scale) in row.factors.items()
-            }
-
-
-def test_cached_text_replay(models, monkeypatch):
-    direct, group = models
+@pytest.fixture(scope="module")
+def text_replay(models):
+    """Collect all TP paths before any single-device comparison can fail."""
+    _, group = models
     executor = group.lookup(None).binding.executor
     model = executor.frontend
-    original = direct.lookup(None).model
     request = SurfaceRequest("decisions", REPEATED_SPAN, None, False, 0.0)
     items = model.plan_surface("decisions", request).items
     assert len(items) >= 3
-    expected = original.run(original.plan_surface("decisions", request).items)
     batch = BatchInput(items, False, 0, "text", False)
     control_args = SimpleNamespace(nested=False, wrap=lambda f: f)
     whole = executor.run(batch, control_args)
-    _close(whole, expected)
-    monkeypatch.setattr(model, "limit", max(len(item.ids) for item in items))
-    cached = executor.run(batch, control_args)
-    _close(cached, expected)
-    _close(cached, whole)
     control = executor._control
     exchange = control._exchange
     steps, probes = [], []
@@ -219,17 +185,41 @@ def test_cached_text_replay(models, monkeypatch):
             steps.append((spec.access, spec.version))
         return replies
 
-    monkeypatch.setattr(control, "_exchange", inspect)
-    actual = executor.run(batch, control_args)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(model, "limit", max(len(item.ids) for item in items))
+        cached = executor.run(batch, control_args)
+        patch.setattr(control, "_exchange", inspect)
+        replayed = executor.run(batch, control_args)
+    return (
+        {"whole": whole, "cached": cached, "replayed": replayed},
+        steps,
+        probes,
+        executor.memory_stats(),
+    )
+
+
+@pytest.mark.parametrize("mode", ["whole", "cached", "replayed"])
+def test_text_reads_match_native(models, text_replay, mode):
+    direct, _ = models
+    original = direct.lookup(None).model
+    request = SurfaceRequest("decisions", REPEATED_SPAN, None, False, 0.0)
+    expected = original.run(original.plan_surface("decisions", request).items)
+    reads, _, _, _ = text_replay
+    _close(reads[mode], expected, (mode,))
+
+
+def test_cached_text_replay(text_replay):
+    reads, steps, probes, reports = text_replay
     # A replay includes the prefix in its matmuls. Its BF16 roundoff can
     # differ from a cache hit even though the logical rows are identical.
-    _close(actual, cached)
-    _close(actual, expected)
+    _close(reads["cached"], reads["whole"], ("cached", "whole"))
+    _close(reads["replayed"], reads["cached"], ("replayed", "cached"))
+    _close(reads["replayed"], reads["whole"], ("replayed", "whole"))
     assert probes[0] == [(0,) if i == 1 else (1,) for i in range(len(probes[0]))]
     assert probes[-1] == [(1,)] * len(probes[0])
     assert steps[:2] == [(Access.SAVE, 1), (Access.SAVE, 2)]
     assert steps[-1] == (Access.RELEASE, 2)
-    assert all(not report.live_kv_bytes for report in executor.memory_stats())
+    assert all(not report.live_kv_bytes for report in reports)
 
 
 def test_overflow_does_not_dispatch_or_retire_the_group(models, monkeypatch):

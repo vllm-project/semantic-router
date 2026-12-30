@@ -60,18 +60,13 @@ class MuseForward:
         model = shard.model
         self.workspace = MuseWorkspace.from_plan(model.config, shard.plan)
         self.dtype = model.embed_tokens.weight.dtype
-        self.row_cast_size = 0
+        self.cast_rows = False
         if self.dtype == torch.bfloat16:
-            device = shard.device.device
-            native = supports_wide_mm(device)
-            # The CPU/Gloo verifier needs extra guard bits. Otherwise the
-            # reduction tree can flip a BF16 rounding decision before readout.
-            dtype = torch.float64 if device.type == "cpu" else torch.float32
-            if not native:
-                self.row_cast_size = dtype.itemsize
+            native = supports_wide_mm(shard.device.device)
+            self.cast_rows = not native
             for layer in model.modules():
                 if isinstance(layer, RowParallelLinear):
-                    layer.sum_dtype = dtype
+                    layer.fp32_sum = True
                     layer.wide_mm = native
         self.kv_bytes = kv_bytes(
             layers=len(model.layers),
@@ -193,10 +188,8 @@ class MuseForward:
         # The eager attention and routed FP32 products use the same worst-case
         # workspace as the verifier. Only persistent state uses the actual dtype.
         estimate = self.workspace.bytes_for(data)
-        if self.row_cast_size:
-            estimate += self.workspace.row_cast_bytes(
-                data.token_count, self.row_cast_size
-            )
+        if self.cast_rows:
+            estimate += self.workspace.row_cast_bytes(data.token_count)
         rows = sum(map(len, packed.offsets))
         if self.output:
             if not kept:
