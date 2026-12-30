@@ -476,9 +476,11 @@ class MobiusFamily(ModelFamily):
             )
         approximate_accelerators = {"rocm"}
         npu_override = os.environ.get(_NPU_APPROXIMATE_ENV, "").strip().lower()
+        # Default npu:ascend910b consent covers only the measured unquantized BF16 text-only
+        # configuration (reads_images=False); vision-enabled and quantized packages require opt-in.
         if base.name == "muse_glimmer" and (
-            (quantized is None and npu_override not in _FALSY)
-            or (quantized is not None and npu_override in _TRUTHY)
+            (quantized is None and not reads_images and npu_override not in _FALSY)
+            or npu_override in _TRUTHY
         ):
             approximate_accelerators.add("npu:ascend910b")
         unloaded = (

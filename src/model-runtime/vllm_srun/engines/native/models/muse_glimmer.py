@@ -861,7 +861,7 @@ class MuseGlimmerBackbone(nn.Module):
         return Context(held[0], held[1], start)
 
     def tiled(self, x: torch.Tensor) -> Callable[..., torch.Tensor] | None:
-        """The device's branch-attention kernel where registered and this model's scores fit it."""
+        """The device's branch-attention kernel where registered and this model's scores and shape fit it."""
         kernels = self.kernels
         name = "branch_attention"
         if (
@@ -872,6 +872,12 @@ class MuseGlimmerBackbone(nn.Module):
         ):
             return None
         kernel: Callable[..., torch.Tensor] = kernels(name)
+        attn = cast(Layer, self.layers[0]).self_attn
+        supports_shape = getattr(kernel, "supports_shape", None)
+        if supports_shape is not None and not supports_shape(
+            self.head_dim, attn.heads, attn.kv_heads
+        ):
+            return None
         # A normed query times a normed key, scaled: at most qk_scale * d / sqrt(d).
         largest = float(self.config["qk_scale_factor"]) * self.head_dim**0.5
         return kernel if kernel.fits(largest) else None  # type: ignore[attr-defined]
@@ -940,14 +946,29 @@ class MuseGlimmerBackbone(nn.Module):
                 if planner is not None
                 else TiledAttention(kernel, branches, self.window, queries)
             )
+            can_prune = getattr(attention, "can_prune_last", None)
+            if (
+                pruned is not None
+                and can_prune is not None
+                and not can_prune(cast(Layer, self.layers[-1]).self_attn.sliding)
+            ):
+                pruned = None
+                disable = getattr(attention, "disable_last_pruning", None)
+                if disable is not None:
+                    disable()
         elif WINDOWED and x.is_cuda and x.dtype in (torch.bfloat16, torch.float16):
             attention = PackedAttention(branches, self.window)
         else:
             attention = SegmentAttention(branches)
         fused = self.kernels if self.fuses(x) else None
+        # Standalone non-CUDA accelerator kernels (for example Ascend NPU centered_rmsnorm/head_prep).
+        # CUDA/ROCm fused Triton kernels stay gated strictly by self.fuses(x).
         step_kernels = (
             self.kernels
-            if fused is None and self.kernels is not None and x.dtype == torch.bfloat16
+            if fused is None
+            and self.kernels is not None
+            and x.device.type not in ("cpu", "cuda")
+            and x.dtype == torch.bfloat16
             else None
         )
         sandwich = fused is not None and fused.has("norm_add_rmsnorm")

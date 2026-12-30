@@ -39,6 +39,11 @@ import torch
 from ..engines.native.models.branch import CAUSAL, PREFIX_BIDIR, Branches
 
 MEASURED = frozenset({"ascend910b"})
+# Ascend A2 TND FIA supports standard attention head widths up to 512 and at most 4,096 sequences.
+SUPPORTED_HEAD_DIMS = frozenset({64, 128, 192, 256, 512})
+_MAX_FIA_SEQS = 4096
+_MAX_PRUNED_KV_RATIO = 4
+_MIN_PRUNED_KV_BUDGET = 65536
 
 _CACHE: dict[str, str | None] = {}
 _MASK_CACHE: dict[tuple[str, int | None], torch.Tensor] = {}
@@ -75,6 +80,16 @@ def fits(largest_score: float) -> bool:
     """FIA uses running-maximum online softmax, so any finite score scale fits."""
     del largest_score
     return True
+
+
+def supports_shape(head_dim: int, heads: int, kv_heads: int) -> bool:
+    """Whether Ascend A2 FIA TND supports this attention geometry."""
+    return (
+        head_dim in SUPPORTED_HEAD_DIMS
+        and kv_heads > 0
+        and heads >= kv_heads
+        and heads % kv_heads == 0
+    )
 
 
 def _causal_mask(device: torch.device) -> torch.Tensor:
@@ -349,18 +364,104 @@ class NpuBranchAttention:
                         ("long_direct", q_idx, kv_idx, cu_q, cu_k, window - 1)
                     )
 
-        self.last_full_plan: (
-            tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]] | None
-        ) = None
-        self.last_sliding_plan: (
-            tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]] | None
-        ) = None
-        if read is not None:
-            self.last_full_plan = self._build_last_plan(branches, read, sliding=False)
-            if window is not None:
-                self.last_sliding_plan = self._build_last_plan(
-                    branches, read, sliding=True
+        self._branches = branches
+        self._read: list[int] | None = list(read) if read is not None else None
+        self._total_tokens = self.split + (
+            branches.cu_blocks_host[-1] if branches.cu_blocks_host else 0
+        )
+        self._last_plans: dict[
+            bool, tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]
+        ] = {}
+
+    def disable_last_pruning(self) -> None:
+        """Clear last-layer pruning so the last layer runs unpruned attention and slices outputs."""
+        self._read = None
+        self._last_plans.clear()
+
+    def can_prune_last(self, sliding: bool) -> bool:
+        """Whether pruning the last layer to ``self._read`` stays within FIA sequence and KV limits."""
+        if self._read is None:
+            return False
+        if sliding and self.window is None:
+            return False
+        kv_budget = max(
+            _MIN_PRUNED_KV_BUDGET, _MAX_PRUNED_KV_RATIO * max(1, self._total_tokens)
+        )
+        cu_states = self._branches.cu_states_host
+        cu_blocks = self._branches.cu_blocks_host
+        state_reads_by_slot: dict[int, list[int]] = {}
+        block_reads_by_owner: dict[int, list[tuple[int, int, int]]] = {}
+        for row in self._read:
+            if row < self.split:
+                slot = bisect.bisect_right(cu_states, row) - 1
+                state_reads_by_slot.setdefault(slot, []).append(row - cu_states[slot])
+            else:
+                rel = row - self.split
+                blk = bisect.bisect_right(cu_blocks, rel) - 1
+                owner = self._branches.owners[blk]
+                b_start = self.split + cu_blocks[blk]
+                b_end = self.split + cu_blocks[blk + 1]
+                block_reads_by_owner.setdefault(owner, []).append(
+                    (b_start, b_end, row - b_start)
                 )
+
+        gathered_kv = 0
+        if state_reads_by_slot and (sliding or not self.bidirectional):
+            state_seqs = sum(len(entries) for entries in state_reads_by_slot.values())
+            if state_seqs > _MAX_FIA_SEQS:
+                return False
+            for entries in state_reads_by_slot.values():
+                for local_pos in entries:
+                    lo = (
+                        max(0, local_pos - self.window + 1)
+                        if (sliding and self.window is not None)
+                        else 0
+                    )
+                    gathered_kv += local_pos + 1 - lo
+                    if gathered_kv > kv_budget:
+                        return False
+
+        for owner, block_entries in block_reads_by_owner.items():
+            if len(block_entries) > _MAX_FIA_SEQS:
+                return False
+            sk = self._branches.state_keys(owner)
+            state_len = sk.stop - sk.start
+            if not sliding:
+                common_len = state_len
+                r_s_list = [state_len] * len(block_entries)
+            else:
+                assert self.window is not None
+                r_s_list = [
+                    max(0, min(state_len, self.window - 1 - offset))
+                    for _, _, offset in block_entries
+                ]
+                common_len = min(r_s_list)
+            for (b_start, b_end, offset), r_s in zip(
+                block_entries, r_s_list, strict=True
+            ):
+                if r_s > common_len:
+                    gathered_kv += r_s - common_len
+                if not sliding and self.bidirectional:
+                    gathered_kv += b_end - b_start
+                elif not sliding:
+                    gathered_kv += offset + 1
+                else:
+                    assert self.window is not None
+                    gathered_kv += min(offset + 1, self.window)
+                if gathered_kv > kv_budget:
+                    return False
+
+        return True
+
+    def _get_last_plan(
+        self, sliding: bool
+    ) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+        plan = self._last_plans.get(sliding)
+        if plan is None:
+            assert self._read is not None
+            plan = self._build_last_plan(self._branches, self._read, sliding=sliding)
+            self._last_plans[sliding] = plan
+        return plan
 
     def _build_last_plan(
         self, branches: Branches, read: Sequence[int], *, sliding: bool
@@ -614,9 +715,8 @@ class NpuBranchAttention:
         last: bool = False,
     ) -> torch.Tensor:
         scale, heads, kv_heads = attn.scaling, attn.heads, attn.kv_heads
-        if last:
-            plan = self.last_sliding_plan if attn.sliding else self.last_full_plan
-            assert plan is not None
+        if last and self._read is not None:
+            plan = self._get_last_plan(attn.sliding)
             return self._run_last(plan, q, k, v, heads, kv_heads, scale)
 
         out = torch.empty_like(q)
@@ -817,3 +917,4 @@ def branch_attention(
 
 branch_attention.planner = NpuBranchAttention  # type: ignore[attr-defined]
 branch_attention.fits = fits  # type: ignore[attr-defined]
+branch_attention.supports_shape = supports_shape  # type: ignore[attr-defined]

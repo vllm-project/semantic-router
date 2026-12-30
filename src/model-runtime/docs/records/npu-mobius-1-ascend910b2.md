@@ -4,12 +4,15 @@
 text backbone + 4 text extension packages) runs on one 64 GB Ascend 910B2 NPU
 (`--device npu`) with zero-copy shared-state FIA branch attention and fused
 Gemma RMSNorm / QK-norm-RoPE head preparation. On real weights, the Ascend
-910B2 approximate kernels deliver **1.7–2.9×** faster request latency and
-throughput (**99.9 questions/s** at 1,024 questions with flat **54.1 GiB** peak
-HBM), **100.0% decision agreement** against the exact NPU reference across core
-questions, identical extension outputs and character spans across `verify`,
-`extract`, `relation`, and `span`, and golden answers matching `rocm:gfx942`
-within `0.0022`.
+910B2 approximate kernels deliver **1.15–2.92×** faster request latency and
+throughput (**1.7–2.0×** on short core requests, **1.15–1.40×** on long-state
+and multi-extension requests, and up to **2.92×** on high-fanout shared-state
+batches, reaching **100.0 questions/s** at 1,024 questions with flat **54.1 GiB**
+peak HBM), **100.0% decision agreement** against the exact NPU reference across
+core questions, 100% matching extension labels, extracted values/texts/offsets,
+and character spans across `verify`, `extract`, `relation`, and `span` (with
+max numeric probability drift `0.0214`), and golden answers matching
+`rocm:gfx942` within `0.0023` (max `0.002226`).
 
 - **Date:** 2026-12-27.
 - **Hardware:** one Ascend 910B2 (`soc_version`: `ascend910b`, 60.96 GiB usable
@@ -44,26 +47,29 @@ within `0.0022`.
    `torch_npu.npu_rms_norm` (cached unit weights) + `torch_npu.npu_rotary_mul`
    for Q/K norm and RoPE.
 3. **NPU placement, kept-context memory, and cache management**
-   (`plugins/base.py`, `runtime.py`, `families/mobius/family.py`,
-   `engines/native/contexts.py`, `engines/native/engine.py`,
-   `scheduler/calibration.py`):
+   (`plugins/base.py`, `torch_accelerator.py`, `runtime.py`,
+   `families/mobius/family.py`, `engines/native/contexts.py`,
+   `engines/native/engine.py`, `scheduler/calibration.py`):
    - `ModelSpec.unloaded_parameters` subtracts the skipped 1.92B vision tower
      from the placement estimate (`60.26 GiB -> 56.32 GiB`), allowing
      `--device npu` to place `vllm-sr/mobius-1` cleanly within 60.59 GiB free
      HBM on a single 910B2.
    - `contexts.byte_limit`, `calibration.gpu_memory`, `engine._empty_cache`, and
-     `runtime.release_device_cache` dispatch through `torch.accelerator` and
-     fall back to `torch.<device>` on older PyTorch releases or backends whose
-     allocator is not yet a `c10::DeviceAllocator` (such as `torch_npu` on
-     PyTorch 2.10); `MuseGlimmerBackbone.tiled` only excludes CPU tensors.
+     `runtime.release_device_cache` share `vllm_srun/torch_accelerator.py`,
+     dispatching through `torch.accelerator` and falling back to
+     `torch.<device>` only on recognized unsupported-allocator errors (such as
+     `torch_npu` on PyTorch 2.10 or MPS on PyTorch 2.11) while propagating
+     genuine device faults and OOMs; `MuseGlimmerBackbone.tiled` checks
+     per-kernel shape eligibility (`supports_shape`) and excludes CPU tensors.
 4. **Golden answers and default consent** (`registry/golden_answers_mobius.json`,
    `families/mobius/bases.py`, `families/mobius/family.py`): recorded
    `npu:Ascend910B2` golden answers via `tools/golden_answers.py`. Unquantized
-   BF16 `muse_glimmer` packages consent to `branch_attention`,
-   `centered_rmsnorm`, and `head_prep` on `npu:ascend910b` by default
-   (`qwen3_5` / MOBIUS-1 Flash and quantized packages stay off unless
-   explicitly opted in; `NPU_MOBIUS_APPROXIMATE=0` or `--batch-invariant`
-   forces the exact reference path).
+   BF16 text-only (`not reads_images`) `muse_glimmer` packages consent to
+   `branch_attention`, `centered_rmsnorm`, and `head_prep` on `npu:ascend910b`
+   by default (vision-enabled packages, `qwen3_5` / MOBIUS-1 Flash, and
+   quantized packages stay off unless explicitly opted in;
+   `NPU_MOBIUS_APPROXIMATE=0` or `--batch-invariant` forces the exact reference
+   path).
 
 ## Memory footprint on 1× Ascend 910B2
 
@@ -161,10 +167,12 @@ default Ascend 910B kernels (`torch-npu-fia` + `torch-npu-fused`):
 | 512 | 25,395 | 13,907.0 ms (36.8 q/s) | **5,162.1 ms (99.2 q/s)** | **2.69×** | 54.11 GiB |
 | 1,024 | 48,050 | 26,343.4 ms (38.9 q/s) | **10,244.5 ms (100.0 q/s)** | **2.57×** | 54.11 GiB |
 
-Note: requests with more than `LISTED_QUESTIONS` (128) omit the question list
-from the state header, so `N=128` (`context_split`, ~1,800-token state) runs
-faster than `N=64` (listed header pushing the state past the 2,048-token
-sliding window).
+Note: at `N=128`, although `128 <= LISTED_QUESTIONS`, prepending the 128-item
+question list exceeds the single-request token limit (`_fits(whole)` is
+`False` in `families/mobius/family.py`), so the family omits the question list
+and keeps the ~1,800-token state within the 2,048-token sliding window. At
+`N=64`, the listed request still fits and pushes the state past 2,048 tokens,
+so `N=128` (`context_split`) runs faster than `N=64`.
 
 ## Ascend 950DT compatibility
 
@@ -201,9 +209,9 @@ Verified compatibility of the same branch on a single Ascend 950DT card
   PyTorch >= 2.12 (`torch.nn.functional.interpolate(..., mode="lanczos")`), so
   images, PDF pages, videos, `box`, and `track` stay disabled on PyTorch 2.10
   and return the documented unsupported reasons.
-- **FP8 / INT4 quantized MOBIUS packages** remain unmeasured on Ascend 910B2
-  and keep `npu:ascend910b` approximate kernels off unless opted in with
-  `NPU_MOBIUS_APPROXIMATE=1`.
+- **Vision-enabled and FP8 / INT4 quantized MOBIUS packages** remain unmeasured
+  on Ascend 910B2 and keep `npu:ascend910b` approximate kernels off unless
+  opted in with `NPU_MOBIUS_APPROXIMATE=1`.
 - **FRACTAL_NZ (`allow_internal_format=True`)** was benchmarked on 52-layer
   26.5B shapes and rejected: casting all 416 linears reserved +2.2 GiB HBM
   (`52.15 -> 54.35 GiB`) with no throughput gain (`465.7 -> 476.0 ms` at

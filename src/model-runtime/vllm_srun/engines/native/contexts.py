@@ -15,6 +15,8 @@ from typing import Generic, Protocol, TypeVar
 
 import torch
 
+from ...torch_accelerator import available_memory
+
 GIB = 1 << 30
 # The most device memory kept states take, and the share of what is free when the first one is kept.
 MAX_BYTES = 8 * GIB
@@ -23,41 +25,10 @@ FREE_SHARE = 0.25
 
 def byte_limit(device: torch.device) -> int:
     """How many bytes of kept states ``device`` holds: a quarter of its free memory, at most ``MAX_BYTES``."""
-    if device.type == "cpu":
+    available = available_memory(device)
+    if available is None:
         return MAX_BYTES // 8
-    mod = getattr(torch, device.type, None)
-    has_mod = mod is not None and all(
-        hasattr(mod, name)
-        for name in ("mem_get_info", "memory_reserved", "memory_allocated")
-    )
-    acc = getattr(torch, "accelerator", None)
-    if (
-        acc is not None
-        and acc.is_available()
-        and (current := acc.current_accelerator()) is not None
-        and current.type == device.type
-        and all(
-            hasattr(acc, name)
-            for name in ("get_memory_info", "memory_reserved", "memory_allocated")
-        )
-    ):
-        try:
-            free, _ = acc.get_memory_info(device)
-            cached = acc.memory_reserved(device) - acc.memory_allocated(device)
-            return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
-        except NotImplementedError:
-            pass
-        except RuntimeError:
-            # Backends whose allocator does not yet inherit from c10::DeviceAllocator
-            # (e.g. torch_npu on PyTorch 2.10) fail in torch.accelerator memory hooks;
-            # fall back to torch.<device> when present.
-            if not has_mod:
-                raise
-    if has_mod and mod is not None:
-        free, _ = mod.mem_get_info(device)
-        cached = mod.memory_reserved(device) - mod.memory_allocated(device)
-        return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
-    return MAX_BYTES // 8
+    return min(MAX_BYTES, int(FREE_SHARE * available))
 
 
 class Held(Protocol):

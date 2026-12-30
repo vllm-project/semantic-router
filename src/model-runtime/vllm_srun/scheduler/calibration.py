@@ -249,62 +249,6 @@ def gpu_memory(
     torch_device: Any,
 ) -> Callable[[], tuple[int, Callable[[], int | None]]] | None:
     """``calibrate``'s memory probe for an accelerator device, or None for CPU / unsupported devices."""
-    import torch
+    from ..torch_accelerator import memory_probe
 
-    if torch_device.type == "cpu":
-        return None
-    common_methods = (
-        "memory_allocated",
-        "memory_reserved",
-        "max_memory_allocated",
-        "reset_peak_memory_stats",
-        "synchronize",
-    )
-    mod = getattr(torch, torch_device.type, None)
-    has_mod = (
-        mod is not None
-        and hasattr(mod, "mem_get_info")
-        and all(hasattr(mod, name) for name in common_methods)
-    )
-    acc = getattr(torch, "accelerator", None)
-    use_acc = (
-        acc is not None
-        and acc.is_available()
-        and (current := acc.current_accelerator()) is not None
-        and current.type == torch_device.type
-        and hasattr(acc, "get_memory_info")
-        and all(hasattr(acc, name) for name in common_methods)
-    )
-    if use_acc and acc is not None:
-        try:
-            acc.get_memory_info(torch_device)
-            acc.memory_allocated(torch_device)
-            acc.memory_reserved(torch_device)
-            acc.max_memory_allocated(torch_device)
-        except NotImplementedError:
-            use_acc = False
-        except RuntimeError:
-            if not has_mod:
-                raise
-            use_acc = False
-    if not use_acc and not has_mod:
-        return None
-    backend: Any = acc if use_acc else mod
-    get_mem: Callable[[Any], tuple[int, int]] = (
-        backend.get_memory_info if use_acc else backend.mem_get_info
-    )
-
-    def take() -> tuple[int, Callable[[], int | None]]:
-        backend.synchronize(torch_device)
-        free, _ = get_mem(torch_device)
-        allocated = int(backend.memory_allocated(torch_device))
-        cached = int(backend.memory_reserved(torch_device)) - allocated
-        backend.reset_peak_memory_stats(torch_device)
-
-        def peak() -> int | None:
-            backend.synchronize(torch_device)
-            return int(backend.max_memory_allocated(torch_device)) - allocated
-
-        return int(free) + cached, peak
-
-    return take
+    return memory_probe(torch_device)

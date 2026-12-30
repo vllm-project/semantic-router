@@ -209,28 +209,9 @@ def freeze_heap() -> None:
 
 def release_device_cache() -> None:
     """Hand a failed attempt's cached accelerator blocks back to the driver, whose free memory the next placement reads."""
-    import torch
+    from .torch_accelerator import empty_cache
 
-    # Check torch.cuda first for PyTorch < 2.7 and tests that stub torch.cuda directly.
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-        return
-    acc = getattr(torch, "accelerator", None)
-    if acc is not None and acc.is_available():
-        current = acc.current_accelerator()
-        mod = getattr(torch, current.type, None) if current is not None else None
-        has_mod = mod is not None and hasattr(mod, "empty_cache")
-        if hasattr(acc, "empty_cache"):
-            try:
-                acc.empty_cache()
-                return
-            except NotImplementedError:
-                pass
-            except RuntimeError:
-                if not has_mod:
-                    raise
-        if has_mod and mod is not None:
-            mod.empty_cache()
+    empty_cache()
 
 
 __all__ = [

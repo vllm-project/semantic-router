@@ -2332,28 +2332,9 @@ class NativeEngineModel(EngineModel):
 
 
 def _empty_cache(device: torch.device) -> None:
-    if device.type == "cpu":
-        return
-    mod = getattr(torch, device.type, None)
-    has_mod = mod is not None and hasattr(mod, "empty_cache")
-    acc = getattr(torch, "accelerator", None)
-    if (
-        acc is not None
-        and acc.is_available()
-        and (current := acc.current_accelerator()) is not None
-        and current.type == device.type
-        and hasattr(acc, "empty_cache")
-    ):
-        try:
-            acc.empty_cache()
-            return
-        except NotImplementedError:
-            pass
-        except RuntimeError:
-            if not has_mod:
-                raise
-    if has_mod and mod is not None:
-        mod.empty_cache()
+    from ...torch_accelerator import empty_cache
+
+    empty_cache(device)
 
 
 def _forward_branches(
