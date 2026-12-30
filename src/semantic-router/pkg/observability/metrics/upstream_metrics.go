@@ -112,6 +112,18 @@ var (
 		[]string{"cluster", "endpoint", "outcome"},
 	)
 
+	// UpstreamLoadAwarePicksTotal counts load-aware endpoint picks by how they
+	// were made: from telemetry, or the fallback reason (fallback_stale,
+	// fallback_missing_metric, fallback_no_engine, fallback_unhealthy,
+	// fallback_disabled).
+	UpstreamLoadAwarePicksTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "llm_upstream_load_aware_picks_total",
+			Help: "Load-aware endpoint picks by cluster and outcome (telemetry or the fallback reason)",
+		},
+		[]string{"cluster", "outcome"},
+	)
+
 	// UpstreamOverflowTotal counts requests a circuit breaker rejected, by
 	// the limit reached (max_requests, max_pending_requests, max_retries).
 	UpstreamOverflowTotal = promauto.NewCounterVec(
@@ -198,7 +210,7 @@ var upstreamVecs = []interface {
 	UpstreamRequestsTotal, UpstreamRetriesTotal, UpstreamAttemptsTotal, UpstreamAttemptDuration,
 	UpstreamActiveRequests, UpstreamStreamsTotal,
 	UpstreamEndpointHealthy, UpstreamClusterPanic, UpstreamEjectionsTotal, UpstreamHealthChecksTotal,
-	UpstreamOverflowTotal,
+	UpstreamOverflowTotal, UpstreamLoadAwarePicksTotal,
 }
 
 func deleteUpstreamSeries(labels prometheus.Labels) {
@@ -217,4 +229,9 @@ func DeleteUpstreamEndpoint(cluster, endpoint string) {
 // longer exists, so removed aliases do not linger on dashboards.
 func DeleteUpstreamCluster(cluster string) {
 	deleteUpstreamSeries(prometheus.Labels{"cluster": labelOrUnknown(cluster)})
+}
+
+// RecordUpstreamLoadAwarePick records how one load-aware pick was made.
+func RecordUpstreamLoadAwarePick(cluster, outcome string) {
+	UpstreamLoadAwarePicksTotal.WithLabelValues(labelOrUnknown(cluster), labelOrUnknown(outcome)).Inc()
 }
