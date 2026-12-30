@@ -89,33 +89,28 @@ type anthropicContentWire struct {
 	signed bool
 }
 
-func (wire anthropicContentWire) MarshalJSON() ([]byte, error) {
+func (wire anthropicContentWire) MarshalJSON() ([]byte, error) { return wire.AppendJSON(nil) }
+
+func (wire anthropicContentWire) AppendJSON(out []byte) ([]byte, error) {
 	if wire.raw != nil {
-		return wire.raw, nil
+		return appendRawJSON(out, wire.raw)
 	}
-	type wireAlias anthropicContentWire
-	body, err := json.Marshal(wireAlias(wire))
-	if err != nil {
-		return nil, err
-	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
-		return nil, err
-	}
+	var always []string
 	switch wire.Type {
 	case "text":
-		object["text"], _ = json.Marshal(wire.Text)
+		always = []string{"text"}
 	case "thinking":
-		object["thinking"], _ = json.Marshal(wire.Thinking)
+		always = []string{"thinking"}
 		if wire.signed {
-			object["signature"], _ = json.Marshal(wire.Signature)
+			always = append(always, "signature")
 		}
 	case "redacted_thinking":
 		// data is required by Messages; omitempty alone would drop an empty
 		// payload and emit a block the API would reject.
-		object["data"], _ = json.Marshal(wire.Data)
+		always = []string{"data"}
 	}
-	return json.Marshal(object)
+	type wireAlias anthropicContentWire
+	return wirejson.AppendSorted(out, wireAlias(wire), always...)
 }
 
 type anthropicMediaSourceWire struct {

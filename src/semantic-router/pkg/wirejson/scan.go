@@ -1,5 +1,5 @@
-// Package wirejson reads the JSON of model requests with the results of encoding/json, in
-// a fraction of its time.
+// Package wirejson reads and writes the JSON of model requests with the results of
+// encoding/json, in a fraction of its time.
 //
 // An agent sends its whole conversation with every step, and most of it is long strings.
 // encoding/json reads those byte by byte, and once more at each level that a codec takes
