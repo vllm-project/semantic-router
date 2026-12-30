@@ -36,6 +36,18 @@ describe('findDslBlockHeaders', () => {
     expect(findDslBlockHeaders(source).map((header) => header.name)).toEqual(['k', 'c'])
   })
 
+  it('does not read a type or name in a header as another keyword', () => {
+    const source =
+      'PLUGIN ROUTE system_prompt {\n}\nPLUGIN MODEL cache {\n}\nROUTE system_prompt {\n}\n'
+    expect(
+      findDslBlockHeaders(source).map(({ keyword, subType, name }) => [keyword, subType, name]),
+    ).toEqual([
+      ['PLUGIN', 'system_prompt', 'ROUTE'],
+      ['PLUGIN', 'cache', 'MODEL'],
+      ['ROUTE', null, 'system_prompt'],
+    ])
+  })
+
   it('needs a whole keyword token', () => {
     expect(findDslBlockHeaders('ROUTES r {\n}\nX.ROUTE r {\n}\n')).toEqual([])
   })
@@ -47,6 +59,10 @@ describe('findDslBlockHeaders', () => {
     ['"\\303\\251"', 'é'],
     ['"tab\\there"', 'tab\there'],
     ['"q\\"uote"', 'q"uote'],
+    ['"\\ufeffoffice"', '\ufeffoffice'],
+    ['"\ufeffoffice"', '\ufeffoffice'],
+    // The compiler's JSON has U+FFFD for a byte that is not UTF-8.
+    ['"\\xff"', '\ufffd'],
     // Where Go's strconv.Unquote fails, the parser takes the text between the quotes.
     ['"bad\\q"', 'bad\\q'],
     ['"half\\ud800"', 'half\\ud800'],

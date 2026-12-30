@@ -114,7 +114,8 @@ function goUnquote(literal: string): string | null {
     }
     return null
   }
-  return new TextDecoder().decode(new Uint8Array(bytes))
+  // Go keeps a leading U+FEFF, which TextDecoder removes by default.
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(bytes))
 }
 
 /** A header name token's value: an identifier as written, a string as the parser unquotes it. */
@@ -188,7 +189,11 @@ export function findDslBlockHeaders(src: string): DslBlockHeader[] {
     else if (token.text === '}') depth = Math.max(0, depth - 1)
     else if (depth === 0 && token.kind === 'ident' && BLOCK_KEYWORDS.has(token.text)) {
       const header = readHeader(tokens, index)
-      if (header) headers.push(header)
+      if (header) {
+        headers.push(header)
+        // Go on at the header's brace: its type or name can be spelled like a keyword.
+        while (tokens[index + 1].start < header.brace) index++
+      }
     }
   }
   return headers

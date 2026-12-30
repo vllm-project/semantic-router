@@ -98,3 +98,48 @@ describe('finding the other block headers', () => {
     expect(saved).toContain('PRIORITY 777')
   })
 })
+
+describe('blocks whose headers are easy to confuse', () => {
+  const plugin = 'PLUGIN ROUTE system_prompt {\n  content: "hello"\n}\n'
+  const named = (source: string) => source.replace('ROUTE r', 'ROUTE system_prompt')
+
+  it('saves ROUTE system_prompt, not PLUGIN ROUTE system_prompt', () => {
+    expect(edit(`${plugin}\n${named(route)}`, 'system_prompt')).toBe(
+      `${plugin}\n${named(savedRoute)}`,
+    )
+  })
+  it('deletes ROUTE system_prompt, not PLUGIN ROUTE system_prompt', () => {
+    expect(deleteRoute(`${plugin}\n${named(route)}`, 'system_prompt')).toBe(`${plugin}\n`)
+  })
+  it('saves MODEL cache, not PLUGIN MODEL cache', () => {
+    const cache = 'PLUGIN MODEL cache {\n  enabled: true\n}\n'
+    expect(updateModel(`${cache}MODEL cache {\n  x: 1\n}\n`, 'cache', { x: 2 })).toBe(
+      `${cache}MODEL cache {\n  x: 2\n}\n`,
+    )
+  })
+
+  const recipe = (name: string, body: string) =>
+    `RECIPE ${name} {\n${body.replace(/^(?=.)/gm, '  ')}}\n`
+  describe.each([
+    ['escaped', '"\\ufeffoffice"'],
+    ['unescaped', '"\ufeffoffice"'],
+  ])('recipe office below one whose name has an %s leading U+FEFF', (_, bomOffice) => {
+    const source = recipe(bomOffice, route) + recipe('office', route)
+
+    it.each([
+      ['second', 'office', recipe(bomOffice, route), recipe('office', savedRoute)],
+      ['first', '\ufeffoffice', recipe(bomOffice, savedRoute), recipe('office', route)],
+    ])('saves the route of the %s recipe only', (_, name, first, second) => {
+      expect(edit(source, 'r', name)).toBe(first + second)
+    })
+    it.each([
+      ['second', 'office', recipe(bomOffice, route), 'RECIPE office {\n\n}\n'],
+      ['first', '\ufeffoffice', `RECIPE ${bomOffice} {\n\n}\n`, recipe('office', route)],
+    ])('deletes the route of the %s recipe only', (_, name, first, second) => {
+      const deleted = mutateBuilderRecipeSource(source, name, (program) =>
+        deleteRoute(program, 'r'),
+      )
+      expect(deleted).toBe(first + second)
+    })
+  })
+})
