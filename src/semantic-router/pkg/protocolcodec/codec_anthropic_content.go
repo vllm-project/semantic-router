@@ -620,8 +620,8 @@ func encodeAnthropicBaseRequest(request llmprotocol.Request) (anthropicRequestWi
 		wire.MaxTokens = llmprotocol.Int64(*request.Sampling.MaxOutputTokens)
 	}
 	switch request.ReasoningMode {
-	case llmprotocol.ReasoningModeDisabled:
-		wire.Thinking = &anthropicThinkingWire{Type: "disabled"}
+	case llmprotocol.ReasoningModeDisabled, llmprotocol.ReasoningModeBetweenTools:
+		wire.Thinking = &anthropicThinkingWire{Type: string(request.ReasoningMode)}
 	case llmprotocol.ReasoningModeAdaptive:
 		wire.Thinking = &anthropicThinkingWire{Type: "adaptive", Display: request.ReasoningDisplay}
 	case llmprotocol.ReasoningModeEnabled:

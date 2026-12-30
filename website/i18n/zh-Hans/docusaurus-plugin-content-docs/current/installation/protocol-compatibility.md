@@ -264,6 +264,7 @@ Messages 客户端经由 `anthropic` 后端流式读取推理时，仍按后端�
 | Messages 控制 | 结果 |
 | --- | --- |
 | `thinking.type: adaptive` | 应用后端模型的默认推理行为；保留 `output_config.effort`。 |
+| `thinking.type: between_tools` | 与 `adaptive` 相同。只有 Claude Sonnet 5.5 有这一类型。请求保留客户端推理设置的 Messages 后端会原样收到它，其他 Claude 模型会拒绝它。 |
 | `thinking.display: omitted` | 从翻译后的响应中移除推理内容，包括流式输出。输出上限被推理用尽的回答会以没有内容块和 `max_tokens` 停止原因返回，无论非流式还是流式。 |
 | `thinking.display: summarized` 或 `updates`（Claude Code 会发送这些值） | Router [向 Responses 后端请求摘要](#what-a-client-sees-of-the-reasoning)；Chat Completions 后端无需请求就会返回推理。两者都以 thinking 形式返回。 |
 | `thinking.block_binding` | 省略，因为只有 Anthropic 会把 thinking 与它所在的对话绑定。`x-vsr-warnings` 为 `thinking.block_binding` 报告一条 `dropped` 诊断。 |
