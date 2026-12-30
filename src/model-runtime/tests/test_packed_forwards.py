@@ -226,16 +226,20 @@ def test_the_cpu_keeps_merged_forwards_padded(d3_runtime):
     }
 
 
-@pytest.fixture()
-def packed_model(d3_runtime, monkeypatch):
-    """The d3 fixture with packed merged forwards forced on, over the reference kernels."""
-    model = d3_runtime.lookup(None).model
+def _packs(runtime, monkeypatch):
+    """The runtime's model with packed merged forwards forced on, over the reference kernels."""
+    model = runtime.lookup(None).model
     monkeypatch.setattr(model.engine_model, "packed_reason", None)
     monkeypatch.setattr(model, "packs_merged_rows", True)
     monkeypatch.setattr(
         model, "feature_cache", type(model.feature_cache)(model.feature_cache.max_bytes)
     )
     return model
+
+
+@pytest.fixture()
+def packed_model(d3_runtime, monkeypatch):
+    return _packs(d3_runtime, monkeypatch)
 
 
 def _max_gap(got, want):
@@ -264,9 +268,11 @@ def test_packed_text_rows_answer_as_each_question_alone(packed_model):
 
 
 def test_packed_text_rows_run_as_a_static_layout_of_empty_blocks(
-    packed_model, monkeypatch
+    d3_pruned_runtime, monkeypatch
 ):
-    model, engine = packed_model, packed_model.engine_model
+    # Full attention before the last layer: a row's last token then shows whether the others see both ways.
+    model = _packs(d3_pruned_runtime, monkeypatch)
+    engine = model.engine_model
     plans = [
         model.plan("Merge two sorted lists.", QUESTIONS),
         model.plan("Prove that there are infinitely many primes. " * 6, QUESTIONS),
