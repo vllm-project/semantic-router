@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 
 import torch
@@ -12,6 +12,7 @@ from ....execution.bootstrap import RankMemory
 from ....execution.protocol import FP32_BYTES, Refusal
 from ....plugins.base import BranchBatch, BranchReads
 from ..models.branch import Branches, Context
+from ..models.muse_glimmer import Attention, SDPAHeadTiles
 from .budget import StepMemory, kv_bytes
 from .linear import RowParallelLinear, supports_wide_mm
 from .muse_checkpoint import load_budget
@@ -60,6 +61,24 @@ class MuseForward:
         model = shard.model
         self.workspace = MuseWorkspace.from_plan(model.config, shard.plan)
         self.dtype = model.embed_tokens.weight.dtype
+        if (
+            shard.device.device.type == "npu"
+            and self.workspace.kv_heads == 1
+            and self.workspace.heads > 1
+        ):
+            # Keep a single score tensor within a signed 32-bit element
+            # count where possible. Bind the same policy to PREPARE and RUN.
+            tiles = SDPAHeadTiles((1 << 31) - 1)
+            for layer in model.layers:
+                attn = layer.self_attn
+                if (
+                    not isinstance(attn, Attention)
+                    or attn.kv_heads != 1
+                    or attn.heads != self.workspace.heads
+                ):
+                    raise ValueError("attention heads disagree with the rank plan")
+                attn.head_tiles = tiles
+            self.workspace = replace(self.workspace, head_tiles=tiles)
         self.cast_rows = False
         if self.dtype == torch.bfloat16 and not self.workspace.gather_width:
             native = supports_wide_mm(shard.device.device)

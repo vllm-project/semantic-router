@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ....execution.protocol import FP32_BYTES
+from ..models.muse_glimmer import SDPAHeadTiles
 from .budget import kv_bytes
 from .layout import RankPlan
 from .muse_steps import MuseInput
@@ -27,6 +28,7 @@ class MuseWorkspace:
     kv_per_token: int
     kv_projection_width: int = 0
     gather_width: int = 0
+    head_tiles: SDPAHeadTiles | None = None
 
     @classmethod
     def from_plan(cls, config: Mapping[str, Any], plan: RankPlan) -> MuseWorkspace:
@@ -114,7 +116,13 @@ class MuseWorkspace:
         # SDPA math can keep scores, probabilities and an isneginf bitmap
         # together. Also allow for mask conversion and GQA expansion of K/V.
         cells = self.score_area(data)
-        attention = cells * ((2 * FP32_BYTES + 1) * self.heads + 2 * FP32_BYTES)
+        scores = cells * self.heads
+        if self.head_tiles is not None and scores > self.head_tiles.max_scores:
+            scores = self.head_tiles.peak_scores(self.heads, cells)
+            # Charge full-width staging for contiguous queries and the
+            # assembled output. Mask and GQA bounds below stay full size.
+            common += 2 * n * q
+        attention = scores * (2 * FP32_BYTES + 1) + cells * 2 * FP32_BYTES
         attention += FP32_BYTES * (2 * keys * q + 2 * n * q)
         # Gate, up projection, activation and product. The row-parallel output
         # and its reduction are included in the common hidden-width buffers.

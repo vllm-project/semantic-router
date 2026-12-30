@@ -4,7 +4,7 @@ Changing TP size can change a routing decision even when all startup
 checks match. Keep the native single-device response as the reference.
 The runtime still uses full-width K/V with FP32 reductions for attention
 output and MLP down projections. The experiments below did not justify
-a new default. No reference answers or tolerances changed.
+changing those projections. No reference answers or tolerances changed.
 
 ## Reproduce a comparison
 
@@ -50,13 +50,44 @@ is at zero-based position 4,095. PyTorch 2.10.0+cpu, torch_npu
 
 Medians use ten calls after two warmups. Peak is the maximum cumulative
 allocator high-water mark across ranks through that request. It excludes
-some driver and communication allocations. At 16K the native path used
-55.90 GiB. TP2 refused the request before inference. Its conservative
-attention budget permits a dense fallback, with 16 local query heads and
-16,254 material tokens. Attention matrices alone account for 37.40 GiB.
-Weights, workspace and reserve total at least 70.82 GiB on the output
-rank, exceeding the reported 60.96 GiB capacity. This is an admission
-decision, not an observed out-of-memory failure.
+some driver and communication allocations.
+
+## Long input admission
+
+With all 16 local query heads scheduled at once, the 16K TP2 request
+was declined before inference. The dense fallback for 16,254 material
+tokens accounted for 37.40 GiB of attention matrices alone. Weights,
+workspace and reserve totaled at least 70.82 GiB on the output rank
+with 60.96 GiB available capacity. No out-of-memory error was observed.
+
+To reproduce, pass the same two extra bodies via `--requests` to both
+captures. Use `GOLDEN_QUESTIONS` and set `state` to `" article" * (length - 338)`
+for lengths 12,288 and 16,384. With the pinned tokenizer the latter
+produces 16,254 material positions and 130 question positions.
+Two groups of eight heads bound the matrices at 19.97 GiB.
+With full-width staging, the workspace estimate drops by 17.18 GiB.
+Initial device usage, live state, readout and free-memory checks still
+apply. Allocator measurements alone cannot establish a safe limit.
+
+| Tokens | Placement | Median ms | Peak allocated GiB | Peak reserved GiB | Largest field difference |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 12,288 | Single | 3,734 | 54.94 | 59.06 | 0 |
+| 12,288 | TP2 | 4,223 | 30.32 | 32.19 | 0.003741 |
+| 16,384 | Single | 5,120 | 55.90 | 60.28 | 0 |
+| 16,384 | TP2 | 5,681 | 31.10 | 33.41 | 0.004635 |
+
+Six timed calls after two warmups per length, using the same software
+and peak convention as above. All 27 single-device responses (24 answers
+and three input validation errors) and all 23 previously successful
+TP2 responses matched their respective earlier runs, including the
+tiled 12K request. The new 16K response matched the
+native discrete fields, usage and thresholds. The largest difference
+was the difficulty score. The existing 4,095-token TP2 confidence
+difference of 0.033873 remains above 0.02.
+
+The 32K request at default capacity and the 16K request at 48 GiB per
+device both returned 413 during PREPARE. The same workers served the
+following short requests successfully.
 
 ## Where the differences grew
 

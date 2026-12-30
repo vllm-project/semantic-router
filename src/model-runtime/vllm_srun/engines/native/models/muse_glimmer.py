@@ -440,6 +440,28 @@ def rotate_half(x: torch.Tensor) -> torch.Tensor:
     return torch.cat((-x[..., half:], x[..., :half]), dim=-1)
 
 
+@dataclass(frozen=True)
+class SDPAHeadTiles:
+    """Limit simultaneous score elements for queries sharing one KV head."""
+
+    max_scores: int
+
+    def __post_init__(self) -> None:
+        if self.max_scores <= 0:
+            raise ValueError("expected a positive SDPA score budget")
+
+    def width(self, heads: int, area: int) -> int:
+        # Keep at least one complete head. Never partition a softmax row.
+        while heads > 1 and heads * area > self.max_scores:
+            heads = (heads + 1) // 2
+        return heads
+
+    def peak_scores(self, heads: int, area: int) -> int:
+        # A smaller, untiled call may use more heads than the largest call.
+        # One head can also exceed the target all by itself.
+        return min(heads * area, max(self.max_scores, area))
+
+
 class Attention(nn.Module):
     def __init__(self, config: dict[str, Any], index: int) -> None:
         super().__init__()
@@ -453,6 +475,7 @@ class Attention(nn.Module):
         self.eps = float(config["rms_norm_eps"])
         self.qk_scale = float(config["qk_scale_factor"])
         self.scaling = self.head_dim**-0.5
+        self.head_tiles: SDPAHeadTiles | None = None
         bias = bool(config.get("attention_bias", False))
         width = self.heads * self.head_dim
         self.q_proj = nn.Linear(hidden, width, bias=bias)
@@ -528,6 +551,27 @@ class Attention(nn.Module):
         causal: bool = False,
     ) -> torch.Tensor:
         """SDPA of ``q [n, heads, d]`` over ``k`` / ``v [m, kv heads, d]`` -> ``[n, heads, d]``."""
+        if self.head_tiles is not None:
+            width = self.head_tiles.width(self.heads, q.shape[0] * k.shape[0])
+            if width < self.heads:
+                # Each head sees exactly the same keys, positions and mask as
+                # before. Assemble in head order without retaining past tiles.
+                out = torch.empty_like(q)
+                for start in range(0, self.heads, width):
+                    end = start + width
+                    tile = q[:, start:end].contiguous()
+                    out[:, start:end] = self._sdpa(tile, k, v, mask, causal)
+                return out
+        return self._sdpa(q, k, v, mask, causal)
+
+    def _sdpa(
+        self,
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        mask: torch.Tensor | None,
+        causal: bool,
+    ) -> torch.Tensor:
         out = F.scaled_dot_product_attention(
             q.transpose(0, 1)[None],
             k.transpose(0, 1)[None],
@@ -535,7 +579,7 @@ class Attention(nn.Module):
             attn_mask=None if mask is None else mask[None, None],
             is_causal=causal,
             scale=self.scaling,
-            enable_gqa=self.kv_heads != self.heads,
+            enable_gqa=self.kv_heads != q.shape[1],
         )
         return out[0].transpose(0, 1)
 

@@ -1630,6 +1630,18 @@ outside the allocator and that step's reserved peak. A peak violation
 after dispatch invalidates the group. This accounting cannot reserve
 memory against other processes.
 
+When an NPU text rank owns one KV head shared by multiple query heads,
+the worker binds the same head grouping policy to the memory estimate
+and to every attention layer. Large SDPA calls run successive groups
+of query heads against the complete keys, values and mask. The policy
+halves the group width (rounding up) until its score count fits
+2^31 - 1 elements or one head remains. This is a scheduling target.
+A single larger head is charged in full. The budget includes query
+staging and output assembly, retains the full mask and GQA allowances,
+and bounds all calls, including smaller blocks that run more heads at
+once. Native single-device execution keeps its original attention path.
+See the [910B2 measurements](records/mobius-tp4-precision.md#long-input-admission).
+
 The text group projects K and V at the published width, including their
 adapter contributions, then copies only the KV heads owned by each rank.
 For this release each rank computes 256 channels and retains 128 per
