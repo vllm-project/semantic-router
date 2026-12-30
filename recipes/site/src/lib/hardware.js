@@ -47,15 +47,27 @@ export function hardwareState(dm, hw, hardware = {}) {
   return elsewhere.length ? { state: "unverified", reason: `Verified on ${listOf(elsewhere)}` } : { state: "unverified" };
 }
 
-// Why the model doesn't run on the hardware it can't use, one line per reason: each platform it
-// has no build for, and the hardware whose GPUs are too small for it.
-export function unsupportedReasons(dm, hardware) {
-  const builds = new Set();
-  const small = [];
+export function runsOn(dm, hw) {
+  return hardwareState(dm, hw).state !== "unsupported";
+}
+
+// Hardware by brand, a host's CPUs first.
+const BRANDS = ["CPU", "AMD", "NVIDIA"];
+export function byBrand(hardware) {
+  const out = new Map();
   for (const h of Object.values(hardware)) {
-    const s = hardwareState(dm, h);
-    if (s.kind === "build") builds.add(s.reason);
-    if (s.kind === "memory") small.push(h.displayName);
+    const key = h.platform === "cpu" ? "CPU" : h.brand;
+    out.set(key, [...(out.get(key) || []), h]);
   }
-  return [...builds, ...(small.length ? [`Not supported on ${listOf(small)}: needs ${dm.memoryGib} GiB per GPU`] : [])];
+  return [...out].sort((a, b) => BRANDS.indexOf(a[0]) - BRANDS.indexOf(b[0]));
+}
+
+// One piece of hardware as a choice for a model, its state in words. lock: what it can't run on can't be picked.
+export function hardwareOption(dm, h, hardware, { lock = false } = {}) {
+  const { state } = hardwareState(dm, h, hardware);
+  return {
+    id: h.id,
+    label: [h.displayName, h.perGpuGb ? `${h.perGpuGb} GB` : null, state === "unverified" ? null : STATES[state].label.toLowerCase()].filter(Boolean).join(" · "),
+    disabled: lock && state === "unsupported",
+  };
 }

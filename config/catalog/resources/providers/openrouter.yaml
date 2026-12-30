@@ -8,6 +8,9 @@ protocols:
 - openai/chat-completions@1
 - openai/responses@1
 default_protocol: openai/chat-completions@1
+# cache_control in content parts: https://openrouter.ai/docs/features/prompt-caching
+capabilities:
+- cache_directives
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models

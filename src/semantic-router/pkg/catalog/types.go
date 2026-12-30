@@ -186,25 +186,29 @@ type OperationOverride struct {
 }
 
 type ProviderDefinition struct {
-	ID                  string                         `json:"id"`
-	DisplayName         string                         `json:"display_name"`
-	Description         string                         `json:"description"`
-	Category            string                         `json:"category"`
-	SupportTier         string                         `json:"support_tier"`
-	DefaultBaseURL      string                         `json:"default_base_url,omitempty"`
-	Protocols           []string                       `json:"protocols"`
-	DefaultProtocol     string                         `json:"default_protocol"`
-	SupportedOperations []string                       `json:"supported_operations"`
-	PathOverrides       map[string]string              `json:"path_overrides,omitempty"`
-	OperationOverrides  map[string]OperationOverride   `json:"operation_overrides,omitempty"`
-	DefaultHeaders      map[string]string              `json:"default_headers,omitempty"`
-	ReasoningTransport  ReasoningTransport             `json:"reasoning_transport,omitempty"`
-	APIVersionQuery     bool                           `json:"api_version_query,omitempty"`
-	Auth                ProviderAuth                   `json:"auth"`
-	Presentation        ProviderDefinitionPresentation `json:"presentation"`
-	Conformance         Conformance                    `json:"conformance"`
-	Models              []CatalogModelBinding          `json:"models,omitempty"`
-	PriceList           []PriceListEntry               `json:"price_list,omitempty"`
+	ID                      string                         `json:"id"`
+	DisplayName             string                         `json:"display_name"`
+	Description             string                         `json:"description"`
+	Category                string                         `json:"category"`
+	SupportTier             string                         `json:"support_tier"`
+	DefaultBaseURL          string                         `json:"default_base_url,omitempty"`
+	Protocols               []string                       `json:"protocols"`
+	DefaultProtocol         string                         `json:"default_protocol"`
+	SupportedOperations     []string                       `json:"supported_operations"`
+	PathOverrides           map[string]string              `json:"path_overrides,omitempty"`
+	OperationOverrides      map[string]OperationOverride   `json:"operation_overrides,omitempty"`
+	DefaultHeaders          map[string]string              `json:"default_headers,omitempty"`
+	Capabilities            []string                       `json:"capabilities,omitempty"`
+	UnsupportedCapabilities []string                       `json:"unsupported_capabilities,omitempty"`
+	ReasoningHistory        string                         `json:"reasoning_history,omitempty"`
+	SystemMessages          string                         `json:"system_messages,omitempty"`
+	ReasoningTransport      ReasoningTransport             `json:"reasoning_transport,omitempty"`
+	APIVersionQuery         bool                           `json:"api_version_query,omitempty"`
+	Auth                    ProviderAuth                   `json:"auth"`
+	Presentation            ProviderDefinitionPresentation `json:"presentation"`
+	Conformance             Conformance                    `json:"conformance"`
+	Models                  []CatalogModelBinding          `json:"models,omitempty"`
+	PriceList               []PriceListEntry               `json:"price_list,omitempty"`
 }
 
 // PriceListEntry is the list price of a provider model ID that has no Model
@@ -439,7 +443,7 @@ type Pricing struct {
 	Currency          string   `json:"currency,omitempty" yaml:"currency,omitempty"`
 	PromptPer1M       float64  `json:"prompt_per_1m,omitempty" yaml:"prompt_per_1m,omitempty"`
 	CompletionPer1M   float64  `json:"completion_per_1m,omitempty" yaml:"completion_per_1m,omitempty"`
-	CachedInputPer1M  float64  `json:"cached_input_per_1m,omitempty" yaml:"cached_input_per_1m,omitempty"`
+	CachedInputPer1M  *float64 `json:"cached_input_per_1m,omitempty" yaml:"cached_input_per_1m,omitempty"`
 	CacheWritePer1M   *float64 `json:"cache_write_per_1m,omitempty" yaml:"cache_write_per_1m,omitempty"`
 	CacheWrite1hPer1M *float64 `json:"cache_write_1h_per_1m,omitempty" yaml:"cache_write_1h_per_1m,omitempty"`
 }

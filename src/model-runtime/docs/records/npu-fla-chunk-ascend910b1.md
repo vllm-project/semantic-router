@@ -101,8 +101,9 @@ the reference output; 60 requests × 24 GDN layers = 1,440 interleaved calls):
   (`cuda-fused-approximate.md`) keep the base's consent, which is off; no GPU
   record covers this family. The activation chain is measured
   SoC + package consent + the explicit opt-in; without the opt-in, and for
-  the released decision3/d3 BF16 packages (whose 950DT verdict stands), the
-  serving path is unchanged.
+  the released decision3/d3 BF16 packages (whose consent is scoped to
+  ascend910_93, `npu-fla-chunk-ascend910_93.md`), the serving path here is
+  unchanged.
 - Readiness stays guarded: the npu gate is tolerance-based
   (`GPU_TOLERANCE` 0.02, category agreement) and this round's serve-level
   max |dp| is 0.0186. The vela3_d3 golden check with the slot active

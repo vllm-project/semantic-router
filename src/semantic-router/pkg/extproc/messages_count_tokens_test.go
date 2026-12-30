@@ -80,6 +80,23 @@ func TestCountTokensUsesTheSessionModelsMessagesBackend(t *testing.T) {
 	require.Equal(t, "test-model", model)
 }
 
+// Claude Code counts with the settings of its turns. A count takes thinking and no
+// effort.
+func TestCountTokensWithAnEffortBesideThinkingOff(t *testing.T) {
+	body := strings.NewReplacer("vllm-sr/auto", "test-model", `"tools":[]`, `"tools":[],`+thinkingOffAndEffort).Replace(countTokensTestBody)
+	for thinking, modes := range map[string][]string{"disabled": {"adaptive", "disabled"}, "adaptive": {"adaptive"}} {
+		router := routingTestRouter("test-model")
+		router.Config.ReasoningFamilies = map[string]config.ReasoningFamilyConfig{"family": {Type: config.ReasoningFamilyTypeReasoningEffort, Parameter: "effort", Modes: modes}}
+		model := router.Config.ModelConfig["test-model"]
+		model.ReasoningFamily = "family"
+		router.Config.ModelConfig["test-model"] = model
+		response, _ := sendCountTokens(t, router, "count-session", body)
+		sent := forwardedJSON(t, response)
+		require.Equal(t, map[string]any{"type": thinking}, sent["thinking"])
+		require.NotContains(t, sent, "output_config")
+	}
+}
+
 func TestCountTokensEstimatesWithoutAMessagesBackend(t *testing.T) {
 	sessiontelemetry.ResetRouterSessionMemoryForTesting()
 	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)

@@ -17,9 +17,9 @@ config:
             provider: vllm
             endpoint: vllm-llama3-8b-instruct.default.svc.cluster.local:8000
             weight: 1
-  # One recipe per signal, each behind its own entrypoint, so the signals'
-  # decisions never compete for priority (#3178) and one deployment serves all
-  # ten cases.
+  # One recipe per signal, and one for projections, each behind its own
+  # entrypoint, so their decisions never compete for priority (#3178) and one
+  # deployment serves all twelve cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -44,6 +44,10 @@ config:
       recipe: text_state
     - model_names: [vllm-sr/agent]
       recipe: agent
+    - model_names: [vllm-sr/domain]
+      recipe: domain
+    - model_names: [vllm-sr/projection]
+      recipe: projection
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -535,14 +539,206 @@ config:
           modelRefs:
             - model: general-expert
               use_reasoning: false
+    - name: domain
+      signals:
+        # The domain question offers every supported domain whichever rules a
+        # recipe declares, so an answer these rules do not list matches none.
+        # The System One fixture answers the domain a case's
+        # __SYSTEMONE_CHOICE__ marker names.
+        domains:
+          - name: law
+            description: Legal principles, case law and legal procedures.
+          - name: natural_science
+            description: Physics and chemistry questions.
+            labels: [physics, chemistry]
+      decisions:
+        - name: law_routing
+          description: Route law questions.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: domain
+                name: law
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: natural_science_routing
+          description: Route physics and chemistry questions.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: domain
+                name: natural_science
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests matching no domain rule.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    # The scores start from keywords only, so no model answers these cases. The
+    # payment score shares no keyword with the escalation and on-call scores.
+    - name: projection
+      signals:
+        keywords:
+          - name: urgent_kw
+            description: Requests that say they are urgent.
+            operator: OR
+            keywords: [urgent]
+          - name: production_kw
+            description: Requests that mention production.
+            operator: OR
+            keywords: [production]
+          - name: weekend_kw
+            description: Requests that mention the weekend.
+            operator: OR
+            keywords: [weekend]
+          - name: refund_kw
+            description: Requests that mention a refund.
+            operator: OR
+            keywords: [refund]
+          - name: fraud_kw
+            description: Requests that mention fraud.
+            operator: OR
+            keywords: [fraud]
+      projections:
+        scores:
+          # Reads escalation_score, declared after it, so the Router has to
+          # order the two itself. weekend_kw alone scores 1.0, and no
+          # escalation_score reaches 1.5 without it.
+          - name: oncall_score
+            method: weighted_sum
+            inputs:
+              - type: projection
+                name: escalation_score
+                weight: 1.0
+              - type: keyword
+                name: weekend_kw
+                weight: 1.0
+          - name: escalation_score
+            method: weighted_sum
+            inputs:
+              - type: keyword
+                name: urgent_kw
+                weight: 0.6
+              - type: keyword
+                name: production_kw
+                weight: 0.5
+          - name: payment_risk_score
+            method: weighted_sum
+            inputs:
+              - type: keyword
+                name: refund_kw
+                weight: 0.6
+              - type: keyword
+                name: fraud_kw
+                weight: 0.5
+        mappings:
+          # The bands overlap on purpose: a score of 1.0 or more satisfies
+          # both, and threshold_bands emits only the first.
+          - name: escalation_band
+            source: escalation_score
+            method: threshold_bands
+            outputs:
+              - name: escalation_high
+                gte: 1.0
+              - name: escalation_any
+                gte: 0.5
+          - name: oncall_band
+            source: oncall_score
+            method: threshold_bands
+            outputs:
+              - name: oncall_page
+                gte: 1.5
+          # The same overlap under multi_emit, which emits every match.
+          - name: payment_risk_tags
+            source: payment_risk_score
+            method: multi_emit
+            outputs:
+              - name: payment_audit
+                gte: 1.0
+              - name: payment_review
+                gte: 0.5
+      decisions:
+        - name: oncall_page_routing
+          description: Route escalated weekend requests. Above the escalation routes, whose outputs these requests also carry.
+          priority: 110
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: oncall_page
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: payment_audit_routing
+          description: Route requests tagged for audit. Above the review route, whose tag these requests also carry.
+          priority: 110
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: payment_audit
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: payment_review_routing
+          description: Route requests tagged for review only.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: payment_review
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: escalation_high_routing
+          description: Route requests whose escalation score reaches the high band.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: escalation_high
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: escalation_any_routing
+          description: Route requests whose escalation score reaches only the lower band.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: escalation_any
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests whose score reaches no band.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
   global:
     router:
       strategy: priority
     model_catalog:
       deployments:
         # provider-mocker's System One fixture answers the complexity,
-        # preference, user_feedback, fact_check and safety rules, so each case's
-        # label is pinned by its __SYSTEMONE_CHOICE__ marker
+        # preference, user_feedback, fact_check, safety and domain rules, so
+        # each case's label is pinned by its __SYSTEMONE_CHOICE__ marker
         # (tools/test/services/provider-mocker/README.md).
         fake-systemone:
           provider: systemone
@@ -566,6 +762,7 @@ config:
         user_feedback: fake-systemone
         fact_check: fake-systemone
         safety: fake-systemone
+        domain: fake-systemone
     services:
       response_api:
         enabled: true
