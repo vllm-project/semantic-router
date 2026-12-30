@@ -227,3 +227,23 @@ func TestChatToolKindSwitchPreservesAcceptedPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestChatUpstreamRepeatedDoneSentinelIsIgnored(t *testing.T) {
+	content := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}]}` + "\n\n"
+	finish := `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"provider-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+	done := "data: [DONE]\n\n"
+
+	for name, reads := range map[string][]string{
+		"separate reads": {content, finish, done, done},
+		"coalesced read": {content + finish + done + done},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := chatUpstreamClientBody(t, llmprotocol.OpenAIChatV1, false, true, reads)
+			require.NotContains(t, body, "stream_event_after_terminal")
+			require.NotContains(t, body, `"error":`)
+			require.Equal(t, 1, strings.Count(body, "data: [DONE]"))
+			require.Contains(t, body, `"content":"hello"`)
+			require.Contains(t, body, `"finish_reason":"stop"`)
+		})
+	}
+}

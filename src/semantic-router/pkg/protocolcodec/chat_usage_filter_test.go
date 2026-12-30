@@ -153,6 +153,65 @@ func TestChatUsageStreamFilterRejectsDataAndTrailingFragmentsAfterTerminal(t *te
 	}
 }
 
+func TestChatUsageStreamFilterIgnoresRepeatedTerminalSentinel(t *testing.T) {
+	content := []byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n")
+	finish := []byte("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+	terminal := []byte("data: [DONE]\n\n")
+	late := []byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"late\"}}]}\n\n")
+
+	for name, reads := range map[string][][]byte{
+		"separate reads": {content, finish, terminal, terminal},
+		"coalesced read": {bytes.Join([][]byte{content, finish, terminal, terminal}, nil)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			filter := NewChatUsageStreamFilter(llmprotocol.DefaultPolicy().Limits.SSEFrameBytes)
+			var output []byte
+			for _, read := range reads {
+				out, err := filter.Push(read)
+				if err != nil {
+					t.Fatalf("push failed: %v", err)
+				}
+				output = append(output, out...)
+			}
+			out, err := filter.Finalize()
+			if err != nil {
+				t.Fatalf("finalize failed: %v", err)
+			}
+			output = append(output, out...)
+			want := bytes.Join([][]byte{content, finish, terminal}, nil)
+			if !bytes.Equal(output, want) {
+				t.Fatalf("got %q, want %q", output, want)
+			}
+
+			pubFilter := NewChatPublicStreamFilter(llmprotocol.DefaultPolicy().Limits.SSEFrameBytes, true)
+			var pubOut []byte
+			for _, read := range reads {
+				out, err := pubFilter.Push(read)
+				if err != nil {
+					t.Fatalf("public push failed: %v", err)
+				}
+				pubOut = append(pubOut, out...)
+			}
+			out, err = pubFilter.Finalize()
+			if err != nil {
+				t.Fatalf("public finalize failed: %v", err)
+			}
+			pubOut = append(pubOut, out...)
+			wantPub := bytes.Join([][]byte{withNullUsage(content), withNullUsage(finish), terminal}, nil)
+			if !bytes.Equal(pubOut, wantPub) {
+				t.Fatalf("public got %q, want %q", pubOut, wantPub)
+			}
+		})
+	}
+
+	filter := NewChatUsageStreamFilter(llmprotocol.DefaultPolicy().Limits.SSEFrameBytes)
+	if _, err := filter.Push(bytes.Join([][]byte{terminal, terminal}, nil)); err != nil {
+		t.Fatalf("repeated terminal failed: %v", err)
+	}
+	_, err := filter.Push(late)
+	assertProtocolError(t, err, llmprotocol.ErrorUpstreamUnavailable, "stream_event_after_terminal")
+}
+
 // A provider error event ends the public stream. The filter drops the event
 // and every later frame, reports UpstreamFailed and does not fail, so the
 // caller can send the Router's error frame in its place.
