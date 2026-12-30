@@ -11,15 +11,11 @@ import (
 // written without spaces between words never join a word, so their letters do
 // not block a neighbor.
 func keywordBoundaryMatch(text string, start int, end int) bool {
-	if start > 0 {
-		if prev, _ := utf8.DecodeLastRuneInString(text[:start]); isBoundaryBlockingRune(prev) {
-			return false
-		}
+	if start > 0 && isBoundaryBlockingRune(baseRuneBefore(text, start)) {
+		return false
 	}
-	if end < len(text) {
-		if next, _ := utf8.DecodeRuneInString(text[end:]); isBoundaryBlockingRune(next) {
-			return false
-		}
+	if end < len(text) && isBoundaryBlockingRune(runeAfterIgnorableMarks(text, end)) {
+		return false
 	}
 	return true
 }
@@ -28,6 +24,41 @@ func keywordBoundaryMatch(text string, start int, end int) bool {
 // that letter does: Hindi "कम" is not a word of "कमी".
 func isBoundaryBlockingRune(r rune) bool {
 	return unicode.IsDigit(r) || ((unicode.IsLetter(r) || unicode.IsMark(r)) && !isUnspacedScript(r))
+}
+
+// baseRuneBefore returns the character that ends just before pos, looking past
+// any combining marks and variation selectors to the base they attach to:
+// before "urgent" in "\u26A0\uFE0Furgent" that is the warning sign, not the
+// selector. A run of marks at the start of text returns its first mark.
+func baseRuneBefore(text string, pos int) rune {
+	r, size := utf8.DecodeLastRuneInString(text[:pos])
+	for unicode.IsMark(r) && pos-size > 0 {
+		prev, prevSize := utf8.DecodeLastRuneInString(text[:pos-size])
+		pos -= size
+		r, size = prev, prevSize
+	}
+	return r
+}
+
+// runeAfterIgnorableMarks returns the rune at pos, first skipping marks that
+// do not change the letter they follow. Any other mark is returned as is, so
+// a match ending before it still fails: "cafe" is not a word of "cafe\u0301".
+func runeAfterIgnorableMarks(text string, pos int) rune {
+	for pos < len(text) {
+		r, size := utf8.DecodeRuneInString(text[pos:])
+		if !isIgnorableMark(r) {
+			return r
+		}
+		pos += size
+	}
+	return ' '
+}
+
+// isIgnorableMark reports marks that only change how the character before them
+// is shown or read aloud: variation selectors, and Arabic harakat, which are
+// usually left out of writing, so "شكراً" is the word "شكرا".
+func isIgnorableMark(r rune) bool {
+	return unicode.Is(unicode.Variation_Selector, r) || (r >= '\u064B' && r <= '\u065F') || r == '\u0670'
 }
 
 // Khmer coeng and Myanmar virama are stored before the consonant they stack
@@ -67,7 +98,7 @@ func keywordStartMatch(text string, start int, first rune) bool {
 	if isCJK(first) || isSyllabicScript(first) {
 		return true
 	}
-	return prev != '_' && !isBoundaryBlockingRune(prev)
+	return prev != '_' && !isBoundaryBlockingRune(baseRuneBefore(text, start))
 }
 
 func keywordEndMatch(text string, end int, last rune) bool {
