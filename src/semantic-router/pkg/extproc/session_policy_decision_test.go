@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -149,6 +150,21 @@ func effortLadderPolicyRouter(t *testing.T, apiFormat, provider string, script .
 	require.NoError(t, err)
 	classifier.SetDecisionDecider(&scriptedSessionAnswers{script: script})
 	return &OpenAIRouter{Config: cfg, Classifier: classifier}
+}
+
+// A model's provider decides how long the policy takes its cache to last.
+func TestThePolicyReadsEachProvidersCacheLifetime(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
+		"claude":      {APIFormat: config.APIFormatMessages},
+		"claude-hour": {APIFormat: config.APIFormatMessages, PromptCache: config.ModelPromptCache{Automatic: true, TTL: "1h"}},
+		"gpt":         {APIFormat: config.APIFormatResponses},
+		"local":       {},
+	}}}}
+	for model, want := range map[string]time.Duration{
+		"claude": 5 * time.Minute, "claude-hour": time.Hour, "gpt": 30 * time.Minute, "local": 30 * time.Minute,
+	} {
+		require.Equal(t, want, router.policyStep(config.ModelRef{Model: model}).CacheTTL, model)
+	}
 }
 
 // On a model reached over Anthropic Messages, the policy prices raising the

@@ -97,7 +97,9 @@ type countingWriter struct {
 }
 
 func (w *countingWriter) WriteHeader(status int) {
-	if w.status == 0 {
+	// An informational status (103 Early Hints) is not the response: keep
+	// counting until the final status, as Envoy's %RESPONSE_CODE% does.
+	if w.status == 0 && status >= http.StatusOK {
 		w.status = status
 	}
 	w.ResponseWriter.WriteHeader(status)

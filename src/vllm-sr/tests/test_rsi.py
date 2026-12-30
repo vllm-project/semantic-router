@@ -457,8 +457,80 @@ def test_init_freezes_absolute_campaign_paths(tmp_path, monkeypatch):
     paths = body["intent"]["paths"]
     assert Path(paths["source_root"]).is_absolute()
     assert Path(paths["config"]) == config.resolve()
-    assert Path(body["workdir"]).is_absolute()
+    workdir = (tmp_path / ".rsi").resolve()
+    assert Path(body["workdir"]) == workdir
+    assert body["next_command"].endswith(f"--workdir {workdir}")
     assert "vllm-sr rsi start" in body["next_command"]
+
+
+def test_start_from_the_init_receipt_keeps_the_project_clean(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text(TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    init = CliRunner().invoke(
+        rsi,
+        [
+            "init",
+            "--output",
+            "intent.yaml",
+            "--backend",
+            "fixture",
+            "--profile",
+            "smoke",
+        ],
+    )
+    assert init.exit_code == 0
+    command = json.loads(init.output)["next_command"].split()
+    assert command[:3] == ["vllm-sr", "rsi", "start"]
+    start = CliRunner().invoke(rsi, command[2:])
+    assert start.exit_code == 0, start.output
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        ".rsi",
+        "config.yaml",
+        "intent.yaml",
+    ]
+
+
+def test_workdir_inside_the_project_stays_out_of_its_snapshots(tmp_path):
+    _, intent, _ = _project(tmp_path)
+    source = tmp_path / "router.go"
+    source.write_text("package router\n", encoding="utf-8")
+    workdir = tmp_path / "campaign"
+    session = RsiSession(workdir)
+    assert session.start(intent)["status"] == "completed"
+    assert not (workdir / "snapshots" / "baseline" / "source" / "campaign").exists()
+    assert session.baseline()["status"] == "completed"
+    source.write_text("package mutated\n", encoding="utf-8")
+    assert session.round()["accepted"] is False
+    assert source.read_text(encoding="utf-8") == "package router\n"
+    events = [row["event"] for row in session.show_ledger()["events"]]
+    assert events == ["start", "baseline", "round"]
+
+
+def test_symlinked_campaign_dir_survives_rollback(tmp_path):
+    _, intent, _ = _project(tmp_path)
+    source = tmp_path / "router.go"
+    source.write_text("package router\n", encoding="utf-8")
+    store = tmp_path / "store"
+    store.mkdir()
+    link = tmp_path / "campaign"
+    link.symlink_to(store)
+    session = RsiSession(link)
+    assert session.start(intent)["status"] == "completed"
+    assert session.baseline()["status"] == "completed"
+    source.write_text("package mutated\n", encoding="utf-8")
+    assert session.round()["accepted"] is False
+    assert link.is_symlink()
+    assert source.read_text(encoding="utf-8") == "package router\n"
+    assert len(session.show_ledger()["events"]) == 3
+
+
+def test_start_rejects_a_workdir_that_contains_the_project(tmp_path):
+    _, intent, _ = _project(tmp_path)
+    result = RsiSession(tmp_path).start(intent)
+    assert result["status"] == "candidate_failure"
+    assert "must not contain" in result["reason"]
+    assert not (tmp_path / "snapshots").exists()
 
 
 def test_default_source_root_discovers_repository(tmp_path, monkeypatch):

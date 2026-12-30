@@ -163,7 +163,8 @@ func blockedAnswerText(t *testing.T, format llmprotocol.WireFormat, plan *routin
 }
 
 // A Responses client sends the id of the block's answer back with its next
-// prompt, and a Responses backend receives it unchanged. The ChatGPT backend
+// prompt, and a Responses backend that keeps the conversation receives it
+// unchanged. The ChatGPT backend
 // refuses an input message whose id does not start with msg_, which would
 // fail every later prompt of the thread.
 func TestTheBlockAnswersIDReachesAResponsesBackendAsAMessageID(t *testing.T) {
@@ -186,7 +187,7 @@ func TestTheBlockAnswersIDReachesAResponsesBackendAsAMessageID(t *testing.T) {
 				`{"type":"message","id":%q,"role":"assistant","status":"completed","content":[{"type":"output_text","text":%q,"annotations":[]}]},`+
 				`{"role":"user","content":%q}]`, blockHistoryPrompt, id, blockHistoryMessage, blockHistoryNext)
 			plan, err := engine.Plan(t.Context(), globalPluginsRequest("/v1/responses",
-				`{"model":"vllm-sr/auto","stream":true,"store":false,"input":`+input+`}`))
+				`{"model":"vllm-sr/auto","stream":true,"store":true,"input":`+input+`}`))
 			if err != nil {
 				t.Fatalf("plan: %v", err)
 			}

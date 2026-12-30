@@ -157,6 +157,7 @@ def run_static(
     exact=False,
     gaps=False,
     merged=False,
+    questions=False,
 ):
     """The static layout's forward (``engine._branch_static`` without its graph): the blocks' last rows."""
     device = backbone.embed_tokens.weight.device
@@ -174,6 +175,7 @@ def run_static(
         exact=exact,
         gaps=gaps,
         merged=merged,
+        questions=questions,
     )
     ints32, ints64 = (t.to(device) for t in pack_layout(shape, values))
 
