@@ -25,6 +25,7 @@ import { FIRST_CALL, MATRIX_EXTENSIONS, QUESTION_MATRIX, TRAINING_LOOP } from '@
 
 <LaunchHero
   poster="/img/blog/mobius-1/hero.jpg"
+  av1="/videos/mobius-1/hero-loop.av1.mp4"
   webm="/videos/mobius-1/hero-loop.webm"
   mp4="/videos/mobius-1/hero-loop.mp4"
   width={2400} height={1350}

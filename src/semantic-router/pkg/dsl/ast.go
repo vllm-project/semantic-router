@@ -345,6 +345,7 @@ type ArrayVal struct {
 
 // Program is the root AST node, representing a complete DSL file.
 type Program struct {
+	SessionNamespace      string
 	CandidateRequirements *config.CandidateRequirements
 	ModelBindings         map[string]config.ModelBinding
 	// RecipePlugins are ROUTING plugins: the plugins every decision of the

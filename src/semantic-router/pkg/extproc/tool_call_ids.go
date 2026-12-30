@@ -86,8 +86,8 @@ func resetToolCallIDsForTesting() {
 // for the session, for one that needs it, and any other id as it is. It is
 // nil when the request has no session to record ids for.
 func (r *OpenAIRouter) toolCallIDShortener(ctx *RequestContext, servedBy func() string) func(string) string {
-	scope := sessionMemoScope(ctx)
-	if scope == "" {
+	scopes := sessionMemoScopes(ctx)
+	if len(scopes) == 0 {
 		return nil
 	}
 	client, ttl := ctx.SourceFormat, r.sessionMemoTTL()
@@ -96,7 +96,9 @@ func (r *OpenAIRouter) toolCallIDShortener(ctx *RequestContext, servedBy func() 
 			return id
 		}
 		short := shortToolCallID(id, client)
-		routerToolCallIDs.put(sessionMemoKey{scope: scope, id: short}, id, servedBy(), ttl, time.Now())
+		for _, scope := range scopes {
+			routerToolCallIDs.put(sessionMemoKey{scope: scope, id: short}, id, servedBy(), ttl, time.Now())
+		}
 		return short
 	}
 }

@@ -10,13 +10,14 @@ import (
 func applyRawRouting(prog *Program, raw *rawRoutingDecl) []error {
 	fields := entriesToMap(raw.Fields)
 	for name := range fields {
-		if name != "strategy" && name != "model_bindings" && name != "candidate_requirements" && name != "plugins" {
+		if name != "strategy" && name != "model_bindings" && name != "candidate_requirements" && name != "plugins" && name != "session_namespace" {
 			return []error{fmt.Errorf("%s: unknown ROUTING field %q", posFromLexer(raw.Pos), name)}
 		}
 	}
 	strategy, ok := getStringField(fields, "strategy")
-	if !ok && fields["model_bindings"] == nil && fields["candidate_requirements"] == nil && fields["plugins"] == nil {
-		return []error{fmt.Errorf("%s: ROUTING requires strategy, model_bindings, candidate_requirements, or plugins", posFromLexer(raw.Pos))}
+	namespace, named := getStringField(fields, "session_namespace")
+	if !ok && !named && fields["model_bindings"] == nil && fields["candidate_requirements"] == nil && fields["plugins"] == nil {
+		return []error{fmt.Errorf("%s: ROUTING requires strategy, model_bindings, candidate_requirements, plugins, or session_namespace", posFromLexer(raw.Pos))}
 	}
 	if value, exists := fields["plugins"]; exists {
 		plugins, err := parseRecipePlugins(value)
@@ -28,7 +29,7 @@ func applyRawRouting(prog *Program, raw *rawRoutingDecl) []error {
 	if err := applyRoutingPolicies(prog, fields); err != nil {
 		return []error{fmt.Errorf("%s: ROUTING %w", posFromLexer(raw.Pos), err)}
 	}
-	prog.Strategy = strategy
+	prog.Strategy, prog.SessionNamespace = strategy, namespace
 	if value, exists := fields["model_bindings"]; exists {
 		bindings, err := parseModelBindings(value)
 		if err != nil {

@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"math"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ func selectionDecisionDrift(selCtx *selection.SelectionContext) bool {
 		return false
 	}
 	session := selCtx.AgenticSession
-	return session.LastDecisionName != "" && session.LastDecisionName != selectionDecisionStateKey(selCtx)
+	return session.LastDecisionName != "" && session.LastDecisionName != selCtx.SessionDecisionKey()
 }
 
 func requestDecisionStateKey(ctx *RequestContext) string {
@@ -45,7 +46,24 @@ func routingSessionStateKey(ctx *RequestContext) string {
 	if ctx.Routing.IsPassthrough() {
 		return ""
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), routingSessionComponents(ctx, ctx.SessionID)...)
+	return routingSessionKey(ctx, ctx.SessionID)
+}
+
+// sessionStateKey is where the state of a session, or of a conversation in it,
+// is kept by its unscoped key: with that of the recipe's other versions
+// (config.RoutingRecipe.SessionScope).
+func sessionStateKey(ctx *RequestContext, key string) string {
+	return config.RoutingNamespaceKey(ctx.Routing.SessionScope(), key)
+}
+
+// routingSessionKey is where the state of the routing session sessionID names
+// is kept.
+func routingSessionKey(ctx *RequestContext, sessionID string) string {
+	var scope config.RecipeName
+	if ctx != nil {
+		scope = ctx.Routing.SessionScope()
+	}
+	return sessionKey(ctx, scope, routingSessionComponents(ctx, sessionID)...)
 }
 
 // routingSessionComponents are the components of the routing session a
@@ -83,7 +101,7 @@ func selectionSessionStateKey(selCtx *selection.SelectionContext) string {
 	if selCtx.SessionStateKey != "" {
 		return selCtx.SessionStateKey
 	}
-	return sessiontelemetry.RoutingSessionKey(selCtx.RecipeName, selCtx.SessionID)
+	return sessiontelemetry.RoutingSessionKey(cmp.Or(selCtx.SessionScope, selCtx.RecipeName), selCtx.SessionID)
 }
 
 func protectionSessionStateKey(ctx *RequestContext) string {
@@ -91,7 +109,7 @@ func protectionSessionStateKey(ctx *RequestContext) string {
 		return ""
 	}
 	// VSRLearningSessionID is already the encoded, unscoped protection tuple.
-	return config.RoutingNamespaceKey(ctx.Routing.RecipeName(), ctx.VSRLearningSessionID)
+	return sessionStateKey(ctx, ctx.VSRLearningSessionID)
 }
 
 // routingLearningStateKey returns the single key Router Learning stores under:
@@ -109,7 +127,7 @@ func routingLearningStateKey(ctx *RequestContext) string {
 	if sessionID == "" {
 		return ""
 	}
-	return config.RoutingNamespaceKey(ctx.Routing.RecipeName(), sessionID)
+	return sessionStateKey(ctx, sessionID)
 }
 
 func requestBypassesRouting(ctx *RequestContext) bool {

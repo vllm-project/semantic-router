@@ -166,6 +166,10 @@ func TestHeldStreamReplayKeepsWhatTheClientGot(t *testing.T) {
 			jailbreak: 0.01, state: routerreplay.LifecycleFailed, reason: "upstream_error_response",
 			parts: [][]byte{[]byte(chatChunk(`{"role":"assistant","content":"partial"}`, "null") + chatStreamError)},
 		},
+		"broken off": {
+			jailbreak: 0.01, state: routerreplay.LifecycleFailed, reason: "upstream_stream_incomplete",
+			parts: [][]byte{[]byte(chatChunk(`{"role":"assistant","content":"partial"}`, "null"))},
+		},
 		// Every output item is thinking a Messages client asked to omit.
 		"answer the Router cannot rebuild": {
 			jailbreak: 0.01, state: routerreplay.LifecycleFailed, reason: "upstream_invalid_response",
@@ -233,6 +237,10 @@ func TestLooperStreamReplayKeepsWhatTheClientGot(t *testing.T) {
 		"upstream error event": {
 			chunks: []string{chatChunk(`{"role":"assistant","content":"partial"}`, "null"), chatStreamError},
 			state:  routerreplay.LifecycleFailed, reason: "upstream_error_response",
+		},
+		"broken off": {
+			chunks: []string{chatChunk(`{"role":"assistant","content":"partial"}`, "null"), ""},
+			state:  routerreplay.LifecycleFailed, reason: "upstream_stream_incomplete",
 		},
 	} {
 		for gateway, deliver := range answeredUpstream {

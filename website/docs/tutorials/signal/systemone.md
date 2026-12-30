@@ -23,6 +23,8 @@ model behind it.
   tool results, the request's images, or the model's answer.
 - Questions about the same request share one call with the request's other
   questions to the same deployment.
+- A question whose answer can't change the request's route is
+  [not asked](../decision/overview#what-is-asked).
 
 ## What Problem Does It Solve?
 

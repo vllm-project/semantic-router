@@ -69,7 +69,9 @@ global:
 - **使用 `session`**：一个模型选择应在多次用户发起的运行中保持不变。仅仅是决策或对话发生变化，不会释放一个仍合格的当前模型；空闲超时、绕过、候选被排除、符合条件的救援或显式释放才可以。
 - **两种范围**都不能把之前的模型保留在已准入的候选集合之外。
 
-如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，携带完整对话的请求（带有 `store: false` 且没有 `previous_response_id`，Codex 就是这样发送的）以这两种方式之一命名。延续存储状态的请求按其谱系的根命名：即 `store: true` 请求创建的响应，它的每个 `previous_response_id` 延续请求都会把该响应读回为其链路的第一个响应。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
+会话的状态属于路由它的配方。各有名称的多个配方版本，可以通过 [`session_namespace`](../global/recipes#keep-sessions-across-versions) 共享这些状态。
+
+如果缺少 session 请求头，防护会失败开放，记录诊断信息，而不是让请求失败；但在 `scope: conversation` 下，指明了对话的请求除外：只发送 `x-conversation-id`、不发送 session ID 的客户端（例如浏览器聊天）会把该对话作为自己的 session 来保持。缺少 conversation 请求头不算失败：在 `scope: conversation` 下，Router 按对话的开头（其最初的指令和用户消息）为对话命名，因此 session 中的每个对话都保有自己的键。对话中途改写历史的客户端会改变这个开头；如果改写后的请求延续了该 session 的某个工具循环，对话仍保留原来的键（见[在工具轮次保持决策](#hold-the-decision-on-tool-turns)）。Codex 请求则按其线程命名，即其 `thread-id` 或其轮次元数据中的 `thread_id`，它比改写对话开头的上下文压缩存续得更久。在 `/v1/responses` 上，携带完整对话的请求（带有 `store: false` 且没有 `previous_response_id`，Codex 就是这样发送的）以这两种方式之一命名。延续存储状态的请求按其谱系的根命名：即 `store: true` 请求创建的响应，它的每个 `previous_response_id` 延续请求都会把该响应读回为其链路的第一个响应。详见[会话标识](../../api/session-identification#choose-the-identity-you-need)。
 
 ### 委派子代理的 Agent {#agents-that-delegate-to-subagents}
 
@@ -156,19 +158,21 @@ global:
         hold_decision_on_tool_turns: true   # 默认 false
 ```
 
-开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
+开启保持后，延续进行中工具循环的请求，会复用其防护键从给出该指令的请求中保持的决策和模型。当请求的最后一条消息是工具结果、其用户文本与工具结果一同发送，或最后一条助手消息调用了工具时，该请求即延续工具循环。只携带前面工具结果的图片或文件的用户消息，也属于这些工具结果，OpenCode 和 Pi 在 Chat Completions 上就这样发送。在 `/v1/responses` 上，工具结果是 `function_call_output` 或 `custom_tool_call_output` 条目，调用是 `function_call` 或 `custom_tool_call` 条目，例如 Codex 的 `exec_command`、它在 namespace 中声明的 MCP 工具，以及 `apply_patch`。Codex 在调用之前发送的 reasoning 条目不会结束工具循环，指令是最后一个用户 message 条目。
 
 - **不询问路由问题。** 该轮次的路由信号和决策的算法都不会运行。决策的插件和响应阶段守卫照常运行。
 - **在被保持模型的梯级上回退。** 在 [`retention.move`](../decision/retention#move-along-a-ladder) 阶梯上，被保持的轮次故障转移到被保持模型所在梯级上的其他模型，与 `keep` 相同；梯级上只有这一个模型时，则故障转移到最近的梯级，先是上一级；没有阶梯的决策故障转移到它的其他模型。作答的模型保持该指令余下的部分，因此模型失败的循环只遇到一次失败，而不是每个工具轮次一次，下一条指令则重新从该指令被保持的模型开始。
 - **工具结果仍要经过守卫。** 设置了 `input.tool_results`、且决策只读取其是否匹配的 `keyword`、`jailbreak` 或 `pii` 规则，会在被保持的轮次上运行。`jailbreak` 规则读取该轮次新增这一步的工具结果；`keyword` 和 `pii` 规则与任何请求上一样，读取请求中的全部工具结果。规则无法读取的工具结果按其 `on_unscanned` 处理，因此在 `best_effort` 下轮次保持不变。规则结果干净时，轮次保持不变。某条规则匹配或失败时，该轮次会像任何请求一样完整评估：带 `fast_response` 的守卫决策会拒绝请求且不调用模型，`on_unknown` 与用户轮次上的行为相同。在 `NOT` 下读取，或按值、按标签、由投影读取的规则会按工具结果路由，因此该轮次会完整评估。基于工具结果的 `keyword` 规则是被保持轮次上唯一的行为变化：以前被保持的轮次会跳过它们。
 - **新的指令就是新的决策。** 用户消息为新的请求照常评估，其决策可以与上一个不同。
+- **改写历史不会结束循环。** 客户端可能在循环中途自行缩短历史：用一段摘要代替较早的轮次，或丢掉其中一部分。这会改变对话的开头，或对话所计的用户轮次数。Router 会记住它交出的每个工具调用属于哪个循环。如果工具轮次的开头和轮次数找不到被保持的决策，它就按所回答的调用延续那个循环，使用该循环的决策和模型，对话从此也保留原来的键。harness 自己写的轮次同样如此。如果同一 session 的两个对话持有相同的调用 ID（例如提供方只给调用编号），该 ID 就不指向其中任何一个，该轮次会照常评估。日志把这样的轮次记录为 `tool_loop_recognized`。
+- **循环会等待工具一天。** 保持循环所需的内容比 `idle_timeout_seconds` 留存得更久，因为工具可能运行几个小时，或整夜等待某个人：见[共享状态](./overview#shared-state)。
 - **可追踪。** Replay 和 `x-vsr-trace` 记录 `action=hold_decision`，原因为 `tool_loop_continuation`，路由的选择方法为 `hold_decision`。
 
 只有满足以下全部条件时，工具轮次才会被保持；其他情况照常评估：
 
 | 条件 | 目的 |
 | --- | --- |
-| 该键保持着来自同一用户轮次、为同一已认证用户做出的决策 | 一个轮次只复用它自己指令的决策，绝不复用其他键、其他轮次或其他用户的决策 |
+| 该键保持着来自同一用户轮次、或来自请求所回答的工具调用所在轮次、为同一已认证用户做出的决策 | 一个轮次只复用它自己指令的决策，绝不复用其他键、其他轮次或其他用户的决策 |
 | 该决策仍在配方中，列出了被保持的模型，并在 `apply` 或 `bypass` 模式下选择模型 | 配置变更、路由动作或执行器算法会被重新评估 |
 | 被保持的模型能够服务该请求：其上下文窗口、能力以及配方的候选要求 | 超出模型能力的循环会被重新评估，并可转到适合它的决策 |
 | 配方决策使用的请求阶段规则都不按工具结果路由：设置了 `input.tool_results` 的 `systemone` 规则，或设置了它、且被条件以 `predicate` 或 `label` 读取、或被投影读取的守卫规则 | 依赖工具输出的路由会在每个工具轮次重新决策 |
@@ -214,7 +218,7 @@ global:
 - **只有对工作本身的编辑才算。** 新建分支或目录、复制、移动和提交都不算。测试、日志、临时文件（位于 `/tmp` 或 `$TMPDIR`，或名称中带有 `tmp`、`scratch`、`probe`、`repro` 或 `debug`），以及由同一条命令写出并运行的脚本也不算：模型在修改代码之前，常常先这样试探代码的行为。因此，只编写测试的循环，或项目位于 `/tmp` 的循环，会保持不动。命令行上的 Python 或 Node 脚本写明了所写的文件时（`python3 - <<EOF ... open('a.py', 'w') ... EOF`）算作编辑。
 - **每个方向最多换一次。** 循环会留在 `handoff` 的模型上，直到指令结束。如果在那里连续有 `return_after_failures` 个工具结果或测试运行失败，循环会回到该指令最初选中的模型，并一直留在那里。循环不会来回切换，因为每次更换都要让下一个提供商重新读取整个提示。
 - **下一条指令从最初选中的模型开始**，因此 `keep`、`up` 或新的决策都从它出发，与故障转移之后相同。
-- **以下情况保持不动：** `handoff` 的模型无法处理该请求；对话带有只有原模型才能读取的提供商状态（提供商的 `previous_response_id`）；或回退、拒答已经移动过该循环。在阶梯（`retention.move`）上，循环已经处于 `handoff` 的梯级或更低时也保持不动。
+- **以下情况保持不动：** `handoff` 的模型无法处理该请求，包括其上下文窗口在输入之外容纳不下客户端的输出上限；对话带有只有原模型才能读取的提供商状态（提供商的 `previous_response_id`）；或回退、拒答已经移动过该循环。之后某一轮只要该模型能够处理，就会交接。在阶梯（`retention.move`）上，循环已经处于 `handoff` 的梯级或更低时也保持不动。
 - **选择便宜得多的模型。** 更换的代价是把提示写入新模型的缓存一次。只比原模型便宜一点的模型很少能赚回这笔开销；便宜许多倍的模型几个轮次就能赚回。
 - **可追踪。** 交出循环的那一轮，阶梯移动为 `handoff`，防护原因为 `planned_handoff`；退回的那一轮分别为 `return` 和 `handoff_return`。两者之间的轮次是被保持的轮次（`hold`）。
 
