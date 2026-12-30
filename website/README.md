@@ -114,6 +114,13 @@ Netlify credentials. Only the trusted default-branch publisher receives the
 deploy token; it uploads static files without running PR scripts or configuration.
 These draft uploads do not trigger another Netlify build or replace production.
 
+### Edge functions
+
+Production builds bundle `website/netlify/edge-functions/`; previews upload only
+static files, so they run none. `link-previews.mjs` serves pages to HatchFeed, the
+link-card fetcher of Meta's Muse, without their `<img>` and `<source>` tags. It
+downloads every one of them for each card otherwise. The card's `og:image` stays.
+
 See Netlify's [Deploy Preview controls](https://docs.netlify.com/deploy/deploy-types/deploy-previews/#configure-deploy-previews-for-pull--merge-requests),
 [ignore command](https://docs.netlify.com/build/configure-builds/ignore-builds/),
 and [draft deploy API](https://docs.netlify.com/api-and-cli-guides/api-guides/get-started-with-api/#draft-deploys).

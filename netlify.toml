@@ -12,6 +12,7 @@
   ignore = "exit 0"
   command = "make docs-build"
   publish = "website/build"
+  edge_functions = "website/netlify/edge-functions"
 
 [build.environment]
   NODE_VERSION = "22"
