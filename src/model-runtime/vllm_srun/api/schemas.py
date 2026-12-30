@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .. import assets as assetlib
+from ..errors import RequestError
 from .systemone_fields import (
     ASSET_FIELDS,
     ASSET_TYPES,
@@ -76,7 +77,8 @@ class Read:
 
 
 def read(schema: str, path: str, body: Any, headers: Any) -> Read:
-    """A request on one of the System One paths in the internal form; raises ReadError."""
+    """A request on one of the System One paths in the internal form; raises ReadError, or RequestError for the
+    references of its assets."""
     long_context = str(headers.get(LONG_CONTEXT_HEADER, "")).strip().lower()
     if long_context not in ("", "true"):
         raise ReadError("TypeSafe-Danger-Zone-Long-Context takes true")
@@ -337,7 +339,10 @@ def _unplace(
         lead += 1
     if lead == 0 or lead != len(state) - 1:
         return state, questions, [], [], assets
-    again = assetlib.references_in(state[lead], questions, assets)
+    try:
+        again = assetlib.references_in(state[lead], questions, assets)
+    except RequestError as exc:
+        raise RequestError(exc.reason, f"{at}assets: {exc}", exc.limit) from exc
     kept = {
         name: asset
         for name, asset in assets.items()

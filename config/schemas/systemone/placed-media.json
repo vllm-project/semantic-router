@@ -1,5 +1,5 @@
 {
-  "description": "Requests to a vllm-sr/5.0 server with media placed in front of the state, and the internal form of each. A placed image whose placeholder occurs again in the state, or in a question's instructions or criteria, is one more use of it there, so its asset stays too. A placed video's placeholder stays text there: when an image's is found inside it, the images' are written in brackets. The model runtime and the Router's vllm-sr/5.0 listener read every request the same.",
+  "description": "Requests to a vllm-sr/5.0 server with media placed in front of the state, and the internal form of each. A placed image whose placeholder occurs again in the state, or in a question's instructions or criteria, is one more use of it there, so its asset stays too. A placed video's placeholder stays text there: when an image's is found inside it, the images' are written in brackets, cut to 64 characters. The model runtime and the Router's vllm-sr/5.0 listener read every request the same.",
   "cases": [
     {
       "name": "an image used only in front",
@@ -156,6 +156,20 @@
         "assets": {"⟦<b> 2⟧": {"type": "image", "format": "png", "data_base64": "BBBB"}},
         "videos": ["data:video/mp4;base64,EEEE"],
         "roles": null
+      }
+    },
+    {
+      "name": "a long placeholder is cut in brackets",
+      "request": {
+        "state": ["<photo of the old bridge over the river, taken at dawn from the left bank, été 2026>-clip", "Compare <photo of the old bridge over the river, taken at dawn from the left bank, été 2026> with <photo of the old bridge over the river, taken at dawn from the left bank, été 2026>-clip."],
+        "questions": {"q": {"type": "noul", "instructions": "Is it the same bridge?"}},
+        "assets": {"<photo of the old bridge over the river, taken at dawn from the left bank, été 2026>": {"type": "image", "format": "png", "data_base64": "BBBB"}, "<photo of the old bridge over the river, taken at dawn from the left bank, été 2026>-clip": {"type": "video", "format": "mp4", "data_base64": "EEEE"}}
+      },
+      "internal": {
+        "state": "Compare ⟦<photo of the old bridge over the river, taken at dawn from the ⟧ with <photo of the old bridge over the river, taken at dawn from the left bank, été 2026>-clip.",
+        "questions": {"q": {"type": "noul", "instructions": "Is it the same bridge?"}},
+        "assets": {"⟦<photo of the old bridge over the river, taken at dawn from the ⟧": {"type": "image", "format": "png", "data_base64": "BBBB"}},
+        "videos": ["data:video/mp4;base64,EEEE"]
       }
     }
   ]

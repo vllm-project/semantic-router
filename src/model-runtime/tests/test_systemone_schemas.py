@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from vllm_srun import assets as assetlib
 from vllm_srun.api import schemas
-from vllm_srun.errors import QuestionError
+from vllm_srun.errors import QuestionError, RequestError
 from vllm_srun.families.vela2.request import read_state
 from vllm_srun.families.vela3_d3 import spans
 from vllm_srun.systemone import (
@@ -131,6 +131,37 @@ def test_media_leading_a_five_state_is_read_in_front_of_it() -> None:
 @pytest.mark.parametrize("case", PLACED_MEDIA, ids=lambda case: case["name"])
 def test_a_placed_image_used_again_stays_where_its_placeholder_is(case) -> None:
     assert read(FIVE, schemas.PATH_SYSTEMONE, case["request"]).body == case["internal"]
+
+
+@pytest.mark.parametrize(
+    "names,limit,message",
+    [
+        (["<a>", "k" * 65534], 1024, "are 1 to 1,024 bytes and not blank"),
+        ([" "], 1024, "are 1 to 1,024 bytes and not blank"),
+        (
+            [f"{index:04d}" + "r" * 1016 for index in range(65)],
+            65536,
+            "take 66,300 bytes together, over 65,536",
+        ),
+    ],
+    ids=["long", "blank", "long together"],
+)
+def test_placed_media_keep_to_the_rules_for_references(names, limit, message) -> None:
+    image = {"type": "image", "format": "png", "data_base64": "AAAA"}
+    request = {
+        "state": [*names, f"Look at {names[0]}."],
+        "questions": NOUL,
+        "assets": dict.fromkeys(names, image),
+    }
+    batch = {"model": "d3", "requests": {"a": request}}
+    for path, body, at in (
+        (schemas.PATH_SYSTEMONE, request, ""),
+        (schemas.PATH_BATCH, batch, "requests.a."),
+    ):
+        with pytest.raises(RequestError) as caught:
+            read(FIVE, path, body)
+        assert str(caught.value) == f"{at}assets: asset references {message}"
+        assert (caught.value.reason, caught.value.limit) == ("asset_reference", limit)
 
 
 @pytest.mark.parametrize(

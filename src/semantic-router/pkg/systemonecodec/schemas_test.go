@@ -5,10 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -459,6 +463,84 @@ func TestAPlacedImageUsedAgainStaysWhereItsPlaceholderIs(t *testing.T) {
 		var internal any
 		if err := json.Unmarshal(read.Internal, &internal); err != nil || !reflect.DeepEqual(internal, tc.Internal) {
 			t.Errorf("%s: read as %s (%v), want %v", tc.Name, read.Internal, err, tc.Internal)
+		}
+	}
+}
+
+// placedImages is a request with an image under each placeholder in front of a
+// text.
+func placedImages(t *testing.T, text string, placeholders ...string) []byte {
+	t.Helper()
+	assets := map[string]any{}
+	for _, name := range placeholders {
+		assets[name] = map[string]string{"type": "image", "format": "png", "data_base64": "AAAA"}
+	}
+	body, err := json.Marshal(map[string]any{
+		"model": "d3", "state": append(slices.Clone(placeholders), text), "assets": assets,
+		"questions": map[string]any{"q": map[string]string{"type": "noul"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// A runtime refuses such placeholders where it reads them. Not looked for here,
+// an image used again would be plain text without a word.
+func TestPlacedMediaKeepToTheRulesForPlaceholders(t *testing.T) {
+	var many, tooMany []string
+	for index := range 65 {
+		tooMany = append(tooMany, fmt.Sprintf("%04d", index)+strings.Repeat("r", 1016))
+	}
+	for index := range 16000 {
+		many = append(many, string(rune(0x4e00+index))+"b")
+	}
+	last := many[len(many)-1]
+	for _, tc := range []struct {
+		name, text, want string
+		placeholders     []string
+	}{
+		{"one over 1,024 bytes", "Look at <a>.", "assets: asset references are 1 to 1,024 bytes and not blank", []string{"<a>", strings.Repeat("k", 65534)}},
+		{"a blank one", "Look at it.", "assets: asset references are 1 to 1,024 bytes and not blank", []string{" "}},
+		{"over 65,536 bytes together", "Look at " + tooMany[0], "assets: asset references take 66300 bytes together, over 65,536", tooMany},
+		{"as many as they may be", strings.Repeat(last[:3], 100_000) + last, "", many},
+	} {
+		read, readErr := Listener50{}.Read(PathSystemOne, placedImages(t, tc.text, tc.placeholders...), http.Header{})
+		if tc.want != "" {
+			if readErr == nil || readErr.Error() != tc.want {
+				t.Errorf("%s: read as %.200s (%v), want %s", tc.name, read.Internal, readErr, tc.want)
+			}
+			continue
+		}
+		var internal struct{ Assets map[string]any }
+		if err := errors.Join(readErr, json.Unmarshal(read.Internal, &internal)); err != nil || len(internal.Assets) != 1 || internal.Assets[last] == nil {
+			t.Errorf("%s: the assets used again are %v (%v), want %s", tc.name, internal.Assets, err, last)
+		}
+	}
+}
+
+// The runtime finds placeholders with a pattern of all of them, the longest
+// first (Finder in its assets.py).
+func TestPlaceholdersAreFoundAsTheRuntimeFindsThem(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	word := func(most int) string {
+		var text strings.Builder
+		for range 1 + random.IntN(most) {
+			text.WriteString([]string{"a", "b", "⟦"}[random.IntN(3)])
+		}
+		return text.String()
+	}
+	for range 5000 {
+		var names []string
+		for range 1 + random.IntN(8) {
+			names = append(names, word(5))
+		}
+		text := word(40)
+		longest := slices.SortedFunc(slices.Values(names), func(a, b string) int { return len(b) - len(a) })
+		mark := func(name string) string { return "(" + name + ")" }
+		want := regexp.MustCompile(strings.Join(longest, "|")).ReplaceAllStringFunc(text, mark)
+		if got := newPlaceholders(names).replace(text, mark); got != want {
+			t.Fatalf("%q in %q: found %q, want %q", names, text, got, want)
 		}
 	}
 }

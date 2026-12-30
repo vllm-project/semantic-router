@@ -122,21 +122,9 @@ def prepare(body: dict[str, Any], max_bytes: int) -> dict[str, Any]:
     total = 0
     assets: dict[str, Asset] = {}
     for reference, entry in entries.items():
-        size = len(reference.encode("utf-8"))
-        if not reference.strip() or size > MAX_REFERENCE_BYTES:
-            raise RequestError(
-                "asset_reference",
-                f"asset references are 1 to {MAX_REFERENCE_BYTES:,} bytes and not blank",
-                MAX_REFERENCE_BYTES,
-            )
-        total += size
+        total += _size(reference)
         assets[reference] = _asset(reference, entry)
-    if total > MAX_REFERENCES_BYTES:
-        raise RequestError(
-            "asset_reference",
-            f"asset references take {total:,} bytes together, over {MAX_REFERENCES_BYTES:,}",
-            MAX_REFERENCES_BYTES,
-        )
+    _check_total(total)
     finder = Finder(assets)
     used: dict[str, int] = dict.fromkeys(assets, 0)
     expanded = 0
@@ -159,6 +147,27 @@ def prepare(body: dict[str, Any], max_bytes: int) -> dict[str, Any]:
             max_bytes,
         )
     return {**body, "assets": assets}
+
+
+def _size(reference: str) -> int:
+    """The bytes of a reference, which is refused when it is blank or too long."""
+    size = len(reference.encode("utf-8"))
+    if not reference.strip() or size > MAX_REFERENCE_BYTES:
+        raise RequestError(
+            "asset_reference",
+            f"asset references are 1 to {MAX_REFERENCE_BYTES:,} bytes and not blank",
+            MAX_REFERENCE_BYTES,
+        )
+    return size
+
+
+def _check_total(total: int) -> None:
+    if total > MAX_REFERENCES_BYTES:
+        raise RequestError(
+            "asset_reference",
+            f"asset references take {total:,} bytes together, over {MAX_REFERENCES_BYTES:,}",
+            MAX_REFERENCES_BYTES,
+        )
 
 
 def _parts(body: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -401,19 +410,11 @@ def _uses(value: Any) -> list[Use]:
 
 
 def references_in(state: Any, questions: Any, references: Collection[str]) -> set[str]:
-    """The references used in a state and its questions, as ``prepare`` counts them. Blank ones, and references
-    longer together than ``prepare`` accepts, are not looked for."""
-    names = [reference for reference in references if reference.strip()]
-    if not names or _size(names) > MAX_REFERENCES_BYTES:
-        return set()
-    finder = Finder(_named(names))
+    """The references used in a state and its questions, as ``prepare`` counts them. References it would refuse
+    are refused here too."""
+    _check_total(sum(_size(reference) for reference in references))
+    finder = Finder(_named(references))
     return {use.asset.reference for use in finder.uses_in(state, questions)}
-
-
-def _size(references: Collection[str]) -> int:
-    return sum(
-        len(reference.encode("utf-8", "surrogatepass")) for reference in references
-    )
 
 
 def _named(references: Collection[str]) -> dict[str, Asset]:
@@ -449,9 +450,7 @@ def leave_as_text(
     asset's reference inside one of them (``<photo>`` in ``<photo>-clip``) would be read there as the asset, so
     the assets' references are then written in brackets, which nothing else in the request is, wherever they
     are used."""
-    names = [reference for reference in assets if reference.strip()]
-    every = [*names, *(reference for reference in texts if reference.strip())]
-    if not names or len(every) == len(names) or _size(every) > MAX_REFERENCES_BYTES:
+    if not assets or not texts:
         return state, questions, assets
     taken: set[str] = set()
 
@@ -462,8 +461,8 @@ def leave_as_text(
     _Writer(note).request(state, questions)
     apart: dict[str, str] = {}
     count = 1
-    for reference in names:
-        plain = reference.replace("⟦", "").replace("⟧", "")
+    for reference in assets:
+        plain = reference.replace("⟦", "").replace("⟧", "")[:64]
         name = f"⟦{plain}⟧"
         while name in taken:
             count += 1
@@ -471,14 +470,14 @@ def leave_as_text(
         taken.add(name)
         apart[reference] = name
 
-    def written(references: list[str]) -> tuple[Any, Any]:
+    def written(references: Collection[str]) -> tuple[Any, Any]:
         pattern = Finder(_named(references)).pattern
         return _Writer(
             lambda text: pattern.sub(lambda use: apart.get(use[0], use[0]), text)
         ).request(state, questions)
 
-    request = written(every)
-    if request == written(names):
+    request = written([*assets, *texts])
+    if request == written(assets):
         return state, questions, assets
     return *request, {apart.get(name, name): asset for name, asset in assets.items()}
 

@@ -3,10 +3,12 @@ package systemonecodec
 import (
 	"cmp"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -122,7 +124,7 @@ func placeMedia(state systemoneprotocol.Value, images, videos []string, existing
 // and so does an image whose placeholder that item or a question uses again,
 // which is one more use of it there (a video's is text there, see
 // leaveVideosAsText). ok is false for any other state, which keeps every
-// asset.
+// asset. Placeholders a model runtime would refuse are an error.
 func UnplaceMedia(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member) (systemoneprotocol.Value, []string, []string, []systemoneprotocol.Member, bool, error) {
 	items := state.Items()
 	if state.Kind() != systemoneprotocol.KindArray || len(items) < 2 {
@@ -162,6 +164,9 @@ func UnplaceMedia(state systemoneprotocol.Value, questions []systemoneprotocol.N
 	if lead == 0 || lead != len(items)-1 {
 		return state, nil, nil, assets, false, nil
 	}
+	if err := checkPlaceholders(assets); err != nil {
+		return state, nil, nil, assets, false, err
+	}
 	again := placeholdersIn(items[lead], questions, assets)
 	rest := make([]systemoneprotocol.Member, 0, len(assets))
 	for _, asset := range assets {
@@ -172,69 +177,98 @@ func UnplaceMedia(state systemoneprotocol.Value, questions []systemoneprotocol.N
 	return items[lead], images, videos, rest, true, nil
 }
 
-// maxPlaceholderBytes is what a model runtime accepts for a request's
-// placeholders together (MAX_REFERENCES_BYTES in its assets.py).
-const maxPlaceholderBytes = 65536
+// A model runtime refuses longer placeholders than these: one, and all of a
+// request's together (MAX_REFERENCE_BYTES and MAX_REFERENCES_BYTES in its
+// assets.py).
+const (
+	maxPlaceholderBytes  = 1024
+	maxPlaceholdersBytes = 65536
+)
+
+// checkPlaceholders refuses the placeholders a model runtime refuses.
+func checkPlaceholders(assets []systemoneprotocol.Member) error {
+	total := 0
+	for _, asset := range assets {
+		if strings.TrimSpace(asset.Key) == "" || len(asset.Key) > maxPlaceholderBytes {
+			return errors.New("assets: asset references are 1 to 1,024 bytes and not blank")
+		}
+		total += len(asset.Key)
+	}
+	if total > maxPlaceholdersBytes {
+		return fmt.Errorf("assets: asset references take %d bytes together, over 65,536", total)
+	}
+	return nil
+}
 
 // placeholdersIn are the assets' placeholders used in the strings of a state
-// and its questions, found as a model runtime finds them: from left to right,
-// the longest one at each position. Blank ones, and placeholders longer
-// together than a runtime accepts, are not looked for.
+// and its questions.
 func placeholdersIn(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member) map[string]bool {
-	pattern := placeholderPattern(placeholdersOf(assets))
-	if pattern == nil {
-		return nil
-	}
+	placeholders := newPlaceholders(placeholdersOf(assets))
 	used := map[string]bool{}
-	var read func(systemoneprotocol.Value)
-	read = func(value systemoneprotocol.Value) {
-		text, _ := value.Text()
-		for at := pattern.FindStringIndex(text); at != nil; at = pattern.FindStringIndex(text) {
-			used[text[at[0]:at[1]]] = true
-			text = text[at[1]:]
-		}
-		for _, item := range value.Items() {
-			read(item)
-		}
-		for _, member := range value.Members() {
-			read(member.Value)
-		}
-	}
-	read(state)
-	for _, named := range questions {
-		read(named.Question.Instructions)
-		read(named.Question.Criteria)
-	}
+	writeStrings(state, questions, func(text string) string {
+		return placeholders.replace(text, func(name string) string {
+			used[name] = true
+			return name
+		})
+	})
 	return used
 }
 
-// placeholdersOf are the assets' placeholders that are not blank.
 func placeholdersOf(assets []systemoneprotocol.Member) []string {
-	names := make([]string, 0, len(assets))
-	for _, asset := range assets {
-		if strings.TrimSpace(asset.Key) != "" {
-			names = append(names, asset.Key)
-		}
+	names := make([]string, len(assets))
+	for index, asset := range assets {
+		names[index] = asset.Key
 	}
 	return names
 }
 
-// placeholderPattern finds the longest of names at each position. It is nil
-// without names, and with more than a runtime accepts.
-func placeholderPattern(names []string) *regexp.Regexp {
-	size := 0
-	for _, name := range names {
-		size += len(name)
+// placeholders are found in a text as a model runtime finds them: from left to
+// right, the longest one at each position. A request may have thousands, so
+// they are not all tried there: the longest one a text starts with is the last
+// one not after the text in order, or one that this one starts with, since all
+// between it and the text start with it too.
+type placeholders struct {
+	names  []string   // in order
+	starts [][]string // the names each one starts with, from the shortest to itself
+}
+
+func newPlaceholders(names []string) placeholders {
+	p := placeholders{names: slices.Sorted(slices.Values(names))}
+	for index, name := range p.names {
+		p.starts = append(p.starts, append(slices.Clip(p.startsOf(name, index)), name))
 	}
-	if size == 0 || size > maxPlaceholderBytes {
+	return p
+}
+
+// startsOf are the names text starts with, from the shortest, when after is
+// the number of names not after it.
+func (p placeholders) startsOf(text string, after int) []string {
+	if after == 0 {
 		return nil
 	}
-	quoted := slices.Clone(names)
-	slices.SortFunc(quoted, func(a, b string) int { return len(b) - len(a) })
-	for index, name := range quoted {
-		quoted[index] = regexp.QuoteMeta(name)
+	starts := p.starts[after-1]
+	return starts[:sort.Search(len(starts), func(index int) bool { return !strings.HasPrefix(text, starts[index]) })]
+}
+
+// replace is text with each placeholder in it as write returns it.
+func (p placeholders) replace(text string, write func(string) string) string {
+	var written strings.Builder
+	done := 0
+	for at := 0; at < len(text); {
+		rest := text[at:]
+		starts := p.startsOf(rest, sort.Search(len(p.names), func(index int) bool { return p.names[index] > rest }))
+		if len(starts) == 0 {
+			at++
+			continue
+		}
+		name := starts[len(starts)-1]
+		written.WriteString(text[done:at])
+		written.WriteString(write(name))
+		at += len(name)
+		done = at
 	}
-	return regexp.MustCompile(strings.Join(quoted, "|"))
+	written.WriteString(text[done:])
+	return written.String()
 }
 
 // bracketed finds what is written in the brackets of a placeholder of ours.
@@ -246,16 +280,13 @@ var bracketed = regexp.MustCompile("⟦[^⟦⟧]*⟧")
 // as the asset, so the assets' placeholders are then written in brackets,
 // which nothing else in the request is, wherever they are used.
 func leaveVideosAsText(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member, videos []systemoneprotocol.Value) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion, []systemoneprotocol.Member) {
+	if len(assets) == 0 || len(videos) == 0 {
+		return state, questions, assets
+	}
 	names := placeholdersOf(assets)
 	every := slices.Clone(names)
 	for _, video := range videos {
-		if name := textOf(video); strings.TrimSpace(name) != "" {
-			every = append(every, name)
-		}
-	}
-	pattern := placeholderPattern(every)
-	if len(names) == 0 || len(every) == len(names) || pattern == nil {
-		return state, questions, assets
+		every = append(every, textOf(video))
 	}
 	taken := map[string]bool{}
 	writeStrings(state, questions, func(text string) string {
@@ -267,7 +298,8 @@ func leaveVideosAsText(state systemoneprotocol.Value, questions []systemoneproto
 	apart := make(map[string]string, len(names))
 	count := 1
 	for _, placeholder := range names {
-		plain := strings.NewReplacer("⟦", "", "⟧", "").Replace(placeholder)
+		runes := []rune(strings.NewReplacer("⟦", "", "⟧", "").Replace(placeholder))
+		plain := string(runes[:min(len(runes), 64)])
 		name := "⟦" + plain + "⟧"
 		for taken[name] {
 			count++
@@ -276,13 +308,14 @@ func leaveVideosAsText(state systemoneprotocol.Value, questions []systemoneproto
 		taken[name] = true
 		apart[placeholder] = name
 	}
-	written := func(pattern *regexp.Regexp) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion) {
+	written := func(names []string) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion) {
+		placeholders := newPlaceholders(names)
 		return writeStrings(state, questions, func(text string) string {
-			return pattern.ReplaceAllStringFunc(text, func(name string) string { return cmp.Or(apart[name], name) })
+			return placeholders.replace(text, func(name string) string { return cmp.Or(apart[name], name) })
 		})
 	}
-	newState, newQuestions := written(pattern)
-	readState, readQuestions := written(placeholderPattern(names))
+	newState, newQuestions := written(every)
+	readState, readQuestions := written(names)
 	if newState.Equal(readState) && slices.EqualFunc(newQuestions, readQuestions, func(a, b systemoneprotocol.NamedQuestion) bool {
 		return a.Question.Instructions.Equal(b.Question.Instructions) && a.Question.Criteria.Equal(b.Question.Criteria)
 	}) {
