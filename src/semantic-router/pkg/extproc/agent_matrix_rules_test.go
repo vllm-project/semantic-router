@@ -3,8 +3,11 @@ package extproc
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tidwall/gjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/internal/agentmatrix"
 )
@@ -18,6 +21,7 @@ const (
 	matrixHeld     = "a tool loop stays on its model"
 	matrixCached   = "the provider reads the prompt from its cache"
 	matrixCounted  = "the client gets the provider's usage"
+	matrixSeen     = "the person sees the thinking the client asks for"
 )
 
 // matrixFault is a rule a cell breaks, and how.
@@ -35,11 +39,13 @@ type matrixCell struct {
 	direct bool
 
 	harder bool // the next instruction needs more effort
+	silent bool // the model answers without a thought
 
 	// The turn in progress: the model it is routed to, by which decision and at
 	// which effort, and the user's words that began it.
 	model, decision, effort, words string
 
+	name    string                         // the session's in the providers' caches
 	before  map[string]agentmatrix.Request // the last request each model got
 	thought map[string]int                 // replies of the turn whose reasoning the model wants back
 	replies int
@@ -74,6 +80,9 @@ func (cell *matrixCell) loop(t *testing.T, backend matrixBackend, calls int) {
 func (cell *matrixCell) does(calls int) agentmatrix.Step {
 	cell.replies++
 	step := agentmatrix.Step{Thinking: fmt.Sprintf("Thought %d: the notes come first.", cell.replies), Text: fmt.Sprintf("Reply %d: I read the notes.", cell.replies)}
+	if cell.silent {
+		step.Thinking = ""
+	}
 	for _, tool := range []matrixTool{cell.agent.shell, cell.agent.other}[:calls] {
 		step.Calls = append(step.Calls, agentmatrix.Call{Tool: tool.name, Arguments: tool.arguments})
 	}
@@ -111,9 +120,10 @@ func (cell *matrixCell) step(t *testing.T, does agentmatrix.Step, inLoop bool) {
 		cell.fault(matrixAccepted, "%s", refusal)
 	}
 	cell.checkRequest(body, does, call, got)
-	cell.checkReply(does, call, got)
+	cell.checkReply(body, does, call, got)
 	cell.checkHold(call, got, inLoop)
 	cell.checkCache(got)
+	cell.checkName(got)
 }
 
 // checkRequest looks at what reached the provider: all the client said and
@@ -121,6 +131,7 @@ func (cell *matrixCell) step(t *testing.T, does agentmatrix.Step, inLoop bool) {
 // of the turn in progress.
 func (cell *matrixCell) checkRequest(body []byte, does agentmatrix.Step, call servedCall, got agentmatrix.Request) {
 	client := agentmatrix.Render(cell.agent.family, body)
+	cell.checkPicture(client, call, got)
 	for _, difference := range agentmatrix.Differences(client, got.Prompt) {
 		cell.fault(matrixWhole, "%s", difference)
 	}
@@ -134,6 +145,9 @@ func (cell *matrixCell) checkRequest(body []byte, does agentmatrix.Step, call se
 	for _, lost := range got.Lost {
 		cell.fault(matrixWhole, "%s", lost)
 	}
+	if named, _, _ := itemsIn(got.Body); named > 0 && !cell.direct {
+		cell.fault(matrixAccepted, "%d items have an id, by which a gateway takes the conversation to where they come from", named)
+	}
 	if want, back := cell.thought[got.Model], agentmatrix.Thoughts(got.Prompt, cell.words); back < want {
 		cell.fault(matrixWhole, "the model gets its reasoning of %d of the %d replies of this turn back", back, want)
 	}
@@ -142,9 +156,35 @@ func (cell *matrixCell) checkRequest(body []byte, does agentmatrix.Step, call se
 	}
 }
 
+// checkPicture leaves the pictures and what the Router says of them out of both
+// prompts, where the model reads them or has the Router's line in their place, and
+// the client hears of that.
+func (cell *matrixCell) checkPicture(client agentmatrix.Prompt, call servedCall, got agentmatrix.Request) {
+	const picture = "[picture " + matrixPNG + "]"
+	seen := picture
+	if cell.backend.blind() {
+		seen = imageLeftOut
+	}
+	for index := range client {
+		if !strings.Contains(client[index].Said, picture) {
+			continue
+		}
+		client[index].Said = strings.Replace(client[index].Said, picture, seen, 1)
+		if warned := strings.Contains(call.header.Get("x-vsr-warnings"), `field="content.image"`); warned != cell.backend.blind() && !cell.direct {
+			cell.fault(matrixWhole, "the client is told of a lost picture: %v", warned)
+		}
+	}
+	// A Chat result has no place for a picture, so it follows in the user's name.
+	for index := range got.Prompt {
+		for _, says := range []string{"The tool returned images, which follow in the next message.", "The tool results above returned these images."} {
+			got.Prompt[index].Said = strings.Replace(got.Prompt[index].Said, says, "", 1)
+		}
+	}
+}
+
 // checkReply looks at what the client reads: a reply by its API's rules, with
 // all the model said and nothing else.
-func (cell *matrixCell) checkReply(does agentmatrix.Step, call servedCall, got agentmatrix.Request) {
+func (cell *matrixCell) checkReply(body []byte, does agentmatrix.Step, call servedCall, got agentmatrix.Request) {
 	reply := cell.agent.read(call.body, cell.stream)
 	for _, fault := range reply.Faults {
 		cell.fault(matrixReadable, "%s", fault)
@@ -158,6 +198,9 @@ func (cell *matrixCell) checkReply(does agentmatrix.Step, call servedCall, got a
 	}
 	if reply.Text != does.Text || reply.Thinking != got.Shown {
 		cell.fault(matrixWhole, "the model said %q and showed the reasoning %q, the client reads %q and %q", does.Text, got.Shown, reply.Text, reply.Thinking)
+	}
+	if cell.showsThinking(body, got) && reply.Seen != does.Thinking {
+		cell.fault(matrixSeen, "the model thought %q, the person sees %q", does.Thinking, reply.Seen)
 	}
 	if len(reply.Calls) != len(does.Calls) {
 		cell.fault(matrixWhole, "the model made %d calls, the client reads %d", len(does.Calls), len(reply.Calls))
@@ -176,6 +219,20 @@ func (cell *matrixCell) checkReply(does agentmatrix.Step, call servedCall, got a
 	cell.agent.history.keep(reply)
 }
 
+// showsThinking reports whether the client asks for the thinking of a model that
+// shows it when asked. What Claude Code asks of a Claude itself, "updates", shows
+// none.
+func (cell *matrixCell) showsThinking(body []byte, got agentmatrix.Request) bool {
+	display, summary := gjson.GetBytes(body, "thinking.display").Str, gjson.GetBytes(body, "reasoning.summary").Str
+	switch cell.backend.family.(type) {
+	case agentmatrix.Claude:
+		return display == "summarized" || summary != ""
+	case agentmatrix.Responses:
+		return display == "summarized" || display == "updates" || summary != ""
+	}
+	return false
+}
+
 // checkHold looks at how the Router came to the model: by the decision of the
 // instruction, and within its loop without another one.
 func (cell *matrixCell) checkHold(call servedCall, got agentmatrix.Request, inLoop bool) {
@@ -191,6 +248,19 @@ func (cell *matrixCell) checkHold(call servedCall, got agentmatrix.Request, inLo
 	if inLoop && protectionReason(call) != toolTurnHoldReason {
 		cell.fault(matrixHeld, "the step was decided anew: %q", protectionReason(call))
 	}
+}
+
+// checkName looks at whether a provider can keep the session's calls together:
+// where its API has a place for a name, all of them have the same.
+func (cell *matrixCell) checkName(got agentmatrix.Request) {
+	name := gjson.GetBytes(got.Body, promptCacheKeyField).Str
+	if cell.direct || got.Model == "gemini" || name == "" && slices.Contains([]string{"claude", "other-claude"}, got.Model) {
+		return
+	}
+	if name == "" || cell.name != "" && cell.name != name {
+		cell.fault(matrixCached, "the session's name in the provider's cache is %q, and was %q", name, cell.name)
+	}
+	cell.name = name
 }
 
 // checkCache looks at the prompt: it begins with that of the model's step

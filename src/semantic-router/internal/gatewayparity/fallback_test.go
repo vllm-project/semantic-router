@@ -544,6 +544,40 @@ func TestARefusedPrimaryFallsBackOnlyInNativeMode(t *testing.T) {
 	}
 }
 
+// The gateway's own words for a call that no backend answered are Envoy's and name nobody.
+// The header says which model it waited for.
+func TestALocalReplyNamesItsModel(t *testing.T) {
+	stalls := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	})
+	alone := strings.Replace(fallbackConfig, "          - model: fallback-model\n            use_reasoning: false\n", "", 1)
+	for name, tc := range map[string]struct {
+		config, says string
+		status       int
+	}{
+		"a model that stalls": {
+			strings.Replace(alone, "    - name: primary-model\n", "    - name: primary-model\n      reliability: {first_byte_timeout: 100ms, retry_count: 0}\n", 1),
+			"upstream request timeout", http.StatusGatewayTimeout,
+		},
+		"a model that refuses the connection": {
+			strings.Replace(alone, "PRIMARY", resetListener(t), 1),
+			"upstream connect error or disconnect/reset before headers", http.StatusServiceUnavailable,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := postChat(t, gatewayOver(t, tc.config, map[string]http.Handler{"PRIMARY": stalls, "SECONDARY": stalls}, true))
+			if got.status != tc.status || got.header["content-type"] != "text/plain" || !strings.HasPrefix(got.body, tc.says) {
+				t.Fatalf("response = %s, want Envoy's local reply", got)
+			}
+			if got.header[headers.VSRSelectedModel] != "primary-model" || got.header[headers.VSRSelectedDecision] != "default_route" ||
+				got.header[headers.VSRResponsePath] != headers.ResponsePathError || got.header[headers.RouterReplayID] == "" {
+				t.Fatalf("header = %v, want the model, its decision and the record", got.header)
+			}
+		})
+	}
+}
+
 // resetListener holds a loopback port and resets every connection, so the
 // dial fails with Envoy's local reply and no other server can claim the port.
 func resetListener(t *testing.T) string {

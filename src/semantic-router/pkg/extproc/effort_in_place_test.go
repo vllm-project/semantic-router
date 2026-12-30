@@ -394,12 +394,13 @@ func TestAClientsEffortInItsConversationIsOneTheModelTakes(t *testing.T) {
 	const body = `{"model":"model","store":false,"max_output_tokens":900,"reasoning":{"effort":%q},"input":[{"role":"user","content":"easy 1"},
 		{"role":"assistant","content":"Done."},{"type":"configuration_update","reasoning":{"effort":%q}},{"role":"user","content":"easy 2"}]}`
 	const inPlace = "capabilities: [chat, reasoning, mid_conversation_effort], "
-	for _, test := range []struct{ format, settings, own, asked, sent, inForce string }{
+	for _, test := range []struct{ format, settings, own, asked, sent, current string }{
 		{"responses", inPlace + "reasoning_efforts: [low, high, max], ", "none", "medium", "low | u:easy a <high> u:easy", "high"},
 		{"responses", inPlace + "reasoning: {family: gpt-5.5}, ", "medium", "max", "medium | u:easy a <xhigh> u:easy", "xhigh"},
 		{"messages", inPlace, "medium", "none", "medium | u:easy a <low> u:easy", "low"},
 		// Claude refuses an effort in the conversation of a request without thinking.
 		{"messages", inPlace + "reasoning: {family: claude-effort-opt-in}, ", "none", "high", "low | u:easy a <high> u:easy", "high"},
+		{"messages", inPlace + "reasoning_efforts: [none, low, high], ", "none", "high", "low | u:easy a <high> u:easy", "high"},
 		{"responses", "reasoning_efforts: [none, low, high, max], ", "low", "medium", "high | u:easy a u:easy", "high"},
 		{"openai", "reasoning_efforts: [low, medium, high], ", "low", "max", "high | u:easy a u:easy", "high"},
 		{"openai", "reasoning: {family: grok-4.3}, ", "low", "max", "high | u:easy a u:easy", "high"},
@@ -408,7 +409,7 @@ func TestAClientsEffortInItsConversationIsOneTheModelTakes(t *testing.T) {
 		sent := forwardedJSON(t, response)
 		require.Equal(t, test.sent, spelledWire(sent), "%+v", test)
 		require.NotContains(t, sent, "thinking", "%+v", test)
-		require.Equal(t, test.inForce, ctx.dispatchReasoningEffort, "%+v", test)
+		require.Equal(t, test.current, ctx.dispatchReasoningEffort, "%+v", test)
 	}
 	router := effortRouter(t, "responses", inPlace+"reasoning: {family: gpt-5.5}, ")
 	router.Config.ReasoningEffortPolicy = config.ReasoningEffortNever

@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,6 +43,7 @@ type providerDispatch struct {
 	callerPrefixMismatch        string
 	callerBudget                *int64
 	callerOutputLimit           *int64
+	callerDiagnostics           llmprotocol.Diagnostics
 	entrypoint                  string
 	logicalModel                string
 	backendModel                string
@@ -98,6 +100,7 @@ func (r *OpenAIRouter) prepareModelDispatch(
 	dispatch.callerDisplay, dispatch.callerBudget = request.ReasoningDisplay, request.ReasoningBudgetTokens
 	dispatch.callerPrefixMismatch = request.ReasoningPrefixMismatch
 	dispatch.callerOutputLimit = request.Sampling.MaxOutputTokens
+	ctx.routeOutputLimit = ctx.routeOutputLimit || dispatch.callerOutputLimit == nil
 	changed, err := r.prepareProviderRequest(request, dispatch, ctx)
 	if err != nil {
 		return nil, err
@@ -307,26 +310,32 @@ func (r *OpenAIRouter) applyDispatchDecision(
 	dispatch *providerDispatch,
 	ctx *RequestContext,
 ) (bool, error) {
-	if explicitAnthropicReasoningDisabled(ctx, dispatch) {
-		// The backend keeps the client's thinking off whatever a decision chose.
-		ctx.VSRReasoningMode = "off"
-	}
-	if dispatch.decisionName == "" {
+	changed := r.applyDispatchReasoning(request, dispatch, ctx)
+	if dispatch.decisionName == "" && (ctx.VSRSelectedDecision != nil || ctx.LooperRequest) {
 		// A Looper hop already carries its decision's prompt; a request that
 		// matched no decision, or names a concrete model, runs its defaults'.
-		if ctx.VSRSelectedDecision != nil || ctx.LooperRequest {
-			return false, nil
-		}
-		return r.addSemanticSystemPromptIfConfigured(request, "", dispatch.logicalModel, ctx)
+		return false, nil
 	}
-	changed := r.applyDispatchReasoning(request, dispatch, ctx)
 	injected, err := r.addSemanticSystemPromptIfConfigured(
 		request, dispatch.decisionName, dispatch.logicalModel, ctx,
 	)
 	return changed || injected, err
 }
 
+// applyDispatchReasoning asks a model for the reasoning that its decision or the client
+// wants of it, and notes that for the trace. The first model gets its reasoning here,
+// and so does every other that takes the request over.
 func (r *OpenAIRouter) applyDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
+	if dispatch.decisionName == "" || r.passesReasoningThrough(ctx) {
+		ctx.keptClientEffort = ctx.clientReasoningEffort != "" // Nobody else sets one here.
+	}
+	changed := dispatch.decisionName != "" && r.writeDispatchReasoning(request, dispatch, ctx)
+	// A client's own off counts, whatever a decision chose.
+	ctx.VSRReasoningMode = cmp.Or(r.offOrOn(ctx, request, dispatch), ctx.VSRReasoningMode)
+	return changed
+}
+
+func (r *OpenAIRouter) writeDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
 	if r.passesReasoningThrough(ctx) {
 		return false
 	}
@@ -447,7 +456,9 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 			return nil, err
 		}
 	}
-	primary := dispatch.logicalModel
+	primary, proposed := dispatch.logicalModel, *dispatch
+	proposed.callerDiagnostics = slices.Clip(ctx.ProtocolDiagnostics)
+	ctx.firstDispatch = &proposed
 	candidate, admission, err := r.prepareAdmittedDispatch(dispatch, ctx)
 	if candidate.alternate != nil {
 		commitDispatchCandidate(ctx, dispatch, candidate)

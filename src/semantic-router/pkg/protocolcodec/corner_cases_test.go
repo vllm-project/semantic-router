@@ -517,7 +517,7 @@ func TestStreamFinalizationPreservesAnExistingTypedFailure(t *testing.T) {
 		"provider event was invalid",
 		errors.New("wire detail"),
 	)
-	if got := streamFinalizationError(cause, "generic fallback"); got != cause {
+	if got := streamFinalizationError(cause); got != cause {
 		t.Fatalf("typed stream failure was replaced: got=%p want=%p", got, cause)
 	}
 }

@@ -125,9 +125,9 @@ func (p *RetryPolicy) decide(resp *Response, failure *Error, sent bool) retryDec
 			return retryWithBackOff
 		}
 	case KindTimeout:
-		// A per-try timeout is a reset in Envoy's terms; the total timeout ends
-		// the call.
-		if noResponse && (failure.Stage == StagePerTry || failure.Stage == StageFirstByte) {
+		// A per-try timeout is a reset in Envoy's terms, and so is a whole answer that
+		// stops halfway; the total timeout ends the call.
+		if noResponse && failure.Stage != StageTotal {
 			return retryWithBackOff
 		}
 	}

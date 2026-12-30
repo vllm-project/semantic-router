@@ -48,18 +48,39 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 	ctx.projectionObservations = new([]func())
 	prepared, admission, err := r.prepareFinalCandidate(dispatch, ctx)
 	missingCompressionBudget := dispatch.compressionPending && errors.Is(err, selection.ErrNoEligibleCandidates)
-	if !isDispatchBudgetError(err) && !missingCompressionBudget {
+	crowded := err == nil && r.crowdsOutputLimit(ctx, admission)
+	if !isDispatchBudgetError(err) && !missingCompressionBudget && !crowded {
 		return dispatchCandidate{request: prepared, fallbackInput: fallbackInput}, admission, err
 	}
 	if cancellation := selectionRequestContext(ctx).Err(); cancellation != nil {
 		return dispatchCandidate{request: prepared}, admission, cancellation
 	}
-	admission.ExcludedCandidates = 1
-	if dispatch.entrypoint == "" || ctx.VSRSelectedDecision == nil || finalModelLocked(ctx) {
-		return dispatchCandidate{request: prepared}, admission, err
+	var other dispatchCandidate
+	otherAdmission, otherErr := admission, err
+	otherAdmission.ExcludedCandidates = 1
+	if dispatch.entrypoint != "" && ctx.VSRSelectedDecision != nil && !finalModelLocked(ctx) {
+		other, otherAdmission, otherErr = r.prepareAlternateDispatch(dispatch, ctx, base, otherAdmission, err)
 	}
+	if crowded && (otherErr != nil || other.alternate == nil || r.crowdsOutputLimit(other.view, otherAdmission)) {
+		// No other model holds the whole limit either, and a move would write
+		// the prompt to another cache.
+		return dispatchCandidate{request: prepared, fallbackInput: fallbackInput}, admission, nil
+	}
+	other.fallbackInput = fallbackInput
+	return other, otherAdmission, otherErr
+}
+
+// prepareAlternateDispatch prepares, in the selector's order, the decision's
+// first other candidate whose window holds the request with the client's whole
+// output limit, else the one that has room for the most of it. err is why
+// dispatch was refused, if it was.
+func (r *OpenAIRouter) prepareAlternateDispatch(
+	dispatch *providerDispatch, ctx *RequestContext, base RequestContext, admission dispatchAdmission, err error,
+) (dispatchCandidate, dispatchAdmission, error) {
+	var roomiest dispatchCandidate
+	var roomiestAdmission dispatchAdmission
 	var incompatible error
-	if missingCompressionBudget {
+	if !isDispatchBudgetError(err) {
 		incompatible = err
 	}
 	for _, ref := range ctx.dispatchSelection.OrderCandidates(ctx.VSREligibleModelRefs) {
@@ -75,15 +96,7 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 		view.ProtocolDiagnostics = slices.Clone(base.ProtocolDiagnostics)
 		view.maskingScans = ctx.maskingScans
 		view.VSRSelectedCandidate = &ref
-		useReasoning := r.decisionReasoningChoice(&view, model)
-		if ref.UseReasoning != nil {
-			useReasoning = *ref.UseReasoning
-		}
-		view.VSRReasoningReason = ""
-		if useReasoning {
-			view.VSRReasoningReason = r.unstatedReasoningOffReason(&view, view.backendModelForCandidate(model))
-			useReasoning = view.VSRReasoningReason == ""
-		}
+		useReasoning := r.noteReasoningChoice(&view, ref)
 		alternate, resolveErr := r.resolveProviderDispatchForCandidate(model, dispatch.decisionName, useReasoning, &view)
 		if resolveErr != nil {
 			return dispatchCandidate{}, admission, resolveErr
@@ -96,17 +109,11 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 		request.Generation++
 		bindProviderRequest(&view, alternate, request)
 		view.structuredOutputPass = nil
-		request.ReasoningMode, request.ReasoningEffort = dispatch.callerMode, dispatch.callerEffort
-		request.ReasoningDisplay, request.ReasoningBudgetTokens = dispatch.callerDisplay, dispatch.callerBudget
-		request.ReasoningPrefixMismatch = dispatch.callerPrefixMismatch
-		request.Sampling.MaxOutputTokens = dispatch.callerOutputLimit
+		dispatch.restoreCaller(request)
+		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
 		r.applyDispatchReasoning(request, alternate, &view)
 		if _, policyErr := pluginruntime.ApplyRequestParams(request, r.dispatchRequestParams(&view)); policyErr != nil {
 			return dispatchCandidate{}, admission, policyErr
-		}
-		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
-		if explicitAnthropicReasoningDisabled(&view, alternate) {
-			view.VSRReasoningMode = "off"
 		}
 		alternate.compressionPending = dispatch.compressionPending
 		candidateRequest, candidateAdmission, candidateErr := r.prepareFinalCandidate(alternate, &view)
@@ -126,12 +133,31 @@ func (r *OpenAIRouter) prepareAdmittedDispatch(dispatch *providerDispatch, ctx *
 			return dispatchCandidate{}, candidateAdmission, candidateErr
 		}
 		alternate.entrypoint = dispatch.entrypoint
-		return dispatchCandidate{request: candidateRequest, alternate: alternate, view: &view, fallbackInput: fallbackInput}, candidateAdmission, nil
+		candidate := dispatchCandidate{request: candidateRequest, alternate: alternate, view: &view}
+		if !r.crowdsOutputLimit(&view, candidateAdmission) {
+			return candidate, candidateAdmission, nil
+		}
+		admission.ExcludedCandidates++
+		if roomiest.alternate == nil || *candidateAdmission.ReservedOutputTokens > *roomiestAdmission.ReservedOutputTokens {
+			roomiest, roomiestAdmission = candidate, candidateAdmission
+		}
+	}
+	if roomiest.alternate != nil {
+		return roomiest, roomiestAdmission, nil
 	}
 	if incompatible != nil {
 		return dispatchCandidate{}, admission, incompatible
 	}
 	return dispatchCandidate{}, admission, err
+}
+
+// restoreCaller gives a request to another model the reasoning and the output limit
+// that it came with: what was written for this one is no wish of the client's.
+func (d *providerDispatch) restoreCaller(request *llmprotocol.Request) {
+	request.ReasoningMode, request.ReasoningEffort = d.callerMode, d.callerEffort
+	request.ReasoningDisplay, request.ReasoningBudgetTokens = d.callerDisplay, d.callerBudget
+	request.ReasoningPrefixMismatch = d.callerPrefixMismatch
+	request.Sampling.MaxOutputTokens = d.callerOutputLimit
 }
 
 // finalModelLocked reports whether no other candidate may take the request
@@ -154,6 +180,7 @@ func commitDispatchCandidate(ctx *RequestContext, dispatch *providerDispatch, ca
 	model := alternate.logicalModel
 	ctx.VSRSelectedCandidate = view.VSRSelectedCandidate
 	bindProviderRequest(ctx, alternate, view.SemanticRequest)
+	ctx.responseGroundingRequest = view.responseGroundingRequest
 	ctx.Masking = view.Masking
 	ctx.projectionObservations = view.projectionObservations
 	ctx.structuredOutputPass, ctx.ProtocolDiagnostics = view.structuredOutputPass, view.ProtocolDiagnostics
