@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 )
 
 // HandleCORSPreflight sets CORS headers and returns true if the request is an OPTIONS preflight that was handled.
@@ -9,7 +10,7 @@ func HandleCORSPreflight(w http.ResponseWriter, r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin != "" {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Set("Vary", "Origin")
+		addVary(w.Header(), "Origin")
 		// Only set credentials when echoing back a specific origin
 		w.Header().Set("Access-Control-Allow-Credentials", "true")
 	} else {
@@ -30,4 +31,18 @@ func HandleCORSPreflight(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// addVary names field in Vary unless it is there already. Other layers, such as
+// the gzip one that names Accept-Encoding, set Vary before a handler runs, and
+// a cache needs all of them.
+func addVary(header http.Header, field string) {
+	for _, value := range header.Values("Vary") {
+		for _, listed := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(listed), field) {
+				return
+			}
+		}
+	}
+	header.Add("Vary", field)
 }
