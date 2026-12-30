@@ -1596,6 +1596,15 @@ group. The last device in the list holds the FP32 readout heads. Workers
 keep their own attention keys and values across steps. If any member lacks
 the saved state, all members recompute the shared prefix.
 
+The coordinator owns step order, admission and recovery for one replica.
+It dispatches rank-local inputs and waits for all members before committing
+state. The device backend owns device discovery, the collective group and
+its reduction checks. The MOBIUS adapter owns text packing, LoRA routing and
+answer decoding. Adding another model requires its own shard plan, step
+adapter and verification before enabling it in the deployment matrix.
+The TP width counts cooperating shards of one request. It does not set
+the number of independent replicas or partition the input sequence.
+
 The direct worker supports the pinned MOBIUS-1 text model on two or four
 Ascend 910B2 NPUs. `engine: auto` selects `native` and `dtype: auto` selects
 the published BF16 backbone. Batch invariance, explicit shared context and
@@ -1604,13 +1613,22 @@ models in the process must use disjoint, explicit placements such as `cpu`
 or an unclaimed `npu:N`. The launcher controls visibility across processes.
 For four ranks, workers default `HCCL_DETERMINISTIC` to `true` and accept
 an existing value of `true` or `strict`.
+Workers reject a missing index in a nonempty device list, an unsupported
+chip or an incompatible collective setting before opening the group.
+These failures stop loading immediately. A backend that has not yet
+enumerated any devices can be retried under the load policy.
 
 `--memory-budget` or a model's `memory_budget_gib` applies to **each NPU**.
 Every worker checks its own device capacity and free memory before loading
 weights and before execution. The checks account for resident weights,
 cached state, temporary allocations and headroom. If one rank cannot fit a
 step, the whole group declines it before computation. A successful load
-alone gives no guarantee that a long input will fit.
+alone gives no guarantee that a long input will fit. Each worker also
+checks its allocator peak after the step synchronizes, including temporary
+blocks released before the check. The check uses the current device usage
+outside the allocator and that step's reserved peak. A peak violation
+after dispatch invalidates the group. This accounting cannot reserve
+memory against other processes.
 
 At startup, workers check device identities and HCCL reductions. The runtime
 then runs each golden request twice through the group. Missing or malformed
@@ -1623,7 +1641,25 @@ the width of a projection or the order of a reduction can move a BF16
 result across a rounding boundary. Even small changes in probabilities
 can produce larger shifts in a weighted score or its confidence. Before
 deployment, replay representative inputs at each intended width and check
-the thresholds used by the application. Worker failure takes the replica out
+the thresholds used by the application.
+
+For example, on Ascend 910B2 with a synthetic 3,966-token prefix and three
+question blocks (48, 42 and 40 tokens), the most likely difficulty level
+stayed at 0. A confidence threshold of 0.30 changed the routing decision.
+
+| Execution | Difficulty score | Confidence | Confidence ≥ 0.30 |
+| --- | ---: | ---: | --- |
+| Single device | 0.491959 | 0.262061 | No |
+| TP2 | 0.458263 | 0.312606 | Yes |
+| TP4 | 0.461561 | 0.307659 | Yes |
+
+The TP2 confidence difference of 0.050545 exceeds 0.02. The startup
+tolerance applies to the checked golden requests and their available
+references. It gives no bound on differences from single-device scores
+on other requests. This example measures numerical agreement on a
+synthetic input without a labeled answer.
+
+Worker failure takes the replica out
 of service under the restart policy in section 10.2. The runtime never
 silently reduces the group size or moves the model to another backend.
 

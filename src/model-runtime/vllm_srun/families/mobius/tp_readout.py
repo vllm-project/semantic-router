@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 
 import torch
 
 from ...execution.payload import Rows, RowValue
 from ...execution.protocol import ProtocolError
+from ...plugins.decisions import SUM_TOLERANCE
 from .answers import tempered
 from .family import MobiusItem
 from .planning import Readout
@@ -32,7 +32,9 @@ def validate_rows(
             or size > width
             or not all(0.0 <= v <= 1.0 for v in values[:size])
             or any(values[size:])
-            or not math.isclose(math.fsum(values[: item.options]), 1.0, abs_tol=1e-5)
+            # Only the option softmax is normalized. Pointer scores are
+            # independent sigmoids and must stay out of the probability sum.
+            or abs(sum(values[: item.options]) - 1.0) >= SUM_TOLERANCE
         ):
             raise ProtocolError("invalid MOBIUS answer row")
 

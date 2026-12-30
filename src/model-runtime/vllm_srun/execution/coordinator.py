@@ -10,11 +10,13 @@ from typing import Protocol
 
 from ..distributed.ownership import DeviceClaim
 from ..distributed.topology import Replica
+from ..errors import UnsupportedArgumentError, UnsupportedDeviceError
 from ..plugins.execution import BatchRejectedError
 from .bootstrap import RankMemory, StagedLoad
 from .payload import Rows, RowValue, unpack_rows
 from .protocol import (
     Access,
+    DiscoveryFailure,
     Frame,
     Phase,
     ProtocolError,
@@ -69,6 +71,15 @@ class Coordinator:
         frame = Frame.decode(raw, self.replica, rank, reply=True)
         if (frame.seq, frame.phase) != (self.seq, phase):
             raise ProtocolError("out-of-order worker acknowledgement")
+        if phase == Phase.DISCOVER:
+            if frame.data == DiscoveryFailure.DEVICE.value:
+                raise UnsupportedDeviceError(
+                    f"unsupported device on rank {rank}: check the visible index and architecture"
+                )
+            if frame.data == DiscoveryFailure.CONFIG.value:
+                raise UnsupportedArgumentError(
+                    f"unsupported collective configuration on rank {rank}"
+                )
         if phase == Phase.RUN and frame.data in (
             RunFailure.MEMORY.value,
             RunFailure.EXECUTION.value,
@@ -80,7 +91,7 @@ class Coordinator:
     def _discard(self, phase: Phase, rank: int, raw: bytes) -> bool:
         if stale(raw, self.replica):
             return True
-        if phase == Phase.RUN:
+        if phase in (Phase.DISCOVER, Phase.RUN):
             # A peer may already be waiting in a collective that the failed
             # rank never entered. Fence on arrival, before waiting for all.
             self._reply(phase, rank, raw)

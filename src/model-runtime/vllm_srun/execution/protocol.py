@@ -60,6 +60,13 @@ class Refusal(Enum):
     LIMIT = (0, 1)
 
 
+class DiscoveryFailure(Enum):
+    """Permanent placement errors. A valid report starts with a device ordinal."""
+
+    DEVICE = (-1,)
+    CONFIG = (-2,)
+
+
 class RunFailure(Enum):
     """Fatal RUN replies. Success is empty or begins with a 0/1 feedback flag."""
 

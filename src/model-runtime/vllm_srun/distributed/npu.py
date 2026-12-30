@@ -14,6 +14,7 @@ from uuid import UUID
 import torch
 import torch.distributed as dist
 
+from ..errors import UnsupportedArgumentError, UnsupportedDeviceError
 from .hccl import PAIR_SIZE, HCCLTPGroup
 from .topology import Replica
 
@@ -47,16 +48,23 @@ class NPUDevices:
         if replica.size > PAIR_SIZE:
             mode = os.environ.setdefault("HCCL_DETERMINISTIC", "true")
             if mode not in ("true", "strict"):
-                raise ValueError("TP > 2 requires HCCL_DETERMINISTIC=true or strict")
+                raise UnsupportedArgumentError(
+                    "TP > 2 requires HCCL_DETERMINISTIC=true or strict"
+                )
         npu = _runtime()
         if (
             npu is None
             or not dist.is_backend_available("hccl")
             or len(self.devices) != replica.size
-            or max(self.devices) >= npu.device_count()
         ):
             raise ValueError("NPU/HCCL placement is unavailable")
         ordinal = self.devices[rank]
+        count = npu.device_count()
+        if not count:
+            # A backend that has not enumerated any devices yet may recover.
+            raise RuntimeError("no NPU devices available yet")
+        if ordinal >= count:
+            raise UnsupportedDeviceError(f"no visible NPU at index {ordinal}")
         npu.set_device(ordinal)
         if npu.current_device() != ordinal:
             raise RuntimeError("NPU device binding failed")
@@ -64,7 +72,9 @@ class NPUDevices:
             from ..accel.npu_fused import soc_name
 
             if soc_name(npu.get_device_name(ordinal)) != self.required_arch:
-                raise ValueError(f"this TP deployment requires {self.required_arch}")
+                raise UnsupportedDeviceError(
+                    f"this TP deployment requires {self.required_arch}"
+                )
         # Neither rank nor a visible ordinal is unique across visibility masks.
         properties = npu.get_device_properties(ordinal)
         uid = UUID(str(getattr(properties, "uuid", "")))

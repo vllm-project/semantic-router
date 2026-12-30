@@ -46,6 +46,7 @@ class TextFrontend(MobiusSurface):
     # second shared-prefix forward at the scheduler boundary.
     shared_context_default = False
     merges_shared_batches = False
+    image_unavailable_reason = "MOBIUS tensor parallel execution supports text only"
 
     def __init__(
         self, verified: VerifiedPackage, package: TextPackage, max_forward_tokens: int

@@ -10,11 +10,13 @@ from typing import Any, Protocol
 
 from ..distributed.groups import cpu_group
 from ..distributed.topology import Replica
+from ..errors import UnsupportedArgumentError, UnsupportedDeviceError
 from ..supervision.group import recv_frame, send_frame
 from .bootstrap import Admission, DeviceBudgetError, Loaded, StagedLoad
 from .payload import Rows, pack_rows
 from .protocol import (
     Access,
+    DiscoveryFailure,
     Frame,
     Phase,
     ProtocolError,
@@ -207,9 +209,23 @@ def worker_main(
             if Frame.decode(recv_frame(sock), replica, rank) != Frame(0, phase):
                 raise ProtocolError("invalid placement handshake")
             if phase == Phase.DISCOVER:
-                words = backend.discover(replica, rank)
+                try:
+                    words = backend.discover(replica, rank)
+                except UnsupportedDeviceError:
+                    words = DiscoveryFailure.DEVICE.value
+                except UnsupportedArgumentError:
+                    words = DiscoveryFailure.CONFIG.value
                 reply = Frame(0, phase, words)
                 send_frame(sock, reply.encode(replica, rank, reply=True))
+                if words in (
+                    DiscoveryFailure.DEVICE.value,
+                    DiscoveryFailure.CONFIG.value,
+                ):
+                    # Keep the channel alive until the parent reads the reason.
+                    # A rejected rank must never enter the communicator.
+                    with suppress(EOFError, OSError):
+                        recv_frame(sock)
+                    return
     open_group = cpu_group if backend is None else backend.open
     loaded: Loaded | None = None
     with open_group(replica, rank, rendezvous, timeout) as group:

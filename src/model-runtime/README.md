@@ -84,8 +84,8 @@ model or thresholds, or establish full-checkpoint parity.
 
 The standalone worker supports tensor parallelism for one replica across
 two (TP2) or four (TP4) Ascend 910B2 devices on one host. Use the pinned
-`vllm-sr/mobius-1` release and an Ascend
-environment with compatible PyTorch, `torch_npu`, CANN and HCCL. A local
+`vllm-sr/mobius-1` release and an Ascend environment with compatible
+PyTorch, `torch_npu`, CANN and HCCL. A local
 directory must match the complete pinned package, including the vision files,
 even though this mode serves text only.
 
@@ -110,7 +110,13 @@ models:
 Check `GET /health` and the model's `device`, `modalities` and `golden.status`
 in `GET /v1/models`. The pinned release reports `unverified` after its
 startup checks because it lacks an independent NPU answer record. A failed
-group cannot fall back to a single device. See
+group cannot fall back to a single device.
+
+**Check routing thresholds before switching devices.** On a synthetic
+4,096-token request, difficulty confidence was 0.2621 on one device,
+0.3126 on TP2 and 0.3077 on TP4. A rule requiring at least 0.30 would
+change its decision at both TP widths. Replay your inputs at the intended
+width before enabling TP for a threshold-sensitive route. See
 [placement and verification](docs/design.md#1011-tensor-parallel-placement)
 for memory limits, numerical drift and recovery.
 

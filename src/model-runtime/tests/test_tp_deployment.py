@@ -2,6 +2,7 @@
 
 import os
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 from starlette.testclient import TestClient
@@ -12,6 +13,7 @@ from vllm_srun.errors import UnsupportedArgumentError
 from vllm_srun.families.mobius.family import GOLDEN_QUESTIONS, GOLDEN_STATE
 from vllm_srun.parallel import deployment
 from vllm_srun.runtime import Runtime
+from vllm_srun.testing.mobius import write_fixture
 
 from .conftest import QUESTIONS, STATE
 from .test_runtime_group_binding import PAIR, Replica, group_runtime, pair_binding
@@ -89,6 +91,34 @@ def test_unsupported_checkpoint_fails_before_workers(qwen3_package):
         with pytest.raises(UnsupportedArgumentError, match="pinned MOBIUS"):
             rt.load()
         assert rt.lookup("group").binding is None
+    finally:
+        assert not rt.stop()
+
+
+@pytest.mark.parametrize(
+    "placement",
+    [["--device", "cpu"], ["--device", "npu:0,1", "--tensor-parallel-size", "2"]],
+)
+def test_mobius_max_model_len_fails_without_retry(tmp_path, placement):
+    package = write_fixture(tmp_path / "mobius")
+    args = build_parser().parse_args(
+        ["serve", str(package), "--offline", "--max-model-len", "128", *placement]
+    )
+    rt = Runtime(replace(config_from_args(args), load_retry_seconds=0))
+    served = rt.lookup(None)
+    try:
+        with patch.object(served, "load", wraps=served.load) as load:
+            rt.start(background=True)
+            assert not rt.wait(timeout=60)
+            load.assert_called_once_with()
+        health = TestClient(create_app(rt)).get("/health")
+        assert health.status_code == 503
+        assert health.json()["status"] == "failed"
+        assert health.json()["reason"] == (
+            "UnsupportedArgumentError: max_model_len applies to Decision models "
+            "only, not mobius"
+        )
+        assert served.binding is None
     finally:
         assert not rt.stop()
 

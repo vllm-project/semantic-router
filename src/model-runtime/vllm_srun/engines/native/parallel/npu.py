@@ -31,6 +31,7 @@ class _Memory:
     limit: int
     loaded_bytes: int = 0
     peak_kv: int = 0
+    peak_allocated: int = 0
     peak_reserved: int = 0
     reduction_bytes: int = 0
 
@@ -46,6 +47,14 @@ class _Memory:
         used = max(total - free, int(self.npu.memory_reserved(self.ordinal)))
         return max(0, min(free, self.limit - used))
 
+    def _remember_peaks(self) -> None:
+        self.peak_allocated = max(
+            self.peak_allocated, int(self.npu.max_memory_allocated(self.ordinal))
+        )
+        self.peak_reserved = max(
+            self.peak_reserved, int(self.npu.max_memory_reserved(self.ordinal))
+        )
+
     def available(self, required: int) -> int:
         room = self.free()
         if room < required:
@@ -57,6 +66,11 @@ class _Memory:
                 # block may be unreclaimable, so always remeasure.
                 self.npu.empty_cache()
                 room = self.free()
+        if room >= required:
+            # This worker owns one device. Start the next measurement after
+            # any reclamation, preserving lifetime peaks for diagnostics.
+            self._remember_peaks()
+            self.npu.reset_peak_memory_stats(self.ordinal)
         return room
 
     def _check(self) -> None:
@@ -64,13 +78,10 @@ class _Memory:
         free, total = _memory_info(self.npu, self.ordinal)
         reserved = int(self.npu.memory_reserved(self.ordinal))
         peak = int(self.npu.max_memory_reserved(self.ordinal))
-        used = max(total - free, reserved)
-        if peak > self.peak_reserved:
-            # Retain the non-allocator footprint (e.g. HCCL) when scratch was
-            # released before the fence. Never charge a previous step's peak
-            # against a later rise in external usage.
-            used += peak - reserved
-            self.peak_reserved = peak
+        # Current driver usage includes the remaining pool. Charge only the
+        # scratch released since this step's peak. A smaller peak can still
+        # exceed the budget if other users now occupy more of the device.
+        used = max(0, total - free - reserved) + max(peak, reserved)
         if used > self.limit:
             raise DeviceBudgetError("NPU worker exceeded its memory budget")
 
@@ -84,14 +95,15 @@ class _Memory:
         self.peak_kv = max(self.peak_kv, kv)
 
     def report(self, live: int) -> RankMemory:
+        self._remember_peaks()
         return RankMemory(
             self.rank,
             self.ordinal,
             self.weight_bytes,
             self.initialized,
             self.loaded_bytes,
-            int(self.npu.max_memory_allocated(self.ordinal)),
-            int(self.npu.max_memory_reserved(self.ordinal)),
+            self.peak_allocated,
+            self.peak_reserved,
             self.peak_kv,
             live,
         )

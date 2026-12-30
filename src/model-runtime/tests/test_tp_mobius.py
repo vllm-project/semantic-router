@@ -132,6 +132,18 @@ def test_text_answers_and_usage(models, body):
     _close(actual, expected)
 
 
+def test_text_only_image_error_explains_the_execution_mode(models, png_url):
+    direct, group = models
+    body = {**CORE, "images": [png_url(64, 64)]}
+    for runtime, reason in (
+        (direct, "its package has no vision pack, or PyTorch is older than 2.12"),
+        (group, "MOBIUS tensor parallel execution supports text only"),
+    ):
+        status, reply = asyncio.run(runtime.call("decisions", body, size=1))
+        assert status == 400 and reply["error"]["reason"] == "image_unsupported"
+        assert reply["error"]["message"].endswith(reason)
+
+
 def test_cached_text_replay(models, monkeypatch):
     direct, group = models
     executor = group.lookup(None).binding.executor

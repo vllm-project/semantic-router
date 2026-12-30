@@ -648,7 +648,7 @@ class ServedModel:
         family = self._family(ref, options)
         limit = self.requested_args.max_model_len
         if limit is not None and family.name not in MAX_MODEL_LEN_FAMILIES:
-            raise RuntimeError(
+            raise UnsupportedArgumentError(
                 f"max_model_len applies to Decision models only, not {family.name}"
             )
         ref = family.fetch(ref)

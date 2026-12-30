@@ -789,6 +789,9 @@ class MobiusSurface(DecisionModel[MobiusItem, Read]):
     # the size it reads them at.
     reads_assets = True
     request_options = frozenset({"max_image_pixels"})
+    image_unavailable_reason = (
+        "its package has no vision pack, or PyTorch is older than 2.12"
+    )
 
     def __init__(
         self,
@@ -857,8 +860,7 @@ class MobiusSurface(DecisionModel[MobiusItem, Read]):
             if self.images is None:
                 raise RuntimeMediaError(
                     "image_unsupported",
-                    f"model {self.info.id} reads no images in this runtime: its package has no vision pack, "
-                    "or PyTorch is older than 2.12",
+                    f"model {self.info.id} reads no images in this runtime: {self.image_unavailable_reason}",
                 )
             # Box and track questions prepare what they read, unless a core question has the state read already.
             if any(

@@ -8,8 +8,10 @@ from uuid import UUID
 import pytest
 from vllm_srun.distributed import npu
 from vllm_srun.distributed.topology import Replica
+from vllm_srun.errors import UnsupportedArgumentError, UnsupportedDeviceError
 from vllm_srun.execution import worker
 from vllm_srun.execution.bootstrap import StagedLoad
+from vllm_srun.execution.coordinator import Coordinator
 from vllm_srun.execution.protocol import Frame, Phase
 
 
@@ -35,14 +37,40 @@ def test_visible_ordinals_do_not_identify_the_hardware(monkeypatch):
         props.uuid = invalid
         with pytest.raises(ValueError):
             placement.discover(replica, 0)
-    with pytest.raises(ValueError, match="unavailable"):
-        npu.NPUDevices((1, 4)).discover(replica, 0)
+    with pytest.raises(UnsupportedDeviceError, match="index 4"):
+        npu.NPUDevices((1, 4)).discover(replica, 1)
+    api.device_count.return_value = 0
+    with pytest.raises(RuntimeError, match="available yet"):
+        placement.discover(replica, 0)
+    api.device_count.return_value = 4
     with pytest.raises(RuntimeError, match="binding"):
         placement.discover(replica, 1)
     with pytest.raises(RuntimeError, match="changed"), placement.open(
         replica, 1, "", 1
     ):
         pytest.fail("opened an HCCL group on the wrong device")
+
+
+@pytest.mark.parametrize("error", [UnsupportedArgumentError, UnsupportedDeviceError])
+def test_permanent_discovery_failure_stops_before_connect(monkeypatch, error):
+    replica = Replica(3, 2, 0)
+    placement = Mock(devices=(0, 1))
+    placement.discover.side_effect = error("worker-only diagnostic")
+    load = StagedLoad(Mock(), (), (), "float32", 1, placement)
+    request = Frame(0, Phase.DISCOVER).encode(replica, 1)
+    monkeypatch.setattr(worker, "recv_frame", Mock(side_effect=[request, EOFError()]))
+    send = Mock()
+    monkeypatch.setattr(worker, "send_frame", send)
+    worker.worker_main(None, replica, 1, "", 10, load)
+    placement.open.assert_not_called()
+    send.assert_called_once()
+    other = Frame(0, Phase.DISCOVER, (0, 1)).encode(replica, 0, reply=True)
+    channel = Mock()
+    channel.exchange.return_value = [other, send.call_args.args[1]]
+    with pytest.raises(error, match="rank 1") as failure:
+        Coordinator(replica, channel, 10).start(10, load)
+    assert "worker-only" not in str(failure.value)
+    channel.exchange.assert_called_once()
 
 
 @pytest.mark.parametrize("fail", [False, True])

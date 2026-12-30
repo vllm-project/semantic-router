@@ -181,6 +181,9 @@ def test_precommit_checks_padding_probabilities_and_pointer_positions(release):
             tp_readout.read_rows(data, package, heads, hidden, missing)
     rows = tp_readout.read_rows(data, package, heads, hidden, hidden)
     work.validate(rows)
+    # FP32 roundoff in the options is allowed. The two pointer scores
+    # need not sum to one.
+    work.validate((rows[0], (1, (0.5, 0.5000001, 0.8, 0.9))))
     probs = heads.extensions["verify"].heads
     options = probs.probabilities(hidden[0], 2)
     assert tp_steps.decode(frontend, items, [v for _, v in rows]) == [
@@ -192,6 +195,8 @@ def test_precommit_checks_padding_probabilities_and_pointer_positions(release):
         rows[::-1],
         ((0, (0.5, 0.5, 0.1, 0.0)), rows[1]),
         ((0, (0.3, 0.5, 0.0, 0.0)), rows[1]),
+        ((0, (0.5, 0.500002, 0.0, 0.0)), rows[1]),
+        ((0, (0.0, 1.0000001, 0.0, 0.0)), rows[1]),
         (rows[0], (1, (0.5, 0.5, 0.1))),
         (rows[0], (1, (0.5, 0.5, 0.1, 1.1))),
     ):
