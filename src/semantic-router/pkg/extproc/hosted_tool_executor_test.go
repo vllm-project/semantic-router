@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
@@ -198,4 +200,41 @@ func TestAHostedToolExecutorNeverBecomesTheSessionsModel(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(search.body, &message), string(search.body))
 	require.Len(t, message.Content, 3)
+}
+
+// A stateless Responses thread keeps the model of its last ordinary turn
+// through a search the executor answered, and through the executor's fallback.
+func TestAHostedToolExecutorNeverBecomesTheThreadsModel(t *testing.T) {
+	for name, executors := range map[string]func(string) string{
+		"executor":          withHostedToolExecutors("search-claude"),
+		"executor fallback": withChatOnlyExecutors("fail-search-gpt", "search-claude"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			sessiontelemetry.ResetLastModelForTesting()
+			t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
+			h := newServedModelHarness(t, withSearchModels, executors, func(cfg string) string {
+				cfg = strings.Replace(cfg, "  services:", "  services:\n    response_api: {enabled: true, store_backend: memory}", 1)
+				return strings.Replace(cfg, "scope: session}", "scope: session, identity: {headers: {agent: thread-id}}}", 1)
+			})
+			run := uuid.NewString()
+			send := func(body string) servedCall {
+				return h.send(t, "/v1/responses", body,
+					routing.HeaderField{Name: "session-id", Value: run}, routing.HeaderField{Name: "thread-id", Value: run})
+			}
+			threadModel := func() string {
+				ctx := &RequestContext{Headers: map[string]string{"session-id": run, "thread-id": run}, ResponseObjectState: &ResponseObjectState{}}
+				ctx.Routing.SelectRecipe(&config.RoutingRecipe{Name: "agent"})
+				thread := h.router.openResponseThread(ctx)
+				require.NotNil(t, thread)
+				return thread.last.Model
+			}
+			turn := send(`{"model":"vllm-sr/auto","store":false,"input":"CHATONLY hello"}`)
+			require.Equal(t, []string{"chat-only"}, turn.called)
+			require.Equal(t, "chat-only", threadModel())
+			search := send(`{"model":"vllm-sr/auto","store":false,"tools":[{"type":"web_search"}],"input":"CHATONLY What is the current Go release?"}`)
+			require.Equal(t, http.StatusOK, search.status, string(search.body))
+			require.Contains(t, search.called, "search-claude")
+			require.Equal(t, "chat-only", threadModel(), "the executor became the thread's model")
+		})
+	}
 }

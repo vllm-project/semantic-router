@@ -14,7 +14,6 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/gateway"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
@@ -207,17 +206,23 @@ func countedBody(t *testing.T, wire agentWire, tokens int, body func(text string
 // The reported request: 17,916 counted input tokens and a 128,000-token
 // output limit, 145,916 tokens in all, in a decision whose first candidate
 // has a 135,168-token window and whose second a 1,048,576-token one. The
-// small window cannot hold the request, so it is never sent there: the 1M
-// model serves it, in or out of a tool loop, on every client protocol and
-// both routing adapters.
+// small window cannot hold the client's limit whole, so the 1M model serves an
+// instruction, on every client protocol and both routing adapters. A tool loop
+// stays where the decision puts it, with the limit lowered, though no model is
+// known to have served it.
 func TestOutputLimitKeepsRequestOffAWindowTooSmallForIt(t *testing.T) {
 	for mode, adapter := range looperAdapters {
 		for _, wire := range agentWires {
 			for _, toolLoop := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/tool_loop=%t", mode, wire.name, toolLoop), func(t *testing.T) {
+					resetSessionMemory(t)
 					g := newMixedTierGateway(t, adapter, nil)
 					body := agentBody(t, wire, reportedInputTokens, outputLimit(reportedOutputTokens), toolLoop)
 					resp := g.post(wire.path, body, nil)
+					if toolLoop {
+						(&namedLoop{t: t, g: g}).requireServed(resp, lowered)
+						return
+					}
 					require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 					require.Equal(t, "deepseek", g.served(t))
 				})
@@ -226,9 +231,9 @@ func TestOutputLimitKeepsRequestOffAWindowTooSmallForIt(t *testing.T) {
 	}
 }
 
-// The limit the client sets is the limit the backend receives: the Router
-// moves the request to a window that holds it rather than lowering it to the
-// small one's. A request without a limit, or with one the small window holds,
+// The limit the client sets is the limit the backend receives while a
+// candidate holds it: the Router moves the request there rather than lowering
+// the limit to the small window's. A request without a limit, or with one the small window holds,
 // stays on the decision's first candidate; a decision's own request_params
 // cap is applied as configured.
 func TestOutputLimitIsSentAsTheClientSetIt(t *testing.T) {
@@ -251,8 +256,9 @@ func TestOutputLimitIsSentAsTheClientSetIt(t *testing.T) {
 		}, "kimi", llmprotocol.Int64(reportedOutputTokens)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			resetSessionMemory(t)
 			g := newMixedTierGateway(t, looperAdapters["sessions"], tc.customize)
-			resp := g.post("/v1/chat/completions", agentBody(t, agentWires[0], reportedInputTokens, tc.limit, true), nil)
+			resp := g.post("/v1/chat/completions", agentBody(t, agentWires[0], reportedInputTokens, tc.limit, false), nil)
 			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 			calls := map[string][]llmprotocol.Request{"kimi": g.kimi.ownCalls(), "deepseek": g.deepseek.ownCalls()}
 			require.Len(t, calls[tc.served], 1)
@@ -268,12 +274,10 @@ func TestOutputLimitIsSentAsTheClientSetIt(t *testing.T) {
 	}
 }
 
-// When no candidate's window holds the output limit, the request is refused
-// as before, naming the limit as sent, without a backend call: a limit the
-// check refuses is not lowered, and no backend gets a request it must refuse.
-// An overflowing limit is refused the same way, and so is the limit in a
-// decision whose one candidate cannot hold it.
-func TestOutputLimitNoWindowHoldsIsRefusedUnchanged(t *testing.T) {
+// When no candidate's window holds the output limit, the request stays on the
+// decision's first candidate with the limit lowered to what its window holds,
+// an overflowing limit and a decision of one candidate included.
+func TestOutputLimitNoWindowHoldsIsLowered(t *testing.T) {
 	smallPool := func(document string) string {
 		return strings.Replace(document, "context_window_size: 1048576", "context_window_size: 140000", 1)
 	}
@@ -291,15 +295,11 @@ func TestOutputLimitNoWindowHoldsIsRefusedUnchanged(t *testing.T) {
 	} {
 		for _, toolLoop := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/tool_loop=%t", tc.name, toolLoop), func(t *testing.T) {
+				resetSessionMemory(t)
 				g := newMixedTierGateway(t, looperAdapters["sessions"], tc.customize)
 				body := agentBody(t, agentWires[0], reportedInputTokens, fmt.Sprintf(`,"max_tokens":%d`, tc.limit), toolLoop)
-				resp := g.post("/v1/chat/completions", body, nil)
-				require.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
-				require.Contains(t, resp.Body.String(), "context_length_exceeded")
-				if tc.limit == reportedOutputTokens {
-					require.Contains(t, resp.Body.String(), "with 128000 reserved for output")
-				}
-				require.Empty(t, g.served(t))
+				loop := &namedLoop{t: t, g: g}
+				loop.requireServed(g.post("/v1/chat/completions", body, nil), lowered)
 			})
 		}
 	}
@@ -348,8 +348,8 @@ func agentWireNamed(t *testing.T, name string) agentWire {
 	return agentWire{}
 }
 
-// A request no candidate can serve fails as it did before the output limit
-// was checked: a Responses request that lets the backend truncate its input
+// A request no candidate can serve fails for what it lacks, whatever its
+// output limit: a Responses request that lets the backend truncate its input
 // needs conversation state, which neither Chat backend has, and the client
 // is told so with a 400, not that no model was eligible.
 func TestOutputLimitLeavesACapabilityRefusalAlone(t *testing.T) {
@@ -369,65 +369,10 @@ func TestOutputLimitLeavesACapabilityRefusalAlone(t *testing.T) {
 	}
 }
 
-// With the decision's context compression set to truncate the current
-// prompt, the window that holds the request as sent is still preferred: the
-// 1M model receives the prompt whole, with the output limit as sent, instead
-// of the small window receiving it truncated to fit beside the limit.
-func TestOutputLimitPrefersAWindowThatNeedsNoTruncation(t *testing.T) {
-	for _, toolLoop := range []bool{false, true} {
-		t.Run(fmt.Sprintf("tool_loop=%t", toolLoop), func(t *testing.T) {
-			g := newMixedTierGateway(t, looperAdapters["sessions"], func(document string) string {
-				document = strings.Replace(document, "      context_window_size: 135168\n", "      context_window_size: 135168\n      max_output_tokens: 131072\n", 1)
-				document = strings.Replace(document, "      context_window_size: 1048576\n", "      context_window_size: 1048576\n      max_output_tokens: 131072\n", 1)
-				return strings.Replace(document, "        algorithm: {type: static}\n", `        algorithm: {type: static}
-        plugins:
-          - type: context
-            configuration:
-              enabled: true
-              compress:
-                match: {recall: {method: bm25, top_k: 3}}
-                targets: {current_user: {mode: truncate}}
-`, 1)
-			})
-			body := agentBody(t, agentWires[0], reportedInputTokens, outputLimit(reportedOutputTokens), toolLoop)
-			sent, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, []byte(body))
-			require.NoError(t, err)
-			resp := g.post("/v1/chat/completions", body, nil)
-			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-			require.Empty(t, g.kimi.ownCalls())
-			calls := g.deepseek.ownCalls()
-			require.Len(t, calls, 1)
-			require.EqualValues(t, reportedOutputTokens, *calls[0].Sampling.MaxOutputTokens)
-			require.Equal(t, sent.Messages[0].Content[0].Text, calls[0].Messages[0].Content[0].Text, "the prompt arrives whole")
-		})
-	}
-}
-
 // withDebugTrace lets every caller ask for x-vsr-trace.
 func withDebugTrace(document string) string {
 	if strings.Contains(document, "global:\n  router:\n") {
 		return strings.Replace(document, "global:\n  router:\n", "global:\n  router:\n    headers: {debug: any}\n", 1)
 	}
 	return document + "global:\n  router:\n    headers: {debug: any}\n"
-}
-
-// The Router says why it chose: the request the small window cannot hold is
-// logged as filtered by its output limit, and the trace names the decision's
-// own algorithm, which chose among the candidates left.
-func TestOutputLimitFilterIsObservable(t *testing.T) {
-	logs := observeRouterEvents(t)
-	g := newMixedTierGateway(t, looperAdapters["sessions"], withDebugTrace)
-	body := agentBody(t, agentWires[0], reportedInputTokens, outputLimit(reportedOutputTokens), true)
-	resp := g.post("/v1/chat/completions", body, map[string]string{headers.VSRDebug: "true"})
-	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-	require.Equal(t, "deepseek", g.served(t))
-	require.Equal(t, "static", traceMembersOf(t, resp.Header().Get(headers.VSRTrace))[headers.TraceAlgorithm])
-	filtered := logs.FilterMessage("decision_models_output_reserve_filtered").All()
-	require.Len(t, filtered, 1)
-	fields := filtered[0].ContextMap()
-	require.Equal(t, "system2", fields["decision"])
-	require.EqualValues(t, reportedOutputTokens, fields["output_reserve_tokens"])
-	require.EqualValues(t, 1, fields["excluded_candidates"])
-	require.EqualValues(t, 1, fields["eligible_candidates"])
-	require.Equal(t, true, fields["applied"])
 }

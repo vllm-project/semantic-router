@@ -58,13 +58,14 @@ func postExecutor(handler http.Handler, path, body string) *httptest.ResponseRec
 }
 
 // A workflow names its workers, and a Fusion quorum counts them: a candidate
-// that cannot hold the output limit stays in their pool, its own call is
-// refused before its backend, and the executor's error policy answers.
+// that cannot hold the output limit whole stays in their pool, and its own
+// call gets the limit lowered to what its window holds, so the workflow keeps
+// its final model and the quorum is met without its fallback.
 func TestOutputLimitLeavesAnExecutorItsConfiguredModels(t *testing.T) {
-	for _, tc := range []struct{ name, algorithm, serves string }{
-		{"workflow role", "{type: workflows, on_error: skip, workflows: {mode: static, roles: [{name: worker, models: [kimi, deepseek]}], final: {model: deepseek}}}", "deepseek"},
-		{"workflow final model", "{type: workflows, on_error: skip, workflows: {mode: static, roles: [{name: worker, models: [deepseek]}], final: {model: kimi}}}", "deepseek"},
-		{"fusion quorum fallback", "{type: fusion, on_error: skip, fusion: {model: deepseek, analysis_mode: one_call, min_successful_responses: 2, quorum_failure_policy: fallback, quorum_fallback_target: rescue}}", "rescue"},
+	for _, tc := range []struct{ name, algorithm string }{
+		{"workflow role", "{type: workflows, on_error: skip, workflows: {mode: static, roles: [{name: worker, models: [kimi, deepseek]}], final: {model: deepseek}}}"},
+		{"workflow final model", "{type: workflows, on_error: skip, workflows: {mode: static, roles: [{name: worker, models: [deepseek]}], final: {model: kimi}}}"},
+		{"fusion quorum fallback", "{type: fusion, on_error: skip, fusion: {model: deepseek, analysis_mode: one_call, min_successful_responses: 2, quorum_failure_policy: fallback, quorum_fallback_target: rescue}}"},
 	} {
 		for adapter := range looperAdapters {
 			for _, wire := range agentWires {
@@ -72,8 +73,15 @@ func TestOutputLimitLeavesAnExecutorItsConfiguredModels(t *testing.T) {
 					handler, backends := newMixedTierExecutor(t, adapter, wideFirst, tc.algorithm)
 					reply := postExecutor(handler, wire.path, agentBody(t, wire, reportedInputTokens, outputLimit(reportedOutputTokens), false))
 					require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
-					require.Empty(t, backends["kimi"].ownCalls(), "a window that cannot hold the request is never called")
-					require.NotEmpty(t, backends[tc.serves].ownCalls())
+					calls := backends["kimi"].ownCalls()
+					require.NotEmpty(t, calls, "the model keeps its place")
+					for _, call := range calls {
+						require.NotNil(t, call.Sampling.MaxOutputTokens)
+						require.Positive(t, *call.Sampling.MaxOutputTokens)
+						require.LessOrEqual(t, *call.Sampling.MaxOutputTokens, int64(kimiWindow-reportedInputTokens))
+					}
+					require.NotEmpty(t, backends["deepseek"].ownCalls())
+					require.Empty(t, backends["rescue"].ownCalls())
 				})
 			}
 		}
@@ -179,19 +187,20 @@ func TestOutputLimitLeavesAPausedWorkflowItsWorkers(t *testing.T) {
 }
 
 // A tool result belongs to the worker that asked for it. One that no longer
-// fits beside the limit in that worker's window fails the workflow before any
-// backend is called, although another candidate would hold it.
-func TestPausedWorkflowFailsWhenItsWorkerOutgrowsItsWindow(t *testing.T) {
+// fits beside the limit in that worker's window goes to that worker all the
+// same, with the limit lowered, although another candidate would hold it.
+func TestPausedWorkflowLowersTheLimitItsWorkerOutgrows(t *testing.T) {
 	for name, algorithm := range map[string]string{
 		"static":  "{type: workflows, on_error: skip, workflows: {mode: static, roles: [{name: worker, models: [kimi]}], final: {model: deepseek}}}",
 		"dynamic": "{type: workflows, on_error: skip, workflows: {mode: dynamic, planner: {model: deepseek}, final: {model: deepseek}}}",
 	} {
 		t.Run(name, func(t *testing.T) {
 			resumed, backends := resumeExecutor(t, narrowFirst, algorithm, 14_000, 124_000, 124_000)
-			require.Equal(t, http.StatusInternalServerError, resumed.Code, resumed.Body.String())
-			for model, backend := range backends {
-				require.Empty(t, backend.ownCalls(), model)
-			}
+			require.Equal(t, http.StatusOK, resumed.Code, resumed.Body.String())
+			calls := backends["kimi"].ownCalls()
+			require.NotEmpty(t, calls, "the worker gets its tool's result")
+			require.NotNil(t, calls[0].Sampling.MaxOutputTokens)
+			require.Less(t, *calls[0].Sampling.MaxOutputTokens, int64(124_000))
 		})
 	}
 }

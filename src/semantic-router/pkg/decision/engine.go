@@ -86,6 +86,9 @@ type SignalMatches struct {
 	SignalValues       map[string]float64 // raw numeric values exposed by signal evaluators
 	SignalErrors       map[string]string  // signal evaluation errors keyed by "type:name"
 	SignalErrorMatches map[string]bool
+	// Pending are the types of the signals that are still to be evaluated. A
+	// condition on one reads as one whose signal failed.
+	Pending map[string]bool
 }
 
 type evaluationState uint8
@@ -459,6 +462,9 @@ func evaluatePredicateLeaf(
 }
 
 func signalFailed(signals *SignalMatches, signalType, name string) bool {
+	if signals != nil && signals.Pending[signalType] {
+		return true
+	}
 	if signals == nil || signals.SignalErrors == nil {
 		return false
 	}
@@ -486,6 +492,21 @@ func formatMatchedRule(node config.RuleNode) string {
 		rule += ":" + node.Label
 	}
 	return rule
+}
+
+// MatchedDomainName is the domain rule name of the first domain condition in
+// matchedRules. formatMatchedRule writes a condition as "type:name" or
+// "type:name:label" with the type as configured, and a domain rule name has
+// no ':'.
+func MatchedDomainName(matchedRules []string) string {
+	for _, rule := range matchedRules {
+		signalType, rest, _ := strings.Cut(rule, ":")
+		if strings.EqualFold(strings.TrimSpace(signalType), config.SignalTypeDomain) {
+			name, _, _ := strings.Cut(rest, ":")
+			return name
+		}
+	}
+	return ""
 }
 
 func signalPredicateValue(

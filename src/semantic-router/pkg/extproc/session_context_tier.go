@@ -55,7 +55,8 @@ func (r *OpenAIRouter) sessionContextTier(ctx *RequestContext, selCtx *selection
 
 // holdSessionContextTier moves a selection whose context window is below the
 // session's tier to the candidate on the tier the selector ranks first, among
-// the candidates selection left eligible (selection.ContextTierCandidates).
+// the candidates selection left eligible (selection.ContextTierCandidates) and
+// the decision's context compression serves.
 // The selection stands when the session has no tier, the selected model's
 // window is unknown or reaches the tier, no eligible candidate reaches it, a
 // session lock holds the selection, or the client released the session for a
@@ -76,6 +77,7 @@ func (r *OpenAIRouter) holdSessionContextTier(
 	}
 	open := selectionEligibleModelRefs(ctx, eligible)
 	held := selection.ContextTierCandidates(ctx.dispatchSelection.OrderCandidates(open), r.modelContextWindows(open), tier)
+	held = slices.DeleteFunc(held, func(ref config.ModelRef) bool { return !r.compressionServes(ctx, decision, ref.Model) })
 	var target *config.ModelRef
 	reason := ""
 	switch {
@@ -129,4 +131,20 @@ func selectionEligibleModelRefs(ctx *RequestContext, eligible []config.ModelRef)
 		kept = append(kept, ref)
 	}
 	return kept
+}
+
+// compressionServes reports whether the decision's context compression, where it
+// fits the prompt to its model, has a budget for the request on model. It refuses
+// an output limit above the model's max_output_tokens, and a tool loop has no
+// other model to go to then.
+func (r *OpenAIRouter) compressionServes(ctx *RequestContext, decision *config.Decision, model string) bool {
+	cfg := contextOverflowConfig(r.Config, ctx)
+	if cfg == nil || decisionUsesAutomaticOutput(ctx.SemanticRequest, decision) {
+		return true
+	}
+	demand, err := selection.EffectiveCandidateDemand(ctx.SemanticRequest, decision)
+	if err == nil {
+		_, err = r.contextOverflowInputBudget(model, demand.MaxOutputTokens, cfg)
+	}
+	return err == nil
 }

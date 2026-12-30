@@ -122,7 +122,7 @@ func (r *OpenAIRouter) evalStrictEligibleModelRefs(input *services.EvalModelSele
 const (
 	evalAlgorithmModelExceedsContext = "an explicitly configured algorithm model cannot satisfy the request context"
 	evalNoContextEligibleModel       = "no decision model can satisfy the request context"
-	evalFinalAdmissionRefused        = "no decision model's window holds the request beside its output limit"
+	evalFinalAdmissionRefused        = "no decision model's window holds the request with room for an answer"
 )
 
 // evalContextEligibleModelRefs applies the routing window filter to an eval
@@ -136,13 +136,6 @@ func (r *OpenAIRouter) evalContextEligibleModelRefs(input *services.EvalModelSel
 	ctx, err := r.newEvalRequestContext(*input, decision)
 	if err != nil {
 		return nil, 0, err.Error()
-	}
-	if r.Config.RouterLearning.Enabled {
-		// The filter leaves in the model protection binds the session to. It
-		// needs no snapshot otherwise, so one that cannot be taken is no refusal.
-		if learned, learnedErr := r.prepareEvalRequest(*input, decision); learnedErr == nil {
-			ctx = learned
-		}
 	}
 	if len(r.contextIneligibleAlgorithmModels(ctx, decision, contextTokensWithoutReserves(ctx, ctx.VSRContextTokenCount))) > 0 {
 		return nil, 0, evalAlgorithmModelExceedsContext
@@ -162,24 +155,25 @@ func (r *OpenAIRouter) evalContextEligibleModelRefs(input *services.EvalModelSel
 }
 
 // evalFinalAdmission keeps the candidates live routing's final admission
-// accepts (admitFinalRequest): their windows hold the input beside the output
-// reserve. Live routing compresses a request, or renders its automatic output
-// limit, before that check; Preview runs neither, so those keep every candidate.
+// accepts (admitFinalRequest): their windows hold the input with the client's
+// whole output limit, or, when none of them does, with room for an answer. Live
+// routing compresses a request, or renders its automatic output limit, before
+// that check; Preview runs neither, so those keep every candidate.
 func (r *OpenAIRouter) evalFinalAdmission(ctx *RequestContext, refs []config.ModelRef) ([]config.ModelRef, error) {
 	request := ctx.SemanticRequest
 	if request.Sampling.AutomaticOutput || contextOverflowConfig(r.Config, ctx) != nil {
 		return refs, nil
 	}
-	admitted := make([]config.ModelRef, 0, len(refs))
+	admitted, whole := make([]config.ModelRef, 0, len(refs)), make([]config.ModelRef, 0, len(refs))
 	for _, ref := range refs {
 		window := r.contextWindowSize(ref.Model)
 		if window <= 0 {
-			admitted = append(admitted, ref)
+			admitted, whole = append(admitted, ref), append(whole, ref)
 			continue
 		}
 		format, _ := wireFormatForModel(r.Config.GetModelAPIFormat(ref.Model))
 		view := *request
-		_, err := r.admitFinalRequest(dispatchAdmission{Model: ref.Model, ContextWindow: window}, &view, format, ctx)
+		admission, err := r.admitFinalRequest(dispatchAdmission{Model: ref.Model, ContextWindow: window}, &view, format, ctx)
 		if isDispatchBudgetError(err) {
 			continue
 		}
@@ -187,6 +181,12 @@ func (r *OpenAIRouter) evalFinalAdmission(ctx *RequestContext, refs []config.Mod
 			return nil, err
 		}
 		admitted = append(admitted, ref)
+		if !r.crowdsOutputLimit(ctx, admission) {
+			whole = append(whole, ref)
+		}
+	}
+	if len(whole) > 0 {
+		return whole, nil
 	}
 	return admitted, nil
 }
@@ -263,6 +263,7 @@ func (r *OpenAIRouter) selectEvalCandidate(
 		Query:               input.Query,
 		DecisionName:        decision.Name,
 		RecipeName:          input.Recipe,
+		SessionScope:        requestContext.Routing.SessionScope(),
 		CategoryName:        input.Category,
 		CandidateModels:     decision.ModelRefs,
 		CandidateIterations: decision.CandidateIterations,

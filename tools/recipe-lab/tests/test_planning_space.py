@@ -173,7 +173,7 @@ class PlanningSpaceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 render_handoff(doc, **ARGS, threshold=30)
         doc = parent()
-        doc["entrypoints"][0]["model_names"].append("shared")
+        doc["entrypoints"].append({**doc["entrypoints"][0], "model_names": ["shared"]})
         with self.assertRaises(ValueError):
             render_handoff(doc, **ARGS, threshold=30)
 

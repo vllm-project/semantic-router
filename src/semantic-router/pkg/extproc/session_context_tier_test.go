@@ -283,15 +283,16 @@ func TestContextTierLeavesFallbackToServe(t *testing.T) {
 	require.Equal(t, "deepseek", session.turn("And the next step.", 8_192))
 }
 
-// An agent's tool loop keeps the tier like any other turn: the turn that
-// needed the 1M window and the tool turns after it stay there.
+// An agent's tool loop keeps the tier like any other turn: the instruction
+// that needed the 1M window and the tool turns after it stay there.
 func TestSessionKeepsItsContextTierInAToolLoop(t *testing.T) {
 	for mode, adapter := range looperAdapters {
 		t.Run(mode, func(t *testing.T) {
 			resetSessionMemory(t)
 			g := newMixedTierGateway(t, adapter, nil)
 			session := newAgentSession(t, g, "tools-"+mode)
-			require.Equal(t, "deepseek", session.toolTurn(codingTask(t, reportedInputTokens), reportedOutputTokens))
+			require.Equal(t, "deepseek", session.turn(codingTask(t, reportedInputTokens), reportedOutputTokens))
+			require.Equal(t, "deepseek", session.toolTurn("Read a file.", 8_192))
 			require.Equal(t, "deepseek", session.toolTurn("Read the next file.", 8_192))
 			require.Equal(t, "deepseek", session.turn("Summarise the change.", 8_192))
 		})
@@ -310,33 +311,21 @@ func TestSessionLockKeepsItsModel(t *testing.T) {
 }
 
 // A session the lock holds on the 135,168-token model through a tool loop
-// cannot move mid-loop. A tool turn that model cannot hold is refused without
-// a backend call, as before the output limit was checked: for its output limit
-// with final admission's 400, which tells an agent to compact or ask for less,
-// and for its prompt with the lock's own 503. The session's next turn the model
-// can hold is served by it.
-func TestSessionLockRefusesWhatItsModelCannotHold(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		tokens, limit int
-		status        int
-		code          string
-	}{
-		{"an output limit", reportedInputTokens, reportedOutputTokens, http.StatusBadRequest, "context_length_exceeded"},
-		{"a prompt", 200_000, 8_192, http.StatusServiceUnavailable, "no_eligible_model"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			resetSessionMemory(t)
-			g := newMixedTierGateway(t, looperAdapters["sessions"], withSessionLock)
-			session := newAgentSession(t, g, "locked-small")
-			require.Equal(t, "kimi", session.toolTurn("Open the project.", 8_192))
-			served, resp := session.send(codingTask(t, tc.tokens), tc.limit, true)
-			require.Empty(t, served)
-			require.Equal(t, tc.status, resp.Code, resp.Body.String())
-			require.Contains(t, resp.Body.String(), tc.code)
-			require.Equal(t, "kimi", session.toolTurn("Read the next file.", 8_192))
-		})
-	}
+// cannot move mid-loop, and no tier moves it. An output limit that model
+// cannot hold is lowered; a prompt it cannot hold is refused without a backend
+// call, with the 400 that tells an agent to compact. The session's next turn
+// the model can hold is served by it.
+func TestSessionLockKeepsALoopOnTheSmallWindow(t *testing.T) {
+	resetSessionMemory(t)
+	g := newMixedTierGateway(t, looperAdapters["sessions"], withSessionLock)
+	session := newAgentSession(t, g, "locked-small")
+	require.Equal(t, "kimi", session.toolTurn("Open the project.", 8_192))
+	served, resp := session.send(codingTask(t, 200_000), 8_192, true)
+	require.Empty(t, served)
+	require.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+	require.Contains(t, resp.Body.String(), "context_length_exceeded")
+	require.Equal(t, "kimi", session.toolTurn(codingTask(t, reportedInputTokens), reportedOutputTokens))
+	require.Equal(t, "kimi", session.toolTurn("Read the next file.", 8_192))
 }
 
 // A session id names a session within its recipe: the same id sent to
@@ -356,6 +345,72 @@ func TestSessionContextTierStaysInItsRecipe(t *testing.T) {
 	require.Equal(t, "kimi", other.turn("Start a small task.", 8_192))
 	require.Equal(t, "deepseek", wide.turn("Keep going.", 8_192))
 	require.Equal(t, "kimi", other.turn("Keep going.", 8_192))
+}
+
+// A session id names a session of the user who sends it: the same id from
+// another authenticated user is another session, with no tier of its own.
+func TestSessionContextTierStaysWithItsUser(t *testing.T) {
+	resetSessionMemory(t)
+	g := newMixedTierGateway(t, looperAdapters["sessions"], nil)
+	wide := newAgentSession(t, g, "shared-id")
+	wide.headers = map[string]string{headers.AuthzUserID: "alice"}
+	other := newAgentSession(t, g, "shared-id")
+	other.headers = map[string]string{headers.AuthzUserID: "bob"}
+	require.Equal(t, "deepseek", wide.turn(codingTask(t, reportedInputTokens), reportedOutputTokens))
+	require.Equal(t, "kimi", other.turn("Start a small task.", 8_192))
+	require.Equal(t, "deepseek", wide.turn("Keep going.", 8_192))
+	require.Equal(t, "kimi", other.turn("Keep going.", 8_192))
+}
+
+// The tier keeps to the models that read what the turn sends: an image goes to
+// the small window's model when the session's wide one reads none, and the turn
+// after it is back on the tier.
+func TestSessionContextTierLeavesAnImageToAModelThatReadsIt(t *testing.T) {
+	resetSessionMemory(t)
+	g := newMixedTierGateway(t, looperAdapters["sessions"], func(document string) string {
+		document = strings.Replace(document, "    - name: kimi\n", "    - name: kimi\n      capabilities: [chat, tools, vision]\n", 1)
+		return strings.Replace(document, "    - name: deepseek\n", "    - name: deepseek\n      capabilities: [chat, tools]\n", 1)
+	})
+	session := newAgentSession(t, g, "images")
+	require.Equal(t, "deepseek", session.turn(codingTask(t, reportedInputTokens), reportedOutputTokens))
+	body := `{"model":"vllm-sr/auto","max_tokens":8192,"messages":[{"role":"user","content":[{"type":"text","text":"What is this?"},` +
+		`{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}]}`
+	resp := g.post("/v1/chat/completions", body, map[string]string{headers.VSRSessionID: "images"})
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	require.Equal(t, "kimi", g.served(t))
+	require.Equal(t, "deepseek", session.turn("Now fix it.", 8_192))
+}
+
+// Context compression refuses an output limit above a model's own
+// max_output_tokens, and a tool loop cannot leave a model that refuses it. The
+// tier does not move a turn there: the model that selection chose serves it with
+// its limit whole, and the session's next turn is back on the tier.
+func TestSessionContextTierLeavesALimitItsModelDoesNotTake(t *testing.T) {
+	resetSessionMemory(t)
+	g := newMixedTierGateway(t, looperAdapters["sessions"], func(document string) string {
+		document = strings.Replace(document, "context_window_size: 135168\n", "context_window_size: 135168\n      max_output_tokens: 131072\n", 1)
+		document = strings.Replace(document, "context_window_size: 1048576\n", "context_window_size: 1048576\n      max_output_tokens: 32000\n", 1)
+		document = strings.Replace(document, "        algorithm: {type: static}\n", `        algorithm: {type: static}
+        plugins: [{type: context, configuration: {enabled: true, compress: {match: {recall: {method: bm25, top_k: 3}}, targets: {current_user: {mode: truncate}}}}}]
+`, 1)
+		return strings.Replace(document, "    decisions:\n", `    signals:
+      keywords:
+        - {name: wide, operator: OR, keywords: ["WIDE"], case_sensitive: true}
+    decisions:
+      - name: wide
+        priority: 10
+        rules: {operator: AND, conditions: [{type: keyword, name: wide}]}
+        modelRefs: [{model: deepseek}]
+`, 1)
+	})
+	session := newAgentSession(t, g, "capped")
+	require.Equal(t, "deepseek", session.turn("WIDE: open the project.", 8_192))
+	session.history = nil
+	require.Equal(t, "deepseek", session.toolTurn("Read a file.", 32_000))
+	served, resp := session.send("Read the next file.", 64_000, true)
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	require.Equal(t, "kimi", served)
+	require.Equal(t, "deepseek", session.turn("Now fix it.", 8_192))
 }
 
 // Turns of one session that complete out of order leave its tier in place:

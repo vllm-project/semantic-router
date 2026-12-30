@@ -625,24 +625,12 @@ const config: Config = {
               href: 'https://recipes.vllm-sr.ai',
             },
             {
-              label: 'Model Hub',
-              to: '/models',
-            },
-            {
-              label: 'Leaderboard',
-              to: '/community/contributors',
-            },
-            {
               label: 'GitHub',
               href: 'https://github.com/vllm-project/semantic-router',
             },
             {
               label: 'Hugging Face',
               href: 'https://huggingface.co/vllm-sr',
-            },
-            {
-              label: 'Discussions',
-              href: 'https://github.com/vllm-project/semantic-router/discussions',
             },
             // The locale dropdown above gives up its place from 997px to
             // 1339px; shell.css shows these links only in that range.
@@ -651,12 +639,6 @@ const config: Config = {
               className: 'nav-locale-more',
             },
           ],
-        },
-        {
-          label: 'System Duo',
-          href: 'https://app.vllm-sr.ai/',
-          className: 'nav-dashboard-cta',
-          position: 'right',
         },
       ],
     },

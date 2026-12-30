@@ -72,7 +72,7 @@ Model Card 能力元数据接受 `image_input` 和 `image_generation` 等协议�
 
 `long_context` 或 `coding` 等描述性标签不会抹去与它们并列的已识别能力声明。
 
-没有任何已识别能力声明的模型仅保留协议兼容性。对于已标注的模型，能够编码请求的协议不会覆盖缺失的任务能力。当没有符合条件的决策模型能够服务所请求的任务时，Router 返回 `unsupported_capability`。
+没有任何已识别能力声明的模型仅保留协议兼容性。对于已标注的模型，能够编码请求的协议不会覆盖缺失的任务能力。当没有符合条件的决策模型能够服务所请求的任务时，Router 返回 `unsupported_capability`。agent 的工具带来的图片[不会导致这种情况](protocol-compatibility#images-a-model-cant-read)。
 
 ## 在控制面板中配置模型
 
@@ -149,7 +149,7 @@ providers:
 | `total_timeout` | listener 的 `timeout` | 整个调用的时间：所有尝试以及流式响应。`0s` 关闭它。 |
 | `idle_timeout` | listener 的 `timeout` | 等待流式响应后续内容的最长时间。`0s` 关闭它。 |
 | `per_try_timeout` | 无 | 每次尝试直到响应开始的时间。 |
-| `first_byte_timeout` | 无 | 等待响应开始的时间，这样在开始前就卡住的流仍可重试或回退。Router 能读懂的流从第一段文本、推理或工具调用开始，角色块或空块不算；其他响应从第一个字节开始。仅 standalone 模式。 |
+| `first_byte_timeout` | 无 | 等待响应开始的时间，这样在开始前就卡住的模型仍可重试或回退。Router 能读懂的流从第一段文本、推理或工具调用开始，角色块或空块不算；其他响应从第一个字节开始。对于不使用流式的客户端，Router 会向设置了该超时的模型请求流，再返回完整响应，因为服务器发送完整响应时，第一个字节与最后一个字节几乎同时到达。仅 standalone 模式。 |
 | `retry_count` | `0` | 第一次尝试之后的重试次数，最多 5 次。 |
 | `retry_on` | `connect-failure,refused-stream` | 何时重试，使用 Envoy 的条件名称。两种网关都会处理 `5xx`、`gateway-error`、`reset`、`connect-failure`、`refused-stream`、`retriable-status-codes`、`retriable-4xx`、`reset-before-request` 和 `envoy-ratelimited`。Envoy 的其他名称（`retriable-headers`、`http3-post-connect-failure`，以及 gRPC 的 `cancelled`、`deadline-exceeded`、`internal`、`resource-exhausted`、`unavailable`）可以加载，但 standalone 网关会忽略它们。Envoy 不认识的名称会导致配置加载失败。 |
 | `retriable_status_codes` | 无 | 在 `retriable-status-codes` 下重试的状态码，例如 `429`。 |
@@ -157,7 +157,7 @@ providers:
 | `retry_after_max` | 无 | 按响应要求的 `Retry-After` 秒数等待，但不超过这个上限。 |
 | `retry_budget_percent`、`retry_budget_min_concurrency` | 同时最多三次重试 | 改为把并发重试限制在进行中请求的一定比例（设置任一项后为 20% 和 3）。 |
 | `consecutive_5xx` | 无 | 让副本退出轮转的连续失败次数。需要两个或更多副本。 |
-| `base_ejection_time`、`max_ejection_percent` | `30s`、`50` | 被剔除的副本退出多久（连续剔除时每次更长），以及同时可退出的比例。 |
+| `base_ejection_time`、`max_ejection_percent` | `30s`、`50` | 被剔除的副本退出多久（连续剔除时每次更长），以及同时可退出的比例。当池子太小，使该比例连一个副本都容不下时（例如两个副本、10%），standalone 模式仍会剔除第一个副本。Envoy 模板未设置 `always_eject_one_host`，Envoy 1.35 中该选项默认为 false，因此 Envoy 部署仍按严格上限执行，在这种小池子上可能永远不会剔除。 |
 | `health_check_path`、`health_check_interval`、`health_check_timeout` | 无、`10s`、`2s` | 主动 `GET` 检查；只有 `200` 算通过。 |
 
 无论哪个网关承载流量，重试和失败的行为都相同：
@@ -166,7 +166,7 @@ providers:
 - 重试优先选择该请求尚未尝试过的副本。
 - 响应的任何部分一旦到达客户端，就不再重试。
 - 健康检查失败或被剔除的副本会退出轮转。如果健康副本少于一半，Router 会把请求分散到所有副本，而不是压垮剩下的副本。
-- 没有任何尝试得到响应时，客户端收到 `503`（超时则为 `504`），即 Envoy 的纯文本本地回复，例如 `upstream connect error or disconnect/reset before headers. reset reason: remote connection failure`。响应阶段不会在它上面运行，因此它不是客户端 API 的错误格式。
+- 没有任何尝试得到响应时，客户端收到 `503`（超时则为 `504`），即 Envoy 的纯文本本地回复，例如 `upstream connect error or disconnect/reset before headers. reset reason: remote connection failure`。响应阶段不会在它上面运行，因此它不是客户端 API 的错误格式。在 standalone 模式下，它的头与其他响应一样给出模型（`x-vsr-selected-model`）。
 
 Envoy 数据面没有首字节超时，因此设置了 `first_byte_timeout` 的配置会在 Router 渲染其 Envoy 配置时失败。
 
@@ -249,10 +249,11 @@ global:
 - **分词器加载之前。**模型的分词器下载期间，或无法加载时（无法访问 Hugging Face、受限仓库没有 `HF_TOKEN`、SentencePiece 分词器），由代理分词器为它计数，并使用更宽的区间。日志记为 `tokenizer_pending`、`tokenizer_download_failed` 或 `tokenizer_unavailable`，该分词器的 `llm_context_window_tokenizer_loaded` 为 `0`；分词器加载完成后为 `1`，日志记为 `tokenizer_loaded`。
 - **字节上限。**字节级分词器产生的 token 数从不超过提示的 UTF-8 字节数。字节数加上聊天模板和消息框架的预留后，放得下请求能到达的最宽窗口的请求，不会被计数。
 - **计数。**更长的请求从到达起就开始计数，与包括守卫在内的信号同时进行，两者互不等待。每个分词器计数一次，分成多段并行，这个计数也用于决策之后的检查。计数覆盖文本、工具调用与结果、工具定义和输出 schema，并为聊天模板给每条消息加几个 token。4 MB 的提示在单核上约需 50 ms。带有图片、音频、视频或文件的请求不计数。
-- **区间。**用模型自己的分词器计数时，计数不超过窗口减去 `margin` 时放得下，达到窗口加上 `margin` 时放不下。代理计数可能与模型自己的计数相差较多：`o200k_base` 对中文文本的计数比某些模型的分词器高出多达四分之一，对英文和代码则略低。因此代理计数使用 `proxy_margin`，只有达到窗口加上 30% 时才拒绝。若计数排除了请求能到达的所有模型，Router 会取消仍在运行的信号，使守卫停止读取请求，并立即以 `400` 和 `context_length_exceeded` 应答，消息给出最宽的窗口和估算的计数；见[路由错误](../api/router#routing-errors)。计数介于两者之间时，请求继续发往后端，由后端决定；后端的拒绝以 `context_length_exceeded` 到达客户端，回退只会继续到窗口更宽的候选。若配方中有决策压缩上下文，拒绝留给决策之后的检查；若有决策替换客户端的系统提示或丢弃其工具（`none` 工具策略），只有去掉它们后仍超出区间的请求才会被拒绝。
-- **输出上限。**决策之后的检查会把输入与请求的输出上限（经过决策的 `request_params` 处理后的 `max_tokens`、`max_completion_tokens` 或 `max_output_tokens`）放在一起判断。在决策的算法做出选择之前，它会排除那些它会因该上限而拒绝的候选，只要剩下的候选仍满足 `minimum_candidates`：17,916 token 的提示加上 128,000 token 的上限，会选择 1M 窗口而不是 135,168 token 的窗口，在工具循环中也是如此，日志记录 `decision_models_output_reserve_filtered`。没有计数的请求（例如带媒体的请求）按 token 估算判断，没有 `context_window_size` 的模型从不被排除。能容纳该上限的候选太少时，所有候选都保留：检查因该上限而拒绝的请求会转到窗口更宽的候选，如上所述。Router Learning 已指定这一轮的模型时，所有候选也都保留：保护保持在其模型上的工具循环会因该上限以 `400` 和 `context_length_exceeded` 被拒绝，保留性移动则如上所述继续。运行 `workflows`、`fusion`、`remom` 或 `ratings` 的决策也保留其候选：这些算法自行编写对模型的调用，每次调用都会接受检查。对于检查放行的请求，窗口无法与计数后的输入一起容纳的上限会被调低到窗口能容纳的值：窗口减去其 `margin` 比例，再减去计数。每个后端各自计算：决策的选择、每个回退候选、过滤流的第二次调用以及影子请求。上限从不被调高；剩余不足 1,024 token 时保持原样。发往 Messages 时，已启用的思考预算按比例调低，以按 Anthropic 的要求保持在上限之下。客户端会在 `x-vsr-warnings` 中以其自身字段名读到 `protocol;action=approximated`，日志记录 `output_limit_fitted`。带媒体或允许后端截断输入的请求保持其上限。少计超过 `margin` 的代理计数仍会超出窗口，后端的拒绝会像以前一样传给客户端。
+- **区间。**用模型自己的分词器计数时，计数不超过窗口减去 `margin` 时放得下，达到窗口加上 `margin` 时放不下。代理计数可能与模型自己的计数相差较多：`o200k_base` 对中文文本的计数比某些模型的分词器高出多达四分之一，对英文和代码则略低。因此代理计数使用 `proxy_margin`，只有达到窗口加上 30% 时才拒绝。若计数排除了请求能到达的所有模型，Router 会取消仍在运行的信号，使守卫停止读取请求，并立即以 `400` 和 `context_length_exceeded` 应答，消息给出最宽的窗口和估算的计数；见[路由错误](../api/router#routing-errors)。计数介于两者之间时，请求继续发往后端，由后端决定；后端的拒绝以 `context_length_exceeded` 到达客户端，回退只会继续到窗口更宽的候选。按计数放得下、但加上客户端发回的加密或带签名的推理就可能放不下的提示也是如此：没有分词器能读取这种推理，所以 Router 只对它作估算，且从不因此拒绝请求。若配方中有决策压缩上下文，拒绝留给决策之后的检查；若有决策替换客户端的系统提示或丢弃其工具（`none` 工具策略），只有去掉它们后仍超出区间的请求才会被拒绝。
+- **输出上限。**上限（`max_tokens`、`max_completion_tokens` 或 `max_output_tokens`）并不要求真有那么多 token。决策之后的检查只在输入没有给回答留出空间时才拒绝请求：4,096 个 token，上限本身或窗口的八分之一更小时则取更小者。除此之外，窗口在输入之外容纳不下的上限会降到它能容纳的大小：窗口减去它的 `margin`，再减去计数。降低后仍高于 32,768 个 token 的上限还会为 `proxy_margin` 留出余量。每个后端各有自己的上限：决策选中的模型、每个回退候选、被过滤的流的第二次调用，以及影子请求。上限从不提高；看起来剩余空间不足、但上限仍可能放得下时，它原样发送。发往 Messages 时，已启用的思考预算按比例降低，以按 Anthropic 的要求保持低于上限。Router 无法计数的图片和文件按估算降低上限。允许后端截断输入的请求保留其上限，除非它与窗口一样大；压缩提示以放进窗口的决策则为完整的上限留出空间。代理计数仍可能偏低，这时后端的拒绝照旧到达客户端。
+- **较大的上限由哪个模型处理。**决策选中的模型；它的窗口容纳不下客户端的完整上限时，则是决策的其他模型中第一个能容纳的。都容纳不下时，请求以较低的上限留在决策选中的模型上，工具循环也留在自己的模型上。只由决策设置的上限（`request_params.default_max_tokens`）不会让请求换到其他模型。自己设置了上限的客户端会在 `x-vsr-warnings` 中以自己的字段名读到 `protocol;action=approximated`。日志记为 `output_limit_fitted`，Router Replay 记录实际发送的上限。
 - **由什么决定。**每个模型的检查在每个请求中记录一次日志 `context_window_checked`，带上计数的种类（`exact` 或 `proxy`）、所用区间和结论（`fits`、`in_band` 或 `exceeds`），并计入 `llm_context_window_checks_total`；拒绝计入 `llm_context_window_refusals_total`，`llm_context_window_margin` 给出两个区间。`context_window_counted` 记录计数用时，以及请求在信号之后等待计数的时间，后者也记入 `llm_context_window_wait_seconds`：约为零。
-- **没有计数时。**带媒体的请求从不因长度被拒绝。它的 token 估算仍会让它避开窗口看起来太小的候选；当估算排除了所有候选时，最宽的候选保留。
+- **没有计数时。**带媒体的请求从不因长度被拒绝。它的 token 估算仍会让它避开窗口看起来太小的候选；当估算排除了所有候选时，最宽的候选保留。估算从不会让工具循环离开[循环所保持的模型](../tutorials/learning/protection#guards)。
 
 token 估算会根据后端报告的提示用量学习每个 token 的字节数比率。这个比率只用于把请求放进配方的[上下文区间](../tutorials/signal/heuristic/context)：它从不拒绝请求。
 
@@ -278,9 +279,9 @@ token 估算会根据后端报告的提示用量学习每个 token 的字节数�
 客户端命名的会话（通过 `x-vsr-session-id` 等会话请求头、已存储的 Responses 链，或智能体框架自己的会话）会保持服务过它的最宽上下文窗口。当后续某一轮的选择落在窗口更小的模型上时，Router 会把这一轮移到决策算法在窗口至少同样宽的候选中排在最前的那个。某一轮需要 1M 窗口的会话，不会因为下一轮较短就被移到 131K 窗口。追踪信息把 `session_context_tier` 记为选择算法，日志记录 `session_context_tier_held`。
 
 - **读取什么。**窗口来自 Router 为每个命名会话保存的路由记忆，其键按配方和已认证用户划分：最多 50,000 个会话，每个会话在最后一次请求 24 小时后被遗忘。Router 仅按对话开头或 `x-request-id` 命名的对话没有窗口层级（见[会话识别](../api/session-identification)）。
-- **仍由什么决定。**一轮只会被移到决策已保留为合格的候选：窗口与输出上限检查、能力和策略优先。更宽的窗口始终开放，因此需要更宽窗口的一轮会让会话升级。没有足够宽的合格候选时，这一轮在现有候选中路由。
+- **仍由什么决定。**一轮只会被移到决策已保留为合格的候选：窗口检查、能力和策略优先。更宽的窗口始终开放，因此需要更宽窗口的一轮，或只有更宽的窗口才能完整容纳其客户端输出上限的一轮，会让会话升级。没有足够宽的合格候选时，这一轮在现有候选中路由。
 - **失败时。**回退、供应商故障转移和最终检查保留所有合格候选，因此宽窗口模型失败的一轮仍可由较窄的模型服务。这一轮不会降低会话的窗口：只要有合格的宽窗口模型，下一轮就会回到它。
-- **什么会覆盖它。**决策的 fresh gate 和会话策略，以及供应商的故障转移冷却期，在它之后生效；Router Learning 保持的工具轮次和保留性移动自行指定模型。Router Learning 保护会在工具循环中保持会话的模型，无论是否有更宽的窗口：该模型无法容纳其输出上限的工具轮次会以 `400` 和 `context_length_exceeded` 被拒绝，客户端可以据此压缩历史或降低上限。保护释放（`x-vsr-protection-release`）也会在这一轮释放窗口。算法运行多个模型的决策（例如 `remom` 或 `fusion`）不受保持。
+- **什么会覆盖它。**决策的 fresh gate 和会话策略，以及供应商的故障转移冷却期，在它之后生效；Router Learning 保持的工具轮次和保留性移动自行指定模型。Router Learning 保护会在工具循环中保持会话的模型，无论是否有更宽的窗口。保护释放（`x-vsr-protection-release`）也会在这一轮释放窗口。算法运行多个模型的决策（例如 `remom` 或 `fusion`）不受保持。
 - **局限。**窗口取自每个模型配置的 `context_window_size`，因此 Router 无法让会话保持在模型未声明的窗口上。它让会话保持在一个窗口上，而不是一个模型上；客户端仍可能出于自身原因压缩历史。
 
 ## 回退到另一个模型 {#fall-back-to-another-model}
@@ -323,7 +324,7 @@ recipes:
 | `total_timeout` | `30s` | 从请求开始算起、仍会尝试其他候选的时间。每个候选最多得到剩余的时间，用完后不再开始新的候选。 |
 | `per_attempt_timeout` | `10s` | 第一次之后每个候选的时间。不能超过 `total_timeout`。 |
 | `retryable_status_codes` | `[502, 503, 504]` | 会转到下一个候选的状态码。 |
-| `circuit_breaker` | 3 次失败、`30s`、1 次探测 | 在冷却期内跳过持续失败的后端。仅用于全局和配方策略。 |
+| `circuit_breaker` | 3 次失败、`30s`、1 次探测 | 在冷却期内跳过持续失败的后端。如果配置重载没有改变后端和这些设置，熔断器会保持原有状态。仅用于全局和配方策略。 |
 | `forward_request_headers` | 无 | Router 自己发送的回退尝试从客户端请求中复制的请求头；参见[在回退尝试中携带客户端请求头](#carry-client-headers-on-a-fallback-attempt)。仅用于全局和配方策略。 |
 
 请求所用的策略逐字段合并，最具体的一层优先：
@@ -336,7 +337,7 @@ recipes:
 - **各层。**某一层省略的字段保持下一层的值，`enabled` 只在你写出它的地方设置。
 - **决策。**决策的块接受除 `circuit_breaker` 以外的所有字段，`circuit_breaker` 属于后端。
 - **候选**始终是决策中对该请求仍有资格的排名模型。没有单独的回退列表，提供方模型也没有自己的回退：同一模型的其他副本改由其重试、剔除和健康检查来尝试。
-- **推理。**候选按它自己在 `modelRefs` 中的推理设置（`use_reasoning`、`reasoning_effort`、`reasoning_mode`）发送，并像第一次尝试那样写成其后端的格式。Router 无法准备的候选（例如被其限流拒绝的候选）会被跳过，改试下一个，并以 `fallback_candidate_skipped` 记录日志，注明原因。
+- **推理。**候选按它自己在 `modelRefs` 中的推理设置（`use_reasoning`、`reasoning_effort`、`reasoning_mode`）发送，并像第一次尝试那样写成其后端的格式。为失败的模型设置的推理不会带给它。响应头、`x-vsr-trace` 和 Router Replay 中的推理强度是该候选的，`x-vsr-warnings` 中的翻译损失也是。Router 无法准备的候选（例如被其限流拒绝的候选）会被跳过，改试下一个，并以 `fallback_candidate_skipped` 记录日志，注明原因。
 - **流式。**流式请求同样会回退，无论它带有什么 `stream_options`。在 Envoy 之后，Router 以非流式方式调用候选，再按客户端自己的 `stream_options` 把回答以流式发给客户端，因此设置了 `include_usage` 的客户端仍会最后收到用量块。在 standalone 模式下，候选以流式发送，并像第一次尝试那样向 Chat Completions 后端请求用量。
 - **应答。**没有成功就结束的回退链以最后一次尝试应答。候选的错误保留其状态码，并以客户端的协议到达客户端，因此候选的 `400` 仍是 `400`，而对超出窗口的提示的拒绝会变成 `context_length_exceeded`。最后一次尝试没有任何后端应答时，客户端收到带 `upstream_unavailable` 的 `503`，或带 `upstream_timeout` 的 `504`，不包含传输层的任何细节。
 - **长提示。**Router 的[计数](#check-prompts-against-the-context-window)超出其窗口区间的候选从不尝试。后端因长度拒绝提示后，回退链只会继续到窗口更宽的候选。两者都以 `fallback_candidate_skipped` 记录日志。在 Envoy 之后看不到第一个模型的错误响应体，因此当计数落在该模型窗口的区间内时，它的 `400` 或 `413` 视为因长度的拒绝。
@@ -351,7 +352,7 @@ recipes:
 
 ### 在回退尝试中携带客户端请求头 {#carry-client-headers-on-a-fallback-attempt}
 
-在 Envoy 之后，第一次尝试经由 Envoy 发出，带着客户端的请求头。回退尝试是 Router 自己发起的调用，只携带后端的 `headers` 和凭据。要让某个客户端请求头也透传过去，例如上游网关据以归属用量的 `x-user-id`，请把它列在 `forward_request_headers` 中：
+在 Envoy 之后，第一次尝试经由 Envoy 发出，带着客户端的请求头。回退尝试是 Router 自己发起的调用，只携带后端的 `headers` 和凭据；从 Messages 客户端发往 Messages 后端时，还会带上说明如何解读请求体的 `anthropic-version` 和 `anthropic-beta`。要让其他客户端请求头也透传过去，例如上游网关据以归属用量的 `x-user-id`，请把它列在 `forward_request_headers` 中：
 
 ```yaml
 global:

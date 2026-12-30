@@ -21,10 +21,10 @@ import (
 )
 
 // In the default mode, preview answers what live routing does for the same
-// request: its window filter, which prefers the candidates whose windows hold
-// the input beside the output limit, then final admission, which reserves the
-// output limit in the chosen model's window and moves to the next candidate,
-// or refuses the request, when the input does not fit beside it.
+// request: its window filter on the input, then final admission. That moves to
+// a candidate whose window holds the output limit beside the input, stays with
+// the decision's choice when none does, and refuses the request when the input
+// leaves no room for an answer.
 func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -35,14 +35,15 @@ func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 		want      string
 	}{
 		{"single candidate, small output limit", []string{"large"}, "What is 2 + 2?", false, 64, "large"},
-		{"single candidate, output limit near the window", []string{"large"}, "What is 2 + 2?", false, 32_764, ""},
+		{"single candidate, output limit near the window", []string{"large"}, "What is 2 + 2?", false, 32_764, "large"},
+		{"single candidate, no room for an answer", []string{"large"}, strings.Repeat("describe ", 39_000), false, 32_764, ""},
 		{"two candidates, small output limit", []string{"small", "large"}, "Hi!", false, 64, "small"},
 		{"two candidates, output limit near the smaller window", []string{"small", "large"}, "Hi!", false, 2_044, "large"},
-		// Media leaves no count, so the estimate beside the output limit
-		// decides the filter, and final admission refuses a window only when
-		// the output limit fills it. The estimate here is 15,846 tokens.
-		{"uncounted media, the estimate decides", []string{"medium", "huge"}, strings.Repeat("describe ", 3_400), true, 64, "medium"},
-		{"uncounted media, the estimate beside the output limit exceeds the smaller window", []string{"medium", "huge"}, strings.Repeat("describe ", 3_400), true, 2_000, "huge"},
+		{"two candidates, output limit beyond both windows", []string{"small", "large"}, "Hi!", false, 40_000, "small"},
+		{"two candidates, the first without a declared window", []string{"undeclared", "large"}, "Hi!", false, 64, "undeclared"},
+		// Media leaves no count, so the input estimate decides the filter, and
+		// final admission leaves a window only when the output limit fills it.
+		{"uncounted media, the estimate decides", []string{"medium", "huge"}, strings.Repeat("describe ", 3_400), true, 2_000, "medium"},
 		{"uncounted media, output limit fills the smaller window", []string{"medium", "huge"}, "Describe it.", true, 16_384, "huge"},
 		{"input beyond every window", []string{"small"}, strings.Repeat("describe ", 5_000), false, 64, ""},
 	} {
@@ -50,10 +51,11 @@ func TestPreviewKeepsTheCandidatesLiveRoutingKeeps(t *testing.T) {
 			router := routingTestRouter("small")
 			small := router.Config.ModelConfig["small"]
 			small.ContextWindowSize = 2_048
-			large, medium, huge := small, small, small
-			large.ContextWindowSize, medium.ContextWindowSize, huge.ContextWindowSize = 32_768, 16_384, 65_536
+			undeclared, large, medium, huge := small, small, small, small
+			undeclared.ContextWindowSize, large.ContextWindowSize, medium.ContextWindowSize, huge.ContextWindowSize = 0, 32_768, 16_384, 65_536
 			router.Config.ModelConfig["small"], router.Config.ModelConfig["large"] = small, large
 			router.Config.ModelConfig["medium"], router.Config.ModelConfig["huge"] = medium, huge
+			router.Config.ModelConfig["undeclared"] = undeclared
 			router.ModelSelector = selection.NewRegistry()
 			router.ModelSelector.Register(selection.MethodStatic, selection.NewStaticSelector(nil))
 			refs := make([]config.ModelRef, 0, len(test.refs))

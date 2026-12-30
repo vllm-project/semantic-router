@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptrace"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/budget"
 )
 
@@ -27,6 +29,8 @@ const (
 	// startedHeadLimit bounds what an attempt reads ahead to see a streamed
 	// answer start; a stream that sends this much without starting commits.
 	startedHeadLimit = 256 << 10
+	// endedWait is how long the end of a stream may take after the end of its answer.
+	endedWait = time.Second
 )
 
 // call is the state of one Do.
@@ -119,7 +123,7 @@ func (c *call) record(ep *endpoint, start time.Time, status int, failure *Error)
 
 func (c *call) respond(r *run, resp *http.Response, head []byte) *Response {
 	removeHopByHop(resp.Header)
-	r.served = true
+	r.status = resp.StatusCode
 	body := newStream(r, resp.Body, head, c.policy.Timeouts.Idle)
 	c.served = body
 	refused := false
@@ -130,6 +134,7 @@ func (c *call) respond(r *run, resp *http.Response, head []byte) *Response {
 		StatusCode:   resp.StatusCode,
 		Header:       resp.Header,
 		Body:         body,
+		BodyEmpty:    resp.ContentLength == 0 || resp.Body == http.NoBody,
 		Trailer:      resp.Trailer,
 		Cluster:      c.cluster.spec.Name,
 		DefaultRoute: c.defaultRoute,
@@ -151,8 +156,8 @@ type run struct {
 	cluster string
 	// release returns the attempt's circuit-breaker slot.
 	release func()
-	// served is set once the attempt's response is handed to the caller.
-	served bool
+	// status is the HTTP status observed in try, or zero before a response.
+	status int
 	once   sync.Once
 }
 
@@ -171,7 +176,7 @@ func (c *call) begin(ctx context.Context, ep *endpoint, start time.Time, release
 			attribute.Int(tracing.AttrUpstreamAttempt, len(c.attempts)+1),
 		))
 	r := &run{ctx: spanCtx, cancel: cancel, span: span, ep: ep, owner: c.cluster, cluster: name, release: release}
-	r.timers = &attemptTimers{cancel: cancel}
+	r.timers = &attemptTimers{cancel: cancel, timers: map[TimeoutStage]*time.Timer{}}
 	r.timers.arm(c.policy.Timeouts.PerTry, StagePerTry)
 	r.conn.onWrote = func() { r.timers.arm(c.policy.Timeouts.FirstByte, StageFirstByte) }
 	return r
@@ -180,7 +185,7 @@ func (c *call) begin(ctx context.Context, ep *endpoint, start time.Time, release
 // exchange sends the request and waits until the response is ready to
 // commit: its headers, and when the first-byte timeout is set, its first body
 // byte, or for a successful event stream with a Started check, the start of
-// the answer.
+// the answer. A whole answer that was asked for as a stream is read to its end.
 func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	out, err := outbound(httptrace.WithClientTrace(r.ctx, r.conn.clientTrace()),
 		c.req, &c.cluster.spec, &r.ep.spec, c.defaultRoute)
@@ -210,8 +215,13 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	if err == nil && c.req.Refusal != nil && streamsAnswer(resp) {
 		head, err = readUntilSettled(resp.Body, head, c.req.Refusal)
 	}
+	whole := false
+	if err == nil && c.req.Streamed != nil && streamsAnswer(resp) {
+		head, err = r.readWhole(resp, head, c.req.Streamed.Read(), c.policy.Timeouts.Idle)
+		whole = err == nil
+	}
 	r.timers.stop()
-	if err == nil && r.ctx.Err() != nil {
+	if err == nil && !whole && r.ctx.Err() != nil {
 		err = context.Cause(r.ctx)
 	}
 	if err != nil {
@@ -221,6 +231,39 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 		return nil, nil, r.located(r.classify(err))
 	}
 	return resp, head, nil
+}
+
+// readWhole reads a streamed answer to its end, each wait bounded by idle, and puts the
+// whole one in its place. The client has seen nothing of a stream that breaks off, so the
+// attempt fails and can still be retried or fall back. Once the answer has ended, it
+// doesn't matter how the stream does.
+func (r *run) readWhole(resp *http.Response, head []byte, answer routing.AnswerReader, idle time.Duration) ([]byte, error) {
+	r.timers.disarm(StageFirstByte)
+	_, err := answer.Write(head)
+	buf := make([]byte, copyBufferSize)
+	for err == nil {
+		if answer.Ended() {
+			idle = endedWait
+		}
+		r.timers.arm(idle, StageIdle)
+		var n int
+		n, err = resp.Body.Read(buf)
+		if _, readErr := answer.Write(buf[:n]); readErr != nil {
+			return nil, readErr
+		}
+	}
+	if !errors.Is(err, io.EOF) && !answer.Ended() {
+		return nil, err
+	}
+	status, body, err := answer.Whole()
+	if err != nil {
+		return nil, err
+	}
+	_ = resp.Body.Close()
+	resp.StatusCode, resp.ContentLength, resp.Body = status, int64(len(body)), io.NopCloser(strings.NewReader(""))
+	resp.Header.Set("Content-Type", "application/json")
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	return body, nil
 }
 
 // classify names why the exchange failed: a timeout or cancellation of the
@@ -246,14 +289,16 @@ func (r *run) located(e *Error) *Error {
 // context, and ends its span. A served attempt finishes when its body ends.
 func (r *run) finish(outcome string, failure *Error) {
 	r.once.Do(func() {
-		// The response status already counted before fallback inspected its body.
-		if code, charged := outlierCode(failure); charged && (!r.served || !errors.Is(failure, errResponseStartDeadline)) {
+		// A 5xx already charged the endpoint. A reset after a successful
+		// status still counts, but the fallback deadline is local.
+		if code, charged := outlierCode(failure); charged && r.status < http.StatusInternalServerError &&
+			(r.status == 0 || !errors.Is(failure, errResponseStartDeadline)) {
 			r.owner.observe(r.ep, code)
 		}
 		r.release()
 		r.ep.active.Add(-1)
 		metrics.AddUpstreamActiveRequests(r.cluster, r.ep.spec.Name, -1)
-		if r.served {
+		if r.status != 0 {
 			metrics.RecordUpstreamStream(r.cluster, r.ep.spec.Name, outcome)
 		}
 		r.span.SetAttributes(attribute.String(tracing.AttrUpstreamOutcome, outcome))
@@ -383,10 +428,11 @@ func (t *transportTrace) clientTrace() *httptrace.ClientTrace {
 type attemptTimers struct {
 	mu      sync.Mutex
 	cancel  context.CancelCauseFunc
-	timers  []*time.Timer
+	timers  map[TimeoutStage]*time.Timer
 	stopped bool
 }
 
+// arm starts the timeout of a stage, or starts it anew.
 func (t *attemptTimers) arm(d time.Duration, stage TimeoutStage) {
 	if !enabled(d) {
 		return
@@ -396,7 +442,19 @@ func (t *attemptTimers) arm(d time.Duration, stage TimeoutStage) {
 	if t.stopped {
 		return
 	}
-	t.timers = append(t.timers, time.AfterFunc(d, func() { t.cancel(&timeoutCause{stage: stage}) }))
+	if timer := t.timers[stage]; timer != nil {
+		timer.Reset(d)
+		return
+	}
+	t.timers[stage] = time.AfterFunc(d, func() { t.cancel(&timeoutCause{stage: stage}) })
+}
+
+func (t *attemptTimers) disarm(stage TimeoutStage) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if timer := t.timers[stage]; timer != nil {
+		timer.Stop()
+	}
 }
 
 func (t *attemptTimers) stop() {

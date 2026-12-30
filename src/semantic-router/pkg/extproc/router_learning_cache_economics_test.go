@@ -17,7 +17,7 @@ func cacheEconomicsTestConfig() *config.RouterConfig {
 	price := func(prompt float64) config.ModelParams {
 		write := prompt * 1.25
 		return config.ModelParams{Pricing: config.ModelPricing{
-			Currency: "USD", PromptPer1M: prompt, CachedInputPer1M: prompt / 10,
+			Currency: "USD", PromptPer1M: prompt, CachedInputPer1M: extprocFloat64Ptr(prompt / 10),
 			CacheWritePer1M: &write, CompletionPer1M: prompt * 5,
 		}}
 	}

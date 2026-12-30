@@ -40,9 +40,7 @@ func (r *OpenAIRouter) contextEligibleModelRefs(
 // contextEligibleDecisionModelRefs filters a decision's candidates by their
 // windows. It refuses only when the Router's count rules out every candidate
 // beyond its window's margin: one that only the estimate rules out stays when
-// nothing else can serve. Of the candidates left, it keeps those that also
-// hold the request's output limit, when enough of them do
-// (keepOutputReserveModelRefs).
+// nothing else can serve.
 func (r *OpenAIRouter) contextEligibleDecisionModelRefs(
 	refs []config.ModelRef,
 	decisionName string,
@@ -72,7 +70,6 @@ func (r *OpenAIRouter) contextEligibleDecisionModelRefs(
 			contextTokens,
 		)
 	}
-	eligible = r.keepOutputReserveModelRefs(ctx, eligible, contextTokens, minimum, decisionName)
 	r.dropReservesTheCountOverrules(ctx, modelRefNames(eligible), decisionName)
 	ctx.VSREligibleModelRefs = cloneModelRefs(eligible)
 	if excluded > 0 && !ctx.contextPreview {
@@ -209,10 +206,10 @@ func (r *OpenAIRouter) modelRefExceedsContextWindow(ctx *RequestContext, ref con
 
 // decisionRouteActionDestination resolves a matched decision's route action.
 // The action is terminal: the destination, or an eligible decision candidate
-// when the destination cannot satisfy the request context, overrides a
-// caller-pinned model so a detected prompt attack can never fall back to the
-// caller's choice. With no eligible safe model at all the request fails
-// closed.
+// when the destination cannot satisfy the request context, its output limit
+// included, overrides a caller-pinned model so a detected prompt attack can
+// never fall back to the caller's choice. With no eligible safe model at all
+// the request fails closed.
 func (r *OpenAIRouter) decisionRouteActionDestination(
 	decision *config.Decision,
 	ctx *RequestContext,
@@ -241,14 +238,31 @@ func (r *OpenAIRouter) decisionRouteActionDestination(
 		}
 		return eligible[0].Model, true, nil
 	}
-	if !r.modelExceedsContextWindow(ctx, destination, ctx.VSRContextTokenCount) {
-		r.dropReservesTheCountOverrules(ctx, []string{destination}, decision.Name)
+	model, err := r.routeActionModelForInput(decision, destination, ctx)
+	if err != nil {
+		return "", false, err
+	}
+	model = r.routeActionModelForOutput(decision, model, ctx)
+	if model == destination {
 		logging.ComponentEvent("extproc", "route_action_applied", map[string]interface{}{
 			"request_id":  ctx.RequestID,
 			"decision":    decision.Name,
 			"destination": destination,
 		})
-		return destination, true, nil
+	}
+	return model, true, nil
+}
+
+// routeActionModelForInput is the destination, or the decision candidate that
+// replaces it when its window cannot hold the request's input.
+func (r *OpenAIRouter) routeActionModelForInput(
+	decision *config.Decision,
+	destination string,
+	ctx *RequestContext,
+) (string, error) {
+	if !r.modelExceedsContextWindow(ctx, destination, ctx.VSRContextTokenCount) {
+		r.dropReservesTheCountOverrules(ctx, []string{destination}, decision.Name)
+		return destination, nil
 	}
 	eligible, _ := r.contextEligibleModelRefs(ctx, decision.ModelRefs, ctx.VSRContextTokenCount)
 	if len(eligible) > 0 {
@@ -259,31 +273,65 @@ func (r *OpenAIRouter) decisionRouteActionDestination(
 			"fallback":       eligible[0].Model,
 			"context_tokens": ctx.VSRContextTokenCount,
 		})
-		return eligible[0].Model, true, nil
+		return eligible[0].Model, nil
 	}
 	withoutReserves := contextTokensWithoutReserves(ctx, ctx.VSRContextTokenCount)
 	if !r.modelExceedsContextWindow(ctx, destination, withoutReserves) {
 		dropContextReserves(ctx, decision.Name)
-		return destination, true, nil
+		return destination, nil
 	}
 	if eligible, _ := r.contextEligibleModelRefs(ctx, decision.ModelRefs, withoutReserves); len(eligible) > 0 {
 		dropContextReserves(ctx, decision.Name)
-		return eligible[0].Model, true, nil
+		return eligible[0].Model, nil
 	}
 	candidates := append([]config.ModelRef{{Model: destination}}, decision.ModelRefs...)
 	if kept := r.keepUnprovenContextModels(ctx, candidates, nil, withoutReserves, 1, decision.Name); len(kept) > 0 {
-		return kept[0].Model, true, nil
+		return kept[0].Model, nil
 	}
 	if refusal := r.contextLengthRefusal(ctx, modelRefNames(candidates), withoutReserves, fmt.Sprintf("decision %q", decision.Name)); refusal != nil {
-		return "", false, refusal
+		return "", refusal
 	}
-	return "", false, fmt.Errorf(
+	return "", fmt.Errorf(
 		"%w: route action destination %q and every candidate of decision %q have a smaller context window than the %d request tokens",
 		errNoContextEligibleDecisionModel,
 		destination,
 		decision.Name,
 		ctx.VSRContextTokenCount,
 	)
+}
+
+// routeActionModelForOutput is model, or the first decision candidate that
+// holds the request beside its output limit and can serve it when model does
+// not hold both. It leaves
+// ctx.VSREligibleModelRefs unset: listing the candidates there would also
+// retry a route action on them after a backend error. Compression fits the
+// prompt to the model it is given, so a request it compresses keeps model.
+func (r *OpenAIRouter) routeActionModelForOutput(decision *config.Decision, model string, ctx *RequestContext) string {
+	limit := decisionOutputBudget(ctx.SemanticRequest, decision)
+	if !r.outputLimitOverruns(ctx, decision, model, limit) {
+		return model
+	}
+	request, err := r.selectionCapabilityRequest(ctx)
+	if err != nil {
+		return model
+	}
+	for _, ref := range decision.ModelRefs {
+		if r.modelRefExceedsContextWindow(ctx, ref, ctx.VSRContextTokenCount) ||
+			r.outputLimitOverruns(ctx, decision, ref.Model, limit) ||
+			r.candidateCapabilityMismatch(ctx, ref, request, decision, nil, nil, contextReservesCounted(ctx)) != nil {
+			continue
+		}
+		logging.ComponentEvent("extproc", "route_action_output_limit_fallback", map[string]interface{}{
+			"request_id":     ctx.RequestID,
+			"decision":       decision.Name,
+			"model":          model,
+			"fallback":       ref.Model,
+			"context_tokens": ctx.VSRContextTokenCount,
+			"output_limit":   limit,
+		})
+		return ref.Model
+	}
+	return model
 }
 
 func validateMinimumEligibleDecisionModels(

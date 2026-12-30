@@ -27,7 +27,7 @@ func (counter overflowTokenCounter) CountRequest(_ string, request *contextcompr
 	if request == nil || request.Semantic == nil {
 		return 0, "utf8_byte_upper_bound"
 	}
-	effective, err := selection.EffectiveCandidateRequest(request.Semantic, counter.decision)
+	effective, err := selection.CandidateView(request.Semantic, counter.decision)
 	if err != nil {
 		return int(^uint(0) >> 1), "utf8_byte_upper_bound"
 	}

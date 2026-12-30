@@ -16,15 +16,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 )
 
 // A turn's model can be named before the decision's algorithm chooses: by a
 // tool turn held on its instruction's decision, by a tool loop protection
-// locks to its model, or by a retention move along a ladder. Such a turn is
-// refused with 503 no_eligible_model when its model is gone, so the
-// output-limit filter leaves its candidates to final admission.
+// locks to its model, or by a retention move along a ladder. Such a turn keeps
+// that model, whatever its output limit and whatever windows the other
+// candidates have: final admission lowers the limit to what the window holds.
 
 // modelNaming is one way protection names a tool turn's model. A held turn
 // reuses its instruction's decision and logs tool_turn_decision_held; a
@@ -51,18 +50,18 @@ func withProtection(protection string) func(string) string {
 	}
 }
 
-// toolLoop is one declared agent session whose instruction the decision's
+// namedLoop is one declared agent session whose instruction the decision's
 // first candidate, the 135,168-token model, has served.
-type toolLoop struct {
+type namedLoop struct {
 	t       *testing.T
 	g       *mixedTierGateway
 	wire    agentWire
 	headers map[string]string
 }
 
-func newToolLoop(t *testing.T, g *mixedTierGateway, wire agentWire) *toolLoop {
+func newNamedLoop(t *testing.T, g *mixedTierGateway, wire agentWire) *namedLoop {
 	t.Helper()
-	loop := &toolLoop{t: t, g: g, wire: wire, headers: map[string]string{headers.VSRSessionID: "agent", "x-conversation-id": "main"}}
+	loop := &namedLoop{t: t, g: g, wire: wire, headers: map[string]string{headers.VSRSessionID: "agent", "x-conversation-id": "main"}}
 	resp := g.post(wire.path, wire.body("Open the project.", outputLimit(8_192), false), loop.headers)
 	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 	require.Equal(t, "kimi", g.served(t), "the instruction starts on the decision's first candidate")
@@ -72,7 +71,7 @@ func newToolLoop(t *testing.T, g *mixedTierGateway, wire agentWire) *toolLoop {
 // toolTurn sends the instruction's tool turn: the agent's call and a result
 // that makes the Router count the request at exactly tokens, with limit as
 // its output limit.
-func (l *toolLoop) toolTurn(tokens int, limit string) *httptest.ResponseRecorder {
+func (l *namedLoop) toolTurn(tokens int, limit string) *httptest.ResponseRecorder {
 	l.t.Helper()
 	body := countedBody(l.t, l.wire, tokens, func(result string) string {
 		return strings.Replace(l.wire.body("Open the project.", limit, true), "package main", result, 1)
@@ -80,7 +79,24 @@ func (l *toolLoop) toolTurn(tokens int, limit string) *httptest.ResponseRecorder
 	return l.g.post(l.wire.path, body, l.headers)
 }
 
-func (l *toolLoop) requireRefused(resp *httptest.ResponseRecorder, status int, code string) {
+// lowered is what final admission leaves of the reported output limit on the
+// 135,168-token window: the window less the count and the 30% that the proxy
+// tokenizer may count too low.
+const lowered = 111_877
+
+// requireServed is a turn that the small window's model served, alone, with
+// limit as its output limit.
+func (l *namedLoop) requireServed(resp *httptest.ResponseRecorder, limit int64) {
+	l.t.Helper()
+	require.Equal(l.t, http.StatusOK, resp.Code, resp.Body.String())
+	require.Empty(l.t, l.g.deepseek.ownCalls())
+	calls := l.g.kimi.ownCalls()
+	require.Len(l.t, calls, 1)
+	require.NotNil(l.t, calls[0].Sampling.MaxOutputTokens)
+	require.Equal(l.t, limit, *calls[0].Sampling.MaxOutputTokens)
+}
+
+func (l *namedLoop) requireRefused(resp *httptest.ResponseRecorder, status int, code string) {
 	l.t.Helper()
 	require.Equal(l.t, status, resp.Code, resp.Body.String())
 	require.Contains(l.t, resp.Body.String(), code)
@@ -88,44 +104,31 @@ func (l *toolLoop) requireRefused(resp *httptest.ResponseRecorder, status int, c
 }
 
 // A tool turn whose model is named, 17,916 input tokens with a 128,000-token
-// output limit on the 135,168-token model, gets final admission's
-// context_length_exceeded, which tells an agent to compact or to ask for
-// less, though a 1M candidate would hold it: not a 503, which it would retry
-// as sent, nor another model mid-loop. Asking for less then continues the
-// loop on its model.
-func TestAToolTurnOnItsNamedModelKeepsItsContextLengthError(t *testing.T) {
+// output limit on the 135,168-token model, stays on that model though a 1M
+// candidate would hold the limit whole: the limit is lowered to what the
+// window holds, on every client protocol. A limit it holds is sent as it came.
+func TestAToolTurnOnItsNamedModelGetsALoweredOutputLimit(t *testing.T) {
 	for mode, adapter := range looperAdapters {
 		for _, wire := range agentWires {
 			for _, naming := range modelNamings {
 				t.Run(fmt.Sprintf("%s/%s/%s", mode, wire.name, naming.name), func(t *testing.T) {
 					resetSessionMemory(t)
 					logs := observeRouterEvents(t)
-					loop := newToolLoop(t, newMixedTierGateway(t, adapter, withProtection(naming.protection)), wire)
-					code := "context_length_exceeded"
-					if wire.format == llmprotocol.AnthropicMessagesV1 {
-						code = "invalid_request_error" // the Messages API's errors carry a type, not a code
-					}
-					resp := loop.toolTurn(reportedInputTokens, outputLimit(reportedOutputTokens))
-					loop.requireRefused(resp, http.StatusBadRequest, code)
-					require.Contains(t, resp.Body.String(),
-						"counts about 17916 input tokens with 128000 reserved for output in a 135168-token context window")
+					loop := newNamedLoop(t, newMixedTierGateway(t, adapter, withProtection(naming.protection)), wire)
+					loop.requireServed(loop.toolTurn(reportedInputTokens, outputLimit(reportedOutputTokens)), lowered)
 					require.Equal(t, naming.held, len(logs.FilterMessage("tool_turn_decision_held").All()) == 1)
-
-					resp = loop.toolTurn(reportedInputTokens, outputLimit(8_192))
-					require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-					require.Equal(t, "kimi", loop.g.served(t))
+					loop.requireServed(loop.toolTurn(reportedInputTokens, outputLimit(8_192)), 8_192)
 				})
 			}
 		}
 	}
 }
 
-// Only the output limit's refusal is final admission's to give. A turn its
-// model holds is served by it, with the limit as sent, or lowered to what the
-// window holds when the count is in the window's band; a prompt that alone
-// overruns the model's window is refused as the hold and the lock always
-// refused it, with or without an output limit.
-func TestAToolTurnOnItsNamedModelIsOtherwiseUnchanged(t *testing.T) {
+// A turn its model holds is served by it, with the limit as sent, or lowered
+// to what the window holds. A prompt that alone overruns the model's window is
+// refused with context_length_exceeded, which tells an agent to compact, with
+// or without an output limit: not a 503, which it would retry as sent.
+func TestAToolTurnOnItsNamedModelIsRefusedOnlyForItsInput(t *testing.T) {
 	for _, naming := range modelNamings {
 		for _, tc := range []struct {
 			name   string
@@ -138,16 +141,16 @@ func TestAToolTurnOnItsNamedModelIsOtherwiseUnchanged(t *testing.T) {
 			{"no output limit", reportedInputTokens, "", 0, http.StatusOK},
 			// The window less its 3% margin, less the count.
 			{"an output limit in the band", 8_000, outputLimit(reportedOutputTokens), 123_112, http.StatusOK},
-			{"the input alone is too long", 200_000, outputLimit(8_192), 0, http.StatusServiceUnavailable},
-			{"the input alone is too long, no output limit", 200_000, "", 0, http.StatusServiceUnavailable},
-			{"the input alone is too long, with the reported limit", 200_000, outputLimit(reportedOutputTokens), 0, http.StatusServiceUnavailable},
+			{"the input alone is too long", 200_000, outputLimit(8_192), 0, http.StatusBadRequest},
+			{"the input alone is too long, no output limit", 200_000, "", 0, http.StatusBadRequest},
+			{"the input alone is too long, with the reported limit", 200_000, outputLimit(reportedOutputTokens), 0, http.StatusBadRequest},
 		} {
 			t.Run(naming.name+"/"+tc.name, func(t *testing.T) {
 				resetSessionMemory(t)
-				loop := newToolLoop(t, newMixedTierGateway(t, looperAdapters["sessions"], withProtection(naming.protection)), agentWireNamed(t, "chat"))
+				loop := newNamedLoop(t, newMixedTierGateway(t, looperAdapters["sessions"], withProtection(naming.protection)), agentWireNamed(t, "chat"))
 				resp := loop.toolTurn(tc.tokens, tc.limit)
 				if tc.status != http.StatusOK {
-					loop.requireRefused(resp, tc.status, "no_eligible_model")
+					loop.requireRefused(resp, tc.status, "context_length_exceeded")
 					return
 				}
 				require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
@@ -233,10 +236,10 @@ func previewToolTurn(t *testing.T, document, body string, session *services.Prev
 	return preview
 }
 
-// Nothing names the model of a tool turn without protection, or under
-// protection that only observes, and a lock does not outlive its loop: the
-// turn goes to the window that holds its output limit.
-func TestAToolTurnWithoutANamedModelMovesToAWindowThatHoldsIt(t *testing.T) {
+// Protection that is off, or only observes, leaves a running loop on its model
+// too, with the limit lowered. The loop's end frees the session: its next
+// instruction goes to the window that holds the output limit whole.
+func TestOnlyAnInstructionMovesToAWindowThatHoldsItsOutputLimit(t *testing.T) {
 	observe := func(document string) string {
 		return withProtection("{enabled: true, scope: session}")(strings.Replace(document,
 			"        algorithm: {type: static}\n", "        algorithm: {type: static}\n        adaptations: {mode: observe}\n", 1))
@@ -250,10 +253,8 @@ func TestAToolTurnWithoutANamedModelMovesToAWindowThatHoldsIt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetSessionMemory(t)
-			loop := newToolLoop(t, newMixedTierGateway(t, looperAdapters["sessions"], tc.customize), agentWireNamed(t, "chat"))
-			resp := loop.toolTurn(reportedInputTokens, outputLimit(reportedOutputTokens))
-			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-			require.Equal(t, "deepseek", loop.g.served(t))
+			loop := newNamedLoop(t, newMixedTierGateway(t, looperAdapters["sessions"], tc.customize), agentWireNamed(t, "chat"))
+			loop.requireServed(loop.toolTurn(reportedInputTokens, outputLimit(reportedOutputTokens)), lowered)
 		})
 	}
 	for _, naming := range modelNamings {
@@ -269,23 +270,22 @@ func TestAToolTurnWithoutANamedModelMovesToAWindowThatHoldsIt(t *testing.T) {
 }
 
 // A release does not free a running tool loop from its model, so it does not
-// change the refusal either.
+// move the turn to the wider window either.
 func TestAReleaseLeavesARunningToolLoopOnItsNamedModel(t *testing.T) {
 	for _, naming := range modelNamings {
 		t.Run(naming.name, func(t *testing.T) {
 			resetSessionMemory(t)
-			loop := newToolLoop(t, newMixedTierGateway(t, looperAdapters["sessions"], withProtection(naming.protection)), agentWireNamed(t, "chat"))
+			loop := newNamedLoop(t, newMixedTierGateway(t, looperAdapters["sessions"], withProtection(naming.protection)), agentWireNamed(t, "chat"))
 			loop.headers[headers.VSRProtectionRelease] = "true"
-			loop.requireRefused(loop.toolTurn(reportedInputTokens, outputLimit(reportedOutputTokens)),
-				http.StatusBadRequest, "context_length_exceeded")
+			loop.requireServed(loop.toolTurn(reportedInputTokens, outputLimit(reportedOutputTokens)), lowered)
 		})
 	}
 }
 
 // A tool loop named on the 1M model is served there with its output limit as
-// sent. When that model fails, the turn falls back only to a window that
-// holds it: never to the 135,168-token one, which its limit overruns.
-func TestAToolTurnNamedOnTheWideModelFallsBackOnlyToAWindowThatHoldsIt(t *testing.T) {
+// sent. When that model fails, the turn falls back to the 135,168-token one
+// with the limit lowered to what its window holds.
+func TestAToolTurnNamedOnTheWideModelFallsBackWithALoweredLimit(t *testing.T) {
 	for _, naming := range modelNamings {
 		t.Run(naming.name, func(t *testing.T) {
 			resetSessionMemory(t)
@@ -296,7 +296,7 @@ func TestAToolTurnNamedOnTheWideModelFallsBackOnlyToAWindowThatHoldsIt(t *testin
 				return withProtection(naming.protection)(document)
 			})
 			wire := agentWireNamed(t, "chat")
-			loop := &toolLoop{t: t, g: g, wire: wire, headers: map[string]string{headers.VSRSessionID: "agent", "x-conversation-id": "main"}}
+			loop := &namedLoop{t: t, g: g, wire: wire, headers: map[string]string{headers.VSRSessionID: "agent", "x-conversation-id": "main"}}
 			require.Equal(t, http.StatusOK, g.post(wire.path, wire.body("Open the project.", outputLimit(8_192), false), loop.headers).Code)
 			require.Equal(t, "deepseek", g.served(t))
 
@@ -309,21 +309,18 @@ func TestAToolTurnNamedOnTheWideModelFallsBackOnlyToAWindowThatHoldsIt(t *testin
 			require.EqualValues(t, reportedOutputTokens, *calls[0].Sampling.MaxOutputTokens)
 
 			g.deepseek.status = http.StatusServiceUnavailable
-			resp = loop.toolTurn(reportedInputTokens, outputLimit(reportedOutputTokens))
-			require.NotEqual(t, http.StatusOK, resp.Code)
-			require.Empty(t, g.kimi.ownCalls(), "the small window cannot hold the limit")
-			g.deepseek.ownCalls()
-
-			resp = loop.toolTurn(reportedInputTokens, outputLimit(8_192))
-			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-			require.Len(t, g.kimi.ownCalls(), 1, "a limit both windows hold falls back")
+			for limit, sent := range map[int]int64{reportedOutputTokens: lowered, 8_192: 8_192} {
+				resp = loop.toolTurn(reportedInputTokens, outputLimit(limit))
+				g.deepseek.ownCalls()
+				loop.requireServed(resp, sent)
+			}
 		})
 	}
 }
 
 // A retention move names its step on the ladder. When that step's window
 // cannot hold the output limit, final admission takes the turn to the next
-// rung, as before the filter, whatever the move.
+// rung, whatever the move.
 func TestOutputLimitLeavesARetentionMoveToFinalAdmission(t *testing.T) {
 	for _, tc := range []struct{ move, from string }{
 		{"keep", "kimi"}, {"down", "kimi"}, {"down", "deepseek"}, {"next_model", "deepseek"},
