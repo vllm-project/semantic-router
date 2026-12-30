@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/openai/openai-go"
@@ -72,6 +73,7 @@ func workflowRequestWithField(t *testing.T, req *openai.ChatCompletionNewParams,
 // final synthesis follow the turn being served, not the first one.
 func TestWorkflowsResumedTurnFollowsItsOwnToolChoice(t *testing.T) {
 	named := `{"type":"function","function":{"name":"lookup"}}`
+	notOffered := `{"type":"function","function":{"name":"not_offered"}}`
 	for _, tc := range []struct {
 		name, first, second string
 		want                interface{}
@@ -80,6 +82,7 @@ func TestWorkflowsResumedTurnFollowsItsOwnToolChoice(t *testing.T) {
 		{"required then none", `"required"`, `"none"`, "none"},
 		{"required then omitted", `"required"`, "", nil},
 		{"named then auto", named, `"auto"`, "auto"},
+		{"required then a tool the first turn did not offer", `"required"`, notOffered, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server, calls := newWorkflowToolChoiceServer(t)
@@ -137,22 +140,74 @@ func TestWorkflowsResumedTurnMayStillForceATool(t *testing.T) {
 }
 
 func TestWorkflowsResumedTurnFollowsItsOwnFunctionCall(t *testing.T) {
-	server, calls := newWorkflowToolChoiceServer(t)
+	for _, tc := range []struct {
+		name, second string
+		want         interface{}
+	}{
+		{"named then auto", `"auto"`, "auto"},
+		{"named then a function the first turn did not offer", `{"name":"not_offered"}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, calls := newWorkflowToolChoiceServer(t)
+			cfg := workflowToolLooperConfig(server.URL, t.TempDir())
+			first := workflowRequestWithField(t, workflowLegacyFunctionTestRequest(), "function_call", `{"name":"legacy_lookup"}`)
+			resp, err := NewWorkflowsLooper(cfg).Execute(context.Background(), workflowToolLooperRequest(first))
+			if err != nil {
+				t.Fatalf("first turn failed: %v", err)
+			}
+			assistant, toolCallID := assistantToolMessageFromResponse(t, resp.Body)
+			*calls = nil
+			second := workflowRequestWithField(t, workflowToolResumeRequest(t, assistant, toolCallID), "tool_choice", "")
+			second = workflowRequestWithField(t, second, "function_call", tc.second)
+			resp, err = NewWorkflowsLooper(cfg).Execute(context.Background(), workflowToolLooperRequest(second))
+			if err != nil {
+				t.Fatalf("second turn failed: %v", err)
+			}
+			if finish := workflowChoiceFinishReason(t, resp.Body); finish != "stop" {
+				t.Errorf("finish_reason = %v, want stop", finish)
+			}
+			want := []workflowToolChoiceCall{{"worker-model", tc.want}, {"verifier-model", tc.want}}
+			if !slices.Equal(*calls, want) {
+				t.Errorf("calls = %v, want %v", *calls, want)
+			}
+		})
+	}
+}
+
+// parallel_tool_calls goes with the choice. An Anthropic client sends both in
+// one tool_choice, so a limit on the first turn ends with that turn.
+func TestWorkflowsResumedTurnFollowsItsOwnParallelToolCalls(t *testing.T) {
+	var sent []interface{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Model             string                   `json:"model"`
+			Messages          []map[string]interface{} `json:"messages"`
+			ParallelToolCalls interface{}              `json:"parallel_tool_calls"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		sent = append(sent, payload.ParallelToolCalls)
+		w.Header().Set("Content-Type", "application/json")
+		if payload.Model == "worker-a" && !payloadHasToolMessage(payload.Messages) {
+			_, _ = w.Write(workflowToolCallCompletion(payload.Model, "call_lookup"))
+			return
+		}
+		_, _ = w.Write(workflowChatCompletion(payload.Model, "answer of "+payload.Model))
+	}))
+	defer server.Close()
+
 	cfg := workflowToolLooperConfig(server.URL, t.TempDir())
-	first := workflowRequestWithField(t, workflowLegacyFunctionTestRequest(), "function_call", `{"name":"legacy_lookup"}`)
-	resp, err := NewWorkflowsLooper(cfg).Execute(context.Background(), workflowToolLooperRequest(first))
+	first := workflowRequestWithField(t, workflowToolTestRequest(), "parallel_tool_calls", "false")
+	resp, err := NewWorkflowsLooper(cfg).Execute(context.Background(), workflowParallelToolLooperRequest(first))
 	if err != nil {
 		t.Fatalf("first turn failed: %v", err)
 	}
 	assistant, toolCallID := assistantToolMessageFromResponse(t, resp.Body)
-	*calls = nil
-	second := workflowRequestWithField(t, workflowToolResumeRequest(t, assistant, toolCallID), "tool_choice", "")
-	second = workflowRequestWithField(t, second, "function_call", `"auto"`)
-	resp, err = NewWorkflowsLooper(cfg).Execute(context.Background(), workflowToolLooperRequest(second))
-	if err != nil {
+	if _, err = NewWorkflowsLooper(cfg).Execute(context.Background(), workflowParallelToolLooperRequest(workflowToolResumeRequest(t, assistant, toolCallID))); err != nil {
 		t.Fatalf("second turn failed: %v", err)
 	}
-	if finish := workflowChoiceFinishReason(t, resp.Body); finish != "stop" {
-		t.Errorf("finish_reason = %v, want stop; calls = %v", finish, *calls)
+	if want := []interface{}{false, nil, nil, nil}; !slices.Equal(sent, want) {
+		t.Errorf("parallel_tool_calls sent = %v, want %v", sent, want)
 	}
 }
