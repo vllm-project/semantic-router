@@ -54,6 +54,7 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 		// The failed call's reservation ends before its headers report the
 		// budget.
 		r.releaseFailedSpend(ctx)
+		giveBackFailedTurn(ctx)
 	}
 	// Once response headers are continued to Envoy, Envoy's response_header_mode: SEND
 	// sends the headers downstream to the client, committing the response.

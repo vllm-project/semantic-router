@@ -81,6 +81,7 @@ func (r *OpenAIRouter) failedAttemptResponse(ctx *RequestContext, attempt *faile
 		return nil
 	}
 	r.releaseFailedSpend(ctx)
+	giveBackFailedTurn(ctx)
 	return r.answerFailedCall(ctx, attempt.status, r.failedAttemptError(ctx, attempt), attempt.replayReason())
 }
 

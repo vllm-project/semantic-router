@@ -8,6 +8,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // A session keeps its context tier: once a turn of a session the client
@@ -51,6 +52,17 @@ func (r *OpenAIRouter) sessionContextTier(ctx *RequestContext, selCtx *selection
 		}
 	}
 	return widest, tier
+}
+
+// giveBackFailedTurn takes the request's turn off the model it was dispatched to,
+// once no backend has served it: a session has no tier from a model that only
+// failed it.
+func giveBackFailedTurn(ctx *RequestContext) {
+	if ctx == nil || ctx.committedSessionDecision == nil || ctx.failedTurnGivenBack {
+		return
+	}
+	ctx.failedTurnGivenBack = true
+	sessiontelemetry.RecordSessionFailedModel(ctx.committedSessionDecision.SessionID, ctx.committedSessionDecision.SelectedModel)
 }
 
 // holdSessionContextTier moves a selection whose context window is below the

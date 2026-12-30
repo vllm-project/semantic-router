@@ -65,3 +65,22 @@ func TestApartUsageLeavesTheSessionModelAndReceipt(t *testing.T) {
 		t.Fatalf("snapshot after apart usage = %+v", snapshot)
 	}
 }
+
+// A turn whose model failed is not counted as one it served, and the model keeps
+// the turns it did serve. Who owns the session does not change.
+func TestFailedModelGivesItsTurnBack(t *testing.T) {
+	ResetRouterSessionMemoryForTesting()
+	t.Cleanup(ResetRouterSessionMemoryForTesting)
+	now := time.Now()
+	RecordSessionFailedModel("s", "main-model")
+	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "main-model", Timestamp: now})
+	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "main-model", TurnIndex: 1, Timestamp: now})
+	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "fail-model", TurnIndex: 2, Timestamp: now})
+	RecordSessionFailedModel("s", "fail-model")
+	RecordSessionFailedModel("s", "main-model")
+	RecordSessionFailedModel("s", "never-routed")
+	snapshot, _ := GetRouterSessionSnapshot("s", now)
+	if len(snapshot.ModelTurns) != 1 || snapshot.ModelTurns["main-model"] != 1 || snapshot.CurrentModel != "fail-model" {
+		t.Fatalf("snapshot after the failures = %+v", snapshot)
+	}
+}

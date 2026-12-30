@@ -42,3 +42,21 @@ func recordSessionServedModel(sessionID string, decisionTurn *int, routed, serve
 	persistRouterSessionState(sessionID)
 	return true
 }
+
+// RecordSessionFailedModel takes back the turn that RecordSessionDecision counted
+// for routed when it was dispatched: its backend answered with an error, and no
+// fallback served it, so the session was not served on that model. Ownership is
+// left alone. A shared store keeps the larger count of its replicas, so another
+// Router may still count the turn.
+func RecordSessionFailedModel(sessionID, routed string) {
+	s := globalRouterSessionMemory
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.sessions[sessionID]
+	if st == nil {
+		return
+	}
+	if st.modelTurns[routed]--; st.modelTurns[routed] <= 0 {
+		delete(st.modelTurns, routed)
+	}
+}

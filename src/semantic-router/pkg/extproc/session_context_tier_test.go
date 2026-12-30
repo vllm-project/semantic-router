@@ -283,6 +283,62 @@ func TestContextTierLeavesFallbackToServe(t *testing.T) {
 	require.Equal(t, "deepseek", session.turn("And the next step.", 8_192))
 }
 
+// A turn that the wider model answers with an error, or not at all, does not
+// raise the session's tier: the next turn goes back to the model that has served
+// the session. Nor does it lower a tier that the wider model set before.
+func TestAFailedTurnDoesNotRaiseTheContextTier(t *testing.T) {
+	fallback := func(document string) string {
+		return strings.Replace(document, "        algorithm: {type: static}\n",
+			"        algorithm: {type: static}\n        fallback: {enabled: true, max_attempts: 2}\n", 1)
+	}
+	for mode, adapter := range looperAdapters {
+		for name, fail := range map[string]func(*mixedTierGateway){
+			"500":      func(g *mixedTierGateway) { g.deepseek.status = http.StatusInternalServerError },
+			"503":      func(g *mixedTierGateway) { g.deepseek.status = http.StatusServiceUnavailable },
+			"429":      func(g *mixedTierGateway) { g.deepseek.status = http.StatusTooManyRequests },
+			"400":      func(g *mixedTierGateway) { g.deepseek.status = http.StatusBadRequest },
+			"hangs up": func(g *mixedTierGateway) { g.holdDeepseek(func() { panic(http.ErrAbortHandler) }) },
+			"503, and so does its fallback": func(g *mixedTierGateway) {
+				g.deepseek.status, g.kimi.status = http.StatusServiceUnavailable, http.StatusServiceUnavailable
+			},
+		} {
+			if mode == "extproc" && name == "hangs up" {
+				continue // Envoy answers with its own 503, which the response phase sees as one above.
+			}
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				resetSessionMemory(t)
+				customize := fallback
+				if !strings.Contains(name, "fallback") {
+					customize = nil
+				}
+				g := newMixedTierGateway(t, adapter, customize)
+				restore := func() {
+					g.deepseek.status, g.kimi.status = 0, 0
+					g.holdDeepseek(nil)
+					g.deepseek.ownCalls()
+					g.kimi.ownCalls()
+				}
+				session := newAgentSession(t, g, "failed-turn")
+				task := codingTask(t, reportedInputTokens)
+				require.Equal(t, "kimi", session.turn("Open the project.", 8_192))
+				failedTurn := func(prompt string, limit int) {
+					fail(g)
+					body, err := json.Marshal(map[string]any{"model": "vllm-sr/auto", "max_tokens": limit, "messages": []map[string]any{{"role": "user", "content": prompt}}})
+					require.NoError(t, err)
+					resp := g.post("/v1/chat/completions", string(body), map[string]string{headers.VSRSessionID: "failed-turn"})
+					require.NotEqual(t, http.StatusOK, resp.Code)
+					restore()
+				}
+				failedTurn(task, reportedOutputTokens)
+				require.Equal(t, "kimi", session.turn("Take a smaller step.", 8_192))
+				require.Equal(t, "deepseek", session.turn(task, reportedOutputTokens))
+				failedTurn("Keep going.", 8_192)
+				require.Equal(t, "deepseek", session.turn("Keep going.", 8_192))
+			})
+		}
+	}
+}
+
 // An agent's tool loop keeps the tier like any other turn: the instruction
 // that needed the 1M window and the tool turns after it stay there.
 func TestSessionKeepsItsContextTierInAToolLoop(t *testing.T) {
