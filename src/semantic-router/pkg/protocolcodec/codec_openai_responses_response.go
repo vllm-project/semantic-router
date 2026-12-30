@@ -382,12 +382,12 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 	if wire.OutputTokensDetails != nil {
 		reasoning = wire.OutputTokensDetails.ReasoningTokens
 	}
-	outputReasoning, outputOther := splitOutputUsage(wire.OutputTokens, reasoning, llmprotocol.UsageAuthoritative)
+	outputTotal, outputReasoning, outputOther := splitOutputUsage(wire.InputTokens, wire.OutputTokens, reasoning, wire.TotalTokens, llmprotocol.UsageAuthoritative)
 	usage := llmprotocol.Usage{
 		State:         llmprotocol.UsageAvailable,
 		InputUncached: unknownCount(), InputCacheRead: unknownCount(), InputCacheWrite: unknownCount(),
 		OutputReasoning: outputReasoning, OutputOther: outputOther,
-		InputTotal: authoritative(wire.InputTokens), OutputTotal: authoritative(wire.OutputTokens), Total: authoritative(wire.TotalTokens),
+		InputTotal: authoritative(wire.InputTokens), OutputTotal: outputTotal, Total: authoritative(wire.TotalTokens),
 	}
 	if wire.InputTokensDetails != nil {
 		details := wire.InputTokensDetails
