@@ -639,29 +639,7 @@
             },
             "total_tokens": 20
           }
-        },
-        "diagnostics": [
-          {
-            "field": "usage.inference_geo",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.server_tool_use",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.service_tier",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.speed",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.cache_creation",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     }
   ]

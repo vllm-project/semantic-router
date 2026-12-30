@@ -55,7 +55,8 @@ var ownedFields = map[string]bool{
 	"InlineModels.ModelDeployments":            true, // runtime models
 	"RouterConfig.Recipes":                     true, // programs
 	"RouterConfig.Entrypoints":                 true, // routes
-	"IntelligentRouting.CandidateRequirements": true, // the default program's flat mirror
+	"IntelligentRouting.SessionNamespace":      true, // the default program's flat mirror
+	"IntelligentRouting.CandidateRequirements": true,
 	"IntelligentRouting.ModelBindings":         true,
 	"IntelligentRouting.Signals":               true,
 	"IntelligentRouting.Projections":           true,

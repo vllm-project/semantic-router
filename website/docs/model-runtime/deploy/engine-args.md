@@ -93,6 +93,12 @@ measure this against the noise the model's own batches already have:
   one by one instead of together changes as many
   ([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-batching.md)).
 
+On accelerators, Vela 3.0 lite, mini, flash and turbo batch span windows
+across questions and requests. As load changes, different windows may run
+together. Rounding near a threshold or a tie can change whether a span
+appears, its boundaries or its label. For reproducible span results, use
+`vllm-srun serve --batch-invariant` to run each window separately.
+
 :::tip
 Responses that ask for `meta` (`"options": {"return_meta": true}`) carry
 `numerics`: `exact` for a model whose answers never depend on batching,
@@ -173,9 +179,11 @@ with it
 ([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-zentorch-d3-bf16.md)). If a CPU's
 BF16 answers fail its golden check there (they differ from its class's
 reference, or two runs differ), `auto` loads the model again in FP32, and the
-model card's `reason` says which. That load is placed at the FP32 size, about
-twice the BF16 weights, so on these CPUs `--memory-budget` has to fit FP32 for
-the model to serve after a failed BF16 check.
+model card's `reason` says which. FP32 weights take about twice the memory of
+the BF16 ones. Where they don't fit the free memory or `--memory-budget`, the
+runtime keeps the BF16 weights and widens them as it computes: the same
+answers, a little slower
+([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-bf16-held-fp32.md)).
 
 Another value holds every weight of the backbone in that dtype and computes in
 it, with the reference kernels. A value that names the `auto` precision is the
@@ -339,8 +347,8 @@ The runtime is built for throughput. Reproducing a model's published numbers is
 the job of the model's own repository, which ships the reference code the
 numbers were measured with. `--max-num-seqs 1` removes the effect of other
 requests, but runs every row alone, which is not how the released runtimes
-batched a request's questions. An opt-in deterministic mode, which would give
-every row the same answer in any batch, is possible future work.
+batched a request's questions. To keep answers consistent across batches,
+use `--batch-invariant` with `--dtype auto` and shared context disabled.
 
 ## Performance without changing answers
 

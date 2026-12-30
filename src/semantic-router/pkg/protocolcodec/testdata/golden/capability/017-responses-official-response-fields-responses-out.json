@@ -46,17 +46,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "access_programs",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -105,17 +95,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "background",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -164,17 +144,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "billing",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -223,17 +193,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "completed_at",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -282,17 +242,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "conversation",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -341,17 +291,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "conversation_id",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -400,13 +340,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -455,13 +389,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -471,13 +399,7 @@
         "error": {
           "category": "upstream_unavailable",
           "code": "invalid_error_response"
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -526,17 +448,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "frequency_penalty",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -585,13 +497,56 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
+        }
+      }
+    },
+    {
+      "name": "image",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "created_at": 100,
+          "error": null,
+          "id": "resp_1",
+          "incomplete_details": null,
+          "instructions": null,
+          "metadata": {},
+          "model": "routed-model",
+          "object": "response",
+          "output": [
+            {
+              "content": [
+                {
+                  "annotations": [],
+                  "text": "done",
+                  "type": "output_text"
+                }
+              ],
+              "id": "msg_1",
+              "role": "assistant",
+              "status": "completed",
+              "type": "message"
+            }
+          ],
+          "output_text": "done",
+          "parallel_tool_calls": true,
+          "status": "completed",
+          "temperature": null,
+          "tool_choice": "auto",
+          "tools": [],
+          "top_p": null,
+          "usage": {
+            "input_tokens": 2,
+            "input_tokens_details": {
+              "cached_tokens": 0
+            },
+            "output_tokens": 1,
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "total_tokens": 3
           }
-        ]
+        }
       }
     },
     {
@@ -642,13 +597,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -697,13 +646,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -752,17 +695,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "instructions",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -811,13 +744,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -866,17 +793,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "max_output_tokens",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -925,17 +842,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "max_tool_calls",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -984,17 +891,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "metadata",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1043,13 +940,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1103,10 +994,6 @@
           {
             "field": "moderation",
             "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
           }
         ]
       }
@@ -1157,13 +1044,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1212,13 +1093,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1267,13 +1142,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1322,17 +1191,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output_text",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1381,17 +1240,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "parallel_tool_calls",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1440,17 +1289,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "previous_response_id",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1499,17 +1338,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "presence_penalty",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1558,17 +1387,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "prompt",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1617,17 +1436,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "prompt_cache_key",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1676,17 +1485,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "prompt_cache_options",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1735,17 +1534,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "prompt_cache_retention",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1794,17 +1583,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "reasoning",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1853,17 +1632,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "safety_identifier",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1912,17 +1681,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "service_tier",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1971,13 +1730,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2026,17 +1779,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "store",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2085,17 +1828,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "temperature",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2144,17 +1877,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "text",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2203,17 +1926,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "tool_choice",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2262,17 +1975,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "tool_usage",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2321,17 +2024,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "tools",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2380,17 +2073,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "top_logprobs",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2439,17 +2122,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "top_p",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2498,17 +2171,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "truncation",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2558,33 +2221,7 @@
             },
             "total_tokens": 13
           }
-        },
-        "diagnostics": [
-          {
-            "field": "usage.input_tokens_details.cached_tokens_per_turn",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.input_tokens_details.input_tokens_per_turn",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.output_tokens_details.output_tokens_per_turn",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.output_tokens_details.tool_output_tokens",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.output_tokens_details.tool_output_tokens_per_turn",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2633,17 +2270,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "user",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     }
   ]

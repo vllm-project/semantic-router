@@ -167,6 +167,10 @@ recipes:
           on_unscanned: match
 ```
 
+A rule that reads both also reads what the agent's harness
+[wrote itself after the instruction](../overview#choose-the-user-text-signals-read),
+such as a subagent's report, as a text of its own.
+
 Each tool result is matched on its own: an `AND` rule needs all of its
 keywords inside the same tool result, and a `NOR` rule matches only when
 every text it reads is free of its keywords. A request without tool results

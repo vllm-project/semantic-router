@@ -36,6 +36,8 @@ is_mtpe: true
 - ROCm 上的 Decision 2.0：合并的行改变的决策数，和把同样的问题拆开单独问而不是一起问时一样多（例如 Kai-0.6B 在 2,000 个里是 16 对 18），Decision Index 差值的 95% 区间包含 0，不过 Eos-0.8B 的估计偏负（[记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mi325x-batching.md)）。
 - Decision 3.0：d3-edge 的决策有 99.69% 与每次前向只跑一个请求时一致，金标准准确率从 75.17% 变为 75.18%；把一个请求的问题逐个发送而不是一起发送，改变的决策一样多（[记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-batching.md)）。
 
+在加速器上，Vela 3.0 lite、mini、flash 和 turbo 会将不同问题和请求的片段窗口合批。负载变化时，同批的窗口组合也可能变化。当分数接近阈值或两个标签得分相近时，舍入误差可能影响片段的有无、边界或标签。若要稳定复现片段抽取结果，可在 `vllm-srun serve` 中启用 `--batch-invariant`，让每个窗口单独运行。
+
 请求了 `meta`（`"options": {"return_meta": true}`）的响应带有 `numerics`：答案从不受批处理影响的模型为 `exact`，否则为 `approximate`。`GET /v1/models` 报告每个模型的 `engine_args` 和 `numerics`。
 
 ## 精度 {#precision}
@@ -48,7 +50,7 @@ is_mtpe: true
 | Decision 2.0；基于 Qwen3.5 的 Decision 1.0 和 Vela 2.0 | BF16 | FP32 |
 | Vela 1.0 任务模型、embedder 和 reranker，Vela 1.0 Omni，Vela 2.0 0.3B，Decision 1.0 Kai、Lex 和 Route | FP32 | FP32 |
 
-Decision 3.0 以 BF16 发布，但在 CPU 上它的 BF16 回答取决于 CPU 的 kernel：带 AMX 的 Intel Xeon 与带 AVX-512 BF16 的 AMD EPYC 的回答最多相差 0.003，AVX2 CPU 最多相差 0.027，都超过了就绪检查在 CPU 上 0.001 的容差。它的 FP32 回答在各类 CPU 上只相差百万分之几，所以 CPU 以 FP32 计算它，一份参考答案就能在所有 CPU 上检查它。FP32 占用的字节是 BF16 的两倍。在原生计算 BF16 的 CPU（AVX-512 BF16 或 AMX）上，一个请求的耗时是 BF16 的 1.2 到 3.5 倍，尺寸越大越明显；在模拟 BF16 的 CPU（AVX2）上，FP32 比 BF16 快三到六倍（[记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3-cpu-fp32.md)）。`--dtype bfloat16` 则在 CPU 上运行发布时的 BF16，就绪检查随后比对为该类 CPU 记录的 BF16 参考答案。
+Decision 3.0 以 BF16 发布，但在 CPU 上它的 BF16 回答取决于 CPU 的 kernel：带 AMX 的 Intel Xeon 与带 AVX-512 BF16 的 AMD EPYC 的回答最多相差 0.003，AVX2 CPU 最多相差 0.027，都超过了就绪检查在 CPU 上 0.001 的容差。它的 FP32 回答在各类 CPU 上只相差百万分之几，所以 CPU 以 FP32 计算它，一份参考答案就能在所有 CPU 上检查它。FP32 占用的字节是 BF16 的两倍。可用内存或 `--memory-budget` 放不下 FP32 权重时，runtime 保留 BF16 权重，计算时再展开：回答不变，只是稍慢（[记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cpu-bf16-held-fp32.md)）。在原生计算 BF16 的 CPU（AVX-512 BF16 或 AMX）上，一个请求的耗时是 BF16 的 1.2 到 3.5 倍，尺寸越大越明显；在模拟 BF16 的 CPU（AVX2）上，FP32 比 BF16 快三到六倍（[记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3-cpu-fp32.md)）。`--dtype bfloat16` 则在 CPU 上运行发布时的 BF16，就绪检查随后比对为该类 CPU 记录的 BF16 参考答案。
 
 设成其他值时，骨干网络的全部权重都以该 dtype 存放并以它计算，使用参考 kernel。取值等于 `auto` 的精度时与 `auto` 相同。runtime 启动时照样检查模型对已记录的请求两次回答一致，但只有在该 dtype 下记录的参考答案适用（Decision 3.0 在 CPU 上的 BF16），其他情况下模型的 `golden.status` 是 `unverified`。`float16` 只能在 GPU 上跑，ONNX Runtime 引擎只支持 `auto`。
 
@@ -96,7 +98,7 @@ vllm-srun serve vllm-sr/Vela-2.0-0.3B --device cpu --batch-window-ms 0
 
 ## 复现已发布的结果 {#reproduce-published-results}
 
-runtime 为吞吐而设计。复现模型发布的数字是模型自己仓库的事，那里附带了测出这些数字的参考代码。`--max-num-seqs 1` 能消除其他请求的影响，但它让每行单独跑，这并不是已发布 runtime 批量处理一个请求所有问题的方式。一个可选的确定性模式（让每行在任意批次里都得到相同答案）是未来可能的工作。
+runtime 为吞吐而设计。复现模型发布的数字是模型自己仓库的事，那里附带了测出这些数字的参考代码。`--max-num-seqs 1` 能消除其他请求的影响，但它让每行单独跑，这并不是已发布 runtime 批量处理一个请求所有问题的方式。要让不同批次中的答案保持一致，可启用 `--batch-invariant`，同时使用 `--dtype auto` 并关闭共享上下文。
 
 ## 不改变答案的性能手段 {#performance-without-changing-answers}
 

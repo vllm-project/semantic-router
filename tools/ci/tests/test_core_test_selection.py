@@ -223,6 +223,16 @@ class CoreTestSelectionTest(unittest.TestCase):
                 assert record["completed"]
                 assert record["mode"] == ("enforced" if enforce else "shadow")
 
+    def test_only_pull_requests_outside_the_merge_queue_are_enforced(self):
+        # The queue's draft and a push to main run every package, so a failure
+        # the selection misses still stops the merge.
+        root = Path(__file__).resolve().parents[3]
+        workflow = (root / ".github/workflows/test-and-build.yml").read_text()
+        assert (
+            "CORE_TEST_SELECTION_ENFORCE: ${{ github.event_name == 'pull_request' "
+            "&& !startsWith(github.head_ref, 'mergify/merge-queue/') && '1' || '0' }}"
+        ) in workflow
+
     def test_shadow_failure_outside_selection_is_written_before_reraise(self):
         summary = self.tmp_path / "summary.md"
         plan = {

@@ -341,3 +341,26 @@ def test_durations_render_in_envoys_seconds_form(go, envoy):
 def test_durations_reject_what_go_rejects(value):
     with pytest.raises(ValueError):
         parse_duration(value)
+
+
+@pytest.mark.parametrize(
+    ("duration", "expected"), [("1.5ns", "0.000000001s"), ("1.25ms", "0.00125s")]
+)
+def test_connect_timeout_renders_integer_nanoseconds(
+    tmp_path, monkeypatch, duration, expected
+):
+    rendered = _render(
+        tmp_path,
+        monkeypatch,
+        f"""
+providers:
+  models:
+    - name: m
+      reliability:
+        connect_timeout: "{duration}"
+      backend_refs:
+        - endpoint: 10.0.0.1:8000
+          provider: vllm
+""",
+    )
+    assert _cluster(rendered)["connect_timeout"] == expected

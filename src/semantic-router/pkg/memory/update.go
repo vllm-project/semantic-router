@@ -44,6 +44,7 @@ func setMemoryUpdateResult(patch, stored *Memory) {
 	patch.ID = stored.ID
 	if patch.CreatedAt.IsZero() {
 		patch.CreatedAt = stored.CreatedAt
+		patch.CreatedAtSecondsOnly = stored.CreatedAtSecondsOnly
 	}
 	patch.UpdatedAt = stored.UpdatedAt
 }
