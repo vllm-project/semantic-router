@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
@@ -76,4 +79,37 @@ func TestStructuredOutputPassKeepsSecondCallUsageOffTheFirstUpstreamSpan(t *test
 			})
 		}
 	}
+}
+
+// A buffered answer that a structured output pass replaced calibrates the
+// token estimator with the first call's prompt tokens, the call that sent the
+// request text the estimator counted, not with the second call's.
+func TestStructuredOutputPassCalibratesWithTheFirstCallPromptTokens(t *testing.T) {
+	count := func(value int64) llmprotocol.TokenCount {
+		return llmprotocol.TokenCount{Value: llmprotocol.Int64(value), Provenance: llmprotocol.UsageAuthoritative}
+	}
+	usage := func(input, output int64) llmprotocol.Usage {
+		return llmprotocol.Usage{State: llmprotocol.UsageAvailable, InputTotal: count(input), OutputTotal: count(output)}
+	}
+	classifier, err := classification.BuildClassifier(&config.RouterConfig{
+		IntelligentRouting: config.IntelligentRouting{Signals: config.Signals{
+			ContextRules: []config.ContextRule{{Name: "long", MinTokens: config.TokenCount("200K")}},
+		}},
+	})
+	require.NoError(t, err)
+	router := &OpenAIRouter{Classifier: classifier}
+	// Long enough for the estimator to learn from (short requests are skipped).
+	const textBytes = 8000
+	ctx := &RequestContext{
+		responseGroundingRequest: testNeutralRequest("model", strings.Repeat("a", textBytes)),
+		structuredOutputPass:     &structuredOutputPass{answered: true, firstUsage: usage(2000, 5)},
+		SemanticResponse:         &llmprotocol.Response{Usage: usage(2100, 7)},
+	}
+	ctx.Routing.SelectRecipe(&config.RoutingRecipe{Name: config.DefaultRecipeName})
+
+	router.settleNonStreamingUsage(ctx, ctx.SemanticResponse, 0)
+
+	mean, _, samples, _ := classifier.TokenCalibrationRatio("")
+	require.EqualValues(t, 1, samples)
+	require.InDelta(t, float64(textBytes)/2000, mean, 1e-9, "calibrated with the second call's prompt tokens")
 }
