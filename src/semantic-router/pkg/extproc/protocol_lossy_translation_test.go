@@ -129,7 +129,7 @@ func TestAnthropicThinkingBudgetToChatUsesLossyPolicy(t *testing.T) {
 			want := llmprotocol.Diagnostic{
 				Source: llmprotocol.AnthropicMessagesV1, Target: llmprotocol.OpenAIChatV1,
 				Field: llmprotocol.LossyFieldReasoningBudget, Action: llmprotocol.DiagnosticDropped,
-				Reason: "the selected Chat provider cannot honor the budget, so its default reasoning behavior applies",
+				Reason: "the model is not known to take a thinking budget or an effort, so it thinks by its default",
 			}
 			if len(ctx.ProtocolDiagnostics) != 1 || ctx.ProtocolDiagnostics[0] != want {
 				t.Fatalf("projection diagnostics = %+v, want one dropped-budget diagnostic", ctx.ProtocolDiagnostics)
