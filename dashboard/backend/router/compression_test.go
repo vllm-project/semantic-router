@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/middleware"
 )
 
 func serveWith(handler http.HandlerFunc, acceptEncoding string) *httptest.ResponseRecorder {
@@ -96,5 +98,55 @@ func TestEveryVariantVariesByAcceptEncoding(t *testing.T) {
 		if values := response.Header().Values("Vary"); len(values) != 1 || values[0] != "Accept-Encoding" {
 			t.Errorf("%s: Vary %q", name, values)
 		}
+	}
+}
+
+func TestCompressResponsesPreservesVaryAcceptEncodingWithCORS(t *testing.T) {
+	large := `{"config":"` + strings.Repeat("x", 4096) + `"}`
+	handler := compressResponses(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if middleware.HandleCORSPreflight(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, large)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/router/config/all", nil)
+	req.Header.Set("Origin", "https://dashboard.example")
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://dashboard.example" {
+		t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, "https://dashboard.example")
+	}
+	reader, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	decoded, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(decoded) != large {
+		t.Fatal("the decoded body differs")
+	}
+
+	counts := make(map[string]int)
+	var tokens []string
+	for _, value := range rec.Header().Values("Vary") {
+		for _, field := range strings.Split(value, ",") {
+			if token := strings.TrimSpace(field); token != "" {
+				tokens = append(tokens, token)
+				counts[strings.ToLower(token)]++
+			}
+		}
+	}
+	if len(tokens) != 2 || counts["accept-encoding"] != 1 || counts["origin"] != 1 {
+		t.Fatalf("Vary tokens = %q (raw %q), want Accept-Encoding and Origin once each", tokens, rec.Header().Values("Vary"))
 	}
 }
