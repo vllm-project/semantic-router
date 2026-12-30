@@ -32,6 +32,7 @@ Because most of what software asks a model does not need an essay. Is this spam?
 
 <ArticleVideo landscape showcase
   src="/videos/mobius-1-flash/decided.mp4"
+  av1="/videos/mobius-1-flash/decided.av1.mp4"
   poster="/img/blog/mobius-1-flash/decided-cover.webp"
   title="The film of MOBIUS-1 Flash"
 >
