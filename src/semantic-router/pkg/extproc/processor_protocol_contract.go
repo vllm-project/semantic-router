@@ -210,7 +210,7 @@ func (r *OpenAIRouter) prepareProtocolRequest(
 	ctx.unstatedReasoningOutputLimit = unstatedReasoningOutputLimit(request)
 	ctx.unstatedReasoningStopSequences = unstatedReasoningStopSequences(request)
 	ctx.clientReasoningEffort = clientReasoningEffort(request)
-	ctx.clientCarries = request.IncludeEncryptedReasoning || request.ReasoningMode == llmprotocol.ReasoningModeEnabled || request.ReasoningMode == llmprotocol.ReasoningModeAdaptive
+	ctx.clientCarries = request.IncludeEncryptedReasoning || request.ReasoningMode != "" && request.ReasoningMode != llmprotocol.ReasoningModeDisabled
 	ctx.ProtocolEnvelope = envelope
 	ctx.ProtocolDiagnostics = append(llmprotocol.Diagnostics(nil), diagnostics...)
 	ctx.ExpectStreamingResponse = ctx.ExpectStreamingResponse || request.Stream

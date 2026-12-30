@@ -299,7 +299,7 @@ func outputOptionCapabilities(request Request) Capability {
 	if request.ReasoningMode == ReasoningModeDisabled {
 		required |= CapabilityReasoningDisable
 	}
-	if request.ReasoningMode == ReasoningModeAdaptive {
+	if request.ReasoningMode == ReasoningModeAdaptive || request.ReasoningMode == ReasoningModeBetweenTools {
 		required |= CapabilityReasoning | CapabilityReasoningAdaptive
 	}
 	return required

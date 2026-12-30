@@ -79,6 +79,7 @@ func TestWhoCarriesAGPTsReasoning(t *testing.T) {
 		"with a budget":          {nil, `{"type":"enabled","budget_tokens":2048}`, true, true},
 		"thinking omitted":       {nil, `{"type":"adaptive","display":"omitted"}`, true, false},
 		"thinking off":           {nil, `{"type":"disabled"}`, false, false},
+		"between tool calls":     {nil, `{"type":"between_tools"}`, true, true},
 		"nothing said":           {nil, ``, false, true},
 		"the operator says none": {[]func(string) string{off}, `{"type":"adaptive","display":"updates"}`, false, true},
 	} {

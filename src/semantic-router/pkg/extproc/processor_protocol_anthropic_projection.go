@@ -43,7 +43,7 @@ func (r *OpenAIRouter) projectAnthropicRequestForBackendWithDiagnostics(
 		changed = true
 	}
 	switch request.ReasoningMode {
-	case llmprotocol.ReasoningModeAdaptive:
+	case llmprotocol.ReasoningModeAdaptive, llmprotocol.ReasoningModeBetweenTools:
 		// Adaptive means the model decides. An OpenAI-compatible backend's
 		// default is the only portable representation; effort still translates.
 		projected.ReasoningMode = ""
