@@ -43,7 +43,7 @@ func (r *OpenAIRouter) projectAnthropicRequestForBackendWithDiagnostics(
 		changed = true
 	}
 	switch request.ReasoningMode {
-	case llmprotocol.ReasoningModeAdaptive:
+	case llmprotocol.ReasoningModeAdaptive, llmprotocol.ReasoningModeBetweenTools:
 		// Adaptive means the model decides. An OpenAI-compatible backend's
 		// default is the only portable representation; effort still translates.
 		projected.ReasoningMode = ""
@@ -55,15 +55,8 @@ func (r *OpenAIRouter) projectAnthropicRequestForBackendWithDiagnostics(
 			return request, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
 				fmt.Sprintf("model %q has no configured reasoning-off control", model), nil)
 		}
-		projected.ReasoningMode = ""
-		changed = true
-	}
-	if request.ReasoningDisplay != "" {
-		// Neither format has a display control. The Router enforces omitted
-		// on the client response, buffered and streaming, and cannot
-		// summarize, so summarized and updates return the backend's reasoning
-		// as it is (see reportApproximatedReasoningDisplay).
-		projected.ReasoningDisplay = ""
+		// Here an effort is how much to think. Only a Claude has one without that.
+		projected.ReasoningMode, projected.ReasoningEffort = "", ""
 		changed = true
 	}
 	if changed {
@@ -124,10 +117,27 @@ func omitCrossFormatReasoning(ctx *RequestContext, backend llmprotocol.WireForma
 }
 
 func explicitAnthropicReasoningDisabled(ctx *RequestContext, dispatch *providerDispatch) bool {
-	return ctx != nil && dispatch != nil && ctx.SemanticRequest != nil &&
+	return ctx != nil && dispatch != nil && thinkingIsOff(ctx.SemanticRequest) &&
 		ctx.SourceFormat == llmprotocol.AnthropicMessagesV1 &&
-		ctx.SemanticRequest.ReasoningMode == llmprotocol.ReasoningModeDisabled &&
 		dispatch.targetFormat != llmprotocol.AnthropicMessagesV1
+}
+
+// thinkingIsOff reports a request whose thinking is turned off, by its client or by
+// a decision for a Claude.
+func thinkingIsOff(request *llmprotocol.Request) bool {
+	return request != nil && request.ReasoningMode == llmprotocol.ReasoningModeDisabled
+}
+
+// offOrOn is what becomes of such a request at a model: "off", or "on" where its
+// family always thinks. For any other request it is "".
+func (r *OpenAIRouter) offOrOn(request *llmprotocol.Request, dispatch *providerDispatch) string {
+	switch {
+	case !thinkingIsOff(request):
+		return ""
+	case alwaysThinks(r.getModelReasoningFamily(dispatch.effectiveBackendModel())):
+		return "on"
+	}
+	return "off"
 }
 
 // preserveExplicitAnthropicReasoningOff keeps an Anthropic client's explicit

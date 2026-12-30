@@ -463,10 +463,6 @@
         },
         "diagnostics": [
           {
-            "field": "prompt_cache_key",
-            "action": "dropped"
-          },
-          {
             "field": "max_tokens",
             "action": "generated"
           }

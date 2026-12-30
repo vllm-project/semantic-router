@@ -14,7 +14,8 @@ import (
 // (store: false).
 type Responses struct {
 	// Pins is a gateway in front of the models that takes a conversation to the
-	// deployment which the ids of its items come from, and has one model there.
+	// deployment which the ids of its items come from, and has one model there. It
+	// asks for the encrypted reasoning by itself, so everybody gets that.
 	Pins bool
 	// Older is GPT-5 or a GPT-5 Codex model. It takes an additional_tools item, but
 	// wants a call of such a tool back with the namespace it gave it.
@@ -265,7 +266,7 @@ func (c *responsesRequest) message(item responsesItem) {
 			c.refuse("Invalid value: '%s'. Supported values are: '%s' and others.", text(part["type"]), direction)
 		}
 		c.only(at, part, known...)
-		said := text(part["text"])
+		said := text(part["text"]) + picture(part)
 		if said == "" {
 			said = Ordered(raw)
 		}
@@ -330,6 +331,9 @@ func (c *responsesRequest) sealed(item responsesItem, index int) {
 // updated reads a change of the effort, which counts from its place on:
 // https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation
 func (c *responsesRequest) updated(item responsesItem, index int) {
+	if c.session.steady {
+		c.refuse("The 'configuration_update' item type is not supported with this model.")
+	}
 	reasoning := object(item.members["reasoning"])
 	c.only(item.at+".reasoning", reasoning, "effort")
 	c.asks(item.at+".reasoning.effort", reasoning["effort"], responsesEfforts)
@@ -366,7 +370,7 @@ func (c *responsesRequest) output(item responsesItem, index int) {
 	c.open = slices.DeleteFunc(c.open, func(open string) bool { return open == id })
 	said := text(item.members["output"])
 	for _, raw := range list(item.members["output"]) {
-		said += text(object(raw)["text"])
+		said += text(object(raw)["text"]) + picture(object(raw))
 	}
 	c.prompt.turn("tool", item.at)
 	c.prompt = append(c.prompt, Piece{
@@ -389,7 +393,7 @@ func (Responses) shows(x *exchange) string {
 func (Responses) remembers() bool { return true }
 func (Responses) oneSystem() bool { return false }
 
-func (Responses) write(x *exchange) {
+func (gpt Responses) write(x *exchange) {
 	var output []map[string]any
 	reasoning := ""
 	if x.Step.Thinking != "" {
@@ -401,9 +405,9 @@ func (Responses) write(x *exchange) {
 		if x.Shown != "" {
 			summary = []any{map[string]any{"type": "summary_text", "text": x.Shown}}
 		}
-		item := map[string]any{"type": "reasoning", "id": reasoning, "summary": summary}
+		item := map[string]any{"type": "reasoning", "id": reasoning, "summary": summary, "content": []any{}}
 		// https://developers.openai.com/api/docs/guides/reasoning#encrypted-reasoning-items
-		if strings.Contains(string(x.members["include"]), `"reasoning.encrypted_content"`) {
+		if gpt.Pins || strings.Contains(string(x.members["include"]), `"reasoning.encrypted_content"`) {
 			item["encrypted_content"] = state
 		}
 		output = append(output, item)
@@ -476,6 +480,9 @@ func responsesStream(response map[string]any, output []map[string]any) []map[str
 		switch item["type"] {
 		case "reasoning":
 			opened["summary"] = []any{}
+			if state, sent := item["encrypted_content"].(string); sent {
+				opened["encrypted_content"] = state[:len(state)/2] // another one than at its end
+			}
 			for part, summary := range item["summary"].([]any) {
 				said := summary.(map[string]any)["text"].(string)
 				deltas = append(deltas, about("response.reasoning_summary_part.added", map[string]any{"summary_index": part, "part": map[string]any{"type": "summary_text", "text": ""}}))

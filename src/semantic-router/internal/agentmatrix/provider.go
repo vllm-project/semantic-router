@@ -17,10 +17,12 @@ import (
 )
 
 // Step is what a model does with one request: what it thinks, what it says and
-// which tools it calls.
+// which tools it calls. Redacts says that a Claude's provider keeps a part of the
+// thinking to itself.
 type Step struct {
 	Thinking, Text string
 	Calls          []Call
+	Redacts        bool
 }
 
 // Call is a tool call as the model writes it, the spacing of its arguments
@@ -108,6 +110,7 @@ type Session struct {
 	replies  int
 	strict   bool
 	quiet    bool
+	steady   bool
 	caches   map[string]promptCache
 	// sealed are the pieces of state the models gave out and want back: signed
 	// thinking, encrypted reasoning, thought signatures, by what stands for them.
@@ -152,6 +155,14 @@ func (session *Session) Quiet() {
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	session.quiet = true
+}
+
+// Steady has the models take one effort for the whole conversation, as behind a
+// gateway that keeps Anthropic's beta header to itself, and as older GPTs do.
+func (session *Session) Steady() {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	session.steady = true
 }
 
 // Forget has the providers not know the state they gave out so far, as when a

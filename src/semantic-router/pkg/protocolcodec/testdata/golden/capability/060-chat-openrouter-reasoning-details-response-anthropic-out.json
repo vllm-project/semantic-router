@@ -52,10 +52,6 @@
           {
             "field": "reasoning_details",
             "action": "dropped"
-          },
-          {
-            "field": "usage.completion_tokens_details.audio_tokens",
-            "action": "dropped"
           }
         ]
       }

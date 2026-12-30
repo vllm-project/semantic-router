@@ -23,6 +23,12 @@ func (r *OpenAIRouter) projectRequestForBackend(
 	return projected, err
 }
 
+// projectionGuard gets each request before its projections, and what it returns is
+// called after them. What a projection leaves as it is, it shares with everybody
+// who reads the request, so none may write into what it was given. The tests hold
+// every projection to that.
+var projectionGuard = func(llmprotocol.Request) (after func()) { return func() {} }
+
 func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	ctx *RequestContext,
 	request llmprotocol.Request,
@@ -30,8 +36,11 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	target llmprotocol.WireFormat,
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
+	defer projectionGuard(request)()
 	request = r.projectItemIDs(ctx, request, model, target)
+	asked := request
 	request = r.fitReasoningEffort(r.projectMessageEfforts(ctx, request, model, target), model, target)
+	thinkingDiagnostics := thinksAnyway(asked, request, target)
 	// First of the messages, since it decides which system messages there are.
 	projected, changeDiagnostics, err := r.projectConversationChanges(ctx, request, model, target)
 	if err != nil {
@@ -60,6 +69,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, samplingDiagnostics := r.projectSamplingForFormat(projected, target)
 	projected, toolChoiceDiagnostics := llmprotocol.ProjectToolChoiceNone(projected, target)
 	projected, fileDiagnostics := r.projectUnreadableFiles(ctx, projected, model, target)
+	projected, imageDiagnostics := r.projectUnreadableImages(ctx, projected, model, target)
 	projected, storeDiagnostics := r.projectUnstoredRequest(ctx, projected, target)
 	projected, capabilityDiagnostics := r.projectUnsupportedCapabilities(projected, model, target)
 	projected, serverToolDiagnostics, err := r.projectServerToolsForBackend(ctx, projected, model, target)
@@ -72,15 +82,15 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	}
 	projected, cacheDiagnostics := r.projectCacheDirectives(projected, model, target)
 	projected, otherDiagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(projected, model, target)
-	projected = projectReasoningDisplay(projected, target)
+	projected, displayDiagnostics := r.projectReasoningDisplay(projected, model, target, len(shadows) > 0)
 	projected, bindingDiagnostics := r.projectBlockBinding(projected, model, target)
 	projected = r.projectControlTokens(projected, model)
 	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
-	return projected, slices.Concat(changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
-		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		customToolDiagnostics, cacheDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
+	return projected, slices.Concat(thinkingDiagnostics, changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
+		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, imageDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
+		customToolDiagnostics, cacheDiagnostics, displayDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
 }
 
 // projectConversationChanges sends the changes a Messages client made in the
@@ -119,12 +129,13 @@ func (r *OpenAIRouter) projectMessageEfforts(ctx *RequestContext, request llmpro
 // takesMessageEfforts reports whether model's backend takes the efforts a client
 // sets in its conversation: one that is said to
 // (config.ModelParams.MidConversationEffort), and a Messages backend of a
-// Messages client, which asks for the feature itself.
+// Messages client, which asks for the feature itself, until it has refused one.
 func (r *OpenAIRouter) takesMessageEfforts(request llmprotocol.Request, model string, target llmprotocol.WireFormat) bool {
-	if target == llmprotocol.AnthropicMessagesV1 && request.Trusted.SourceFormat == target {
-		return true
+	asked := target == llmprotocol.AnthropicMessagesV1 && request.Trusted.SourceFormat == target
+	if r == nil || r.Config == nil {
+		return asked
 	}
-	return r != nil && r.Config != nil && r.Config.ModelConfig[model].MidConversationEffort
+	return (asked || r.Config.ModelConfig[model].MidConversationEffort) && !r.refusesMessageEfforts(model)
 }
 
 // refuseConversationChanges refuses deferred tools before anything is routed,
@@ -246,18 +257,6 @@ func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
 	}
 	projected, diagnostics := llmprotocol.ProjectUnsupportedReasoningBudget(request, target)
 	return projected, diagnostics, nil
-}
-
-// projectReasoningDisplay leaves out a reasoning display the backend's
-// protocol cannot carry: a display is a preference, applied where a model can
-// show its reasoning and never a reason to pass a model over.
-func projectReasoningDisplay(request llmprotocol.Request, target llmprotocol.WireFormat) llmprotocol.Request {
-	if request.ReasoningDisplay == "" || target == llmprotocol.AnthropicMessagesV1 {
-		return request
-	}
-	request.ReasoningDisplay = ""
-	request.Generation++
-	return request
 }
 
 // providerTypeForModel resolves the provider selected by the same primary

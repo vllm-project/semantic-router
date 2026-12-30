@@ -139,7 +139,7 @@ func assertAnthropicResponseDiagnostics(client protocolCodecE2EClient, streamed 
 }
 
 func assertResponsesProviderDecorations(_ protocolCodecE2EClient, streamed bool, result protocolMatrixHTTPResult) error {
-	fields := []string{"access_programs", "billing", "frequency_penalty", "presence_penalty", "tool_usage"}
+	fields := []string{"access_programs", "billing", "frequency_penalty", "image", "presence_penalty", "tool_usage"}
 	if streamed {
 		return rejectDecoratedStreamFields(result.Body, fields...)
 	}

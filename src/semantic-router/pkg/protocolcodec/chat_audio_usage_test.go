@@ -75,7 +75,7 @@ func TestChatOutputAudioUsageRoundTrip(t *testing.T) {
 				translated, err := engine.TranslateResponse(llmprotocol.OpenAIChatV1, target, body, nil)
 				require.NoError(t, err)
 				losses := audioUsageLosses(translated.Diagnostics)
-				if test.want == nil {
+				if test.want == nil || *test.want == 0 {
 					require.Empty(t, losses)
 				} else {
 					require.Len(t, losses, 1)
@@ -88,29 +88,44 @@ func TestChatOutputAudioUsageRoundTrip(t *testing.T) {
 }
 
 func TestChatOutputAudioUsageInStream(t *testing.T) {
-	stream := []byte("data: {\"id\":\"r\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hello\"},\"finish_reason\":null}]}\n\n" +
-		"data: {\"id\":\"r\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
-		"data: {\"id\":\"r\",\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":40,\"total_tokens\":50,\"completion_tokens_details\":{\"reasoning_tokens\":4,\"audio_tokens\":30}}}\n\ndata: [DONE]\n\n")
-	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1} {
-		t.Run(string(target), func(t *testing.T) {
-			engine := NewBuiltinEngine()
-			translator, err := engine.NewStream(llmprotocol.OpenAIChatV1, target, llmprotocol.StreamContext{
-				Context: t.Context(), PublicModel: "public", Options: llmprotocol.StreamOptions{IncludeUsage: boolPointer(true)},
-			})
-			require.NoError(t, err)
-			frames, _, diagnostics, err := translator.Push(stream)
-			require.NoError(t, err)
-			final, _, finalDiagnostics, err := translator.Finalize(nil)
-			require.NoError(t, err)
-			body := bytes.Join(append(frames, final...), nil)
-			losses := audioUsageLosses(append(diagnostics, finalDiagnostics...))
-			if target == llmprotocol.OpenAIChatV1 {
-				require.Contains(t, string(body), `"audio_tokens":30`)
-				require.Empty(t, losses)
-			} else {
-				require.NotContains(t, string(body), `"audio_tokens"`)
-				require.Len(t, losses, 1)
-				require.Equal(t, target, losses[0].Target)
+	for _, test := range []struct {
+		name, detail string
+		want         *int64
+	}{
+		{name: "known", detail: `,"audio_tokens":30`, want: llmprotocol.Int64(30)},
+		{name: "explicit_zero", detail: `,"audio_tokens":0`, want: llmprotocol.Int64(0)},
+		{name: "unknown"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stream := []byte(
+				"data: {\"id\":\"r\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hello\"},\"finish_reason\":null}]}\n\n" +
+					"data: {\"id\":\"r\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+					`data: {"id":"r","model":"m","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":40,"total_tokens":50,"completion_tokens_details":{"reasoning_tokens":4` + test.detail + "}}}\n\ndata: [DONE]\n\n")
+			for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1} {
+				t.Run(string(target), func(t *testing.T) {
+					engine := NewBuiltinEngine()
+					translator, err := engine.NewStream(llmprotocol.OpenAIChatV1, target, llmprotocol.StreamContext{
+						Context: t.Context(), PublicModel: "public", Options: llmprotocol.StreamOptions{IncludeUsage: boolPointer(true)},
+					})
+					require.NoError(t, err)
+					frames, _, diagnostics, err := translator.Push(stream)
+					require.NoError(t, err)
+					final, _, finalDiagnostics, err := translator.Finalize(nil)
+					require.NoError(t, err)
+					body := bytes.Join(append(frames, final...), nil)
+					losses := audioUsageLosses(append(diagnostics, finalDiagnostics...))
+					if target == llmprotocol.OpenAIChatV1 && test.want != nil {
+						require.Contains(t, string(body), fmt.Sprintf(`"audio_tokens":%d`, *test.want))
+					} else {
+						require.NotContains(t, string(body), `"audio_tokens"`)
+					}
+					if target == llmprotocol.OpenAIChatV1 || test.want == nil || *test.want == 0 {
+						require.Empty(t, losses)
+					} else {
+						require.Len(t, losses, 1)
+						require.Equal(t, target, losses[0].Target)
+					}
+				})
 			}
 		})
 	}

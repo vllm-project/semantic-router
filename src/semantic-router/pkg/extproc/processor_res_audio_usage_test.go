@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -37,6 +38,49 @@ func TestChatAudioUsageSurvivesPassedAndNotedReplies(t *testing.T) {
 						require.Equal(t, usageBody, strings.TrimSpace(body))
 					}
 				})
+			}
+		})
+	}
+}
+
+// A target without an output-audio usage bucket should warn for an actual
+// positive quantity, not for an explicitly reported zero or omitted detail.
+func TestChatAudioUsageWarningsAcrossTargets(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(guardCacheConfig))
+	require.NoError(t, err)
+	for mode, engineFor := range looperAdapters {
+		t.Run(mode, func(t *testing.T) {
+			engine := engineFor(newParityRouter(t, cfg))
+			for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1} {
+				for _, test := range []struct {
+					name, detail string
+					want         *int64
+				}{
+					{name: "positive", detail: `,"audio_tokens":30`, want: llmprotocol.Int64(30)},
+					{name: "zero", detail: `,"audio_tokens":0`, want: llmprotocol.Int64(0)},
+					{name: "omitted"},
+				} {
+					t.Run(string(target)+"/"+test.name, func(t *testing.T) {
+						upstream := `{"id":"chatcmpl-audio","object":"chat.completion","created":1,"model":"guarded-model-instruct","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":40,"total_tokens":50,"completion_tokens_details":{"reasoning_tokens":4` + test.detail + `}}}`
+						prompt := fmt.Sprintf("__guarded__ __note__ audio usage %s %s", target, test.name)
+						status, body, answer := serveCited(t, engine, guardCacheRequest(target, prompt, false)(), "application/json", upstream)
+						require.Equal(t, 200, status, body)
+						if target == llmprotocol.OpenAIChatV1 {
+							count := gjson.Get(body, "usage.completion_tokens_details.audio_tokens")
+							require.Equal(t, test.want != nil, count.Exists())
+							if test.want != nil {
+								require.Equal(t, *test.want, count.Int())
+							}
+						} else {
+							require.NotContains(t, body, `"audio_tokens"`)
+						}
+						if target != llmprotocol.OpenAIChatV1 && test.want != nil && *test.want > 0 {
+							require.Contains(t, answer.warnings, "completion_tokens_details.audio_tokens")
+						} else {
+							require.NotContains(t, answer.warnings, "completion_tokens_details.audio_tokens")
+						}
+					})
+				}
 			}
 		})
 	}

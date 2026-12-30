@@ -179,13 +179,17 @@ func (r *OpenAIRouter) failoverOrder(ctx *RequestContext, record *fallback.Execu
 }
 
 // nextFallbackCandidate is the index in ctx.VSREligibleModelRefs of the next
-// candidate the fallback tries, in failoverOrder.
+// candidate the fallback tries, in failoverOrder. Those that read no images follow
+// when no other is left.
 func (r *OpenAIRouter) nextFallbackCandidate(
 	orch *fallback.Orchestrator, ctx *RequestContext, record *fallback.ExecutionRecord, backend func(string) (string, error),
 ) (int, error) {
 	order := r.failoverOrder(ctx, record)
 	index, err := orch.SelectNextCandidateIndex(record, len(order),
 		func(i int) string { return candidateModelIdentity(ctx.VSREligibleModelRefs[order[i]]) }, backend)
+	if err != nil && ctx.goOnWithoutImages() {
+		return r.nextFallbackCandidate(orch, ctx, record, backend)
+	}
 	if err != nil || index < 0 || index >= len(order) {
 		return index, err
 	}
@@ -272,10 +276,14 @@ func (r *OpenAIRouter) avoidFailedVendor(ctx *RequestContext, selected *config.M
 	if !sessionAvoids(ctx, vendor, now) {
 		return selected
 	}
+	request, err := r.selectionCapabilityRequest(ctx)
+	if err != nil {
+		return selected
+	}
 	var moved *config.ModelRef
 	for index := range candidates {
 		candidate := &candidates[index]
-		if sessionAvoids(ctx, r.candidateVendor(ctx, *candidate), now) {
+		if sessionAvoids(ctx, r.candidateVendor(ctx, *candidate), now) || !r.servesIfChosen(ctx, request, *candidate) {
 			continue
 		}
 		if moved == nil || abs(candidate.Rung-selected.Rung) < abs(moved.Rung-selected.Rung) {

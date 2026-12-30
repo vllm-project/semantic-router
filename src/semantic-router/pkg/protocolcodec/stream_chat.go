@@ -1068,7 +1068,11 @@ func (encoder *chatStreamEncoder) applyChunkEvent(
 		encoder.startChatItem(choice)
 	case llmprotocol.EventOutputItemStarted:
 		encoder.reserveToolCall(event)
-		return nil, encoder.startChatItem(choice), nil
+		started := encoder.startChatItem(choice)
+		if event.Content != nil && event.Content.ReasoningDetail != nil {
+			return encoder.applyChatReasoningDelta(event, choice)
+		}
+		return nil, started, nil
 	case llmprotocol.EventOutputTextDelta:
 		applyChatTextDelta(event, choice)
 	case llmprotocol.EventReasoningDelta:

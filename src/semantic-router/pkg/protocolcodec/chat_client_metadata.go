@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // chatClientMetadata is what a Chat request decode drops from the messages a
@@ -37,7 +38,7 @@ func withoutChatParseResults(body []byte, policy llmprotocol.Policy) (chatClient
 	}
 	var document map[string]json.RawMessage
 	var messages []map[string]json.RawMessage
-	if json.Unmarshal(body, &document) != nil || json.Unmarshal(document["messages"], &messages) != nil {
+	if wirejson.Unmarshal(body, &document) != nil || wirejson.Unmarshal(document["messages"], &messages) != nil {
 		return metadata, nil
 	}
 	stripped := chatClientMetadata{}
@@ -63,13 +64,13 @@ func withoutChatParseResults(body []byte, policy llmprotocol.Policy) (chatClient
 func (metadata *chatClientMetadata) removeParseResults(message map[string]json.RawMessage) error {
 	metadata.take(message, "parsed")
 	var calls []map[string]json.RawMessage
-	if json.Unmarshal(message["tool_calls"], &calls) != nil {
+	if wirejson.Unmarshal(message["tool_calls"], &calls) != nil {
 		return nil
 	}
 	changed := false
 	for _, call := range calls {
 		var function map[string]json.RawMessage
-		if json.Unmarshal(call["function"], &function) != nil ||
+		if wirejson.Unmarshal(call["function"], &function) != nil ||
 			!metadata.take(function, "parsed_arguments") {
 			continue
 		}

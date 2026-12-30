@@ -90,7 +90,9 @@ recognized capability declarations beside them.
 A model without any recognized capability declaration retains protocol-only
 compatibility. For an annotated model, a protocol that can encode a request
 does not override missing task capabilities. When no eligible decision model
-can serve the requested task, the Router returns `unsupported_capability`.
+can serve the requested task, the Router returns `unsupported_capability`. An
+image that an agent's tool brought is
+[no reason for that](protocol-compatibility#images-a-model-cant-read).
 
 ## Configure Models in the Dashboard
 
@@ -461,7 +463,10 @@ global:
   [Routing errors](../api/router#routing-errors). A count in between goes on
   to the backend, which decides; its refusal reaches the client as
   `context_length_exceeded`, and a fallback goes on only to candidates with
-  wider windows. When a decision of the recipe compresses context, the
+  wider windows. So does a prompt that fits by its count, but not with the
+  reasoning that its client sends back encrypted or signed. No tokenizer reads
+  that, so the Router estimates it, and refuses nothing over it. When a
+  decision of the recipe compresses context, the
   refusal waits for the check after the decision. When one replaces the
   client's system prompt or drops its tools (a tool policy of `none`), the
   request is refused only if it is still beyond the band without them.
@@ -614,9 +619,12 @@ layer first:
   its retries, ejection and health checks instead.
 - **Reasoning.** A candidate is sent with its own `modelRefs` reasoning
   settings (`use_reasoning`, `reasoning_effort`, `reasoning_mode`), written for
-  its backend the way the first attempt's are. A candidate whose model has no
+  its backend the way the first attempt's are. What was set for the model that
+  failed ends with it. A candidate whose model has no
   reasoning family keeps the request's reasoning fields as they are, such as
-  Claude Code's `thinking` block, as a first attempt to that model does. A
+  Claude Code's `thinking` block, as a first attempt to that model does. The
+  effort in the reply's headers, `x-vsr-trace` and Router Replay is that of
+  the candidate, and so are the translation losses in `x-vsr-warnings`. A
   candidate the Router cannot
   prepare, such as one its rate limit refuses, is passed over for the next one
   and logged as `fallback_candidate_skipped` with the reason.
@@ -696,7 +704,8 @@ recipes:
   that refused, and the client gets that answer: a buffered reply, and in
   standalone mode a stream that ends refused before its answer starts. The
   request's history goes to that model as to any other, so thinking another
-  vendor's model signed is projected as for a fallback.
+  vendor's model signed is projected as for a fallback. It has its own
+  reasoning settings too, whether or not a fallback is enabled.
 - **An answer starts with its reasoning.** Until then the client receives
   nothing, so the Router waits no longer than the model's first thinking block
   or reasoning item, even one whose text the provider leaves out.

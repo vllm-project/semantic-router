@@ -366,6 +366,10 @@ const (
 	ReasoningModeEnabled  ReasoningMode = "enabled"
 	ReasoningModeDisabled ReasoningMode = "disabled"
 	ReasoningModeAdaptive ReasoningMode = "adaptive"
+	// ReasoningModeBetweenTools is no thinking up front, but updates beside the tool
+	// calls. Claude Sonnet 5.5 has it, and for any other model it is adaptive:
+	// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
+	ReasoningModeBetweenTools ReasoningMode = "between_tools"
 )
 
 type Sampling struct {
@@ -432,7 +436,8 @@ type Request struct {
 	ReasoningEffort       string
 	ReasoningBudgetTokens *int64
 	// ReasoningSummary asks a Responses provider for a reasoning summary: auto,
-	// concise or detailed. Chat Completions and Messages cannot carry it.
+	// concise or detailed. A Messages provider is asked in ReasoningDisplay, and
+	// Chat Completions cannot ask.
 	ReasoningSummary string
 	// ReasoningContext tells a Responses provider which turns' reasoning the
 	// model reads: auto, current_turn or all_turns. Chat Completions and

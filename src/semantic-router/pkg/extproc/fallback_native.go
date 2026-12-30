@@ -72,6 +72,14 @@ func (f *sessionFallback) inFlight() **llmprotocol.Request {
 	return &f.session.ctx.responseGroundingRequest
 }
 
+// format is that of the call in flight.
+func (f *sessionFallback) format() llmprotocol.WireFormat {
+	if f.current != nil {
+		return f.current.dispatch.targetFormat
+	}
+	return f.session.ctx.TargetFormat
+}
+
 func (f *sessionFallback) CanUsePrimaryStatus(status int) bool {
 	ctx := f.session.ctx
 	// A length refusal changes which model windows are eligible, even when
@@ -95,9 +103,12 @@ func (f *sessionFallback) Next(callCtx context.Context, outcome routing.Outcome)
 		return f.refused(callCtx, outcome), nil
 	}
 	for _, without := range []func(routing.Outcome) *routing.Call{
-		f.withoutRefusedThinking, f.withoutPinningIDs, f.withoutRefusedReasoning, f.withoutRefusedName,
+		f.withoutRefusedThinking, f.withoutPinningIDs, f.withoutRefusedReasoning, f.withoutRefusedName, f.withoutRefusedDisplay, f.withoutRefusedEffort,
 	} {
 		if again := without(outcome); again != nil {
+			if sent := f.session.ctx.sentPrompt; sent != nil { // The provider caches this one.
+				sent.body, sent.at = again.Request.Body, time.Now()
+			}
 			return routing.FallbackStep{Call: again, Again: true}, nil
 		}
 	}
@@ -322,7 +333,7 @@ func (f *sessionFallback) end() routing.FallbackStep {
 // request-graph hop follows its resolved policy too.
 func nativeFallbackApplies(orch *fallback.Orchestrator, ctx *RequestContext) bool {
 	return orch != nil && orch.Policy().Enabled && ctx.SemanticRequest != nil &&
-		len(ctx.VSREligibleModelRefs) > 1
+		ctx.hasOtherCandidates()
 }
 
 // totalTimeoutSpent ends the chain once the policy's total budget is spent,
@@ -401,6 +412,7 @@ func (f *sessionFallback) beginResponse(status int) {
 	ctx.ResponseVendor = resolveResponseVendor(candidate.dispatch.profile)
 	ctx.RequestModel = candidate.model
 	ctx.VSRSelectedModel = candidate.model
+	candidate.takeOver(ctx)
 	// The response phases credit this success to the request's backend.
 	ctx.primaryBackendName = candidate.dispatch.backendName
 	ctx.replayUpstream = dispatchUpstream(candidate.dispatch)

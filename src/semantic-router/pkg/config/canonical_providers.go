@@ -91,11 +91,12 @@ type CanonicalProviderModel struct {
 	// family's levels are the efforts that make a difference to the model, which it
 	// may take more than.
 	ReasoningEfforts []string `yaml:"reasoning_efforts,omitempty"`
-	// SealedReasoning are the client APIs whose clients carry the model's encrypted or
-	// signed reasoning for it, sealed in a field that they send back as they got it:
-	// messages, for a GPT, in the signature of a thinking block, and chat, for a GPT
-	// or a Claude, in reasoning_details. The model gets it back in the next step of a
-	// tool loop. Omitted, such a client gets none.
+	// SealedReasoning are the client APIs whose clients carry the model's reasoning
+	// for it, sealed in a field that they send back as they got it: messages, for a
+	// GPT, in the signature of a thinking block; chat, for a GPT or a Claude, in
+	// reasoning_details; responses, for a Claude or an open model, in the
+	// encrypted_content of a reasoning item. The model gets it back in the next step
+	// of a tool loop. Omitted, such a client gets none.
 	SealedReasoning []string `yaml:"sealed_reasoning,omitempty"`
 	// MaxTools is the most tools the model's backends accept in one request,
 	// such as 512 for Gemini on Vertex AI. Auto routing leaves the model out

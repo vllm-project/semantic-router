@@ -28,6 +28,9 @@ type Chat struct {
 	// there are none here. Behind a gateway a model often takes fewer than the
 	// API has.
 	Efforts []string
+	// Blind refuses pictures, as DeepSeek V4 Pro does:
+	// https://github.com/vercel/ai/issues/9179
+	Blind bool
 	// Together streams the calls of a reply whole and in one chunk, with the
 	// finish reason and the usage, as Mistral does.
 	Together bool
@@ -139,11 +142,11 @@ func Gemini(signs Signature) Chat {
 	}
 }
 
-// OpenModel is an open model that thinks, with the efforts of DeepSeek V4, on a
-// server that keeps blocks of 16 tokens, as vLLM does.
+// OpenModel is an open model that thinks and reads no pictures, with the efforts of
+// DeepSeek V4, on a server that keeps blocks of 16 tokens, as vLLM does.
 func OpenModel() Chat {
 	return Chat{
-		Reasons: true, Systems: RefusesSecond, Efforts: []string{"none", "low", "high", "max"},
+		Reasons: true, Blind: true, Systems: RefusesSecond, Efforts: []string{"none", "low", "high", "max"},
 		Cache: func() promptCache { return &prefixCache{minimum: 16, unit: 16} },
 	}
 }
@@ -283,9 +286,15 @@ func (c *chatRequest) said(at string, message map[string]json.RawMessage, kind P
 	for index, raw := range parts {
 		part := object(raw)
 		c.only(fmt.Sprintf("%s.content[%d]", at, index), part, "type", "text", "image_url", "input_audio", "file", "refusal")
-		said := text(part["text"])
-		if text(part["type"]) != "text" {
+		said := text(part["text"]) + picture(part)
+		switch {
+		case text(part["type"]) == "text":
+		case text(part["type"]) != "image_url":
 			said = Ordered(raw)
+		case c.Blind:
+			c.refuse("Failed to deserialize the JSON body into the target type: %s: unknown variant `image_url`, expected `text`", at)
+		case kind != PieceUser: // https://github.com/strands-agents/sdk-python/issues/320
+			c.refuse("Invalid '%s'. Image URLs are only allowed for messages with role 'user', but this message with role '%s' contains an image URL.", at, text(message["role"]))
 		}
 		c.prompt = append(c.prompt, Piece{Kind: kind, At: fmt.Sprintf("%s.content[%d]", at, index), Said: said, Text: said})
 	}

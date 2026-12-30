@@ -15,12 +15,13 @@ import (
 
 // The items of a GPT's reply have ids, and a client sends them back with its
 // history. The model needs none, but a gateway in front of many deployments can
-// take a conversation to the one that an id comes from. Asked there for another
-// model, it answers a 503, and does so for every later request, since the history
-// is in all of them. So an id goes only to the model that gave it, by the session's
-// record of who signed what (routerReasoningSigners). Where that knows nothing of
-// an id and the gateway refuses, the call goes out once more without any, and so do
-// the session's later ones.
+// take a conversation to the one that an id comes from. When that one is slow,
+// every later step is, and when it is away or asked for another model, each is a
+// 503. So the ids stay behind where the provider keeps no items to look up
+// (storesItems). Where it does, an id goes only to the model that gave it, by the
+// session's record of who signed what (routerReasoningSigners). If that knows
+// nothing of an id and the gateway refuses, the call goes out once more without
+// any, and so do the session's later ones.
 
 // pinnedElsewhere is how a gateway says that it has no deployment of the model
 // where the conversation comes from.
@@ -34,32 +35,31 @@ func itemIDKey(id string) string { return "item " + id }
 
 func everyID(int, string) bool { return true }
 
-// recordsItemIDs says whether the ids in a reply come back: a Responses client
-// sends its items as it got them.
-func recordsItemIDs(ctx *RequestContext) bool {
-	backend, client := responseWireFormats(ctx)
-	return backend == llmprotocol.OpenAIResponsesV1 && client == llmprotocol.OpenAIResponsesV1
+// recordsItemIDs says whether the ids in a reply can go out again.
+func (r *OpenAIRouter) recordsItemIDs(ctx *RequestContext) bool {
+	backend, _ := responseWireFormats(ctx)
+	return backend == llmprotocol.OpenAIResponsesV1 && ctx.SemanticRequest != nil && r.storesItems(ctx, ctx.SemanticRequest)
 }
 
-// projectItemIDs leaves out the ids of items that another model gave. A Chat
-// client's id is of the message it once got, and says nothing to a backend.
+// projectItemIDs leaves out the ids of the model's items, or in a conversation that
+// the provider keeps, of those that another model gave.
 func (r *OpenAIRouter) projectItemIDs(ctx *RequestContext, request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
 	if target != llmprotocol.OpenAIResponsesV1 {
 		return request
 	}
-	foreign := everyID
-	if request.Trusted.SourceFormat == llmprotocol.OpenAIResponsesV1 {
+	leavesOut := everyID
+	if r.storesItems(ctx, &request) {
 		record, ok := r.reasoningRecordFor(ctx, model)
 		if !ok {
 			return request
 		}
 		newest := newestReply(request.Messages)
-		foreign = func(message int, id string) bool {
+		leavesOut = func(message int, id string) bool {
 			_, foreign := record.read(itemIDKey(id), message >= newest)
 			return foreign
 		}
 	}
-	request, _ = llmprotocol.WithoutItemIDs(request, foreign)
+	request, _ = llmprotocol.WithoutItemIDs(request, leavesOut)
 	return request
 }
 
@@ -118,11 +118,9 @@ func withoutItemIDs(body []byte) []byte {
 	var items []string
 	for _, item := range gjson.GetBytes(body, "input").Array() {
 		raw := item.Raw
-		switch kind := item.Get("type").Str; kind {
-		case "reasoning", "function_call", "custom_tool_call", "message", "":
-			if kind != "message" && kind != "" || item.Get("role").Str == "assistant" {
-				raw, _ = sjson.Delete(raw, "id")
-			}
+		if kind := item.Get("type").Str; kind == "function_call" || kind == "custom_tool_call" ||
+			item.Get("role").Str == "assistant" || item.Get("encrypted_content").Str != "" {
+			raw, _ = sjson.Delete(raw, "id")
 		}
 		items = append(items, raw)
 	}

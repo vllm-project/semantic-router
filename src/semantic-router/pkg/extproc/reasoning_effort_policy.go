@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 
@@ -11,7 +12,7 @@ import (
 // clientReasoningEffort is the effort a client request sets for its answer: a
 // Chat or Responses reasoning effort, a Messages output_config.effort, a chat
 // template reasoning_effort, "budget" for a thinking budget alone, or "none"
-// for thinking turned off, as Claude Code's housekeeping calls do. One set in the
+// for thinking turned off alone, as Claude Code's housekeeping calls do. One set in the
 // conversation comes before the request's own. It is ""
 // for a request that sets none.
 func clientReasoningEffort(request llmprotocol.Request) string {
@@ -158,16 +159,22 @@ var messagesEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 // and in its conversation, where they are known to refuse any other: by its own
 // list (config.ModelParams.ReasoningEfforts), or by that of the Messages API.
 // Whoever refuses none has a model that always thinks, and would think at its
-// default without an effort, so it gets its lowest.
+// default without an effort, so it gets its lowest. Anthropic says the same of a
+// Claude that refuses thinking disabled: "Use "thinking.type.adaptive" and to
+// minimize thinking, set "output_config.effort" to "low"."
 func (r *OpenAIRouter) fitReasoningEffort(request llmprotocol.Request, model string, target llmprotocol.WireFormat) llmprotocol.Request {
 	if r == nil || r.Config == nil {
 		return request
 	}
 	effort, takes := request.ReasoningEffort, r.Config.ModelConfig[model].ReasoningEfforts
 	if target == llmprotocol.AnthropicMessagesV1 {
+		switch family := r.getModelReasoningFamily(model); {
+		case thinkingIsOff(&request) && alwaysThinks(family):
+			request.ReasoningMode = llmprotocol.ReasoningModeAdaptive
+			request.Generation++
+			effort = cmp.Or(effort, "none")
 		// With its thinking off Claude refuses an effort in the conversation.
-		if effort == "none" && !request.KeepMessageEfforts &&
-			reasoningFamilySupportsMode(r.getModelReasoningFamily(model), string(llmprotocol.ReasoningModeDisabled)) {
+		case effort == "none" && !request.KeepMessageEfforts && reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeDisabled)):
 			keepThinkingOff(&request)
 			request.Generation++
 			return request
@@ -187,6 +194,30 @@ func (r *OpenAIRouter) fitReasoningEffort(request llmprotocol.Request, model str
 	return request
 }
 
+// alwaysThinks reports a family of Claudes that can't be told not to think.
+func alwaysThinks(family *config.ReasoningFamilyConfig) bool {
+	return reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeAdaptive)) &&
+		!reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeDisabled))
+}
+
+// thinksAnyway tells a client that wanted no thinking that the model was asked for
+// some, by the name its API has for that.
+func thinksAnyway(asked, sent llmprotocol.Request, target llmprotocol.WireFormat) llmprotocol.Diagnostics {
+	off := func(request llmprotocol.Request) bool {
+		return thinkingIsOff(&request) || llmprotocol.EffortInForce(request) == "none"
+	}
+	if !off(asked) || off(sent) {
+		return nil
+	}
+	field := map[llmprotocol.WireFormat]string{
+		llmprotocol.AnthropicMessagesV1: "thinking.type", llmprotocol.OpenAIResponsesV1: "reasoning.effort", llmprotocol.OpenAIChatV1: "reasoning_effort",
+	}[asked.Trusted.SourceFormat]
+	return llmprotocol.Diagnostics{{
+		Source: asked.Trusted.SourceFormat, Target: target, Field: field, Action: llmprotocol.DiagnosticApproximated,
+		Reason: "no way is known to turn the model's thinking off",
+	}}
+}
+
 // turnsThinkingOffByEffort reports whether a Messages client's thinking off is an
 // effort to model: its reasoning family has no switch for it, or it has no
 // family, but the efforts it takes are known.
@@ -197,9 +228,13 @@ func (r *OpenAIRouter) turnsThinkingOffByEffort(request llmprotocol.Request, mod
 
 // reasoningEffortSource is where the effort a request was sent with came
 // from: the client, when the request kept the client's effort or was sent the
-// effort the client set, else the route.
+// effort the client set, else the route. It is empty for a request without one.
 func reasoningEffortSource(ctx *RequestContext) string {
-	if ctx.keptClientEffort || ctx.clientReasoningEffort != "" && ctx.dispatchReasoningEffort == ctx.clientReasoningEffort {
+	if ctx.dispatchReasoningEffort == "" {
+		return ""
+	}
+	if ctx.keptClientEffort || ctx.clientReasoningEffort != "" && ctx.dispatchReasoningEffort == ctx.clientReasoningEffort ||
+		ctx.dispatchReasoningEffort == "none" && thinkingIsOff(ctx.SemanticRequest) {
 		return "client"
 	}
 	return "route"

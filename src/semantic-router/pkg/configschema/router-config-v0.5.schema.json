@@ -993,7 +993,8 @@
             "type": "string",
             "enum": [
               "messages",
-              "chat"
+              "chat",
+              "responses"
             ]
           },
           "type": "array"
