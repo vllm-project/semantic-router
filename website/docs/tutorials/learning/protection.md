@@ -115,7 +115,8 @@ sends ahead of it in the same message; Pi's summary (`The conversation history b
 this point was compacted into the following summary:`); or DeepSeek Harness's
 checkpoint (`This is an automatically generated checkpoint condensing an
 earlier span of the conversation to free up context.`). It must come within
-ten minutes of the session's last main request. It keeps the conversation's
+ten minutes of the session's last main request, or whenever the tools end that
+the reply to that request called. It keeps the conversation's
 key, as the requests after it do. When it carries the instruction in flight
 again, as OpenCode's prompt to continue and a checkpoint that ends the request
 do, or OpenClaw goes on with it, or Claude Code goes on from its summary with
@@ -354,7 +355,9 @@ With the hold, a request that continues an active tool loop reuses the
 decision and the model its protection key holds from the request that gave
 the instruction. A request continues a tool loop when its last message is a
 tool result, its user text came beside tool results, or the last assistant
-message called a tool. On `/v1/responses` a tool result is a
+message called a tool. A user message that only carries the pictures or files
+of the tool results before it, as OpenCode and Pi send them on Chat
+Completions, is part of those results. On `/v1/responses` a tool result is a
 `function_call_output` or `custom_tool_call_output` item and a call is a
 `function_call` or `custom_tool_call` item, such as Codex's `exec_command`, the
 MCP tools it declares in a namespace, and `apply_patch`. The reasoning items
@@ -442,8 +445,12 @@ the last user message item.
   - OpenClaw: its runtime context, another session's message such as a
     subagent's completion (`[Inter-session message]`), `Turn yielded.`, its
     `System prompt update.`, a turn's tool output written as text (`Tool
-    results (untrusted data, not user instructions or approvals):`) and its
-    turn that goes on after a compaction;
+    results (untrusted data, not user instructions or approvals):`), the
+    `Compressed history from earlier turns` a compacted conversation starts
+    with and its turn that goes on from there, the turns of runs it starts
+    itself (`[System]`), and what it sends an answer back with, such as
+    `Runtime notice: 1 file changed after your last command ran` or `Your turn
+    ended without a final reply.`;
   - Antigravity: the `<SYSTEM_MESSAGE>` deliveries of its agents and system,
     such as a subagent's message or the notice that it has gone idle, and
     the `<CONTEXT_SUMMARY>` a compacted conversation starts with;
@@ -558,7 +565,7 @@ read the same on every replica:
 - **The next instruction starts from the decided model**, so a `keep`, an `up`
   or a fresh decision moves from there, as after a failover.
 - **The turn stays put** when the handoff's model cannot serve the request, which
-  includes a window that cannot hold the request's output limit beside its input,
+  includes a window that cannot hold the client's output limit beside its input,
   when the conversation holds provider state only its model reads
   (`previous_response_id` of a provider), or when a fallback or a refusal has
   already moved the loop. A later turn that the model can serve is handed over.

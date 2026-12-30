@@ -259,7 +259,7 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         "--load-attempts",
         type=int,
         default=SERVE_DEFAULTS.load_attempts,
-        help="loads of a model before it stays failed; package and golden failures and a --max-model-len above the package's limit are never retried (default: %(default)s)",
+        help="loads of a model before it stays failed; package and golden failures, a wrong --device name, an index its accelerator does not have, CUDA that is not available and a --max-model-len above the package's limit are never retried (default: %(default)s)",
     )
     parser.add_argument(
         "--load-retry-seconds",

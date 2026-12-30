@@ -65,7 +65,7 @@ func routeHarnessTurn(t *testing.T, router *OpenAIRouter, client harnessClient, 
 		headerValues[name] = value
 	}
 	ctx := &RequestContext{TraceContext: context.Background(), Headers: headerValues, SemanticRequest: &request}
-	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(&request), ctx)
+	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 	require.NoError(t, err)
 	require.NoError(t, commitAgenticSessionDecision(ctx))
 	return agentTurn{decision: decision, model: model, ctx: ctx}
@@ -472,21 +472,122 @@ func TestACompactionOnAnotherRouterContinuesItsConversation(t *testing.T) {
 	requireContinued(t, routeHarnessTurn(t, router, openCodeClient, compacted), decider, 2)
 }
 
-// A compacted start continues a conversation only soon after its last main
-// request; later, it is decided afresh.
+// replyWithACall is a model's reply that calls a tool, and with no id one that
+// calls none.
+func replyWithACall(id string) *llmprotocol.Response {
+	content := llmprotocol.Content{Kind: llmprotocol.ContentText, Text: "Done."}
+	if id != "" {
+		content = llmprotocol.Content{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: id, Name: "read", Arguments: "{}"}}
+	}
+	return &llmprotocol.Response{Output: []llmprotocol.OutputItem{{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{content}}}}
+}
+
+// hoursLater has hours pass since what the note of the request's session says.
+func hoursLater(t *testing.T, ctx *RequestContext) {
+	t.Helper()
+	continuity := ctx.compactionContinuity
+	if continuity == nil || continuity.inFlight == nil {
+		return // a side request, or a client that names its conversation
+	}
+	now := time.Now()
+	conversation, ok := conversationInFlightOf(continuity.session, sessionMemoMinTTL, now)
+	require.True(t, ok)
+	conversation.At = now.Add(-5 * time.Hour).UnixMilli()
+	recordConversationInFlight(continuity.session, conversation, sessionMemoMinTTL, now)
+}
+
+// openClawCompacted is escalate's conversation as OpenClaw sends it again after
+// a compaction.
+var openClawCompacted = []map[string]any{
+	chatUser("Summary of the conversation so far: a cache migration was planned."), chatAssistant("Understood."), chatUser("That plan is wrong."),
+}
+
+// A compacted start continues a conversation that waits for its user only soon
+// after its last main request; later, it is decided afresh.
 func TestACompactionLongAfterTheConversationIsDecidedAfresh(t *testing.T) {
 	router, decider := compactionRouter(t, "start", "up", "start")
-	escalate(t, router, openClawClient)
-	scope := compactionContinuityScope(&RequestContext{Headers: openClawClient.headers}, openClawClient.headers["x-vsr-session-id"])
-	now, ttl := time.Now(), router.sessionMemoTTL()
-	conversation, ok := conversationInFlightOf(scope, ttl, now)
-	require.True(t, ok)
-	conversation.At = now.Add(-compactionContinuityWindow - time.Minute).UnixMilli()
-	recordConversationInFlight(scope, conversation, ttl, now)
+	history := escalate(t, router, openClawClient)
+	step := routeHarnessTurn(t, router, openClawClient, append(history, chatToolCall("call_1"), chatToolResult("call_1")))
+	router.recordLoopCalls(step.ctx, replyWithACall(""))
+	hoursLater(t, step.ctx)
 
-	turn := routeHarnessTurn(t, router, openClawClient, []map[string]any{
-		chatUser("Summary of the conversation so far: a cache migration was planned."), chatAssistant("Understood."), chatUser("That plan is wrong."),
-	})
+	turn := routeHarnessTurn(t, router, openClawClient, openClawCompacted)
 	require.Equal(t, 3, decider.calls())
 	require.False(t, turn.ctx.continuesCompaction())
+}
+
+// A step of a loop leaves the session's note only when it says that this
+// conversation waits for its tools. It writes it after another conversation's,
+// and after a reply that broke off; and so does any other turn, since another
+// Router may have ended the loop meanwhile. The reply that ends a loop gives the
+// note its time.
+func TestTheSessionsNoteIsOfItsLatestConversation(t *testing.T) {
+	router, _ := compactionRouter(t, slices.Repeat([]string{"start"}, 8)...)
+	publishSharedMemoStore(t)
+	resetLoopCallsForTesting()
+	t.Cleanup(resetLoopCallsForTesting)
+	conversation := func(opening string) []map[string]any {
+		return []map[string]any{chatUser(opening), chatAssistant("Here is the plan."), chatUser("Go on.")}
+	}
+	route := func(history []map[string]any, reply func(ctx *RequestContext)) conversationInFlight {
+		turn := routeHarnessTurn(t, router, claudeCodeClient, history)
+		reply(turn.ctx)
+		noted, ok := conversationInFlightOf(turn.ctx.compactionContinuity.session, sessionMemoMinTTL, time.Now())
+		require.True(t, ok)
+		require.Equal(t, turn.ctx.compactionContinuity.key, noted.Key)
+		return noted
+	}
+	calls := func(id string) func(ctx *RequestContext) {
+		return func(ctx *RequestContext) { router.recordLoopCalls(ctx, replyWithACall(id)) }
+	}
+
+	plan, notes := conversation("Plan the cache migration."), conversation("Write the release notes.")
+	require.True(t, route(plan, calls("call_1")).Waits)
+	require.True(t, route(notes, calls("call_2")).Waits)
+	plan = append(plan, chatToolCall("call_1"), chatToolResult("call_1"))
+	require.True(t, route(plan, calls("call_3")).Waits)
+	plan[2] = chatUser("Go on with the tests.")
+	require.Equal(t, instructionDigest("Go on with the tests."), route(plan, calls("call_3")).Instruction)
+
+	notes = append(notes, chatToolCall("call_2"), chatToolResult("call_2"))
+	require.False(t, route(notes, func(ctx *RequestContext) { hoursLater(t, ctx) }).Waits, "the reply broke off")
+	noted := route(notes, calls(""))
+	require.WithinDuration(t, time.Now(), time.UnixMilli(noted.At), time.Minute)
+
+	here, there := routerCompactionContinuity, newSessionMemo("compaction-continuity", sessionMemoLimit, sessionMemoBytes)
+	require.True(t, route(notes, func(ctx *RequestContext) { calls("call_4")(ctx); hoursLater(t, ctx) }).Waits)
+	routerCompactionContinuity = there
+	notes = append(notes, chatToolCall("call_4"), chatToolResult("call_4"))
+	noted = route(notes, calls(""))
+	require.False(t, noted.Waits)
+	require.WithinDuration(t, time.Now(), time.UnixMilli(noted.At), time.Minute)
+	routerCompactionContinuity = here
+	notes = append(notes, chatAssistant("The build runs."), chatUser("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"))
+	require.True(t, route(notes, calls("call_5")).Waits)
+}
+
+// A conversation that waits for its tools is continued whenever they end, on
+// whichever Router. The steps of its loop leave the session's note as it is.
+func TestACompactionAfterALongToolContinuesItsConversation(t *testing.T) {
+	router, decider := compactionRouter(t, "start", "up")
+	publishSharedMemoStore(t)
+	history := escalate(t, router, openClawClient)
+	call := func(turn agentTurn, id string) conversationInFlight {
+		router.recordLoopCalls(turn.ctx, replyWithACall(id))
+		noted, ok := conversationInFlightOf(turn.ctx.compactionContinuity.session, sessionMemoMinTTL, time.Now())
+		require.True(t, ok)
+		require.True(t, noted.Waits)
+		return noted
+	}
+	history = append(history, chatToolCall("call_1"), chatToolResult("call_1"))
+	step := routeHarnessTurn(t, router, openClawClient, history)
+	noted := call(step, "call_2")
+	time.Sleep(2 * time.Millisecond)
+	onAnotherRouter()
+	step = routeHarnessTurn(t, router, openClawClient, append(history, chatToolCall("call_2"), chatToolResult("call_2")))
+	require.Equal(t, noted, call(step, "call_3"))
+	hoursLater(t, step.ctx)
+
+	onAnotherRouter()
+	requireContinued(t, routeHarnessTurn(t, router, openClawClient, openClawCompacted), decider, 2)
 }

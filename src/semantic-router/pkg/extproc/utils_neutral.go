@@ -67,18 +67,19 @@ func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) b
 }
 
 // extractSemanticRequestSignals derives routing facts from the neutral request
-// as sent, ignoring routing_input.
+// as sent, ignoring routing_input and who wrote its user messages.
 func extractSemanticRequestSignals(request *llmprotocol.Request) *requestSignalSnapshot {
-	return extractSemanticRequestSignalsWith(request, nil)
+	return extractSemanticRequestSignalsWith(request, nil, nil)
 }
 
 // extractSemanticRequestSignalsWith derives routing facts from the neutral
 // request accepted at ingress. Wire-specific JSON walkers are confined to
-// codecs. The selector applies routing_input: user text and conversation facts
-// describe the routing view, while the jailbreak input and the context
-// estimate keep the request as sent. What the user wrote is the user's in all
-// but the estimate, also when it came with a tool's results (ownUserMessages).
-func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *routinginput.Selector) *requestSignalSnapshot {
+// codecs. The selector applies routing_input, and what the harness among
+// authors wrote is left out too: user text and conversation facts describe the
+// routing view, while the jailbreak input and the context estimate keep the
+// request as sent. What the user wrote is the user's in all but the estimate,
+// also when it came with a tool's results (ownUserMessages).
+func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *routinginput.Selector, authors *turnAuthors) *requestSignalSnapshot {
 	routed := *request
 	routed.Messages = ownUserMessages(request.Messages)
 	result := &requestSignalSnapshot{
@@ -108,17 +109,23 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 		}
 		recordNonUserSignalMessage(result, string(instruction.Role), text)
 	}
-	routing := selector.Walk(routingUserTexts(selector, routed.Messages)...)
+	routing := selector.Walk(routingUserTexts(routed.Messages, authors)...)
 	for index, message := range routed.Messages {
-		if message.Role == llmprotocol.RoleUser && selector != nil {
+		if givesRoutingText(message) {
 			var skipped bool
 			if message, skipped = routedUserMessage(routing, index, message); skipped {
+				// It starts no turn, but it can say that the user stopped the last.
+				result.TurnOutcomes.User(semanticText(message.Content), true)
 				continue
 			}
 		}
 		consumeSemanticMessage(result, message)
 	}
 	result.RoutingInput = routing.Outcome()
+	if len(routed.Messages) != len(request.Messages) {
+		// The index counts the view's messages, and the cache takes it for the request's.
+		result.RoutingInput.MessageIndex = -1
+	}
 	result.Images, result.CurrentUserImages = requestImages(request)
 	result.UserVideos = requestVideos(request)
 	result.ToolDefinitionCount = len(request.Tools)
@@ -130,9 +137,7 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 	result.InvalidToolCalls = classification.InvalidRecentToolCalls(request)
 	estimate := llmprotocol.EstimateInput(request)
 	result.ContextTokenFloor = estimate.Tokens
-	result.ContextTextBytes = estimate.TextBytes
 	result.ContextEquivalentBytes = estimate.EquivalentBytes
-	result.ContextHasNonText = estimate.HasNonText
 	result.ContextReserveTokens = estimate.ReserveTokens
 	return result
 }

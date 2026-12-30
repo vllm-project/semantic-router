@@ -195,7 +195,7 @@ type loopAgent struct {
 	extra     []routing.HeaderField // headers it sends beside its session's
 	stream    bool
 	model     string // "vllm-sr/auto" when empty
-	maxTokens int
+	maxTokens int    // 0 sends no output limit, which only Messages requires
 	history   []any
 	reply     int      // where the last reply starts in the history
 	calls     []string // the ids of the last reply's tool calls
@@ -230,6 +230,10 @@ func (agent *loopAgent) request(t *testing.T) (string, string) {
 	default:
 		path, body["max_completion_tokens"], body["messages"] = "/v1/chat/completions", agent.maxTokens, agent.history
 		body["tools"] = []any{map[string]any{"type": "function", "function": map[string]any{"name": "read", "parameters": schema}}}
+	}
+	if agent.maxTokens == 0 {
+		delete(body, "max_output_tokens")
+		delete(body, "max_completion_tokens")
 	}
 	if agent.stream {
 		body["stream"] = true
