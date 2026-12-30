@@ -378,6 +378,59 @@ def test_get_runtime_images_derives_official_dashboard_image_from_official_tag(
     ]
 
 
+@pytest.mark.parametrize(
+    ("source", "repository"),
+    [
+        ("env", VLLM_SR_CONTAINER_IMAGE_DEFAULT),
+        ("env", VLLM_SR_CONTAINER_IMAGE_ROCM),
+        ("env", VLLM_SR_CONTAINER_IMAGE_CUDA),
+        ("explicit", VLLM_SR_CONTAINER_IMAGE_DEFAULT),
+        ("explicit", VLLM_SR_CONTAINER_IMAGE_ROCM),
+        ("explicit", VLLM_SR_CONTAINER_IMAGE_CUDA),
+    ],
+)
+def test_get_runtime_images_keeps_official_digest_on_router_only(
+    monkeypatch, source, repository
+):
+    pinned = repository.rsplit(":", 1)[0] + "@sha256:" + "a" * 64
+    ensured = []
+    monkeypatch.setattr(
+        container_images,
+        "_ensure_image_available",
+        lambda image, pull_policy: ensured.append((image, pull_policy)),
+    )
+    if source == "env":
+        monkeypatch.setenv("VLLM_SR_IMAGE", pinned)
+        images = container_images.get_runtime_images(pull_policy="never")
+    else:
+        images = container_images.get_runtime_images(image=pinned, pull_policy="never")
+
+    assert images == {
+        "router": pinned,
+        "envoy": VLLM_SR_ENVOY_CONTAINER_IMAGE_DEFAULT,
+        "dashboard": VLLM_SR_DASHBOARD_CONTAINER_IMAGE_DEFAULT,
+    }
+    assert ensured == [
+        (pinned, "never"),
+        (VLLM_SR_ENVOY_CONTAINER_IMAGE_DEFAULT, "never"),
+        (VLLM_SR_DASHBOARD_CONTAINER_IMAGE_DEFAULT, "never"),
+    ]
+
+
+def test_get_runtime_images_keeps_custom_digest_fallback_for_all_services(monkeypatch):
+    pinned = "registry.example/all-in-one@sha256:" + "b" * 64
+    monkeypatch.setenv("VLLM_SR_IMAGE", pinned)
+    monkeypatch.setattr(container_images, "_ensure_image_available", lambda *_: None)
+
+    images = container_images.get_runtime_images(pull_policy="never")
+
+    assert images == {
+        "router": pinned,
+        "envoy": pinned,
+        "dashboard": pinned,
+    }
+
+
 def test_get_runtime_images_prefers_explicit_base_image_only_for_router(monkeypatch):
     ensured = []
     monkeypatch.setattr(

@@ -84,31 +84,10 @@ def _derive_dashboard_variant(image_name):
     )
 
 
-def _derive_official_variant(image_name, default_variant_image):
-    """Return a role image variant when the base image uses official vllm-sr tags."""
+def _official_vllm_sr_repo(image_name):
+    """Return the official vllm-sr repository name for an image reference, if any."""
     if not image_name:
         return ""
-
-    image_name = image_name.strip()
-    default_repo = VLLM_SR_CONTAINER_IMAGE_DEFAULT.rsplit(":", 1)[0]
-    rocm_repo = VLLM_SR_CONTAINER_IMAGE_ROCM.rsplit(":", 1)[0]
-    cuda_repo = VLLM_SR_CONTAINER_IMAGE_CUDA.rsplit(":", 1)[0]
-    variant_repo = default_variant_image.rsplit(":", 1)[0]
-
-    for candidate_repo in (default_repo, rocm_repo, cuda_repo):
-        if image_name == candidate_repo:
-            return f"{variant_repo}:latest"
-        prefix = f"{candidate_repo}:"
-        if image_name.startswith(prefix):
-            return f"{variant_repo}:{image_name[len(prefix):]}"
-
-    return ""
-
-
-def _is_official_vllm_sr_image(image_name):
-    """Return True when the image is an official vllm-sr CPU, ROCm, or CUDA reference."""
-    if not image_name:
-        return False
 
     image_name = image_name.strip()
     for candidate in (
@@ -117,9 +96,41 @@ def _is_official_vllm_sr_image(image_name):
         VLLM_SR_CONTAINER_IMAGE_CUDA,
     ):
         candidate_repo = candidate.rsplit(":", 1)[0]
-        if image_name == candidate_repo or image_name.startswith(f"{candidate_repo}:"):
-            return True
-    return False
+        if image_name == candidate_repo:
+            return candidate_repo
+        if image_name.startswith(f"{candidate_repo}:") or image_name.startswith(
+            f"{candidate_repo}@"
+        ):
+            return candidate_repo
+    return ""
+
+
+def _derive_official_variant(image_name, default_variant_image):
+    """Return a role image variant for official vllm-sr tags or digest pins.
+
+    Digest pins stay on the Router only; companion services use their default
+    image, matching the explicit --image fallback.
+    """
+    candidate_repo = _official_vllm_sr_repo(image_name)
+    if not candidate_repo:
+        return ""
+
+    image_name = image_name.strip()
+    variant_repo = default_variant_image.rsplit(":", 1)[0]
+    reference = image_name[len(candidate_repo) :]
+    if not reference:
+        return f"{variant_repo}:latest"
+    if reference.startswith("@"):
+        return default_variant_image
+    tag = reference[1:].split("@", 1)[0]
+    if not tag:
+        return default_variant_image
+    return f"{variant_repo}:{tag}"
+
+
+def _is_official_vllm_sr_image(image_name):
+    """Return True when the image is an official vllm-sr CPU, ROCm, or CUDA reference."""
+    return bool(_official_vllm_sr_repo(image_name))
 
 
 def _resolve_platform_hint(platform):
