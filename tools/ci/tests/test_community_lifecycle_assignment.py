@@ -1,4 +1,4 @@
-"""Tests for reconciling issue delivery state after assignment commands."""
+"""Issue delivery state after assignment commands and inactivity releases."""
 
 import copy
 import importlib.util
@@ -118,6 +118,93 @@ class FakeAssignmentApi:
 
     def assignee_set(self, number: int = 7) -> set[str]:
         return {assignee["login"] for assignee in self.issues[number]["assignees"]}
+
+
+class InactivityReleaseTests(unittest.TestCase):
+    def sync(self, client, numbers="7"):
+        with mock.patch.dict(
+            os.environ, {"GITHUB_REPOSITORY": REPO, "RELEASED_ISSUES": numbers}
+        ):
+            community_lifecycle_github.sync_released_issues(client, {})
+
+    def test_last_release_clears_only_in_progress_and_replay_is_a_noop(self):
+        original = {"accepted", "wg/mom-routing", "priority/P1", "bug"}
+        client = FakeAssignmentApi(
+            [issue(labels=labels(*original, "in-progress")), issue(8)]
+        )
+        self.sync(client)
+        self.assertEqual(client.label_set(), original)
+        self.assertEqual(client.removed, {7: {"in-progress"}})
+        self.assertFalse(client.comments)
+        self.assertNotIn(8, client.fetched)
+
+        client.requests.clear()
+        self.sync(client)
+        self.assertEqual(client.requests, [("GET", f"repos/{REPO}/issues/7")])
+
+    def test_remaining_assignee_keeps_in_progress_without_label_churn(self):
+        client = FakeAssignmentApi(
+            [
+                issue(
+                    labels=labels("accepted", "wg/mom-routing", "in-progress"),
+                    assignees=assignees("bob"),
+                )
+            ]
+        )
+        self.sync(client)
+        self.assertEqual(client.requests, [("GET", f"repos/{REPO}/issues/7")])
+        self.assertIn("in-progress", client.label_set())
+
+    def test_claim_racing_label_removal_restores_in_progress(self):
+        client = FakeAssignmentApi(
+            [issue(labels=labels("accepted", "wg/mom-routing", "in-progress"))]
+        )
+        request = client.request
+
+        def claim_before_delete(endpoint, **kwargs):
+            if kwargs.get("method") == "DELETE":
+                client.issues[7]["assignees"] = assignees("carol")
+            return request(endpoint, **kwargs)
+
+        with mock.patch.object(client, "request", side_effect=claim_before_delete):
+            self.sync(client)
+
+        self.assertEqual(client.assignee_set(), {"carol"})
+        self.assertEqual(
+            client.label_set(), {"accepted", "wg/mom-routing", "in-progress"}
+        )
+        self.assertEqual(client.added, {7: {"in-progress"}})
+
+    def test_changed_acceptance_or_closed_issue_is_left_alone(self):
+        for changes in (
+            {"state": "closed"},
+            {"labels": labels("needs-acceptance")},
+            {"pull_request": {}},
+        ):
+            with self.subTest(changes=changes):
+                client = FakeAssignmentApi(
+                    [issue(assignees=assignees("bob"), **changes)]
+                )
+                self.sync(client)
+                self.assertEqual(client.requests, [("GET", f"repos/{REPO}/issues/7")])
+
+    def test_failed_read_is_reported_without_skipping_other_releases(self):
+        client = FakeAssignmentApi(
+            [issue(8, labels=labels("accepted", "wg/mom-routing", "in-progress"))]
+        )
+        request = client.request
+
+        def fail_first(endpoint, **kwargs):
+            if endpoint.endswith("/7"):
+                raise SystemExit(1)
+            return request(endpoint, **kwargs)
+
+        with (
+            mock.patch.object(client, "request", side_effect=fail_first),
+            self.assertRaisesRegex(SystemExit, "#7"),
+        ):
+            self.sync(client, "7 8")
+        self.assertEqual(client.removed, {8: {"in-progress"}})
 
 
 class AssignmentCommandParsingTests(unittest.TestCase):

@@ -15,10 +15,15 @@ type TurnOutcome struct {
 	// InterruptedTurn is whether the user stopped the assistant since it last
 	// spoke, as the harness marks it in the conversation.
 	InterruptedTurn bool
-	// RepeatedInstruction is whether the current user instruction repeats the
-	// instruction before it.
-	RepeatedInstruction bool
+	// InstructionRepeats is how many times in a row the current user
+	// instruction has been sent again: 1 when it repeats the instruction
+	// before it, 2 when that one was a repeat too, up to
+	// maxInstructionRepeats.
+	InstructionRepeats int
 }
+
+// maxInstructionRepeats is how far back a repeated instruction is followed.
+const maxInstructionRepeats = 16
 
 // TurnOutcomeScan reads a conversation's TurnOutcome in order. Live routing
 // and the classify API feed it the same messages, so both read the same
@@ -27,8 +32,9 @@ type TurnOutcomeScan struct {
 	tests       TestRunCount
 	lastTest    TestRunStatus
 	interrupted bool
-	previous    string
-	current     string
+	// instructions are the user instructions read so far, the current one
+	// last.
+	instructions []string
 }
 
 // User reads a user message's text. A message that carries tool results
@@ -42,7 +48,7 @@ func (s *TurnOutcomeScan) User(text string, withToolResults bool) {
 	}
 	s.tests, s.lastTest = TestRunCount{}, TestRunUnknown
 	if strings.TrimSpace(text) != "" {
-		s.previous, s.current = s.current, text
+		s.instructions = append(s.instructions, text)
 	}
 }
 
@@ -63,10 +69,20 @@ func (s *TurnOutcomeScan) ToolResult(text string) {
 // Outcome is the facts of the messages read so far.
 func (s *TurnOutcomeScan) Outcome() TurnOutcome {
 	return TurnOutcome{
-		FailedTestRuns:      s.tests.Failed,
-		InterruptedTurn:     s.interrupted,
-		RepeatedInstruction: SameInstruction(s.previous, s.current),
+		FailedTestRuns:     s.tests.Failed,
+		InterruptedTurn:    s.interrupted,
+		InstructionRepeats: s.repeats(),
 	}
+}
+
+// repeats counts the instructions right before the current one that say the
+// same as it.
+func (s *TurnOutcomeScan) repeats() int {
+	current, count := len(s.instructions)-1, 0
+	for index := current - 1; index >= 0 && count < maxInstructionRepeats && SameInstruction(s.instructions[index], s.instructions[current]); index-- {
+		count++
+	}
+	return count
 }
 
 // TestRunCount is the failed_test_result fact: the test runs of the current
@@ -121,6 +137,10 @@ var (
 	cargoSummary = regexp.MustCompile(`^test result: (ok|FAILED)\. \d+ passed; \d+ failed`)
 )
 
+// summaryFirstBytes are those that the expressions above can begin with. An agent sends
+// every result it has with every step, and few of their lines begin with one.
+const summaryFirstBytes = "=0123456789FO-oTt"
+
 // TestRunStatusOf reads the summary a test runner ends its output with:
 // pytest, Python's unittest, go test, Jest, Vitest and cargo test. Only a
 // summary line in the runner's own format counts, and the last one in the
@@ -133,6 +153,9 @@ func TestRunStatusOf(text string) TestRunStatus {
 	goStatus := TestRunUnknown
 	for index := len(lines) - 1; index >= 0; index-- {
 		line := strings.TrimSpace(lines[index])
+		if line == "" || strings.IndexByte(summaryFirstBytes, line[0]) < 0 {
+			continue
+		}
 		if status := summaryLineStatus(lines, index, line); status != TestRunUnknown {
 			return status
 		}
@@ -224,6 +247,13 @@ func withoutInterruptMarkers(text string) (string, bool) {
 		}
 	}
 	return text, found
+}
+
+// HasInterruptMarker reports whether a user message's text says the user
+// stopped the assistant.
+func HasInterruptMarker(text string) bool {
+	_, found := withoutInterruptMarkers(text)
+	return found
 }
 
 // IsInstruction reports whether a user message's text gives an instruction:

@@ -237,39 +237,37 @@ func ProjectCitationHistory(request Request, target WireFormat) (Request, Diagno
 // only its own search returns. The answers that used them stay, without the
 // citations the Router wrote for such a search in the same message.
 func DropTranslatedSearches(request *Request) Diagnostics {
-	dropped, uncited := false, false
+	holds := func(message Message) bool { return slices.ContainsFunc(message.Content, isTranslatedSearch) }
+	if !slices.ContainsFunc(request.Messages, holds) {
+		return nil
+	}
+	uncited := false
 	messages := make([]Message, 0, len(request.Messages))
 	for _, message := range request.Messages {
-		// translated: the message holds a search the Router wrote in
-		// Anthropic's form, the only one it writes citations beside.
-		translated := false
-		contents := make([]Content, 0, len(message.Content))
-		for _, content := range message.Content {
-			if content.Kind == ContentServerTool && isTranslatedSearch(content) {
-				dropped = true
-				translated = translated || content.ServerToolFormat() == AnthropicMessagesV1
+		if holds(message) {
+			// translated: the message holds a search the Router wrote in
+			// Anthropic's form, the only one it writes citations beside.
+			translated := false
+			message.Content = slices.DeleteFunc(slices.Clone(message.Content), func(content Content) bool {
+				drop := isTranslatedSearch(content)
+				translated = translated || drop && content.ServerToolFormat() == AnthropicMessagesV1
+				return drop
+			})
+			if len(message.Content) == 0 {
 				continue
 			}
-			contents = append(contents, content)
-		}
-		if len(contents) == 0 && len(message.Content) > 0 {
-			continue
-		}
-		if translated {
-			for index := range contents {
-				if contents[index].Kind != ContentText {
-					continue
+			if translated {
+				for index := range message.Content {
+					if message.Content[index].Kind != ContentText {
+						continue
+					}
+					var removed bool
+					message.Content[index].Raw, removed = withoutTranslatedCitations(message.Content[index])
+					uncited = uncited || removed
 				}
-				var removed bool
-				contents[index].Raw, removed = withoutTranslatedCitations(contents[index])
-				uncited = uncited || removed
 			}
 		}
-		message.Content = contents
 		messages = append(messages, message)
-	}
-	if !dropped {
-		return nil
 	}
 	request.Messages = messages
 	request.Generation++ // The source bytes still carry the searches.
@@ -326,6 +324,9 @@ func withoutTranslatedCitations(content Content) (json.RawMessage, bool) {
 }
 
 func isTranslatedSearch(content Content) bool {
+	if content.Kind != ContentServerTool {
+		return false
+	}
 	var block struct {
 		ID        string `json:"id"`
 		ToolUseID string `json:"tool_use_id"`

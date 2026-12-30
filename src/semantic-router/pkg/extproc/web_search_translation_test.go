@@ -242,7 +242,7 @@ func TestMessagesClientReplaysTranslatedSearchHistory(t *testing.T) {
 	for _, backend := range []struct{ rung, model, tools, turns, answer string }{
 		{
 			"SEARCHGPT", "search-gpt", searchTool, "input",
-			`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + searchAnswerText + `","annotations":[]}]}`,
+			`{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"` + searchAnswerText + `","annotations":[]}]}`,
 		},
 		{"SEARCHCLAUDE", "search-claude", searchTool, "messages", `{"role":"assistant","content":[{"type":"text","text":"` + searchAnswerText + `"}]}`},
 		{"CHATONLY", "chat-only", "", "messages", `{"role":"assistant","content":"` + searchAnswerText + `"}`},
@@ -285,7 +285,7 @@ func TestMessagesClientReplaysTranslatedSearchAfterAnthropicsOwn(t *testing.T) {
 	own := `[` + serverToolCall + `,` + serverToolResult + `,` + serverToolCited + `]`
 	unread := "server tool calls, results and citations left out for a backend that cannot read them"
 	responsesText := func(text string) string {
-		return `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + text + `","annotations":[]}]}`
+		return `{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"` + text + `","annotations":[]}]}`
 	}
 	for _, backend := range []struct {
 		rung, model, turns, ownTurn, translatedTurn string

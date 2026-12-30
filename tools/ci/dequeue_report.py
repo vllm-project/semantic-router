@@ -34,15 +34,21 @@ MAX_LISTED_COMMITS = 5
 # Reason codes this script reports. PULL_REQUEST_UPDATED (the Author pushed) is
 # left out. A code alone does not say what went wrong, so the comment links to
 # Mergify's own explanation and names #5661 only when that explanation says the
-# required PR Gate check was not received.
+# required PR Gate check was not received. After the ruleset switch (#7538,
+# #9969) the required checks are PR Qualification and CI Execution, and
+# Mergify names whichever one GitHub did not receive.
 REPORTABLE = {"INCOMPATIBILITY_WITH_BRANCH_PROTECTIONS"}
+REQUIRED_CHECKS = ("PR Gate", "PR Qualification", "CI Execution")
 GATE_NOT_RECEIVED = re.compile(
-    r"required status check `PR Gate` has not been received", re.I
+    r"required status check `("
+    + "|".join(map(re.escape, REQUIRED_CHECKS))
+    + r")` has not been received",
+    re.I,
 )
 MERGIFY_LINK_PREFIX = "https://github.com/"
 NEXT_STEP = {
     stale_base.STALE: (
-        "Update the branch so PR Gate reruns, or post Local evidence for the "
+        "Update the branch so CI reruns, or post Local evidence for the "
         "pull request merged onto current `main`, before merging it."
     ),
 }
@@ -91,9 +97,18 @@ def decide(event: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     return "report", payload
 
 
+def missing_check(comment_body: str) -> str | None:
+    """The required check Mergify's own explanation says was not received."""
+    match = GATE_NOT_RECEIVED.search(comment_body or "")
+    if not match:
+        return None
+    # Name it as the ruleset does, whatever case Mergify wrote it in.
+    return next(name for name in REQUIRED_CHECKS if name.lower() == match[1].lower())
+
+
 def gate_not_received(comment_body: str) -> bool:
-    """Whether Mergify's own explanation confirms the PR Gate check was missing."""
-    return bool(GATE_NOT_RECEIVED.search(comment_body or ""))
+    """Whether Mergify's own explanation confirms a required check was missing."""
+    return missing_check(comment_body) is not None
 
 
 def build_comment(
@@ -102,6 +117,7 @@ def build_comment(
     verdict: stale_base.Verdict | None,
     mergify_url: str | None = None,
     gate_missing: bool = False,
+    missing: str = "PR Gate",
 ) -> str:
     lines = [f"This pull request left the merge queue (`{code}`)."]
     if mergify_url and mergify_url.startswith(MERGIFY_LINK_PREFIX):
@@ -109,7 +125,7 @@ def build_comment(
     if gate_missing:
         lines.append(
             "Mergify's explanation says GitHub did not receive the required "
-            "`PR Gate` check for the final merge (#5661), and requeueing as it is "
+            f"`{missing}` check for the final merge (#5661), and requeueing as it is "
             "runs into the same refusal."
         )
     else:
@@ -177,12 +193,37 @@ def post_comment(repo: str, number: int, body: str) -> None:
     )
 
 
+def _write_github_output(path: Path | None, needs_report: bool) -> None:
+    """Record whether the workflow needs full checkout, Go setup and Stale Base."""
+    if path is None:
+        return
+    value = "true" if needs_report else "false"
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f"needs_report={value}\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event", required=True, type=Path)
     parser.add_argument("--repo", required=True)
     parser.add_argument(
         "--post", action="store_true", help="write the comment and status"
+    )
+    parser.add_argument(
+        "--triage",
+        action="store_true",
+        help="only decide whether Stale Base and reporting are needed",
+    )
+    parser.add_argument(
+        "--github-output",
+        type=Path,
+        default=None,
+        help="file to append needs_report=true|false for GitHub Actions",
+    )
+    parser.add_argument(
+        "--skip-duplicate-check",
+        action="store_true",
+        help="skip the existing-comments check already performed by --triage",
     )
     args = parser.parse_args(argv)
 
@@ -202,18 +243,25 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     if decision != "report" or payload is None:
+        _write_github_output(args.github_output, False)
         return 0
     if not args.post:
         print("reporting is off; nothing written")
+        _write_github_output(args.github_output, False)
         return 0
 
     number = event["issue"]["number"]
     left_at = payload["left_at"]
-    existing = stale_base.gh_pages(
-        f"repos/{args.repo}/issues/{number}/comments?per_page=100"
-    )
-    if already_reported(existing, left_at):
-        print("already reported for this left_at; nothing written")
+    if not args.skip_duplicate_check:
+        existing = stale_base.gh_pages(
+            f"repos/{args.repo}/issues/{number}/comments?per_page=100"
+        )
+        if already_reported(existing, left_at):
+            print("already reported for this left_at; nothing written")
+            _write_github_output(args.github_output, False)
+            return 0
+    if args.triage:
+        _write_github_output(args.github_output, True)
         return 0
     verdict = None
     # An error that is not a failed read, raised again once the comment is
@@ -242,6 +290,7 @@ def main(argv: list[str] | None = None) -> int:
             head,
             "result",
         )
+    missing = missing_check(comment.get("body", ""))
     post_comment(
         args.repo,
         number,
@@ -250,7 +299,8 @@ def main(argv: list[str] | None = None) -> int:
             left_at,
             verdict,
             mergify_url=comment.get("html_url"),
-            gate_missing=gate_not_received(comment.get("body", "")),
+            gate_missing=missing is not None,
+            missing=missing or "PR Gate",
         ),
     )
     print("comment posted")

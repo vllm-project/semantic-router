@@ -35,3 +35,13 @@ recipes:
             type: exists
             source:
               type: repeated_instruction
+        # A loop or a schedule sends one instruction again and again; a user
+        # who is not satisfied seldom does.
+        - name: looped_instruction
+          description: The same instruction for the third time in a row or later.
+          feature:
+            type: count
+            source:
+              type: repeated_instruction
+          predicate:
+            gte: 2
