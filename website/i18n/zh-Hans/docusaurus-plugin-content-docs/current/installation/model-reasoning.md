@@ -126,7 +126,7 @@ entrypoints:
 
 - **哪些算设置了 effort。** Chat 的 `reasoning_effort` 或 `chat_template_kwargs.reasoning_effort`、Responses 的 `reasoning.effort`、Messages 的 `output_config.effort`、思考预算（Messages 的 `thinking.budget_tokens`、Chat 的 `reasoning_budget_tokens`），或关闭思考（Messages 的 `thinking.type: disabled`）。
 - **`always`（默认）。** 每个请求都使用决策的推理设置，客户端的 effort 被替换。
-- **`when_client_unset`。** 客户端设置了 effort 的请求带着客户端发来的推理设置到达模型，其他请求使用决策的设置。回退候选遵循同样的规则。客户端的 effort 为 `none` 时关闭思考，在 Messages 模型上也是如此（`thinking.type: disabled`）。由于 effort 属于客户端，阶梯移动会换到下一个模型，而不会移到同一模型的另一个 effort，那样发出的请求并无不同；`never` 下同样如此。
+- **`when_client_unset`。** 客户端设置了 effort 的请求带着客户端发来的推理设置到达模型，其他请求使用决策的设置。回退候选遵循同样的规则。客户端的 effort 为 `none` 时，如果模型的推理家族有关闭开关，就用该开关关闭思考：GLM 使用 `enable_thinking: false`，Claude 使用 `thinking.type: disabled`。这类模型可能接受 effort `none`，却照样思考。由于 effort 属于客户端，阶梯移动会换到下一个模型，而不会移到同一模型的另一个 effort，那样发出的请求并无不同。以上在 `never` 下同样适用。
 - **`never`。** 每个请求都带着客户端发来的推理设置到达模型，与没有推理家族的模型一样：不使用决策的推理设置，不按家族级别截断，越过阶梯两端也不调整 effort。需要保持现有透传行为的路由，可以与使用推理家族的其他路由共用同一批模型。
 - **入口的策略**对发往其模型名称的请求替换 `providers.defaults` 中的策略。
 - **调用多个模型的决策。** Fusion 或 ReMoM 等决策的每次调用都遵循同一策略。这些调用是 Chat Completions 调用，因此 Messages 客户端的相应设置会先被翻译：`thinking.type: disabled` 变为 effort `none`，`adaptive` 则由模型自行决定。
@@ -147,11 +147,11 @@ providers:
 ```
 
 - **其他任何 effort** 都会改为最近的一级，上下同样近时取较高的一级，无论由谁请求：此处 `medium` 以 `high` 发送，DeepSeek 自己的 API 也是这样处理，`xhigh` 以 `max` 发送。只有 `none` 本身会关闭思考。
-- **未列出的 `none`** 改为最低的 effort。拒绝它的后端，其模型总会思考；不带 effort 时，模型会按默认级别思考。
+- **未列出的 `none`** 改为最低的 effort，除非模型的推理家族有关闭开关。拒绝它的后端，其模型总会思考；不带 effort 时，模型会按默认级别思考。
 - **Messages 客户端的 `thinking.type: disabled`** 会以 `none` 发给推理家族没有关闭开关或没有家族的模型。没有这个列表时，Router 会拒绝这样的请求。
 - **有推理家族时，** 列表会收窄它。家族的级别是对模型有区别的那些 effort。决策只能请求同时在两者中的 effort，Router 在加载配置时检查这一点。
 
-Messages 后端不需要为此列出：Claude 收到 `minimal` 时按 `low` 处理；收到 `none` 时，如果其家族说明可以关闭思考则关闭，否则使用 `low`。
+Messages 后端不需要为 effort 列出：Claude 收到 `minimal` 时按 `low` 处理。收到 `none` 时，如果其家族说明可以关闭思考，或者没有家族而列表包含 `none`，则关闭思考，否则使用 `low`。
 
 ## 先提高 effort，再换模型 {#raise-the-effort-before-the-model}
 

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // chatOptionalString keeps a continuity field absent, null, or a string on
@@ -22,7 +23,7 @@ func (value chatOptionalString) MarshalJSON() ([]byte, error) {
 
 func (value *chatOptionalString) UnmarshalJSON(body []byte) error {
 	var decoded *string
-	if err := json.Unmarshal(body, &decoded); err != nil {
+	if err := wirejson.Unmarshal(body, &decoded); err != nil {
 		return err
 	}
 	*value = chatOptionalString{Present: true, Null: decoded == nil}

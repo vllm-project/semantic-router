@@ -20,7 +20,7 @@ func TestSnapshotResponseObjectRequestLeadingInputInstructions(t *testing.T) {
 					Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Be brief."}},
 				}}}
 
-				items, instructions, hasTopLevel := snapshotResponseObjectRequest(source, request)
+				items, instructions, hasTopLevel := snapshotResponseObjectRequest(source, request, true)
 
 				require.Empty(t, instructions)
 				require.False(t, hasTopLevel)
