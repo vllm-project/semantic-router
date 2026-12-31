@@ -19,6 +19,7 @@ TOOL_CALL = {
 # Synthetic Claude tool turn. Messages carries the ordered payloads but
 # cannot echo OpenRouter's optional id and index.
 CLAUDE_MODEL = "mock/openrouter-claude"
+CLAUDE_FOLLOW_UP_MESSAGE_COUNT = 3
 CLAUDE_CALL = {**TOOL_CALL, "id": "toolu_fixture"}
 CLAUDE_DETAILS = [
     {
@@ -138,7 +139,7 @@ def reasoning_turn(req: ChatRequest) -> bool:
 def reasoning_follow_up_valid(req: ChatRequest) -> bool:
     if req.model == CLAUDE_MODEL:
         return (
-            len(req.messages) == 3
+            len(req.messages) == CLAUDE_FOLLOW_UP_MESSAGE_COUNT
             and req.messages[1].role == "assistant"
             and getattr(req.messages[1], "reasoning_details", None) == CLAUDE_DETAILS
             and req.messages[1].tool_calls == [CLAUDE_CALL]
