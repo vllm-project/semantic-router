@@ -52,6 +52,7 @@ type modelRuntimeEngineArgs struct {
 	BatchWindowMS       float64 `json:"batch_window_ms"`
 	Dtype               string  `json:"dtype"`
 	EnableSharedContext bool    `json:"enable_shared_context"`
+	BatchInvariant      bool    `json:"batch_invariant"`
 }
 
 type modelRuntimeHead struct {
@@ -97,6 +98,7 @@ func modelRuntimeInventory(statuses []modelservice.DeploymentStatus) modelRuntim
 				deployment.EngineArgs = &modelRuntimeEngineArgs{
 					MaxNumSeqs: args.MaxNumSeqs, MaxNumBatchedTokens: args.MaxNumBatchedTokens, BatchWindowMS: args.BatchWindowMS,
 					Dtype: args.Dtype, EnableSharedContext: args.EnableSharedContext,
+					BatchInvariant: args.BatchInvariant,
 				}
 			}
 			for _, head := range card.Heads {
