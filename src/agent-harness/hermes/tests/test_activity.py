@@ -110,6 +110,43 @@ class ActivityTest(unittest.TestCase):
                 self.assertTrue(row.endswith("| " + expected), row)
                 self.assertNotRegex(row, "sensitive|private")
 
+    def test_reasons_are_per_child_and_never_expose_free_text(self):
+        for fields, reason in (
+            (
+                {"truncated": True, "exit_reason": "max_iterations"},
+                "iteration limit reached",
+            ),
+            ({"exit_reason": "timeout"}, "timed out"),
+            ({"status": "interrupted"}, "interrupted"),
+            ({"truncated": True, "exit_reason": "private"}, "truncated"),
+            ({"status": "error", "error": "private"}, "error"),
+            ({"status": "failed", "exit_reason": ["private"]}, "failed"),
+        ):
+            with self.subTest(fields=fields):
+                self.report(
+                    {
+                        **result(0, "a"),
+                        "status": "completed",
+                        "exit_reason": "completed",
+                    },
+                    {**result(1, "b"), "status": "completed", **fields},
+                )
+                for details in (True, False):
+                    view = self.activity.report("parent", details=details)
+                    self.assertNotRegex(view, "private|sensitive")
+                    rows = [line for line in view.splitlines() if line.startswith("#")]
+                    self.assertNotIn(reason, rows[0])
+                    self.assertIn(reason, rows[1])
+                    self.assertIn("incomplete", rows[1])
+                self.assertIn("1/2 completed", view)
+                self.assertIn("partial", view)
+
+    def test_missing_evidence_never_implies_a_reason_or_recovery_action(self):
+        self.report({**result(0, "a"), "exit_reason": "private"})
+        view = self.activity.report("parent", details=False)
+        self.assertIn("completion unknown", view)
+        self.assertNotRegex(view, "private|partial|iteration|timed out")
+
     def test_concurrent_siblings_keep_their_own_completion_in_either_order(self):
         self.dispatch("b", "a")
         barrier = Barrier(2, timeout=5)

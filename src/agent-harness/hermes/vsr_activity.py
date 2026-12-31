@@ -6,22 +6,25 @@ from dataclasses import dataclass, field
 from threading import Lock
 
 _MAX_PARENTS = 32
+_MAX_TURNS = 2  # The original turn and one Hermes schema retry.
 _UNKNOWN = "completion unknown"
 _UNFINISHED = ("failed", "interrupted", "blocked", "stalled", "timeout", "error")
 
 
 def _receipt_outcome(entry):
     # A budget-exhausted child with a nonempty summary also has status=completed.
+    # Translate only known values. The error and summary can contain private text.
     status, reason = entry.get("status"), entry.get("exit_reason")
-    if (
-        entry.get("truncated") is True
-        or reason in ("max_iterations", "interrupted", "error", "timeout")
-        or status in _UNFINISHED
-    ):
-        return "incomplete"
+    if reason == "max_iterations":
+        return "incomplete", "iteration limit reached"
+    for value in (reason, status):
+        if value in _UNFINISHED:
+            return "incomplete", "timed out" if value == "timeout" else value
+    if entry.get("truncated") is True:
+        return "incomplete", "truncated"
     if status == reason == "completed":
-        return "completed"
-    return _UNKNOWN
+        return "completed", ""
+    return _UNKNOWN, ""
 
 
 @dataclass
@@ -56,7 +59,7 @@ class _Completion:
             result = "completed"
         # Hermes can run one schema retry. Keep the turns separate even if
         # their callbacks overlap, without retaining an unbounded history.
-        if turn not in self.endings and len(self.endings) >= 2:
+        if turn not in self.endings and len(self.endings) >= _MAX_TURNS:
             return
         if self.endings.setdefault(turn, result) != result:
             self.endings[turn] = _UNKNOWN
@@ -81,6 +84,7 @@ class _Completion:
 class _Row:
     brief: str
     details: str
+    outcome: str
 
 
 @dataclass(frozen=True)
@@ -108,7 +112,11 @@ class _Child:
         # within that child by the Hermes timestamp, never by callback order.
         if self.completion.previous_turns and turn_id in self.completion.previous_turns:
             return
-        if started_at is not None and turn_id and len(self.completion.timed_turns) < 2:
+        if (
+            started_at is not None
+            and turn_id
+            and len(self.completion.timed_turns) < _MAX_TURNS
+        ):
             self.completion.timed_turns.add(turn_id)
         if started_at is not None and self.last_request is not None:
             if started_at < self.last_request:
@@ -242,7 +250,7 @@ class Activity:
         if type(index) is not int or index < 0:
             index = "?"
         if route.get("refused") is True:
-            return _Row(f"#{index} refused", f"#{index} refused")
+            return _Row(f"#{index} refused", f"#{index} refused", "refused")
         child = self._child(parent, entry.get("subagent_id"))
         skills = child.summary() if child else "skills unknown"
         label = route.get("label") or "unknown"
@@ -253,7 +261,8 @@ class Activity:
         fallback = route.get("fallback_activated") is True
         if fallback:
             actual += " [Hermes fallback]"
-        outcome = _receipt_outcome(entry)
+        outcome, reason = _receipt_outcome(entry)
+        note = f" | {reason}" if reason else ""
         # Only collapse an exact match. A fallback can even use the same model ID.
         brief = f"{label} | Hermes {actual}"
         if (
@@ -263,8 +272,9 @@ class Activity:
         ):
             brief = label + suffix
         return _Row(
-            f"#{index} {outcome} | {brief}",
-            f"#{index} {label} | Hermes {actual} | {skills} | {outcome}",
+            f"#{index} {outcome} | {brief}{note}",
+            f"#{index} {label} | Hermes {actual} | {skills}{note} | {outcome}",
+            outcome,
         )
 
     def finish(self, parent, data):
@@ -299,9 +309,14 @@ class Activity:
             if isinstance(last, tuple):
                 if details:
                     return "\n".join(row.details for row in last)
-                return "Latest delegation | /vsr details\n" + "\n".join(
-                    row.brief for row in last
-                )
+                completed = sum(row.outcome == "completed" for row in last)
+                lines = [
+                    f"Latest delegation | {completed}/{len(last)} completed | /vsr details"
+                ]
+                lines.extend(row.brief for row in last)
+                if any(row.outcome == "incomplete" for row in last):
+                    lines.append("Check partial results before relying on the summary.")
+                return "\n".join(lines)
             lines = ["Background delegation | intent and fallback unknown"]
             if not details:
                 lines[0] += " | /vsr details"

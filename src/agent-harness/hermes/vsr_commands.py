@@ -5,6 +5,21 @@ from collections.abc import Mapping
 from .vsr_routing import DEFAULT_CONFIDENCE, DEFAULT_TIER, decide, validate
 
 _PROBE = "Read the HTTP port from config.yaml"
+# Advisory only. Hermes v1.1.2 checks the selected route, and newer versions
+# can add levels without requiring the plugin to change its routing policy.
+_KNOWN_EFFORTS = {
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "persistent",
+    "none",
+    "false",
+    "disabled",
+}
 _FIRST_RUN = (
     "No vSR delegation to show for this session.\n"
     "/vsr status   Check saved settings locally.\n"
@@ -32,9 +47,20 @@ def _route(tier, settings):
     parts = [f"{tier} -> {spec['model']}"]
     if provider := spec.get("provider"):
         parts.append(f"provider: {provider}")
-    if effort := spec.get("reasoning_effort"):
+    effort = spec.get("reasoning_effort")
+    if effort and effort.lower() in _KNOWN_EFFORTS:
         parts.append(f"effort: {effort}")
     return " | ".join(parts)
+
+
+def _effort_warnings(settings):
+    for tier in ("light", "strong"):
+        effort = settings[tier].get("reasoning_effort")
+        if effort and effort.lower() not in _KNOWN_EFFORTS:
+            yield (
+                f"Check {tier}.reasoning_effort. Hermes may reject this route. "
+                "Omit it to use the inherited setting."
+            )
 
 
 def _status(settings):
@@ -78,24 +104,20 @@ def _preview(goal, settings):
 def _diagnose(settings, active):
     if not active:
         validate(settings)
-        return ["Decision: skipped while vSR is inactive."]
+        return ["Decision: skipped while vSR is inactive."], False
     decision = decide(_PROBE, settings)
     if decision.choice is None:
         return [
             f"Decision: failed ({decision.reason}) | default: {decision.tier}",
             "Check the runtime's /health and delegation.backends.vsr.endpoint.",
-        ]
+        ], False
     note = " (low confidence, using default)" if decision.reason else ""
-    tier = decision.tier
-    return [f"Decision: OK{note} | {tier} -> {settings[tier]['model']}"]
+    return [f"Decision: OK{note} | probe route: {decision.tier}"], True
 
 
 def _generation(outcome):
     if not outcome:
-        return [
-            "Generation: not observed in this chat. Try a short message.",
-            "Missing credentials? Run hermes -p <profile> model in your shell.",
-        ]
+        return ["Generation: not observed in this chat yet."]
     lines = [f"Generation: {outcome} (last observed request in this chat)"]
     if outcome in ("HTTP 401", "HTTP 403"):
         lines.append(
@@ -121,6 +143,8 @@ def run_command(ctx, raw_args, activity):
         # Hermes may raise a parser-specific error containing a config excerpt.
         return "Cannot read this profile's config.yaml. Run hermes config check."
 
+    probe_ok = False
+    warnings = []
     if doctor:
         lines = ["vSR doctor | fixed decision probe, no generation request"]
     else:
@@ -146,15 +170,23 @@ def run_command(ctx, raw_args, activity):
     else:
         try:
             if doctor:
-                lines.extend(_diagnose(settings, backend == "vsr"))
+                diagnosis, probe_ok = _diagnose(settings, backend == "vsr")
+                lines.extend(diagnosis)
+                lines.extend(_route(tier, settings) for tier in ("light", "strong"))
             else:
                 lines.extend(
                     _status(settings) if status else _preview(args[1], settings)
                 )
+            warnings = list(_effort_warnings(settings))
+            lines.extend(warnings)
         except ValueError as exc:
             lines.append(f"Check delegation.backends.vsr in config.yaml: {exc}")
     if doctor:
-        lines.extend(_generation(activity.generation(ctx.session_id)))
+        generation = activity.generation(ctx.session_id)
+        lines.extend(_generation(generation))
+        lines.append("Child model access is not tested by doctor.")
+        if probe_ok and not warnings and generation in (None, "response observed"):
+            lines.append(f"Next: /vsr preview {_PROBE}")
     if backend != "vsr":
         lines.append(
             "To route new children, set delegation.backend to vsr and start a new chat."

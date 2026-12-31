@@ -5,126 +5,170 @@ this plugin asks a System One model how difficult each new child's goal is.
 A lookup and a cross-file investigation in the same batch can go to different
 models. Each child keeps its route through its tool calls.
 
-To try this with a local recording provider and no model account, start with
-the [CLI smoke test](DEVELOPMENT.md#run-real-hermes).
+Tested with [Hermes Agent v1.1.2](https://github.com/NousResearch/hermes-agent/tree/d8778557d325ba4ad5c7da02ec9717c7e7b72e66)
+on Linux. Run the shell commands from a trusted Semantic Router checkout
+that contains this plugin. Use Linux or WSL with Git, Python 3.10+ and
+`hermes` on your PATH.
+
+## Quick demo
+
+No API key or model download required. To use your own models instead,
+[skip to installation](#install).
+
+```sh
+python3 -I src/agent-harness/hermes/examples/try_vsr.py
+```
+
+In the new Hermes chat, enter these lines **one at a time**.
+
+```text
+/vsr doctor
+/vsr preview Read the HTTP port from config.yaml
+demo
+```
+
+Wait for the reply, then enter `/vsr`. Expect **1/2 completed**. The
+lookup reads port 8801. The audit deliberately runs out of iterations.
+Try `/vsr details` to see the skill loads, then `/exit` to remove the
+temporary home. Your usual profile stays untouched.
+
+Hermes runs the delegation, skill calls and iteration limit. A loopback
+server scripts the routing decisions and model replies. Other preview goals
+exercise the low-confidence default. Use sample text only.
 
 ## Install
 
-Tested on Linux with [Hermes Agent v1.1.2](https://github.com/NousResearch/hermes-agent/tree/d8778557d325ba4ad5c7da02ec9717c7e7b72e66).
-This plugin uses the Hermes Python SDK and the standard library. You need
-two separate services. A local decision model selects the route. Your
-Hermes profile supplies the models that answer the parent and child tasks.
+### 1. Create a trial profile
 
-For a new profile, run `hermes -p <profile> model` in your shell. Choose a
-tool-capable parent, the right provider region and credentials for **that
-profile**. Test a short message in a new chat. This can use provider quota.
-With StepFun Step Plan, for example, use `step-5` for the parent and strong
-route and `step-3.7-flash` for the light route. Leave keys out of vSR settings.
-If the gateway says it has no usable credentials, reopen the picker for that
-profile. A key available only to the shell may be missing in the gateway.
+Use a new profile name. Stop if `vsr-trial` already exists. This walkthrough
+assumes the standard Hermes home. Check the printed config path before
+editing or backing up the file.
 
-1. Start the decision runtime in a separate terminal. Wait for `GET /health`
-   to return 200 before trying delegation. The first start may download weights.
+```sh
+hermes profile create vsr-trial --no-alias --no-credentials --no-skills
+hermes -p vsr-trial model
+hermes -p vsr-trial config path
+```
 
-   ```sh
-   vllm-srun serve vllm-sr/vela3.1-pico-150m --device cpu --threads 2 \
-     --host 127.0.0.1 --port 8100
-   ```
+Choose a tool-capable parent and save credentials in this profile. For the
+example below, choose **StepFun Step Plan**, the region for your account
+(China in our trial), then `step-5`. A shell-only key may be missing in the
+gateway. If you use a different provider, replace both child model IDs below.
 
-2. From the root of a trusted checkout, validate the plugin and link it into
-   the profile. The link points to live Python code. Keep this checkout in
-   place. If the destination already exists, inspect it before proceeding.
+### 2. Install and enable the plugin
 
-   ```sh
-   plugin="$PWD/src/agent-harness/hermes"
-   home="${HERMES_HOME:-$HOME/.hermes}"
-   # For a named profile, use its directory instead, e.g.:
-   # home="$HOME/.hermes/profiles/vsr-trial"
-   hermes plugins validate "$plugin" --require-sdk
-   mkdir -p "$home/plugins"
-   ln -sT "$plugin" "$home/plugins/vsr"
-   ```
+This installs the committed plugin from your local checkout. Review the
+commit first. Changes in the working tree are ignored.
 
-3. Merge these settings into that profile's `config.yaml`. Preserve other
-   enabled plugins and save the old `delegation.backend` for rollback. Replace
-   the two example model IDs with models your Hermes provider serves. Omit
-   `reasoning_effort` for models without effort control.
+```sh
+profile="$HOME/.hermes/profiles/vsr-trial"
+test -f "$profile/config.yaml" && test ! -e "$profile/before-vsr.yaml" &&
+  cp -n "$profile/config.yaml" "$profile/before-vsr.yaml"
+```
 
-   ```yaml
-   plugins:
-     enabled: [vsr]
-   delegation:
-     backend: vsr
-     backends:
-       vsr:
-         endpoint: http://127.0.0.1:8100/v1/decisions
-         timeout_seconds: 2
-         min_confidence: 0.5
-         default: strong
-         light:
-           model: your-light-model
-           reasoning_effort: low
-         strong:
-           model: your-strong-model
-           reasoning_effort: high
-   ```
+Continue only if the backup succeeded.
 
-   Each route can also name a `provider` already configured in Hermes.
-   Hermes resolves credentials and controls any provider fallback. For a
-   runtime serving multiple decision models, set `decision_model` beside
-   `endpoint` to the desired model ID. Use literal values in this block
-   for status, doctor and preview. The Hermes SDK exposes saved settings before
-   expanding environment variables.
+```sh
+source_url="$(python3 -I -c 'from pathlib import Path; print(Path.cwd().as_uri())')"
+hermes -p vsr-trial plugins install "$source_url#src/agent-harness/hermes" --ref "$(git rev-parse HEAD)" --no-enable
+hermes -p vsr-trial plugins enable vsr
+hermes -p vsr-trial plugins list --enabled --no-bundled --plain
+```
 
-   For a first trial, set `gateway_mode: inline` directly under `delegation`,
-   beside `backend`. The parent then waits for the batch and can summarize
-   it in the same turn. Save its old value for rollback. The plugin leaves
-   this choice to Hermes.
+Look for an `enabled` row with `vsr` and the pinned commit. The plugin uses
+only the Hermes SDK and Python standard library. Hermes may still download
+its own tools and resolve packages. If enablement fails, fix the reported
+dependency or connectivity problem and retry `plugins enable vsr` in this
+profile. An installed plugin can still be disabled. To try uncommitted
+changes, see [local development](DEVELOPMENT.md#use-a-local-checkout).
 
-4. Restart the serving Hermes process if necessary and open a **new chat**
-   with delegation enabled, e.g. `hermes -p vsr-trial chat --cli -t delegation`
-   for a profile called `vsr-trial`.
+### 3. Start the decision model
+
+In another terminal, use a separate virtual environment for Pico. Skip
+the installation commands if you already have `vllm-srun`. Install the
+[runtime](../../model-runtime/README.md) from this checkout.
+
+```sh
+python3 -m venv "$HOME/.venvs/vsr-pico"
+. "$HOME/.venvs/vsr-pico/bin/activate"
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install ./src/model-runtime
+vllm-srun serve vllm-sr/vela3.1-pico-150m --device cpu --threads 2 \
+  --host 127.0.0.1 --port 8100
+```
+
+The first launch can download weights. Leave this process running.
+In the original terminal, wait for `curl -fsS http://127.0.0.1:8100/health`
+to succeed.
+
+### 4. Configure delegation
+
+Merge this block into the trial profile's `config.yaml`. Keep any existing
+settings, including the `plugins` section written by Hermes. Never put API
+keys in this block.
+
+```yaml
+delegation:
+  backend: vsr
+  gateway_mode: inline
+  backends:
+    vsr:
+      endpoint: http://127.0.0.1:8100/v1/decisions
+      decision_model: vela3.1-pico-150m
+      timeout_seconds: 2
+      min_confidence: 0.5
+      default: strong
+      light:
+        model: step-3.7-flash
+      strong:
+        model: step-5
+```
+
+With `inline` the parent waits for both children and can summarize them
+in the same turn. Use literal values for slash commands. Hermes exposes
+saved settings before expanding environment variables. Each route may
+also set a configured `provider` and an optional `reasoning_effort`.
+Omit effort unless the model supports it. Hermes handles credentials
+and provider fallback.
 
 ## Try it in a chat
 
-Run `/vsr` for a quick introduction, then `/vsr status`. Check the saved
-backend, decision model, both child models, default route and confidence
-threshold. Status reads local settings and shows whether this chat has a
-delegation report. It makes no network calls. If you changed the backend,
-start a new chat. Hermes can keep the backend it selected when it built
-the current chat's tools.
+Start a **new** chat after changing the backend. Restart the serving
+Hermes process if necessary. This example needs just the delegation toolset.
 
-Run `/vsr doctor`. With a valid, selected vSR backend it sends a single
-fixed example to the decision service. If the decision fails, check
-`/health`, the endpoint and the decision model ID. Low confidence means
-the service answered but the default route won.
-
-The generation line shows the last model attempt observed in this chat.
-An HTTP 401 or 403 here points to provider credentials or model access.
-A missing key can stop Hermes before any attempt. In that case the line
-stays unobserved. Doctor sends no generation requests, reads no keys and
-cannot verify access to both child models. Preview these two goals next.
+```sh
+hermes -p vsr-trial chat --cli -t delegation
+```
 
 ```text
+/vsr
+/vsr status
+/vsr doctor
 /vsr preview Read the HTTP port from config.yaml
 /vsr preview Investigate why concurrent retries produce duplicate writes
 ```
 
-Preview sends each goal, the difficulty question and the optional decision
-model ID to the decision runtime. Keep sensitive text out of goals. Compare
-the model's choice and confidence with the route vSR would use. A confidence
-below `min_confidence` selects the default. If the runtime is unavailable,
-check `GET /health` and the configured `endpoint`, then preview again.
-Preview never calls a generation provider, starts a child or replaces the
-last delegation report.
+- `status` reads saved settings locally. Check for `Saved backend: vsr`
+  and both child models. An existing chat can keep its previous backend.
+- `doctor` sends one fixed goal to the active decision runtime. Expect
+  `Decision: OK`. On failure check `/health`, the endpoint and model ID.
+  `Generation: not observed` is normal before your first message. An
+  observed generation 401 or 403 points to provider access. If Hermes
+  reports missing credentials before a request, run
+  `hermes -p vsr-trial model` again. Doctor cannot test child model access.
+- `preview` shows the choice, confidence and effective route for one goal.
+  Neither doctor nor preview sends a generation request, starts a child
+  or replaces the last delegation report. Keep sensitive text out of goals.
 
-For a real batch, send this message in the same chat. This step can use
-provider quota.
+For a real batch, paste this message into the same chat. This uses provider
+quota.
 
-> Call delegate_task once with two children. Use the two goals verbatim. Goal 1 is "Read the HTTP port from config.yaml". Its context is "The entire config is http: {port: 8801}". Goal 2 is "Investigate why concurrent retries produce duplicate writes". Its context is "Two workers check for an existing key before inserting. The key has no uniqueness constraint." Use only the supplied context. Summarize both results and flag unfinished work.
+> Please call delegate_task once with two children. Use the following goals verbatim and put all inputs in context. First goal: "Read the HTTP port from config.yaml". Context: "The whole config is supplied inline: http: {port: 8801}. Read only this text." Second goal: "Investigate why concurrent retries produce duplicate writes". Context: "Two workers each check whether the key exists before inserting it. There is no uniqueness constraint. Explain the race using only this description." Use no other tools. Summarize both results and flag unfinished work.
 
-The parent decides whether to delegate and may rephrase the goals.
-Run `/vsr` in the same chat to [inspect the result](#read-a-delegation).
+Run `/vsr` after the parent replies. Compare the [reported routes](#read-a-delegation)
+with both previews. If there is no report, check that the parent actually
+called `delegate_task`. If the choices differ, check whether it reworded the
+goals or a fallback was used.
 
 ## Describe the work in the goal
 
@@ -140,8 +184,12 @@ the choices. It does not predict whether a child will solve the task.
 
 ### Try a recipe comparison
 
-In a Semantic Router checkout, ask Hermes to delegate two read-only tasks
-in one batch. Put the paths to the [MOBIUS-1 Flash recipe](../../../recipes/decision-models/vllm-sr/mobius-1-flash.yaml),
+The chat above has no file tools. Supply the relevant excerpts in context,
+or start a new chat from a trusted checkout with
+`hermes -p vsr-trial chat --cli -t delegation,file`. This toolset also
+allows writes and patches. Use a read-only checkout if needed.
+
+Ask for two read-only tasks in one batch. Put the paths to the [MOBIUS-1 Flash recipe](../../../recipes/decision-models/vllm-sr/mobius-1-flash.yaml),
 [Vela 3.1 Pico recipe](../../../recipes/decision-models/vllm-sr/vela3.1-pico-150m.yaml)
 and [MOBIUS runtime catalog](../../model-runtime/vllm_srun/registry/tables/mobius.py)
 in the children's context. Use these goals.
@@ -161,18 +209,22 @@ status. This example requires no MOBIUS deployment. Pico can route both goals.
 
 Run `/vsr` in the same session. When Hermes returns a foreground batch, each
 line starts with the task index and the outcome, followed by the route.
+The count includes only confirmed completions. Known reasons appear on
+unfinished rows. Unknown results carry no guessed reason.
 If the intended and reported models match, the model appears once.
 Run `/vsr details` for separate fields and skill counts.
 
 ```text
+Latest delegation | 1/2 completed | /vsr details
 #0 completed | light -> small (low)
-#1 incomplete | strong -> large (default, timeout) | Hermes backup (high) [Hermes fallback]
+#1 incomplete | strong -> large (default, timeout) | Hermes backup (high) [Hermes fallback] | iteration limit reached
+Check partial results before relying on the summary.
 ```
 
 In the second example, the decision request timed out, so vSR selected the
-configured default. Hermes then reported a provider fallback. In this
-example the backup child also ran out of turns. A decision timeout alone
-does not imply that the child failed.
+configured default. Hermes then reported a provider fallback. The backup child
+also ran out of turns. A decision timeout alone does not imply that
+the child failed.
 
 A background dispatch may return only child handles.
 In that case the view shows each child's last observed model and marks the
@@ -216,9 +268,20 @@ expires on process restart.
 
 ## Roll back
 
-Restore the previous `delegation.backend` (use `default` if it was unset)
-and restore or remove the trial’s `gateway_mode` before disabling the plugin.
-Remove only `vsr` from `plugins.enabled` and
-remove `delegation.backends.vsr` if no longer needed. Restart the serving
-process and start a fresh chat. You can now unlink the symlink you created
-at `$home/plugins/vsr` and stop a dedicated decision runtime.
+Exit the chat with `/exit`. In the same shell, disable and remove the
+installed plugin, then restore the backup made before the trial. Restore
+the whole file **only** for a disposable trial with no later edits.
+
+```sh
+profile="$HOME/.hermes/profiles/vsr-trial"
+hermes -p vsr-trial plugins disable vsr
+hermes -p vsr-trial plugins remove vsr
+cp "$profile/before-vsr.yaml" "$profile/config.yaml"
+hermes -p vsr-trial plugins list --no-bundled --plain
+```
+
+The list should no longer include `vsr`. If you kept other edits, skip
+`cp` and manually restore the previous
+`delegation.backend` and `gateway_mode`, and remove only the vSR settings
+you added. Start a fresh chat and stop the dedicated Pico server. The
+profile and its provider credentials remain available to Hermes.

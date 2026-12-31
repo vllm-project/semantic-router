@@ -79,10 +79,14 @@ class HermesCommandsTest(DecisionCase):
             "Saved backend: vsr",
             "Decision: OK",
             "light -> small",
+            "strong -> large",
             "Generation: not observed",
-            "hermes -p <profile> model",
+            "Child model access is not tested",
+            "Next: /vsr preview",
         ):
             self.assertIn(field, result)
+        self.assertNotIn("credentials", result)
+        self.assertNotIn("hermes -p", result)
         self.assertNotIn(self.config["endpoint"], result)
         self.assertNotIn("existing", result)
         self.assertEqual(self.command(), before)
@@ -98,7 +102,44 @@ class HermesCommandsTest(DecisionCase):
         self.assertIn("Saved backend: default", result)
         self.assertIn("skipped", result)
         self.assertIn("new chat", result)
+        self.assertNotIn("Next: /vsr preview", result)
         self.assertFalse(self.calls)
+
+    def test_effort_typo_warns_without_disabling_the_other_route(self):
+        self.config["strong"]["reasoning_effort"] = "hgih"
+        self.replies["lookup"] = 200, answer("light")
+        status = self.command("status")
+        self.assertFalse(self.calls)
+        for view in (
+            status,
+            self.probe((200, answer("light"))),
+            self.command("preview lookup"),
+        ):
+            self.assertIn("strong.reasoning_effort", view)
+            self.assertNotIn("hgih", view)
+            self.assertIn("light -> small", view)
+        self.assertEqual(len(self.calls), 2)
+        self.assertNotIn("Next: /vsr preview", self.probe((200, answer("strong"))))
+        self.config["light"]["reasoning_effort"] = "private"
+        problem = self.command("preview lookup")
+        self.assertIn("light.reasoning_effort", problem)
+        self.assertNotIn("private", problem)
+        del self.config["light"]["reasoning_effort"]
+        for effort in (
+            "minimal",
+            "low",
+            "medium",
+            "HIGH",
+            "none",
+            "xhigh",
+            "ultra",
+            "max",
+            "persistent",
+            "disabled",
+            "false",
+        ):
+            self.config["strong"]["reasoning_effort"] = effort
+            self.assertNotIn("strong.reasoning_effort", self.command("status"))
 
     def test_doctor_distinguishes_policy_fallback_from_decision_failure(self):
         low = self.probe((200, answer("light", 0.6)))
@@ -115,6 +156,8 @@ class HermesCommandsTest(DecisionCase):
             self.assertIn(reason, problem)
             self.assertIn("/health", problem)
             self.assertIn("Generation: not observed", problem)
+            self.assertNotIn("credentials", problem)
+            self.assertNotIn("Next: /vsr preview", problem)
             self.assertNotIn("private", problem)
         with patch("http.client.HTTPConnection.connect", side_effect=TimeoutError):
             self.assertIn("timeout", self.command("doctor"))
@@ -149,9 +192,14 @@ class HermesCommandsTest(DecisionCase):
             problem = check()
             self.assertIn(f"Generation: HTTP {code}", problem)
             self.assertIn("credentials", problem)
+            self.assertIn("hermes -p <profile> model", problem)
+            self.assertNotIn("Next: /vsr preview", problem)
             self.assertIn("Decision: OK", problem)
         fail(self.parent, 3, 503)
-        self.assertIn("Generation: HTTP 503", check())
+        failed = check()
+        self.assertIn("Generation: HTTP 503", failed)
+        self.assertNotIn("credentials", failed)
+        self.assertNotIn("Next: /vsr preview", failed)
         self.host.fire_hook(
             model.request.finished,
             {
@@ -384,12 +432,15 @@ class HermesHooksTest(unittest.TestCase):
         view = self.view()
         self.assertIn("#0 completed | light -> small (medium)", view)
         self.assertIn("#1 incomplete | strong -> large", view)
+        self.assertIn("iteration limit reached", view)
+        self.assertIn("1/3 completed", view)
         self.assertIn("#2 completion unknown | light -> small | Hermes unknown", view)
         self.assertNotIn("Hermes small", view)
         self.assertNotIn("skills unknown", view)
         self.assertIn("/vsr details", view)
         details = self.host.run_command("vsr", "details")
         self.assertIn("Hermes small (medium)", details)
+        self.assertIn("iteration limit reached", details)
         self.assertEqual(details.count("skills unknown"), 3)
         self.assertEqual(self.view(), view)
 

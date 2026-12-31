@@ -83,7 +83,9 @@ def model_failed(ctx, event):
     # Never read error text or request previews. Either can contain user data.
     code = event.status_code
     outcome = (
-        f"HTTP {code}" if type(code) is int and 100 <= code <= 599 else "request failed"
+        f"HTTP {code}"
+        if type(code) is int and code in range(100, 600)
+        else "request failed"
     )
     activity.attempt(event.session_id, event.started_at, outcome)
 

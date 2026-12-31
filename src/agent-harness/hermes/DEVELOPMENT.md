@@ -33,6 +33,41 @@ From the repository root, with Python 3.10 or newer, run the suite used by
 python3 -m unittest discover -s src/agent-harness/hermes/tests -v
 ```
 
+## Use a local checkout
+
+The [Quick demo](README.md#quick-demo) loads the current source directly.
+It creates sample skills in a temporary home, starts a loopback provider
+and runs the interactive Hermes CLI. Enter `demo` to exercise the real
+delegation tool and `skill_view`. The scripted parent checks both task
+receipts before reporting the completed lookup and the unfinished audit.
+Try `/vsr preview Check this` for the low-confidence default and confirm
+that `/vsr` still shows the original batch.
+
+To test uncommitted changes with real models, use a new trial profile
+and take the backup described in [Install](README.md#install). Instead
+of installing the committed version, link a trusted checkout. Stop if
+the destination exists.
+
+```sh
+plugin="$PWD/src/agent-harness/hermes"
+profile="$HOME/.hermes/profiles/vsr-trial"
+hermes -p vsr-trial plugins validate "$plugin" --require-sdk &&
+  mkdir -p "$profile/plugins" &&
+  ln -sT "$plugin" "$profile/plugins/vsr"
+```
+
+Add `vsr` to `plugins.enabled` in that profile's config, preserving other
+entries. Continue with the runtime and delegation settings in the README.
+The link loads live Python code. To roll back, exit the trial, restore
+the saved config, then unlink only the symlink you created.
+
+```sh
+link="$profile/plugins/vsr"
+if [ -L "$link" ] && [ "$(readlink "$link")" = "$plugin" ]; then
+  unlink "$link"
+fi
+```
+
 ## Run real Hermes
 
 Use [Hermes v1.1.2](https://github.com/NousResearch/hermes-agent/tree/d8778557d325ba4ad5c7da02ec9717c7e7b72e66)
@@ -177,7 +212,10 @@ Process restarts, missing IDs and late events can leave gaps.
 
 For a mixed batch, Hermes lists refused tasks separately. To check this in
 a disposable profile, set an invalid reasoning effort on the light route
-and keep the strong route valid. The lookup should appear as `#0 refused`
+and keep the strong route valid. Confirm that status, doctor and preview
+identify the affected setting without echoing its value. The advisory
+uses v1.1.2's known levels and leaves route validation to Hermes.
+The lookup should appear as `#0 refused`
 alongside the investigation's handle. Continue the stopped investigation
 and read a second skill. Counts carry over only when the parent, child
 session and subagent IDs still match uniquely. A repeated view of an
