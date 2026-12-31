@@ -474,7 +474,7 @@ func TestARefusedLooperCallReadsAsTheRefusal(t *testing.T) {
 
 // The Router's own answers report the budget too, after the failed calls'
 // reservations end: a chain whose candidates all failed, an answer it could
-// not read, and an upstream error it passes on.
+// not read, an upstream error it passes on, and the gateway's reply when nobody answers.
 func TestRouterAnswersReportTheBudgetAfterFailedCalls(t *testing.T) {
 	h := newSpendRoute(t, "    budgets: {currency: USD, run: {limit: 1}}")
 
@@ -486,6 +486,14 @@ func TestRouterAnswersReportTheBudgetAfterFailedCalls(t *testing.T) {
 	failed := h.chat("FAILONLY question", "error")
 	require.Equal(t, http.StatusServiceUnavailable, failed.Status, string(failed.Body))
 	require.Equal(t, "1.000000", failed.Header.Get(headers.VSRBudgetRemaining), "the failed call's reservation still counts")
+
+	plan, err := h.engine.Plan(t.Context(), &routing.Request{
+		Header: routing.Header{{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}, {Name: headers.AuthzUserID, Value: "u-local"}},
+		Body:   []byte(`{"model":"vllm-sr/auto","max_tokens":100,"messages":[{"role":"user","content":"FAILONLY question"}]}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "1.000000", plan.LocalReplyHeader().Get(headers.VSRBudgetRemaining), "nobody answered, and the reservation still counts")
+	plan.Finish(&routing.LocalReply{Status: http.StatusGatewayTimeout, Failure: "timeout"})
 
 	broken := h.chat("BROKEN question", "broken")
 	require.Equal(t, http.StatusBadGateway, broken.Status, string(broken.Body))

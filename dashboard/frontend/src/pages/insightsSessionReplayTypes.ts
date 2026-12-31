@@ -209,7 +209,7 @@ export type ReplayRecord = Omit<InsightsRecord, 'session_policy'> & {
     memory_status?: string
     memory_fail_open?: boolean
     stage_timings?: ReplayStageTimings
-    /** The recipe's decision-model rules the request did not ask, each with why: not_needed, tool_turn or no_input. */
+    /** The recipe's decision-model rules the request did not ask, each with why: not_needed, settled, tool_turn or no_input. */
     skipped_questions?: Record<string, string>
   }
 }

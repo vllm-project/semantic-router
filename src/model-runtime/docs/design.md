@@ -171,6 +171,7 @@ src/model-runtime/
                             #   whisper.py, clap.py, lora.py, tree.py
       onnxruntime/          # ONNX Runtime sessions, execution providers, graph outputs
       vllm/                 # vLLM pooling runner in process; gathered hidden states
+    vllm_plugin/            # the reverse: MOBIUS-1 Flash in a `vllm serve` process, loaded by vLLM
     accel/                  # cpu, cuda, rocm, xpu, mps; kernels.py
     testing/
       fixtures.py           # tiny random-weight packages through each family's writer, and a tiny tokenizer
@@ -417,7 +418,33 @@ would follow timing noise), but never more than one forward does in 0.3 s
 memory holds. It logs the chosen values and their source, and `engine_args`
 reports them.
 
-The batcher (`scheduler/batching.py`) plans the rows of every queued request
+Decision 3.0 vision models with per-question states can preserve the released
+image batches for online requests. For example, use this entry in the file
+passed to `vllm-srun serve --models models.yaml`.
+
+```yaml
+models:
+  - model: vllm-sr/d3-mini
+    max_num_seqs: 8
+    max_num_batched_tokens: 4096
+    options:
+      strict_image_batches: true
+```
+
+This family option defaults to false. With it enabled, each request with
+images and no video keeps its own forwards in question order, up to eight
+questions per forward. The vision tower reads one image set per row, so the
+feature cache distinguishes the number of copies. This can use more memory
+and reduce batching across requests. If any released forward exceeds the
+serving row limit or the effective padded token budget (including the media
+lane limit), the whole request returns HTTP 413 `request_too_large` before
+any forward runs. This also applies when the `batch_invariant` probe detects
+different answers across batch sizes and lowers the serving row limit to one.
+Text and video batching and the startup golden check
+remain unchanged. This controls batch shapes, with no guarantee of identical
+floating-point answers across devices or kernels.
+
+By default the batcher (`scheduler/batching.py`) plans the rows of every queued request
 together (`coalesced`), one lane at a time (`LoadedModel.lane`; Decision 3.0:
 text rows and rows that read media), with a token budget per lane
 (`coalesced_token_budget(lane)`). Padded forwards take rows longest first; a
@@ -1152,7 +1179,17 @@ different requests together instead, rows of one length class per forward,
 while a request's own calls stay apart, so a request alone still runs the
 released forwards. A CPU keeps the calls apart here too: it gains no
 throughput, and two long rows in one forward need their dense masks together
-in host memory. The padded
+in host memory. Each input's `cache_key` hashes its call's network and limits
+and every input of the call (their token IDs and readout positions), since a
+call's rows pad together: a request repeated whole, such as a guard state an
+agent's tool loop sends again at each step, is answered from the result
+cache. Adding or removing a question changes the key of every other question
+in its call, so those miss. The call is also each input's `cache_group`: if
+any of its inputs was evicted, the whole call runs again, with the same
+padding; if that run expires, the inputs still cached keep their cached
+results. A request over the scheduler's batch limits
+(`max_num_batched_tokens`, `max_num_seqs`) can still split differently when
+only some of its calls run again. The padded
 layout passes the modeling code's additive float masks, so the forwards are
 bit-identical to the package's on a CPU ([record](records/vela3-parity.md)).
 The CPU never holds those masks at `[rows, 1, width, width]`: global layers
@@ -1209,9 +1246,11 @@ rows and `base(x)` itself on the others, so a forward with every adapter off
 is the base's. Fused layers call each gated Linear, so they keep the gate. Its
 graphs are captured per adapter and number of its rows (every adapter off
 included) and read the gated rows from device buffers each replay rewrites;
-d3-turbo's branched forwards, which run with every adapter off, replay their own.
-On a noncausal base (d3-lite, -mini and -flash), a span pass is a forward of the
-base's own layout, so its windows replay these graphs too.
+d3-turbo's branched forwards, which run with every adapter off, replay their own,
+and so do its noncausal forwards (vela3-turbo's replay rows and span windows),
+under the noncausal masks. On a noncausal base (d3-lite, -mini and -flash), a
+span pass is a forward of the base's own layout, so its windows replay these
+graphs too.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |
@@ -1515,7 +1554,13 @@ for the BF16-stored Linear weights of a `bf16_resident` family) plus a 2 GiB
 activation reserve, matched to the peaks in
 [the Decision 3.0 device memory record](records/decision3-device-memory.md) and
 [the BF16-resident one](records/bf16-resident-device-memory.md);
-`--memory-budget` caps it per model. A refusal names, per device, what the
+`--memory-budget` caps it per model. A decoder that a CPU computes in FP32, but
+whose FP32 weights exceed the memory the host (or its container) has available
+or the budget, keeps its BF16-stored Linear weights in BF16 and widens each for
+its product (`accel/widened_linear.py`,
+[record](records/cpu-bf16-held-fp32.md)): the same answers bit for bit in about
+two thirds of the memory, and a little slower. Its receipt says so
+(`linear_weights`). A refusal names, per device, what the
 model needs and how much is free; on a host with a GPU the GPU's reasons come
 first and the CPU's last. A model names the device capabilities it requires per
 accelerator (`ModelSpec.requires`; a backbone architecture declares its own
@@ -1570,9 +1615,12 @@ on a device cannot be interrupted, so on SIGTERM the server waits
 `--shutdown-grace-seconds` (8 s) for the requests and forwards in flight, then
 exits with status 4, logging each forward it abandoned. A model that fails
 to load releases its worker and device memory. A package or golden-answer
-failure, or a `--max-model-len` above the package's limit, is final; any
-other load failure (no device with enough free memory,
-a download, a busy device) is retried `--load-attempts` times in all (5),
+failure, a `--max-model-len` above the package's limit, a wrong `--device`
+name, an index its accelerator does not have, or a `cuda` device where CUDA is
+not available (PyTorch keeps its first CUDA device count until the process
+exits), is final; any other load failure (another accelerator that is not
+available, no device with enough free memory, a download, a busy
+device) is retried `--load-attempts` times in all (5),
 after `--load-retry-seconds` (5 s) doubling up to 300 s, while the model
 reports `loading` with the reason. An attempt, like the first load, reads the
 weights before it takes the device (`Engine.read`, section 5.2), so the other

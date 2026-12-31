@@ -16,14 +16,17 @@ func cacheTestRate(v float64) *float64 { return &v }
 // near at 90% of it and pricier above it, each with a cache read and write rate.
 func testCacheRates() map[string]modelpricing.Rates {
 	return map[string]modelpricing.Rates{
-		"premium": {Currency: "USD", PromptPer1M: 3, CachedInputPer1M: 0.3, CacheWritePer1M: cacheTestRate(3.75), CompletionPer1M: 15},
-		"cheap":   {Currency: "USD", PromptPer1M: 1, CachedInputPer1M: 0.1, CacheWritePer1M: cacheTestRate(1.25), CompletionPer1M: 5},
-		"near":    {Currency: "USD", PromptPer1M: 2.7, CachedInputPer1M: 0.27, CacheWritePer1M: cacheTestRate(3.375), CompletionPer1M: 13.5},
-		"pricier": {Currency: "USD", PromptPer1M: 5, CachedInputPer1M: 0.5, CacheWritePer1M: cacheTestRate(6.25), CompletionPer1M: 25},
+		"premium": {Currency: "USD", PromptPer1M: 3, CachedInputPer1M: cacheTestRate(0.3), CacheWritePer1M: cacheTestRate(3.75), CompletionPer1M: 15},
+		"cheap":   {Currency: "USD", PromptPer1M: 1, CachedInputPer1M: cacheTestRate(0.1), CacheWritePer1M: cacheTestRate(1.25), CompletionPer1M: 5},
+		"near":    {Currency: "USD", PromptPer1M: 2.7, CachedInputPer1M: cacheTestRate(0.27), CacheWritePer1M: cacheTestRate(3.375), CompletionPer1M: 13.5},
+		"pricier": {Currency: "USD", PromptPer1M: 5, CachedInputPer1M: cacheTestRate(0.5), CacheWritePer1M: cacheTestRate(6.25), CompletionPer1M: 25},
 		"no-cache": {
 			Currency: "USD", PromptPer1M: 1, CompletionPer1M: 5,
 		},
-		"euro": {Currency: "EUR", PromptPer1M: 1, CachedInputPer1M: 0.1, CacheWritePer1M: cacheTestRate(1.25), CompletionPer1M: 5},
+		"free-reads": {
+			Currency: "USD", PromptPer1M: 1, CachedInputPer1M: cacheTestRate(0), CompletionPer1M: 5,
+		},
+		"euro": {Currency: "EUR", PromptPer1M: 1, CachedInputPer1M: cacheTestRate(0.1), CacheWritePer1M: cacheTestRate(1.25), CompletionPer1M: 5},
 	}
 }
 
@@ -76,6 +79,7 @@ func TestEvaluateCacheSwitchPricesRewriteAgainstSaving(t *testing.T) {
 		{"unreported cache counts are unknown", "cheap", time.Minute, func(r *modelpricing.Receipt) { r.CacheReported = false }, 0, false, CacheEconomicsFallback, CacheReasonCacheNotReported},
 		{"an unpriced model is unknown", "unpriced", time.Minute, nil, 0, false, CacheEconomicsFallback, CacheReasonNoCachePrice},
 		{"a model without cache prices is unknown", "no-cache", time.Minute, nil, 0, false, CacheEconomicsFallback, CacheReasonNoCachePrice},
+		{"an explicit zero is a cache price", "free-reads", time.Minute, nil, 0, false, CacheEconomicsSwitch, CacheReasonSwitchPays},
 		{"another currency is unknown", "euro", time.Minute, nil, 0, false, CacheEconomicsFallback, CacheReasonCurrencyMismatch},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

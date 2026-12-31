@@ -86,6 +86,9 @@ type SignalMatches struct {
 	SignalValues       map[string]float64 // raw numeric values exposed by signal evaluators
 	SignalErrors       map[string]string  // signal evaluation errors keyed by "type:name"
 	SignalErrorMatches map[string]bool
+	// Pending are the types of the signals that are still to be evaluated. A
+	// condition on one reads as one whose signal failed.
+	Pending map[string]bool
 }
 
 type evaluationState uint8
@@ -459,6 +462,9 @@ func evaluatePredicateLeaf(
 }
 
 func signalFailed(signals *SignalMatches, signalType, name string) bool {
+	if signals != nil && signals.Pending[signalType] {
+		return true
+	}
 	if signals == nil || signals.SignalErrors == nil {
 		return false
 	}

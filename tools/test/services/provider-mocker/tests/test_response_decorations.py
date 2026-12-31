@@ -42,5 +42,6 @@ def test_responses_decorations_are_probe_scoped() -> None:
     assert decorated["access_programs"] is None
     assert decorated["billing"] == {"payer": "openai"}
     assert decorated["frequency_penalty"] == 0.0
+    assert decorated["image"] == {"context_compression": "disabled"}
     assert decorated["presence_penalty"] == 0.0
     assert decorated["tool_usage"] == {"web_search": {"num_requests": 0}}
