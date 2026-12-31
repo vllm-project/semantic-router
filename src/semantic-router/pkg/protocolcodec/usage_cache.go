@@ -38,8 +38,6 @@ func optionalAuthoritative(value *int64) llmprotocol.TokenCount {
 func decodeAnthropicCacheCreationTiers(
 	creation *anthropicCacheCreationUsageWire,
 	aggregate int64,
-	policy llmprotocol.Policy,
-	diagnostics *llmprotocol.Diagnostics,
 ) (cacheWrite5m, cacheWrite1h llmprotocol.TokenCount, derivedAggregate *int64) {
 	if creation == nil {
 		return unknownCount(), unknownCount(), nil
@@ -68,10 +66,6 @@ func decodeAnthropicCacheCreationTiers(
 	if has5m && has1h {
 		tierSum := val5m + val1h
 		if tierSum != aggregate {
-			if diagnostics != nil {
-				appendProviderFieldOmission(diagnostics, policy, llmprotocol.AnthropicMessagesV1,
-					"usage.cache_creation", "tier token counts do not match aggregate cache_creation_input_tokens")
-			}
 			return unknownCount(), unknownCount(), derivedAggregate
 		}
 		return authoritative(val5m), authoritative(val1h), derivedAggregate
@@ -79,10 +73,6 @@ func decodeAnthropicCacheCreationTiers(
 
 	if has5m && !has1h {
 		if val5m > aggregate {
-			if diagnostics != nil {
-				appendProviderFieldOmission(diagnostics, policy, llmprotocol.AnthropicMessagesV1,
-					"usage.cache_creation", "tier token count exceeds aggregate cache_creation_input_tokens")
-			}
 			return unknownCount(), unknownCount(), derivedAggregate
 		}
 		return authoritative(val5m), unknownCount(), derivedAggregate
@@ -90,45 +80,12 @@ func decodeAnthropicCacheCreationTiers(
 
 	if has1h && !has5m {
 		if val1h > aggregate {
-			if diagnostics != nil {
-				appendProviderFieldOmission(diagnostics, policy, llmprotocol.AnthropicMessagesV1,
-					"usage.cache_creation", "tier token count exceeds aggregate cache_creation_input_tokens")
-			}
 			return unknownCount(), unknownCount(), derivedAggregate
 		}
 		return unknownCount(), authoritative(val1h), derivedAggregate
 	}
 
 	return unknownCount(), unknownCount(), derivedAggregate
-}
-
-func appendAnthropicTierSplitOmission(diagnostics *llmprotocol.Diagnostics, policy llmprotocol.Policy, source llmprotocol.WireFormat, usage llmprotocol.Usage) {
-	if usage.InputCacheWrite.Value != nil && *usage.InputCacheWrite.Value > 0 && usage.InputCacheWrite5m.Value == nil && usage.InputCacheWrite1h.Value == nil {
-		appendAccountingOmission(diagnostics, policy, source, llmprotocol.AnthropicMessagesV1,
-			"usage.cache_creation", "tier token split is unknown; aggregate cache creation tokens are encoded as ephemeral_5m")
-	}
-}
-
-func appendChatCacheCreationOmission(diagnostics *llmprotocol.Diagnostics, policy llmprotocol.Policy, source llmprotocol.WireFormat, usage llmprotocol.Usage) {
-	if usage.InputCacheWrite5m.Value != nil || usage.InputCacheWrite1h.Value != nil {
-		appendAccountingOmission(diagnostics, policy, source, llmprotocol.OpenAIChatV1,
-			"usage.cache_creation", "Chat Completions does not support prompt cache write retention tiers")
-	}
-}
-
-func appendResponsesCacheCreationOmission(diagnostics *llmprotocol.Diagnostics, policy llmprotocol.Policy, source llmprotocol.WireFormat, usage llmprotocol.Usage) {
-	if usage.InputCacheWrite5m.Value != nil || usage.InputCacheWrite1h.Value != nil {
-		appendAccountingOmission(diagnostics, policy, source, llmprotocol.OpenAIResponsesV1,
-			"usage.cache_creation", "Responses does not support prompt cache write retention tiers")
-	}
-}
-
-func appendAnthropicPartialCacheOmission(diagnostics *llmprotocol.Diagnostics, policy llmprotocol.Policy, source llmprotocol.WireFormat, usage llmprotocol.Usage) {
-	readKnown, writeKnown := usage.InputCacheRead.Value != nil, usage.InputCacheWrite.Value != nil
-	if readKnown != writeKnown {
-		appendAccountingOmission(diagnostics, policy, source, llmprotocol.AnthropicMessagesV1,
-			"usage.cache", "Messages requires numeric cache buckets; the unreported bucket is zero-filled for representation, while settlement retains unknown usage")
-	}
 }
 
 // The output total is the Messages client's single output number. When it is

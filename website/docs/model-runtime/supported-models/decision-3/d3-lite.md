@@ -105,7 +105,9 @@ image's PyTorch has no CPU LAPACK, which this backbone needs there.
 
 On an AMD x86-64 CPU with AVX-512 BF16, a CPU class with its own BF16 reference,
 it computes in BF16: 1.7 GB of weights. Any other CPU computes
-it in FP32: 3.4 GB, twice that. On a CPU that computes BF16
+it in FP32: 3.4 GB, twice that. Where that does not fit,
+the runtime keeps the BF16 weights and widens them as it computes: the same
+answers, a little slower. On a CPU that computes BF16
 natively a request takes 1.2 to 3.5 times as long in FP32, the larger sizes
 the most; on one that emulates BF16 (AVX2) FP32 is 3 to 6 times faster.
 `--dtype float32` computes in FP32 on every CPU, and `--dtype bfloat16` in

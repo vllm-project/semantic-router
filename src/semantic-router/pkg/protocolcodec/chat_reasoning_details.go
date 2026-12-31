@@ -2,8 +2,10 @@ package protocolcodec
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // chatOptionalString keeps a continuity field absent, null, or a string on
@@ -21,7 +23,7 @@ func (value chatOptionalString) MarshalJSON() ([]byte, error) {
 
 func (value *chatOptionalString) UnmarshalJSON(body []byte) error {
 	var decoded *string
-	if err := json.Unmarshal(body, &decoded); err != nil {
+	if err := wirejson.Unmarshal(body, &decoded); err != nil {
 		return err
 	}
 	*value = chatOptionalString{Present: true, Null: decoded == nil}
@@ -110,6 +112,12 @@ func decodeChatReasoningDetails(wires []chatReasoningDetailWire, role llmprotoco
 		contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: &detail})
 	}
 	return contents, nil
+}
+
+// hasProviderReasoning reports whether a provider, not the Router, wrote one of the
+// blocks.
+func hasProviderReasoning(wires []chatReasoningDetailWire) bool {
+	return slices.ContainsFunc(wires, func(wire chatReasoningDetailWire) bool { return wire.Format.Value != llmprotocol.ReasoningFormatSealed })
 }
 
 func chatChoicesHaveReasoningDetails(choices []chatChoiceWire) bool {

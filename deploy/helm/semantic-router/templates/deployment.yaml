@@ -31,13 +31,10 @@
 {{- if and $rejectMultiReplicaLocalLearningState $routerMultiReplica $localLearningStateEnabled -}}
 {{- fail "multi-replica router deployments cannot use Router Learning local state; disable global.router.learning, use one router replica, or set safetyGuards.rejectMultiReplicaLocalLearningState=false after accepting replica-local learning divergence" -}}
 {{- end }}
-{{- $customModelsMount := false -}}
+{{- $customModelsMount := eq (include "semantic-router.customModelsMount" .) "true" -}}
 {{- $customConfigMount := false -}}
 {{- $customDataMount := eq (include "semantic-router.customDataMount" .) "true" -}}
 {{- range .Values.extraVolumeMounts -}}
-{{- if eq (.mountPath | default "") "/app/models" -}}
-{{- $customModelsMount = true -}}
-{{- end -}}
 {{- if hasPrefix "/app/config/" (.mountPath | default "") -}}
 {{- $customConfigMount = true -}}
 {{- end -}}

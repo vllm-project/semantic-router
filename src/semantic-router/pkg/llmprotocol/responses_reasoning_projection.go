@@ -1,5 +1,7 @@
 package llmprotocol
 
+import "slices"
+
 // ProjectResponsesReasoning applies the destination's replay policy to a copy.
 // Other continuity formats remain fail-closed at the capability/codec checks.
 func ProjectResponsesReasoning(request Request, target WireFormat, openAIHosted bool) (Request, Diagnostics) {
@@ -10,6 +12,16 @@ func ProjectResponsesReasoning(request Request, target WireFormat, openAIHosted 
 			Field: field, Action: DiagnosticDropped, Reason: reason,
 		})
 	}
+	mayBeLeftOut := func(part Content) bool {
+		switch {
+		case part.Kind != ContentReasoning:
+			return false
+		case IsResponsesReasoning(part.ReasoningDetail):
+			return !openAIHosted
+		default:
+			return openAIHosted && part.ReasoningDetail == nil && part.Signature == ""
+		}
+	}
 	withheld := false
 	if request.IncludeEncryptedReasoning && !openAIHosted {
 		request.IncludeEncryptedReasoning = false
@@ -18,6 +30,10 @@ func ProjectResponsesReasoning(request Request, target WireFormat, openAIHosted 
 	}
 	messages := make([]Message, 0, len(request.Messages))
 	for _, message := range request.Messages {
+		if !slices.ContainsFunc(message.Content, mayBeLeftOut) {
+			messages = append(messages, message)
+			continue
+		}
 		content := make([]Content, 0, len(message.Content))
 		for at := 0; at < len(message.Content); {
 			block := message.Content[at]
@@ -118,4 +134,28 @@ func requiresResponsesItemID(content []Content) bool {
 		}
 	}
 	return false
+}
+
+// WithoutEncryptedReasoning leaves encrypted reasoning out of a request to a
+// Responses backend that takes such, with the summaries that belong to it, in the
+// messages up to and including the one at last. What a backend would refuse
+// without its reasoning goes with it, as in ProjectResponsesReasoning: the ids of
+// the other items, and the hosted searches.
+func WithoutEncryptedReasoning(request Request, last int) Request {
+	messages := make([]Message, 0, len(request.Messages))
+	for index, message := range request.Messages {
+		encrypted := slices.ContainsFunc(message.Content, func(content Content) bool { return IsResponsesReasoning(content.ReasoningDetail) })
+		if index <= last && encrypted {
+			message.Content = slices.DeleteFunc(slices.Clone(message.Content), func(content Content) bool { return content.Kind == ContentReasoning })
+			if len(message.Content) == 0 {
+				continue
+			}
+		}
+		messages = append(messages, message)
+	}
+	request.Messages = messages
+	request, _ = withoutReplayedSearches(request, OpenAIResponsesV1)
+	clearResponsesItemIDs(request.Messages)
+	request.Generation++
+	return request
 }
