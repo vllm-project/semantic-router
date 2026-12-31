@@ -40,7 +40,7 @@ func chatToolDeltaFrame(arguments string, identity bool) []byte {
 func TestAStreamThatEndsInsideAToolCallFails(t *testing.T) {
 	for name, arguments := range map[string]string{
 		"after a member": `{"command":"rm -r build","dry_run":`,
-		"in a string":    `{"command":"rm -r bui`,
+		"in a string":    `{"command":"rm -r b`,
 		"before any":     `{`,
 		"after them all": `{"command":"rm -r build"}`,
 		"not an object":  `rm -r`,

@@ -15,6 +15,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // ResponseAPIFilter owns optional Responses object CRUD. Generation is handled
@@ -43,6 +44,20 @@ func (f *ResponseAPIFilter) storeReady(ctx context.Context) bool {
 	}
 	redis, ok := f.store.(*responsestore.RedisStore)
 	return !ok || redis.StartupReady(ctx)
+}
+
+// responseStoreNotReady is why the Responses API can't use its store, nil when it
+// can or is off: the store failed to start, or Redis has not answered since this
+// configuration opened it, as after a reload while Redis is away.
+func (r *OpenAIRouter) responseStoreNotReady(ctx *RequestContext) *llmprotocol.ProtocolError {
+	if r.Config == nil || !r.Config.ResponseAPI.Enabled || r.ResponseAPIFilter.storeReady(ctx.TraceContext) {
+		return nil
+	}
+	message := "the Responses API is enabled but its store failed to start, check global.services.response_api"
+	if r.ResponseAPIFilter != nil {
+		message = "the Responses API store is still connecting, retry the request"
+	}
+	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_store_unavailable", message, nil)
 }
 
 // readiness returns the Redis store's startup check for /ready, or nil when the
@@ -173,7 +188,15 @@ func (r *OpenAIRouter) prepareResponseObjectState(
 		ShouldStore:         request.Store == nil || *request.Store,
 		StoreSet:            request.Store != nil,
 	}
-	state.Input, state.Instructions, state.HasTopLevelInstructions = snapshotResponseObjectRequest(sourceBody, request)
+	// A response that is not kept and goes on from none needs no store, such as
+	// each of Codex's, which carries its whole conversation. A store that failed to
+	// start was named when the request's headers came.
+	if r.ResponseAPIFilter != nil && (state.ShouldStore || state.PreviousResponseID != "") {
+		if unavailable := r.responseStoreNotReady(ctx); unavailable != nil {
+			return nil, unavailable
+		}
+	}
+	state.Input, state.Instructions, state.HasTopLevelInstructions = snapshotResponseObjectRequest(sourceBody, request, state.ShouldStore)
 	if request.AutoStore != nil {
 		autoStore := *request.AutoStore
 		state.AutoStore = &autoStore
@@ -332,13 +355,17 @@ func responseObjectNotFound(responseID string) *ext_proc.ProcessingResponse {
 	return createResponseAPIError(404, "Response not found: "+responseID)
 }
 
-func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Request) ([]responseapi.InputItem, string, bool) {
+// snapshotResponseObjectRequest reads a request's input, if it is to be stored, and its
+// top-level instructions as the client sent them.
+func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Request, stored bool) ([]responseapi.InputItem, string, bool) {
 	var wire struct {
-		Input        json.RawMessage `json:"input"`
 		Instructions json.RawMessage `json:"instructions"`
 	}
-	if json.Unmarshal(sourceBody, &wire) == nil {
-		items := parseResponseAPIInputItems(wire.Input)
+	var input struct {
+		Input json.RawMessage `json:"input"`
+	}
+	if wirejson.Unmarshal(sourceBody, &wire) == nil && (!stored || wirejson.Unmarshal(sourceBody, &input) == nil) {
+		items := parseResponseAPIInputItems(input.Input)
 		// Omitted means no top-level instructions: the decoded request's
 		// instruction blocks then hold only leading input items, listed above.
 		if len(wire.Instructions) == 0 {
@@ -358,16 +385,16 @@ func parseResponseAPIInputItems(input json.RawMessage) []responseapi.InputItem {
 		return nil
 	}
 	var items []responseapi.InputItem
-	if json.Unmarshal(input, &items) == nil {
+	if wirejson.Unmarshal(input, &items) == nil {
 		for index := range items {
+			if items[index].Type == "" {
+				items[index].Type = responseapi.ItemTypeMessage
+			}
 			if items[index].ID == "" {
-				items[index].ID = responseapi.GenerateItemID()
+				items[index].ID = responseapi.GenerateItemID(items[index].Type)
 			}
 			if items[index].Status == "" {
 				items[index].Status = responseapi.StatusCompleted
-			}
-			if items[index].Type == "" {
-				items[index].Type = responseapi.ItemTypeMessage
 			}
 		}
 		return items
@@ -375,7 +402,7 @@ func parseResponseAPIInputItems(input json.RawMessage) []responseapi.InputItem {
 	var text string
 	if json.Unmarshal(input, &text) == nil {
 		return []responseapi.InputItem{{
-			ID: responseapi.GenerateItemID(), Type: responseapi.ItemTypeMessage,
+			ID: responseapi.GenerateItemID(responseapi.ItemTypeMessage), Type: responseapi.ItemTypeMessage,
 			Role: responseapi.RoleUser, Content: append(json.RawMessage(nil), input...),
 			Status: responseapi.StatusCompleted,
 		}}

@@ -27,7 +27,7 @@ func TestShortRequestUsageDoesNotInflateLongContextSignal(t *testing.T) {
 	router := &OpenAIRouter{Classifier: classifier}
 
 	observe := func(textBytes, promptTokens int) {
-		ctx := &RequestContext{VSRContextTextBytes: textBytes}
+		ctx := &RequestContext{responseGroundingRequest: testNeutralRequest("model", strings.Repeat("a", textBytes))}
 		ctx.Routing.SelectRecipe(&config.RoutingRecipe{Name: config.DefaultRecipeName})
 		router.calibrateTokenEstimator(ctx, promptTokens)
 	}

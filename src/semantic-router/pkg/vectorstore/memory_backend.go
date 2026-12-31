@@ -30,24 +30,30 @@ type MemoryBackendConfig struct {
 	MaxEntriesPerStore int // Maximum entries per collection (0 = unlimited)
 }
 
-// memoryCollection holds the data for one in-memory vector store collection.
 type memoryCollection struct {
-	dimension  int
-	chunks     map[string]EmbeddedChunk // chunk ID -> chunk
-	bm25Index  *BM25Index               // rebuilt on chunk mutations
-	ngramIndex *NgramIndex              // rebuilt on chunk mutations
-	// inserted orders the chunks by when they were first inserted, for a
-	// listing newest first.
-	inserted map[string]uint64
-	next     uint64
+	dimension        int
+	chunks           map[string]EmbeddedChunk
+	indexMu          sync.Mutex
+	textIndexesDirty bool
+	textIndexBuilds  int
+	bm25Index        *BM25Index
+	ngramIndex       *NgramIndex
+	inserted         map[string]uint64
+	next             uint64
 }
 
 const defaultNgramSize = 3
 
-// rebuildTextIndexes rebuilds the BM25 and n-gram indexes from current chunks.
-func (col *memoryCollection) rebuildTextIndexes() {
-	col.bm25Index = NewBM25Index(col.chunks)
-	col.ngramIndex = NewNgramIndex(col.chunks, defaultNgramSize)
+func (col *memoryCollection) ensureTextIndexes() (*BM25Index, *NgramIndex) {
+	col.indexMu.Lock()
+	defer col.indexMu.Unlock()
+	if col.textIndexesDirty {
+		col.bm25Index = NewBM25Index(col.chunks)
+		col.ngramIndex = NewNgramIndex(col.chunks, defaultNgramSize)
+		col.textIndexesDirty = false
+		col.textIndexBuilds++
+	}
+	return col.bm25Index, col.ngramIndex
 }
 
 // MemoryBackend implements VectorStoreBackend using in-memory storage
@@ -143,7 +149,9 @@ func (m *MemoryBackend) InsertChunks(_ context.Context, vectorStoreID string, ch
 		col.chunks[chunk.ID] = chunk
 	}
 
-	col.rebuildTextIndexes()
+	if len(chunks) > 0 {
+		col.textIndexesDirty = true
+	}
 	return nil
 }
 
@@ -167,7 +175,7 @@ func (m *MemoryBackend) DeleteByFileID(_ context.Context, vectorStoreID string, 
 	}
 
 	if deleted {
-		col.rebuildTextIndexes()
+		col.textIndexesDirty = true
 	}
 	return nil
 }
@@ -275,10 +283,10 @@ func (m *MemoryBackend) HybridSearch(
 		}
 	}
 
-	// 2. BM25 scores (use the pre-built index, score with request-time k1/b).
+	bm25Idx, ngramIdx := col.ensureTextIndexes()
 	var bm25Scores map[string]float64
-	if col.bm25Index != nil {
-		allBM25 := col.bm25Index.Score(query, config.BM25K1, config.BM25B)
+	if bm25Idx != nil {
+		allBM25 := bm25Idx.Score(query, config.BM25K1, config.BM25B)
 		if len(fileIDs) > 0 {
 			bm25Scores = make(map[string]float64)
 			for id, s := range allBM25 {
@@ -291,9 +299,7 @@ func (m *MemoryBackend) HybridSearch(
 		}
 	}
 
-	// 3. N-gram scores. Rebuild if requested size differs from pre-built index.
 	var ngramScores map[string]float64
-	ngramIdx := col.ngramIndex
 	if ngramIdx != nil && ngramIdx.NgramN() != config.NgramSize {
 		ngramIdx = NewNgramIndex(col.chunks, config.NgramSize)
 	}
@@ -364,11 +370,12 @@ func (m *MemoryBackend) LexicalSearch(
 	if !exists {
 		return nil, fmt.Errorf("collection not found: %s", vectorStoreID)
 	}
-	if col.bm25Index == nil {
+	bm25Idx, _ := col.ensureTextIndexes()
+	if bm25Idx == nil {
 		return nil, nil
 	}
 	fileIDs := filterFileIDs(filter)
-	scores := col.bm25Index.Score(query, DefaultBM25K1, DefaultBM25B)
+	scores := bm25Idx.Score(query, DefaultBM25K1, DefaultBM25B)
 	ids := make([]string, 0, len(scores))
 	for id, score := range scores {
 		if (len(fileIDs) == 0 || slices.Contains(fileIDs, col.chunks[id].FileID)) && score >= float64(threshold) {

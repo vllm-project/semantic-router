@@ -32,12 +32,17 @@ var escalationMethods = map[string]int{
 // 1,500 tokens.
 const narrowWindow = 2000
 
-// escalationPrompt is a prompt of about 400 tokens, and its exact count.
+// crampedWindow holds a prompt of count tokens, and too little beside it for an
+// answer.
+func crampedWindow(count int) int { return count + count/15 }
+
+// escalationPrompt is a prompt of about 400 tokens, and its exact count. The
+// routing estimate takes its short words for fewer.
 func escalationPrompt(t *testing.T) (string, int) {
 	t.Helper()
 	encoding, err := tokencount.Builtin(tokencount.O200kBase)
 	require.NoError(t, err)
-	prompt := windowPrompt("Review", 400)
+	prompt := "Review" + strings.Repeat(" a", 400)
 	return prompt, countPromptTokens(encoding, testNeutralRequest("model", prompt))
 }
 
@@ -122,14 +127,15 @@ func requireContextOverflow(t *testing.T, record looperRecord) {
 }
 
 // A candidate of an escalation is held to its window as the model of a static
-// decision is, whether or not the answer check reads its logprobs: a window
-// that cannot hold the request is not called, and an output limit the window
-// cannot hold beside the input comes down (#9197). Every call that a
+// decision is, whether or not the answer check reads its logprobs: one whose
+// window has no room for an answer is not called, and an output limit the
+// window cannot hold beside the input comes down (#9197). Every call that a
 // confidence reads still asks for its logprobs.
 func TestEscalationHoldsEachCandidateToItsWindow(t *testing.T) {
 	prompt, count := escalationPrompt(t)
 	const tooLarge = narrowWindow - 100
 	filling := int64(narrowWindow - count) // to the token, past the window's margin
+	cramped := crampedWindow(count)
 	cases := []struct {
 		name    string
 		windows map[string]int
@@ -137,14 +143,15 @@ func TestEscalationHoldsEachCandidateToItsWindow(t *testing.T) {
 		called  []string // none: the client's request is refused
 		lowered []string
 	}{
-		{"every window is too small", map[string]int{"model-a": narrowWindow, "model-b": narrowWindow + 50}, tooLarge, nil, nil},
-		{"a later window holds the request", map[string]int{"model-a": narrowWindow, "model-b": 32000}, tooLarge, []string{"model-b"}, nil},
+		{"every window is too small", map[string]int{"model-a": cramped, "model-b": cramped + 1}, tooLarge, nil, nil},
+		{"a later window holds the request", map[string]int{"model-a": cramped, "model-b": 32000}, tooLarge, []string{"model-b"}, nil},
+		{"the first window holds a much lower limit", map[string]int{"model-a": narrowWindow, "model-b": 32000}, tooLarge, []string{"model-a", "model-b"}, []string{"model-a"}},
 		{"the first window holds a lower limit", map[string]int{"model-a": narrowWindow, "model-b": 32000}, filling, []string{"model-a", "model-b"}, []string{"model-a"}},
 		{"both windows hold a lower limit", map[string]int{"model-a": narrowWindow, "model-b": narrowWindow + 5}, filling, []string{"model-a", "model-b"}, []string{"model-a", "model-b"}},
 		{"both windows hold the request", map[string]int{"model-a": 32000, "model-b": 32000}, tooLarge, []string{"model-a", "model-b"}, nil},
 		{"no output limit", map[string]int{"model-a": narrowWindow, "model-b": narrowWindow}, 0, []string{"model-a", "model-b"}, nil},
 		{"unknown windows", map[string]int{"model-a": 0, "model-b": 0}, tooLarge, []string{"model-a", "model-b"}, nil},
-		{"only the later window is unknown", map[string]int{"model-a": narrowWindow, "model-b": 0}, tooLarge, []string{"model-b"}, nil},
+		{"only the later window is unknown", map[string]int{"model-a": cramped, "model-b": 0}, tooLarge, []string{"model-b"}, nil},
 	}
 	static := map[string]*looperHarness{}
 	for _, model := range []string{"model-a", "model-b"} {
@@ -227,11 +234,12 @@ func TestEscalationOfOneCandidateIsHeldToItsWindow(t *testing.T) {
 	prompt, count := escalationPrompt(t)
 	limit := int64(narrowWindow - count)
 	harness := newEscalationHarness(t, escalateBy(config.ConfidenceMethodAverageLogprob), "model-a")
-	harness.setWindows(map[string]int{"model-a": narrowWindow})
 	for adapter, engine := range looperAdapters {
 		t.Run(adapter, func(t *testing.T) {
-			requireContextOverflow(t, harness.serve(t, engine(harness.router), escalationRequest(prompt, narrowWindow-100, false)))
+			harness.setWindows(map[string]int{"model-a": crampedWindow(count)})
+			requireContextOverflow(t, harness.serve(t, engine(harness.router), escalationRequest(prompt, limit, false)))
 
+			harness.setWindows(map[string]int{"model-a": narrowWindow})
 			record := harness.serve(t, engine(harness.router), escalationRequest(prompt, limit, false))
 			require.Equal(t, http.StatusOK, record.Response.Status, "body: %s", record.Response.Body)
 			require.Contains(t, record.Response.Header["x-vsr-warnings"], fittedWarning("max_tokens"))
@@ -246,9 +254,10 @@ func TestEscalationOfOneCandidateIsHeldToItsWindow(t *testing.T) {
 
 // The refusal of every candidate reaches a client in its own protocol.
 func TestEscalationOverflowAnswersEachClientProtocol(t *testing.T) {
-	prompt, _ := escalationPrompt(t)
+	prompt, count := escalationPrompt(t)
+	window := crampedWindow(count)
 	harness := newEscalationHarness(t, escalateBy(config.ConfidenceMethodAverageLogprob), "model-a", "model-b")
-	harness.setWindows(map[string]int{"model-a": narrowWindow, "model-b": narrowWindow})
+	harness.setWindows(map[string]int{"model-a": window, "model-b": window})
 	for path, request := range map[string]string{
 		"/v1/responses": fmt.Sprintf(`{"model":"vllm-sr/auto","max_output_tokens":1900,"input":%q}`, prompt),
 		"/v1/messages":  fmt.Sprintf(`{"model":"vllm-sr/auto","max_tokens":1900,"messages":[{"role":"user","content":%q}]}`, prompt),
@@ -259,7 +268,7 @@ func TestEscalationOverflowAnswersEachClientProtocol(t *testing.T) {
 				record := harness.serve(t, engine(harness.router), request)
 				require.Equal(t, http.StatusBadRequest, record.Response.Status, "body: %s", record.Response.Body)
 				require.Contains(t, string(record.Response.Body), "invalid_request_error")
-				require.Contains(t, string(record.Response.Body), "2000-token context window")
+				require.Contains(t, string(record.Response.Body), fmt.Sprintf("%d-token context window", window))
 				require.Empty(t, record.Calls)
 			})
 		}
@@ -273,7 +282,8 @@ func newFailingEscalation(t *testing.T, method, first, second string, fail http.
 	harness := newLooperHarness(t, looperFixture{name: "escalation", failing: []string{"model-a"}, failWith: fail, decision: fmt.Sprintf(`
       modelRefs: [{model: %s}, {model: %s}]
       algorithm: %s`, first, second, escalateBy(method))})
-	harness.setWindows(map[string]int{"model-a": 32000, "model-b": narrowWindow})
+	_, count := escalationPrompt(t)
+	harness.setWindows(map[string]int{"model-a": 32000, "model-b": crampedWindow(count)})
 	return harness
 }
 
@@ -355,14 +365,14 @@ func TestEscalationOverflowDoesNotHideATimeout(t *testing.T) {
 // An answer below the threshold is an answer: beside a refused candidate it is
 // served, or fails the run as on_error says, and never reads as a refusal.
 func TestEscalationOverflowDoesNotHideAnUnsureAnswer(t *testing.T) {
-	prompt, _ := escalationPrompt(t)
+	prompt, count := escalationPrompt(t)
 	for onError, status := range map[string]int{
 		config.EscalateOnErrorLastAttempt: http.StatusOK, config.EscalateOnErrorFail: http.StatusInternalServerError,
 	} {
 		for _, method := range []string{config.ConfidenceMethodAverageLogprob, config.ConfidenceMethodMargin, config.ConfidenceMethodHybrid} {
 			for _, order := range [][]string{{"model-a", "model-b"}, {"model-b", "model-a"}} {
 				harness := newEscalationHarness(t, strings.Replace(escalateBy(method), "{", "{on_error: "+onError+", ", 1), order...)
-				harness.setWindows(map[string]int{"model-a": 32000, "model-b": narrowWindow})
+				harness.setWindows(map[string]int{"model-a": 32000, "model-b": crampedWindow(count)})
 				for adapter, engine := range looperAdapters {
 					t.Run(fmt.Sprintf("%s/%s/%s first/%s", onError, method, order[0], adapter), func(t *testing.T) {
 						record := harness.serve(t, engine(harness.router), escalationRequest(prompt, narrowWindow-100, false))
@@ -382,12 +392,12 @@ func TestEscalationOverflowDoesNotHideAnUnsureAnswer(t *testing.T) {
 // Each candidate has a window of its own, so the refusals of some do not
 // answer a run whose call budget ended it before it tried the others.
 func TestEscalationOverflowNeedsEveryCandidateTried(t *testing.T) {
-	prompt, _ := escalationPrompt(t)
+	prompt, count := escalationPrompt(t)
 	for method := range escalationMethods {
 		for maxCalls, every := range map[int]bool{1: false, 2: true} {
 			algorithm := strings.Replace(escalateBy(method), "{", fmt.Sprintf("{budget: {deadline: 30s, max_calls: %d}, ", maxCalls), 1)
 			harness := newEscalationHarness(t, algorithm, "model-a", "model-b")
-			harness.setWindows(map[string]int{"model-a": narrowWindow, "model-b": narrowWindow})
+			harness.setWindows(map[string]int{"model-a": crampedWindow(count), "model-b": crampedWindow(count)})
 			for adapter, engine := range looperAdapters {
 				t.Run(fmt.Sprintf("%s/max_calls=%d/%s", method, maxCalls, adapter), func(t *testing.T) {
 					record := harness.serve(t, engine(harness.router), escalationRequest(prompt, narrowWindow-100, false))
@@ -528,8 +538,9 @@ func admissionBody(prompt, field string, limit int, extra string) []byte {
 	return []byte(fmt.Sprintf(`{"model":"provider-model"%s%s,"messages":[{"role":"user","content":%q}]}`, limited, extra, prompt))
 }
 
-// The limits at which admission starts to lower one, and to refuse one, are
-// the same to the token with the answer check's fields in the body.
+// The limit at which admission starts to lower one, and the window at which it
+// starts to refuse the prompt, are the same to the token with the answer
+// check's fields in the body.
 func TestLooperEvidenceKeepsTheExactWindowBoundary(t *testing.T) {
 	f := newAdmissionFixture(t)
 	const window = narrowWindow
@@ -538,7 +549,7 @@ func TestLooperEvidenceKeepsTheExactWindowBoundary(t *testing.T) {
 	ceiling := int(f.router.outputCeiling(window))
 	for name, topLogprobs := range map[string]int{"without evidence": 0, "with evidence": 2} {
 		t.Run(name, func(t *testing.T) {
-			sent := func(limit int) (int, bool) {
+			sent := func(window, limit int) (int, bool) {
 				body := admissionBody(prompt, "max_tokens", limit, "")
 				if topLogprobs > 0 {
 					body = withEvidence(t, body, topLogprobs)
@@ -555,21 +566,22 @@ func TestLooperEvidenceKeepsTheExactWindowBoundary(t *testing.T) {
 				return fields.MaxTokens, true
 			}
 			lowered := sort.Search(window, func(limit int) bool {
-				got, ok := sent(max(limit, 1))
+				got, ok := sent(window, max(limit, 1))
 				return !ok || got != max(limit, 1)
 			})
 			require.Equal(t, ceiling-count+1, lowered, "the first limit admission lowers")
-			refused := sort.Search(window, func(limit int) bool {
-				_, ok := sent(max(limit, 1))
-				return !ok
-			})
-			require.GreaterOrEqual(t, float64(count), float64(window-refused)*(1+margin), "the first limit admission refuses")
-			require.Less(t, float64(count), float64(window-refused+1)*(1+margin), "the last limit admission takes")
-			for _, limit := range []int{lowered, refused - 1} {
-				got, ok := sent(limit)
+			for _, limit := range []int{lowered, window, 2 * window} {
+				got, ok := sent(window, limit)
 				require.True(t, ok)
 				require.Equal(t, ceiling-count, got)
 			}
+			taken := sort.Search(window, func(narrower int) bool {
+				_, ok := sent(max(narrower, 1), window)
+				return ok
+			})
+			withoutAnswer := func(narrower int) float64 { return float64(narrower-narrower/8) * (1 + margin) }
+			require.Less(t, float64(count), withoutAnswer(taken), "the first window admission takes")
+			require.GreaterOrEqual(t, float64(count), withoutAnswer(taken-1), "the last window it refuses")
 		})
 	}
 }
@@ -589,8 +601,11 @@ func TestLooperEvidenceDoesNotChangeAdmission(t *testing.T) {
 		rng := rand.New(rand.NewSource(seed))
 		for i := range cases {
 			words, window := rng.Intn(600), 1100+rng.Intn(1500)
-			if rng.Intn(20) == 0 {
+			switch rng.Intn(20) {
+			case 0:
 				window = 0
+			case 1, 2, 3, 4: // no room for an answer
+				window = max(1, words+words/20)
 			}
 			limit := 1 + rng.Intn(3000)
 			switch pick := rng.Intn(10); {

@@ -151,11 +151,26 @@ var harnessHoldReasons = map[string]string{
 	"compaction":   compactionContinuationReason,
 }
 
-// Routed in order under scope conversation with tool turns held, as AutoMix
-// runs protection, a recorded session holds its tool turns, the turns its
-// harness wrote and the first request after a compaction on its
-// instruction's step, and decides every other request.
+// Routed in order under scope conversation with tool turns held, a recorded
+// session holds its tool turns, the turns its harness wrote and the first
+// request after a compaction on its instruction's step, and decides every
+// other request.
 func TestRecordedHarnessSessionsHoldTheirSteps(t *testing.T) {
+	requireHoldsOfRecordings(t, func(*testing.T, *OpenAIRouter, *RequestContext) {})
+}
+
+// The tools between a session's requests may run for hours.
+func TestRecordedHarnessSessionsHoldTheirStepsAfterLongTools(t *testing.T) {
+	requireHoldsOfRecordings(t, func(t *testing.T, router *OpenAIRouter, ctx *RequestContext) {
+		router.recordLoopCalls(ctx, replyWithACall("call_1"))
+		hoursLater(t, ctx)
+	})
+}
+
+// requireHoldsOfRecordings routes each recorded session, with after what comes
+// between a request and the next.
+func requireHoldsOfRecordings(t *testing.T, after func(t *testing.T, router *OpenAIRouter, ctx *RequestContext)) {
+	t.Helper()
 	for _, recording := range loadHarnessRecordings(t) {
 		t.Run(recording.name, func(t *testing.T) {
 			starts := slices.Repeat([]string{"start"}, 4*len(recording.Requests))
@@ -163,9 +178,10 @@ func TestRecordedHarnessSessionsHoldTheirSteps(t *testing.T) {
 			format := recordedWireFormats[recording.endpoint()]
 			for index, call := range recording.Requests {
 				ctx := call.context(t, format)
-				_, _, _, _, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(ctx.SemanticRequest), ctx)
+				_, _, _, _, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 				require.NoError(t, err)
 				require.NoError(t, commitAgenticSessionDecision(ctx))
+				after(t, router, ctx)
 				policy, _ := ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
 				at := fmt.Sprintf("request %d (reason %q)", index, policy.Reason)
 				if want, held := harnessHoldReasons[call.Expect.Hold]; held {

@@ -163,13 +163,29 @@ func TestResponsesReplyKeepsMessagePhaseStreamed(t *testing.T) {
 	require.Equal(t, []int{1, 1, 1}, []int{added, done, completed})
 }
 
+// Nobody is told: the Router sets the label again when the history comes back.
 func TestResponsesReplyPhaseIsDroppedForOtherClients(t *testing.T) {
 	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
 		t.Run(string(target), func(t *testing.T) {
 			translated, err := NewBuiltinEngine().TranslateResponse(llmprotocol.OpenAIResponsesV1, target, []byte(phasedResponsesReply), nil)
 			require.NoError(t, err)
 			require.NotContains(t, string(translated.Body), "phase")
+			requireNoDiagnosticField(t, translated.Diagnostics, "output.phase")
+		})
+	}
+}
+
+// A label the Router doesn't know can't be set again, so its loss is reported.
+func TestAnUnknownPhaseOfAReplyIsReported(t *testing.T) {
+	unknown := strings.NewReplacer(`"phase":"commentary"`, `"phase":"musing"`)
+	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
+		t.Run(string(target), func(t *testing.T) {
+			translated, err := NewBuiltinEngine().TranslateResponse(llmprotocol.OpenAIResponsesV1, target, []byte(unknown.Replace(phasedResponsesReply)), nil)
+			require.NoError(t, err)
 			requireDroppedField(t, translated.Diagnostics, "output.phase")
+			_, diagnostics, err := pushPhasedStream(t, target, unknown.Replace(phasedResponsesStream))
+			require.NoError(t, err)
+			requireDroppedField(t, diagnostics, "output.phase")
 		})
 	}
 }
@@ -191,14 +207,16 @@ func TestResponsesHistoryPhaseReachesAResponsesBackend(t *testing.T) {
 	requireNoDiagnosticField(t, reencoded.Diagnostics, "input.phase")
 }
 
-func TestResponsesHistoryPhaseIsDroppedForOtherBackends(t *testing.T) {
+// Only a GPT reads the label. Another model lacks nothing without it, and the client
+// brings it back to the GPT.
+func TestResponsesHistoryPhaseIsLeftOutForOtherBackends(t *testing.T) {
 	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
 		t.Run(string(target), func(t *testing.T) {
 			translated, err := NewBuiltinEngine().TranslateRequest(llmprotocol.OpenAIResponsesV1, target, []byte(phasedResponsesHistory), nil)
 			require.NoError(t, err)
 			require.NotContains(t, string(translated.Body), "phase")
 			require.Contains(t, string(translated.Body), "Four.")
-			requireDroppedField(t, translated.Diagnostics, "input.phase")
+			requireNoDiagnosticField(t, translated.Diagnostics, "input.phase")
 		})
 	}
 }
@@ -293,7 +311,7 @@ func TestResponsesStreamKeepsTheCompletedPhase(t *testing.T) {
 					frames, diagnostics, err := pushPhasedStream(t, target, wire)
 					require.NoError(t, err)
 					require.NotContains(t, string(joinFrames(frames)), "phase")
-					requireDroppedField(t, diagnostics, "output.phase")
+					requireNoDiagnosticField(t, diagnostics, "output.phase")
 				})
 			}
 		})

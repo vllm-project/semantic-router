@@ -12,6 +12,12 @@
     "master_sha256": "a10de907aba487fec9490da6296b98417c1beefb30f03ed3513dee92c9443c4f",
     "transcode": "H.264 High profile, Level 4.1, yuv420p, CRF 24, 3-second GOP, AAC-LC 160 kb/s stereo, fast-start MP4, from the 1080p30 master."
   },
+  "video_av1": {
+    "path": "/videos/vllm-sr-intro/vllm-sr-intro.av1.mp4",
+    "sha256": "4f7da87eebc4bce2fbb37e43090bf9781cb8f8665963f1b18a38289007c65b8c",
+    "bytes": 11437308,
+    "transcode": "AV1 Main profile, Level 4.0, yuv420p10le, SVT-AV1 preset 5, CRF 44, fast-start MP4, from the H.264 file above; its audio is copied."
+  },
   "poster": {
     "path": "/videos/vllm-sr-intro/vllm-sr-intro-poster.webp",
     "sha256": "4b5c19fc4d82bcb93585be6b26a0680fde59d2d5487660ab12a406987b69de49",

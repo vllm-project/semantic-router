@@ -275,7 +275,7 @@ type RouteDiagnostics struct {
 	Retention                      *retention.Outcome                   `json:"retention,omitempty"`
 	// SkippedQuestions are the recipe's request-stage decision-model
 	// questions (systemone rules) the request did not ask, by rule, with why:
-	// not_needed, tool_turn or no_input.
+	// not_needed, settled, tool_turn or no_input.
 	SkippedQuestions map[string]string `json:"skipped_questions,omitempty"`
 	StageTimings     *StageTimings     `json:"stage_timings,omitempty"`
 	// PassedOver are the decision's candidates selection passed over for one
