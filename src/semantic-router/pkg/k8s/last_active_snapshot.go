@@ -34,15 +34,17 @@ type lastActiveSnapshot struct {
 	Route           v1alpha1.IntelligentRouteSpec `json:"route"`
 }
 
+type servedPair struct {
+	poolUID, routeUID types.UID
+}
+
 func (s *lastActiveSnapshot) matches(pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute) bool {
 	return s.PoolUID == pool.UID && s.RouteUID == route.UID
 }
 
-// supersedes never lets a replica roll the stored generation back.
+// supersedes never lets a replica roll the stored generation back. Both
+// snapshots must be of the same pool and route.
 func (s *lastActiveSnapshot) supersedes(stored *lastActiveSnapshot) bool {
-	if s.PoolUID != stored.PoolUID || s.RouteUID != stored.RouteUID {
-		return true
-	}
 	if s.PoolGeneration < stored.PoolGeneration || s.RouteGeneration < stored.RouteGeneration {
 		return false
 	}
@@ -58,7 +60,8 @@ func decodeLastActive(cm *corev1.ConfigMap) (*lastActiveSnapshot, error) {
 }
 
 // saveLastActive records the generation this replica activated, unless the
-// stored one is the same or newer. resourceVersion guards each update.
+// stored one is the same or newer, or belongs to the replacement of a pool or
+// route deleted during the activation. resourceVersion guards each update.
 func (r *Reconciler) saveLastActive(ctx context.Context, pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute) error {
 	snapshot := &lastActiveSnapshot{
 		PoolUID: pool.UID, PoolGeneration: pool.Generation,
@@ -94,8 +97,12 @@ func (r *Reconciler) saveLastActive(ctx context.Context, pool *v1alpha1.Intellig
 		if err != nil {
 			return err
 		}
-		if stored, decodeErr := decodeLastActive(cm); decodeErr == nil && !snapshot.supersedes(stored) {
-			return nil
+		if stored, decodeErr := decodeLastActive(cm); decodeErr == nil && stored.matches(pool, route) {
+			if !snapshot.supersedes(stored) {
+				return nil
+			}
+		} else if live, liveErr := r.stillLive(ctx, pool, route); liveErr != nil || !live {
+			return liveErr
 		}
 		cm.OwnerReferences = owner
 		cm.Data = map[string]string{lastActiveDataKey: string(data)}
@@ -103,15 +110,36 @@ func (r *Reconciler) saveLastActive(ctx context.Context, pool *v1alpha1.Intellig
 	})
 }
 
-// servePreviousGeneration activates the stored snapshot when this replica has
-// nothing active and the current candidate fails before activation. It returns
-// what this replica serves, or "" when it serves nothing.
-func (r *Reconciler) servePreviousGeneration(ctx context.Context, pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute) string {
+// stillLive reports whether pool and route still exist and are not being deleted.
+func (r *Reconciler) stillLive(ctx context.Context, pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute) (bool, error) {
+	for _, cr := range []struct{ activated, live client.Object }{
+		{pool, &v1alpha1.IntelligentPool{}},
+		{route, &v1alpha1.IntelligentRoute{}},
+	} {
+		err := r.apiReader.Get(ctx, client.ObjectKeyFromObject(cr.activated), cr.live)
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if cr.live.GetUID() != cr.activated.GetUID() || !cr.live.GetDeletionTimestamp().IsZero() {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// servePreviousGeneration activates the stored snapshot when this replica
+// serves nothing of the current pool and route and their candidate fails
+// before activation.
+func (r *Reconciler) servePreviousGeneration(ctx context.Context, pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute) {
+	current := servedPair{poolUID: pool.UID, routeUID: route.UID}
 	r.mu.RLock()
-	active, serving := r.lastRoute != nil, r.servingPrevious
+	serving := r.serving
 	r.mu.RUnlock()
-	if active || serving != "" {
-		return serving
+	if serving != nil && *serving == current {
+		return
 	}
 	// Every tick retries a rejected candidate, so skip reasons log at debug.
 
@@ -124,16 +152,16 @@ func (r *Reconciler) servePreviousGeneration(ctx context.Context, pool *v1alpha1
 		if !apierrors.IsNotFound(err) {
 			logging.Debugf("Cannot read last active configuration: %v", err)
 		}
-		return ""
+		return
 	}
 	snapshot, err := decodeLastActive(cm)
 	if err != nil {
 		logging.Debugf("Ignoring last active configuration: %v", err)
-		return ""
+		return
 	}
 	if !snapshot.matches(pool, route) {
 		logging.Debugf("Ignoring last active configuration: it belongs to a replaced IntelligentPool or IntelligentRoute")
-		return ""
+		return
 	}
 
 	storedPool := pool.DeepCopy()
@@ -146,14 +174,12 @@ func (r *Reconciler) servePreviousGeneration(ctx context.Context, pool *v1alpha1
 	}
 	if err != nil {
 		logging.Debugf("Cannot activate last active configuration (route generation %d): %v", snapshot.RouteGeneration, err)
-		return ""
+		return
 	}
 
-	serving = fmt.Sprintf("this router serves the last activated pool generation %d and route generation %d",
-		snapshot.PoolGeneration, snapshot.RouteGeneration)
 	r.mu.Lock()
-	r.servingPrevious = serving
+	r.serving = &current
 	r.mu.Unlock()
-	logging.Warnf("ServingPreviousGeneration: %s", serving)
-	return serving
+	logging.Warnf("The current configuration is invalid: this router serves the last activated pool generation %d and route generation %d",
+		snapshot.PoolGeneration, snapshot.RouteGeneration)
 }

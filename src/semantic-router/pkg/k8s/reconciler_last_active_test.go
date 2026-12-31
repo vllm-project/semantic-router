@@ -107,12 +107,9 @@ func TestNewReplicaServesLastActiveGenerationWhileRouteIsInvalid(t *testing.T) {
 	if !reflect.DeepEqual(bActivations[0].Decisions, aActivations[0].Decisions) {
 		t.Fatal("new replica did not activate the generation replica a activated")
 	}
-	assertReadyConditionByName(t, b, "default", "route", "route", metav1.ConditionFalse, "ServingPreviousGeneration")
+	assertReadyConditionByName(t, b, "default", "route", "route", metav1.ConditionFalse, "ValidationFailed")
 	if err := b.client.Get(ctx, client.ObjectKeyFromObject(route), route); err != nil {
 		t.Fatal(err)
-	}
-	if msg := route.Status.Conditions[0].Message; !strings.Contains(msg, "route generation 1") {
-		t.Fatalf("condition message = %q", msg)
 	}
 
 	route.Generation = 3
@@ -123,7 +120,7 @@ func TestNewReplicaServesLastActiveGenerationWhileRouteIsInvalid(t *testing.T) {
 	if err := b.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(bActivations) != 2 || b.servingPrevious != "" {
+	if len(bActivations) != 2 {
 		t.Fatal("corrected generation 3 was not activated over the stored generation")
 	}
 	assertReadyConditionByName(t, b, "default", "route", "route", metav1.ConditionTrue, "Ready")
@@ -143,7 +140,7 @@ func TestReplicaWithActiveConfigDoesNotFallBack(t *testing.T) {
 	breakRoute(t, a, route, 2)
 	_ = a.reconcile(ctx)
 	_ = a.reconcile(ctx)
-	if activations != 1 || a.servingPrevious != "" {
+	if activations != 1 {
 		t.Fatalf("active replica reactivated: activations=%d", activations)
 	}
 }
@@ -312,6 +309,150 @@ func TestLastActiveWriteRetriesOnlyTransientErrors(t *testing.T) {
 			}
 			if reads != tc.wantReads {
 				t.Fatalf("snapshot reads = %d, want %d", reads, tc.wantReads)
+			}
+		})
+	}
+}
+
+// Replicas that serve the same generation, one from its own activation and one
+// from the stored snapshot, write the same status, so they never take turns
+// overwriting it.
+func TestReplicasAgreeOnStatusOfRejectedGeneration(t *testing.T) {
+	ctx := context.Background()
+	a, pool, route := lastActiveFixture(t)
+	if err := a.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	breakRoute(t, a, route, 2)
+	_ = a.reconcile(ctx)
+
+	resourceVersions := func() [2]string {
+		t.Helper()
+		if err := a.client.Get(ctx, client.ObjectKeyFromObject(pool), pool); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.client.Get(ctx, client.ObjectKeyFromObject(route), route); err != nil {
+			t.Fatal(err)
+		}
+		return [2]string{pool.ResourceVersion, route.ResourceVersion}
+	}
+	want := resourceVersions()
+	var activations []*config.RouterConfig
+	b := startReplica(a, &activations)
+	for tick, replica := range []*Reconciler{b, a, b, a} {
+		_ = replica.reconcile(ctx)
+		if got := resourceVersions(); got != want {
+			t.Fatalf("tick %d wrote the status again: resourceVersions %v, want %v", tick, got, want)
+		}
+	}
+	if len(activations) != 1 {
+		t.Fatalf("new replica activations = %d, want the stored generation", len(activations))
+	}
+	assertReadyConditionByName(t, a, "default", "pool", "pool", metav1.ConditionFalse, "ValidationFailed")
+	assertReadyConditionByName(t, a, "default", "route", "route", metav1.ConditionFalse, "ValidationFailed")
+}
+
+func replaceRoute(t *testing.T, r *Reconciler, route *v1alpha1.IntelligentRoute) *v1alpha1.IntelligentRoute {
+	t.Helper()
+	ctx := context.Background()
+	if err := r.client.Delete(ctx, route); err != nil {
+		t.Fatal(err)
+	}
+	replacement := buildConflictRoute("default", "route")
+	replacement.UID, replacement.Generation = types.UID("replacement-uid"), 1
+	replacement.Spec.Decisions[0].Name = "decision_replacement"
+	if err := r.client.Create(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	return replacement
+}
+
+// A replica that still serves a deleted route moves to the stored generation
+// of its replacement, whether it activated the deleted one itself or read it
+// from the snapshot.
+func TestReplicaLeavesReplacedRouteForStoredGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		fromSnapshot  bool
+		wantDecisions []string
+	}{
+		{"activated itself", false, []string{"decision_route", "decision_replacement"}},
+		{"served from the snapshot", true, []string{"decision_route", "decision_replacement"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			a, _, route := lastActiveFixture(t)
+			var activations []*config.RouterConfig
+			b := startReplica(a, &activations)
+			if err := a.reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if tc.fromSnapshot {
+				breakRoute(t, a, route, 2)
+				_ = b.reconcile(ctx)
+			} else if err := b.reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			replacement := replaceRoute(t, a, route)
+			if err := a.reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			breakRoute(t, a, replacement, 2)
+			for tick := 0; tick < 3; tick++ {
+				if err := b.reconcile(ctx); err == nil {
+					t.Fatal("invalid replacement generation 2 was accepted")
+				}
+			}
+			var got []string
+			for _, cfg := range activations {
+				got = append(got, cfg.Decisions[0].Name)
+			}
+			if !slices.Equal(got, tc.wantDecisions) {
+				t.Fatalf("activated decisions = %v, want %v", got, tc.wantDecisions)
+			}
+		})
+	}
+}
+
+// A replica that finishes activating a route after it was replaced must not
+// put it back: its owner is gone, so Kubernetes would delete the ConfigMap.
+func TestSlowActivationOfDeletedCRKeepsReplacementSnapshot(t *testing.T) {
+	for _, replaced := range []string{"route", "pool"} {
+		t.Run(replaced, func(t *testing.T) {
+			ctx := context.Background()
+			a, pool, route := lastActiveFixture(t)
+			var activations []*config.RouterConfig
+			b := startReplica(a, &activations)
+			a.onConfigUpdate = func(context.Context, *config.RouterConfig) error {
+				if replaced == "route" {
+					replaceRoute(t, b, route)
+				} else {
+					if err := b.client.Delete(ctx, pool); err != nil {
+						t.Fatal(err)
+					}
+					replacement := buildConflictPool("default", "pool")
+					replacement.UID, replacement.Generation = types.UID("replacement-uid"), 1
+					if err := b.client.Create(ctx, replacement); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return b.reconcile(ctx)
+			}
+			if err := a.reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			stored := storedLastActive(t, b)
+			if got := map[string]types.UID{"route": stored.RouteUID, "pool": stored.PoolUID}[replaced]; got != "replacement-uid" {
+				t.Fatalf("stored %s UID = %q, want the replacement", replaced, got)
+			}
+			cm := &corev1.ConfigMap{}
+			if err := b.client.Get(ctx, client.ObjectKey{Namespace: "default", Name: lastActiveConfigMapName}, cm); err != nil {
+				t.Fatal(err)
+			}
+			if got := cm.OwnerReferences[0].UID; got != stored.RouteUID {
+				t.Fatalf("owner UID = %q, want the stored route %q", got, stored.RouteUID)
 			}
 		})
 	}

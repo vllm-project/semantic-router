@@ -511,6 +511,12 @@ overrides it. For the first Kubernetes-config install, install without Helm
 `--wait`, apply one pool and route in that namespace, then wait for the Router
 deployment. On upgrades with existing CRs outside the Pod namespace, retain
 their namespace with an explicit `--namespace` argument or move the CRs first.
+The Router records its last active configuration in the
+`semantic-router-last-active-config` ConfigMap next to the CRs. The chart grants
+access to it in the release namespace only, so with `--namespace` also create
+the `<fullname>-last-active-config` Role and RoleBinding in that namespace, with
+the Router ServiceAccount as the subject. Without them, a replica that starts
+while the CRs are invalid has no previous configuration to serve.
 `Ready=True` on an IntelligentPool/IntelligentRoute acknowledges
 activation on the reconciling replica. A failed subsequent candidate reports
 `ActivationFailed` without taking the previous serving generation out of service.

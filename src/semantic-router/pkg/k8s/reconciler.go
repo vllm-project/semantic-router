@@ -59,9 +59,9 @@ type Reconciler struct {
 	mu             sync.RWMutex
 	lastPool       *v1alpha1.IntelligentPool
 	lastRoute      *v1alpha1.IntelligentRoute
-	// servingPrevious describes the stored generation this replica serves
-	// while it has activated no current generation.
-	servingPrevious string
+	// serving identifies the pool and route this replica serves, from its own
+	// activation or from the stored snapshot. It is nil until the first one.
+	serving         *servedPair
 	lastActiveSaved bool
 }
 
@@ -287,7 +287,7 @@ func (r *Reconciler) reconcile(ctx context.Context) error {
 	r.mu.Lock()
 	r.lastPool = pool.DeepCopy()
 	r.lastRoute = route.DeepCopy()
-	r.servingPrevious = ""
+	r.serving = &servedPair{poolUID: pool.UID, routeUID: route.UID}
 	r.mu.Unlock()
 
 	return nil
@@ -397,14 +397,13 @@ func (r *Reconciler) recordLastActive(ctx context.Context, pool *v1alpha1.Intell
 
 // Every pre-activation failure must replace a previous Ready condition with
 // the rejected generation and its cause, including converter/encoding errors.
-// A replica with nothing active falls back to the last activated snapshot.
+// A replica that serves nothing of this pool and route falls back to the last
+// activated snapshot. That differs per replica, so only the pod log reports it:
+// every replica must write the same status or they overwrite each other.
 func (r *Reconciler) rejectInvalidCandidate(ctx context.Context, pool *v1alpha1.IntelligentPool, route *v1alpha1.IntelligentRoute, err error) error {
-	reason, message := "ValidationFailed", err.Error()
-	if serving := r.servePreviousGeneration(ctx, pool, route); serving != "" {
-		reason, message = "ServingPreviousGeneration", message+"; "+serving
-	}
-	r.updatePoolStatus(ctx, pool, metav1.ConditionFalse, reason, message)
-	r.updateRouteStatus(ctx, route, metav1.ConditionFalse, reason, message)
+	r.servePreviousGeneration(ctx, pool, route)
+	r.updatePoolStatus(ctx, pool, metav1.ConditionFalse, "ValidationFailed", err.Error())
+	r.updateRouteStatus(ctx, route, metav1.ConditionFalse, "ValidationFailed", err.Error())
 	return err
 }
 
