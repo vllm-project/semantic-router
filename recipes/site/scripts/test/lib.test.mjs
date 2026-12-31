@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { loadContent } from "../../src/lib/content.js";
 import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
 import { exampleRequest, requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { formatQuery, namedFormat, withFormat } from "../../src/lib/formats.js";
@@ -150,6 +151,20 @@ const formatted = {
     { id: "int4", label: "INT4", modelId: "vllm-sr/mobius-1-flash-INT4", memoryGib: 12, revision: "ccc", platforms: { amd: "verified" }, testedOn: ["mi325x"] },
   ],
 };
+
+test("the MOBIUS-1 TP guide is specific to BF16 and independent of managed replicas", () => {
+  const { decisionModels } = loadContent();
+  const dm = decisionModels.find((m) => m.slug === "mobius-1");
+  assert.deepEqual(Object.keys(dm.tensorParallel), ["bf16"]);
+  const guide = dm.tensorParallel.bf16;
+  assert.match(guide, /--device npu:0,1 --tensor-parallel-size 2/);
+  assert.match(guide, /--device npu:0,1,2,3 --tensor-parallel-size 4/);
+  assert.match(guide, /python src\/model-runtime\/examples\/mobius_cuda_tp2\.py/);
+  assert.doesNotMatch(guide, /--device cuda:/);
+  const replicas = serveCommand(dm, "amd", { replicas: 2 });
+  assert.match(replicas, /-dp 2 --device-ids 0,1/);
+  assert.doesNotMatch(replicas, /--tensor-parallel-size/);
+});
 
 test("a format changes the model id, its memory, its state and every command", () => {
   const hw = { mi325x: { id: "mi325x", platform: "amd", brand: "AMD", displayName: "MI325X", perGpuGb: 256 } };

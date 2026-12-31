@@ -4,6 +4,7 @@ import { engineData } from "@/lib/builder-data";
 import { engineSelection } from "@/lib/selection";
 import { OG_IMAGE } from "@/lib/site";
 import { EngineBuilder } from "@/components/EngineBuilder";
+import { Markdown } from "@/components/Markdown";
 import { NewMark, PageNav } from "@/components/ui";
 
 export const dynamicParams = false;
@@ -55,6 +56,9 @@ export default async function EngineRecipePage({ params }) {
   const dm = bySlug(content, slug);
   if (!dm) notFound();
   const data = engineData(content, dm);
+  const guides = Object.fromEntries(Object.entries(dm.tensorParallel).map(([format, text]) => [
+    format, <Markdown key={format} copyCommands>{text}</Markdown>,
+  ]));
   return (
     <main>
       <PageNav label={`${dm.familyTitle} models`} items={[
@@ -62,7 +66,7 @@ export default async function EngineRecipePage({ params }) {
         ...content.decisionModels.filter((m) => m.family === dm.family).map((m) => ({ href: `/e/${m.slug}/`, title: m.title, current: m.slug === dm.slug })),
       ]} />
       <Head dm={dm} />
-      <EngineBuilder data={data} initial={engineSelection(data)} />
+      <EngineBuilder data={data} initial={engineSelection(data)} guides={guides} />
     </main>
   );
 }

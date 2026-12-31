@@ -235,6 +235,11 @@ catalog has. A format is in one of the same three states, by its own memory; it 
 runtime has reference answers for that format, on the hardware of the records that list it. A record's `variants` are
 the formats it measured, each named in its text; a record without them measured the default.
 
+An optional `tensor_parallel` Markdown string on a variant explains how several devices share one copy of that
+format. The Engine page shows it at `#tensor-parallelism` when that format is selected. Give the prerequisites,
+commands and expected result for each device, and distinguish a standalone worker from an offline example.
+This guide leaves the managed Engine's `serving` commands, replica count, memory checks and verification badges unchanged.
+
 The model's facts (revision, parameters, backbone, device memory, question types, modalities, span heads) aren't
 written here: `build.py facts` reads them from the runtime's catalogs, the way the Supported models pages do, and adds
 `docs_page`, the model's page under `/docs/`. Under `variants` it gives each format its own revision, memory, page and

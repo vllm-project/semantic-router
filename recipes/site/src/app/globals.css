@@ -249,8 +249,8 @@ html {
 .md a:hover { text-decoration: underline; }
 .md strong { font-weight: 600; }
 .md code { font-family: var(--font-mono); font-size: 0.85em; background: var(--code-bg); color: var(--code-fg); padding: 0.12em 0.38em; border-radius: 4px; overflow-wrap: anywhere; }
-.md pre { background: var(--command-bg); color: var(--command-fg); border-radius: var(--radius-lg); padding: 0.9rem 1.1rem; overflow-x: auto; margin-bottom: 1rem; font-size: 0.8125rem; line-height: 1.7; }
-.md pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.md .md-pre { background: var(--command-bg); color: var(--command-fg); border-radius: var(--radius-lg); padding: 0.9rem 1.1rem; overflow-x: auto; margin-bottom: 1rem; font-size: 0.8125rem; line-height: 1.7; }
+.md pre code { background: none; color: inherit; padding: 0; font-size: inherit; overflow-wrap: inherit; }
 .md blockquote { border-left: 3px solid var(--border); padding-left: 1rem; color: var(--muted-foreground); margin-bottom: 0.75rem; }
 .md .md-table { overflow-x: auto; margin-bottom: 1rem; }
 .md table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }

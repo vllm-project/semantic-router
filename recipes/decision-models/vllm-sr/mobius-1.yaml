@@ -16,7 +16,7 @@ meta:
     answers every question from that reading with calibrated probabilities, and its extension packages verify answers,
     extract values, name relations, find spans and locate things in images and videos on the System One API.
   date_added: '2026-12-23'
-  date_updated: '2026-12-25'
+  date_updated: '2026-12-31'
   tasks:
   - decision
   hardware:
@@ -48,6 +48,81 @@ serving:
 variants:
   default:
     precision: bf16
+    tensor_parallel: |
+      Tensor parallelism (TP) splits **one** copy of the model across devices on the same host.
+      Use it when the weights and working memory do not fit on one device. The **Replicas** control in
+      **Run it** starts independent copies. It does not split the weights.
+
+      These instructions use the **BF16 text model** from a [Semantic Router checkout](https://github.com/vllm-project/semantic-router).
+      Run commands from the repository root in an environment with PyTorch for your hardware.
+      The runtime fetches the pinned release on first use. An existing local copy must include
+      the entire package, including extensions and vision files, even for text requests.
+
+      ```bash
+      python -m pip install ./src/model-runtime
+      ```
+
+      ## Ascend 910B2 · serve text on two or four NPUs
+
+      Use compatible versions of PyTorch, `torch_npu`, CANN and HCCL. Start **one** of the following
+      standalone workers. The device list gives visible NPU indices in rank order.
+
+      **TP2** uses the first two visible NPUs.
+
+      ```bash
+      vllm-srun serve vllm-sr/mobius-1 --engine native --dtype bfloat16 \
+        --device npu:0,1 --tensor-parallel-size 2 --host 127.0.0.1 --port 8100
+      ```
+
+      **TP4** splits the same model across four NPUs.
+
+      ```bash
+      vllm-srun serve vllm-sr/mobius-1 --engine native --dtype bfloat16 \
+        --device npu:0,1,2,3 --tensor-parallel-size 4 --host 127.0.0.1 --port 8100
+      ```
+
+      In another terminal, check readiness and inspect the model. Look for the selected devices,
+      `modalities: ["text"]` and `golden.status` of `matched` against `npu:Ascend910B2`.
+
+      ```bash
+      curl -fsS http://127.0.0.1:8100/health
+      curl -fsS http://127.0.0.1:8100/v1/models
+      ```
+
+      Ask a question. The response should include `answers.domain.choice` with the value `code`.
+
+      ```bash
+      curl -fsS http://127.0.0.1:8100/v1/decisions \
+        -H 'content-type: application/json' -d '{
+          "state": "Write a Python function that merges two sorted lists and explain its running time.",
+          "questions": {
+            "domain": {
+              "type": "choice",
+              "instructions": "Which domain does this request belong to?",
+              "criteria": {"code": "Programming", "math": "Mathematics", "other": "Anything else"}
+            }
+          }
+        }'
+      ```
+
+      Replay representative requests at each TP size before setting routing thresholds.
+      A passing startup check can still leave scores on opposite sides of a cutoff.
+      See the [single-device, TP2 and TP4 comparison](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/mobius-tp4-precision.md).
+
+      ## NVIDIA L20 · run one text request offline on two GPUs
+
+      Use a CUDA build of PyTorch with NCCL and two visible L20 GPUs. This example runs the
+      pinned model on visible devices 0 and 1, prints the answers and exits. It uses the runtime's
+      internal TP2 binding. The serving CLI does not accept CUDA TP groups.
+
+      ```bash
+      python src/model-runtime/examples/mobius_cuda_tp2.py
+      ```
+
+      The default request asks about the same programming task. Look for `answers.domain.choice`
+      of `code`. A `golden` result of `unverified` means there is no single-GPU CUDA reference
+      for this release. Repeated answers alone cannot establish accuracy. Use `--state` to try
+      another short text or `--model-dir` to load a complete local copy.
   fp8:
     precision: fp8
     model_id: vllm-sr/mobius-1-FP8

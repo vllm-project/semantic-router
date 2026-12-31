@@ -91,7 +91,7 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
         "additionalProperties": {"type": "array", "minItems": 1, "items": STRING},
     }
     verification = {"enum": tax["verification"]}
-    precision = {"precision": {"enum": tax["precisions"]}}
+    precision = {"precision": {"enum": tax["precisions"]}, "tensor_parallel": STRING}
     checks = [c["id"] for c in tax["support_checks"]]
     support_check = _obj(
         ["status"],
