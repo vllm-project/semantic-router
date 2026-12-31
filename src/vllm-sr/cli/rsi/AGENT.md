@@ -1,8 +1,10 @@
 # Agent RSI loop for a vLLM Semantic Router project
 
 An RSI framework only coordinates the agent. The agent edits or trains.
-`vllm-sr rsi` freezes, measures, accepts, and restores. Measurement uses the
-official sr-bench 1.0 protocol from `vllm-sr benchmark`.
+`vllm-sr rsi` is the campaign kernel: it freezes, measures, accepts, and
+restores. It does not write the candidate. Codex, InferRSI, or a human is a
+pluggable proposer. Measurement uses the official sr-bench 1.0 protocol from
+`vllm-sr benchmark`.
 
 Stay on this command loop. Do not reverse-engineer CLI internals, install
 recipe-lab, or invent a second evaluation protocol. Every command prints a
@@ -13,7 +15,17 @@ and `next_command`.
 paths. Later `baseline`, `round`, and `final` keep using that frozen session
 even if the agent changes directory. The default workdir is `.rsi`.
 
-Recipe-lab recipe evolution remains `python -m recipe_lab.rsi.cli`.
+Three planes share this loop:
+
+- Routing RSI (`--layer recipe`) evolves `recipes[]`. Continuous search stays
+  on `python -m recipe_lab.rsi.cli`. One `vllm-sr rsi` campaign may still
+  freeze a recipe candidate.
+- System RSI (`--layer system`) mutates router source.
+- Model RSI (`--layer model`) mutates the signal-model adapter.
+
+One campaign mutates one layer. When Routing RSI plateaus, run
+`vllm-sr rsi ceiling --ledger <recipe-lab-ledger.jsonl>` and open an inner
+campaign. After `final` on system or model, resume Routing RSI.
 
 ## 1. Prepare the official benchmark plan
 
@@ -54,6 +66,8 @@ vllm-sr rsi start --intent intent.yaml --workdir .rsi
 vllm-sr rsi baseline --workdir .rsi
 ```
 
+Optional quality floors: `--min-accuracy` and `--max-error-rate`.
+
 Layers:
 
 - `recipe` may change `config.yaml`
@@ -61,15 +75,24 @@ Layers:
 - `model` may change the signal-model adapter
 
 Everything else, including the frozen sr-bench plan, stays fixed.
+Keep campaign files under `.rsi/`. Config, adapter, data, and the workdir are
+tracked on their own and are not part of the source digest.
 
 ## 3. Iterate
 
-Read `vllm-sr rsi status` and `vllm-sr rsi ledger`. Make one candidate change,
-then:
+Read `vllm-sr rsi status` and `vllm-sr rsi ledger`. Diagnose if useful, then
+propose and measure one candidate:
 
 ```bash
+vllm-sr rsi diagnose --summary "what failed" --workdir .rsi
+vllm-sr rsi propose --workdir .rsi
+# edit or train the candidate; an external proposer can set VLLM_SR_RSI_PROPOSER
 vllm-sr rsi round --workdir .rsi
 ```
+
+`diagnose` is optional. `propose` defaults to the workspace adapter: the
+candidate is already on disk. A command proposer reads
+`VLLM_SR_RSI_REQUEST` and writes `VLLM_SR_RSI_RESULT`.
 
 The receipt reports `accepted`, `reason`, and official sr-bench metrics. A
 rejected or failed candidate is restored to the last incumbent. Do not keep
@@ -78,15 +101,15 @@ rejected source, config, or adapter files.
 ## 4. Model layer
 
 ```bash
-vllm-sr benchmark export RUN_ID --output official-dev-export.json
-vllm-sr rsi data export --source bench --input official-dev-export.json --out snapshot/
+vllm-sr benchmark export RUN_ID --output .rsi/official-dev-export.json
+vllm-sr rsi data export --source bench --input .rsi/official-dev-export.json --out .rsi/snapshot/
 ```
 
 Train on GPU with the reference in `cli/rsi/model/reference/TRAINING.md`, then:
 
 ```bash
-vllm-sr rsi adapter load --artifact adapter/ --model-root <signal-model-dir>
-vllm-sr rsi adapter qualify --artifact adapter/ --snapshot snapshot/
+vllm-sr rsi adapter load --artifact .rsi/adapter/ --model-root <signal-model-dir>
+vllm-sr rsi adapter qualify --artifact .rsi/adapter/ --snapshot .rsi/snapshot/
 vllm-sr rsi round --workdir .rsi
 ```
 
