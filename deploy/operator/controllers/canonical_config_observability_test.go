@@ -39,7 +39,7 @@ func TestTracingWithoutExporterBlockPreservesRouterDefaults(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var spec map[string]interface{}
-			if err := yaml.Unmarshal([]byte("config:\n  observability:\n    tracing: "+tc.tracingYAML+ "\n"), &spec); err != nil {
+			if err := yaml.Unmarshal([]byte("config:\n  observability:\n    tracing: "+tc.tracingYAML+"\n"), &spec); err != nil {
 				t.Fatalf("unmarshal spec: %v", err)
 			}
 			sr := admitSemanticRouter(t, structural, spec)
