@@ -41,6 +41,8 @@ on:
         value: ${{ jobs.plan.outputs.plan }}
       reconciled_revision:
         value: ${{ jobs.gate.outputs.reconciled_revision }}
+      reconciled_draft:
+        value: ${{ jobs.gate.outputs.reconciled_draft }}
       publish_images:
         value: ${{ jobs.plan.outputs.publish_images }}
       publish_helm:
@@ -382,6 +384,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       reconciled_revision: ${{ steps.reconcile.outputs.reconciled_revision }}
+      reconciled_draft: ${{ steps.reconcile.outputs.reconciled_draft }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/ci"))
 
 from check_ci_gate import evaluate_gate, gate_report, render_summary  # noqa: E402
-from ci_plan import component_batches, digest  # noqa: E402
+from ci_plan import component_batches, digest, make_plan  # noqa: E402
 from execution_batches import (  # noqa: E402
     e2e_batches,
     expected_dispatch_jobs,
@@ -408,6 +408,37 @@ class GateApprovalCLITests(unittest.TestCase):
             f"reconciled_revision={HEAD}:{SHA}:12345:2\n", self.outputs.read_text()
         )
 
+    def test_draft_receipt_is_bound_to_the_planning_attempt_and_never_qualifies(self):
+        plan = make_plan(
+            PATHS, source_sha=SHA, base_sha=BASE, require_approval=True, draft=True
+        )
+        self.plan_path.write_text(json.dumps(plan))
+        self.results = self.directory / "empty"
+        self.results.mkdir()
+        for plan_run in ("12345:2", "12345:1", "12346:2", ""):
+            with self.subTest(plan_run=plan_run):
+                self.outputs.write_text("")
+                result = self.run_gate(
+                    PR_HEAD_SHA=HEAD,
+                    CI_PLAN_RUN=plan_run,
+                    GITHUB_ACTIONS="true",
+                    EXECUTOR_RESULTS='{"plan":{"result":"success"}}',
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                outputs = self.outputs.read_text()
+                self.assertNotIn("reconciled_revision=", outputs)
+                if plan_run == "12345:2":
+                    self.assertIn(f"reconciled_draft={HEAD}:{SHA}:12345:2\n", outputs)
+                else:
+                    self.assertNotIn("reconciled_draft=", outputs)
+
+        self.outputs.write_text("")
+        failed = self.run_gate(
+            PR_HEAD_SHA=HEAD, EXECUTOR_RESULTS='{"plan":{"result":"failure"}}'
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertNotIn("reconciled_draft=", self.outputs.read_text())
+
     def test_complete_cli_reports_success_without_allow_deferred(self):
         self.plan, receipts, builds = completed(
             PATHS,
@@ -431,6 +462,7 @@ class GateApprovalCLITests(unittest.TestCase):
                 outputs = self.outputs.read_text()
                 self.assertIn("status=success\n", outputs)
                 self.assertIn("passed=true\n", outputs)
+                self.assertNotIn("reconciled_draft=", outputs)
                 if plan_run == "12345:2":
                     self.assertIn(
                         f"reconciled_revision={HEAD}:{SHA}:12345:2\n", outputs

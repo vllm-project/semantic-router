@@ -398,6 +398,10 @@ class PullRequestGateContractTests(unittest.TestCase):
 
     def test_only_trusted_queue_drafts_run_full_qualification(self) -> None:
         self.assertEqual(
+            self.gate["steps"][0]["env"]["EXPECTED_DRAFT"],
+            self.workflow["jobs"]["ci"]["with"]["draft"],
+        )
+        self.assertEqual(
             " ".join(self.workflow["jobs"]["ci"]["with"]["draft"].split()),
             "${{ github.event.pull_request.draft"
             f" && !(github.event.pull_request.user.id == {MERGIFY_BOT_ID}"
@@ -407,6 +411,77 @@ class PullRequestGateContractTests(unittest.TestCase):
             " && startsWith(github.head_ref, 'mergify/merge-queue/')) }}",
         )
 
+    def test_draft_never_uses_a_required_check_name(self) -> None:
+        for publisher, draft, expected in (
+            ("true", True, "Draft CI"),
+            ("false", True, "Draft CI"),
+            ("true", False, "CI Execution"),
+            ("false", False, "PR Gate"),
+        ):
+            with self.subTest(publisher=publisher, draft=draft):
+                name = evaluate(
+                    self.gate["name"],
+                    {
+                        "fromJSON(needs.ci.outputs.plan || '{}').draft": draft,
+                        "needs.ci.outputs.publisher_ready": publisher,
+                    },
+                )
+                self.assertEqual(name, expected)
+
+    def test_only_current_draft_evidence_can_defer_qualification(self) -> None:
+        head, source = "a" * 40, "b" * 40
+        identity = f"{head}:{source}:10:2"
+        env = {
+            **os.environ,
+            "PR_HEAD_SHA": head,
+            "GITHUB_SHA": source,
+            "GITHUB_RUN_ID": "10",
+            "GITHUB_RUN_ATTEMPT": "2",
+            "RESULT": "success",
+            "EXPECTED_DRAFT": "true",
+            "DRAFT_PLAN": "true",
+            "RECONCILED_DRAFT": identity,
+            "RECONCILED_REVISION": "",
+        }
+        for strict in ("true", "false"):
+            for overrides in (
+                {},
+                {"RECONCILED_DRAFT": ""},
+                {"RECONCILED_DRAFT": f"{head}:{source}:10:1"},
+                {"RECONCILED_DRAFT": f"{head}:{source}:11:2"},
+                {"RECONCILED_DRAFT": f"{source}:{source}:10:2"},
+                {"RECONCILED_DRAFT": f"{head}:{head}:10:2"},
+                {"RECONCILED_REVISION": identity},
+                {"EXPECTED_DRAFT": "false"},
+                {"DRAFT_PLAN": "false"},
+                {"DRAFT_PLAN": "null"},
+                {"RESULT": "failure"},
+                {"RESULT": "skipped"},
+                {"RESULT": "cancelled"},
+            ):
+                with (
+                    self.subTest(strict=strict, change=overrides),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    summary = Path(directory) / "summary"
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", self.gate["steps"][0]["run"]],
+                        env={
+                            **env,
+                            "GITHUB_STEP_SUMMARY": str(summary),
+                            "STRICT_CI_EXECUTION": strict,
+                            **overrides,
+                        },
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if overrides:
+                        self.assertNotEqual(result.returncode, 0)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("ready for review", summary.read_text().lower())
+
     def test_stable_gate_requires_current_reconciliation(self) -> None:
         step = self.gate["steps"][0]
         self.assertEqual(self.gate["needs"], "ci")
@@ -414,15 +489,12 @@ class PullRequestGateContractTests(unittest.TestCase):
             step["env"]["DRAFT_PLAN"],
             "${{ toJSON(fromJSON(needs.ci.outputs.plan || '{}').draft) }}",
         )
-        self.assertEqual(
-            step["env"]["PUBLISHER_READY"], "${{ needs.ci.outputs.publisher_ready }}"
-        )
         head, source = "a" * 40, "b" * 40
         reconciled = f"{head}:{source}:10:2"
-        strict_cases = (
+        cases = (
             ("true", "false", "success", reconciled, 0),
             ("true", "false", "success", "", 1),  # No current Gate evidence.
-            ("true", "true", "success", "", 1),  # Ordinary draft plan.
+            ("true", "true", "success", "", 1),  # Missing draft receipt.
             ("true", "false", "success", f"{head}:{source}:10:1", 1),
             ("true", "false", "success", f"{head}:{source}:11:2", 1),
             ("true", "false", "success", f"{source}:{source}:10:2", 1),
@@ -430,20 +502,14 @@ class PullRequestGateContractTests(unittest.TestCase):
             ("true", "false", "skipped", reconciled, 1),
             ("true", "false", "failure", reconciled, 1),
             ("true", "false", "cancelled", reconciled, 1),
-            ("false", "true", "success", "", 1),  # Legacy PR Gate rejects draft plans.
+            ("false", "true", "success", "", 1),  # No legacy draft receipt.
             ("false", "null", "success", "", 1),
             ("false", "false", "success", "", 0),
+            ("false", "false", "failure", "", 1),
         )
-        cases = [(case[0], *case) for case in strict_cases]
-        cases += [
-            ("false", "true", "false", "success", "", 0),  # Older publisher, pending.
-            ("false", "true", "true", "success", "", 0),
-            ("false", "true", "false", "failure", "", 1),
-        ]
-        for strict, publisher, draft_plan, result, revision, expected_exit in cases:
+        for strict, draft_plan, result, revision, expected_exit in cases:
             with self.subTest(
                 strict=strict,
-                publisher=publisher,
                 draft_plan=draft_plan,
                 result=result,
                 revision=revision,
@@ -452,9 +518,10 @@ class PullRequestGateContractTests(unittest.TestCase):
                     ["bash", "-e", "-c", step["run"]],
                     env={
                         **os.environ,
-                        "PUBLISHER_READY": publisher,
                         "STRICT_CI_EXECUTION": strict,
                         "DRAFT_PLAN": draft_plan,
+                        "EXPECTED_DRAFT": "true" if draft_plan == "true" else "false",
+                        "RECONCILED_DRAFT": "",
                         "RESULT": result,
                         "PR_HEAD_SHA": head,
                         "GITHUB_SHA": source,

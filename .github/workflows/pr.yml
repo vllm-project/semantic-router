@@ -27,7 +27,7 @@ jobs:
       security-events: write
     with:
       profile: pr
-      draft: >-
+      draft: &ordinary-draft >-
         ${{ github.event.pull_request.draft
             && !(github.event.pull_request.user.id == 37929162
                 && github.event.pull_request.user.login == 'mergify[bot]'
@@ -37,7 +37,10 @@ jobs:
     secrets: inherit
 
   pr-gate:
-    name: ${{ needs.ci.outputs.publisher_ready == 'true' && 'CI Execution' || 'PR Gate' }}
+    # Never report a successful draft under either required check name.
+    name: >-
+      ${{ fromJSON(needs.ci.outputs.plan || '{}').draft && 'Draft CI'
+      || needs.ci.outputs.publisher_ready == 'true' && 'CI Execution' || 'PR Gate' }}
     if: ${{ !cancelled() }}
     needs: ci
     runs-on: ubuntu-24.04
@@ -48,24 +51,31 @@ jobs:
       - name: Require successful reconciliation of executed contracts
         env:
           RESULT: ${{ needs.ci.result }}
-          PUBLISHER_READY: ${{ needs.ci.outputs.publisher_ready }}
           STRICT_CI_EXECUTION: ${{ needs.ci.outputs.strict_ci_execution }}
+          EXPECTED_DRAFT: *ordinary-draft
           DRAFT_PLAN: ${{ toJSON(fromJSON(needs.ci.outputs.plan || '{}').draft) }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RECONCILED_REVISION: ${{ needs.ci.outputs.reconciled_revision }}
+          RECONCILED_DRAFT: ${{ needs.ci.outputs.reconciled_draft }}
         run: |
-          if [[ "$STRICT_CI_EXECUTION" == true ]]; then
-            if [[ "$RECONCILED_REVISION" != "$PR_HEAD_SHA:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" ]]; then
-              echo "This revision and attempt have not completed CI reconciliation. See CI / Gate."
-              exit 1
-            fi
-          elif [[ "$PUBLISHER_READY" != true && "$DRAFT_PLAN" != false ]]; then
-            echo "Draft CI does not qualify this revision for merge."
+          if [[ "$RESULT" != success || "$DRAFT_PLAN" != "$EXPECTED_DRAFT" ]]; then
+            echo "CI failed or the plan does not match the pull request event. See CI / Gate."
             exit 1
           fi
-          test "$RESULT" = success
+          revision="$PR_HEAD_SHA:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT"
+          if [[ "$DRAFT_PLAN" == true ]]; then
+            if [[ "$RECONCILED_DRAFT" != "$revision" || -n "$RECONCILED_REVISION" ]]; then
+              echo "Missing or inconsistent draft evidence for this attempt. See CI / Gate."
+              exit 1
+            fi
+            echo "CI is deferred for this draft. Mark the PR ready for review to start qualification." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$DRAFT_PLAN" != false || -n "$RECONCILED_DRAFT" ||
+                  ( "$STRICT_CI_EXECUTION" == true && "$RECONCILED_REVISION" != "$revision" ) ]]; then
+            echo "This revision and attempt have not completed CI reconciliation. See CI / Gate."
+            exit 1
+          fi
       - uses: actions/checkout@v4
-        if: needs.ci.outputs.strict_ci_execution == 'true'
+        if: &verify-attempt needs.ci.outputs.strict_ci_execution == 'true' && !fromJSON(needs.ci.outputs.plan || '{}').draft
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -73,7 +83,7 @@ jobs:
             tools/ci/manual_ci.py
             tools/ci/manual_ci_feedback.py
       - name: Verify qualification belongs to this attempt
-        if: needs.ci.outputs.strict_ci_execution == 'true'
+        if: *verify-attempt
         env:
           GH_TOKEN: ${{ github.token }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}

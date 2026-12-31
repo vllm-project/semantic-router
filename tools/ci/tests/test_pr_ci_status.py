@@ -83,6 +83,21 @@ class Client:
         self.compare_error = None
         self.refresh_report()
 
+    def use_draft_plan(self):
+        self.plan.update(
+            profile="pr",
+            draft=True,
+            expected_verification_ids=[],
+            required_verification_ids=[],
+            deferred_verifications=[],
+            deferred_images=[],
+            images=[],
+        )
+        self.refresh_report()
+        execution = next(job for job in self.jobs if job["name"] == "CI Execution")
+        execution["name"] = "Draft CI"
+        return execution
+
     def refresh_report(self):
         unsigned = {k: v for k, v in self.plan.items() if k != "plan_sha256"}
         self.plan["plan_sha256"] = hashlib.sha256(
@@ -543,25 +558,21 @@ class PRStatusTests(unittest.TestCase):
     def test_draft_receipt_cannot_qualify_the_same_head_after_ready(self):
         client = Client()
         ready_plan = client.plan.copy()
-        client.plan.update(
-            draft=True,
-            expected_verification_ids=[],
-            required_verification_ids=[],
-            deferred_verifications=[],
-            deferred_images=[],
-        )
-        client.refresh_report()
-        execution = next(job for job in client.jobs if job["name"] == "CI Execution")
-        for draft, conclusion in (
-            (True, "success"),
-            (True, "failure"),
-            (False, "failure"),
+        execution = client.use_draft_plan()
+        for name, draft, conclusion in (
+            ("Draft CI", True, "success"),
+            ("Draft CI", False, "success"),
+            ("CI Execution", True, "success"),
+            ("CI Execution", True, "failure"),
+            ("CI Execution", False, "failure"),
         ):
-            with self.subTest(draft=draft, conclusion=conclusion):
+            with self.subTest(name=name, draft=draft, conclusion=conclusion):
+                execution["name"] = name
                 client.run["conclusion"] = execution["conclusion"] = conclusion
                 client.pull["draft"] = draft
                 self.assertIsNone(reconcile(client, REPO, 101).get("check"))
                 self.assertEqual(client.writes, [])
+                self.assertEqual(client.status_writes, [])
 
         client.run["id"] = 102  # ready_for_review run on the same head and base.
         client.plan = ready_plan
@@ -584,6 +595,104 @@ class PRStatusTests(unittest.TestCase):
         self.assertEqual(green["head_sha"], HEAD)
         self.assertEqual(green["conclusion"], "success")
 
+    def draft_after_qualified_run(self):
+        client = Client()
+        client.plan.update(
+            required_verification_ids=["quality"],
+            deferred_verifications=[],
+            deferred_images=[],
+        )
+        client.refresh_report()
+        self.assertEqual(reconcile(client, REPO, 101)["state"], "success")
+        client.run["id"] = 102
+        client.pull["draft"] = True
+        client.use_draft_plan()
+        return client
+
+    def test_draft_completion_cannot_leave_an_earlier_qualification_green(self):
+        # The in-progress event may not have been observed before completion.
+        client = self.draft_after_qualified_run()
+        result = reconcile(client, REPO, 102)
+        self.assertEqual(result["check"]["status"], "in_progress")
+        self.assertEqual(client.status_writes[-1]["state"], "pending")
+        self.assertIn(
+            "ready for review", client.status_writes[-1]["description"].lower()
+        )
+
+    def test_late_draft_completion_leaves_the_new_ready_run_alone(self):
+        client = Client()
+        client.use_draft_plan()
+        client.newer_run = True
+        self.assertIn("ignored", reconcile(client, REPO, 101))
+        self.assertEqual(client.writes, [])
+        self.assertEqual(client.status_writes, [])
+
+    @patch("pr_ci_status.qualification_only_rules", return_value=True)
+    def test_early_exit_fences_an_older_success_without_legacy_gate(self, _rules):
+        for conclusion in ("cancelled", "failure", "success"):
+            with self.subTest(conclusion=conclusion):
+                client = self.draft_after_qualified_run()
+                self.assertFalse(client.checks)
+                # Completion arrives before the running event. Neither the
+                # final job nor its receipt was produced by this attempt.
+                client.run["conclusion"] = conclusion
+                client.jobs = [{"name": "CI / Plan", "conclusion": conclusion}]
+                client.missing_report = True
+                self.assertEqual(reconcile(client, REPO, 102)["state"], "failure")
+                self.assertEqual(client.status_writes[-1]["state"], "failure")
+                self.assertFalse(client.checks)
+
+    def test_draft_check_requires_an_empty_pr_draft_plan(self):
+        for changes in (
+            {"draft": False},
+            {"profile": "main"},
+            {"images": ["router"]},
+            {"deferred_images": ["router"]},
+            {
+                "expected_verification_ids": ["quality"],
+                "required_verification_ids": ["quality"],
+            },
+        ):
+            with self.subTest(changes=changes):
+                client = Client()
+                client.use_draft_plan()
+                client.plan.update(changes)
+                client.refresh_report()
+                self.assertEqual(reconcile(client, REPO, 101)["state"], "failure")
+                self.assertEqual(client.status_writes[-1]["state"], "failure")
+
+    def test_draft_check_cannot_hide_failures_or_compete_with_a_required_job(self):
+        for case in (
+            "missing",
+            "stale",
+            "failed",
+            "skipped",
+            "failed-gate",
+            "CI Execution",
+            "PR Gate",
+            "Draft CI",
+        ):
+            with self.subTest(case=case):
+                client = Client()
+                execution = client.use_draft_plan()
+                if case == "missing":
+                    client.missing_report = True
+                elif case == "stale":
+                    client.report["run_attempt"] = 0
+                elif case == "failed":
+                    execution["conclusion"] = client.run["conclusion"] = "failure"
+                elif case == "skipped":
+                    execution["conclusion"] = "skipped"
+                elif case == "failed-gate":
+                    gate = next(
+                        job for job in client.jobs if job["name"] == "CI / Gate"
+                    )
+                    gate["conclusion"] = client.run["conclusion"] = "failure"
+                else:
+                    client.jobs.append({"name": case, "conclusion": "success"})
+                self.assertEqual(reconcile(client, REPO, 101)["state"], "failure")
+                self.assertEqual(client.status_writes[-1]["state"], "failure")
+
     def test_completed_draft_check_requires_trusted_mergify_identity(self):
         for author_id in (MERGIFY_BOT_ID, 42):
             with self.subTest(author_id=author_id):
@@ -605,6 +714,9 @@ class PRStatusTests(unittest.TestCase):
                 if author_id == MERGIFY_BOT_ID:
                     self.assertEqual(result["check"]["conclusion"], "success")
                     self.assertEqual(client.status_writes[0]["state"], "success")
+                    client.run["id"] = 102
+                    client.use_draft_plan()
+                    self.assertEqual(reconcile(client, REPO, 102)["state"], "failure")
                 else:
                     self.assertIsNone(result.get("check"))
                     self.assertEqual(client.writes, [])
@@ -1255,6 +1367,14 @@ class DiagnosticTests(unittest.TestCase):
         result = self.diagnose(client)
         self.assertEqual(result["state"], "running")
         self.assertIn("qualification_incomplete", result["reason_codes"])
+
+    def test_draft_diagnostic_does_not_report_full_qualification(self):
+        client = DiagnosticClient()
+        client.use_draft_plan()
+        result = self.diagnose(client)
+        self.assertEqual(result["state"], "deferred")
+        self.assertIn("draft_plan", result["reason_codes"])
+        self.assertFalse(result["evidence"]["full_qualification"])
 
     def test_hidden_awaiting_approval_gate_stays_deferred(self):
         client = DiagnosticClient()

@@ -33,6 +33,7 @@ from pr_ci_shared import (
     CAPABILITIES,
     CHECK,
     COMMENT_ITEM_LIMIT,
+    DRAFT_CHECK,
     EXECUTION_CHECK,
     IDENTIFIER,
     MARKER,
@@ -127,7 +128,7 @@ def publish_qualification_status(client, repo, pull, run, plan, result) -> dict:
             result["qualification_status_ignored"] = "waiting for rerun"
             return result
         if (
-            result.get("state") == "running"
+            result.get("state") in {"running", "draft"}
             and previous.get("target_url") == payload["target_url"]
             and previous.get("state") in {"success", "failure", "error"}
         ):
@@ -341,12 +342,16 @@ def reconcile(client, repo: str, run_id: int, *, dry_run=False) -> dict:
     if not pull:
         return {"ignored": "no matching current open pull request"}
     checks = owned_checks(client, repo, pull)
+
+    def has_previous_result() -> bool:
+        # After the legacy Gate is retired, only the trusted commit status
+        # records a previous qualification on this head.
+        return bool(
+            checks or latest_qualification_status(client, repo, run["head_sha"])
+        )
+
     if run.get("status") != "completed":
-        # No earlier verdict needs fencing on a fresh head. Once legacy
-        # publishing is off, the commit status identifies earlier attempts.
-        if not checks and not latest_qualification_status(
-            client, repo, run["head_sha"]
-        ):
+        if not has_previous_result():
             return {"ignored": "first attempt is still preparing its plan"}
         return publish(
             client, repo, pull, run, "running", None, checks, dry_run=dry_run
@@ -382,10 +387,22 @@ def reconcile(client, repo: str, run_id: int, *, dry_run=False) -> dict:
         jobs = [job for job in jobs if job.get("id") not in publisher_ids]
         report = artifact(client, repo, run, "ci-gate", "gate.json", 256 * 1024)
         state = verdict(run, plan, report, jobs)
-        if state != "failure" and not main_contains(client, repo, plan["base_sha"]):
+        if state == "draft":
+            if trusted_queue_pull(pull, repo):
+                raise ManualCIError("Queue drafts require full qualification.")
+            # A late draft completion must not qualify a now-ready head. Only
+            # publish pending if an earlier result on this SHA needs fencing.
+            if not has_previous_result():
+                return {"ignored": "draft CI does not qualify this revision for merge"}
+        elif state != "failure" and not main_contains(client, repo, plan["base_sha"]):
             state = "stale"
     except (ManualCIError, KeyError, ValueError, TypeError) as error:
-        if not checks and not any(job.get("name") == EXECUTION_CHECK for job in jobs):
+        # Cancellation can precede the final job and its receipt. Don't leave
+        # an earlier success visible even if the running event was missed.
+        if (
+            not any(job.get("name") in {EXECUTION_CHECK, DRAFT_CHECK} for job in jobs)
+            and not has_previous_result()
+        ):
             raise
         state = "failure"
         if (
@@ -777,6 +794,8 @@ def diagnose(
             )
             if run.get("status") == "completed" and qualification == "failure":
                 state, reason = "failed", "current_qualification_failed"
+            elif qualification == "draft":
+                state, reason = "deferred", "draft_plan"
             elif qualification == "awaiting-approval":
                 state, reason = "deferred", "qualification_deferred"
             elif run.get("status") == "completed" and replacements and not green:

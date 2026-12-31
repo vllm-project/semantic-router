@@ -82,19 +82,20 @@ class CIStatusWorkflowTests(unittest.TestCase):
         )
         head = "${{ github.event.pull_request.head.sha }}"
         self.assertEqual(reconcile_step["env"]["PR_HEAD_SHA"], head)
-        self.assertEqual(
-            gate["outputs"]["reconciled_revision"],
-            "${{ steps." + reconcile_step["id"] + ".outputs.reconciled_revision }}",
-        )
-        self.assertEqual(
-            shared.events["workflow_call"]["outputs"]["reconciled_revision"]["value"],
-            "${{ jobs.gate.outputs.reconciled_revision }}",
-        )
         self.assertEqual(execution["env"]["PR_HEAD_SHA"], head)
-        self.assertEqual(
-            execution["env"]["RECONCILED_REVISION"],
-            "${{ needs.ci.outputs.reconciled_revision }}",
-        )
+        for output in ("reconciled_revision", "reconciled_draft"):
+            self.assertEqual(
+                gate["outputs"][output],
+                "${{ steps." + reconcile_step["id"] + ".outputs." + output + " }}",
+            )
+            self.assertEqual(
+                shared.events["workflow_call"]["outputs"][output]["value"],
+                "${{ jobs.gate.outputs." + output + " }}",
+            )
+            self.assertEqual(
+                execution["env"][output.upper()],
+                "${{ needs.ci.outputs." + output + " }}",
+            )
         self.assertIn(
             '"$PR_HEAD_SHA:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT"',
             execution["run"],
@@ -103,7 +104,9 @@ class CIStatusWorkflowTests(unittest.TestCase):
             execution_job["permissions"], {"contents": "read", "statuses": "read"}
         )
         self.assertEqual(
-            freshness["if"], "needs.ci.outputs.strict_ci_execution == 'true'"
+            freshness["if"],
+            "needs.ci.outputs.strict_ci_execution == 'true' "
+            "&& !fromJSON(needs.ci.outputs.plan || '{}').draft",
         )
         self.assertEqual(checkout["if"], freshness["if"])
         self.assertIs(checkout["with"]["persist-credentials"], False)

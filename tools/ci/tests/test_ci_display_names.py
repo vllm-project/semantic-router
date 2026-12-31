@@ -113,6 +113,7 @@ class DisplayNameTests(unittest.TestCase):
                 output["plan"],
                 {
                     "profile": plan["profile"],
+                    "draft": plan["draft"],
                     "base_sha": plan["base_sha"],
                     "quality_context": plan["quality_context"],
                 },

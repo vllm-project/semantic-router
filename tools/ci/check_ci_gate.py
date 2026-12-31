@@ -467,18 +467,22 @@ def main() -> int:
         pr_head = os.environ.get("PR_HEAD_SHA")
         run_identity = f"{report['run_id']}:{report['run_attempt']}"
         # A job-only rerun can keep the original Plan job's outputs and artifacts.
-        if (
-            pr_head
-            and plan.get("draft") is False
-            and (
+        if pr_head and os.environ.get("CI_PLAN_RUN") == run_identity:
+            revision = f"{pr_head}:{report['source_sha']}:{run_identity}"
+            if plan.get("draft") is False and (
                 verdict.passed
                 or (args.allow_deferred and verdict.status == "awaiting-approval")
-            )
-            and os.environ.get("CI_PLAN_RUN") == run_identity
-        ):
-            outputs["reconciled_revision"] = (
-                f"{pr_head}:{report['source_sha']}:{run_identity}"
-            )
+            ):
+                outputs["reconciled_revision"] = revision
+            elif (
+                plan.get("draft") is True
+                and plan.get("profile") == "pr"
+                and verdict.passed
+                and not verdict.required
+                and plan.get("images") == []
+            ):
+                # Never use a draft receipt as evidence for CI Execution.
+                outputs["reconciled_draft"] = revision
         with Path(path).open("a") as stream:
             stream.writelines(f"{key}={value}\n" for key, value in outputs.items())
     summary = render_summary(verdict)
