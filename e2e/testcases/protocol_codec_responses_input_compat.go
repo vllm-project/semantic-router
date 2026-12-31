@@ -15,7 +15,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("protocol-codec-responses-input-compat", pkgtestcases.TestCase{
-		Description: "Chat and Copilot tool turns reach Responses without invented IDs, echoed status, input_text assistant history, or zero-penalty rejection, and a nonzero penalty is left out with a dropped warning",
+		Description: "Chat and Copilot tool turns reach Responses without item IDs, echoed status, input_text assistant history, or zero-penalty rejection, and a nonzero penalty is left out with a dropped warning",
 		Tags:        []string{"protocol-codec", "response-api", "agents", "tools"},
 		Fn:          testProtocolCodecResponsesInputCompat,
 	})
@@ -103,8 +103,10 @@ func testProtocolCodecResponsesInputCompat(ctx context.Context, client *kubernet
 			if _, found := item["status"]; found {
 				return fmt.Errorf("%s input[%d] forwarded historical status: %s", check.name, index, truncateString(string(raw), 500))
 			}
-			if _, found := item["id"]; found && (!check.wantCall || index != 0) {
-				return fmt.Errorf("%s input[%d] invented an item ID: %s", check.name, index, truncateString(string(raw), 500))
+			// The Router gives a Chat request no item IDs, and leaves out the
+			// model's when a Responses request isn't stored.
+			if _, found := item["id"]; found {
+				return fmt.Errorf("%s input[%d] has an item ID: %s", check.name, index, truncateString(string(raw), 500))
 			}
 			if check.wantText != nil {
 				var content []struct {
@@ -117,8 +119,7 @@ func testProtocolCodecResponsesInputCompat(ctx context.Context, client *kubernet
 				}
 			}
 		}
-		if check.wantCall && (string(observation.Body.Input[0]["id"]) != `"fc_1"` ||
-			string(observation.Body.Input[0]["call_id"]) != `"call_1"` ||
+		if check.wantCall && (string(observation.Body.Input[0]["call_id"]) != `"call_1"` ||
 			string(observation.Body.Input[1]["call_id"]) != `"call_1"`) {
 			return fmt.Errorf("%s lost the echoed tool call: %s", check.name, truncateString(string(raw), 500))
 		}

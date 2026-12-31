@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -11,7 +12,22 @@ import yaml
 
 from recipe_lab.rsi.adapters_builtin import MemoryEvidence, StaticInventory
 from recipe_lab.rsi.models import IntentSpec
-from recipe_lab.rsi.orchestrator import NotDeployed, RSIOrchestrator
+from recipe_lab.rsi.orchestrator import NotDeployed, RSIOrchestrator, WorkdirBusy
+
+# What a running loop takes from the intent file when it changes. The runtime
+# bindings, the inventory, the redlines and the proposers it was built with take
+# effect on a restart
+RESTART = ("runtime_bindings", "providers", "models", "redlines", "long_loop")
+RELOADED = (
+    "profile",
+    "autonomy",
+    "graduation",
+    "schedule",
+    "short_loop",
+    "objectives",
+    "constraints",
+    "evaluation",
+)
 
 
 def _load_intent(path: Path) -> IntentSpec:
@@ -63,7 +79,15 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
 
     from recipe_lab.rsi.live.backend import NotEnoughReplay
 
-    _print(orch.ensure_bootstrap())
+    path = Path(args.intent)
+    seen, started = path.stat().st_mtime, _load_intent(path)
+    try:
+        _print(orch.ensure_bootstrap())
+    except WorkdirBusy as e:
+        # the round bootstraps too; a loop waits for the workdir, one round fails
+        _print({"status": "busy", "detail": str(e)})
+        if not args.forever:
+            return 1
     from recipe_lab.rsi.live.factory import LiveSettings
 
     st = LiveSettings.from_intent(orch.intent)
@@ -77,9 +101,19 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
     failed = False
     for i in rounds:
         try:
+            saved = path.stat().st_mtime
+            if saved != seen:
+                seen = saved
+                _print(_reload_intent(orch, _load_intent(path), started))
+        except (SystemExit, Exception) as e:
+            # a missing, half-written or broken intent keeps the one the loop runs
+            _print({"intent": "not reloaded", "detail": f"{type(e).__name__}: {e}"})
+        try:
             res = orch.run_once().to_dict()
         except NotEnoughReplay as e:
             res = {"status": "waiting_for_replay", "detail": str(e)}
+        except WorkdirBusy as e:
+            res = {"status": "busy", "detail": str(e)}
         res["round"] = i
         _print(res)
         failed = failed or res.get("status") == "apply_failed"
@@ -106,6 +140,33 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
     # a round that did not deploy what it promoted fails the run, as the
     # Dashboard's Run once reads it
     return 1 if failed else 0
+
+
+def _reload_intent(orch: RSIOrchestrator, new: IntentSpec, started: IntentSpec) -> dict:
+    """Take what the saved intent changed into the running loop. started is the
+    file as the loop first read it, since building the loop fills in models."""
+    old = orch.intent
+    orch.intent = dataclasses.replace(old, **{f: getattr(new, f) for f in RELOADED})
+    out: dict = {"intent": "reloaded", "autonomy": orch.intent.autonomy.value}
+    changed = [f for f in RESTART if getattr(new, f) != getattr(started, f)]
+    if changed:
+        out["restart_needed"] = f"{', '.join(changed)} changed; they apply on a restart"
+    return out
+
+
+def _persist_autonomy(path: Path, mode: str) -> None:
+    """Write the mode set-autonomy accepted into the intent file, which a running
+    loop reads again."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if "spec" in data:
+        data["spec"] = spec = data["spec"] or {}
+    else:
+        spec = data
+    autonomy = spec.get("autonomy") if isinstance(spec.get("autonomy"), dict) else {}
+    spec["autonomy"] = {**autonomy, "mode": mode}
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    tmp.replace(path)
 
 
 def _print(obj: dict) -> None:
@@ -399,6 +460,14 @@ def main(argv: list[str] | None = None) -> int:
     except NotDeployed as e:
         _print({"status": "error", "detail": str(e)})
         return 1
+    try:
+        return _dispatch(orch, args, parser)
+    except WorkdirBusy as e:
+        _print({"status": "busy", "detail": str(e)})
+        return 1
+
+
+def _dispatch(orch: RSIOrchestrator, args, parser) -> int:
     if args.cmd == "plan":
         _print(orch.plan())
         return 0
@@ -419,7 +488,10 @@ def main(argv: list[str] | None = None) -> int:
         _print({"events": orch.ledger.top(limit=50)})
         return 0
     if args.cmd == "set-autonomy":
-        _print(orch.set_autonomy(args.mode))
+        res = orch.set_autonomy(args.mode)
+        if res.get("status") == "ok":
+            _persist_autonomy(Path(args.intent), args.mode)
+        _print(res)
         return 0
     # a command that did not do what it was asked exits 1, so a caller such as
     # the Dashboard reports it as failed
