@@ -191,7 +191,15 @@ def attention(
     if is_tree(mask):
         return tree_attention(query, key, value, mask, groups=groups, scaling=scaling)
     if is_branches(mask):
-        return branch_attention(query, key, value, mask, groups=groups, scaling=scaling)
+        return branch_attention(
+            query,
+            key,
+            value,
+            mask,
+            groups=groups,
+            scaling=scaling,
+            allow_approximate=kernels.allows("sdpa"),
+        )
     if is_packed(mask):
         return packed_attention(
             kernels, query, key, value, mask, groups=groups, scaling=scaling

@@ -40,7 +40,7 @@ func TestResponseCacheHitDoesNotRechargeTheSession(t *testing.T) {
 		t.Fatal("routing session key is empty; the test cannot measure session cost")
 	}
 
-	router.reportCacheHitTelemetry(ctx, []byte(cacheHitChargeReply), 2*time.Millisecond)
+	router.reportCacheHitTelemetry(ctx, []byte(cacheHitChargeReply))
 
 	snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(key, time.Now())
 	if !ok {

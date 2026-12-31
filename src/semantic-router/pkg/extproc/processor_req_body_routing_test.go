@@ -161,7 +161,7 @@ func TestAzureProviderDispatchAcceptsDecoratedResponse(t *testing.T) {
 		t.Fatalf("response vendor = %q, want none: Azure decorations need no vendor", ctx.ResponseVendor)
 	}
 
-	body := []byte(`{"id":"response_1","model":"provider-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop","content_filter_results":{}}]}`)
+	body := []byte(`{"id":"response_1","model":"provider-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop","content_filter_results":{"hate":{"filtered":false,"severity":"safe"}}}]}`)
 	response, err := router.decodeClientResponse(body, ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -169,10 +169,10 @@ func TestAzureProviderDispatchAcceptsDecoratedResponse(t *testing.T) {
 	if len(response.Output) != 1 || len(response.Output[0].Content) != 1 || response.Output[0].Content[0].Text != "hello" {
 		t.Fatalf("response = %+v, want decoded assistant output", response)
 	}
-	if len(ctx.ProtocolDiagnostics) != 1 ||
-		ctx.ProtocolDiagnostics[0].Field != "choices[].content_filter_results" ||
-		ctx.ProtocolDiagnostics[0].Action != llmprotocol.DiagnosticDropped {
-		t.Fatalf("diagnostics = %+v, want the dropped Azure field", ctx.ProtocolDiagnostics)
+	if len(ctx.replyLosses) != 1 ||
+		ctx.replyLosses[0].Field != "choices[].content_filter_results" ||
+		ctx.replyLosses[0].Action != llmprotocol.DiagnosticDropped {
+		t.Fatalf("diagnostics = %+v, want the dropped Azure field", ctx.replyLosses)
 	}
 }
 

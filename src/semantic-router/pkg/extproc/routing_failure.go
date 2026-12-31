@@ -27,7 +27,8 @@ type routingFailure struct {
 
 // These are the only routing failures a client can see, and the Router API
 // reference documents every one. A candidate-budget rejection keeps the code
-// and message of its selection.RequestBudgetError.
+// and message of its selection.RequestBudgetError; for its length, a Messages
+// client reads "prompt is too long: " before the message.
 var (
 	routingFailureNoRoute = routingFailure{
 		status: http.StatusBadRequest, category: llmprotocol.ErrorInvalidRequest,

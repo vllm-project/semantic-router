@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 
 import torch
 
+from ...placement import estimate_bytes
 from ...plugins.base import (
     Accelerator,
     DeviceInfo,
@@ -32,7 +33,10 @@ INSTALL_HINT = (
     "pip install './src/model-runtime[vllm]'"
 )
 ARCHITECTURES = {"qwen3": "Qwen3ForCausalLM", "qwen3_5_text": "Qwen3_5ForCausalLM"}
-GPU_MEMORY_UTILIZATION = 0.5
+
+
+def backbone_parameters(spec: ModelSpec) -> int:
+    return sum(safetensors_elements(path) for path in spec.backbone.weight_files)
 
 
 class VllmModel(EngineModel):
@@ -48,9 +52,7 @@ class VllmModel(EngineModel):
         self.llm = llm
         self.device = device
         self.device_info = device_info
-        self.parameters = sum(
-            safetensors_elements(path) for path in spec.backbone.weight_files
-        )
+        self.parameters = backbone_parameters(spec)
         self.request_ids = itertools.count()
 
     def forward(self, batch: ForwardBatch) -> ForwardOutput:
@@ -156,6 +158,8 @@ class VllmEngine(Engine):
 
         dtype = spec.dtype.autocast or spec.dtype.gpu_weights or spec.dtype.weights
         target = accelerator.torch_device(device)
+        needed = estimate_bytes(spec, backbone_parameters(spec), device.accelerator)
+        assert device.total_memory is not None
         config = EngineArgs(
             model=str(spec.backbone.weight_files[0].parent),
             runner="pooling",
@@ -166,7 +170,7 @@ class VllmEngine(Engine):
             dtype=dtype,
             max_model_len=spec.max_input_tokens,
             enable_prefix_caching=False,
-            gpu_memory_utilization=GPU_MEMORY_UTILIZATION,
+            gpu_memory_utilization=needed / device.total_memory,
             additional_config={"compile_cache_device": str(target)},
         ).create_engine_config(UsageContext.ENGINE_CONTEXT)
         config.device_config.device = target

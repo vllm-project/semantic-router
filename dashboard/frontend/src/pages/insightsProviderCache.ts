@@ -35,7 +35,10 @@ export function buildProviderCacheSection(record: InsightsRecord): ViewSection {
     ['1h cache write', accounting.cache_write_1h],
   ] as const) {
     if (component.tokens !== undefined) {
-      fields.push({ label: `${label} tokens`, value: formatComponentTokens(component) })
+      fields.push(
+        { label: `${label} tokens`, value: formatComponentTokens(component) },
+        { label: `${label} cost`, value: formatInsightsCost(component.cost, record.currency) },
+      )
     }
   }
   const settled = accounting.state === 'complete' && record.lifecycle_state === 'completed'

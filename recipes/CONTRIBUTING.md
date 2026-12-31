@@ -50,14 +50,13 @@ own check), and runs each recipe's probes on CPU with their reader, the decision
   `validated_on` only hardware the model ran on: list the record of that run under `records`, with the hardware and its
   platform. A claim that no record backs stays unverified. Every number links a record under
   `src/model-runtime/docs/records/`.
+- A model has one file. Another format of it, FP8 or INT4, is a line under `variants` with its precision and its model
+  id, which the runtime's catalog must have; it gets no file of its own. It counts as verified on the hardware of the
+  records that list it under their `variants`.
+- To show a model as new, add its slug to `new_models` in `taxonomy.yaml` and give it `meta.tagline` and `meta.size`; its
+  picture is `site/public/covers/<slug>.webp`. When it's no longer new, take the slug out: nothing else changes.
 - Don't copy facts the runtime's catalogs hold (revision, parameters, memory, question types, modalities); the build
   reads them.
-
-## A judgment set
-
-- `requires` lists the question types and modalities the request uses, and `spans: true` when it asks a span
-  question.
-- Requests use made-up data only; mail addresses use the documentation domains (`example.com`).
 
 ## A harness
 

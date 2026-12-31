@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -22,126 +21,65 @@ func populateSessionTransitionFields(ctx *RequestContext) {
 		return
 	}
 	ctx.AuthenticatedPrincipal = authHeaderUserID(ctx)
-
-	pinned, pinnedHeader := pinnedSessionID(ctx)
-	if state := ctx.ResponseObjectState; state != nil {
-		// The client session correlates routing and Replay across protocols;
-		// retained-object lineage remains the fallback when it is not supplied.
-		ctx.SessionID = pinned
-		if ctx.SessionID != "" {
-			ctx.SessionProvenance, ctx.SessionIDHeader = SessionProvenanceHeader, pinnedHeader
-		} else {
-			ctx.SessionID = state.SessionTrackingID
-			ctx.SessionProvenance = SessionProvenanceResponseAPI
-		}
-		ctx.PreviousResponseID = state.PreviousResponseID
-		if state.CarriesWholeConversation() && ctx.SemanticRequest != nil {
-			// Its turns are counted from the request, as a Chat request's are.
-			ctx.conversationStart()
-			ctx.TurnIndex = sessiontelemetry.ChatTurnNumber(sessionTransitionMessages(ctx.SemanticRequest.Messages)) - 1
-			ctx.HistoryTokenCount = historyTokensFromConversation(originalConversation(ctx))
-			populateLastSessionObservation(ctx)
-			return
-		}
-		history := state.ConversationHistory
-		ctx.TurnIndex = len(history)
-		for i := len(history) - 1; i >= 0; i-- {
-			if history[i] != nil {
-				ctx.PreviousModel = history[i].Model
-				break
-			}
-		}
-		ctx.HistoryTokenCount = historyTokensFromStoredResponses(history)
-		populateLastSessionObservation(ctx)
-		return
-	}
-
-	if pinned != "" {
-		ctx.SessionID = pinned
-		ctx.SessionProvenance, ctx.SessionIDHeader = SessionProvenanceHeader, pinnedHeader
-	}
 	// Protection may key on it later, after routing has edited the request.
 	ctx.conversationStart()
-	pinHarnessSession(ctx)
-
-	if ctx.SessionID == "" {
-		if sid := deriveSessionIDFromAnthropicSignals(ctx); sid != "" {
-			ctx.SessionID = sid
-			ctx.SessionProvenance = SessionProvenanceAnthropicPromptCache
+	settleSession(ctx)
+	if state := ctx.ResponseObjectState; state != nil {
+		ctx.PreviousResponseID = state.PreviousResponseID
+		if !state.CarriesWholeConversation() {
+			populateStoredChainFields(ctx, state.ConversationHistory)
+			return
 		}
 	}
-
 	if ctx.SemanticRequest == nil || len(ctx.SemanticRequest.Messages) == 0 {
-		if ctx.SessionID == "" {
-			setSessionIDFromRequestIDFallback(ctx)
-		}
 		return
 	}
-
-	populateSemanticSessionIDIfNeeded(ctx)
 
 	ctx.TurnIndex = sessiontelemetry.ChatTurnNumber(sessionTransitionMessages(ctx.SemanticRequest.Messages)) - 1
 	ctx.HistoryTokenCount = historyTokensFromConversation(originalConversation(ctx))
-	// Populate PreviousModel for Chat Completions from the in-memory last-model
-	// store, recorded at response time of the previous turn in this session.
-	// (Response API derives PreviousModel from the conversation chain above.)
-	if model, ok := sessiontelemetry.GetLastModel(routingSessionStateKey(ctx)); ok {
-		ctx.PreviousModel = model
-	}
 	populateLastSessionObservation(ctx)
 }
 
-// populatePinnedSessionFromHeaders makes client-supplied Chat Completions
-// session IDs available before full request parsing. Decision evaluation runs
-// on the fast-extract path, so session-aware selection cannot wait for
+// populateStoredChainFields reads the turns before a Responses request from the
+// chain it continues.
+func populateStoredChainFields(ctx *RequestContext, history []*responseapi.StoredResponse) {
+	ctx.TurnIndex = len(history)
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i] != nil {
+			ctx.PreviousModel = history[i].Model
+			break
+		}
+	}
+	ctx.HistoryTokenCount = historyTokensFromStoredResponses(history)
+	populateLastSessionObservation(ctx)
+}
+
+// populatePinnedSessionFromHeaders makes the session a request names available
+// before full request parsing. Decision evaluation runs on the fast-extract
+// path, so session-aware selection cannot wait for
 // populateSessionTransitionFields.
 func populatePinnedSessionFromHeaders(ctx *RequestContext) {
 	if ctx == nil {
 		return
 	}
 	ctx.AuthenticatedPrincipal = authHeaderUserID(ctx)
-	if sid, header := pinnedSessionID(ctx); sid != "" {
-		ctx.SessionID = sid
-		ctx.SessionProvenance, ctx.SessionIDHeader = SessionProvenanceHeader, header
-	}
-	pinHarnessSession(ctx)
-	if ctx.SessionID == "" {
-		return
-	}
-	populateLastSessionObservation(ctx)
-}
-
-// pinHarnessSession takes the session a harness declares in the request body
-// (harnessDeclaredSession) when no header pinned one.
-func pinHarnessSession(ctx *RequestContext) {
-	if ctx.SessionID != "" && ctx.SessionProvenance != SessionProvenanceHarness {
-		return
-	}
-	if session := harnessDeclaredSession(ctx); session != "" {
-		ctx.SessionID, ctx.SessionProvenance, ctx.SessionIDHeader = session, SessionProvenanceHarness, ""
+	if settleNamedSession(ctx) || ctx.SessionID != "" {
+		populateLastSessionObservation(ctx)
 	}
 }
 
-// pinnedSessionID is the session id a request pins and the header that
-// carries it: x-vsr-session-id, else the first client header
-// global.router.headers.session_id_headers accepts.
-func pinnedSessionID(ctx *RequestContext) (string, string) {
-	names := ctx.sessionIDHeaders
-	if len(names) == 0 {
-		names = config.RouterHeadersConfig{}.SessionIDHeaderNames()
-	}
-	for _, name := range names {
-		if sid := strings.TrimSpace(headerValueCI(ctx, name)); sid != "" {
-			return sid, name
-		}
-	}
-	return "", ""
-}
-
+// populateLastSessionObservation reads what the session last did: from its
+// state, which other Routers write too, and without one from what this Router
+// remembers. Which session that is depends on the request's recipe, so nothing
+// is read before the recipe is known: the session of the recipe named default
+// would be taken for it.
 func populateLastSessionObservation(ctx *RequestContext) {
+	if !ctx.Routing.IsResolved() {
+		return
+	}
 	now := time.Now()
 	stateSessionID := routingSessionStateKey(ctx)
-	if snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(stateSessionID, now); ok {
+	if snapshot, ok := ctx.sessions.Snapshot(stateSessionID, now); ok {
 		if ctx.PreviousModel == "" {
 			ctx.PreviousModel = snapshot.CurrentModel
 		}
