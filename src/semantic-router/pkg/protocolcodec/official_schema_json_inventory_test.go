@@ -310,6 +310,7 @@ func TestOfficialNestedJSONInventoriesAreClosed(t *testing.T) {
 		"anthropic_tool_choice":           reflect.TypeOf(anthropicToolChoiceWire{}),
 		"anthropic_output_config":         reflect.TypeOf(anthropicOutputConfigWire{}),
 		"anthropic_thinking":              reflect.TypeOf(anthropicThinkingWire{}),
+		"anthropic_block_binding":         reflect.TypeOf(anthropicBlockBindingWire{}),
 		"anthropic_json_output_format":    reflect.TypeOf(anthropicJSONOutputFormatWire{}),
 		"anthropic_cache_creation_usage":  reflect.TypeOf(anthropicCacheCreationUsageWire{}),
 		"anthropic_output_usage_details":  reflect.TypeOf(anthropicOutputUsageDetailsWire{}),

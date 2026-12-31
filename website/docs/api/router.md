@@ -271,6 +271,7 @@ Pricing is operator-supplied deployment metadata, not a live quote. It stays on
 it must be an uppercase three-letter code. All per-million-token rates must be finite
 and non-negative. `cached_input_per_1m`, `cache_write_per_1m` and
 `cache_write_1h_per_1m` are optional. An explicit zero represents a free rate.
+Cache reads use `cached_input_per_1m`, which defaults to `prompt_per_1m`.
 Five-minute writes and writes with unknown retention use `cache_write_per_1m`,
 which defaults to `prompt_per_1m`. One-hour writes use `cache_write_1h_per_1m`
 when set and otherwise use the same rate as five-minute writes.
@@ -446,10 +447,8 @@ For GitHub Copilot CLI, set `COPILOT_PROVIDER_TYPE=azure`, point
 `COPILOT_PROVIDER_WIRE_API=responses`, the CLI uses `/openai/v1/responses`, or
 `/openai/responses` when `COPILOT_PROVIDER_AZURE_API_VERSION` is set. The
 supported Chat paths are `/openai/v1/chat/completions` and the deployment
-route. The Router accepts Copilot's `reasoning.summary` on Responses
-turns. It forwards the setting to a Responses backend. With a Chat Completions
-or Messages backend, the turn still runs, but the summary request is dropped
-and reported in `x-vsr-warnings`.
+route. The Router puts Copilot's `reasoning.summary` on Responses turns into
+[the words of the backend's API](../installation/protocol-compatibility#what-a-client-sees-of-the-reasoning).
 
 Protocol translation is limited to fields the router supports. When a request
 crosses protocols, inspect the `client_protocol` and `upstream_protocol`
@@ -470,6 +469,23 @@ Stream fragments accumulate in order when they share a type and an index or ID.
 A fragment of another type under the same index starts a new block, as Gemini
 models do for the encrypted signature of a tool call. Blocks without either
 identifier remain separate; the Router does not infer their identity.
+
+Chat Completions also accepts `extra_content` on an assistant message's tool
+calls and returns it on buffered and streamed replies. Gemini puts its thought
+signature there, as `extra_content.google.thought_signature`, and Gemini 3
+refuses a tool result when the signature does not come back with its call. Send
+the object back unchanged. If a client drops it, or uses Responses or Messages,
+which have no such field, the Router restores it from the session. The object
+goes to Gemini models and to the model that made the call. A Gemini model is one
+of a `gemini` or `vertex-ai` provider, one whose id at its backend contains
+`gemini`, as behind a gateway, or one that lists `thought_signatures` in its
+`capabilities`. Other models receive the call without it, and the Router reports
+the dropped field in `x-vsr-warnings` when the client sent one.
+A Responses or Messages reply with such a tool call is not stored in the response
+cache, since a hit would give another session the call without its signature.
+The Router keeps the session's record, which also says which model made a call,
+for at least a day after its last use. After that, only a Gemini model receives
+an object the client sends back.
 
 Responses separately carries its own encrypted reasoning state as
 `encrypted_content` on reasoning items, including items with no text. Send
@@ -538,7 +554,7 @@ decision, or request content:
 | `model_not_found` | 404 | `invalid_request_error` | The request names a model this Router does not serve on any listener: no entrypoint name, provider model or LoRA adapter. The message is OpenAI's, ``The model `x` does not exist or you do not have access to it.``, which OpenAI SDKs read as an unknown model. Anthropic Messages clients get `not_found_error`. |
 | `model_not_allowed` | 403 | `permission_error` | The listener's [model allow-list](../installation/gateway-modes#model-allow-list) leaves out a model the Router serves on other listeners. The message names the model. |
 | `no_route` | 400 | `invalid_request_error` | No decision matched, and no default model applies. A recipe entrypoint falls back to `providers.defaults.model` when it is configured. Looper entrypoints follow the same recipe rules; their names do not select an algorithm. |
-| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
+| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. A tool loop that outgrew [the model it is held on](../tutorials/learning/protection#guards) gets it with that model's window, though its decision lists a wider one. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | The requested output exceeds the configured model limit. See [request budget errors](#request-budget-errors). |
 | `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance#when-the-decision-model-is-overloaded). |
 | `decision_unresolved` | 503 | `server_error` | A decision could not be evaluated because a signal it needs was unavailable, and its `rules.on_unknown` is `fail_request`. The `on_unknown` member of `x-vsr-trace` names the decision. |
@@ -582,7 +598,11 @@ only the budget check, it returns HTTP 400:
 | `context_length_exceeded` | The prepared input and requested output do not fit. |
 | `max_output_tokens_exceeded` | The requested output exceeds the configured model limit. |
 
-Before dispatch, the router checks the prepared input and its output reserve against the selected model's window. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
+Anthropic's error envelope has no code field, so there the message of
+`context_length_exceeded` starts with `prompt is too long:`, the words agents
+compact on.
+
+Before dispatch, the router checks that the prepared input leaves room for an answer in the selected model's window, and [lowers an output limit](../installation/model-configuration#check-prompts-against-the-context-window) that the window cannot hold beside it. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
 
 Missing capabilities, unknown limits, unavailable selection evidence, and mixed
 failures retain their selection-error behavior, `no_eligible_model`. Budget checks do not
@@ -1055,8 +1075,9 @@ asked to omit.
 | `budget_exceeded`, `budget_unpriced` | A [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) refused the call before it was sent. |
 | `request_processing_failed` | The Router failed after routing. It answered with its own `5xx`, such as for a failed RAG retrieval, context compression that fails closed, a cached answer it cannot serve, a fast response it cannot encode, or a failed context recovery follow-up, or the request failed with an internal error. In standalone mode the record of such an error keeps the gateway's `500`. Behind Envoy, the ext_proc filter's `failure_mode_allow` decides what the client gets, so the record has no status. |
 | `upstream_invalid_response` | The Router cannot read or pass on the upstream answer, such as a cut body or one with no output whose stop does not explain it (an answer that ended its turn with nothing to say is an empty completion; see [Empty answers](../installation/protocol-compatibility#empty-answers)), and answers `502` in place of the upstream's `200`, also to a streaming client whose backend answered with one body instead of a stream. In standalone mode that includes a body the backend closes before its declared length; behind Envoy, Envoy answers such a body with its own `502` before the Router reads it, so that record ends `aborted`. A held stream it read to its end but could not rebuild an answer from ends this way too, under its `200`. |
-| `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
-| `upstream_<failure>` | No backend answered: in standalone mode, the gateway's `503` or `504` local reply, such as `upstream_connect_failure` or `upstream_reset`, once the fallback chain has tried its candidates, and, in both modes, a fallback chain whose last candidate, which the Router calls itself, did not answer. In standalone mode a buffered answer that a timeout stops partway ends `upstream_timeout` with the Router's `504`. Behind Envoy no candidate follows a first attempt that got no answer: the client gets Envoy's local reply, which the Router never sees, and the record ends `aborted` with `stream_ended_before_terminal_response` and no status, as for a client that left before the answer began. |
+| `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with, also when the client leaves at it. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
+| `upstream_stream_incomplete` | The upstream broke off a streamed answer: it closed the connection or ended the body before its protocol's end. The client got an error event under the `200` the stream began with. Behind Envoy, a connection that closes resets the client's stream, which the Router does not see, so that record ends `aborted`. |
+| `upstream_<failure>` | No backend answered: in standalone mode, the gateway's `503` or `504` local reply, such as `upstream_connect_failure` or `upstream_reset`, once the fallback chain has tried its candidates, and, in both modes, a fallback chain whose last candidate, which the Router calls itself, did not answer. In standalone mode an answer that a timeout stops partway ends `upstream_timeout`, a buffered one with the Router's `504` and a streamed one with an error event under its `200`. Behind Envoy no candidate follows a first attempt that got no answer: the client gets Envoy's local reply, which the Router never sees, and the record ends `aborted` with `stream_ended_before_terminal_response` and no status, as for a client that left before the answer began. |
 
 ## Which port should I use?
 

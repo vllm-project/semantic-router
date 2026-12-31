@@ -200,37 +200,7 @@
               "event": ""
             }
           ]
-        },
-        "diagnostics": [
-          {
-            "field": "stream.provider",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.choices.native_finish_reason",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.usage.completion_tokens_details.image_tokens",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.usage.cost",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.usage.cost_details",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.usage.is_byok",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.usage.prompt_tokens_details.video_tokens",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     }
   ]

@@ -291,9 +291,9 @@ func extractTextFromContentParts(parts []responseapi.ContentPart) string {
 }
 
 // extractCurrentUserMessage extracts the current user message from the request context.
-// Supports both Response API and Chat Completions. When routing_input changed
-// the request, it is the routing text, so recalled memories and client
-// metadata are not stored as the user's words.
+// Supports both Response API and Chat Completions. When the routing text leaves
+// anything out, it is that text, so recalled memories, client metadata and what
+// an agent's harness wrote are not stored as the user's words.
 func extractCurrentUserMessage(ctx *RequestContext) string {
 	if ctx.RoutingInput.Changed() {
 		return ctx.UserContent

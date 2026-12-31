@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -85,6 +86,30 @@ func TestRequestFieldErrorsNameTheField(t *testing.T) {
 				t.Fatalf("error = %+v, want %s param %q: %s", protocolError, test.code, test.param, test.message)
 			}
 		})
+	}
+}
+
+func TestJSONFieldPathConsumesArrayIndexes(t *testing.T) {
+	type part struct {
+		Text string `json:"text"`
+	}
+	type message struct {
+		Role    string `json:"role"`
+		Content []part `json:"content"`
+	}
+	type request struct {
+		Messages []message  `json:"messages"`
+		Matrix   [][]string `json:"matrix"`
+	}
+	for dotted, want := range map[string]string{
+		"messages.role":             "messages[].role",
+		"messages.0.role":           "messages[].role",
+		"messages.0.content.1.text": "messages[].content[].text",
+		"matrix.0.1":                "matrix[][]",
+	} {
+		if got := jsonFieldPath(reflect.TypeOf(request{}), dotted); got != want {
+			t.Errorf("jsonFieldPath(%q) = %q, want %q", dotted, got, want)
+		}
 	}
 }
 

@@ -33,6 +33,8 @@ DECISION3 = DtypePolicy(
     autocast=None,
     bf16_resident=False,
     gpu_weights="bfloat16",
+    approximate_kernels=True,
+    approximate_accelerators=frozenset({"npu:ascend910_93"}),
     approximate_cpu_kernels=frozenset({"linear"}),
 )
 TASK_HEADS = DtypePolicy(
@@ -105,12 +107,20 @@ def test_decision3_runs_bf16_on_a_gpu_and_fp32_on_a_cpu(d3_text_package, tmp_pat
 
     released = policy(d3_text_package)
     assert released == DECISION3
+    # The BF16 consent is scoped to ascend910_93: 950DT's verdict keeps these
+    # packages exact there, 910B1 has no record, and GPUs keep the base's off.
+    assert released.consents_on("npu", False, "ascend910_93") is True
+    assert released.consents_on("npu", False, "ascend950dt") is False
+    assert released.consents_on("npu", False, "ascend910b") is False
+    assert released.consents_on("cuda", False, "sm_90") is False
+    assert released.consents_on("rocm", False, "gfx942") is False
     assert dtypes.resolve("bfloat16", released, True) == "auto"
     assert dtypes.resolve("float32", released, False) == "auto"
     assert dtypes.resolve("bfloat16", released, False) == "bfloat16"
     # A quantized package's format holds BF16 activations on a CPU too.
     int4 = policy(write_quantized_fixture(d3_text_package, tmp_path / "int4"))
     assert dtypes.published(int4, True) == dtypes.published(int4, False) == "bfloat16"
+    assert int4.approximate_kernels and int4.approximate_accelerators is None
     assert int4.approximate_cpu_kernels is False
 
 
