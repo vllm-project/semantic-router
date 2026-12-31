@@ -14,8 +14,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
-// The documentation writes measured_at without quotes. The Router reads such a
-// date as text, and a plain on as true. The config API keeps both meanings.
+// The documentation writes measured_at without quotes, and the Router reads such
+// a date as text.
 const plainDatesConfig = `version: v0.5
 providers:
   models:
@@ -106,15 +106,18 @@ func TestConfigGetReturnsPlainDatesAsText(t *testing.T) {
 	}
 }
 
-func TestConfigPatchKeepsAPlainOn(t *testing.T) {
-	const document = "version: v0.5\nglobal: {router: {clear_route_cache: on}}\nrecipes: [{name: default}]\n"
+// The API finds a recipe by its name, also when the name is a word that YAML 1.1
+// reads as a boolean.
+func TestConfigPatchFindsARecipeNamedOn(t *testing.T) {
+	const document = "version: v0.5\nrecipes: [{name: on, description: old}]\n"
 	_, path := callConfigAPI(t, document, http.MethodPatch, "/api/v1/config",
-		map[string]any{"yaml": "global: {router: {list_backend_models: true}}"})
+		map[string]any{"yaml": "recipes: [{name: on, description: new}]"})
 	written, err := config.Parse(path)
 	if err != nil {
 		t.Fatalf("the Router refuses the written file: %v", err)
 	}
-	if !written.ClearRouteCache {
-		t.Error("clear_route_cache: on is no longer true")
+	recipes := config.CanonicalConfigFromRouterConfig(written).Recipes
+	if len(recipes) != 1 || recipes[0].Name != "on" || recipes[0].Description != "new" {
+		t.Errorf("recipes are %+v, want one updated recipe on", recipes)
 	}
 }
