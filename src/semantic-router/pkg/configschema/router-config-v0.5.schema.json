@@ -611,6 +611,12 @@
         "recipe": {
           "type": "string"
         },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/CanonicalEntrypointTarget"
+          },
+          "type": "array"
+        },
         "default": {
           "type": "boolean"
         },
@@ -644,6 +650,18 @@
             "when_client_unset",
             "never"
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CanonicalEntrypointTarget": {
+      "properties": {
+        "recipe": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -944,7 +962,57 @@
               "repetition_penalty",
               "sampling_min_p",
               "sampling_logit_bias",
+              "end_user_id",
+              "participant_names",
+              "request_metadata",
+              "request_storage",
+              "prompt_cache_key",
+              "prompt_cache_retention",
+              "cache_isolation",
+              "text_verbosity",
+              "chat_template_kwargs",
               "developer_role"
+            ]
+          },
+          "type": "array"
+        },
+        "reasoning_history": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "refused",
+            "required"
+          ]
+        },
+        "system_messages": {
+          "type": "string",
+          "enum": [
+            "anywhere",
+            "first"
+          ]
+        },
+        "reasoning_efforts": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "type": "array"
+        },
+        "sealed_reasoning": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "chat",
+              "responses"
             ]
           },
           "type": "array"
@@ -1089,6 +1157,9 @@
           "type": "string"
         },
         "description": {
+          "type": "string"
+        },
+        "session_namespace": {
           "type": "string"
         },
         "model_bindings": {
@@ -4557,6 +4628,9 @@
         },
         "max_model_len": {
           "type": "integer"
+        },
+        "batch_invariant": {
+          "type": "boolean"
         },
         "endpoint": {
           "type": "string"
