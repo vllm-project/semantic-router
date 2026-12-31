@@ -281,6 +281,6 @@ func (r *OpenAIRouter) handOver(ctx *RequestContext, model, vendor string, refus
 // heldAfterRefusal reports whether owner's session holds candidate because
 // the provider refused its instruction's answer (handOverAfterRefusal).
 func (r *OpenAIRouter) heldAfterRefusal(ctx *RequestContext, owner string, candidate config.ModelRef) bool {
-	noted, ok := readHeldFailover(heldFailoverKey(owner), r.sessionMemoTTL(), time.Now())
+	noted, ok := r.heldFailoverOf(ctx, owner)
 	return ok && noted.Refusal && noted.User == extractUserID(ctx) && noted.Served == candidate.Model
 }

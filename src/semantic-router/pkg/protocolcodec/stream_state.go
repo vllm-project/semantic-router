@@ -67,7 +67,7 @@ func (state *streamState) appendStreamUnknownFields(
 			state.reportedUnknownFields = make(map[string]bool, 4)
 		}
 		state.reportedUnknownFields[path] = true
-		appendProviderFieldOmission(diagnostics, state.policy, format, path, unknownUpstreamFieldReason)
+		appendUnknownFieldDiagnostic(diagnostics, state.policy, format, path)
 	}
 }
 

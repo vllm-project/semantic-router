@@ -10,13 +10,17 @@ import (
 // Reply is an answer as a client understood it, whatever its API.
 type Reply struct {
 	Thinking, Text string
-	Calls          []ReplyCall
-	Usage          Usage
+	// Seen is what a person sees of Thinking: Codex shows the summary of a
+	// reasoning item and hides its content.
+	Seen  string
+	Calls []ReplyCall
+	Usage Usage
 	// Native is the answer as its API gives it to a client to keep: the content
 	// blocks of Messages, the output items of Responses, the one message of Chat.
 	Native []map[string]any
-	// Faults are what an SDK of the API would fail on, or misread.
-	Faults []string
+	// Faults are what an SDK of the API would fail on, or misread. Tolerated is
+	// what OpenAI's SDKs fail on and the harness reads all the same.
+	Faults, Tolerated []string
 }
 
 // ReplyCall is a tool call a client got.
@@ -112,6 +116,7 @@ func ReadMessages(body []byte, stream bool) *Reply {
 			reply.Text += text(block["text"])
 		case "thinking":
 			reply.Thinking += text(block["thinking"])
+			reply.Seen = reply.Thinking
 			if block["signature"] == nil {
 				reply.fault("a thinking block without a signature")
 			}
@@ -170,6 +175,12 @@ func (reply *Reply) messageOf(events []event) []byte {
 			}
 			var block map[string]any
 			_ = json.Unmarshal(next.members["content_block"], &block)
+			if block["type"] == "thinking" {
+				if block["thinking"] != "" || block["signature"] != "" {
+					reply.fault("a thinking block that doesn't start empty: a client may join its start and its deltas")
+				}
+				block["thinking"], block["signature"] = "", "" // Claude Code reads the deltas alone.
+			}
 			blocks, partial, open = append(blocks, block), "", true
 		case "content_block_delta":
 			if !open || index != len(blocks)-1 {
@@ -215,6 +226,9 @@ func (reply *Reply) delta(block map[string]any, delta map[string]json.RawMessage
 	kind := text(delta["type"])
 	member := map[string]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}[kind]
 	owner := map[string]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "thinking", "input_json_delta": "tool_use"}[kind]
+	if kind == "thinking_delta" && block["type"] == "redacted_thinking" && text(delta["thinking"]) == "" {
+		return // how much is behind it
+	}
 	if owner != block["type"] {
 		reply.fault("a %s in a block of type %v", kind, block["type"])
 		return
@@ -237,7 +251,9 @@ func merge(into map[string]any, raw json.RawMessage) {
 }
 
 // ReadChat reads a Chat Completions reply as OpenAI's SDK and OpenCode's own
-// reader do (packages/ai/src/protocols/openai-chat.ts at v2.6.6).
+// reader do (packages/ai/src/protocols/openai-chat.ts at v2.6.6), and takes
+// several tool calls in one chunk for a fault: Antigravity 1.6.5 makes the
+// first alone and doesn't say so.
 func ReadChat(body []byte, stream bool) *Reply {
 	reply := &Reply{}
 	if stream {
@@ -255,6 +271,7 @@ func ReadChat(body []byte, stream bool) *Reply {
 	_ = json.Unmarshal(choice["message"], &native)
 	reply.Native = []map[string]any{native}
 	reply.Text, reply.Thinking = text(message["content"]), text(message["reasoning_content"])
+	reply.Seen = reply.Thinking
 	for _, raw := range list(message["tool_calls"]) {
 		call := object(raw)
 		function := object(call["function"])
@@ -282,6 +299,7 @@ func (reply *Reply) completionOf(events []event) []byte {
 	message := map[string]any{"role": "assistant", "content": nil}
 	completion := map[string]any{"object": "chat.completion"}
 	var calls []map[string]any
+	var details []json.RawMessage
 	finish, done := "", false
 	add := func(member string, raw json.RawMessage) {
 		if value := text(raw); value != "" {
@@ -314,8 +332,12 @@ func (reply *Reply) completionOf(events []event) []byte {
 			delta := object(choice["delta"])
 			add("content", delta["content"])
 			add("reasoning_content", delta["reasoning_content"])
+			details = append(details, list(delta["reasoning_details"])...)
 			if finish != "" && (len(list(delta["tool_calls"])) > 0 || text(delta["content"]) != "") {
 				reply.fault("content after the finish reason: %s", next.data)
+			}
+			if sent := len(list(delta["tool_calls"])); sent > 1 {
+				reply.fault("%d tool calls in one chunk", sent)
 			}
 			calls = reply.callDeltas(calls, list(delta["tool_calls"]))
 			if given(choice["finish_reason"]) {
@@ -332,13 +354,18 @@ func (reply *Reply) completionOf(events []event) []byte {
 	if len(calls) > 0 {
 		message["tool_calls"] = calls
 	}
+	if len(details) > 0 {
+		message["reasoning_details"] = details
+	}
 	completion["choices"] = []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}}
 	return []byte(Encode(completion))
 }
 
 // callDeltas adds fragments of tool calls to the calls they belong to. The
 // first of a call names it. OpenCode finds the call of a fragment without an
-// index by its id, and takes one without either for the latest call's.
+// index by its id, and takes one without either for the latest call's. OpenAI's
+// SDKs throw:
+// https://github.com/openai/openai-python/blob/main/src/openai/lib/streaming/_deltas.py
 func (reply *Reply) callDeltas(calls []map[string]any, deltas []json.RawMessage) []map[string]any {
 	for _, raw := range deltas {
 		delta := object(raw)
@@ -351,6 +378,8 @@ func (reply *Reply) callDeltas(calls []map[string]any, deltas []json.RawMessage)
 		}
 		if given(delta["index"]) {
 			_ = json.Unmarshal(delta["index"], &index)
+		} else {
+			reply.Tolerated = append(reply.Tolerated, fmt.Sprintf("Expected list delta entry to have an `index` key: %s", raw))
 		}
 		if index < 0 || index > len(calls) {
 			reply.fault("a tool call delta for call %d of %d", index, len(calls))

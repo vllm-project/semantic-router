@@ -172,7 +172,10 @@ type ProviderDefinition struct {
 	PathOverrides           map[string]string              `json:"path_overrides,omitempty"`
 	OperationOverrides      map[string]OperationOverride   `json:"operation_overrides,omitempty"`
 	DefaultHeaders          map[string]string              `json:"default_headers,omitempty"`
+	Capabilities            []string                       `json:"capabilities,omitempty"`
 	UnsupportedCapabilities []string                       `json:"unsupported_capabilities,omitempty"`
+	ReasoningHistory        string                         `json:"reasoning_history,omitempty"`
+	SystemMessages          string                         `json:"system_messages,omitempty"`
 	ReasoningTransport      ReasoningTransport             `json:"reasoning_transport,omitempty"`
 	APIVersionQuery         bool                           `json:"api_version_query,omitempty"`
 	Auth                    ProviderAuth                   `json:"auth"`
