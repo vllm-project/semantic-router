@@ -93,6 +93,14 @@ func (c *Compiler) appendModelRef(decision *config.Decision, m *ModelRef) {
 	if m.ReasoningDescription != "" {
 		ref.ReasoningDescription = m.ReasoningDescription
 	}
+	if m.RequestParams != nil {
+		params, err := decodeRequestParamsPluginFields(m.RequestParams)
+		if err != nil {
+			c.addError(m.Pos, "MODEL %q: %v", m.Model, err)
+		} else {
+			ref.RequestParams = params
+		}
+	}
 	decision.ModelRefs = append(decision.ModelRefs, ref)
 
 	// Populate model_config for route-local model metadata fields.
@@ -143,6 +151,9 @@ func (c *Compiler) compileCandidateIteration(iter *CandidateIterationDecl) confi
 		}
 		if model.ReasoningDescription != "" {
 			ref.ReasoningDescription = model.ReasoningDescription
+		}
+		if model.RequestParams != nil {
+			c.addError(model.Pos, "candidate iteration FOR %s: explicit models source entry %q cannot declare request_params", iter.Variable, model.Model)
 		}
 		compiled.Models = append(compiled.Models, ref)
 	}

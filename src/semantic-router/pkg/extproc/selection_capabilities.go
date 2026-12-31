@@ -47,19 +47,16 @@ func (r *OpenAIRouter) selectionCapabilityRequest(ctx *RequestContext) (*llmprot
 	return &request, nil
 }
 
-// candidateCapabilityMismatch uses the same capability contract as final
-// dispatch. Unannotated models retain the existing wire-only qualification.
-// Without countReserves, the known-limits check uses the input estimate
-// without its reserves.
-func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref config.ModelRef, request *llmprotocol.Request, decision *config.Decision, requirements *config.CandidateRequirements, automaticDemands map[string]selection.CandidateDemand, countReserves bool) error {
-	if request == nil {
-		return nil // Eval/selector-only callers have no full inference envelope.
-	}
-	format, err := wireFormatForModel(r.Config.GetModelAPIFormat(ref.Model))
-	if err != nil {
-		return err
-	}
-	preview := *request
+// projectCandidateRequest projects a candidate request view through the same
+// reasoning and backend rules as candidateCapabilityMismatch.
+func (r *OpenAIRouter) projectCandidateRequest(
+	ctx *RequestContext,
+	ref config.ModelRef,
+	candidateReq *llmprotocol.Request,
+	decision *config.Decision,
+	format llmprotocol.WireFormat,
+) (llmprotocol.Request, error) {
+	preview := *candidateReq
 	if decision != nil && !preserveExplicitAnthropicReasoningOff(&preview, format) {
 		if format != llmprotocol.OpenAIChatV1 {
 			if family := r.getModelReasoningFamily(ref.Model); family != nil {
@@ -71,17 +68,33 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 			}
 		}
 	}
-	preview, err = r.projectRequestForBackend(ctx, preview, ref.Model, format)
+	return r.projectRequestForBackend(ctx, preview, ref.Model, format)
+}
+
+// candidateCapabilityMismatch uses the same capability contract as final
+// dispatch. Unannotated models retain the existing wire-only qualification.
+// Without countReserves, the known-limits check uses the input estimate
+// without its reserves.
+func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref config.ModelRef, request *llmprotocol.Request, decision *config.Decision, requirements *config.CandidateRequirements, automaticDemands map[selection.CandidateID]selection.CandidateDemand, countReserves bool) error {
+	if request == nil {
+		return nil // Eval/selector-only callers have no full inference envelope.
+	}
+	format, err := wireFormatForModel(r.Config.GetModelAPIFormat(ref.Model))
+	if err != nil {
+		return err
+	}
+	candidateReq, err := selection.EffectiveCandidateRequestForRef(request, decision, &ref)
+	if err != nil {
+		return err
+	}
+	preview, err := r.projectCandidateRequest(ctx, ref, candidateReq, decision, format)
 	if err != nil {
 		return err
 	}
 	if err = r.modelToolLimitMismatch(ref.Model, len(preview.Tools)); err != nil {
 		return err
 	}
-	demand, err := selection.EffectiveCandidateDemand(&preview, decision)
-	if err != nil {
-		return err
-	}
+	demand := selection.DemandForRequest(&preview)
 	if !countReserves {
 		demand = demand.WithoutReserves()
 	}
@@ -89,7 +102,7 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 		// Selection already rendered this candidate without mutating ingress.
 		// Keep freshly projected capabilities, but qualify the exact rendered
 		// budget instead of rejecting the intentionally absent caller limit.
-		rendered, ok := automaticDemands[ref.Model]
+		rendered, ok := automaticDemands[selection.CandidateIdentity(ref)]
 		if !ok || !rendered.Known || !rendered.AutomaticOutput || rendered.InputTokens < 0 || rendered.MaxOutputTokens == nil || *rendered.MaxOutputTokens <= 0 {
 			return automaticOutputUnsupported("a resolved candidate budget before capability selection")
 		}

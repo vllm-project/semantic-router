@@ -19,9 +19,9 @@ func TestMultiFactorOutputForecastIsNotNativeCapacity(t *testing.T) {
 		"small": {Pricing: config.ModelPricing{PromptPer1M: 1, CompletionPer1M: 2}},
 		"large": {Pricing: config.ModelPricing{PromptPer1M: 1, CompletionPer1M: 2}},
 	}, nil, nil, nil)
-	ctx := &SelectionContext{CandidateModels: candidates("small", "large"), CandidateDemands: map[string]CandidateDemand{
-		"small": {InputTokens: 100, MaxOutputTokens: llmprotocol.Int64(262044)},
-		"large": {InputTokens: 100, MaxOutputTokens: llmprotocol.Int64(1048476)},
+	ctx := &SelectionContext{CandidateModels: candidates("small", "large"), CandidateDemands: map[CandidateID]CandidateDemand{
+		CandidateIdentity(config.ModelRef{Model: "small"}): {InputTokens: 100, MaxOutputTokens: llmprotocol.Int64(262044)},
+		CandidateIdentity(config.ModelRef{Model: "large"}): {InputTokens: 100, MaxOutputTokens: llmprotocol.Int64(1048476)},
 	}}
 	signals := selector.gatherSignals(ctx.CandidateModels, ctx)
 	require.Equal(t, signals[0].cost, signals[1].cost)
@@ -30,7 +30,7 @@ func TestMultiFactorOutputForecastIsNotNativeCapacity(t *testing.T) {
 	ctx.ExpectedOutputTokens = 20
 	require.Equal(t, 20, selector.costContext("large", ctx).ExpectedOutputTokens)
 	ctx.ExpectedOutputTokens = 0
-	ctx.CandidateDemands["small"] = CandidateDemand{InputTokens: 100, MaxOutputTokens: llmprotocol.Int64(7)}
+	ctx.CandidateDemands[CandidateIdentity(config.ModelRef{Model: "small"})] = CandidateDemand{InputTokens: 100, MaxOutputTokens: llmprotocol.Int64(7)}
 	require.Equal(t, 7, selector.costContext("small", ctx).ExpectedOutputTokens)
 	require.Equal(t, 0, ctx.ExpectedOutputTokens, "forecast must not mutate caller budget")
 	cfg.ExpectedOutputTokens = nil

@@ -26,7 +26,7 @@ export function getCuratedPluginFieldSchema(pluginType: string): FieldSchema[] {
     case 'tools':
       return getToolsPluginFieldSchema()
     case 'request_params':
-      return getRequestParamsPluginFieldSchema()
+      return getRequestParamsFieldSchema()
     default:
       return [{ key: 'enabled', label: 'Enabled', type: 'boolean' }]
   }
@@ -294,7 +294,7 @@ function getToolsPluginFieldSchema(): FieldSchema[] {
   ]
 }
 
-function getRequestParamsPluginFieldSchema(): FieldSchema[] {
+export function getRequestParamsFieldSchema(): FieldSchema[] {
   return [
     {
       key: 'blocked_params',
@@ -304,9 +304,18 @@ function getRequestParamsPluginFieldSchema(): FieldSchema[] {
       description: 'Request body parameters to strip before forwarding',
     },
     {
+      key: 'default_max_tokens',
+      label: 'Default Max Tokens',
+      type: 'string',
+      placeholder: '4096 or auto',
+      description:
+        "Default max_tokens when unset by the caller, or 'auto' to use available model output capacity",
+    },
+    {
       key: 'max_tokens_limit',
       label: 'Max Tokens Limit',
       type: 'number',
+      min: 1,
       placeholder: '4096',
       description: 'Maximum allowed value for max_tokens',
     },
@@ -314,8 +323,69 @@ function getRequestParamsPluginFieldSchema(): FieldSchema[] {
       key: 'max_n',
       label: 'Max N',
       type: 'number',
+      min: 1,
       placeholder: '1',
       description: 'Maximum allowed value for n (number of completions)',
+    },
+    {
+      key: 'temperature',
+      label: 'Default Temperature',
+      type: 'number',
+      min: 0,
+      max: 2,
+      placeholder: '1.0',
+      description: 'Default sampling temperature in [0, 2] when unset by the caller',
+    },
+    {
+      key: 'top_p',
+      label: 'Default Top P',
+      type: 'number',
+      min: 0,
+      max: 1,
+      placeholder: '0.95',
+      description: 'Default nucleus sampling threshold in [0, 1] when unset by the caller',
+    },
+    {
+      key: 'top_k',
+      label: 'Default Top K',
+      type: 'number',
+      min: -1,
+      placeholder: '64',
+      description: 'Default top-k sampling cutoff (>= -1) when unset by the caller',
+    },
+    {
+      key: 'min_p',
+      label: 'Default Min P',
+      type: 'number',
+      min: 0,
+      max: 1,
+      placeholder: '0.0',
+      description: 'Default min-p sampling threshold in [0, 1] when unset by the caller',
+    },
+    {
+      key: 'repetition_penalty',
+      label: 'Default Repetition Penalty',
+      type: 'number',
+      placeholder: '1.0',
+      description: 'Default repetition penalty (> 0) when unset by the caller',
+    },
+    {
+      key: 'frequency_penalty',
+      label: 'Default Frequency Penalty',
+      type: 'number',
+      min: -2,
+      max: 2,
+      placeholder: '0.0',
+      description: 'Default frequency penalty in [-2, 2] when unset by the caller',
+    },
+    {
+      key: 'presence_penalty',
+      label: 'Default Presence Penalty',
+      type: 'number',
+      min: -2,
+      max: 2,
+      placeholder: '0.0',
+      description: 'Default presence penalty in [-2, 2] when unset by the caller',
     },
   ]
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -32,5 +33,34 @@ func ValidateRequestParamsPluginConfig(cfg *RequestParamsPluginConfig) error {
 	if cfg.MaxN != nil && *cfg.MaxN <= 0 {
 		return fmt.Errorf("max_n must be positive, got %d", *cfg.MaxN)
 	}
+	return validateRequestParamsSamplingDefaults(cfg)
+}
+
+func validateRequestParamsSamplingDefaults(cfg *RequestParamsPluginConfig) error {
+	if cfg.Temperature != nil && (!finiteSamplingFloat(*cfg.Temperature) || *cfg.Temperature < 0 || *cfg.Temperature > 2) {
+		return fmt.Errorf("temperature must be between 0 and 2, got %v", *cfg.Temperature)
+	}
+	if cfg.TopP != nil && (!finiteSamplingFloat(*cfg.TopP) || *cfg.TopP < 0 || *cfg.TopP > 1) {
+		return fmt.Errorf("top_p must be between 0 and 1, got %v", *cfg.TopP)
+	}
+	if cfg.TopK != nil && *cfg.TopK < -1 {
+		return fmt.Errorf("top_k must be -1, zero, or positive, got %d", *cfg.TopK)
+	}
+	if cfg.MinP != nil && (!finiteSamplingFloat(*cfg.MinP) || *cfg.MinP < 0 || *cfg.MinP > 1) {
+		return fmt.Errorf("min_p must be between 0 and 1, got %v", *cfg.MinP)
+	}
+	if cfg.RepetitionPenalty != nil && (!finiteSamplingFloat(*cfg.RepetitionPenalty) || *cfg.RepetitionPenalty <= 0) {
+		return fmt.Errorf("repetition_penalty must be finite and positive, got %v", *cfg.RepetitionPenalty)
+	}
+	if cfg.FrequencyPenalty != nil && (!finiteSamplingFloat(*cfg.FrequencyPenalty) || *cfg.FrequencyPenalty < -2 || *cfg.FrequencyPenalty > 2) {
+		return fmt.Errorf("frequency_penalty must be between -2 and 2, got %v", *cfg.FrequencyPenalty)
+	}
+	if cfg.PresencePenalty != nil && (!finiteSamplingFloat(*cfg.PresencePenalty) || *cfg.PresencePenalty < -2 || *cfg.PresencePenalty > 2) {
+		return fmt.Errorf("presence_penalty must be between -2 and 2, got %v", *cfg.PresencePenalty)
+	}
 	return nil
+}
+
+func finiteSamplingFloat(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }

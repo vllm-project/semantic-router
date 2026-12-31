@@ -488,6 +488,7 @@ func (r *OpenAIRouter) selectDecisionRuntimeModel(
 		selCtx.ExpectedOutputTokens = decisionOutputBudget(ctx.SemanticRequest, result.Decision)
 	}
 	selCtx.CandidateDemands = ctx.AutomaticCandidateDemands
+	selCtx.CandidateOutputTokens = candidateOutputBudgets(ctx.SemanticRequest, result.Decision, eligibleModelRefs)
 	var selectedModelRef *config.ModelRef
 	var usedMethod string
 	switch hold := ctx.toolTurnHold; {

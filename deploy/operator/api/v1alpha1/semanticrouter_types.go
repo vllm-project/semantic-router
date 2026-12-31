@@ -1436,6 +1436,13 @@ type ModelRefConfig struct {
 	// ReasoningEffort selects one of the model family's declared effort levels.
 	// +optional
 	ReasoningEffort string `json:"reasoning_effort,omitempty" yaml:"reasoning_effort,omitempty"`
+
+	// RequestParams overrides request_params defaults, caps, or blocked_params
+	// for this candidate model over the decision's effective request_params.
+	// +optional
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
+	RequestParams *apiextensionsv1.JSON `json:"request_params,omitempty" yaml:"request_params,omitempty"`
 }
 
 // APIConfig defines API configuration

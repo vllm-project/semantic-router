@@ -70,6 +70,11 @@ type Request struct {
 	// overrides its stage output budget. It does not supply an omitted default.
 	MaxTokensLimit *int
 
+	// RequestParams carries the owning decision's request_params policy so
+	// each stage can resolve its candidate ModelRef's effective output budget
+	// before stage candidate validation.
+	RequestParams *config.RequestParamsPluginConfig
+
 	// Algorithm defines the execution strategy
 	Algorithm *config.AlgorithmConfig
 

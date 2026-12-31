@@ -95,7 +95,7 @@ func (s *MultiFactorSelector) candidateEstimate(
 	case math.IsNaN(answer.SuccessProbability) || answer.SuccessProbability < 0 || answer.SuccessProbability > 1:
 		return unavailable("invalid_success_probability")
 	}
-	capacity := s.outputCapacity(candidate.Model, selCtx)
+	capacity := s.candidateOutputCapacity(candidate, selCtx)
 	expected, ok := presets.ExpectedOutputTokens(answer.OutputLength, capacity)
 	if !ok {
 		return unavailable("invalid_output_length")
@@ -107,7 +107,7 @@ func (s *MultiFactorSelector) candidateEstimate(
 	if capacity > 0 {
 		estimate.OutputCapacity = &capacity
 	}
-	if cost, currency, priced := s.estimatedCost(candidate.Model, tokens, selCtx); priced {
+	if cost, currency, priced := s.estimatedCost(candidate, tokens, selCtx); priced {
 		estimate.EstimatedCost, estimate.Currency = &cost, currency
 	}
 	return estimate
@@ -124,10 +124,10 @@ func bandProbabilities(answer map[string]float64) map[string]float64 {
 	return probabilities
 }
 
-// outputCapacity is the most a candidate can write for this request: the
-// least of the output limit the backend receives, the provider-rendered
+// candidateOutputCapacity is the most a candidate can write for this request:
+// the least of the output limit the backend receives, the provider-rendered
 // budget and the model's maximum output; zero when none is known.
-func (s *MultiFactorSelector) outputCapacity(model string, selCtx *SelectionContext) int {
+func (s *MultiFactorSelector) candidateOutputCapacity(candidate config.ModelRef, selCtx *SelectionContext) int {
 	capacity := 0
 	bound := func(limit int) {
 		if limit > 0 && (capacity == 0 || limit < capacity) {
@@ -135,12 +135,16 @@ func (s *MultiFactorSelector) outputCapacity(model string, selCtx *SelectionCont
 		}
 	}
 	if selCtx != nil {
-		bound(selCtx.ExpectedOutputTokens)
-		if demand, ok := selCtx.CandidateDemands[model]; ok && demand.MaxOutputTokens != nil {
+		if output, ok := selCtx.CandidateOutputTokens[CandidateIdentity(candidate)]; ok {
+			bound(output)
+		} else {
+			bound(selCtx.ExpectedOutputTokens)
+		}
+		if demand, ok := selCtx.CandidateDemands[CandidateIdentity(candidate)]; ok && demand.MaxOutputTokens != nil {
 			bound(int(min(*demand.MaxOutputTokens, math.MaxInt32)))
 		}
 	}
-	if params, ok := s.modelParams[model]; ok {
+	if params, ok := s.modelParams[candidate.Model]; ok {
 		bound(params.MaxOutputTokens)
 	}
 	return capacity
@@ -148,15 +152,15 @@ func (s *MultiFactorSelector) outputCapacity(model string, selCtx *SelectionCont
 
 // estimatedCost prices the request's input tokens, as multi_factor's cost
 // factor counts them, and the expected output tokens at the model's rates.
-func (s *MultiFactorSelector) estimatedCost(model string, outputTokens int, selCtx *SelectionContext) (float64, string, bool) {
-	params, ok := s.modelParams[model]
+func (s *MultiFactorSelector) estimatedCost(candidate config.ModelRef, outputTokens int, selCtx *SelectionContext) (float64, string, bool) {
+	params, ok := s.modelParams[candidate.Model]
 	if !ok || !modelPricingConfigured(params.Pricing) {
 		return 0, "", false
 	}
 	inputTokens := 0
 	if selCtx != nil {
 		inputTokens = max(selCtx.InputTokens, 0)
-		if demand, ok := selCtx.CandidateDemands[model]; ok {
+		if demand, ok := selCtx.CandidateDemands[CandidateIdentity(candidate)]; ok {
 			inputTokens = max(demand.InputTokens, 0)
 		}
 	}

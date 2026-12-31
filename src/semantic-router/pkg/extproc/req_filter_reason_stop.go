@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
@@ -28,14 +27,14 @@ func (r *OpenAIRouter) stopSequencesTurnReasoningOff(ctx *RequestContext, model 
 	if r == nil || r.Config == nil || ctx == nil || !ctx.unstatedReasoningStopSequences {
 		return false
 	}
-	return !decisionBlocksStop(ctx.VSRSelectedDecision) && r.canTurnReasoningOff(model)
+	return !candidateBlocksStop(ctx, model) && r.canTurnReasoningOff(model)
 }
 
-func decisionBlocksStop(decision *config.Decision) bool {
-	if decision == nil {
+func candidateBlocksStop(ctx *RequestContext, model string) bool {
+	if ctx == nil || ctx.VSRSelectedDecision == nil {
 		return false
 	}
-	params := decision.GetRequestParamsConfig()
+	params := ctx.VSRSelectedDecision.EffectiveRequestParams(ctx.candidateModelRef(model))
 	return params != nil && slices.ContainsFunc(params.BlockedParams, func(field string) bool {
 		return strings.TrimSpace(field) == "stop"
 	})

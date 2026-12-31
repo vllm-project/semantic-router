@@ -371,7 +371,7 @@ func (s *MultiFactorSelector) gatherSignals(candidates []config.ModelRef, selCtx
 				sig.hasQ = true
 				sig.evidence = &result
 			}
-			if cost, available := estimatedRequestCost(params.Pricing, s.costContext(c.Model, selCtx)); available {
+			if cost, available := estimatedRequestCost(params.Pricing, s.candidateCostContext(c, selCtx)); available {
 				sig.cost = cost
 				sig.hasCost = true
 			}
@@ -507,7 +507,7 @@ func (s *MultiFactorSelector) CandidateEligible(selCtx *SelectionContext, candid
 
 func (s *MultiFactorSelector) applySLOFilter(candidates []config.ModelRef, selCtx *SelectionContext) (kept, dropped []config.ModelRef) {
 	for _, c := range candidates {
-		if reason, drop := s.exceedsSLO(c.Model, selCtx); drop {
+		if reason, drop := s.exceedsSLO(c, selCtx); drop {
 			logging.Debugf("[MultiFactor] dropping %s by SLO: %s", c.Model, reason)
 			dropped = append(dropped, c)
 			continue
@@ -517,7 +517,8 @@ func (s *MultiFactorSelector) applySLOFilter(candidates []config.ModelRef, selCt
 	return kept, dropped
 }
 
-func (s *MultiFactorSelector) exceedsSLO(model string, selCtx *SelectionContext) (string, bool) {
+func (s *MultiFactorSelector) exceedsSLO(candidate config.ModelRef, selCtx *SelectionContext) (string, bool) {
+	model := candidate.Model
 	slo := s.config.SLO
 
 	if slo.MaxTPOTMs > 0 {
@@ -532,7 +533,7 @@ func (s *MultiFactorSelector) exceedsSLO(model string, selCtx *SelectionContext)
 	}
 	if slo.MaxCostPer1M > 0 {
 		if params, ok := s.modelParams[model]; ok {
-			if reason, over := exceedsCostPer1M(params.Pricing, s.costContext(model, selCtx), slo.MaxCostPer1M); over {
+			if reason, over := exceedsCostPer1M(params.Pricing, s.candidateCostContext(candidate, selCtx), slo.MaxCostPer1M); over {
 				return reason, true
 			}
 		}
@@ -569,7 +570,7 @@ func (s *MultiFactorSelector) cheapestCandidate(candidates []config.ModelRef, se
 	for _, c := range candidates {
 		cost := math.Inf(1)
 		if params, ok := s.modelParams[c.Model]; ok {
-			if estimate, available := estimatedRequestCost(params.Pricing, s.costContext(c.Model, selCtx)); available {
+			if estimate, available := estimatedRequestCost(params.Pricing, s.candidateCostContext(c, selCtx)); available {
 				cost = estimate
 			}
 		}
@@ -584,15 +585,32 @@ func (s *MultiFactorSelector) cheapestCandidate(candidates []config.ModelRef, se
 // costContext uses the configured output forecast, bounded by executable
 // capacity. It never makes the model's maximum output its expected output.
 func (s *MultiFactorSelector) costContext(model string, ctx *SelectionContext) *SelectionContext {
-	if ctx == nil || s.config.ExpectedOutputTokens == nil {
-		return ctx
+	return s.candidateCostContext(config.ModelRef{Model: model}, ctx)
+}
+
+func (s *MultiFactorSelector) candidateCostContext(candidate config.ModelRef, ctx *SelectionContext) *SelectionContext {
+	if ctx == nil {
+		return nil
+	}
+	output, hasCandidateOutput := ctx.CandidateOutputTokens[CandidateIdentity(candidate)]
+	if s.config.ExpectedOutputTokens == nil {
+		if !hasCandidateOutput {
+			return ctx
+		}
+		view := *ctx
+		view.ExpectedOutputTokens = max(output, 0)
+		return &view
 	}
 	view := *ctx
-	view.ExpectedOutputTokens = *s.config.ExpectedOutputTokens
-	if ctx.ExpectedOutputTokens > 0 {
-		view.ExpectedOutputTokens = min(view.ExpectedOutputTokens, ctx.ExpectedOutputTokens)
+	expected := ctx.ExpectedOutputTokens
+	if hasCandidateOutput {
+		expected = max(output, 0)
 	}
-	if demand, ok := ctx.CandidateDemands[model]; ok {
+	view.ExpectedOutputTokens = *s.config.ExpectedOutputTokens
+	if expected > 0 {
+		view.ExpectedOutputTokens = min(view.ExpectedOutputTokens, expected)
+	}
+	if demand, ok := ctx.CandidateDemands[CandidateIdentity(candidate)]; ok {
 		view.InputTokens = demand.InputTokens
 		if demand.MaxOutputTokens != nil {
 			view.ExpectedOutputTokens = min(view.ExpectedOutputTokens, int(*demand.MaxOutputTokens))

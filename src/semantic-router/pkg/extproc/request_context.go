@@ -83,7 +83,7 @@ type RequestContext struct {
 	memosRead map[string]bool
 
 	learningPreview           *routerLearningPreviewSnapshot // Request-local, read-only selection state; never used by generation.
-	AutomaticCandidateDemands map[string]selection.CandidateDemand
+	AutomaticCandidateDemands map[selection.CandidateID]selection.CandidateDemand
 	BenchmarkModelUsage       string // Router-owned bounded accounting receipt; never copied from client or cache.
 	// BenchmarkConfigHash is the runtime document hash a config-bound
 	// evaluation request was admitted on, and BenchmarkInferenceCalls the
@@ -696,6 +696,8 @@ type RequestContext struct {
 	// firstDispatch has what the client asked for before anything was written for a
 	// model. Every model that is asked after the first one starts from that.
 	firstDispatch            *providerDispatch
+	callerRequestParams      *callerRequestParamsState
+	appliedRequestParams     *config.RequestParamsPluginConfig
 	OriginalContextHistory   *contextcompression.HistorySnapshot
 	ContextRequestIR         *contextcompression.RequestIR
 	ContextHistorySteps      []contextcompression.TransformationStep

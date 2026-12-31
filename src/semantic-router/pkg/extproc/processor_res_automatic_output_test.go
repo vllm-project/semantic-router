@@ -12,6 +12,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
 func automaticBudgetResponseHeaders(status, contentType string) *ext_proc.ProcessingRequest_ResponseHeaders {
@@ -44,7 +45,7 @@ func TestAutomaticOutputTraceMatchesFinalSelectedDispatch(t *testing.T) {
 				require.NoError(t, router.prepareDecisionContextOverflow(ctx, "vllm-sr/auto"))
 				_, err := router.decisionEligibleModelRefs(ctx.VSRSelectedDecision, ctx)
 				require.NoError(t, err)
-				candidateInput := ctx.AutomaticCandidateDemands[model].InputTokens
+				candidateInput := ctx.AutomaticCandidateDemands[selection.CandidateIdentity(config.ModelRef{Model: model})].InputTokens
 				dispatch, err := router.prepareProviderDispatch(ctx.SemanticRequest, model, ctx.VSRSelectedDecision.Name, false, ctx)
 				require.NoError(t, err)
 				// Late request changes require another render; headers must describe

@@ -84,7 +84,7 @@ func TestAutomaticOutputUsesExactRenderedCandidateAndFinalBudgets(t *testing.T) 
 	refs, err := r.decisionEligibleModelRefs(d, ctx)
 	require.NoError(t, err)
 	require.Len(t, refs, 1)
-	demand := ctx.AutomaticCandidateDemands[refs[0].Model]
+	demand := ctx.AutomaticCandidateDemands[selection.CandidateIdentity(refs[0])]
 	require.Equal(t, len([]rune(text))+17, demand.InputTokens)
 	require.EqualValues(t, 32768-demand.InputTokens, *demand.MaxOutputTokens)
 	require.Nil(t, ctx.SemanticRequest.Sampling.MaxOutputTokens, "selection must not mutate ingress")
@@ -125,7 +125,7 @@ func TestAutomaticOutputDifferentCandidateWindowsPreserveInput(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []config.ModelRef{{Model: "wide"}}, refs)
 	require.False(t, ctx.ContextCompressionApplied)
-	require.EqualValues(t, 65536-40017, *ctx.AutomaticCandidateDemands["wide"].MaxOutputTokens)
+	require.EqualValues(t, 65536-40017, *ctx.AutomaticCandidateDemands[selection.CandidateIdentity(config.ModelRef{Model: "wide"})].MaxOutputTokens)
 }
 
 func TestAutomaticOutputConfirmedOverflowUsesConfiguredCompression(t *testing.T) {
@@ -192,7 +192,7 @@ func TestAutomaticOutputBlockedCallerBudgetUsesRenderer(t *testing.T) {
 			refs, err := r.decisionEligibleModelRefs(ctx.VSRSelectedDecision, ctx)
 			require.NoError(t, err)
 			require.Len(t, refs, 1)
-			demand := ctx.AutomaticCandidateDemands[refs[0].Model]
+			demand := ctx.AutomaticCandidateDemands[selection.CandidateIdentity(refs[0])]
 			require.Equal(t, 22, demand.InputTokens)
 			require.EqualValues(t, 32746, *demand.MaxOutputTokens)
 			require.Equal(t, 1, calls)

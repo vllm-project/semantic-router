@@ -24,7 +24,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/pluginruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -828,9 +827,20 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		// What the client lost with the first model it need not lose with this one.
 		ctx.ProtocolDiagnostics = first.callerDiagnostics
 	}
-	r.applyDispatchReasoning(reqCopy, dispatch, &said)
+	if ctx != nil && ctx.callerRequestParams != nil {
+		ctx.callerRequestParams.restore(reqCopy, ctx.appliedRequestParams, true)
+	}
+	if ctx.FallbackRequest == nil && !ctx.VSRInjectedSystemPrompt {
+		if _, decisionErr := r.applyDispatchDecision(reqCopy, dispatch, &said); decisionErr != nil {
+			return nil, fallback.EvaluationResult{CanFallback: true}, decisionErr
+		}
+	} else {
+		r.applyDispatchReasoning(reqCopy, dispatch, &said)
+	}
 	// What the client asked for is back, and with it what the route limits of that.
-	if _, paramsErr := pluginruntime.ApplyRequestParams(reqCopy, r.dispatchRequestParams(ctx)); paramsErr != nil {
+	fallbackView := *ctx
+	fallbackView.contextPreview = true
+	if _, paramsErr := r.applyDispatchRequestParamsForRef(reqCopy, candidateRef, candidateModel, &fallbackView); paramsErr != nil {
 		return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
 	}
 

@@ -39,7 +39,7 @@ func (r *OpenAIRouter) SelectModelForEval(
 			Reason: "the router returns an immediate response without selecting or invoking a generation backend",
 		}
 	}
-	if params := decision.GetRequestParamsConfig(); input.SemanticRequest == nil && params != nil && params.DefaultMaxTokens.IsAuto() {
+	if input.SemanticRequest == nil && decisionDeclaresAutomaticOutput(decision) {
 		return evalSelectionUnavailable("automatic output preview requires the prompt-bearing request")
 	}
 	if decisionUsesAutomaticOutput(input.SemanticRequest, decision) {
@@ -55,7 +55,7 @@ func (r *OpenAIRouter) SelectModelForEval(
 	requirements := r.candidateRequirements(requestContext)
 	strict := selection.CandidateRequirementsEnabled(requirements)
 	if strict && decision.Action != nil && decision.Action.Type == config.DecisionActionRoute && strings.TrimSpace(decision.Action.Destination) != "" {
-		model, err := r.strictRouteActionDestination(decision, input.Demand, requirements)
+		model, err := r.strictRouteActionDestination(&input, decision, requirements)
 		if err != nil {
 			return evalSelectionUnavailable(err.Error())
 		}
@@ -114,8 +114,55 @@ func (r *OpenAIRouter) SelectModelForEval(
 // evalStrictEligibleModelRefs applies the known-limits filter, its reserve
 // fallback included, and counts the eval request as that filter did.
 func (r *OpenAIRouter) evalStrictEligibleModelRefs(input *services.EvalModelSelectionInput, decision *config.Decision, requirements *config.CandidateRequirements) ([]config.ModelRef, error) {
-	eligible, err := r.eligibleDemandModelRefs(requirements, decision.ModelRefs, &input.Demand, minimumContextCandidates(decision))
+	eligible, err := r.evalDemandEligibleModelRefs(requirements, decision, input)
 	input.ContextTokenCount, input.ContextReserveTokens = input.Demand.InputTokens, input.Demand.InputReserveTokens
+	return eligible, err
+}
+
+func (r *OpenAIRouter) evalDemandEligibleModelRefs(
+	requirements *config.CandidateRequirements,
+	decision *config.Decision,
+	input *services.EvalModelSelectionInput,
+) ([]config.ModelRef, error) {
+	return r.evalDemandEligibleRefs(requirements, decision, decision.ModelRefs, minimumContextCandidates(decision), input)
+}
+
+func (r *OpenAIRouter) evalDemandEligibleRefs(
+	requirements *config.CandidateRequirements,
+	decision *config.Decision,
+	refs []config.ModelRef,
+	minimum int,
+	input *services.EvalModelSelectionInput,
+) ([]config.ModelRef, error) {
+	if input.SemanticRequest == nil {
+		return r.eligibleDemandModelRefs(requirements, refs, &input.Demand, minimum)
+	}
+	ctx, ctxErr := r.newEvalRequestContext(*input, decision)
+	if ctxErr != nil {
+		return nil, ctxErr
+	}
+	eligible, dropped, err := eligibleModelRefsWithReserveFallback(refs, minimum, func(ref config.ModelRef, countReserves bool) error {
+		format, formatErr := wireFormatForModel(r.Config.GetModelAPIFormat(ref.Model))
+		if formatErr != nil {
+			return formatErr
+		}
+		candidateReq, demandErr := selection.EffectiveCandidateRequestForRef(input.SemanticRequest, decision, &ref)
+		if demandErr != nil {
+			return demandErr
+		}
+		projected, projErr := r.projectCandidateRequest(ctx, ref, candidateReq, decision, format)
+		if projErr != nil {
+			return projErr
+		}
+		demand := selection.DemandForRequest(&projected)
+		if !countReserves {
+			demand = demand.WithoutReserves()
+		}
+		return r.validateModelDemand(requirements, ref.Model, demand)
+	})
+	if dropped {
+		input.Demand = input.Demand.WithoutReserves()
+	}
 	return eligible, err
 }
 
@@ -172,8 +219,15 @@ func (r *OpenAIRouter) evalFinalAdmission(ctx *RequestContext, refs []config.Mod
 			continue
 		}
 		format, _ := wireFormatForModel(r.Config.GetModelAPIFormat(ref.Model))
-		view := *request
-		admission, err := r.admitFinalRequest(dispatchAdmission{Model: ref.Model, ContextWindow: window}, &view, format, ctx)
+		view, viewErr := selection.EffectiveCandidateRequestForRef(request, ctx.VSRSelectedDecision, &ref)
+		if viewErr != nil {
+			return nil, viewErr
+		}
+		if view.Sampling.AutomaticOutput {
+			admitted, whole = append(admitted, ref), append(whole, ref)
+			continue
+		}
+		admission, err := r.admitFinalRequest(dispatchAdmission{Model: ref.Model, ContextWindow: window}, view, format, ctx)
 		if isDispatchBudgetError(err) {
 			continue
 		}
@@ -299,6 +353,7 @@ func (r *OpenAIRouter) selectEvalCandidate(
 			selectionContext.ExpectedOutputTokens = int(*input.Demand.MaxOutputTokens)
 		}
 	}
+	selectionContext.CandidateOutputTokens = candidateOutputBudgets(input.SemanticRequest, decision, decision.ModelRefs)
 	selector := r.selectorForDecisionMethod(method, decision.Algorithm, requestContext)
 	if selector == nil {
 		return unavailableLearningFallback(requestContext, defaultCandidate, method, "selector is unavailable")
@@ -313,9 +368,9 @@ func (r *OpenAIRouter) selectEvalCandidate(
 		}
 		return unavailableLearningFallback(requestContext, defaultCandidate, method, "selector failed during dry-run")
 	}
-	if err := selection.ValidateSelectionResult(selectionContext, result); err != nil {
-		if errors.Is(err, selection.ErrNoEligibleCandidates) {
-			return evalSelectionUnavailable(err.Error())
+	if validateErr := selection.ValidateSelectionResult(selectionContext, result); validateErr != nil {
+		if errors.Is(validateErr, selection.ErrNoEligibleCandidates) {
+			return evalSelectionUnavailable(validateErr.Error())
 		}
 		return unavailableLearningFallback(requestContext, defaultCandidate, method, "selector returned an invalid candidate")
 	}
