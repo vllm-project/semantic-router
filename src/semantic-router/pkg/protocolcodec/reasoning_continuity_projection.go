@@ -1,6 +1,11 @@
 package protocolcodec
 
-import "github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+import (
+	"slices"
+	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+)
 
 // rejectReasoningContinuity guards codecs that cannot carry continuity blocks
 // when they are called directly; the engine projects replies before them.
@@ -19,24 +24,24 @@ func projectReasoningContinuity(
 	capabilities llmprotocol.CapabilitySet,
 	response *llmprotocol.Response,
 ) llmprotocol.Diagnostics {
-	output, dropped := withoutReasoningDetails(response.Output, target, capabilities)
+	output, _, dropped := projectReasoningItems(response.Output, target, capabilities)
 	var alternatives [][]llmprotocol.OutputItem
 	for index, items := range response.Alternatives {
-		projected, droppedAlternative := withoutReasoningDetails(items, target, capabilities)
-		if !droppedAlternative {
+		projected, changed, droppedAlternative := projectReasoningItems(items, target, capabilities)
+		if !changed {
 			continue
 		}
 		if alternatives == nil {
 			alternatives = append([][]llmprotocol.OutputItem(nil), response.Alternatives...)
 		}
-		alternatives[index], dropped = projected, true
-	}
-	if !dropped {
-		return nil
+		alternatives[index], dropped = projected, dropped || droppedAlternative
 	}
 	response.Output = output
 	if alternatives != nil {
 		response.Alternatives = alternatives
+	}
+	if !dropped {
+		return nil
 	}
 	return reasoningContinuityDropped(source, target)
 }
@@ -60,33 +65,104 @@ func reasoningContinuityDropped(source, target llmprotocol.WireFormat) llmprotoc
 	}}
 }
 
-// withoutReasoningDetails never edits the caller's slices. An item left with
-// no content is removed rather than rendered empty.
-func withoutReasoningDetails(items []llmprotocol.OutputItem, target llmprotocol.WireFormat, capabilities llmprotocol.CapabilitySet) ([]llmprotocol.OutputItem, bool) {
+// Project a private copy only when the client needs a different wire
+// representation. An item left without content is omitted.
+func projectReasoningItems(items []llmprotocol.OutputItem, target llmprotocol.WireFormat, capabilities llmprotocol.CapabilitySet) (kept []llmprotocol.OutputItem, changed, dropped bool) {
+	for index, item := range items {
+		content, lost := projectReasoningContent(item.Content, target, capabilities)
+		if content != nil {
+			if !changed {
+				kept = slices.Clone(items)[:index]
+				changed = true
+			}
+			dropped = dropped || lost
+			if len(content) == 0 {
+				continue
+			}
+			item.Content = content
+		}
+		if changed {
+			kept = append(kept, item)
+		}
+	}
+	if !changed {
+		kept = items
+	}
+	return kept, changed, dropped
+}
+
+// A nil slice means every detail already fits the client.
+func projectReasoningContent(blocks []llmprotocol.Content, target llmprotocol.WireFormat, capabilities llmprotocol.CapabilitySet) ([]llmprotocol.Content, bool) {
+	var content []llmprotocol.Content
+	var signed strings.Builder
 	dropped := false
-	kept := make([]llmprotocol.OutputItem, 0, len(items))
-	for _, item := range items {
-		content := make([]llmprotocol.Content, 0, len(item.Content))
-		for _, block := range item.Content {
-			if reasoningDetailRepresentable(block.ReasoningDetail, target, capabilities) {
-				content = append(content, block)
+	for i, block := range blocks {
+		if !reasoningDetailRepresentable(block.ReasoningDetail, target, capabilities) {
+			if content == nil {
+				content = slices.Clone(blocks)[:i]
+			}
+			thinking, ok := claudeThinking(block.ReasoningDetail)
+			if target != llmprotocol.AnthropicMessagesV1 || !ok {
+				dropped = true
+				continue
+			}
+			signed.WriteString(thinking.Text)
+			block = thinking
+		} else if signed.Len() > 0 && block.Kind == llmprotocol.ContentReasoning && block.Signature == "" {
+			text, before := thinkingDisplay(block.Text, signed.String())
+			if text == "" {
+				continue
+			}
+			block.Text = text
+			if before {
+				content = slices.Insert(content, 0, block)
+				continue
 			}
 		}
-		if len(content) == len(item.Content) {
-			kept = append(kept, item)
-			continue
+		if content != nil {
+			content = append(content, block)
 		}
-		dropped = true
-		if len(content) == 0 {
-			continue
+	}
+	return content, dropped
+}
+
+// A Claude signature covers the exact text. Never attach it to the display
+// string or interpret data from another format as redacted thinking.
+func claudeThinking(detail *llmprotocol.ReasoningDetail) (llmprotocol.Content, bool) {
+	if !detail.Format.Set() || detail.Format.Value != llmprotocol.ReasoningFormatAnthropicClaude {
+		return llmprotocol.Content{}, false
+	}
+	switch detail.Type {
+	case llmprotocol.ReasoningDetailText:
+		// Claude can withhold the text and return only its signature.
+		// Messages represents absent or null text with an empty string.
+		if detail.Signature.Set() && detail.Signature.Value != "" {
+			return llmprotocol.Content{
+				Kind: llmprotocol.ContentReasoning, Reasoning: llmprotocol.ReasoningScopeText,
+				Text: detail.Text.Value, Signature: detail.Signature.Value,
+			}, true
 		}
-		item.Content = content
-		kept = append(kept, item)
+	case llmprotocol.ReasoningDetailEncrypted:
+		if detail.Data.Set() && detail.Data.Value != "" {
+			return llmprotocol.Content{
+				Kind: llmprotocol.ContentReasoning, Reasoning: llmprotocol.ReasoningScopeRedacted,
+				Signature: detail.Data.Value,
+			}, true
+		}
 	}
-	if !dropped {
-		return items, false
+	return llmprotocol.Content{}, false
+}
+
+// OpenRouter mirrors signed text in reasoning. A mixed reply can also
+// display a summary before the signed text. Keep that text in its place.
+func thinkingDisplay(display, signed string) (text string, before bool) {
+	if rest, ok := strings.CutPrefix(display, signed); ok {
+		return rest, false
 	}
-	return kept, true
+	if rest, ok := strings.CutSuffix(display, signed); ok {
+		return rest, true
+	}
+	return display, false
 }
 
 func reasoningDetailRepresentable(detail *llmprotocol.ReasoningDetail, target llmprotocol.WireFormat, capabilities llmprotocol.CapabilitySet) bool {

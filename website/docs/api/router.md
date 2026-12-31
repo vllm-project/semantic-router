@@ -519,15 +519,29 @@ formats still fail closed there. Chat and Messages clients omit Responses blobs
 with the reasoning continuity diagnostic. A blob's format does not prove that
 another account or model can use it.
 
-Only Chat Completions carries the OpenRouter blocks described above. A Responses
-or Messages client of a Chat backend still gets the reply: the Router drops the blocks and keeps the
-reasoning text. A buffered reply reports the drop in `x-vsr-warnings`
-as `dropped;...;reasoning_details`. A stream has already sent its headers when
-the drop is found, so the drop is recorded only in the
-`llm_translation_lossy_total` metric and a `translation_lossy` debug log event;
-the stream carries no warning.
+For a Messages client, the Router translates two OpenRouter details with
+`format: "anthropic-claude-v1"`. Signed `reasoning.text` becomes a `thinking`
+block with the original text and signature. When Claude returns only a
+signature, the block has `thinking: ""`. The Router omits `text` when
+rebuilding that detail for OpenRouter. `reasoning.encrypted` becomes
+`redacted_thinking` with the original data. This applies to buffered replies,
+streams and cache replay. Streams collect fragments until the answer, tool
+call or end of the turn so the redacted block starts with complete data.
 
-A request whose history contains the blocks cannot be sent to a Responses or
+Return the blocks unchanged with the tool result. For an OpenRouter Chat
+destination, the Router rebuilds the details in order. Messages has no fields
+for OpenRouter's `id` and `index`, so the Router omits them. Each fallback
+candidate is checked separately. Every endpoint in the model's pool must
+use the `openrouter` provider. A shadow checks its own endpoint. The usual
+session rules for reasoning signed by another model still apply.
+
+Messages drops other OpenRouter details. Responses drops all of them. Both
+keep the display text. A buffered reply reports a drop in `x-vsr-warnings`
+as `dropped;...;reasoning_details`. A stream has already sent its headers when
+the drop is found, so the Router records the drop in the
+`llm_translation_lossy_total` metric and a `translation_lossy` debug log event.
+
+A Chat request whose history contains these typed blocks cannot be sent to a Responses or
 Messages backend and fails with `unsupported_capability`. Candidate selection
 does not avoid those backends unless `candidate_requirements.capabilities` is
 `declared`. Looper decisions and context compression recovery build their

@@ -202,6 +202,191 @@
           ]
         }
       }
+    },
+    {
+      "name": "openrouter_claude_synthetic_tool_turn",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "frames": [
+            {
+              "data": {
+                "choices": [
+                  {
+                    "delta": {
+                      "role": "assistant"
+                    },
+                    "finish_reason": null,
+                    "index": 0
+                  }
+                ],
+                "id": "gen-fixture",
+                "model": "public-model",
+                "object": "chat.completion.chunk"
+              },
+              "event": ""
+            },
+            {
+              "data": {
+                "choices": [
+                  {
+                    "delta": {
+                      "reasoning_details": [
+                        {
+                          "format": "anthropic-claude-v1",
+                          "index": 0,
+                          "signature": null,
+                          "text": "Lookup.",
+                          "type": "reasoning.text"
+                        }
+                      ]
+                    },
+                    "finish_reason": null,
+                    "index": 0
+                  }
+                ],
+                "id": "gen-fixture",
+                "model": "public-model",
+                "object": "chat.completion.chunk"
+              },
+              "event": ""
+            },
+            {
+              "data": {
+                "choices": [
+                  {
+                    "delta": {
+                      "reasoning_content": "Lookup."
+                    },
+                    "finish_reason": null,
+                    "index": 0
+                  }
+                ],
+                "id": "gen-fixture",
+                "model": "public-model",
+                "object": "chat.completion.chunk"
+              },
+              "event": ""
+            },
+            {
+              "data": {
+                "choices": [
+                  {
+                    "delta": {
+                      "reasoning_details": [
+                        {
+                          "index": 0,
+                          "signature": "fixture-signature",
+                          "type": "reasoning.text"
+                        }
+                      ]
+                    },
+                    "finish_reason": null,
+                    "index": 0
+                  }
+                ],
+                "id": "gen-fixture",
+                "model": "public-model",
+                "object": "chat.completion.chunk"
+              },
+              "event": ""
+            },
+            {
+              "data": {
+                "choices": [
+                  {
+                    "delta": {
+                      "reasoning_details": [
+                        {
+                          "data": "fixture-",
+                          "format": "anthropic-claude-v1",
+                          "index": 1,
+                          "type": "reasoning.encrypted"
+                        }
+                      ]
+                    },
+                    "finish_reason": null,
+                    "index": 0
+                  }
+                ],
+                "id": "gen-fixture",
+                "model": "public-model",
+                "object": "chat.completion.chunk"
+              },
+              "event": ""
+            },
+            {
+              "data": {
+                "choices": [
+                  {
+                    "delta": {
+                      "reasoning_details": [
+                        {
+                          "data": "data",
+                          "index": 1,
+                          "type": "reasoning.encrypted"
+                        }
+                      ]
+                    },
+                    "finish_reason": null,
+                    "index": 0
+                  }
+                ],
+                "id": "gen-fixture",
+                "model": "public-model",
+                "object": "chat.completion.chunk"
+              },
+              "event": ""
+            },
+            {
+              "data": {
+                "choices": [
+                  {
+                    "delta": {
+                      "tool_calls": [
+                        {
+                          "function": {
+                            "arguments": "{}",
+                            "name": "lookup"
+                          },
+                          "id": "call_1",
+                          "index": 0,
+                          "type": "function"
+                        }
+                      ]
+                    },
+                    "finish_reason": null,
+                    "index": 0
+                  }
+                ],
+                "id": "gen-fixture",
+                "model": "public-model",
+                "object": "chat.completion.chunk"
+              },
+              "event": ""
+            },
+            {
+              "data": {
+                "choices": [
+                  {
+                    "delta": {},
+                    "finish_reason": "tool_calls",
+                    "index": 0
+                  }
+                ],
+                "id": "gen-fixture",
+                "model": "public-model",
+                "object": "chat.completion.chunk"
+              },
+              "event": ""
+            },
+            {
+              "data": "[DONE]",
+              "event": ""
+            }
+          ]
+        }
+      }
     }
   ]
 }

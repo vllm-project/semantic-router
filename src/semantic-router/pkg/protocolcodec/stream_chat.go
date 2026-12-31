@@ -314,7 +314,7 @@ func (decoder *chatStreamDecoder) decodeOrHoldChunk(chunk chatChunkWire) ([]llmp
 // A held opening choice already carries answer text; only its event order
 // is pending. Partial frames and rejected chunks never become held choices.
 func (decoder *chatStreamDecoder) hasPendingContent() bool {
-	return decoder.heldChoice != nil
+	return decoder.heldChoice != nil || decoder.hasPendingThinking()
 }
 
 func (decoder *chatStreamDecoder) opensWithoutOrder(chunk chatChunkWire) bool {
@@ -767,28 +767,50 @@ func (decoder *chatStreamDecoder) decodeContentDelta(choice chatChunkChoiceWire)
 	return []llmprotocol.Event{event}, err
 }
 
-// OpenRouter sends the plain reasoning text beside the typed blocks in each
-// delta. Both are kept, as in a buffered reply: clients render the text, and
-// the provider needs the blocks back.
+func (decoder *chatStreamDecoder) hasPendingThinking() bool {
+	return decoder.reasoningDetails != nil && len(decoder.reasoningDetails.pending) > 0
+}
+
+// OpenRouter sends display text beside the typed details. A Messages
+// client needs only the part that the signed blocks do not already carry.
 func (decoder *chatStreamDecoder) decodeReasoningDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {
 	events, err := decoder.decodeReasoningDetails(choice)
 	if err != nil {
 		return nil, err
 	}
 	reasoning := chatDeltaReasoning(choice)
-	if reasoning == "" {
-		return events, nil
+	if reasoning != "" {
+		event, err := decoder.plainReasoningDelta(choice.Index, reasoning)
+		if err != nil {
+			return nil, err
+		}
+		if decoder.hasPendingThinking() {
+			state := decoder.reasoningDetails
+			if state.display == nil {
+				state.display = &event
+			}
+			state.text.WriteString(reasoning)
+		} else {
+			events = append(events, event)
+		}
 	}
+	if decoder.hasPendingThinking() && (chatDeltaHasText(choice) || len(choice.Delta.ToolCalls) > 0 ||
+		chatDeltaRefusal(choice) != "" || choice.FinishReason != nil) {
+		events = decoder.reasoningDetails.releaseThinking(events)
+	}
+	return events, nil
+}
+
+func (decoder *chatStreamDecoder) plainReasoningDelta(index int, reasoning string) (llmprotocol.Event, error) {
 	decoder.lastWasReasoning = true
 	content := llmprotocol.Content{
 		Kind: llmprotocol.ContentReasoning, Text: reasoning, Reasoning: llmprotocol.ReasoningScopeText,
 	}
-	event, err := decoder.next(llmprotocol.Event{
-		Type: llmprotocol.EventReasoningDelta, ItemIndex: choice.Index,
-		ContentIndex: decoder.chatContentIndex(choice.Index, llmprotocol.ContentReasoning),
+	return decoder.next(llmprotocol.Event{
+		Type: llmprotocol.EventReasoningDelta, ItemIndex: index,
+		ContentIndex: decoder.chatContentIndex(index, llmprotocol.ContentReasoning),
 		Delta:        reasoning, Content: &content,
 	})
-	return append(events, event), err
 }
 
 func (decoder *chatStreamDecoder) decodeRefusalDelta(choice chatChunkChoiceWire) ([]llmprotocol.Event, error) {

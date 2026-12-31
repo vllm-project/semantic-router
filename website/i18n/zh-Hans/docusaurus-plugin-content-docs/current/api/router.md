@@ -265,9 +265,13 @@ Responses 以推理条目上的 `encrypted_content` 单独携带它自己的加�
 
 在派发之前，Router 会为每个后端、回退和影子请求投影 Responses 推理。只有当模型池中的每个端点都具有提供方 `type: openai`，并且解析后的地址或配置的基础 URL 的主机恰好是 `api.openai.com` 或 `chatgpt.com`，或以 `.openai.azure.com` 结尾时，模型才算 OpenAI 托管的 Responses 目标。影子请求检查它唯一的端点。托管目标收到 `content: []` 的加密条目和该 include。对这些目标，未签名、只有明文的推理条目会被省略；签名的 thinking 仍受签名能力检查的约束。其他目标保持现有的明文行为，省略 Responses 数据块和 include，并给出翻译诊断。Looper、上下文恢复和记忆历史的内部 Chat 路径也会丢弃 Responses 数据块和 include。其他连续性格式在那里仍会失败关闭。Chat 和 Messages 客户端会省略 Responses 数据块，并给出推理连续性诊断。数据块的格式并不能证明其他账户或模型可以使用它。
 
-只有 Chat Completions 能携带上文所述的 OpenRouter 块。Chat 后端的 Responses 或 Messages 客户端仍能收到回复：Router 丢弃这些块，保留推理文本。非流式回复在 `x-vsr-warnings` 中把这次丢弃报告为 `dropped;...;reasoning_details`。发现丢弃时流已经发送了响应头，因此这次丢弃只记录在 `llm_translation_lossy_total` 指标和一条 `translation_lossy` debug 日志事件中；流不带警告。
+对于 Messages 客户端，Router 会转换两种 `format` 为 `anthropic-claude-v1` 的 OpenRouter 推理块。带签名的 `reasoning.text` 会转换为 `thinking`，保留原文和签名。如果 Claude 只返回签名，客户端会收到 `thinking: ""`，Router 在为 OpenRouter 重建该块时会省略 `text`。`reasoning.encrypted` 会转换为 `redacted_thinking`，保留原始数据。非流式回复、流式回复和缓存重放都支持这种转换。流式回复会收集分片，直到出现回答、工具调用或本轮结束，以便在 `redacted_thinking` 块开始时发送完整数据。
 
-历史中含有这些块的请求无法发往 Responses 或 Messages 后端，会以 `unsupported_capability` 失败。除非 `candidate_requirements.capabilities` 为 `declared`，候选选择不会避开这些后端。Looper 决策和上下文压缩恢复以无法携带这些块的形式构建其内部调用，因此 Router 会拒绝这些调用，而不是在不带这些块的情况下发送它们。Looper 决策返回 400。被拒绝的恢复遵循插件的 `failure_mode`：`fail_closed` 返回 502，默认的 `fail_open` 返回不含其检索调用的原始回复。
+请在返回工具结果时原样带回这些块。如果目标是 OpenRouter Chat，Router 会按原顺序重建推理块。Messages 没有对应字段，因此重建时会省略 OpenRouter 的 `id` 和 `index`。Router 会分别检查每个回退候选模型，只有模型池中所有端点的提供方均为 `openrouter` 时才会重建。影子请求只检查其目标端点。其他模型签名的推理块仍遵循已有的会话规则。
+
+Messages 会丢弃其余 OpenRouter 推理块，Responses 会丢弃所有此类块。两者都保留用于展示的推理文本。非流式回复在 `x-vsr-warnings` 中以 `dropped;...;reasoning_details` 报告丢弃。流式回复在发现丢弃时已经发送响应头，因此 Router 只在 `llm_translation_lossy_total` 指标和 `translation_lossy` 调试日志中记录丢弃。
+
+历史中含有这些类型化推理块的 Chat 请求无法发往 Responses 或 Messages 后端，会以 `unsupported_capability` 失败。除非 `candidate_requirements.capabilities` 为 `declared`，候选选择不会避开这些后端。Looper 决策和上下文压缩恢复以无法携带这些块的形式构建其内部调用，因此 Router 会拒绝这些调用，而不是在不带这些块的情况下发送它们。Looper 决策返回 400。被拒绝的恢复遵循插件的 `failure_mode`：`fail_closed` 返回 502，默认的 `fail_open` 返回不含其检索调用的原始回复。
 
 Chat Completions 还接受非流式助手回复和流式增量上的 Mistral 结构化推理响应内容数组（`thinking` 和 `text` 块）。非流式回复和流都会把这些块规范化：对 Chat 客户端规范化为纯字符串的 `content` 和单独的 `reasoning_content`，对 Responses 和 Messages 客户端规范化为原生的推理和回答条目或块。不含 `thinking` 块的非流式内容数组仍会被拒绝，在 `messages[].content` 中重放 Mistral `thinking` 块的多轮客户端请求也不被接受。
 

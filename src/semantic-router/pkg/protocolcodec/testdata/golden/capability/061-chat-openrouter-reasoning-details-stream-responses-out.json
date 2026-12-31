@@ -268,6 +268,263 @@
           }
         ]
       }
+    },
+    {
+      "name": "openrouter_claude_synthetic_tool_turn",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "frames": [
+            {
+              "data": {
+                "response": {
+                  "created_at": 100,
+                  "error": null,
+                  "id": "gen-fixture",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [],
+                  "parallel_tool_calls": true,
+                  "status": "in_progress",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null
+                },
+                "sequence_number": 0,
+                "type": "response.created"
+              },
+              "event": "response.created"
+            },
+            {
+              "data": {
+                "response": {
+                  "created_at": 100,
+                  "error": null,
+                  "id": "gen-fixture",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [],
+                  "parallel_tool_calls": true,
+                  "status": "in_progress",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null
+                },
+                "sequence_number": 1,
+                "type": "response.in_progress"
+              },
+              "event": "response.in_progress"
+            },
+            {
+              "data": {
+                "item": {
+                  "id": "rs_deb9c415b09f5a518cc5da85",
+                  "status": "in_progress",
+                  "summary": [],
+                  "type": "reasoning"
+                },
+                "output_index": 0,
+                "sequence_number": 2,
+                "type": "response.output_item.added"
+              },
+              "event": "response.output_item.added"
+            },
+            {
+              "data": {
+                "content_index": 0,
+                "item_id": "rs_deb9c415b09f5a518cc5da85",
+                "output_index": 0,
+                "part": {
+                  "text": "",
+                  "type": "reasoning_text"
+                },
+                "sequence_number": 3,
+                "type": "response.content_part.added"
+              },
+              "event": "response.content_part.added"
+            },
+            {
+              "data": {
+                "content_index": 0,
+                "delta": "Lookup.",
+                "item_id": "rs_deb9c415b09f5a518cc5da85",
+                "output_index": 0,
+                "sequence_number": 4,
+                "type": "response.reasoning_text.delta"
+              },
+              "event": "response.reasoning_text.delta"
+            },
+            {
+              "data": {
+                "content_index": 0,
+                "item_id": "rs_deb9c415b09f5a518cc5da85",
+                "output_index": 0,
+                "sequence_number": 5,
+                "text": "Lookup.",
+                "type": "response.reasoning_text.done"
+              },
+              "event": "response.reasoning_text.done"
+            },
+            {
+              "data": {
+                "content_index": 0,
+                "item_id": "rs_deb9c415b09f5a518cc5da85",
+                "output_index": 0,
+                "part": {
+                  "text": "Lookup.",
+                  "type": "reasoning_text"
+                },
+                "sequence_number": 6,
+                "type": "response.content_part.done"
+              },
+              "event": "response.content_part.done"
+            },
+            {
+              "data": {
+                "item": {
+                  "content": [
+                    {
+                      "text": "Lookup.",
+                      "type": "reasoning_text"
+                    }
+                  ],
+                  "id": "rs_deb9c415b09f5a518cc5da85",
+                  "status": "completed",
+                  "summary": [],
+                  "type": "reasoning"
+                },
+                "output_index": 0,
+                "sequence_number": 7,
+                "type": "response.output_item.done"
+              },
+              "event": "response.output_item.done"
+            },
+            {
+              "data": {
+                "item": {
+                  "arguments": "",
+                  "call_id": "call_1",
+                  "id": "fc_85989ea8d9206bc83e2b9435",
+                  "name": "lookup",
+                  "status": "in_progress",
+                  "type": "function_call"
+                },
+                "output_index": 1,
+                "sequence_number": 8,
+                "type": "response.output_item.added"
+              },
+              "event": "response.output_item.added"
+            },
+            {
+              "data": {
+                "delta": "{}",
+                "item_id": "fc_85989ea8d9206bc83e2b9435",
+                "output_index": 1,
+                "sequence_number": 9,
+                "type": "response.function_call_arguments.delta"
+              },
+              "event": "response.function_call_arguments.delta"
+            },
+            {
+              "data": {
+                "arguments": "{}",
+                "item_id": "fc_85989ea8d9206bc83e2b9435",
+                "name": "lookup",
+                "output_index": 1,
+                "sequence_number": 10,
+                "type": "response.function_call_arguments.done"
+              },
+              "event": "response.function_call_arguments.done"
+            },
+            {
+              "data": {
+                "item": {
+                  "arguments": "{}",
+                  "call_id": "call_1",
+                  "id": "fc_85989ea8d9206bc83e2b9435",
+                  "name": "lookup",
+                  "status": "completed",
+                  "type": "function_call"
+                },
+                "output_index": 1,
+                "sequence_number": 11,
+                "type": "response.output_item.done"
+              },
+              "event": "response.output_item.done"
+            },
+            {
+              "data": {
+                "response": {
+                  "created_at": 100,
+                  "error": null,
+                  "id": "gen-fixture",
+                  "incomplete_details": null,
+                  "instructions": null,
+                  "metadata": {},
+                  "model": "public-model",
+                  "object": "response",
+                  "output": [
+                    {
+                      "content": [
+                        {
+                          "text": "Lookup.",
+                          "type": "reasoning_text"
+                        }
+                      ],
+                      "id": "rs_deb9c415b09f5a518cc5da85",
+                      "status": "completed",
+                      "summary": [],
+                      "type": "reasoning"
+                    },
+                    {
+                      "arguments": "{}",
+                      "call_id": "call_1",
+                      "id": "fc_85989ea8d9206bc83e2b9435",
+                      "name": "lookup",
+                      "status": "completed",
+                      "type": "function_call"
+                    }
+                  ],
+                  "parallel_tool_calls": true,
+                  "status": "completed",
+                  "temperature": null,
+                  "tool_choice": "auto",
+                  "tools": [],
+                  "top_p": null,
+                  "usage": {
+                    "input_tokens": 20,
+                    "input_tokens_details": {
+                      "cached_tokens": 0
+                    },
+                    "output_tokens": 30,
+                    "output_tokens_details": {
+                      "reasoning_tokens": 0
+                    },
+                    "total_tokens": 50
+                  }
+                },
+                "sequence_number": 12,
+                "type": "response.completed"
+              },
+              "event": "response.completed"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "field": "reasoning_details",
+            "action": "dropped"
+          }
+        ]
+      }
     }
   ]
 }

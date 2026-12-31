@@ -8,6 +8,9 @@ import (
 // ReasoningDetailType names one variant of a typed reasoning continuity block.
 type ReasoningDetailType string
 
+// ReasoningFormatAnthropicClaude identifies OpenRouter's Claude thinking blocks.
+const ReasoningFormatAnthropicClaude = "anthropic-claude-v1"
+
 // ReasoningFormatResponses identifies opaque OpenAI Responses continuation state.
 const ReasoningFormatResponses = "openai-responses-encrypted-v1"
 

@@ -72,7 +72,7 @@ func TestOpenRouterReasoningDetailsSurviveRouterResponseAndDispatch(t *testing.T
 
 // A Messages client of an OpenRouter backend gets the reasoning text and a
 // visible omission instead of an error for a reply the provider already made.
-func TestOpenRouterReasoningDetailsDegradeForMessagesClient(t *testing.T) {
+func TestOpenRouterClaudeDetailsForMessagesClient(t *testing.T) {
 	router := &OpenAIRouter{}
 	ctx := &RequestContext{SourceFormat: llmprotocol.AnthropicMessagesV1, TargetFormat: llmprotocol.OpenAIChatV1, RequestModel: "public", TraceContext: t.Context()}
 	body := []byte(`{"id":"r","model":"m","provider":"OpenRouter","choices":[{"index":0,"message":{"role":"assistant","content":"answer","reasoning":"thought","reasoning_details":[{"type":"reasoning.text","text":"thought","signature":"sig","format":"anthropic-claude-v1","index":0},{"type":"reasoning.encrypted","data":"opaque","format":"anthropic-claude-v1","index":1}]},"finish_reason":"stop"}]}`)
@@ -80,8 +80,9 @@ func TestOpenRouterReasoningDetailsDegradeForMessagesClient(t *testing.T) {
 	require.Nil(t, result.GetImmediateResponse())
 	reply := string(result.GetResponseBody().GetResponse().GetBodyMutation().GetBody())
 	require.Contains(t, reply, `"thinking":"thought"`)
-	require.NotContains(t, reply, "opaque")
-	require.Contains(t, protocolDiagnosticsHeader(result.GetResponseBody().GetResponse().GetHeaderMutation()), `field="reasoning_details"`)
+	require.Contains(t, reply, `"signature":"sig"`)
+	require.Contains(t, reply, `"data":"opaque"`)
+	require.NotContains(t, protocolDiagnosticsHeader(result.GetResponseBody().GetResponse().GetHeaderMutation()), `field="reasoning_details"`)
 }
 
 func reasoningContinuityHistory(t *testing.T) llmprotocol.Request {

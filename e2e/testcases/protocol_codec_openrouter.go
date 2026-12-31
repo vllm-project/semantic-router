@@ -181,11 +181,14 @@ func testOpenRouterReasoningToolContinuity(ctx context.Context, session, provide
 			}
 		}
 	}
-	return testOpenRouterReasoningForMessagesClient(ctx, session)
+	if err := testOpenRouterReasoningForMessagesClient(ctx, session); err != nil {
+		return err
+	}
+	return testOpenRouterClaudeToolLoop(ctx, session)
 }
 
-// A Messages client gets the reasoning text and a visible omission, not an
-// error, for a reply the provider has already produced.
+// Mixed and Gemini replies still diagnose unmapped details. Only the
+// buffered mixed reply contains a Claude signature.
 func testOpenRouterReasoningForMessagesClient(ctx context.Context, session *fixtures.ServiceSession) error {
 	client := protocolCodecE2EClient{name: "anthropic_messages", path: "/v1/messages"}
 	for _, streamed := range []bool{false, true} {
@@ -203,6 +206,9 @@ func testOpenRouterReasoningForMessagesClient(ctx context.Context, session *fixt
 		}
 		// A stream has sent its headers before the drop is known, so only a
 		// buffered reply can report it in x-vsr-warnings.
+		if strings.Contains(body, "fixture-signature") == streamed {
+			return fmt.Errorf("unexpected Claude signature in mixed-provider reply, stream=%t", streamed)
+		}
 		if !streamed && !hasProtocolFieldDiagnostic(result.Headers.Get(warningsHeader), "dropped", "reasoning_details") {
 			return fmt.Errorf("a Messages client dropped continuity blocks without a diagnostic: %q", result.Headers.Get(warningsHeader))
 		}
@@ -307,4 +313,99 @@ func appendReasoningFragment(details []any, fragment map[string]any) []any {
 		return details
 	}
 	return append(details, fragment)
+}
+
+// The simulator accepts the tool result only with all original Claude
+// payloads in order, without the OpenRouter ids or indices Messages lacks.
+func testOpenRouterClaudeToolLoop(ctx context.Context, session *fixtures.ServiceSession) error {
+	client := protocolCodecE2EClient{path: "/v1/messages"}
+	for _, streamed := range []bool{false, true} {
+		headers := map[string]string{"x-vsr-session-id": fmt.Sprintf("openrouter-claude-%t", streamed)}
+		request := client.request("mock/openrouter-claude", openRouterReasoningMarker, streamed)
+		request["tools"] = []map[string]any{{"name": "lookup", "input_schema": map[string]string{"type": "object"}}}
+		first, err := sendProtocolMatrixRaw(ctx, session, client.path, request, streamed, headers)
+		if err != nil {
+			return err
+		}
+		if first.StatusCode != http.StatusOK || hasProtocolFieldDiagnostic(first.Headers.Get(warningsHeader), "dropped", "reasoning_details") {
+			return fmt.Errorf("Claude tool turn stream=%t returned HTTP %d, warnings %q", streamed, first.StatusCode, first.Headers.Get(warningsHeader))
+		}
+		blocks, err := openRouterClaudeBlocks(first.Body, streamed)
+		if err != nil {
+			return err
+		}
+		if len(blocks) != 4 || blocks[0]["type"] != "thinking" || blocks[0]["thinking"] != openRouterReasoningText ||
+			blocks[0]["signature"] != "fixture-signature" || blocks[1]["type"] != "redacted_thinking" || blocks[1]["data"] != openRouterOpaqueData ||
+			blocks[2]["type"] != "thinking" || blocks[2]["thinking"] != "" || blocks[2]["signature"] != "fixture-hidden-signature" ||
+			blocks[3]["type"] != "tool_use" || blocks[3]["name"] != "lookup" || blocks[3]["id"] != "toolu_fixture" {
+			return fmt.Errorf("Claude tool turn stream=%t lost or reordered thinking or tool blocks", streamed)
+		}
+		request["messages"] = []map[string]any{
+			{"role": "user", "content": openRouterReasoningMarker},
+			{"role": "assistant", "content": blocks},
+			{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": blocks[3]["id"], "content": "result"}}},
+		}
+		second, err := sendProtocolMatrixRaw(ctx, session, client.path, request, streamed, headers)
+		if err != nil {
+			return err
+		}
+		if second.StatusCode != http.StatusOK || !strings.Contains(string(second.Body), openRouterReplyAnswer) {
+			return fmt.Errorf("Claude reasoning follow-up stream=%t failed: HTTP %d %s", streamed, second.StatusCode, truncateString(string(second.Body), 500))
+		}
+	}
+	return nil
+}
+
+func openRouterClaudeBlocks(body []byte, streamed bool) ([]map[string]any, error) {
+	if !streamed {
+		var reply struct{ Content []map[string]any }
+		err := json.Unmarshal(body, &reply)
+		return reply.Content, err
+	}
+	var blocks []map[string]any
+	var args strings.Builder
+	for _, data := range protocolSSEDataFrames(body) {
+		var event struct {
+			Type  string
+			Index int
+			Block map[string]any `json:"content_block"`
+			Delta struct {
+				Type, Thinking, Signature string
+				PartialJSON               string `json:"partial_json"`
+			}
+		}
+		if err := json.Unmarshal([]byte(data), &event); err != nil {
+			return nil, err
+		}
+		switch event.Type {
+		case "content_block_start":
+			if event.Index != len(blocks) || event.Block == nil {
+				return nil, fmt.Errorf("unexpected Claude block start %d", event.Index)
+			}
+			blocks = append(blocks, event.Block)
+		case "content_block_delta":
+			if event.Index < 0 || event.Index >= len(blocks) {
+				return nil, fmt.Errorf("unexpected Claude block delta %d", event.Index)
+			}
+			block := blocks[event.Index]
+			switch event.Delta.Type {
+			case "thinking_delta", "signature_delta":
+				field := strings.TrimSuffix(event.Delta.Type, "_delta")
+				text, _ := block[field].(string)
+				block[field] = text + event.Delta.Thinking + event.Delta.Signature
+			case "input_json_delta":
+				args.WriteString(event.Delta.PartialJSON)
+			}
+		case "content_block_stop":
+			if args.Len() > 0 {
+				var input map[string]any
+				if err := json.Unmarshal([]byte(args.String()), &input); err != nil {
+					return nil, err
+				}
+				blocks[len(blocks)-1]["input"] = input
+				args.Reset()
+			}
+		}
+	}
+	return blocks, nil
 }

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -62,12 +64,11 @@ type semanticStreamItem struct {
 	// phase is a message item's label, from its start.
 	phase llmprotocol.MessagePhase
 	// textParts are the item's text parts by content index.
-	textParts      map[int]*semanticTextPart
-	hasText        bool
-	refusal        string
-	reasoning      string
-	reasoningSig   string
-	reasoningScope llmprotocol.ReasoningScope
+	textParts map[int]*semanticTextPart
+	hasText   bool
+	refusal   string
+	// One Chat item can become several separately signed Messages blocks.
+	reasoningParts map[int]*llmprotocol.Content
 	// thinks marks an item of reasoning, which can end with nothing that the
 	// client gets: a GPT's without a summary, whose encrypted part has no place in
 	// the client's API.
@@ -384,8 +385,8 @@ func estimateAbortedLooperOutputTokens(state *semanticResponseStreamState) int {
 		if text, _, _ := item.joinText(); text != "" {
 			b.WriteString(text)
 		}
-		if item.reasoning != "" {
-			b.WriteString(item.reasoning)
+		for _, part := range item.reasoningParts {
+			b.WriteString(part.Text)
 		}
 		if item.refusal != "" {
 			b.WriteString(item.refusal)
@@ -549,6 +550,22 @@ func streamUsageRequestedByClient(ctx *RequestContext) bool {
 	return options.IncludeUsage != nil && *options.IncludeUsage
 }
 
+func (item *semanticStreamItem) appendReasoning(event llmprotocol.Event) {
+	if item.reasoningParts == nil {
+		item.reasoningParts = make(map[int]*llmprotocol.Content)
+	}
+	part := item.reasoningParts[event.ContentIndex]
+	if part == nil {
+		part = &llmprotocol.Content{Kind: llmprotocol.ContentReasoning}
+		item.reasoningParts[event.ContentIndex] = part
+	}
+	part.Text += event.Delta
+	if event.Content != nil {
+		part.Signature = cmp.Or(event.Content.Signature, part.Signature)
+		part.Reasoning = cmp.Or(event.Content.Reasoning, part.Reasoning)
+	}
+}
+
 //nolint:gocognit,cyclop,funlen // Observation is an exhaustive reducer over the closed neutral event contract.
 func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 	if state == nil {
@@ -600,8 +617,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 					}
 				case llmprotocol.ContentReasoning:
 					item.thinks = true
-					item.reasoningSig = event.Content.Signature
-					item.reasoningScope = event.Content.Reasoning
+					item.appendReasoning(event)
 					if detail := event.Content.ReasoningDetail; detail != nil {
 						item.reasoningDetails = map[int]llmprotocol.ReasoningDetail{event.ContentIndex: *detail}
 					}
@@ -639,15 +655,7 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 				item.reasoningDetails[event.ContentIndex] = detail
 				continue
 			}
-			item.reasoning += event.Delta
-			if event.Content != nil {
-				if event.Content.Signature != "" {
-					item.reasoningSig = event.Content.Signature
-				}
-				if event.Content.Reasoning != "" {
-					item.reasoningScope = event.Content.Reasoning
-				}
-			}
+			item.appendReasoning(event)
 		case llmprotocol.EventToolCallDelta:
 			item := state.item(event.ItemIndex)
 			if item.toolCall == nil {
@@ -832,11 +840,10 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 			detail := item.reasoningDetails[contentIndex]
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: &detail})
 		}
-		if item.reasoning != "" || item.reasoningSig != "" {
-			contents = append(contents, llmprotocol.Content{
-				Kind: llmprotocol.ContentReasoning, Text: item.reasoning,
-				Signature: item.reasoningSig, Reasoning: item.reasoningScope,
-			})
+		for _, index := range slices.Sorted(maps.Keys(item.reasoningParts)) {
+			if part := item.reasoningParts[index]; part.Text != "" || part.Signature != "" {
+				contents = append(contents, *part)
+			}
 		}
 		if item.refusal != "" {
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentRefusal, Text: item.refusal})

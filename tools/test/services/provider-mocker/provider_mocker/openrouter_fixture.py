@@ -16,6 +16,38 @@ TOOL_CALL = {
     "type": "function",
     "function": {"name": "lookup", "arguments": "{}"},
 }
+# Synthetic Claude tool turn. Messages carries the ordered payloads but
+# cannot echo OpenRouter's optional id and index.
+CLAUDE_MODEL = "mock/openrouter-claude"
+CLAUDE_CALL = {**TOOL_CALL, "id": "toolu_fixture"}
+CLAUDE_DETAILS = [
+    {
+        "type": "reasoning.text",
+        "format": "anthropic-claude-v1",
+        "text": REASONING_TEXT,
+        "signature": "fixture-signature",
+    },
+    {
+        "type": "reasoning.encrypted",
+        "format": "anthropic-claude-v1",
+        "data": OPAQUE_DATA,
+    },
+    {
+        "type": "reasoning.text",
+        "format": "anthropic-claude-v1",
+        "signature": "fixture-hidden-signature",
+    },
+]
+CLAUDE_REPLY = [
+    {**detail, "id": f"fixture-{index}", "index": index}
+    for index, detail in enumerate(CLAUDE_DETAILS)
+]
+CLAUDE_FRAGMENTS = [
+    (REASONING_TEXT, {**CLAUDE_REPLY[0], "signature": None}),
+    ("", {"type": "reasoning.text", "index": 0, "signature": "fixture-signature"}),
+    ("", CLAUDE_REPLY[1]),
+    ("", CLAUDE_REPLY[2]),
+]
 # A buffered reply covers every documented variant.
 REASONING_DETAILS = [
     {
@@ -104,6 +136,15 @@ def reasoning_turn(req: ChatRequest) -> bool:
 
 
 def reasoning_follow_up_valid(req: ChatRequest) -> bool:
+    if req.model == CLAUDE_MODEL:
+        return (
+            len(req.messages) == 3
+            and req.messages[1].role == "assistant"
+            and getattr(req.messages[1], "reasoning_details", None) == CLAUDE_DETAILS
+            and req.messages[1].tool_calls == [CLAUDE_CALL]
+            and req.messages[2].role == "tool"
+            and req.messages[2].tool_call_id == CLAUDE_CALL["id"]
+        )
     expected = STREAMED_DETAILS if req.stream else REASONING_DETAILS
     return any(
         message.role == "assistant"
@@ -156,8 +197,10 @@ def buffered_reply(req: ChatRequest, created_ts: int) -> dict:
                 "role": "assistant",
                 "content": None,
                 "reasoning": REASONING_TEXT,
-                "reasoning_details": REASONING_DETAILS,
-                "tool_calls": [TOOL_CALL],
+                "reasoning_details": (
+                    CLAUDE_REPLY if req.model == CLAUDE_MODEL else REASONING_DETAILS
+                ),
+                "tool_calls": [CLAUDE_CALL if req.model == CLAUDE_MODEL else TOOL_CALL],
             },
             finish_reason="tool_calls",
             native_finish_reason="tool_calls",
@@ -176,38 +219,59 @@ def streamed_reply(req: ChatRequest, created_ts: int) -> Iterator[str]:
     if reasoning_turn(req) and not any(
         message.role == "tool" for message in req.messages
     ):
-        for text, detail in STREAMED_FRAGMENTS:
-            yield "data: " + json.dumps(
+        fragments = (
+            CLAUDE_FRAGMENTS if req.model == CLAUDE_MODEL else STREAMED_FRAGMENTS
+        )
+        call = CLAUDE_CALL if req.model == CLAUDE_MODEL else TOOL_CALL
+        for text, detail in fragments:
+            yield (
+                "data: "
+                + json.dumps(
+                    {
+                        **base,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {
+                                    "reasoning": text,
+                                    "reasoning_details": [detail],
+                                },
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                )
+                + "\n\n"
+            )
+        yield (
+            "data: "
+            + json.dumps(
                 {
                     **base,
                     "choices": [
                         {
                             "index": 0,
-                            "delta": {"reasoning": text, "reasoning_details": [detail]},
+                            "delta": {"tool_calls": [{"index": 0, **call}]},
                             "finish_reason": None,
                         }
                     ],
                 }
-            ) + "\n\n"
-        yield "data: " + json.dumps(
-            {
-                **base,
-                "choices": [
-                    {
-                        "index": 0,
-                        "delta": {"tool_calls": [{"index": 0, **TOOL_CALL}]},
-                        "finish_reason": None,
-                    }
-                ],
-            }
-        ) + "\n\n"
-        yield "data: " + json.dumps(
-            {
-                **base,
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
-                "usage": _usage(req),
-            }
-        ) + "\n\n"
+            )
+            + "\n\n"
+        )
+        yield (
+            "data: "
+            + json.dumps(
+                {
+                    **base,
+                    "choices": [
+                        {"index": 0, "delta": {}, "finish_reason": "tool_calls"}
+                    ],
+                    "usage": _usage(req),
+                }
+            )
+            + "\n\n"
+        )
         yield "data: [DONE]\n\n"
         return
     for delta, finish, usage in (

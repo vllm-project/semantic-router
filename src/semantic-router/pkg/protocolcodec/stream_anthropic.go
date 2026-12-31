@@ -617,6 +617,7 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicItemStartEvent(
 func (encoder *anthropicStreamEncoder) encodeAnthropicReasoningDelta(
 	event llmprotocol.Event,
 ) ([][]byte, llmprotocol.Diagnostics, error) {
+	started := encoder.blockStarted[contentKey(event)]
 	frames, key, err := encoder.ensureAnthropicBlockStarted(event, llmprotocol.ContentReasoning)
 	if err != nil {
 		return nil, nil, err
@@ -624,7 +625,7 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicReasoningDelta(
 	if encoder.blockRedacted[key] {
 		// Redacted blocks carry their opaque data only in the start frame. An
 		// attempt to stream text or a signature into one has no safe rendering.
-		if event.Delta != "" || event.Content != nil && event.Content.Signature != "" {
+		if event.Delta != "" || started && event.Content != nil && event.Content.Signature != "" {
 			return nil, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "redacted reasoning cannot carry a delta", nil)
 		}
 		return frames, nil, nil
