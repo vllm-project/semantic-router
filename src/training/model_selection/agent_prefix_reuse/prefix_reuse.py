@@ -149,6 +149,7 @@ def _share(pairs, part=0, whole=-1):
 
 def summarise(traces, ttls=(300.0, 3600.0)):
     """Aggregate the observations of every trace into the reported numbers."""
+    ttls = tuple(dict.fromkeys(ttls))
     rows = collections.defaultdict(list)
     n_traces = with_subagents = 0
     subagent_groups = with_restart = 0
@@ -211,7 +212,7 @@ def summarise(traces, ttls=(300.0, 3600.0)):
         }
     for ttl in ttls:
         gaps = rows[("gap", ttl)]
-        report["idle_gaps"][str(int(ttl))] = {
+        report["idle_gaps"][str(ttl).removesuffix(".0")] = {
             "requests": len(gaps),
             "request_share": len(gaps) / max(1, requests),
             "median_prompt_tokens": (

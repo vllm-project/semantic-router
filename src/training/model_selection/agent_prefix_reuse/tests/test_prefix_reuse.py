@@ -97,6 +97,14 @@ class PrefixArithmeticTest(unittest.TestCase):
         self.assertEqual(gap["median_prompt_tokens"], 2 * prefix_reuse.BLOCK)
         self.assertAlmostEqual(gap["input_token_share"], 10 / 320)
 
+    def test_idle_gap_thresholds_are_counted_once_and_keep_their_fraction(self):
+        trace = {"requests": [call(0, [1]), call(2, [1]), call(4, [1])]}
+        gaps = prefix_reuse.summarise([trace], ttls=(1.0, 1.0))["idle_gaps"]
+        self.assertEqual(gaps["1"]["requests"], 2)
+        self.assertAlmostEqual(gaps["1"]["request_share"], 2 / 3)
+        gaps = prefix_reuse.summarise([trace], ttls=(1.1, 1.9, 3600.0))["idle_gaps"]
+        self.assertEqual(list(gaps), ["1.1", "1.9", "3600"])
+
     def test_token_shares_are_by_stream_kind(self):
         trace = {"requests": [call(0, [1], 90, 9), subagent("a", call(1, [5], 10, 1))]}
         report = prefix_reuse.summarise([trace], ttls=())
