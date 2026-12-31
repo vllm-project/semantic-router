@@ -39,7 +39,7 @@ models:
     summary: >-
       The smallest Decision 3.0 model, a pruned d3-lite. It answers your own
       questions about text, images and video on a small GPU.
-    records: [decision3-parity.md, decision3-batching.md, d3-edge-cuda-validation.md]
+    records: [decision3-parity.md, decision3-batching.md, d3-edge-cuda-validation.md, cuda-gb300-decision3-parity.md]
   vllm-sr/d3-lite:
     page: d3-lite
     summary: >-

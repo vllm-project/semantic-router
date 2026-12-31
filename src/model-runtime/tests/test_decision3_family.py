@@ -759,8 +759,8 @@ def test_every_model_records_goldens_and_kernel_choices(model):
     if model.repo_id == "vllm-sr/d3.1-nano":
         expected, bf16 = {"cpu", "rocm:gfx942"}, set()
     elif model.repo_id == "vllm-sr/d3-edge":
-        expected.add("cuda:sm_89")
-        devices.add("cuda:sm_89")
+        expected.update({"cuda:sm_89", "cuda:sm_103"})
+        devices.update({"cuda:sm_89", "cuda:sm_103"})
     elif model.repo_id == "vllm-sr/d3-ultra":
         expected.add("rocm:gfx942")
     elif model.repo_id == "vllm-sr/d3-mini":
@@ -786,8 +786,8 @@ def test_every_model_records_goldens_and_kernel_choices(model):
         choices = model.kernel_choices[device]
         assert choices["fla"] == "0.5.2"
         assert set(choices["kernels"]) == FLA_KERNELS
-    if "cuda:sm_89" in devices:
-        assert model.kernel_choices["cuda:sm_89"]["triton"] == "3.6.0"
+    for device in devices & {"cuda:sm_89", "cuda:sm_103"}:
+        assert model.kernel_choices[device]["triton"] == "3.6.0"
 
 
 def test_cpu_references_are_recorded_with_the_pinned_pytorch():

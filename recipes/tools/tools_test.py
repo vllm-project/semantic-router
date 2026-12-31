@@ -179,7 +179,10 @@ def test_a_verified_hardware_needs_a_record_of_a_run_on_it(tree):
     )
     edit(
         models / "d3-edge.yaml",
-        lambda doc: doc["meta"]["hardware"].update(nvidia="verified"),
+        lambda doc: (
+            doc["meta"]["hardware"].update(nvidia="verified"),
+            doc["serving"]["nvidia"].pop("validated_on", None),
+        ),
     )
     problems = check._decision_models(tree())
     assert (
@@ -229,7 +232,8 @@ def test_the_facts_hold_each_format_of_a_model():
     }
     memory = [v["device_memory_gib"] for v in flash["variants"].values()]
     assert memory == sorted(memory, reverse=True)
-    assert len({v["revision"] for v in flash["variants"].values()}) == 3
+    revisions = {v["revision"] for v in flash["variants"].values()}
+    assert len(revisions) == len(flash["variants"])
     assert flash["model_id"] == flash["variants"]["default"]["model_id"]
 
 
