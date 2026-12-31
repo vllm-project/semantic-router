@@ -133,6 +133,7 @@ func TestPDFPageTreeRevisionAndResourcesRouteByPageCount(t *testing.T) {
 		{"incremental_1.pdf", "200K", "work", "chat-a"},
 		{"fresh_12.pdf", "20K", "long", "chat-b"},
 		{"nested_resources_12.pdf", "20K", "long", "chat-b"},
+		{"commented_objects_12.pdf", "20K", "long", "chat-b"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join("..", "llmprotocol", "testdata", "pdf", tc.file))

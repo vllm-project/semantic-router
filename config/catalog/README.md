@@ -49,11 +49,17 @@ identity; those are embedded build metadata.
   provider's own host; it is never a model, so it needs no card or
   evaluations and is not listed or selectable. Credential-bearing headers are forbidden here.
   A provider's `capabilities` declares what its API takes beyond its protocol:
+  `additional_tools` for an `additional_tools` item anywhere in a Responses input,
+  for models whose card lists it too,
   `cache_directives` for Anthropic's `cache_control` markers in a Chat
-  Completions request, `thinking_block_binding` for `thinking.block_binding` in a
-  Messages request, and `thought_signatures` for the signature Gemini puts in a
-  tool call's `extra_content` and needs back. Other providers receive none of
-  them.
+  Completions request, `deferred_tools` for `defer_loading` and `tool_reference`
+  in a Messages request, `mid_conversation_changes` for those and for tool changes
+  and `clear_at`, which need beta headers, `mid_conversation_effort` for a change
+  of the effort in the conversation, for models whose card lists it too,
+  `thinking_block_binding` for
+  `thinking.block_binding` in a Messages request, and `thought_signatures` for
+  the signature Gemini puts in a tool call's `extra_content` and needs back.
+  Other providers receive none of them.
   A provider's `unsupported_capabilities` declares request fields or roles its
   API cannot accept; models using it inherit those defaults, which their own
   `unsupported_capabilities` list can extend.

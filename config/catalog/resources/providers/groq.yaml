@@ -9,6 +9,9 @@ protocols:
 default_protocol: openai/chat-completions@1
 # https://github.com/HKUDS/nanobot/issues/7019
 reasoning_history: refused
+# It answers a 400 to it: https://github.com/BerriAI/litellm/pull/60866
+unsupported_capabilities:
+- prompt_cache_key
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models

@@ -91,6 +91,27 @@ func object(raw json.RawMessage) map[string]json.RawMessage {
 	return members
 }
 
+// picture is what a model sees of a part that is a picture, the same in every API:
+// its data or its address. It is "" for any other part.
+func picture(part map[string]json.RawMessage) string {
+	seen := ""
+	switch text(part["type"]) {
+	case "image":
+		source := object(part["source"])
+		seen = text(source["data"]) + text(source["url"])
+	case "image_url":
+		seen = text(object(part["image_url"])["url"])
+	case "input_image":
+		seen = text(part["image_url"])
+	default:
+		return ""
+	}
+	if _, data, inline := strings.Cut(seen, ";base64,"); inline {
+		seen = data
+	}
+	return "[picture " + seen + "]"
+}
+
 // given reports whether a member is there and not null.
 func given(raw json.RawMessage) bool {
 	return len(raw) > 0 && string(raw) != "null"

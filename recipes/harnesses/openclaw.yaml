@@ -88,7 +88,7 @@ support:
         versions: [OpenClaw 2026.12.23, OpenClaw 2026.12.16]
     harness-turns:
       status: done
-      note: "Runtime context, inter-session messages, yields, system prompt updates, tool output as text."
+      note: "Runtime context, inter-session messages, yields, system prompt updates, tool output as text, runs it starts itself, and what it sends an answer back with."
       evidence:
         test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/openclaw-2026.12.23
         docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns

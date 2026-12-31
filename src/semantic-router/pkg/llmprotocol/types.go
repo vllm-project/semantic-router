@@ -136,6 +136,10 @@ type Content struct {
 	// RawFormat is the wire format a ContentServerTool block is written in.
 	// Empty is Anthropic Messages, whose server tools were the first carried.
 	RawFormat WireFormat `json:",omitempty"`
+	// ToolReference is the deferred tool that an Anthropic tool_reference block
+	// names. Text holds the name too, for a backend without such blocks
+	// (ProjectConversationChanges).
+	ToolReference string `json:",omitempty"`
 }
 
 // CacheDirective marks a request block or tool definition as an explicit
@@ -158,10 +162,12 @@ type Citation struct {
 }
 
 type Message struct {
-	ID              string
-	Role            Role
-	Content         []Content
-	ReasoningEffort string // Anthropic per-message output_config.effort.
+	ID      string
+	Role    Role
+	Content []Content
+	// ReasoningEffort is the effort from this system message on: Anthropic's
+	// per-message output_config.effort, OpenAI's configuration_update.
+	ReasoningEffort string
 	Name            string // Chat Completions participant name; formats without one drop it.
 	// Phase is the Responses label of an assistant message: commentary or
 	// final_answer. Formats without one drop it.
@@ -183,6 +189,18 @@ type Message struct {
 	// Messages decoding sets it; zero means unknown, as for a message the
 	// Router added. It is not a wire field.
 	SourcePosition int `json:",omitempty"`
+	// ToolChanges are the tool_addition and tool_removal blocks of an Anthropic
+	// system message: this one's own, or those of a system message with nothing
+	// else in it, which stood right after this message
+	// (ProjectConversationChanges).
+	ToolChanges []ToolChange `json:",omitempty"`
+	// JoiningTools names those of Request.Tools that join the conversation right
+	// after this message, for a Responses backend that takes an additional_tools
+	// item there (ConversationForms.AdditionalTools). A backend projection sets it.
+	JoiningTools []string `json:",omitempty"`
+	// ClearAt is when a turn-scoped Anthropic system message stops being read:
+	// next_user_message, or never.
+	ClearAt string `json:",omitempty"`
 }
 
 type InstructionBlock struct {
@@ -299,6 +317,9 @@ type Tool struct {
 	// one takes the place of, which a backend that receives the items in place
 	// still receives among the top-level tools.
 	Replaced *Tool `json:",omitempty"`
+	// DeferLoading keeps an Anthropic tool out of the model's sight until a tool
+	// search or a system message names it (ProjectConversationChanges).
+	DeferLoading bool `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -345,6 +366,10 @@ const (
 	ReasoningModeEnabled  ReasoningMode = "enabled"
 	ReasoningModeDisabled ReasoningMode = "disabled"
 	ReasoningModeAdaptive ReasoningMode = "adaptive"
+	// ReasoningModeBetweenTools is no thinking up front, but updates beside the tool
+	// calls. Claude Sonnet 5.5 has it, and for any other model it is adaptive:
+	// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
+	ReasoningModeBetweenTools ReasoningMode = "between_tools"
 )
 
 type Sampling struct {
@@ -411,7 +436,8 @@ type Request struct {
 	ReasoningEffort       string
 	ReasoningBudgetTokens *int64
 	// ReasoningSummary asks a Responses provider for a reasoning summary: auto,
-	// concise or detailed. Chat Completions and Messages cannot carry it.
+	// concise or detailed. A Messages provider is asked in ReasoningDisplay, and
+	// Chat Completions cannot ask.
 	ReasoningSummary string
 	// ReasoningContext tells a Responses provider which turns' reasoning the
 	// model reads: auto, current_turn or all_turns. Chat Completions and
@@ -485,6 +511,18 @@ type Request struct {
 	// every backend and routing signal sees them. A Responses backend that
 	// keeps namespaces receives the items themselves, in place.
 	InputToolItems []InputToolItem
+	// ToolChanges says how the system messages of a Messages client changed its
+	// tools, nil if they did not.
+	ToolChanges *ToolChanges `json:",omitempty"`
+	// KeepConversationForms are the forms of ToolChanges, of deferred tools and of
+	// turn-scoped system messages that the backend takes as the client sent them.
+	// A backend projection sets it; no wire carries it.
+	KeepConversationForms ConversationForms `json:",omitzero"`
+	// KeepMessageEfforts sends the efforts that messages set (Message.
+	// ReasoningEffort) to a Responses backend that takes such a change in the
+	// conversation. A backend projection sets it; no wire carries it. A Messages
+	// backend always gets them.
+	KeepMessageEfforts bool `json:",omitempty"`
 }
 
 // InputToolItem is a Responses additional_tools input item as sent, and where

@@ -45,9 +45,10 @@ func GenerateResponseID() string {
 	return ResponseIDPrefix + generateRandomID(24)
 }
 
-// GenerateItemID generates a new item ID with the item_ prefix.
-func GenerateItemID() string {
-	return ItemIDPrefix + generateRandomID(24)
+// GenerateItemID generates a new ID for an item of itemType, with the prefix
+// the Responses API gives such items.
+func GenerateItemID(itemType string) string {
+	return OutputItemIDPrefix(itemType) + generateRandomID(24)
 }
 
 // GenerateConversationID generates a new conversation ID with the conv_ prefix.

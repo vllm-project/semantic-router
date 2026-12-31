@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	pdfObjectHeader = regexp.MustCompile(`(?:^|[\x00\s])([0-9]+)\s+([0-9]+)\s+obj\s*(<<)`)
+	pdfObjectHeader = regexp.MustCompile(`(?:^|[\x00\s])([0-9]+)\s+([0-9]+)\s+obj(?:[\x00\t\n\f\r ]|%[^\r\n]*(?:\r\n?|\n))*(<<)`)
 	pdfPageTree     = regexp.MustCompile(`/Type\s*/Pages(?:[\s/<>()\[\]%]|$)`)
 	pdfTrailerRoot  = regexp.MustCompile(`/Root\s+([0-9]+)\s+([0-9]+)\s+R\b`)
 	pdfCatalogPages = regexp.MustCompile(`/Pages\s+([0-9]+)\s+([0-9]+)\s+R\b`)

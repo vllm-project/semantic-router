@@ -52,6 +52,11 @@ func TestInlineFileTokensFollowThePagesNotTheBytes(t *testing.T) {
 		{"root in a stream before the pictures", pdf(objectStream(t, "2 0 <</Type/Pages/Count 12/Kids[40 0 R]>>"), picture(1000)), 12 * InputFilePageTokens},
 		{"a page added later", pdf(objectStream(t, "2 0 <</Type/Pages/Count 11>>"), objectStream(t, "2 0 <</Type/Pages/Count 12>>")), 12 * InputFilePageTokens},
 		{"resources after type", pdf("2 0 obj <</Type/Pages/Resources<</Font<< /Count 99 /Parent 3 0 R >>>>/Count 12>>endobj"), 12 * InputFilePageTokens},
+		{"resources before count", pdf("2 0 obj <</Type/Pages/Resources<</Font<<>>>>/Count 12>> endobj"), 12 * InputFilePageTokens},
+		{"nested count", pdf("2 0 obj <</Count 12/Resources<</Count 99>>/Type/Pages>> endobj"), 12 * InputFilePageTokens},
+		{"parent before resources", pdf("40 0 obj <</Parent 2 0 R/Resources<<>>/Type/Pages/Count 6>> endobj", picture(160)), 160 * 1024 / InputFileBytesPerToken},
+		{"nested count only", pdf("2 0 obj <</Type/Pages/Resources<</Count 99>>>> endobj", picture(160)), 160 * 1024 / InputFileBytesPerToken},
+		{"comment before page dictionary", pdf("2 0 obj % ignored <<\r\n% another comment\n<</Type/Pages/Count 12>>endobj"), 12 * InputFilePageTokens},
 		{"nested type is not the root", pdf(root, "8 0 obj <</Example<</Type/Pages/Count 1000>> >>endobj"), 12 * InputFilePageTokens},
 		{"literal and comment are not fields", pdf("2 0 obj <</Type/Pages/Label (escaped \\( /Count 999 /Parent ) % /Count 777\n/Count 12>>endobj"), 12 * InputFilePageTokens},
 		{"page removed in compressed revision", pdf(objectStream(t, "2 0 <</Type/Pages/Count 80>>"), objectStream(t, "2 0 <</Type/Pages/Count 1>>")), InputFilePageTokens},
@@ -82,7 +87,7 @@ func TestInlineFileTokensFollowThePagesNotTheBytes(t *testing.T) {
 // A file in the conversation counts the same wherever it is, all of it reserve,
 // which no refusal rests on.
 func TestInputEstimateCountsAnInlineFileAsReserve(t *testing.T) {
-	report := Content{Kind: ContentFile, MediaType: "application/pdf", Data: pdf("2 0 obj<</Type/Pages/Count 12>>endobj", strings.Repeat("\x00", 750_000))}
+	report := Content{Kind: ContentFile, MediaType: "application/pdf", Data: pdf("2 0 obj<</Type/Pages/Resources<<>>/Count 12>>endobj", strings.Repeat("\x00", 750_000))}
 	text := Content{Kind: ContentText, Text: "12345678"}
 	bare := EstimateInput(&Request{Messages: []Message{{Role: RoleUser, Content: []Content{text}}}})
 	for name, content := range map[string][]Content{
@@ -113,6 +118,7 @@ func TestInlineFileTokensCountCurrentPageTree(t *testing.T) {
 		{"incremental_1.pdf", 1},
 		{"incremental_12.pdf", 12},
 		{"nested_resources_12.pdf", 12},
+		{"commented_objects_12.pdf", 12},
 		{"detached_root_12.pdf", 12},
 	} {
 		t.Run(tc.file, func(t *testing.T) {

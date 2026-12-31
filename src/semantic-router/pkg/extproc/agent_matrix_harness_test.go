@@ -21,16 +21,21 @@ type matrixHarness struct {
 	name, recording string
 	// request is the index of the main agent's first request in the recording.
 	request int
-	family  agentmatrix.Family
-	read    func(body []byte, stream bool) *agentmatrix.Reply
+	// also are members of its requests that the recording leaves out, because
+	// they name a machine or are of no use to it.
+	also   map[string]string
+	family agentmatrix.Family
+	read   func(body []byte, stream bool) *agentmatrix.Reply
 	// shell is the tool the matrix's models call, with its schema as the
 	// harness declares it, since the recordings leave schemas out. other is the
 	// tool of a second call beside it.
 	shell, other matrixTool
 	conversation func(*matrixAgent) matrixConversation
 	// reminds says that the harness puts instructions of its own between the
-	// steps of the model.
-	reminds bool
+	// steps of the model, and late is a tool it can come by in the meantime, such
+	// as by its tool search.
+	reminds      bool
+	late, search matrixTool
 }
 
 // matrixTool is a tool of a harness and arguments a model writes for it, in an
@@ -45,6 +50,8 @@ type matrixConversation interface {
 	keep(reply *agentmatrix.Reply)
 	// answer adds the results of the reply's calls.
 	answer(results []string)
+	// picture puts a picture in place of the result that answer added last.
+	picture()
 	// remind adds an instruction of the harness's own, for one that reminds.
 	remind(text string)
 	// members are the parts of the next request that hold the history.
@@ -54,6 +61,7 @@ type matrixConversation interface {
 var matrixHarnesses = []matrixHarness{
 	{
 		name: "Claude Code", recording: "claude-code-2.1.353-session", family: agentmatrix.Claude{}, read: agentmatrix.ReadMessages,
+		also: map[string]string{"metadata": `{"user_id":"{\"device_id\":\"0f\",\"account_uuid\":\"\",\"session_id\":\"` + recordedSessionID + `\"}"}`},
 		// sdk-tools.d.ts in @anthropic-ai/claude-code 2.1.112, the last version
 		// published as source.
 		shell: matrixTool{
@@ -69,9 +77,13 @@ var matrixHarnesses = []matrixHarness{
 			`{"limit": 40, "file_path": "/workspace/a \"quoted\" <name> & more.go"}`,
 		},
 		conversation: newClaudeCodeConversation, reminds: true,
+		late:   matrixTool{"mcp__docs__search", `{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}`, `{"query": "notes & plans"}`},
+		search: matrixTool{"ToolSearch", "", `{"query": "select:mcp__docs__search", "max_results": 5}`},
 	},
 	{
 		name: "Codex", recording: "codex-cli-0.179.0-session", family: agentmatrix.Responses{}, read: agentmatrix.ReadResponses,
+		// Its default for a model of its own catalog.
+		also: map[string]string{"reasoning": `{"effort":"medium","summary":"auto"}`},
 		// codex-rs/core/src/tools/handlers/shell_spec.rs at rust-v0.179.0.
 		shell: matrixTool{
 			"exec_command", `{"type":"object","properties":{"cmd":{"type":"string","description":"Shell command to execute."},` +
@@ -87,6 +99,7 @@ var matrixHarnesses = []matrixHarness{
 	},
 	{
 		name: "OpenCode", recording: "opencode-2.6.6-session", request: 1, family: agentmatrix.OpenAIChat(), read: agentmatrix.ReadChat,
+		also: map[string]string{"max_completion_tokens": "32000", "reasoning_effort": `"none"`}, // its variant "none"
 		// packages/core/src/tool/plugin/shell.ts and read.ts at v2.6.6.
 		shell: matrixTool{
 			"shell", `{"type":"object","properties":{"command":{"type":"string","description":"Shell command string to execute"},` +
@@ -109,6 +122,9 @@ type matrixAgent struct {
 	settings map[string]json.RawMessage // the recorded request's members
 	history  matrixConversation
 }
+
+// matrixPNG is one pixel.
+const matrixPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 const recordedSessionID = "00000000-0000-4000-8000-000000000001"
 
@@ -140,6 +156,9 @@ func newMatrixAgent(t *testing.T, harness matrixHarness, recordings []harnessRec
 	require.NoError(t, err)
 	body := strings.NewReplacer(recordedSessionID, session, shortenedPrompt, string(filled[1:len(filled)-1])).Replace(string(recorded.Body))
 	require.NoError(t, json.Unmarshal([]byte(body), &agent.settings))
+	for member, value := range harness.also {
+		agent.settings[member] = json.RawMessage(strings.ReplaceAll(value, recordedSessionID, session))
+	}
 	agent.settings["tools"] = agent.tools()
 	agent.settings["stream"] = json.RawMessage(fmt.Sprint(stream))
 	if !stream {
@@ -158,7 +177,40 @@ func (agent *matrixAgent) tools() json.RawMessage {
 		described := strings.Replace(rest, none, tool.schema, 1)
 		tools = strings.Replace(tools, rest, described, 1)
 	}
-	return json.RawMessage(tools)
+	// Claude Code keeps one tool that always waits, "never call this tool". The
+	// recordings leave the flag out.
+	const placeholder = `"name":"DeferredToolPlaceholder"`
+	return json.RawMessage(strings.Replace(tools, placeholder, placeholder+`,"defer_loading":true`, 1))
+}
+
+// find has the harness's tool search bring its late tool. The result names it,
+// and from the next request on the harness declares it among those that wait, in
+// front of its last tool, as Claude Code 2.1.358 does.
+func (agent *matrixAgent) find() {
+	history := agent.history.(*claudeCodeConversation)
+	result := history.messages[len(history.messages)-1]["content"].([]any)[0].(map[string]any)
+	result["content"] = []any{map[string]any{"type": "tool_reference", "tool_name": agent.late.name}}
+	var tools []json.RawMessage // The others keep their bytes.
+	_ = json.Unmarshal(agent.settings["tools"], &tools)
+	found := fmt.Sprintf(`{"name":%q,"description":"Searches the docs.","input_schema":%s,"defer_loading":true}`, agent.late.name, agent.late.schema)
+	agent.settings["tools"] = json.RawMessage(agentmatrix.Encode(slices.Insert(tools, len(tools)-1, json.RawMessage(found))))
+	agent.shell = agent.late
+}
+
+// offer adds the harness's late tool, of an MCP server that connects only now.
+// The way is the one Anthropic describes for the beta header that the recorded
+// requests carry, mid-conversation-tool-changes: the tool goes to the end of
+// the request's tools, deferred, and a system message names it. From here on
+// the models call it in place of the shell.
+func (agent *matrixAgent) offer() {
+	tools := strings.TrimSuffix(string(agent.settings["tools"]), "]")
+	agent.settings["tools"] = json.RawMessage(fmt.Sprintf(`%s,{"name":%q,"description":"Searches the docs.","input_schema":%s,"defer_loading":true}]`,
+		tools, agent.late.name, agent.late.schema))
+	history := agent.history.(*claudeCodeConversation)
+	history.messages = append(history.messages, map[string]any{"role": "system", "content": []any{
+		map[string]any{"type": "tool_addition", "tool": map[string]any{"type": "tool_reference", "name": agent.late.name}},
+	}})
+	agent.shell = agent.late
 }
 
 func compactJSON(text string) string { return agentmatrix.Ordered([]byte(text)) }
@@ -224,6 +276,14 @@ func (c *claudeCodeConversation) answer(results []string) {
 		blocks[index] = map[string]any{"tool_use_id": call.ID, "type": "tool_result", "content": results[index], "is_error": false}
 	}
 	c.messages = append(c.messages, map[string]any{"role": "user", "content": blocks})
+}
+
+// picture is what the Read tool of Claude Code 2.1.358 returns for a PNG.
+func (c *claudeCodeConversation) picture() {
+	results := c.messages[len(c.messages)-1]["content"].([]any)
+	results[len(results)-1].(map[string]any)["content"] = []any{map[string]any{
+		"type": "image", "source": map[string]any{"type": "base64", "data": matrixPNG, "media_type": "image/png"},
+	}}
 }
 
 // remind adds a system message after the results, as the recording's requests 4
@@ -309,6 +369,11 @@ func (c *codexConversation) answer(results []string) {
 	}
 }
 
+// picture is what the view_image tool of Codex 0.180.0 returns for a PNG.
+func (c *codexConversation) picture() {
+	c.items[len(c.items)-1]["output"] = []any{map[string]any{"type": "input_image", "image_url": "data:image/png;base64," + matrixPNG, "detail": "high"}}
+}
+
 // remind adds a developer message, as Codex does when the user approves a kind
 // of command for good (core/src/context/approved_command_prefix_saved.rs).
 func (c *codexConversation) remind(text string) {
@@ -321,8 +386,8 @@ func (c *codexConversation) members() map[string]any { return map[string]any{"in
 
 // openCodeConversation is OpenCode's history, as its own Chat Completions code
 // sends it (packages/ai/src/protocols/openai-chat.ts at v2.6.6): a call's
-// arguments parsed and written again, reasoning_content on every reply that had
-// one, and what a provider put beside a call in extra_content.
+// arguments parsed and written again, reasoning_content and reasoning_details on
+// every reply that had them, and what a provider put beside a call in extra_content.
 type openCodeConversation struct {
 	messages []map[string]any
 	calls    []agentmatrix.ReplyCall
@@ -357,6 +422,9 @@ func (c *openCodeConversation) keep(reply *agentmatrix.Reply) {
 	if reply.Thinking != "" {
 		message["reasoning_content"] = reply.Thinking
 	}
+	if details := reply.Native[0]["reasoning_details"]; details != nil {
+		message["reasoning_details"] = details
+	}
 	c.messages = append(c.messages, message)
 }
 
@@ -364,6 +432,16 @@ func (c *openCodeConversation) answer(results []string) {
 	for index, call := range c.calls {
 		c.messages = append(c.messages, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": results[index]})
 	}
+}
+
+// picture sends what the read tool returns for a PNG in a message of its own, as
+// the recording opencode-2.7.0-picture-session does.
+func (c *openCodeConversation) picture() {
+	c.messages[len(c.messages)-1]["content"] = "Image read successfully: pixel.png [image/png]"
+	c.messages = append(c.messages, map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "text", "text": "pixel.png"},
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + matrixPNG}},
+	}})
 }
 
 // remind does nothing: OpenCode puts such words into the user's messages.
