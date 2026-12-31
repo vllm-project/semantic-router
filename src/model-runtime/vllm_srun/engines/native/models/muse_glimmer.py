@@ -134,9 +134,9 @@ class PackedAttention:
         starts = branches.cu_states_host
         sizes = branches.states
         self.window = window
-        self.state_groups: list[
-            tuple[torch.Tensor | None, torch.Tensor, int, bool]
-        ] = []
+        self.state_groups: list[tuple[torch.Tensor | None, torch.Tensor, int, bool]] = (
+            []
+        )
         # Sliding blocks by the state keys they reach (-1: the window never binds, a causal call).
         self.banded: list[
             tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int, int, int]
