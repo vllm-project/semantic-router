@@ -25,6 +25,16 @@ func useSharedBudgetStore(t *testing.T) *miniredis.Miniredis {
 
 func otherReplica() { ResetRouterSessionMemoryForTesting() }
 
+// switchReplica replaces the local memory and returns the previous one, so that
+// a test can go back to a replica that has the session in memory.
+func switchReplica(sessions map[string]*routerSessionState) map[string]*routerSessionState {
+	globalRouterSessionMemory.mu.Lock()
+	defer globalRouterSessionMemory.mu.Unlock()
+	previous := globalRouterSessionMemory.sessions
+	globalRouterSessionMemory.sessions = sessions
+	return previous
+}
+
 func ledgerFields(t *testing.T, server *miniredis.Miniredis, session string) map[string]string {
 	t.Helper()
 	key := "vsr:router-session:v1:" + session + redisBudgetKeySuffix
@@ -114,6 +124,8 @@ func TestSharedHoldLapsesWhenNeverSettled(t *testing.T) {
 
 func TestSharedLateSettleIsChargedOnce(t *testing.T) {
 	server := useSharedBudgetStore(t)
+	ReleaseSessionTokens("s", mustReserve(t, "s", 1, 1000))
+	warm := switchReplica(map[string]*routerSessionState{})
 	late := mustReserve(t, "s", 600, 1000)
 
 	// The hold lapses, and a turn on another replica reserves in between.
@@ -127,6 +139,12 @@ func TestSharedLateSettleIsChargedOnce(t *testing.T) {
 	if got := ledgerFields(t, server, "s")["settled"]; got != "300" {
 		t.Fatalf("ledger settled %q after a late settle, want 300", got)
 	}
+
+	// The warm replica doesn't read the snapshot again, so it learns of the 300
+	// tokens only from the ledger. 100 are still held.
+	switchReplica(warm)
+	mustExceed(t, "s", 601, 1000)
+	mustReserve(t, "s", 600, 1000)
 }
 
 func TestSharedAbandonedHoldIsDroppedAfterTheTTL(t *testing.T) {
