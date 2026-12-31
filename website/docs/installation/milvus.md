@@ -216,6 +216,41 @@ error names the collection, stored dimension, and expected dimension. Use a
 new collection for the new dimension, or migrate and re-embed the existing
 data. The check does not modify the collection.
 
+### Rebuild a vector store index with cosine
+
+The general vector store scores matches by cosine similarity. Collections
+created by earlier releases have an inner product (`IP`) index. The Router keeps
+searching them with inner product and logs a warning that names the collection.
+If your embeddings are not unit length, their scores do not match the configured
+similarity threshold and results can be ranked incorrectly.
+
+Rebuilding the index fixes this without re-embedding or re-inserting data.
+Searches of the collection fail from `release_collection` until
+`load_collection` finishes, so run it in a maintenance window:
+
+```python
+from pymilvus import MilvusClient
+
+client = MilvusClient(uri="http://localhost:19530")
+name = "vsr_vs_<vector-store-id>"
+
+client.release_collection(name)
+for index_name in client.list_indexes(name, field_name="embedding"):
+    client.drop_index(name, index_name)
+
+index_params = client.prepare_index_params()
+index_params.add_index(
+    field_name="embedding",
+    index_type="HNSW",
+    metric_type="COSINE",
+    params={"M": 16, "efConstruction": 200},
+)
+client.create_index(name, index_params)
+client.load_collection(name)
+```
+
+Router replicas pick up the new index on their next search, without a restart.
+
 ### Connection timeout
 
 Check the Service and endpoints, DNS from the Router namespace, NetworkPolicy,

@@ -174,6 +174,35 @@ vllm-sr config validate --config config.yaml
 
 启动时，响应缓存和 Router Memory 会检查现有 collection 的向量字段维度是否与实际使用的嵌入维度一致。不一致时，错误会指出 collection 名称、当前维度和预期维度。请为新维度使用新的 collection，或迁移现有数据并重新生成嵌入。此检查不会修改 collection。
 
+### 用余弦重建向量存储的索引
+
+通用向量存储按余弦相似度为匹配结果评分。早期版本创建的 collection 使用内积（`IP`）索引。Router 会继续用内积搜索这些 collection，并记录一条包含 collection 名称的警告。如果嵌入向量不是单位长度，其分数就与配置的相似度阈值不匹配，结果排序也可能出错。
+
+重建索引即可解决此问题，无需重新生成嵌入或重新插入数据。从 `release_collection` 到 `load_collection` 完成期间，对该 collection 的搜索会失败，因此请在维护窗口内执行：
+
+```python
+from pymilvus import MilvusClient
+
+client = MilvusClient(uri="http://localhost:19530")
+name = "vsr_vs_<vector-store-id>"
+
+client.release_collection(name)
+for index_name in client.list_indexes(name, field_name="embedding"):
+    client.drop_index(name, index_name)
+
+index_params = client.prepare_index_params()
+index_params.add_index(
+    field_name="embedding",
+    index_type="HNSW",
+    metric_type="COSINE",
+    params={"M": 16, "efConstruction": 200},
+)
+client.create_index(name, index_params)
+client.load_collection(name)
+```
+
+Router 副本会在下一次搜索时使用新索引，无需重启。
+
 ### 连接超时
 
 检查 Service 和端点、Router 命名空间的 DNS、NetworkPolicy，以及配置的数据库：
