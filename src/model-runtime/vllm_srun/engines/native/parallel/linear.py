@@ -40,6 +40,7 @@ class ColumnParallelLinear(nn.Module):
         return F.linear(x, self.weight, self.bias)
 
 
+_TP4_SIZE = 4
 _CHANNEL_TILE = 2048
 # A contraction just beyond one tile can still use the small-matrix
 # reduction. Keep native output positions until 1.5 tiles (3,072 rows).
@@ -162,11 +163,13 @@ class GatheredColumnLinear(nn.Module):
             if width > op.output_channels:
                 unit = self._contraction_tile
                 irregular = (
-                    self.group.size == 4 and rows < 2 * unit and rows % unit != 0
+                    self.group.size == _TP4_SIZE
+                    and rows < 2 * unit
+                    and rows % unit != 0
                 )
                 if rows < _NATIVE_ROWS or irregular:
                     project = self._wide_projection
-            elif self.group.size == 4:
+            elif self.group.size == _TP4_SIZE:
                 # Small attention outputs can also select a different
                 # reduction when their width falls to a quarter.
                 if rows <= _CHANNEL_TILE // 2:

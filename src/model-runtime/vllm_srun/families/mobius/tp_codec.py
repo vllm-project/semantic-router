@@ -261,6 +261,7 @@ def unpack(step: RankStep, package: TextPackage) -> TextStep:
 # A fresh forward embeds independent MBT1 frames. Hits, saves and retries
 # always use a single MBT1 frame and its own state identity.
 _FRESH = 3
+_MIN_FRESH_STATES = 2
 _PART = struct.Struct("!IIII")
 
 
@@ -317,7 +318,7 @@ def unpack_group(step: RankStep, package: TextPackage) -> tuple[TextStep, ...]:
         at += rows
         pos += size
     if (
-        len(out) < 2
+        len(out) < _MIN_FRESH_STATES
         or at != len(step.inputs)
         or total != step.units
         or max(part_data.width for part_data in out) != step.width

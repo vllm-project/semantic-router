@@ -14,6 +14,8 @@ import torch.distributed as dist
 
 from .topology import Replica
 
+_MIN_BF16_CAPABILITY_MAJOR = 8
+
 
 @dataclass(frozen=True)
 class CUDADevices:
@@ -43,7 +45,7 @@ class CUDADevices:
         device = torch.device("cuda", self.devices[rank])
         torch.cuda.set_device(device)
         props = torch.cuda.get_device_properties(device)
-        if self.require_bf16 and props.major < 8:
+        if self.require_bf16 and props.major < _MIN_BF16_CAPABILITY_MAJOR:
             raise ValueError("MOBIUS-1 TP requires native CUDA BF16 support")
         uid = UUID(str(getattr(props, "uuid", "")).removeprefix("GPU-"))
         return (torch.cuda.current_device(), *uid.bytes)

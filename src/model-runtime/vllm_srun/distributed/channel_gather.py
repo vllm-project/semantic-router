@@ -11,6 +11,9 @@ import torch.distributed as dist
 
 from .collectives import HEADER_WORDS, MAX_TAG
 
+_MATRIX_NDIM = 2
+_MAX_PLAN_ENTRIES = 4096
+
 
 @dataclass(frozen=True, slots=True)
 class ChannelProjection:
@@ -28,7 +31,7 @@ class ChannelProjection:
             self.dtype == torch.bfloat16
             and isinstance(self.tag, str)
             and 0 < len(self.tag) <= MAX_TAG
-            and len(self.shape) == 2
+            and len(self.shape) == _MATRIX_NDIM
             and all(
                 type(n) is int and 0 < n < 2**31
                 for n in (*self.shape, self.output_channels)
@@ -61,7 +64,11 @@ def agree_channels(
     # Match the ordinary SUM descriptor width. Zero in word zero is invalid
     # for a SUM, so even disagreement over the kind of operation is safe.
     header = torch.zeros(HEADER_WORDS, dtype=torch.int64, device="cpu")
-    if not entries or len(entries) > 4096 or not all(e.valid() for e in entries):
+    if (
+        not entries
+        or len(entries) > _MAX_PLAN_ENTRIES
+        or not all(e.valid() for e in entries)
+    ):
         agree(header)
         raise RuntimeError("invalid TP channel plan")
     words: list[int] = []

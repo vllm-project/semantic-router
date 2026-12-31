@@ -17,8 +17,8 @@ from ..models.branch import Branches, Context
 from ..models.muse_glimmer import Attention, Layer, SDPAHeadTiles
 from .budget import StepMemory, kv_bytes
 from .linear import (
-    GatheredColumnLinear,
     ChannelGroup,
+    GatheredColumnLinear,
     RowParallelLinear,
     supports_wide_mm,
 )
