@@ -4,23 +4,26 @@ The package description's name, model text, a question's threshold override,
 the trained presets, the wordings that mark a relation or evidence question,
 the base UltraBERT tokenizer, the marker layout and the marker check come from
 the same released code for every Vela 3.0 package, so the families share them
-here rather than one importing another's internals.
+here rather than one importing another's internals. The rows that replace a
+row whose full-input proof failed (``isolate_strict``) are the runtime's rule,
+shared for the same reason.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from ..errors import INVALID_QUESTION, PackageError, QuestionError
 from ..registry.artifacts import package_file
 from ..text import bounds
 from .vela2.encoder_layout import MARKERS, EncoderLayout
 from .vela2.layout import Tokens
+from .vela2.request import Question
 
 # Both families' package description.
 CONFIG_FILE = "vela3_config.json"
@@ -82,6 +85,33 @@ def decision_state(
         return None
     need = max_len + 1
     return list(bounds.read(tokens.tokenizer, state, need).encoding.ids[:need])
+
+
+class Asks(Protocol):
+    """A valid question of a request, as each family's ``Asked`` holds it."""
+
+    @property
+    def question(self) -> Question: ...
+
+
+A = TypeVar("A", bound=Asks)
+
+
+def isolate_strict(members: Sequence[A]) -> list[list[A]]:
+    """The rows to plan in place of a row whose full-input proof failed.
+
+    One ``require_full_input`` question makes its whole row strict, so a
+    released row is kept only while it fits. When it does not, its ordinary
+    questions share a row again and each strict question gets a row of its
+    own (Vela 2.0's rule, ``Vela2Family._plan_rows``): a strict question then
+    fails only itself, and proves its coverage under its own schema. Empty
+    for a row with one question or no strict one, which fails as planned.
+    """
+    strict = [entry for entry in members if entry.question.require_full_input]
+    if not strict or len(members) == 1:
+        return []
+    ordinary = [entry for entry in members if not entry.question.require_full_input]
+    return ([ordinary] if ordinary else []) + [[entry] for entry in strict]
 
 
 def layout(config: Mapping[str, Any], window: int, overlap: int) -> EncoderLayout:

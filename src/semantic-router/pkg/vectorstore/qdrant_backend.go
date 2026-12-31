@@ -109,6 +109,9 @@ func (q *QdrantBackend) CreateCollection(ctx context.Context, vectorStoreID stri
 		FieldName:      "file_id",
 		FieldType:      qdrant.FieldType_FieldTypeKeyword.Enum(),
 	}); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = q.DeleteCollection(cleanupCtx, vectorStoreID)
 		return fmt.Errorf("failed to create file_id index on %q: %w", colName, err)
 	}
 

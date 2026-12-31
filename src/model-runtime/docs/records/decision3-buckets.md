@@ -1,0 +1,66 @@
+# Decision 3.0 length buckets
+
+Decision 3.0 graphs are captured per exact padded shape, so real traffic, where
+almost every prompt has its own length, keeps meeting shapes it has not
+captured and runs them eagerly. A text forward that the batcher merges across
+requests (the default) now pads its width up to a multiple of 32 tokens,
+on the left like every d3 row, when the padded shape replays a captured graph
+or the graph cache can still capture it: within the graph limit
+(`MAX_GRAPH_TOKENS`, 4,096), not failed before, and with room left in the cache
+(`Graphs.admits`). Prompts of nearby lengths then share one graph. Once the
+cache is full, only shapes it already holds are padded, so no forward pays for
+padding it cannot replay. Exact forwards, media passes and larger forwards are
+unchanged.
+
+- **Date:** 2026-10-13 (bucket size), 2026-12-17 (serving).
+- **Device:** one AMD Instinct MI300X (gfx942), PyTorch 2.13.0 for ROCm,
+  Triton 3.8.0, FLA 0.5.2 and causal-conv1d 1.7.0 built for gfx942.
+- **Model:** `vllm-sr/d3-flash` at the built-in revision `521525ef`.
+- **Code:** main as merged into this branch on 2026-12-17, and this branch.
+  Both report all five golden answers matched on ROCm at start.
+
+## Why 32 tokens
+
+Graph replay time grows linearly with the padded length and shows no steps at
+tile boundaries: one row takes 10.7 ms at 64 tokens and 27.3 ms at 544, three
+rows 15.1 and 58.7 ms. Every padded token costs about as much as a real one,
+so the bucket has to stay small. With every bucket already captured, 188
+three-question oasst1 prompts ran at a median of 24.4 ms with 32-token
+buckets, 27.7 ms with 64 and 31.5 ms with 128, against 38.4 ms for exact
+shapes. Rows are not padded: rounding three rows up to four added a third of
+the work.
+
+## Throughput and latency
+
+`vllm-srun serve` with its default batching over HTTP, 240 two-question
+requests of new lengths (5 to 250 words), each concurrency after a 16-request
+warm-up. The second set sends 240 other prompts of the same length
+distribution to the same server. Every server was started fresh, and main ran
+before and after the branch to show its run-to-run spread.
+
+| Concurrency | Main, run 1 | Main, run 2 | Buckets |
+| --- | --- | --- | --- |
+| 1, first set | 21.6 rps | 21.1 rps | 36.0 rps |
+| 1, second set | 25.4 rps | 24.7 rps | 37.6 rps |
+| 4, first set | 43.3 rps | 45.6 rps | 50.7 rps |
+| 4, second set | 51.3 rps | 49.3 rps | 52.6 rps |
+| 16, first set | 62.7 rps | 63.1 rps | 62.8 rps |
+| 16, second set | 65.7 rps | 63.8 rps | 63.6 rps |
+
+One request at a time went from a median of 33 to 43 ms to 27 ms, and from a
+p95 of 72 to 76 ms to 34 ms. Buckets help single requests most, because one
+request's forward is small and host-bound until it replays a graph, and new
+lengths keep meeting shapes not captured yet. At concurrency 4 buckets are 3
+to 17% above main. At 16 they are level with main on the first set and 0.3 to
+3% below it on the second.
+
+## Answers
+
+Against one request per forward (`--max-num-seqs 1`) on the same prompts,
+buckets changed 0 to 2 of 480 decisions per run (largest probability change
+0.020), the same range as main's batching (0 to 1 of 480, 0.020). In process,
+on 600 oasst1 train prompts with three questions each, 32-token left padding
+changed 5 of 1,800 decisions (domain 1, reasoning 2, difficulty 2; largest
+probability change 0.013). Right padding was not better (4 of 1,800 at 32
+tokens, 8 of 1,800 unbucketed), so rows stay left-padded as the released
+runtime pads them.

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ListTree } from 'lucide-react'
 
@@ -9,7 +10,7 @@ import InsightsRunsView from './InsightsRunsView'
 import { InsightsDataProviders } from './insightsModelLabelSupport'
 import { INSIGHTS_TABS, readInsightsTab } from './insightsRequestsData'
 
-// Requests: every routed request, the agent runs they make up, and the
+// Requests: every routed request, the sessions they make up, and the
 // approval reviews among them, the tab and its filters kept in the URL. Each
 // tab loads its own data when it opens.
 export default function InsightsPage() {
@@ -26,12 +27,20 @@ function InsightsWorkspace() {
   const session = params.get('session') ?? ''
   const range = params.get('range')
 
+  // A link from before the rename names the Sessions tab runs.
+  useEffect(() => {
+    if (params.get('tab') !== 'runs') return
+    const renamed = new URLSearchParams(params)
+    renamed.set('tab', 'sessions')
+    setParams(renamed, { replace: true })
+  }, [params, setParams])
+
   const openTab = (next: string) => {
     const nextParams = new URLSearchParams()
     if (next !== 'requests') nextParams.set('tab', next)
     // a session carries over, so a session's requests open its reviews
-    if (session && next !== 'runs') nextParams.set('session', session)
-    // the requests and their runs read one time range
+    if (session && next !== 'sessions') nextParams.set('session', session)
+    // the requests and their sessions read one time range
     if (range && next !== 'reviews' && tab !== 'reviews') nextParams.set('range', range)
     setParams(nextParams)
   }
@@ -53,7 +62,7 @@ function InsightsWorkspace() {
           </TabsList>
         </Tabs>
       </PageHeader>
-      {tab === 'runs' ? (
+      {tab === 'sessions' ? (
         <InsightsRunsView />
       ) : tab === 'reviews' ? (
         <InsightsReviewsView key={session} initialSession={session} />

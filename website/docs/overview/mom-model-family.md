@@ -1,13 +1,23 @@
 ---
 sidebar_position: 5
 title: Mixture of Models
-description: How one virtual model name routes each request across independently served models, and the five MoM V1 recipes that ship with the Router.
+description: How one virtual model name routes each request across independently served models, and the five MoM V1 recipes that shipped through v0.5.
 ---
 
 import Tabs from '@theme/Tabs'
 import TabItem from '@theme/TabItem'
 
 # Mixture of Models
+
+:::warning MoM V1 is retired
+The five MoM V1 models (`vllm-sr/mom-v1-blend`, `-lite`, `-flash`, `-ultra` and
+`-vault`) shipped through v0.5. The built-in models are now the
+[routing recipes](https://recipes.vllm-sr.ai), `vllm-sr/<recipe>` such as
+`vllm-sr/software-engineering`. A config or request that names a MoM V1 model
+is refused with that pointer; see
+[Upgrade and rollback](../installation/upgrade-rollback#built-in-recipes) for
+the migration. This page describes the MoM design they share.
+:::
 
 A **Mixture of Models (MoM)** is one model name that stands for a pool of
 independently served models. Your harness calls the stable name; a recipe
@@ -242,21 +252,20 @@ Vault's decisions only to backends that meet your privacy requirements.
 </TabItem>
 </Tabs>
 
-### Try MoM V1
+### Try a routing recipe
 
-1. Start or resume the stack:
+MoM V1 is retired; its successors, the routing recipes, follow the same design.
+
+1. Start a routing recipe:
 
    ```bash
-   vllm-sr serve
+   vllm-sr serve --recipe software-engineering
    ```
 
-2. In the Dashboard, open **Models → Backend models** and connect your
-   inference endpoints.
-3. Open **Routing → Recipes**, select the **Recipes** tab, and choose
-   **Create model** on a built-in recipe.
-4. Name its entrypoint, and assign models to each decision. Vault's `guard`
-   needs none.
-5. Open **Routing → Topology** and use **Test a prompt** to see the signals,
+2. The Dashboard opens the recipe's setup. Connect your inference endpoints
+   and bind a model to each of its levels.
+3. Test the bound models, then activate the recipe.
+4. Open **Routing → Topology** and use **Test a prompt** to see the signals,
    the decision and the selected candidate. Then send a real request to check
    execution and latency.
 
@@ -265,7 +274,7 @@ Each model needs its capabilities, context window and output limit declared.
 assigned reasoning effort.
 
 :::note
-The [MoM V1 Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/built-in/latest/mom-v1/README.md)
+The [MoM V1 Model Card](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/built-in/latest/mom-v1/README.md)
 lists every question, threshold and requirement, the data-handling policy,
 and what changed in policy 4.0.
 :::

@@ -1,8 +1,10 @@
 // Pure layout and formatting for the routing-memory page: palettes, turn
 // positions with idle gaps, scales, the Sankey and the segment graph.
 import type {
+  FleetView,
   ModelStep,
   Probabilities,
+  SessionSummary,
   SessionView,
   Transition,
   TurnTrace,
@@ -155,6 +157,68 @@ export function turnSlots(turns: TurnTrace[]): { slots: TurnSlot[]; span: number
     return slot
   })
   return { slots, span: Math.max(cursor, 1) }
+}
+
+/** A window of turns, [start, end) by index. */
+export interface TurnWindow {
+  start: number
+  end: number
+}
+
+/** Above this many turns the timeline draws a window of them and a mini-map of all. */
+export const WINDOW_TURNS = 48
+export const MIN_WINDOW_TURNS = 12
+
+/** `span` turns, kept inside the session and as close to `start` as that allows. */
+export function clampWindow(start: number, span: number, count: number): TurnWindow {
+  const size = Math.max(Math.min(span, count), Math.min(MIN_WINDOW_TURNS, count))
+  const from = Math.max(0, Math.min(Math.round(start), count - size))
+  return { start: from, end: from + size }
+}
+
+/** The window a session opens on: all of it when short, else the turns up to the selected one. */
+export function initialWindow(count: number, selected: number | null): TurnWindow {
+  if (count <= WINDOW_TURNS) return { start: 0, end: count }
+  const at = selected ?? count - 1
+  return clampWindow(at - WINDOW_TURNS + 8, WINDOW_TURNS, count)
+}
+
+/** The window moved the least that shows `index`. */
+export function windowShowing(window: TurnWindow, index: number, count: number): TurnWindow {
+  if (index >= window.start && index < window.end) return window
+  const span = window.end - window.start
+  return index < window.start
+    ? clampWindow(index - 2, span, count)
+    : clampWindow(index - span + 3, span, count)
+}
+
+export interface Run {
+  /** Indexes into the turns drawn, inclusive. */
+  first: number
+  last: number
+}
+
+/** Consecutive turns that share `keyOf`. */
+export function runsOf<T>(items: T[], keyOf: (item: T) => string | number): Run[] {
+  const runs: Run[] = []
+  items.forEach((item, index) => {
+    const current = runs[runs.length - 1]
+    if (current && keyOf(items[current.last]) === keyOf(item)) current.last = index
+    else runs.push({ first: index, last: index })
+  })
+  return runs
+}
+
+/** The index of the turn whose slot holds x, by bisection over the sorted centres. */
+export function nearestIndex(centres: number[], x: number): number {
+  let lo = 0
+  let hi = centres.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (x > (centres[mid] + centres[mid + 1]) / 2) lo = mid + 1
+    else hi = mid
+  }
+  return lo
 }
 
 /** The warm probability at `seconds` since the last write, linear between the curve's points. */
@@ -392,11 +456,6 @@ export function groupLabel(group: string): string {
   return group || 'none'
 }
 
-/** A session's harness; a client the Router recognised as none (a plain API caller) has an empty one. */
-export function harnessLabel(harness: string): string {
-  return harness || 'no harness'
-}
-
 /** The actual cost against the best counterfactual, signed, and plain 0% when they are the same. */
 export function deltaLabel(
   actual: number,
@@ -407,4 +466,24 @@ export function deltaLabel(
   return delta < 0
     ? { text: `−${formatPercent(-delta)}`, tone: 'better' }
     : { text: `+${formatPercent(delta)}`, tone: 'worse' }
+}
+
+/**
+ * The harnesses to filter by: the one chosen, the fleet's harness groups for the whole window, and those on
+ * the sessions loaded; a client without a harness can't be filtered for, so it is left out.
+ */
+export function harnessOptions(
+  chosen: string,
+  fleet: Pick<FleetView, 'switching'> | null | undefined,
+  sessions: Pick<SessionSummary, 'harness'>[],
+): string[] {
+  return [
+    ...new Set(
+      [
+        chosen,
+        ...(fleet?.switching ?? []).map((row) => row.group),
+        ...sessions.map((s) => s.harness),
+      ].filter(Boolean),
+    ),
+  ]
 }

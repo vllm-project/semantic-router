@@ -15,6 +15,7 @@ import { create } from 'zustand'
 import { dslCompiler } from '@/lib/dslCompiler'
 import { isLargeDslSource } from '@/lib/dslSourceLimits'
 import {
+  findBlock,
   updateModel,
   addModel as addModelMut,
   deleteModel as deleteModelMut,
@@ -411,10 +412,12 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
 
   mutateModel(name: string, fields: DSLFieldObject) {
     const { dslSource, compilerReady } = get()
+    if (!findBlock(dslSource, 'MODEL', null, name)) return 'not-found'
     const newSrc = updateModel(dslSource, name, fields)
-    if (newSrc === dslSource) return
+    if (newSrc === dslSource) return 'unchanged'
     set({ dslSource: newSrc, dirty: true })
     if (compilerReady) get().parseAST()
+    return 'applied'
   },
 
   addModel(name: string, fields: DSLFieldObject) {
@@ -426,10 +429,10 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
 
   deleteModel(name: string) {
     const { dslSource, compilerReady } = get()
-    const newSrc = deleteModelMut(dslSource, name)
-    if (newSrc === dslSource) return
-    set({ dslSource: newSrc, dirty: true })
+    if (!findBlock(dslSource, 'MODEL', null, name)) return 'not-found'
+    set({ dslSource: deleteModelMut(dslSource, name), dirty: true })
     if (compilerReady) get().parseAST()
+    return 'applied'
   },
 
   mutateSignal(signalType: string, name: string, fields: DSLFieldObject) {
@@ -693,6 +696,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       const warnings = configSaveWarnings(data)
       if (
         data.status === 'persisted' ||
+        data.status === 'pending' ||
         data.status === 'restart_required' ||
         data.status === 'unconfirmed'
       ) {
@@ -706,7 +710,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
               data.message ||
               'Configuration saved. Roll out the routing deployments to activate it.',
             outcome:
-              data.status === 'persisted'
+              data.status === 'persisted' || data.status === 'pending'
                 ? 'persisted'
                 : data.status === 'unconfirmed'
                   ? 'reload-unknown'
@@ -819,6 +823,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
 
       if (
         data.status === 'persisted' ||
+        data.status === 'pending' ||
         data.status === 'restart_required' ||
         data.status === 'unconfirmed'
       ) {

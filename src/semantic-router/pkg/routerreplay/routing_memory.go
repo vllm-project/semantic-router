@@ -47,12 +47,29 @@ type RoutingMemorySessionSummary struct {
 	Escalations int                       `json:"escalations"`
 	Flaps       int                       `json:"flaps"`
 	Fallbacks   int                       `json:"fallbacks"`
+	// Recorded are the turns the session policy recorded, which Fallbacks
+	// count among; Unavailable are the fallbacks whose decision call failed.
+	Recorded    int `json:"recorded_turns"`
+	Unavailable int `json:"unavailable_fallbacks"`
+	// ClientProtocol is the wire format the session's client called the
+	// Router with: openai.chat.v1, openai.responses.v1 or
+	// anthropic.messages.v1. Empty when its records don't say.
+	ClientProtocol string `json:"client_protocol,omitempty"`
 }
 
 // RoutingMemorySessionList is a page of sessions.
 type RoutingMemorySessionList struct {
 	Sessions   []RoutingMemorySessionSummary `json:"sessions"`
 	NextCursor *string                       `json:"next_cursor"`
+	RoutingMemoryScanInfo
+}
+
+// RoutingMemoryScanInfo says which scan a list or fleet view comes from: when
+// it finished and the start of the window it read (empty when it read every
+// retained record). The mock carries neither.
+type RoutingMemoryScanInfo struct {
+	RefreshedAt string `json:"refreshed_at,omitempty"`
+	Since       string `json:"since,omitempty"`
 }
 
 // RoutingMemorySegment is one task of a session.
@@ -145,6 +162,7 @@ type RoutingMemoryTurn struct {
 	Complexity     string                          `json:"complexity"`
 	Pace           string                          `json:"pace"`
 	Source         string                          `json:"source"`
+	FallbackCause  string                          `json:"fallback_cause,omitempty"`
 	Deterministic  RoutingMemoryDeterministic      `json:"deterministic"`
 	Cache          RoutingMemoryTurnCache          `json:"cache"`
 	Utilities      map[string]RoutingMemoryUtility `json:"utilities"`
@@ -158,6 +176,38 @@ type RoutingMemoryTurn struct {
 	Counterfactual RoutingMemoryCounterfactual     `json:"counterfactual"`
 	Outcome        *RoutingMemoryOutcome           `json:"outcome"`
 	ReplayIDs      []string                        `json:"replay_ids"`
+	// HeldRequests are the turn's tool requests protection held on the
+	// decision of their instruction.
+	HeldRequests int `json:"held_requests"`
+	// Failover is what failed over in the turn, nil when nothing did.
+	Failover *RoutingMemoryTurnFailover `json:"failover,omitempty"`
+	// UnscoredReason is why the session policy scored no action for the
+	// turn: first_instruction, no_held_step or no_decision as the policy
+	// recorded it, or tool_turn, subagent, side_request or policy_off as the
+	// turn's first record shows. Omitted on a scored turn, and where the
+	// records don't say.
+	UnscoredReason string `json:"unscored_reason,omitempty"`
+}
+
+// RoutingMemoryTurnFailover is what failed over in a turn: the session
+// failover's move of its selection off a vendor it kept off; the requests a
+// fallback answered, and the model that answered the last of them; whether
+// the routed model was retried first; and the step the session returns to
+// once the vendor cools down.
+type RoutingMemoryTurnFailover struct {
+	Moved            *RoutingMemoryFailoverMove `json:"moved,omitempty"`
+	FallbackRequests int                        `json:"fallback_requests,omitempty"`
+	ServedBy         string                     `json:"served_by,omitempty"`
+	RetriedSameModel bool                       `json:"retried_same_model,omitempty"`
+	Anchor           *RoutingMemoryStep         `json:"anchor,omitempty"`
+}
+
+// RoutingMemoryFailoverMove is a selection the session failover moved off a
+// vendor, from one model to another.
+type RoutingMemoryFailoverMove struct {
+	Vendor string `json:"vendor"`
+	From   string `json:"from"`
+	To     string `json:"to"`
 }
 
 // RoutingMemoryTransition counts the moves from one step to another.
@@ -184,6 +234,14 @@ type RoutingMemoryFleetView struct {
 	Regret           []RoutingMemoryRegret      `json:"regret"`
 	FallbacksRate    float64                    `json:"fallbacks_rate"`
 	MemoryErrorsRate float64                    `json:"memory_errors_rate"`
+	// The rates are of the turns the session policy recorded: FallbacksRate
+	// the share decided on the deterministic fallback, UnavailableRate the
+	// share whose decision call failed. A turn it recorded nothing for, such
+	// as one before the policy was on, counts in UnrecordedTurns only.
+	RecordedTurns   int     `json:"recorded_turns"`
+	UnrecordedTurns int     `json:"unrecorded_turns"`
+	UnavailableRate float64 `json:"unavailable_rate"`
+	RoutingMemoryScanInfo
 }
 
 // RoutingMemoryStickiness is the sessions of one length bin.

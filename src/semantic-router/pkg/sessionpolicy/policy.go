@@ -26,6 +26,9 @@ type Step struct {
 	Vendor string `json:"-"`
 	// Prices are in USD per token.
 	Prices Prices `json:"-"`
+	// CacheTTL is how long the step's provider keeps a prompt it last read;
+	// zero reads as the weights' CacheTTL.
+	CacheTTL time.Duration `json:"-"`
 }
 
 // Prices are a model's prices in USD per token.
@@ -55,25 +58,35 @@ type Params struct {
 	MinConfidence float64
 	// ToolFailureLR is the likelihood ratio of one, and of two or more,
 	// failed tool results in the previous instruction's loop.
-	ToolFailureLR       [2]float64
-	MinDwell            int
-	MaxSwitchesPerFour  int
-	FlapPenaltyUSD      float64
-	CacheTTL            time.Duration
+	ToolFailureLR      [2]float64
+	MinDwell           int
+	MaxSwitchesPerFour int
+	FlapPenaltyUSD     float64
+	CacheTTL           time.Duration
+	// RequestsPerInstr is how many requests an instruction takes, its tool
+	// loop included, before the session's own loops say otherwise; it counts
+	// as LoopWeight of them.
 	RequestsPerInstr    float64
+	LoopWeight          float64
 	NewTokensPerRequest float64
 	OutputPerRequest    float64
 }
 
+// recentLoops is how many of the session's last instructions say how long its
+// next one's tool loop runs.
+const recentLoops = 8
+
 // DefaultParams are the weights of DESIGN-level defaults: an instruction
-// worth $1, a $0.02 indifference band and the measured evidence ratios.
+// worth $1, a $0.02 indifference band, the measured evidence ratios, and the
+// five requests an agent's later instructions took on average in recorded
+// sessions.
 func DefaultParams() Params {
 	return Params{
 		ValueUSD: 1, MarginUSD: 0.02, SameVendorUSD: 0.02, CrossVendorUSD: 0.05,
 		LatencyUSDPerSec: 0.002, PrefillTokensPerS: 20000,
 		NegativeLR: 4.7, MinConfidence: 0.6, ToolFailureLR: [2]float64{1.6, 3.4},
 		MinDwell: 1, MaxSwitchesPerFour: 2, FlapPenaltyUSD: 0.02, CacheTTL: 5 * time.Minute,
-		RequestsPerInstr: 3, NewTokensPerRequest: 1500, OutputPerRequest: 600,
+		RequestsPerInstr: 5, LoopWeight: 4, NewTokensPerRequest: 1500, OutputPerRequest: 600,
 	}
 }
 
@@ -91,17 +104,29 @@ type Situation struct {
 	Continuity map[string]float64
 	Feedback   map[string]float64
 	Fallback   bool
-	Complexity string
-	Pace       string
+	// FallbackCause is why it fell back, FallbackUnavailable,
+	// FallbackUnanswered or FallbackCue; empty without a fallback.
+	FallbackCause string
+	Complexity    string
+	Pace          string
+	// TaskType is the answer over the kinds of work the instruction asks
+	// for, code, knowledge, writing or other; empty when it was not asked.
+	TaskType map[string]float64
 	// AnotherApproach is an explicit ask for another approach; Interrupted
 	// and Repeated say the user stopped the last answer or sent its
-	// instruction again, which count as a negative answer.
+	// instruction again, verbatim or as a bare re-ask, which count as a
+	// negative answer.
 	AnotherApproach bool
 	Interrupted     bool
 	Repeated        bool
 	// StaticPrefix is the prompt prefix every request of the harness
 	// shares, warm on a model that served the harness recently.
 	StaticPrefix int
+	// EffortInPrompt is whether the held model's provider renders the
+	// effort, and the thinking it sets, into the prompt, as Anthropic's
+	// Messages API does when the Router sets the effort: a step of that model
+	// at another effort then misses its cache after the static prefix.
+	EffortInPrompt bool
 }
 
 // Terms are one action's utility, in USD.
@@ -143,7 +168,76 @@ type Trace struct {
 	Rule           string             `json:"rule,omitempty"`
 	Continuity     map[string]float64 `json:"continuity,omitempty"`
 	Feedback       map[string]float64 `json:"feedback,omitempty"`
+	TaskType       map[string]float64 `json:"task_type,omitempty"`
 	Fallback       bool               `json:"fallback,omitempty"`
+	FallbackCause  string             `json:"fallback_cause,omitempty"`
+	// Applied is whether apply mode routed the instruction to the chosen
+	// step, and ApplyReason why it did not.
+	Applied     bool   `json:"applied,omitempty"`
+	ApplyReason string `json:"apply_reason,omitempty"`
+	// Gate is the fresh gate on a new task's first step, on a decision that
+	// turns it on.
+	Gate *GateTrace `json:"fresh_gate,omitempty"`
+	// UnscoredReason is why the policy scored no action for the instruction:
+	// UnscoredFirstInstruction, UnscoredNoHeldStep or UnscoredNoDecision.
+	// Empty on a scored instruction.
+	UnscoredReason string `json:"unscored_reason,omitempty"`
+}
+
+// Why the policy scored no action for an instruction: it is the session's
+// first, the session holds no step to score from, or its decision lists no
+// models.
+const (
+	UnscoredFirstInstruction = "first_instruction"
+	UnscoredNoHeldStep       = "no_held_step"
+	UnscoredNoDecision       = "no_decision"
+)
+
+// GateTrace is what the fresh gate read and decided for an instruction that
+// starts a task, labels and numbers only.
+type GateTrace struct {
+	Mode          string `json:"mode"`
+	CalibrationID string `json:"calibration_id,omitempty"`
+	// Code is whether the instruction is coding work, and TypeSource what
+	// said so: the harness, or the task-type answer, whose P(code) is
+	// PCode; none when neither did.
+	Code       bool    `json:"code"`
+	TypeSource string  `json:"type_source"`
+	Harness    string  `json:"harness,omitempty"`
+	PCode      float64 `json:"p_code"`
+	// Score is P(complexity:easy) + P(role:ask) - P(complexity:hard), and
+	// Pass whether the instruction is coding work that clears Threshold.
+	Score     float64 `json:"score"`
+	Threshold float64 `json:"threshold"`
+	Pass      bool    `json:"pass"`
+	// Model is the step the gate starts the task on, and Applied whether
+	// the request went there; Reason says why apply mode left it.
+	Model   string `json:"model,omitempty"`
+	Applied bool   `json:"applied,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// The fresh gate's sources for coding work.
+const (
+	GateTypeHarness  = "harness"
+	GateTypeQuestion = "question"
+	GateTypeNone     = "none"
+)
+
+// GateScore is the fresh gate's score of an instruction's complexity and
+// role answers.
+func GateScore(complexity, role map[string]float64) float64 {
+	return round(complexity["easy"] + role["ask"] - complexity["hard"])
+}
+
+// StartsTask reports whether an instruction starts a task: the session's
+// first, or one the continuity answer reads as new rather than as going on
+// with the open task.
+func (m *Memory) StartsTask(continuity map[string]float64) bool {
+	if m.Instructions == 0 {
+		return true
+	}
+	return continuity[ContinuityNew] > continuity[ContinuityContinues]+continuity[ContinuityRelated]
 }
 
 // Evidence is what counted for and against the held step.
@@ -162,6 +256,8 @@ type Evidence struct {
 	Continuing float64 `json:"continuing"`
 	PWarm      float64 `json:"p_warm"`
 	Prefix     int     `json:"prefix_tokens"`
+	// Requests is how many requests the instruction is expected to take.
+	Requests float64 `json:"requests,omitempty"`
 }
 
 // Decide scores each candidate's utility for the instruction the memory is
@@ -172,6 +268,7 @@ func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, Instruction: m.Instructions + 1,
 		Held: s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
+		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
 	evidence := m.evidence(s, p)
 	trace.Evidence = evidence
@@ -189,7 +286,7 @@ func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 			rate = evidence.Continuing*segmentRate + (1-evidence.Continuing)*heldRate
 		}
 		terms := Terms{P: round(rate), Quality: p.ValueUSD * rate}
-		terms.Tokens = p.RequestsPerInstr * (float64(evidence.Prefix)*step.Prices.CacheRead + p.NewTokensPerRequest*step.Prices.Input + p.OutputPerRequest*step.Prices.Output)
+		terms.Tokens = evidence.Requests * (float64(evidence.Prefix)*step.Prices.CacheRead + p.NewTokensPerRequest*step.Prices.CacheWrite + p.OutputPerRequest*step.Prices.Output)
 		terms.Cache, terms.Latency = m.cacheTerms(candidate, s, evidence, p)
 		terms.Friction = friction(candidate, s.Held, p)
 		terms.Hysteresis = m.hysteresis(candidate, s, p)
@@ -212,6 +309,7 @@ func (m *Memory) Unscored(s Situation) Trace {
 		Version: 1, Mode: "observe", Instruction: m.Instructions + 1,
 		Evidence: m.evidence(s, DefaultParams()), Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
+		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
 }
 
@@ -228,7 +326,7 @@ func gapPrior(rung, top int) float64 {
 // negative outcomes in the open task, this instruction's negative answer,
 // and the last instruction's tool and test results, interrupt and repeat.
 func (m *Memory) evidence(s Situation, p Params) Evidence {
-	e := Evidence{Negative: s.Feedback[FeedbackNegativeExplicit] + s.Feedback["negative-implicit"]}
+	e := Evidence{Negative: s.Feedback[FeedbackNegativeExplicit] + s.Feedback[FeedbackNegativeImplicit]}
 	e.Continuing = s.Continuity[ContinuityContinues] + s.Continuity[ContinuityRelated]
 	if len(s.Continuity) == 0 {
 		e.Continuing = 1
@@ -265,33 +363,68 @@ func (m *Memory) evidence(s Situation, p Params) Evidence {
 	for _, warm := range m.Warm {
 		if warm.Model == s.Held.Model {
 			e.Prefix = warm.PrefixTokens
-			if s.At.Sub(time.Unix(warm.LastUsedAt, 0)) < p.CacheTTL {
+			if warm.heldAt(s.At, s.Held, p) {
 				e.PWarm = round(warm.ReadShare)
 			}
 		}
 	}
 	e.GapOdds = round(odds)
+	e.Requests = round(m.loopRequests(p))
 	return e
 }
 
+// heldAt reports whether the provider of step still keeps the warm prompt.
+func (w Warm) heldAt(at time.Time, step Step, p Params) bool {
+	ttl := step.CacheTTL
+	if ttl == 0 {
+		ttl = p.CacheTTL
+	}
+	return at.Sub(time.Unix(w.LastUsedAt, 0)) < ttl
+}
+
+// loopRequests is how many requests the next instruction is expected to take:
+// the mean of the session's last loops, drawn towards the weights' default. An
+// agent that works alone for thirty requests at a time pays a step's prices
+// thirty times and its cache write once, where a chat pays both once.
+func (m *Memory) loopRequests(p Params) float64 {
+	requests, loops := p.RequestsPerInstr*p.LoopWeight, p.LoopWeight
+	for index := max(0, len(m.Records)-recentLoops); index < len(m.Records); index++ {
+		if n := m.Records[index].Requests; n > 0 {
+			requests += float64(n)
+			loops++
+		}
+	}
+	return requests / loops
+}
+
 // cacheTerms are the one-time cost of writing the prompt on the candidate's
-// model, relative to keep, and the first-byte cost of the cold part.
+// step, relative to keep, and the first-byte cost of the cold part. A held
+// step whose cache went cold writes the prompt again too, so a step that
+// writes it for less has a negative cost: that is when a move is cheapest.
 func (m *Memory) cacheTerms(candidate Candidate, s Situation, e Evidence, p Params) (float64, float64) {
 	prefix := float64(e.Prefix)
-	if candidate.Step.Model == s.Held.Model {
-		cold := (1 - e.PWarm) * prefix
-		return 0, p.LatencyUSDPerSec * cold / p.PrefillTokensPerS
+	static := min(float64(s.StaticPrefix), prefix)
+	// What keeping the step writes: the part that was not read last time, or
+	// after the cache went cold all but the prefix the harness shares.
+	kept := min((1-e.PWarm)*prefix, prefix-static)
+	sameModel := candidate.Step.Model == s.Held.Model
+	if sameModel && (candidate.Step.Effort == s.Held.Effort || !s.EffortInPrompt) {
+		return 0, p.LatencyUSDPerSec * kept / p.PrefillTokensPerS
 	}
-	warm := float64(s.StaticPrefix)
-	for _, entry := range m.Warm {
-		if entry.Model == candidate.Step.Model && s.At.Sub(time.Unix(entry.LastUsedAt, 0)) < p.CacheTTL {
-			warm = max(warm, float64(entry.PrefixTokens))
+	warm := static
+	// The held model's warm entry holds its prompt at the held effort, which
+	// a step at another effort no longer matches after the static prefix.
+	if !sameModel {
+		for _, entry := range m.Warm {
+			if entry.Model == candidate.Step.Model && entry.heldAt(s.At, candidate.Step, p) {
+				warm = max(warm, float64(entry.PrefixTokens))
+			}
 		}
 	}
 	warm = min(warm, prefix)
 	step, held := candidate.Step.Prices, s.Held.Prices
-	rewrite := (prefix-warm)*(step.CacheWrite-step.CacheRead) - (1-e.PWarm)*prefix*(held.CacheWrite-held.CacheRead)
-	return max(rewrite, 0), p.LatencyUSDPerSec * (prefix - warm) / p.PrefillTokensPerS
+	rewrite := (prefix-warm)*(step.CacheWrite-step.CacheRead) - kept*(held.CacheWrite-held.CacheRead)
+	return rewrite, p.LatencyUSDPerSec * (prefix - warm) / p.PrefillTokensPerS
 }
 
 func friction(candidate Candidate, held Step, p Params) float64 {

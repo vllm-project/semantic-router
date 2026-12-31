@@ -42,6 +42,9 @@ type ModelDeployment struct {
 	// deployment may have: it lowers the package's limit and never raises it.
 	// Unset keeps the package's limit; attached endpoints and replicas refuse it.
 	MaxModelLen *int `yaml:"max_model_len,omitempty" json:"max_model_len,omitempty"`
+	// BatchInvariant answers every row the same alone or in any batch (runtime
+	// default off); it needs dtype auto and no shared context.
+	BatchInvariant *bool `yaml:"batch_invariant,omitempty" json:"batch_invariant,omitempty"`
 	// Endpoint attaches a model_runtime deployment to an engine the Router does
 	// not manage (unix:///path, http://host:port or https://host:port). For a
 	// systemone deployment it is the URL its System One API answers POST
@@ -69,8 +72,9 @@ type ModelDeployment struct {
 	// MaxRetries is the number of transport retries after a first attempt,
 	// within the caller's deadline.
 	MaxRetries *int `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
-	// Fallbacks names decision deployments to try in order when a System One
-	// signal's call fails with a retryable error.
+	// Fallbacks names decision deployments to try in order when the call of a
+	// System One signal, or of an application signal that fails over
+	// (ApplicationRule.FailsOver), fails with a retryable error.
 	Fallbacks []string `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty" jsonschema:"uniqueItems=true"`
 	// TLS verifies an https endpoint and presents a client certificate.
 	TLS *DeploymentTLS `yaml:"tls,omitempty" json:"tls,omitempty"`
@@ -100,6 +104,11 @@ type ModelDeployment struct {
 	// Router process, hedges included; a call beyond it fails at once with
 	// reason overloaded and its request falls back.
 	MaxInFlight int `yaml:"max_in_flight,omitempty" json:"max_in_flight,omitempty" jsonschema:"minimum=0"`
+	// MaxInFlightPerKey bounds a systemone deployment's calls in flight from
+	// one Router process for one credential, hedges included: each caller's
+	// own for a delegated deployment. A call beyond it fails at once with
+	// reason overloaded and its request falls back.
+	MaxInFlightPerKey int `yaml:"max_in_flight_per_key,omitempty" json:"max_in_flight_per_key,omitempty" jsonschema:"minimum=0"`
 	// Breaker stops calling a systemone deployment that keeps failing, and
 	// tries it again shortly after.
 	Breaker *DeploymentBreaker `yaml:"breaker,omitempty" json:"breaker,omitempty"`

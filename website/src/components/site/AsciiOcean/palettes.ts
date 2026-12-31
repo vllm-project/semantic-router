@@ -3,13 +3,13 @@
  * The ocean's two looks.
  *
  * night is the reference's: black water, pale fish, grey sharks shaded by the light and a cyan wake. The dot
- * classes, the heat where a fish is eaten and the hides' shimmer move onto the logo's gold (#fdb515) and blue
- * (#30a2ff).
+ * classes, the heat where a fish is eaten and the hides' shimmer move onto the site's blues and violet (#5b8cff,
+ * #30a2ff, #9c8cff).
  *
- * paper is for the light theme: the homepage's cream ground (#fcfbf8 at the top to the paper #f6f1e7), ink fish,
+ * paper is for the light theme: the homepage's white ground (#ffffff at the top to #f5f6f8), ink fish,
  * and sharks printed in ink like the reference's README art: the glyphs carry it, dense and dark in shadow, sparse
  * and lighter on lit skin, over a wash that runs from grey in shadow to almost the paper on the lit back. A blue
- * wake, gold heat, and gold and blue shimmer.
+ * wake, blue heat, and blue and violet shimmer.
  *
  * Keep each ground in step with styles.module.css, which paints it before the first frame.
  */
@@ -23,7 +23,7 @@ export interface Palette {
   /** Vertical gradient stops for the ground, top (0) to bottom (1). */
   ground: readonly (readonly [number, string])[]
   grid: string
-  /** Dot colour classes: blue, gold, deep blue, pale; the last entry is the wake. */
+  /** Dot colour classes: blue, violet, deep blue, pale; the last entry is the wake. */
   dots: readonly Rgb[]
   /** Fish dashes, drawn on the reference's brightness ladder. */
   fish: Rgb
@@ -59,7 +59,7 @@ const lerp = (a: Rgb, b: Rgb, t: number, [r, g, bl]: Rgb): Rgb => [
 // from soft grey to ink as coverage rises.
 const INK: Rgb = [22, 24, 29]
 const WASH_SHADOW: Rgb = [92, 98, 110]
-const WASH_LIT: Rgb = [238, 236, 230]
+const WASH_LIT: Rgb = [240, 242, 246]
 const EDGE_FAINT: Rgb = [192, 192, 190]
 const EDGE_FULL: Rgb = [58, 62, 72]
 
@@ -67,11 +67,11 @@ export const PALETTES: Record<PaletteName, Palette> = {
   night: {
     ground: [[0, '#000000'], [1, '#000000']],
     grid: 'rgba(255,255,255,0.055)',
-    dots: [[48, 162, 255], [253, 181, 21], [8, 118, 201], [190, 212, 255], [110, 230, 255]],
+    dots: [[48, 162, 255], [156, 140, 255], [8, 118, 201], [190, 212, 255], [110, 230, 255]],
     fish: [230, 238, 255],
-    heatHot: [253, 181, 21],
-    heatWarm: [236, 118, 24],
-    accents: ['#fdb515', '#30a2ff', '#ffd36e', '#75c5ff', '#e8960f', '#2a7fe0', '#6ee6ff'],
+    heatHot: [122, 163, 255],
+    heatWarm: [156, 140, 255],
+    accents: ['#5b8cff', '#30a2ff', '#9c8cff', '#75c5ff', '#7aa3ff', '#2a7fe0', '#6ee6ff'],
     skin: (level, [r, g, b]) => [channel(level * r), channel(level * g), channel(level * b + 4)],
     edge: (g, [r, gg, b]) => [channel(g * r), channel(g * gg), channel(g * b + 6)],
     mark: ([r, g, b]) => [channel(70 * r), channel(70 * g), channel(70 * b)],
@@ -82,13 +82,13 @@ export const PALETTES: Record<PaletteName, Palette> = {
     quiet: 0.16,
   },
   paper: {
-    ground: [[0, '#fcfbf8'], [0.5, '#faf8f3'], [0.82, '#f8f4ec'], [1, '#f6f1e7']],
+    ground: [[0, '#ffffff'], [0.5, '#fdfdfe'], [0.82, '#f9fafb'], [1, '#f5f6f8']],
     grid: 'rgba(22,24,29,0.05)',
-    dots: [[48, 162, 255], [214, 148, 0], [8, 118, 201], [120, 126, 138], [22, 138, 236]],
+    dots: [[48, 162, 255], [107, 87, 224], [8, 118, 201], [120, 126, 138], [22, 138, 236]],
     fish: [22, 24, 29],
-    heatHot: [232, 160, 0],
-    heatWarm: [208, 112, 12],
-    accents: ['#f2a900', '#1f8fff', '#d48b00', '#0b6fc6', '#ffc23d', '#58b6ff', '#b97a00'],
+    heatHot: [36, 98, 232],
+    heatWarm: [107, 87, 224],
+    accents: ['#2462e8', '#1f8fff', '#6b57e0', '#0b6fc6', '#5b8cff', '#58b6ff', '#5040c0'],
     skin: (level, tint) => lerp(WASH_SHADOW, WASH_LIT, clamp(level / 226, 0, 1), tint),
     edge: (g, tint) => lerp(EDGE_FAINT, EDGE_FULL, clamp((g - 50) / 100, 0, 1), tint),
     mark: tint => lerp(INK, WASH_SHADOW, 0.4, tint),

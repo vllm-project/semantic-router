@@ -17,7 +17,7 @@ translation:
 | --- | --- | --- | --- |
 | CPU | Candle | 原生权重 | 下方示例 |
 | CPU | ONNX Runtime | ONNX | `provider: ort`、`device: cpu` |
-| AMD GPU | ONNX Runtime ROCm 或 MIGraphX | ONNX | [Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md) |
+| AMD GPU | ONNX Runtime ROCm 或 MIGraphX | ONNX | [Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md) |
 | NVIDIA GPU | Candle CUDA 构建 | 原生权重 | `provider: candle`、`device: cuda:0`；在目标 GPU 上验证 |
 | Apple GPU | Candle Metal 构建 | 兼容的原生权重 | `provider: candle`、`device: metal:0`；确认模型兼容性 |
 
@@ -100,11 +100,11 @@ curl -fsS http://localhost:8899/v1/chat/completions \
 
 ## 在 AMD 上运行 Vela {#run-vela-on-amd}
 
-[Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)提供全部十个任务模型，包括嵌入和 RAG 重排，并配置好模型版本、ONNX 图、设备及 Preview 示例。
+[Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)提供全部十个任务模型，包括嵌入和 RAG 重排，并配置好模型版本、ONNX 图、设备及 Preview 示例。
 
 ```bash
 curl -fL -o vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
+  https://raw.githubusercontent.com/vllm-project/semantic-router/v0.4.0/config/recipes/vela-amd/config.yaml
 vllm-sr config validate --config vela-amd.yaml
 vllm-sr serve --platform amd --config vela-amd.yaml
 ```

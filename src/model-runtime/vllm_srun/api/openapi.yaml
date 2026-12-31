@@ -1233,9 +1233,12 @@ components:
       additionalProperties: false
       required: [type]
       description: |
-        `{type: text, text}`, `{type: image_url, image_url: {url}}` (a base64 data URL) or
+        `{type: text, text}`, `{type: image_url, image_url: {url}}` (a base64 PNG, JPEG or WebP data URL;
+        an animated image is refused, as on the Decision paths) or
         `{type: input_audio, input_audio: {data, format}}` (base64 WAV), for models whose `embedding.modalities`
-        include the part's modality.
+        include the part's modality. A malformed part, such as a data URL without `;base64`, fails the whole
+        request with 400 `invalid_request`; one whose content cannot be decoded gets `invalid_input` in its
+        own `data` entry.
       properties:
         type:
           type: string
@@ -1375,7 +1378,7 @@ components:
           description: Include meta in the response (default false).
         overflow:
           type: string
-          enum: [reject, truncate]
+          enum: [reject]
           description: What happens to a query-document pair longer than max_tokens (default reject).
         max_tokens:
           type: integer
@@ -1885,6 +1888,11 @@ components:
           description: |
             A batch of more tokens than this pauses between its backbone layers, so waiting batches within it whose
             requests are expected to finish first run before it continues; 0 never pauses.
+        batch_invariant:
+          type: boolean
+          description: |
+            Whether every row answers the same alone or in any batch: the kernels' invariant variants where the
+            device has them, else each row alone (`max_num_seqs` 1).
     GoldenStatus:
       type: object
       required: [status]

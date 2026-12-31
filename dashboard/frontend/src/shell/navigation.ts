@@ -21,6 +21,7 @@ import {
   ScrollText,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   Split,
   UsersRound,
   Waypoints,
@@ -135,6 +136,14 @@ export const navigation: NavGroup[] = [
         description: 'Edit, validate and deploy routing as code',
         keywords: ['builder', 'dsl', 'yaml', 'deploy'],
       },
+      {
+        id: 'self-evolution',
+        label: 'Self-Evolution',
+        to: '/routing/self-evolution',
+        icon: Sparkles,
+        description: 'Continuously evolve routing recipes under SLO constraints with STAGE-BO',
+        keywords: ['rsi', 'auto-tune', 'stage-bo', 'self-evolution', 'presets'],
+      },
     ],
   },
   {
@@ -182,11 +191,11 @@ export const navigation: NavGroup[] = [
       },
       {
         id: 'routing-memory',
-        label: 'Routing memory',
+        label: 'Memory',
         to: '/observe/routing-memory',
         icon: Waypoints,
         description: 'How session memory shapes each routing decision',
-        keywords: ['sessions', 'cache', 'escalation', 'feedback', 'segments'],
+        keywords: ['routing memory', 'sessions', 'cache', 'escalation', 'feedback', 'segments'],
       },
       {
         id: 'evaluations',

@@ -58,7 +58,10 @@ func RoutingMemoryMockSample() RoutingMemoryMock {
 	}
 	keep := RoutingMemoryStep{Model: "opus", Effort: "high"}
 	at := start
-	summary := RoutingMemorySessionSummary{SessionRef: "3f9c2a7b1e4d8c60", Harness: "claude_code", Recipe: "software", Live: true, Segments: 2, Switches: 2}
+	summary := RoutingMemorySessionSummary{
+		SessionRef: "3f9c2a7b1e4d8c60", Harness: "claude_code", Recipe: "software", Live: true, Segments: 2, Switches: 2,
+		ClientProtocol: "anthropic.messages.v1",
+	}
 	view := RoutingMemorySessionView{Segments: []RoutingMemorySegment{
 		{ID: 1, Type: "design", Role0: "plan", OpenedTurn: 1, LastTurn: 6, Status: "open", Turns: 5, ModelSteps: []RoutingMemoryStep{keep}, ReturnsFrom: []int{2}, OpenerResolvedLast: true},
 		{ID: 2, Type: "facts", Role0: "ask", OpenedTurn: 4, LastTurn: 4, Status: "left", Turns: 1, ModelSteps: []RoutingMemoryStep{{Model: "haiku", Effort: "low"}}, ReturnsFrom: []int{}, OpenerResolvedLast: true},
@@ -86,6 +89,13 @@ func RoutingMemoryMockSample() RoutingMemoryMock {
 		}
 		if index > 0 && t.model != "haiku" {
 			turn.Cache.PWarm = 0.86
+		}
+		turn.HeldRequests = max(0, t.requests-1)
+		switch index {
+		case 0:
+			turn.UnscoredReason = "first_instruction"
+		case 2:
+			turn.Failover = &RoutingMemoryTurnFailover{FallbackRequests: 1, ServedBy: "sonnet", RetriedSameModel: true, Anchor: &RoutingMemoryStep{Model: "opus", Effort: "high"}}
 		}
 		if t.chosen != "fresh" {
 			band := [2]float64{-0.15, 0.15}
@@ -127,9 +137,10 @@ func RoutingMemoryMockSample() RoutingMemoryMock {
 	summary.FirstAt, summary.LastAt = start.Format(time.RFC3339), at.Format(time.RFC3339)
 	summary.CostUSD.AlwaysBest, summary.CostUSD.CurrentMix = summary.CostUSD.Actual, summary.CostUSD.Actual
 	view.Summary = summary
-	other := func(ref, harness string, turns int, actual float64) RoutingMemorySessionSummary {
+	other := func(ref, harness, protocol string, turns int, actual float64) RoutingMemorySessionSummary {
 		s := summary
 		s.SessionRef, s.Harness, s.Turns, s.Live, s.Requests, s.Segments, s.Switches, s.Fallbacks = ref, harness, turns, false, turns*3, max(1, turns/4), turns/3, 1
+		s.ClientProtocol = protocol
 		s.CostUSD = RoutingMemoryCostSplit{Actual: actual, AlwaysKeep: actual * 1.4, AlwaysBest: actual * 1.1, CurrentMix: actual}
 		return s
 	}
@@ -138,6 +149,7 @@ func RoutingMemoryMockSample() RoutingMemoryMock {
 		Switching:     []RoutingMemorySwitching{{"claude_code", 0.18, 0.01, 0.06}, {"codex", 0.22, 0.02, 0.05}, {"openclaw", 0.11, 0, 0.03}},
 		Regret:        []RoutingMemoryRegret{{0, 2210}, {0.01, 520}, {0.1, 61}, {1, 4}},
 		FallbacksRate: 0.012, MemoryErrorsRate: 0.0004,
+		RecordedTurns: 2795, UnrecordedTurns: 41, UnavailableRate: 0.009,
 	}
 	for bin := 0; bin < 10; bin++ {
 		fleet.Calibration = append(fleet.Calibration,
@@ -145,8 +157,10 @@ func RoutingMemoryMockSample() RoutingMemoryMock {
 			RoutingMemoryCalibration{Answer: "continuity", BinLo: float64(bin) / 10, BinHi: float64(bin+1) / 10, N: 30 + 11*bin, ObservedNegativeRate: 0.6 - 0.05*float64(bin)})
 	}
 	return RoutingMemoryMock{
-		Sessions: RoutingMemorySessionList{Sessions: []RoutingMemorySessionSummary{summary, other("a1b2c3d4e5f60718", "codex", 14, 2.41), other("0f1e2d3c4b5a6978", "openclaw", 3, 0.12)}},
-		Session:  view, Fleet: fleet,
+		Sessions: RoutingMemorySessionList{Sessions: []RoutingMemorySessionSummary{
+			summary, other("a1b2c3d4e5f60718", "codex", "openai.responses.v1", 14, 2.41), other("0f1e2d3c4b5a6978", "openclaw", "openai.chat.v1", 3, 0.12),
+		}},
+		Session: view, Fleet: fleet,
 	}
 }
 

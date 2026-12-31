@@ -85,7 +85,7 @@ class CasebookTest(unittest.TestCase):
             # Sources owned by later slices (the depth draft, the planning
             # space and the development decision summary) stay citable before
             # their files land.
-            later = ("speed_draft", "planning_space", "signature", "decision_summary")
+            later = ("planning_space", "signature", "decision_summary")
             for path in card["sources"]:
                 if any(name in path for name in later):
                     continue

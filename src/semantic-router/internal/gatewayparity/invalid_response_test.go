@@ -34,7 +34,7 @@ global:
 
 // replayGatewayOver is gatewayOver with Replay recording enabled. It returns
 // the router too, so the test can read the Replay records a request left.
-func replayGatewayOver(t *testing.T, configYAML string, backends map[string]http.Handler) (*httptest.Server, *extproc.OpenAIRouter) {
+func replayGatewayOver(t testing.TB, configYAML string, backends map[string]http.Handler) (*httptest.Server, *extproc.OpenAIRouter) {
 	t.Helper()
 	var replacements []string
 	for placeholder, handler := range backends {

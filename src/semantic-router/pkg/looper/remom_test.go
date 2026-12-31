@@ -162,6 +162,66 @@ func TestReMoMParallelMinSuccessfulDefaultsToAllCalls(t *testing.T) {
 	assert.Equal(t, 2, remomParallelMinSuccessful(3, 2))
 }
 
+func TestReMoMExecuteParallelCallsCancelsSlowSiblingWithoutTimeout(t *testing.T) {
+	slowStarted := make(chan struct{})
+	slowCancelled := make(chan struct{})
+	releaseSlow := make(chan struct{})
+	var closeStarted sync.Once
+	var closeCancelled sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload := decodeReMoMTestRequest(t, r)
+		switch payload.Model {
+		case "model-fast":
+			select {
+			case <-slowStarted:
+			case <-r.Context().Done():
+				return
+			}
+			writeReMoMTestCompletion(t, w, payload.Model, "fast answer")
+		case "model-slow":
+			closeStarted.Do(func() { close(slowStarted) })
+			select {
+			case <-r.Context().Done():
+				closeCancelled.Do(func() { close(slowCancelled) })
+			case <-releaseSlow:
+				writeReMoMTestCompletion(t, w, payload.Model, "slow answer")
+			}
+		default:
+			t.Errorf("unexpected model call: %s", payload.Model)
+		}
+	}))
+	defer func() {
+		close(releaseSlow)
+		server.Close()
+	}()
+
+	cfg := &config.ReMoMAlgorithmConfig{
+		BreadthSchedule:        []int{2},
+		MaxConcurrent:          2,
+		MinSuccessfulResponses: 1,
+	}
+	req := newReMoMTestRequest(cfg, false, []config.ModelRef{{Model: "model-fast"}, {Model: "model-slow"}})
+	looper := NewReMoMLooper(&config.LooperConfig{Endpoint: server.URL})
+
+	responses, err := looper.executeParallelCalls(
+		context.Background(),
+		req,
+		cfg,
+		[]ModelCall{{Model: "model-fast"}, {Model: "model-slow"}},
+		req.OriginalRequest,
+	)
+
+	require.NoError(t, err)
+	require.Len(t, responses, 1)
+	assert.Equal(t, "model-fast", responses[0].Model)
+	select {
+	case <-slowCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow ReMoM call was not cancelled after quorum without round_timeout_seconds")
+	}
+}
+
 func TestReMoMFinalRoundModelCallsUsesSynthesisModel(t *testing.T) {
 	defaultCalls := []ModelCall{{Model: "model-a"}}
 	calls := remomFinalRoundModelCalls(

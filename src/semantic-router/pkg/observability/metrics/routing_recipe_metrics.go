@@ -95,7 +95,7 @@ func RecordPromptCompressionOutcome(recipe, outcome string) {
 
 var routingInputRemovals = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "llm_routing_input_removed_total",
-	Help: "User messages skipped and blocks stripped from the routing text by global.router.routing_input.",
+	Help: "User messages left out of the routing text, as the agent's harness wrote them or global.router.routing_input skips them, and blocks it stripped.",
 }, []string{"kind"})
 
 // Routing input removal kinds. The set is closed so the kind label stays bounded.

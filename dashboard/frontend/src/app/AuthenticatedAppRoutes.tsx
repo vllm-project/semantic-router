@@ -32,6 +32,7 @@ import {
   loadMonitoringPage,
   loadPlaygroundPage,
   loadRoutingMemoryPage,
+  loadSelfEvolutionPage,
   loadSetupWizardPage,
   loadStatusPage,
   loadTopologyPage,
@@ -66,6 +67,9 @@ const shellPageElements: Record<ShellRoutePage, React.ReactElement> = {
   projections: configSection('projections', 'Projections'),
   topology: <RecoverableLazyRoute loader={loadTopologyPage} routeLabel="Topology" />,
   editor: <RecoverableLazyRoute loader={loadEditorPage} routeLabel="Config editor" />,
+  'self-evolution': (
+    <RecoverableLazyRoute loader={loadSelfEvolutionPage} routeLabel="Self-Evolution" />
+  ),
   backends: configSection('models', 'Backend models'),
   'decision-models': (
     <RecoverableLazyRoute loader={loadDecisionModelsWorkspace} routeLabel="Decision models" />
@@ -74,9 +78,7 @@ const shellPageElements: Record<ShellRoutePage, React.ReactElement> = {
   requests: <RecoverableLazyRoute loader={loadInsightsPage} routeLabel="Requests" />,
   'request-record': <RecoverableLazyRoute loader={loadInsightsRecordPage} routeLabel="Request" />,
   'agent-run': <RecoverableLazyRoute loader={loadAgentRunPage} routeLabel="Agent run" />,
-  'routing-memory': (
-    <RecoverableLazyRoute loader={loadRoutingMemoryPage} routeLabel="Routing memory" />
-  ),
+  'routing-memory': <RecoverableLazyRoute loader={loadRoutingMemoryPage} routeLabel="Memory" />,
   evaluations: <RecoverableLazyRoute loader={loadEvaluationPage} routeLabel="Evaluations" />,
   status: <RecoverableLazyRoute loader={loadStatusPage} routeLabel="Status" />,
   logs: <RecoverableLazyRoute loader={loadLogsPage} routeLabel="Logs" />,

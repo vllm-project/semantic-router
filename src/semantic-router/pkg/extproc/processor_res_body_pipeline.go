@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -23,7 +22,6 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	completionLatency time.Duration,
 	bodyReplaced bool,
 ) *ext_proc.ProcessingResponse {
-	diagnosticsBeforeBody := len(ctx.ProtocolDiagnostics)
 	semanticResponse, err := r.decodeClientResponse(responseBody, ctx)
 	if err != nil {
 		metrics.RecordRequestError(ctx.RequestModel, "parse_error")
@@ -40,7 +38,10 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 		logging.ComponentErrorEvent("extproc", "neutral_response_decode_failed", decodeEvent)
 		return r.invalidUpstreamResponse(ctx, "The selected model returned an invalid response")
 	}
-	second, err := r.structuredOutputAnswer(ctx, semanticResponse, diagnosticsBeforeBody)
+	if retried := r.retryRefusedAnswer(ctx, semanticResponse); retried != nil {
+		return retried
+	}
+	second, err := r.structuredOutputAnswer(ctx, semanticResponse, len(ctx.ProtocolDiagnostics))
 	if err != nil {
 		r.settleNonStreamingUsage(ctx, semanticResponse, completionLatency)
 		return r.refuseStructuredOutput(ctx, err)
@@ -48,7 +49,6 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	if second != nil {
 		semanticResponse, completionLatency = second, time.Since(ctx.StartTime)
 	}
-	decodedDiagnosticsEnd := len(ctx.ProtocolDiagnostics)
 	clientBody := responseBody
 	// Same-format Chat usually forwards upstream bytes. When codec translation
 	// changed those bytes (for example, by dropping provider decorations or the
@@ -60,9 +60,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 		if err != nil {
 			return r.invalidUpstreamResponse(ctx, "The selected model returned an incompatible response")
 		}
-		ctx.ProtocolDiagnostics = deduplicateReencodedResponseDiagnostics(
-			ctx.ProtocolDiagnostics, diagnosticsBeforeBody, decodedDiagnosticsEnd,
-		)
+		if !ctx.ResponseClientBodyReplayed {
+			appendReplyLosses(ctx, ctx.replyLosses)
+		}
 	}
 	r.settleNonStreamingUsage(ctx, semanticResponse, completionLatency)
 
@@ -93,6 +93,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	if hasBufferedWarnings {
 		setResponseBodyHeaderOverwrite(response, headers.VSRWarnings, warnings)
 	}
+	if reason := refusalFinishReason(ctx); reason != "" {
+		setResponseBodyHeaderOverwrite(response, headers.VSRFinishReason, reason)
+	}
 	if (rewriteClientBody || bodyReplaced || !bytes.Equal(finalBody, clientBody)) &&
 		response.GetResponseBody().GetResponse().GetBodyMutation() == nil {
 		setResponseBodyMutation(response, finalBody)
@@ -105,26 +108,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 func (r *OpenAIRouter) settleNonStreamingUsage(ctx *RequestContext, response *llmprotocol.Response, completionLatency time.Duration) {
 	usage := r.takeNeutralResponseUsage(ctx)
 	observeUpstreamResponse(ctx, response.Model, usage)
+	r.recordReplayUpstream(ctx, response)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
 	r.calibrateTokenEstimator(ctx, usage.promptTokens)
-}
-
-// Translation validates and renders the client wire before response policy
-// runs. The buffered path renders it again to apply response mutations; a
-// warning emitted by both renders describes one loss, not two.
-func deduplicateReencodedResponseDiagnostics(
-	diagnostics llmprotocol.Diagnostics,
-	existingStart, reencodeStart int,
-) llmprotocol.Diagnostics {
-	existing := diagnostics[existingStart:reencodeStart]
-	encoded := diagnostics[reencodeStart:]
-	kept := diagnostics[:reencodeStart]
-	for _, diagnostic := range encoded {
-		if !slices.Contains(existing, diagnostic) {
-			kept = append(kept, diagnostic)
-		}
-	}
-	return kept
 }
 
 // finalizeResponsePolicy runs the shared response-stage processing across normal and fallback paths:
@@ -142,6 +128,15 @@ func (r *OpenAIRouter) finalizeResponsePolicy(
 		r.finishNativeFallbackResponse(ctx, "policy_blocked")
 	}
 	plan.commit()
+	if plan.blocked == nil {
+		if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+			// The client gets 503 here, so the replay records 503, the body it
+			// got and a failed lifecycle instead of the success above.
+			r.failAnsweredRouterReplay(ctx, http.StatusServiceUnavailable,
+				unavailable.GetImmediateResponse().GetBody(), "response_store_unavailable")
+			return unavailable, plan.finalBody, nil
+		}
+	}
 	return plan.blocked, plan.finalBody, plan.headerOptions()
 }
 
@@ -195,7 +190,7 @@ func (r *OpenAIRouter) prepareResponsePolicy(
 	recordPrimaryOutputDigest(ctx, semanticResponse)
 	observeApprovalReviewVerdict(ctx, semanticResponse)
 	observeSessionTitle(ctx, semanticResponse)
-	ctx.ResponseGuard = r.runResponseGuard(ctx, semanticAssistantContent(semanticResponse))
+	ctx.ResponseGuard = r.runResponseGuard(ctx, semanticAssistantContent(semanticResponse), semanticAlternativeContents(semanticResponse)...)
 	logResponseGuard(ctx, ctx.ResponseGuard)
 	if refused := r.delegatedCredentialRefusal(ctx); refused != nil {
 		return &responsePolicyPlan{blocked: r.encodeImmediateResponseForClient(refused, ctx), refusal: ctx.ImmediateProtocolError}
@@ -234,7 +229,9 @@ func (r *OpenAIRouter) prepareResponsePolicy(
 		r.scheduleSemanticResponseMemoryStore(ctx, memoryResponse)
 		addResponseCostHeaders(ctx, response)
 		r.persistResponseObject(ctx)
-		r.attachRouterReplayResponse(ctx, plan.finalBody, true)
+		// A buffered turn whose store write failed records the 503 that
+		// replaces the answer. A held stream still releases its answer.
+		r.attachRouterReplayResponse(ctx, plan.finalBody, ctx.IsStreamingResponse || ctx.ResponseObjectState == nil || ctx.ResponseObjectState.PersistenceErr == nil)
 	}
 	return plan
 }
@@ -250,10 +247,8 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 	if !changed {
 		return response, originalBody
 	}
-	diagnosticsBeforeEncode := len(ctx.ProtocolDiagnostics)
 	encoded, err := r.encodeClientResponse(*semanticResponse, ctx)
 	if err != nil {
-		ctx.ProtocolDiagnostics = ctx.ProtocolDiagnostics[:diagnosticsBeforeEncode]
 		logging.ComponentErrorEvent("extproc", "neutral_response_warning_encode_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
 			"format":     ctx.SourceFormat,
@@ -261,9 +256,9 @@ func (r *OpenAIRouter) applySemanticResponseWarnings(
 		})
 		return response, originalBody
 	}
-	ctx.ProtocolDiagnostics = deduplicateReencodedResponseDiagnostics(
-		ctx.ProtocolDiagnostics, 0, diagnosticsBeforeEncode,
-	)
+	// The note has the reply rendered for a client that was to get the
+	// provider's bytes, or once more for another.
+	appendReplyLosses(ctx, ctx.replyLosses)
 	setResponseBodyMutation(response, encoded)
 	ctx.ResponseGuard.bodyNoteCodes = noteCodes
 	return response, encoded

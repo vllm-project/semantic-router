@@ -278,8 +278,8 @@ func assertTheFeedbackQuestionJudgesTheAnswer(t *testing.T, raw json.RawMessage)
 	t.Helper()
 	feedback := assertQuotes(t, "feedback", raw, map[string][]string{
 		"negative-explicit": {`"that is wrong"`, `"not what I asked"`, `"you broke the build"`},
-		"negative-implicit": {`"still fails"`, `"No, I meant the other file"`, `"Still fails with the same error"`},
-		"neutral":           {`"Fix anything that fails and make sure it prints PASS"`, `"Make it shorter"`},
+		"negative-implicit": {`"still fails"`, `"No, I meant the other file"`, `"Still fails with the same error"`, `"go through that once more"`, `"one more time"`, `"再来一次"`},
+		"neutral":           {`"Fix anything that fails and make sure it prints PASS"`, `"Make it shorter"`, `"Do the same for the other file"`},
 		"positive":          {`"Good. Continue with the tests"`},
 	})
 	if !strings.Contains(feedback.Instructions, `words such as "fails", "bug" or "broken" that describe the work to do say nothing about the answer`) {

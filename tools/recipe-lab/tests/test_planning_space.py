@@ -173,7 +173,7 @@ class PlanningSpaceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 render_handoff(doc, **ARGS, threshold=30)
         doc = parent()
-        doc["entrypoints"][0]["model_names"].append("shared")
+        doc["entrypoints"].append({**doc["entrypoints"][0], "model_names": ["shared"]})
         with self.assertRaises(ValueError):
             render_handoff(doc, **ARGS, threshold=30)
 
@@ -644,7 +644,7 @@ class GeneralTemplateTest(unittest.TestCase):
         )
         [direct] = inventory["semantic_thresholds"]
         self.assertFalse(direct["editable"])
-        self.assertIn("no editor", direct["reason"])
+        self.assertIn("observed confidence scores", direct["reason"])
         self.assertTrue(
             inventory["families"]["trigger"]["late_tool_results"]["parent_compatible"]
         )
@@ -701,7 +701,7 @@ class GeneralTemplateTest(unittest.TestCase):
             for row in space["unsupported_reasons"]
             if row["target"] == "semantic_threshold"
         )
-        self.assertIn("no editor", reason)
+        self.assertIn("signal-evidence scores", reason)
 
     def test_structural_families_enumerate_at_least_two_classes(self):
         doc = balance_like()

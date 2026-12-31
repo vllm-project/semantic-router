@@ -8,7 +8,7 @@ import (
 
 func TestRoutingViewAndScanWindowDefaultsByProvider(t *testing.T) {
 	remote := ModelDeployment{Provider: SystemOneProvider, Endpoint: "https://decisions.example.com/v1/systemone", Model: "d3"}
-	if tokens, share := remote.RoutingViewTokens(); tokens != 4096 || share != 0.25 {
+	if tokens, share := remote.RoutingViewTokens(); tokens != 1024 || share != 0.25 {
 		t.Fatalf("a systemone deployment's view: %d tokens, head %.2f", tokens, share)
 	}
 	if tokens, overlap := remote.ScanWindowTokens(); tokens != 4096 || overlap != 256 {

@@ -16,7 +16,6 @@ func TestShippedCacheExamplesRequireExactMatching(t *testing.T) {
 		cacheCount int
 	}{
 		{"../../config/config.yaml", 1},
-		{"../../config/recipes/multi-objective/config.yaml", 2},
 		{"../../config/fragments/plugin/response-cache/memory.yaml", 1},
 	} {
 		t.Run(sample.path, func(t *testing.T) {

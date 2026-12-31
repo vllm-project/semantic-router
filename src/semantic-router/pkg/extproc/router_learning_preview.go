@@ -26,6 +26,7 @@ type routerLearningPreviewSnapshot struct {
 	Experience      map[routerLearningExperienceKey]routerLearningModelExperience
 	Sessions        map[string]previewSession
 	LastModels      map[string]previewLastModel
+	WarmModels      map[string]map[string]time.Duration
 	Warmth          map[string]previewWarmth
 	ProgressWindows map[string][]sessiontelemetry.TurnOutcome
 	LookupEntries   map[string]lookuptable.Entry
@@ -120,6 +121,20 @@ func (p *routerLearningPreviewSnapshot) lastModel(key string) previewLastModel {
 	return value
 }
 
+// warmModels returns the models warm for key as the store held them at capture,
+// without touching the store.
+func (p *routerLearningPreviewSnapshot) warmModels(key string) map[string]time.Duration {
+	if p.WarmModels == nil {
+		p.WarmModels = make(map[string]map[string]time.Duration)
+	}
+	value, ok := p.WarmModels[key]
+	if !ok {
+		value = sessiontelemetry.PeekWarmModels(key, p.CapturedAt)
+		p.WarmModels[key] = value
+	}
+	return value
+}
+
 func (p *routerLearningPreviewSnapshot) warmth(model string) (float64, bool) {
 	value, ok := p.Warmth[model]
 	if !ok {
@@ -196,17 +211,11 @@ func (r *OpenAIRouter) prepareEvalRequest(input services.EvalModelSelectionInput
 	}
 	if ctx.learningPreview != nil {
 		key := routingSessionStateKey(ctx)
-		last := ctx.learningPreview.lastModel(key)
-		if last.Found {
-			ctx.PreviousModel = last.Model
-		}
-		snapshot, found := ctx.learningPreview.session(key)
-		if found {
-			if ctx.PreviousModel == "" {
-				ctx.PreviousModel = snapshot.CurrentModel
-			}
+		if snapshot, found := ctx.learningPreview.session(key); found {
+			ctx.PreviousModel = snapshot.CurrentModel
 			ctx.SessionIdleSeconds, ctx.SessionIdleKnown = snapshot.IdleFor.Seconds(), true
-		} else if last.Found {
+		} else if last := ctx.learningPreview.lastModel(key); last.Found {
+			ctx.PreviousModel = last.Model
 			ctx.SessionIdleSeconds, ctx.SessionIdleKnown = last.Idle.Seconds(), true
 		}
 	}

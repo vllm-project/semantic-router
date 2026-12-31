@@ -235,7 +235,6 @@ export function MixtureEditorBody({ editor }: { editor: MixtureEditor }) {
       {name}
     </option>
   ))
-  const builtIn = editor.choice?.bundle !== undefined
   return (
     <div className="flex flex-col gap-6">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -263,27 +262,7 @@ export function MixtureEditorBody({ editor }: { editor: MixtureEditor }) {
             value={editor.choice ? mixtureRecipeKey(editor.choice) : ''}
             onChange={(event) => editor.chooseRecipe(event.target.value)}
           >
-            {editor.catalog?.bundles.length ? (
-              <>
-                {configRecipeOptions.length ? (
-                  <optgroup label="Configured recipes">{configRecipeOptions}</optgroup>
-                ) : null}
-                {editor.catalog.bundles.map((bundle) => (
-                  <optgroup key={bundle.name} label={`Built-in · ${bundle.name}`}>
-                    {bundle.recipes.map((recipe) => (
-                      <option
-                        key={recipe.name}
-                        value={mixtureRecipeKey({ bundle: bundle.name, name: recipe.name })}
-                      >
-                        {recipe.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </>
-            ) : (
-              configRecipeOptions
-            )}
+            {configRecipeOptions}
           </NativeSelect>
         </Field>
         <Field
@@ -306,42 +285,38 @@ export function MixtureEditorBody({ editor }: { editor: MixtureEditor }) {
             }
           />
         </Field>
-        {builtIn ? null : (
-          <>
-            <Field label="Reviews go to" htmlFor={reviewId} hint="Agent approval reviews.">
-              <NativeSelect
-                id={reviewId}
-                value={editor.reviewModel}
-                onChange={(event) => editor.setReviewModel(event.target.value)}
-              >
-                <option value="">Session model</option>
-                {editor.delegateNames.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-            <Field
-              label="Memories go to"
-              htmlFor={memoryId}
-              hint="Memory extraction and consolidation."
-            >
-              <NativeSelect
-                id={memoryId}
-                value={editor.memoryModel}
-                onChange={(event) => editor.setMemoryModel(event.target.value)}
-              >
-                <option value="">Session model</option>
-                {editor.delegateNames.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-          </>
-        )}
+        <Field label="Reviews go to" htmlFor={reviewId} hint="Agent approval reviews.">
+          <NativeSelect
+            id={reviewId}
+            value={editor.reviewModel}
+            onChange={(event) => editor.setReviewModel(event.target.value)}
+          >
+            <option value="">Session model</option>
+            {editor.delegateNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+        <Field
+          label="Memories go to"
+          htmlFor={memoryId}
+          hint="Memory extraction and consolidation."
+        >
+          <NativeSelect
+            id={memoryId}
+            value={editor.memoryModel}
+            onChange={(event) => editor.setMemoryModel(event.target.value)}
+          >
+            <option value="">Session model</option>
+            {editor.delegateNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
       </div>
 
       <section className="flex flex-col gap-2.5">
@@ -362,16 +337,10 @@ export function MixtureEditorBody({ editor }: { editor: MixtureEditor }) {
       </section>
 
       <section className="flex flex-col gap-2">
-        <SectionLabel>{builtIn ? 'Publishes to config.yaml' : 'Adds to config.yaml'}</SectionLabel>
+        <SectionLabel>Adds to config.yaml</SectionLabel>
         <div className="overflow-hidden rounded-lg border border-border bg-surface-sunken/60">
           <CodeView code={entrypointPreview(editor)} language="yaml" />
         </div>
-        {builtIn ? (
-          <p className="text-xs text-muted-foreground">
-            The installed vllm-sr package composes the recipe with your model assignments when you
-            create the model.
-          </p>
-        ) : null}
       </section>
     </div>
   )

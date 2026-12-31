@@ -12,7 +12,7 @@ translation:
 
 Semantic Router 可以在 CPU 上运行，同时由 vLLM 在 AMD Instinct GPU 上服务所选模型。本指南先启动一个 ROCm 后端，直接验证它，然后再将其连接到本地 Router 栈。若还需要在 AMD 上运行 Vela 路由模型，使用下文的 [Vela AMD 配方](#run-vela-routing-models-on-amd)。
 
-该示例用一个 checkpoint 对应多个已服务模型别名，以便维护中的 `balance` 配方可以演练其路由通道。这对功能评估有用，但并不会把一个 checkpoint 变成多个模型。在生产环境中，将每个逻辑 provider 绑定到具备配方所声明能力、容量和运行成本的后端。
+该示例用一个 checkpoint 对应多个已服务模型别名，以便路由配方可以演练它的各个等级。这对功能评估有用，但并不会把一个 checkpoint 变成多个模型。在生产环境中，将每个逻辑 provider 绑定到具备配方所声明能力、容量和运行成本的后端。
 
 ## 前置条件
 
@@ -128,18 +128,15 @@ vllm-sr serve --platform cpu
 
 然后打开 `http://localhost:8700` 的控制面板，以 vLLM 为提供方、填入 served model name 和地址 `vllm:8000` 接入模型，并激活生成的配置。
 
-若要评估维护中的 balance 配方，请将其下载到当前工作区，而不是依赖仓库相对路径：
+若要在 AMD 上评估路由配方，请写出它在 ROCm 上使用 GPU 决策模型的配置，把它的模型绑定到你的后端，然后运行：
 
 ```bash
-curl --fail --location \
-  --output balance.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml
-
-vllm-sr config validate --config balance.yaml
-vllm-sr serve --config balance.yaml
+vllm-sr recipe export software-engineering --platform rocm --output config.yaml
+vllm-sr config validate --config config.yaml
+vllm-sr serve --platform rocm --config config.yaml
 ```
 
-balance 配方期望示例后端暴露的五个别名。阅读其 [Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/README.md)，了解预期用途、路由行为、数据处理和限制。在替换别名、阈值、价格或 provider 角色之前，先分叉配置。
+导出的文件指名的是推荐风格中的模型；运行之前，请把它绑定的模型改成你的后端所服务的名字。也可以用 `vllm-sr serve --recipe software-engineering --platform rocm` 启动配方，在 Dashboard 的配方设置中接入你的后端。阅读它的 [Model Card](https://github.com/vllm-project/semantic-router/blob/main/recipes/routing/software-engineering/README.md)，了解预期用途、路由行为和限制。
 
 ## 验证已路由路径
 
@@ -161,13 +158,12 @@ curl --fail --include http://127.0.0.1:8899/v1/chat/completions \
 
 Router 自身的模型（决策模型和嵌入模型）运行在[模型运行时](model-runtime/get-started/overview.md)中。在 AMD Instinct MI300X 和 MI325X GPU 上，运行时通过 ROCm 版 PyTorch 执行这些模型，该路径已经验证。`--platform rocm` 选择 AMD 镜像，其中包含运行时和经过验证的软件栈（ROCm 7.2 版 PyTorch 2.12、FLA 0.5.2，以及为 ROCm 构建的 `causal-conv1d` 1.7.0），并把 GPU 传给 Router。每个模型加载时都会用在该栈上核验过的参考答案自检；见[选择模型](model-runtime/get-started/choose-a-model.md#hardware)。
 
-[Vela AMD 模型卡片](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)及完整配置把决策模型和 embedding 模型放在 `rocm:0` 上。连接已有的 OpenAI 兼容后端，使用 `--served-model-name vela-default`。配置预期地址是 `http://vllm:8000`：将后端接入 `vllm-sr-network` 并设置网络别名 `vllm`，或修改 endpoint。先用这个名称验证直连请求。为 Router 和生成后端保留足够内存与算力；选择 Router GPU 时使用 `VLLM_SR_AMD_ROUTER_VISIBLE_DEVICES`，deployment 中索引 `0` 指向可见 GPU。
+以 `--platform rocm` 导出或运行的路由配方会把决策模型放在 `rocm:0` 上，即配方的 GPU 默认决策模型。把它的模型绑定到已有的 OpenAI 兼容后端，例如接入 `vllm-sr-network`、网络别名为 `vllm`、地址为 `http://vllm:8000` 的后端；路由之前先逐个验证直连请求。为 Router 和生成后端保留足够内存与算力；选择 Router GPU 时使用 `VLLM_SR_AMD_ROUTER_VISIBLE_DEVICES`，deployment 中索引 `0` 指向可见 GPU。v0.5 的 [Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/vela-amd/README.md)也以同样方式把 Vela 决策模型和 embedding 模型放在 GPU 上。
 
 ```bash
-curl --fail --location --output vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
-vllm-sr config validate --config vela-amd.yaml
-vllm-sr serve --platform rocm --config vela-amd.yaml
+vllm-sr recipe export software-engineering --platform rocm --output config.yaml
+vllm-sr config validate --config config.yaml
+vllm-sr serve --platform rocm --config config.yaml
 ```
 
 平台标志选择镜像和设备访问；每个 deployment 的 `device` 决定其模型在哪里运行，显式的 CPU 选择仍然保留。首次启动会下载模型；CLI 默认等待 1,800 秒，可用 `--startup-timeout SECONDS` 设置更长的有界等待。超时后所属容器仍保留，可继续查看日志与就绪状态。
@@ -178,11 +174,11 @@ vllm-sr serve --platform rocm --config vela-amd.yaml
 curl --fail http://localhost:8080/ready
 curl --fail 'http://localhost:8080/api/v1/routing/preview?trace=true' \
   -H 'Content-Type: application/json' \
-  -d '{"model":"vela-auto","text":"Debug this Python program and fix its error."}' \
+  -d '{"model":"vllm-sr/software-engineering","text":"Debug this Python program and fix its error."}' \
   | jq '{decision_result, signal_confidences, signal_values, signal_errors, metrics, eval_trace}'
 ```
 
-Preview 不执行检索或生成。按配方和 [RAG 源](../tutorials/plugin/context.md#rag-sources)指南将文档入库，再使用 `vela-auto` 发送真实聊天请求验证 RAG。
+Preview 不执行检索或生成。按 [RAG 源](../tutorials/plugin/context.md#rag-sources)指南将文档入库，再使用配方的模型名发送真实聊天请求验证 RAG。
 
 ### 更长的输入 {#longer-inputs}
 

@@ -112,6 +112,10 @@ func BlockRequestField(request *Request, field string) (bool, error) {
 		changed := request.PromptCacheKey != ""
 		request.PromptCacheKey = ""
 		return changed, nil
+	case "prompt_cache_retention":
+		changed := request.PromptCacheRetention != ""
+		request.PromptCacheRetention = ""
+		return changed, nil
 	case "top_k":
 		changed := request.Sampling.TopK != nil
 		request.Sampling.TopK = nil
@@ -139,6 +143,18 @@ func BlockRequestField(request *Request, field string) (bool, error) {
 	case "metadata":
 		changed := len(request.Metadata) > 0
 		request.Metadata = nil
+		return changed, nil
+	case "user":
+		changed := request.EndUserID != ""
+		request.EndUserID = ""
+		return changed, nil
+	case "verbosity":
+		changed := request.TextVerbosity != ""
+		request.TextVerbosity = ""
+		return changed, nil
+	case "chat_template_kwargs":
+		changed := len(request.ChatTemplateKwargs) > 0
+		request.ChatTemplateKwargs = nil
 		return changed, nil
 	case "store":
 		changed := request.Store != nil

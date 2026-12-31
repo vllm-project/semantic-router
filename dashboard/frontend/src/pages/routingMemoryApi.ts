@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import type { FleetView, SessionListResponse, SessionView } from './routingMemoryTypes'
+import type { SessionWindow } from './sessionWindows'
 
 export const ROUTING_MEMORY_API = '/api/router/api/v1/observability/routing-memory'
 
@@ -24,10 +25,13 @@ export interface SessionFilters {
   minTurns?: number
   limit?: number
   cursor?: string
+  /** Only sessions with records in this window; the Router keeps one refreshed scan per window. */
+  since?: SessionWindow
 }
 
 export function sessionsUrl(filters: SessionFilters = {}): string {
   const query = new URLSearchParams()
+  if (filters.since) query.set('since', filters.since)
   if (filters.harness) query.set('harness', filters.harness)
   if (filters.minTurns && filters.minTurns > 1) query.set('min_turns', String(filters.minTurns))
   query.set('sort', 'last_at')
@@ -36,12 +40,36 @@ export function sessionsUrl(filters: SessionFilters = {}): string {
   return `${ROUTING_MEMORY_API}/sessions?${query.toString()}`
 }
 
-export function sessionUrl(sessionRef: string): string {
-  return `${ROUTING_MEMORY_API}/sessions/${encodeURIComponent(sessionRef)}`
+/** One session with all of its turns; the Router finds it among the window's sessions. */
+export function sessionUrl(sessionRef: string, since?: SessionWindow): string {
+  const path = `${ROUTING_MEMORY_API}/sessions/${encodeURIComponent(sessionRef)}`
+  return since ? `${path}?${new URLSearchParams({ since })}` : path
 }
 
-export function fleetUrl(groupBy: 'harness' | 'recipe' = 'harness'): string {
-  return `${ROUTING_MEMORY_API}/fleet?group_by=${groupBy}`
+export function fleetUrl(groupBy: 'harness' | 'recipe' = 'harness', since?: SessionWindow): string {
+  const query = new URLSearchParams({ group_by: groupBy })
+  if (since) query.set('since', since)
+  return `${ROUTING_MEMORY_API}/fleet?${query.toString()}`
+}
+
+// A window's first read answers 503 while the Router's first scan of it runs,
+// which can take as long as the Replay read timeout.
+const WARMING_RETRY_MS = 3_000
+const WARMING_RETRIES = 10
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason)
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        reject(signal.reason)
+      },
+      { once: true },
+    )
+  })
 }
 
 export async function fetchRoutingMemory<T>(
@@ -49,9 +77,15 @@ export async function fetchRoutingMemory<T>(
   label: string,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(url, { signal, headers: { Accept: 'application/json' } })
-  if (!response.ok) throw new RoutingMemoryError(label, response.status, response.statusText)
-  return (await response.json()) as T
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch(url, { signal, headers: { Accept: 'application/json' } })
+    if (response.status === 503 && attempt < WARMING_RETRIES) {
+      await wait(WARMING_RETRY_MS, signal)
+      continue
+    }
+    if (!response.ok) throw new RoutingMemoryError(label, response.status, response.statusText)
+    return (await response.json()) as T
+  }
 }
 
 export interface Resource<T> {

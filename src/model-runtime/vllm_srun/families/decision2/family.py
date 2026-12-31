@@ -46,6 +46,7 @@ from . import package as pkg
 from .answers import apply_score_bias, product_answer
 
 GOLDEN_QUESTIONS = golden_questions("Anything else")
+LENGTH_CUT_TOKENS = 2048
 
 
 class Decision2Family(ModelFamily):
@@ -253,6 +254,9 @@ class Decision2Model(DecisionModel[RenderedItem, list[float] | None]):
     # docs/records/rocm-mi325x-batching.md: shared-context trees answer as the
     # released share_context switch, with no accuracy loss on any panel.
     shared_context_default = True
+    # The padded tokens a merged forward holds before rows of a shorter length
+    # class start their own (docs/records/rocm-mi300x-length-cut.md).
+    length_cut_tokens = LENGTH_CUT_TOKENS
 
     def __init__(
         self,

@@ -118,6 +118,16 @@ func fusionAlgorithmToFields(f *config.FusionAlgorithmConfig, fields map[string]
 	if f.IncludeIntermediateResponses != nil {
 		fields["include_intermediate_responses"] = BoolValue{V: *f.IncludeIntermediateResponses}
 	}
+	if len(f.AnalysisOverrides) > 0 {
+		if value, ok := encodedListValue(f.AnalysisOverrides); ok {
+			fields["analysis_overrides"] = value
+		}
+	}
+	if f.Grounding != nil {
+		grounding := map[string]Value{}
+		mergeEncodedFields(*f.Grounding, grounding)
+		fields["grounding"] = ObjectValue{Fields: grounding}
+	}
 }
 
 func workflowsAlgorithmToFields(w *config.WorkflowsAlgorithmConfig, fields map[string]Value) {

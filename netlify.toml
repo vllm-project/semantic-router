@@ -1,5 +1,7 @@
-# Production stays on Netlify's Git integration. PR previews are requested with
-# /netlify and uploaded by .github/workflows/netlify-preview.yml.
+# .github/workflows/netlify-publish.yml builds production main twice a day, or on request,
+# through the site's build hook. The ignore rule skips every push, because Netlify bills each
+# production deploy; it doesn't hold back a build that a hook asks for.
+# PR previews are requested with /netlify and uploaded by .github/workflows/netlify-preview.yml.
 # Also disable automatic Deploy Previews and branch deploys in the Netlify UI;
 # that prevents queueing builds even for PRs that predate this file.
 #
@@ -7,10 +9,13 @@
 # preview workflow: make docs-build provisions its own Python venv, so the build
 # does not depend on the build image's ambient interpreter (#5222).
 [build]
-  ignore = 'if [ "$CONTEXT" = "production" ] && [ "$BRANCH" = "main" ]; then exit 1; else exit 0; fi'
+  ignore = "exit 0"
   command = "make docs-build"
   publish = "website/build"
+  edge_functions = "website/netlify/edge-functions"
 
 [build.environment]
   NODE_VERSION = "22"
   PYTHON_VERSION = "3.12"
+  # Building both locales outgrew Node's default heap, about 2 GB on Netlify's 8 GB build image.
+  NODE_OPTIONS = "--max-old-space-size=6144"

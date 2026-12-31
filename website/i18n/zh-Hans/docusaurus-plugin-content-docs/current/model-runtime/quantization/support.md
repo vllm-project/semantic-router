@@ -48,7 +48,7 @@ Decision 3.0 在 GPU 上以 BF16 保存其权重，因此不支持 BF16 的 GPU 
 
 | 家族 | 量化包 | 说明 |
 | --- | --- | --- |
-| [Decision 3.0](../supported-models/decision-3/overview.md) | 是：compressed-tensors 格式的 FP8、int4（GPTQ、AWQ）和 NVFP4 | 该家族的每个规格都能加载它们；`vllm-sr/d3` 有已发布的包 |
+| [Decision 3.0](../supported-models/decision-3/overview.md) | 是：compressed-tensors 格式的 FP8、int4（GPTQ、AWQ）和 NVFP4 | 该家族的每个规格都能加载它们；已发布的包见下文 |
 | [Vela 3.0](../supported-models/vela-3/overview.md) | 否 | 较大的规格运行一个固定的 BF16 Decision 3.0 包加适配器 |
 | [Decision 2.0](../supported-models/decision-2/overview.md)、[Decision 1.0](../supported-models/decision-1/overview.md) | 否 | 以其发布时的精度运行 |
 | [Vela 2.0](../supported-models/vela-2/overview.md) | 否 | Vela 2.0 0.3B 在 x86 CPU 上运行预先打包的 FP32 副本 |
@@ -62,6 +62,14 @@ Decision 3.0 在 GPU 上以 BF16 保存其权重，因此不支持 BF16 的 GPU 
 | [`vllm-sr/d3-W4A16-AWQ`](https://huggingface.co/vllm-sr/d3-W4A16-AWQ) | int4，AWQ（非对称，每组 128） | `39ffacd3644dad729b6885ac986e740e8db7e22d` |
 | [`vllm-sr/d3-NVFP4`](https://huggingface.co/vllm-sr/d3-NVFP4) | NVFP4 | `07fa5a04859155eb99a034e2e424d423dd50ce1d` |
 | [`vllm-sr/d3-NVFP4-AWQ`](https://huggingface.co/vllm-sr/d3-NVFP4-AWQ) | 带 AWQ 平滑的 NVFP4 | `27dbfdc48957f9cbc3b83ac49a58d3434451a0a9` |
+
+`vllm-sr/d3.1-nano`（2.21B）的已发布量化包：
+
+| 包 | 格式 | 修订版本 |
+| --- | --- | --- |
+| [`vllm-sr/d3.1-nano-INT4`](https://huggingface.co/vllm-sr/d3.1-nano-INT4) | int4，AWQ + GPTQ（非对称，每组 32） | `5cf3f1bd463d0ff9f2375ae1a3e74022900054b4` |
+
+在 AMD Instinct MI300X 上，运行时的峰值显存从 BF16 的 7.13 GB 降至 INT4 的 5.28 GB。INT4 包处理记录中的请求耗时更长。延迟和答案一致率详见 [d3.1-nano INT4 测试记录](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/d3.1-nano-int4.md)。
 
 :::note
 这些包不是内置的，因此没有记录的参考答案：它们的自检报告 `unverified`。每个包的标识会依据其自己的 `MODEL_MANIFEST.json` 进行检查。

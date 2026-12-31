@@ -409,7 +409,8 @@ func TestSwitchGateVerdictHardConstraintShortCircuits(t *testing.T) {
 		},
 	}
 	learningCtx := &selection.SelectionContext{
-		AgenticSession: &selection.AgenticSessionContext{ActiveToolLoop: true},
+		CandidateModels: []config.ModelRef{{Model: "model-a"}, {Model: "model-b"}},
+		AgenticSession:  &selection.AgenticSessionContext{ActiveToolLoop: true, PreviousModel: "model-a"},
 	}
 
 	decision, _, ran := router.switchGateVerdict(
@@ -421,6 +422,12 @@ func TestSwitchGateVerdictHardConstraintShortCircuits(t *testing.T) {
 	// Evidence is sufficient, but the tool loop is authoritative.
 	if !decision.Suppressed() || decision.Reason != selection.GateReasonHardConstraint {
 		t.Fatalf("hard lock must win over sufficient evidence: %+v", decision)
+	}
+
+	// A loop whose model is not a candidate any more is locked to none.
+	learningCtx.CandidateModels = learningCtx.CandidateModels[1:]
+	if decision, _, _ = router.switchGateVerdict(cfg, ctx, learningCtx, "model-a", "model-b", false); decision.Reason == selection.GateReasonHardConstraint {
+		t.Fatalf("a loop without its model is still locked: %+v", decision)
 	}
 }
 

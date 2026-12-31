@@ -3,6 +3,7 @@ package routerruntime
 import (
 	"crypto/rand"
 	"sync"
+	"sync/atomic"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
@@ -38,6 +39,7 @@ type MemoryStatus struct {
 type Registry struct {
 	modelPool              *binding.Pool
 	configPublicationMu    sync.Mutex
+	parsedConfig           parsedConfigSlot
 	mu                     sync.RWMutex
 	config                 *config.RouterConfig
 	classificationService  *services.ClassificationService
@@ -53,6 +55,8 @@ type Registry struct {
 	compressionRecovery    contextcompression.RecoveryStore
 	plugins                pluginruntime.Capabilities
 	nativeRouter           systemone.Router
+	responseStoreReady     func() bool
+	responseStoreSeen      atomic.Bool
 	configActivation       ConfigActivation
 	configRejection        *ConfigActivation
 	configSnapshot         *configsnapshot.Snapshot
@@ -92,6 +96,9 @@ type RouterRuntimeSnapshot struct {
 	CompressionRecovery   contextcompression.RecoveryStore
 	Plugins               pluginruntime.Capabilities
 	NativeRouter          systemone.Router
+	// ResponseStoreReady reports whether the Responses API store has connected;
+	// nil when the generation serves no Redis-backed store.
+	ResponseStoreReady func() bool
 }
 
 func (r *Registry) ContextCompression() (
@@ -524,8 +531,29 @@ func (r *Registry) PublishRouterRuntimeSnapshot(snapshot RouterRuntimeSnapshot) 
 	r.compressionRecovery = snapshot.CompressionRecovery
 	r.plugins = snapshot.Plugins
 	r.nativeRouter = snapshot.NativeRouter
+	r.responseStoreReady = snapshot.ResponseStoreReady
 	r.mu.Unlock()
 	r.notifyConfig(snapshot.Config)
+}
+
+// ResponseStoreReady reports whether the Responses API store lets the Router
+// take traffic. A starting Router waits until its store has answered, so a
+// rollout with a wrong address stops. After that it stays ready: a reload opens
+// the store again, and a store that is away then would take every Router out of
+// service at once, while most requests need no store. A generation without such
+// a store is always ready.
+func (r *Registry) ResponseStoreReady() bool {
+	if r == nil || r.responseStoreSeen.Load() {
+		return true
+	}
+	r.mu.RLock()
+	ready := r.responseStoreReady
+	r.mu.RUnlock()
+	if ready != nil && !ready() {
+		return false
+	}
+	r.responseStoreSeen.Store(true)
+	return true
 }
 
 func (r *Registry) RefreshRuntimeConfig(newCfg *config.RouterConfig) {

@@ -354,11 +354,14 @@ type ResponseAPIRedisConfig struct {
 	DialTimeout      int      `yaml:"dial_timeout,omitempty" json:"dial_timeout,omitempty"`
 	ReadTimeout      int      `yaml:"read_timeout,omitempty" json:"read_timeout,omitempty"`
 	WriteTimeout     int      `yaml:"write_timeout,omitempty" json:"write_timeout,omitempty"`
-	TLSEnabled       bool     `yaml:"tls_enabled,omitempty" json:"tls_enabled,omitempty"`
-	TLSCertPath      string   `yaml:"tls_cert_path,omitempty" json:"tls_cert_path,omitempty"`
-	TLSKeyPath       string   `yaml:"tls_key_path,omitempty" json:"tls_key_path,omitempty"`
-	TLSCAPath        string   `yaml:"tls_ca_path,omitempty" json:"tls_ca_path,omitempty"`
-	ConfigPath       string   `yaml:"config_path,omitempty" json:"config_path,omitempty"`
+	// FailoverBudget bounds, in seconds, how long one store operation waits
+	// out a failover (a Sentinel promotion, NOREPLICAS); 0 keeps 10 s.
+	FailoverBudget int    `yaml:"failover_budget,omitempty" json:"failover_budget,omitempty"`
+	TLSEnabled     bool   `yaml:"tls_enabled,omitempty" json:"tls_enabled,omitempty"`
+	TLSCertPath    string `yaml:"tls_cert_path,omitempty" json:"tls_cert_path,omitempty"`
+	TLSKeyPath     string `yaml:"tls_key_path,omitempty" json:"tls_key_path,omitempty"`
+	TLSCAPath      string `yaml:"tls_ca_path,omitempty" json:"tls_ca_path,omitempty"`
+	ConfigPath     string `yaml:"config_path,omitempty" json:"config_path,omitempty"`
 }
 
 // RouterReplayConfig says where routing-decision replay records are stored.

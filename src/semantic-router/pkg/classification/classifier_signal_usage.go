@@ -44,7 +44,7 @@ func (c *Classifier) markSessionPolicyQuestions(usedSignals map[string]bool) {
 	if !policy.Enabled {
 		return
 	}
-	for _, name := range []string{policy.Continuity, policy.Feedback, policy.Role, policy.Pace, policy.Complexity} {
+	for _, name := range []string{policy.Continuity, policy.Feedback, policy.Role, policy.Pace, policy.Complexity, policy.TaskType} {
 		if name == "" {
 			continue
 		}
@@ -54,7 +54,7 @@ func (c *Classifier) markSessionPolicyQuestions(usedSignals map[string]bool) {
 			}
 		}
 	}
-	for _, name := range []string{policy.AnotherApproach, policy.SatisfiedCue, policy.SideCue, policy.BackCue, policy.WrongCue, policy.FasterCue, policy.DeeperCue} {
+	for _, name := range []string{policy.AnotherApproach, policy.SatisfiedCue, policy.SideCue, policy.BackCue, policy.WrongCue, policy.ReaskCue, policy.FasterCue, policy.DeeperCue} {
 		if name == "" {
 			continue
 		}
@@ -126,6 +126,22 @@ func (c *Classifier) toolResultGuards(used map[string]bool) map[string]bool {
 		}
 	}
 	return guards
+}
+
+// ResponseGuardSignals are the request-stage signals the response guard among
+// plugins reads once the model has answered, by "type:name". alone is false
+// when one of them takes the profile's other signals or the request's identity
+// to read: a projection, a member of a partition or an authz role.
+func (c *Classifier) ResponseGuardSignals(plugins []config.DecisionPlugin) (signals map[string]bool, alone bool) {
+	signals = make(map[string]bool)
+	for _, condition := range c.Config.ResponseGuardRequestConditions(plugins) {
+		c.analyzeRuleCombination(condition, signals)
+	}
+	read := len(signals)
+	c.expandTransitiveSignalDependencies(signals)
+	alone = len(signals) == read &&
+		!isSignalTypeUsed(signals, config.SignalTypeProjection) && !isSignalTypeUsed(signals, config.SignalTypeAuthz)
+	return signals, alone
 }
 
 // signalsReadByValue are the signals, by "type:name", that a condition reads

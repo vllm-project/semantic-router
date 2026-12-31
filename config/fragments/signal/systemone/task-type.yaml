@@ -1,0 +1,27 @@
+recipes:
+  - name: default
+    signals:
+      systemone:
+        # The kind of work an instruction asks for, on the text state every
+        # instruction rule reads, so the decision model answers it in the same
+        # call. Protection's session policy records its answer over the four
+        # options. Code is work on code: a question about programming that
+        # needs no code written, changed or read is knowledge, and prose about
+        # code, such as a README, is writing. A continuation has the type of
+        # the work it continues. The options quote their cues and
+        # counter-examples.
+        - name: task_type
+          description: What kind of work the instruction asks for, code, knowledge, writing or other; a question about programming that needs no code is knowledge.
+          question:
+            type: choice
+            instructions: What kind of work does the current instruction ask the assistant to do? Code means writing, changing, fixing, reviewing, testing, running or explaining code, a script, a query, a configuration or a command. A question answered from facts or reasoning is knowledge, even about programming, when it needs no code written, changed or read. Composing or editing prose is writing. A continuation, such as "go on" or "yes, do that", has the type of the work it continues. Read the previous instruction and answer, when there are any, only to understand the current instruction.
+            choices:
+              - key: code
+                description: 'work on code: writing, changing, fixing, reviewing, testing, running or explaining code, a script, a SQL query, a regular expression, a configuration file or a shell command, such as "implement a function that ...", "fix this failing test", "why does this stack trace happen?", "add a unit test", "refactor this module" or "write a bash one-liner"; a question about a programming concept that needs no code, such as "what is a mutex?", is knowledge'
+              - key: knowledge
+                description: 'a question answered from facts or reasoning, with nothing to write but the answer: a definition, an explanation, a comparison, a calculation, or a question of science, mathematics, history, law or medicine, such as "explain how TCP congestion control works", "what is the difference between a process and a thread?", "which of these options is correct?" or "solve for x"; asking for code to be written, fixed or explained is code, and asking for a text to be written is writing'
+              - key: writing
+                description: 'composing or editing prose for a reader: an email, a letter, an essay, a story, a post, documentation, a summary, a rewrite or a translation, such as "draft a reply to this email", "summarize this report", "make this paragraph more formal", "write the README" or "translate this into French"; comments and docstrings inside code are code'
+              - key: other
+                description: 'none of the above: a greeting, thanks, small talk, a question about the assistant itself, or a request that is not code, knowledge or writing, such as planning a schedule or playing a role'
+          input: {history_turns: 1, render: text, max_state_bytes: 8000}

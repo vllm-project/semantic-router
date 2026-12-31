@@ -11,9 +11,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// failoverBudget bounds how long one store operation waits for a primary,
-// never past the request's deadline: a Sentinel failover leaves no writable
-// primary for the down timeout plus about a second.
+// failoverBudget is how long one store operation waits for a primary unless
+// the store's failover_budget says otherwise, never past the request's
+// deadline: a Sentinel failover leaves no writable primary for the down timeout
+// plus the promotion, and min-replicas-to-write until a replica attaches.
 var failoverBudget = 10 * time.Second
 
 const (
@@ -24,14 +25,15 @@ const (
 // rideFailover runs op until it succeeds, fails for a reason a failover does
 // not explain, or the budget or ctx runs out. An op that is not idempotent
 // retries only errors where Redis never applied the command.
-func rideFailover(ctx context.Context, idempotent bool, op func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, failoverBudget)
+func rideFailover(ctx context.Context, budget time.Duration, idempotent bool, op func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	backoff := failoverFirstBackoff
 	for ctx.Err() == nil {
 		err := op(ctx)
-		if err == nil || !transientRedisError(err, idempotent) || time.Until(deadline) <= backoff {
+		retry := err != nil && (transientRedisError(err, idempotent) || innerTimeout(ctx, err, idempotent))
+		if !retry || time.Until(deadline) <= backoff {
 			return err
 		}
 		select {
@@ -44,9 +46,19 @@ func rideFailover(ctx context.Context, idempotent bool, op func(context.Context)
 	return ctx.Err()
 }
 
+// innerTimeout reports a timeout of an idempotent op that rideFailover's own
+// context didn't cause: go-redis returns a plain context.DeadlineExceeded when
+// a dial, the Sentinel lookup inside it, or a socket runs into its own timeout,
+// as against a node a failover just took away.
+func innerTimeout(ctx context.Context, err error, idempotent bool) bool {
+	return idempotent && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
+}
+
 // transientRedisError reports an error a failover causes: a dial that failed
 // (the command never reached Redis), or a node that refused the command while
-// demoted or starting. For an idempotent op, any connection error.
+// demoted, starting, or waiting for replicas (min-replicas-to-write, as a new
+// primary does until its replicas attach). For an idempotent op, any
+// connection error.
 func transientRedisError(err error, idempotent bool) bool {
 	// A dial or socket timeout also matches context.DeadlineExceeded; the
 	// caller's own deadline and cancellation are rideFailover's ctx checks.
@@ -61,7 +73,8 @@ func transientRedisError(err error, idempotent bool) bool {
 	var redisErr redis.Error
 	if errors.As(err, &redisErr) {
 		msg := redisErr.Error()
-		return strings.HasPrefix(msg, "READONLY") || strings.HasPrefix(msg, "LOADING") || strings.HasPrefix(msg, "MASTERDOWN")
+		return strings.HasPrefix(msg, "READONLY") || strings.HasPrefix(msg, "LOADING") || strings.HasPrefix(msg, "MASTERDOWN") ||
+			strings.HasPrefix(msg, "NOREPLICAS")
 	}
 	if isNetOp && opErr.Op == "dial" {
 		return true

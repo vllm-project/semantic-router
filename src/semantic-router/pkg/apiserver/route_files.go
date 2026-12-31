@@ -166,7 +166,7 @@ func (s *ClassificationAPIServer) handleUploadFile(w http.ResponseWriter, r *htt
 		return
 	}
 
-	record, err := fileStore.SaveFromReader(header.Filename, file, purpose)
+	record, err := fileStore.SaveFromReaderContext(r.Context(), header.Filename, file, purpose)
 	if err != nil {
 		s.writeErrorResponse(w, http.StatusInternalServerError, "SAVE_ERROR", "failed to save file")
 		return
@@ -246,7 +246,7 @@ func (s *ClassificationAPIServer) handleDeleteFile(w http.ResponseWriter, r *htt
 	if pipeline := s.currentVectorStorePipeline(); pipeline != nil {
 		err = pipeline.DeleteFile(r.Context(), id)
 	} else {
-		err = fileStore.Delete(id)
+		err = fileStore.DeleteContext(r.Context(), id)
 	}
 	if err != nil {
 		logging.Errorf("Deleting file %s failed: %v", id, err)

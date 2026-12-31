@@ -74,6 +74,7 @@ type EngineArgs struct {
 	BatchWindowMS       float64
 	Dtype               string
 	EnableSharedContext bool
+	BatchInvariant      bool
 }
 
 // HeadCard is one classify head: its kind (sequence, scores or token), label
@@ -193,6 +194,7 @@ func decodeCard(card api.ModelCard) ModelCard {
 		decoded.EngineArgs = EngineArgs{
 			MaxNumSeqs: args.MaxNumSeqs, MaxNumBatchedTokens: args.MaxNumBatchedTokens, BatchWindowMS: args.BatchWindowMs,
 			Dtype: string(args.Dtype), EnableSharedContext: args.EnableSharedContext,
+			BatchInvariant: deref(args.BatchInvariant),
 		}
 	}
 	if card.Limits != nil {

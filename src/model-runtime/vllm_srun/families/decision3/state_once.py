@@ -107,7 +107,8 @@ class StateOnceModel(Decision3Model):
         images = len(media.images) if media else 0
         videos = len(media.videos) if media else 0
         read, errors = self._read(questions)
-        head = prompt.state_block(state, images, videos, self._header(read, media))
+        header = self._header(read, media)
+        head = prompt.state_block(state, images, videos, header)
         rendered = [
             (
                 question_id,
@@ -133,6 +134,7 @@ class StateOnceModel(Decision3Model):
         state_ids: list[int] = []
         opening: list[int] = []
         if state_read is not None:
+            self._cache_state_encoding(state, header, images, videos, state_read)
             split = prompt.state_tokens(state_read.offsets, head)
             state_ids = list(state_read.ids[:split])
             # The blank line after the state (with any token that merged into it) opens each question block.
@@ -418,6 +420,14 @@ class StateOnceModel(Decision3Model):
                 # Each state once (the request's, spread over its questions' costs, and every window's), then
                 # each question block (a window moment's cost is its block alone).
                 input_tokens=sum(item.cost or 0 for item in items) + window_tokens,
+                # As in ``_plan``: a state or a block that does not fit is that question's error, never a clip.
+                complete_inputs=frozenset(
+                    key
+                    for key, question in questions.items()
+                    if isinstance(question, dict)
+                    and question.get("require_full_input") is True
+                    and key not in errors
+                ),
             ),
             own,
             unread=shared is None and not accepted,

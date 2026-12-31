@@ -296,13 +296,14 @@ func setCoreEnums(root *jsonschema.Schema) {
 		}
 		apis.PropertyNames = &jsonschema.Schema{Enum: names}
 	}
-	setDefinitionPropertyEnum(root, "CanonicalRouterGlobal", "config_source", []string{
-		string(routerconfig.ConfigSourceFile),
-		string(routerconfig.ConfigSourceKubernetes),
-	})
+	setDefinitionPropertyEnum(root, "CanonicalRouterGlobal", "config_source", routerconfig.SupportedConfigSources())
 	setDefinitionPropertyItemsEnum(root, "CanonicalRouterGlobal", "allow_lossy_translation", llmprotocol.OptInLossyFields())
 	setDefinitionPropertyItemsEnum(root, "CanonicalEntrypoint", "allow_lossy_translation", llmprotocol.OptInLossyFields())
 	setDefinitionPropertyItemsEnum(root, "CanonicalProviderModel", "unsupported_capabilities", llmprotocol.UnsupportedCapabilityNames())
+	setDefinitionPropertyItemsEnum(root, "CanonicalProviderModel", "reasoning_efforts", llmprotocol.ReasoningEfforts())
+	setDefinitionPropertyItemsEnum(root, "CanonicalProviderModel", "sealed_reasoning", routerconfig.SealedReasoningClients())
+	setDefinitionPropertyEnum(root, "CanonicalProviderModel", "reasoning_history", llmprotocol.ReasoningHistories())
+	setDefinitionPropertyEnum(root, "CanonicalProviderModel", "system_messages", llmprotocol.SystemMessagesValues())
 	setDefinitionPropertyEnum(root, "RouterHeadersConfig", "debug", routerconfig.SupportedDebugHeadersModes())
 	setDefinitionPropertyEnum(root, "AlgorithmConfig", "type", routerconfig.SupportedDecisionAlgorithmTypes())
 	setDefinitionPropertyEnum(root, "CandidateRequirements", "capabilities", []string{routerconfig.CandidateCapabilitiesDeclared})

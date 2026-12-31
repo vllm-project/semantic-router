@@ -33,6 +33,7 @@ from .accel.autotune import KernelChoices, freeze_autotune
 from .accel.cpu import cap_threads
 from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
 from .errors import (
+    DependencyError,
     PackageError,
     RuntimeServiceError,
     UnsupportedArgumentError,
@@ -40,7 +41,15 @@ from .errors import (
     VerificationError,
     with_reason,
 )
-from .placement import Placement, check_device, device_kind, lm_head_parameters, place
+from .heads.task import answers_alike
+from .placement import (
+    Placement,
+    check_device,
+    device_kind,
+    lands_on_cpu,
+    lm_head_parameters,
+    place,
+)
 from .plugins import registry
 from .plugins.base import (
     DEADLINE,
@@ -69,6 +78,7 @@ from .scheduler.scheduler import STOP_SECONDS, Forward, Scheduler, SchedulerLimi
 from .supervision.metrics import RuntimeMetrics
 from .supervision.readiness import STATES, Health, golden_check
 from .systemone import IMPLICIT_ROLES, REQUEST_ROLES, normalize_presets, read_roles
+from .text.tokenizer import check_tokenizers
 from .timing import RunTiming, ServerTiming
 
 log = logging.getLogger("vllm_srun")
@@ -104,6 +114,26 @@ def _bf16_parameters(spec: ModelSpec, config: ModelConfig, dtype: str) -> int:
     from .engines.native.engine import bf16_resident_parameters
 
     return bf16_resident_parameters(spec.backbone)
+
+
+def _stored_bf16_parameters(spec: ModelSpec, config: ModelConfig, dtype: str) -> int:
+    """The Linear weights the native engine can keep in BF16 on a CPU that computes ``spec`` in FP32: a decoder's.
+
+    An encoder's layers are laid out for oneDNN and copied, and a quantized package keeps its own weights.
+    """
+    backbone = spec.backbone
+    if (
+        spec.encoder
+        or backbone.quantized is not None
+        or backbone.branches
+        or backbone.adapters
+        or config.engine not in (AUTO_ENGINE, "native")
+        or dtypes.published(dtypes.apply(spec, dtype, False).dtype, False) != "float32"
+    ):
+        return 0
+    from .engines.native.engine import bf16_resident_parameters
+
+    return bf16_resident_parameters(backbone)
 
 
 def _auto_rank(engine: str, preferred: str | None) -> tuple[int, int, str]:
@@ -284,7 +314,10 @@ class Prepared:
 
 @dataclass
 class _Lookup:
-    """A job group's result-cache hits and the items still to run, per member.
+    """A job group's cached values and the items still to run, per member.
+
+    An item that runs again with its ``cache_group`` is in both: its cached
+    value answers it if the run expires.
 
     ``futures`` is set when the planning thread already ran the misses
     (``Scheduler.run_now``), ``submitted`` when it tried to. ``run`` records
@@ -447,6 +480,7 @@ class ServedModel:
         self.golden_dtype = None
         self.golden_kernels = ()
         check_device(config.model, config.device)
+        check_tokenizers()
         self.health.set("loading", "resolving the model")
         options = RegistryOptions(
             cache_dir=process.cache_dir,
@@ -490,7 +524,11 @@ class ServedModel:
         spec = family.describe(package)
         # A grafted LM head loads beside the backbone at the backbone's dtype.
         parameters = (package.loaded_parameters or 0) + lm_head_parameters(spec)
-        budget = config.memory_budget_gib or process.memory_budget_gib
+        budget = (
+            process.memory_budget_gib
+            if config.memory_budget_gib is None
+            else config.memory_budget_gib
+        )
         dtype = self.requested_args.dtype
         placement = place(
             spec,
@@ -500,6 +538,7 @@ class ServedModel:
             _bf16_parameters(spec, config, dtype),
             dtype,
             cpu_bf16,
+            partial(_stored_bf16_parameters, spec, config, dtype),
         )
         device = placement.device
         if (
@@ -553,7 +592,7 @@ class ServedModel:
         neighbors = frozenset(
             planned_engine(served)
             for served in process.served_models()
-            if served is not config and device_kind(served.device) == "cpu"
+            if served is not config and lands_on_cpu(served.device)
         )
         if (
             self.engine == "onnxruntime"
@@ -569,11 +608,14 @@ class ServedModel:
                 ONNX_RUNTIME_SPIN_COUNT,
             )
         # The kernels and copies a family consents to run at its published precision.
+        invariant = self.args.batch_invariant
         engine_options = EngineOptions(
-            exact_kernels_only=self.dtype != "auto",
-            reduced_precision=self.dtype == "auto",
+            exact_kernels_only=self.dtype != "auto" or invariant,
+            reduced_precision=self.dtype == "auto" and not invariant,
             threads=process.threads,
             cpu_neighbors=neighbors,
+            batch_invariant=invariant,
+            keep_stored=placement.keeps_stored,
         )
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
         free = device.free_memory
@@ -657,13 +699,26 @@ class ServedModel:
         if requested and unavailable:
             raise RuntimeError(f"enable_shared_context: {unavailable}")
         self.shared = (
-            model.shared_context_default if requested is None else requested
-        ) and unavailable is None
+            (model.shared_context_default if requested is None else requested)
+            and unavailable is None
+            and not self.args.batch_invariant
+        )
+        if self.args.batch_invariant and not model.batch_invariant:
+            model.batch_invariant = self._answers_alike(model, execute)
+            if not model.batch_invariant:
+                gaps = model.engine_model.invariant_gaps
+                log.warning(
+                    "%s answers a row differently in a batch, so batch_invariant "
+                    "runs each row alone%s",
+                    self.label,
+                    f" (no invariant variant: {', '.join(gaps)})" if gaps else "",
+                )
+                self.args = replace(self.args, max_num_seqs=1)
         batcher = Batcher(self.args, sharing if self.shared else None)
         batcher.bind(model)
         self.numerics = (
             "exact"
-            if model.batch_invariant
+            if (model.batch_invariant or self.args.batch_invariant)
             and self.dtype == "auto"
             and not self.shared
             and not model.engine_model.approximate_kernels
@@ -749,6 +804,25 @@ class ServedModel:
                 self.limits_source = f"{self.limits_source}, calibrated"
                 log.info("calibrated %s: %s", self.label, chosen.describe())
         model.engine_model.begin_traffic()
+
+    def _answers_alike(
+        self, model: LoadedModel[Any, Any], execute: Callable[[Any], Any]
+    ) -> bool:
+        """Whether the rows of the golden requests answer the same alone and in one merged forward."""
+        assert self.family is not None and self.package is not None
+        items = [
+            item
+            for golden in self.family.golden(self.package)
+            for item in model.plan_surface(
+                golden["surface"],
+                SurfaceRequest(
+                    golden["surface"], golden["body"], None, False, time.monotonic()
+                ),
+            ).items
+        ]
+        return bool(items) and bool(
+            execute(partial(answers_alike, items, model.run, model.run_approximate))
+        )
 
     def _inline(self) -> Callable[[Callable[[], Any]], Any] | None:
         """How a model without a device thread runs its batches on the CPU: inline, in its choice scope if pinned."""
@@ -1210,15 +1284,18 @@ class Runtime:
         """Load every model in order, then reload the ones that failed with back-off.
 
         A model whose package or golden answers are wrong, whose package
-        cannot honour its arguments (``UnsupportedArgumentError``), or that no
-        device it may use can serve (``UnsupportedDeviceError``), stays failed
-        at once. Any other failure (no device with enough free memory, a
-        download, a busy device) is retried ``load_attempts`` times in all,
-        waiting ``load_retry_seconds`` and doubling up to 300 s, while the
-        model reports ``loading``. The other models of its device keep serving
-        while an attempt reads the weights (``Engine.read``) and wait for its
-        device work: the copy to the device, the family's load and the golden
-        check. Every pass ends with ``freeze_heap``.
+        cannot honour its arguments (``UnsupportedArgumentError``), whose
+        ``--device`` is a wrong name, an index its accelerator does not have or
+        CUDA where it is not available, or that no device it may use can serve
+        (all ``UnsupportedDeviceError``), stays failed at once. Any other
+        failure (another accelerator that is not available, no device with
+        enough free memory, a download, a busy device) is retried
+        ``load_attempts`` times in all, waiting ``load_retry_seconds`` and
+        doubling up to 300 s, while the model reports ``loading``. The other
+        models of its device keep serving while an attempt reads the weights
+        (``Engine.read``) and wait for its device work: the copy to the device,
+        the family's load and the golden check. Every pass ends with
+        ``freeze_heap``.
         """
         if self.config.autotune_cache:
             freeze_autotune(self.config.autotune_cache)
@@ -1254,6 +1331,7 @@ class Runtime:
                 except _RuntimeStoppingError:
                     return
                 except (
+                    DependencyError,
                     PackageError,
                     UnsupportedArgumentError,
                     UnsupportedDeviceError,
@@ -1333,7 +1411,10 @@ class Runtime:
         values give equal deadlines.
         """
         options = body.get("options") or {}
-        allowed = GENERIC_OPTIONS | SURFACE_OPTIONS[surface]
+        assert served.model is not None
+        allowed = (
+            GENERIC_OPTIONS | SURFACE_OPTIONS[surface] | served.model.request_options
+        )
         for removed, message in REMOVED_OPTIONS.items():
             if isinstance(options, dict) and removed in options:
                 raise RuntimeServiceError("invalid_request", message)
@@ -1564,6 +1645,14 @@ class Runtime:
         with self._planning_lock:
             return any(received < opened for received in self._planning.values())
 
+    def _reads_assets(self, body: dict[str, Any]) -> bool:
+        """Whether the model a decisions request names reads its assets itself (``LoadedModel.reads_assets``)."""
+        try:
+            served = self.lookup(body.get("model"))
+        except RuntimeServiceError:
+            return False
+        return served.model is not None and served.model.reads_assets
+
     def _planned(self) -> None:
         """The current call's requests are planned: batching windows stop waiting for it."""
         call = _CALL.get()
@@ -1585,7 +1674,11 @@ class Runtime:
         for surface, sent in requests:
             body = sent
             try:
-                if surface == "decisions" and isinstance(sent, dict):
+                if (
+                    surface == "decisions"
+                    and isinstance(sent, dict)
+                    and not self._reads_assets(sent)
+                ):
                     # Assets are checked once for the whole request: every one must be
                     # used somewhere in it, whichever of its states uses it.
                     body = assetlib.prepare(sent, self.config.max_request_bytes)
@@ -1640,13 +1733,17 @@ class Runtime:
             ]
             timing.tokenize = time.monotonic() - received
         elif len(requests) == 1:
-            from starlette.concurrency import run_in_threadpool
+            from anyio import to_thread
 
             # The thread runs on when this task is cancelled (the client left); it stops between batches.
+            # Starlette's run_in_threadpool would wait for it to end first, with anyio 4.17 or newer.
             left = threading.Event()
             try:
-                prepared, lookups[0] = await run_in_threadpool(
-                    self._prepare_and_run, *requests[0], received, timing, left
+                prepared, lookups[0] = await to_thread.run_sync(
+                    partial(
+                        self._prepare_and_run, *requests[0], received, timing, left
+                    ),
+                    abandon_on_cancel=True,
                 )
             except asyncio.CancelledError:
                 left.set()
@@ -1689,6 +1786,7 @@ class Runtime:
         slots: list[list[tuple[int, int, str | None]]] = []
         for member, (_, prepared) in enumerate(members):
             items, member_slots = [], []
+            found: list[tuple[Any, str | None, bool, Any]] = []
             for position, item in enumerate(prepared.plan.items):
                 observed = prepared.plan.cache_lookups.get(position)
                 key = (
@@ -1696,16 +1794,25 @@ class Runtime:
                     if served.cache.entries > 0 or observed is not None
                     else None
                 )
+                hit, value = (
+                    (False, None) if key is None else observed or served.cache.get(key)
+                )
+                found.append((item, key, hit, value))
+            partial = {
+                getattr(item, "cache_group", None)
+                for item, _, hit, _ in found
+                if not hit
+            } - {None}
+            for position, (item, key, cached, value) in enumerate(found):
+                hit = cached and getattr(item, "cache_group", None) not in partial
+                if cached:
+                    values[(member, position)] = value
                 if key is not None:
-                    hit, value = (
-                        observed if observed is not None else served.cache.get(key)
-                    )
                     self.metrics.result_cache.labels(
                         model=served.label, outcome="hit" if hit else "miss"
                     ).inc()
-                    if hit:
-                        values[(member, position)] = value
-                        continue
+                if hit:
+                    continue
                 items.append(item)
                 member_slots.append((member, position, key))
             misses.append(items)
@@ -1759,11 +1866,11 @@ class Runtime:
                 outcomes[index] = _error_outcome(member_results)
                 continue
             for offset, (_, position, key) in enumerate(slots[member]):
-                value = (
-                    DEADLINE
-                    if isinstance(member_results, Expired)
-                    else member_results[offset]
-                )
+                if isinstance(member_results, Expired):
+                    # An item cached but run again with its group keeps its cached value.
+                    values.setdefault((member, position), DEADLINE)
+                    continue
+                value = member_results[offset]
                 values[(member, position)] = value
                 if key is not None and value is not DEADLINE and value is not None:
                     served.cache.put(key, value)

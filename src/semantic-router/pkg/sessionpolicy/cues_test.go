@@ -20,6 +20,8 @@ func TestTheCuesStandInOnlyForMissingAnswers(t *testing.T) {
 		"ok, back to the cache": {cues: Cues{Satisfied: true, Back: true}, wantContinuity: cue(ContinuityReturns), wantFB: cue(FeedbackPositive)},
 		"good, btw":             {cues: Cues{Satisfied: true, Side: true}, wantContinuity: cue(ContinuityRelated), wantFB: cue(FeedbackPositive)},
 		"that's wrong":          {cues: Cues{Wrong: true}, wantFB: cue(FeedbackNegativeExplicit)},
+		"once more":             {cues: Cues{Reask: true}, wantFB: cue(FeedbackNegativeImplicit)},
+		"wrong, once more":      {cues: Cues{Wrong: true, Reask: true}, wantFB: cue(FeedbackNegativeExplicit)},
 		"no cue":                {},
 		"answered":              {continuity: answered, feedback: neutral, cues: Cues{Wrong: true, Back: true}, wantContinuity: answered, wantFB: neutral},
 		"feedback missing":      {continuity: answered, cues: Cues{Wrong: true, Back: true}, wantContinuity: answered, wantFB: cue(FeedbackNegativeExplicit)},

@@ -80,7 +80,8 @@ import {
   listPublicModels,
   normalizeBaseUrl,
   resolveGatewayEndpoint,
-  type AgentHarnessId,
+  selectAgentSnippet,
+  type AgentSnippet,
   type GatewayEndpointSource,
   type PublicModel,
 } from './startSupport'
@@ -95,11 +96,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { canPreviewRouting, canRunInference } from '../utils/accessControl'
 
 const GUIDE_URL = 'https://vllm-sr.ai/docs/installation/agent-harness'
-const AGENT_GUIDES: Partial<Record<AgentHarnessId, string>> = {
-  claude_code: `${GUIDE_URL}#connect-with-vllm-sr-connect`,
-  codex: `${GUIDE_URL}#connect-with-vllm-sr-connect`,
-  opencode: `${GUIDE_URL}#opencode`,
-}
+const SUPPORT_GUIDE_URL = 'https://vllm-sr.ai/docs/installation/agent-harness-support'
 const BASE_URL_KEY = 'vsr-get-started-base-url'
 const EASE = [0.16, 1, 0.3, 1] as const
 /** Public models the first step shows at once; a large config pages and searches the rest. */
@@ -372,27 +369,56 @@ function EndpointStep({
   )
 }
 
+function SupportGuideLink() {
+  return (
+    <a
+      href={SUPPORT_GUIDE_URL}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
+    >
+      Agent harness support
+      <ArrowUpRight className="size-3" />
+    </a>
+  )
+}
+
 function AgentStep({
   snippets,
   agent,
   onAgent,
+  loading,
+  error,
 }: {
-  snippets: ReturnType<typeof buildAgentSnippets>
-  agent: AgentHarnessId
-  onAgent: (agent: AgentHarnessId) => void
+  snippets: AgentSnippet[]
+  agent?: string
+  onAgent: (agent: string) => void
+  loading: boolean
+  error: string | null
 }) {
+  if (loading) return <Skeleton className="h-[148px] rounded-xl" />
+  if (!agent) {
+    return (
+      <p className="rounded-lg border border-dashed border-border-strong px-4 py-3 text-[13px] text-muted-foreground">
+        {error
+          ? `The supported harnesses could not load: ${error}`
+          : 'The installed vllm-sr lists no agent harness.'}{' '}
+        <SupportGuideLink />
+      </p>
+    )
+  }
   return (
-    <Tabs
-      variant="pill"
-      value={agent}
-      onValueChange={(value) => onAgent(value as AgentHarnessId)}
-      className="gap-3"
-    >
+    <Tabs variant="pill" value={agent} onValueChange={onAgent} className="gap-3">
       <TabsList className="max-w-full flex-wrap">
         {snippets.map((snippet) => (
           <TabsTrigger key={snippet.harness} value={snippet.harness}>
-            <HarnessLogo harness={snippet.harness} size={14} />
+            <HarnessLogo harness={snippet.routerId} size={14} />
             {snippet.label}
+            {snippet.level === 'preview' ? (
+              <Badge size="sm" tone="outline">
+                Preview
+              </Badge>
+            ) : null}
           </TabsTrigger>
         ))}
       </TabsList>
@@ -403,14 +429,18 @@ function AgentStep({
           className="flex flex-col gap-2.5"
         >
           <CodeBlock
-            title={snippet.file ?? 'Terminal'}
+            title="Terminal"
             tabs={[{ label: snippet.label, language: snippet.language, code: snippet.code }]}
           />
           <p className="flex flex-wrap items-baseline gap-x-2 text-xs leading-relaxed text-muted-foreground">
-            <span>{snippet.note}</span>
-            {AGENT_GUIDES[snippet.harness] ? (
+            {snippet.note ? (
+              <span>
+                <span className="font-medium text-foreground">What it writes:</span> {snippet.note}
+              </span>
+            ) : null}
+            {snippet.docs ? (
               <a
-                href={AGENT_GUIDES[snippet.harness]}
+                href={snippet.docs}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
@@ -767,11 +797,6 @@ export default function GetStartedPage() {
     if (selectedIndex >= 0) setModelPage(Math.floor(selectedIndex / MODEL_CHOICES_PER_PAGE) + 1)
   }, [selectedIndex])
   const modelName = selected?.name ?? DEFAULT_PUBLIC_MODEL
-  const agentParam = params.get('agent')
-  const agent: AgentHarnessId =
-    agentParam === 'codex' || agentParam === 'opencode' || agentParam === 'deepseek_harness'
-      ? agentParam
-      : 'claude_code'
 
   const endpoint = resolveGatewayEndpoint({
     listeners: data.config?.listeners,
@@ -788,7 +813,8 @@ export default function GetStartedPage() {
     requiresKey: endpoint.requiresKey,
   }
   const requestSnippets = buildRequestSnippets(target)
-  const agentSnippets = buildAgentSnippets(target)
+  const agentSnippets = buildAgentSnippets(data.harnesses ?? [], target)
+  const agent = selectAgentSnippet(agentSnippets, params.get('agent'))
   const steps = buildStartChecklist({
     status: data.status,
     statusFailed: data.statusFailed,
@@ -975,12 +1001,21 @@ export default function GetStartedPage() {
           <Step
             index={4}
             title="Connect a coding agent"
-            description="Route every call an agent makes, its subagents included, through the router."
+            description={
+              <>
+                Route every call an agent makes, its subagents included, through the router, with
+                one command for each harness vLLM-SR supports. <SupportGuideLink />
+              </>
+            }
           >
             <AgentStep
               snippets={agentSnippets}
-              agent={agent}
-              onAgent={(next) => updateParam('agent', next === 'claude_code' ? null : next)}
+              agent={agent?.harness}
+              onAgent={(next) =>
+                updateParam('agent', next === agentSnippets[0]?.harness ? null : next)
+              }
+              loading={data.harnesses === null && !data.harnessesError}
+              error={data.harnessesError}
             />
           </Step>
 

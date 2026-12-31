@@ -17,10 +17,21 @@ const (
 	ContinuityNew       = "new"
 )
 
-// The record sources.
+// The record sources. A turn the session policy recorded nothing for, such
+// as one before the policy was on, is unrecorded rather than a fallback.
 const (
-	SourceSystemOne = "system_one"
-	SourceFallback  = "fallback"
+	SourceSystemOne  = "system_one"
+	SourceFallback   = "fallback"
+	SourceUnrecorded = "unrecorded"
+)
+
+// Why an instruction's answers fell back: the decision model's call failed
+// (timed out, refused or behind an open breaker), it left a question it was
+// asked unanswered, or a session cue stood in where no question was asked.
+const (
+	FallbackUnavailable = "unavailable"
+	FallbackUnanswered  = "unanswered"
+	FallbackCue         = "cue"
 )
 
 // The test results an outcome records.
@@ -63,7 +74,7 @@ type Instruction struct {
 func (m *Memory) Begin(in Instruction) {
 	now := in.At.Unix()
 	if m.V != Version {
-		*m = Memory{V: Version, StartedAt: now}
+		*m = Memory{V: Version, StartedAt: now, limits: m.limits}
 	}
 	if previous := m.last(); previous != nil && !previous.Outcome.Closed {
 		previous.Outcome.Closed = true
@@ -95,8 +106,8 @@ func (m *Memory) Begin(in Instruction) {
 		Feedback: in.Feedback.Label, FeedbackP: in.Feedback.Probability,
 		Source: source,
 	})
-	if len(m.Records) > MaxRecords {
-		m.Records = m.Records[len(m.Records)-MaxRecords:]
+	if limit := m.maxRecords(); len(m.Records) > limit {
+		m.Records = m.Records[len(m.Records)-limit:]
 	}
 	m.LastAt = now
 }
@@ -129,7 +140,7 @@ func (m *Memory) assign(in Instruction) *Segment {
 		ID: m.Opened, Opened: m.Instructions, Last: m.Instructions, Open: true,
 		Decision: in.Decision, Role: in.Role, Opener: Opener{FromEnd: 1, Hash: in.Hash},
 	})
-	for len(m.Segments) > MaxSegments && m.dropClosedSegment() {
+	for len(m.Segments) > m.maxSegments() && m.dropClosedSegment() {
 	}
 	return &m.Segments[len(m.Segments)-1]
 }
@@ -253,9 +264,12 @@ type Usage struct {
 	Model        string
 	Effort       string
 	PromptTokens int
-	CachedTokens int
-	OutputTokens int
-	CostMicroUSD int64
+	// CachedTokens are the prompt's tokens read from the provider's cache, and
+	// CacheWriteTokens those written to it, 0 where it reports none.
+	CachedTokens     int
+	CacheWriteTokens int
+	OutputTokens     int
+	CostMicroUSD     int64
 	// FailedOver is whether a fallback after a server error served it.
 	FailedOver bool
 }
@@ -294,11 +308,23 @@ func (m *Memory) Served(usage Usage) {
 	m.LastAt = now
 }
 
-// warm refreshes the model's warm entry, the most recently used last.
+// surelyWarm is how long every provider keeps a prompt it last read.
+const surelyWarm = 5 * time.Minute
+
+// warm refreshes the model's warm entry, the most recently used last. The next
+// request can read what this answer read and what it wrote, so a session's
+// first answer leaves its prompt warm. A client whose answers read nothing
+// while the last one's prompt was still there sends prompts that share none.
 func (m *Memory) warm(usage Usage, now int64) {
 	entry := Warm{Model: usage.Model, LastUsedAt: now, PrefixTokens: usage.PromptTokens + usage.OutputTokens}
+	held := usage.CachedTokens + usage.CacheWriteTokens
+	for _, last := range m.Warm {
+		if last.Model == usage.Model && usage.CachedTokens == 0 && now-last.LastUsedAt < int64(surelyWarm.Seconds()) {
+			held = 0
+		}
+	}
 	if usage.PromptTokens > 0 {
-		entry.ReadShare = float64(usage.CachedTokens) / float64(usage.PromptTokens)
+		entry.ReadShare = min(float64(held)/float64(usage.PromptTokens), 1)
 	}
 	for index, warm := range m.Warm {
 		if warm.Model == usage.Model {
@@ -307,7 +333,7 @@ func (m *Memory) warm(usage Usage, now int64) {
 		}
 	}
 	m.Warm = append(m.Warm, entry)
-	if len(m.Warm) > MaxWarm {
-		m.Warm = m.Warm[len(m.Warm)-MaxWarm:]
+	if limit := m.maxWarm(); len(m.Warm) > limit {
+		m.Warm = m.Warm[len(m.Warm)-limit:]
 	}
 }

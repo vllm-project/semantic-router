@@ -52,10 +52,24 @@ const LossyFieldReasoningBudget = "reasoning_budget_tokens"
 // writes.
 const LossyFieldStore = "store"
 
+// LossyFieldWebSearchTool names a request's web search tool: OpenAI's hosted
+// one, which Codex declares on every call unless web search is off, or
+// Anthropic's. A backend that runs either vendor's search receives it as its
+// own; accepting the loss sends any other backend the request without it, so
+// the model answers without searching.
+const LossyFieldWebSearchTool = "tools.web_search"
+
+// LossyFieldCustomToolFormat names the grammar of a free-form custom tool,
+// such as Codex's apply_patch and code mode's exec. A Messages backend takes a
+// custom tool as a function with one string input and cannot hold that input
+// to the grammar. Accepting the loss sends the grammar in the input's
+// description instead.
+const LossyFieldCustomToolFormat = "tools.custom.format"
+
 // OptInLossyFields lists the losses an operator may accept while every other
 // lossy translation keeps failing closed.
 func OptInLossyFields() []string {
-	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore}
+	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore, LossyFieldWebSearchTool, LossyFieldCustomToolFormat}
 }
 
 // OptInHint is what a refusal of field adds when an operator may accept that
@@ -129,6 +143,10 @@ type Policy struct {
 	// none. A reply that stopped for its tool calls once its output reached
 	// the limit decodes as stopped at the limit (ToolCallStopAtOutputLimit).
 	RequestOutputLimit int64
+	// SummarizedThinking says that the request whose reply this policy decodes
+	// asked a Messages backend for a summary, so that is what a thinking block
+	// holds, and not the model's own words.
+	SummarizedThinking bool
 	// AllowedLossyFields are translated with a diagnostic even under
 	// LossyReject. Entries come from OptInLossyFields.
 	AllowedLossyFields []string
@@ -188,6 +206,11 @@ type Limits struct {
 	RequestExtensionMembers int
 }
 
+// MaxRequestTools is the most tools a request may declare for the codecs to
+// decode it at all. The Router admits fewer, as many as its configuration
+// allows (config.DefaultMaxToolsPerRequest unless set).
+const MaxRequestTools = 4096
+
 func DefaultPolicy() Policy {
 	return Policy{
 		UnknownFields: UnknownReject, LossyFeatures: LossyReject,
@@ -199,7 +222,7 @@ func DefaultPolicy() Policy {
 			Alternatives: 32, OutputItems: 4096, ContentBlocks: 16_384,
 			Citations: 256, CitationURLBytes: 16 << 10, CitationTitleBytes: 16 << 10,
 			JSONDepth: 128, ToolResultDepth: 8,
-			Tools: 256, ToolNameBytes: 256, ToolDescriptionBytes: 256 << 10,
+			Tools: MaxRequestTools, ToolNameBytes: 256, ToolDescriptionBytes: 256 << 10,
 			IdentifierBytes: 1024, ToolCallIDBytes: 256 << 10, SchemaBytes: 4 << 20, MetadataBytes: 64 << 10,
 			MetadataEntries: 256, MetadataKeyBytes: 256, MetadataValueBytes: 8 << 10,
 			ToolArgumentsBytes: 4 << 20, ReasoningEffortBytes: 32,
@@ -229,6 +252,10 @@ type Diagnostic struct {
 	Reason string
 }
 
+// Diagnostics say what a client or a provider does not get of what the other
+// sent, or gets changed. A member that is null or empty was not there, and one
+// that only describes a reply is not missed: who served it and how fast, what
+// the request had set, how its usage splits.
 type Diagnostics []Diagnostic
 
 // ResponseRenderContext is bounded request context that a response wire
@@ -250,8 +277,12 @@ type Envelope struct {
 	Request                  []byte
 	Response                 []byte
 	ResponseReencodeRequired bool // Provider decorations must not be replayed to a same-format client.
-	SourceStop               string
-	ResponseRender           ResponseRenderContext
+	// UndeclaredMembers says that the reply carries values in members its wire
+	// contract does not declare. Its bytes are then not canonical: a caller that
+	// keeps the reply for other clients stores the canonical encoding instead.
+	UndeclaredMembers bool
+	SourceStop        string
+	ResponseRender    ResponseRenderContext
 	// OutputLimitField is the member a Chat request set its output limit with,
 	// max_tokens or max_completion_tokens, so an error about the limit names
 	// the one the client sent.
