@@ -162,9 +162,14 @@ dsh web
 ```
 
 Connect writes a `vllm-sr` provider into the `web` profile's patch,
-`~/.dsh/profiles/web/cordis.patch.yml`; `--profile headless` connects
-`dsh headless` instead. dsh needs a key, so with a public entrypoint,
-set `VLLM_SR_API_KEY` to any value.
+`~/.dsh/profiles/web/cordis.patch.yml`. Use `--profile headless` to connect
+`dsh headless` instead.
+
+dsh requires a key even for a public entrypoint. If `VLLM_SR_API_KEY` is
+unset, connect prints a start command with a placeholder for that entrypoint,
+such as `VLLM_SR_API_KEY=vllm-sr-no-key dsh web`. For a protected entrypoint,
+export its key as `VLLM_SR_API_KEY` before running connect and keep it set
+when starting dsh.
 
 ## Antigravity
 

@@ -119,7 +119,9 @@ vllm-sr connect deepseek-harness --check
 dsh web
 ```
 
-connect 把 `vllm-sr` provider 写入 `web` profile 的补丁文件 `~/.dsh/profiles/web/cordis.patch.yml`；`--profile headless` 则接入 `dsh headless`。dsh 必须有密钥，所以如果入口不需要密钥，把 `VLLM_SR_API_KEY` 设为任意值即可。
+connect 把 `vllm-sr` provider 写入 `web` profile 的补丁文件 `~/.dsh/profiles/web/cordis.patch.yml`。使用 `--profile headless` 可接入 `dsh headless`。
+
+即使连接公开入口，dsh 也需要密钥。如果未设置 `VLLM_SR_API_KEY`，connect 会为该入口打印带占位值的启动命令，例如 `VLLM_SR_API_KEY=vllm-sr-no-key dsh web`。如果入口需要鉴权，请在运行 connect 前将该入口的密钥导出为 `VLLM_SR_API_KEY`，并在启动 dsh 时保留该环境变量。
 
 ## Antigravity {#antigravity}
 
