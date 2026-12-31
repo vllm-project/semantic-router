@@ -146,6 +146,44 @@ def test_two_steps_confirm_before_feedback_and_clear(simulated):
     assert all(not w.states and w.pinned is None for w in members.workers)
 
 
+@pytest.mark.parametrize("slots", [(0, 0), (2,), None])
+def test_bad_host_slots_clear_committed_state_and_allow_retry(simulated, slots):
+    owner, members = simulated
+    default = owner._plan
+
+    def plan(batch):
+        seed = RankStep(1, ((9, 1),), 1, Access.SAVE, 7, 1)
+        assert (yield Step(Work((seed, seed)), ())) == 5
+        if slots is not None:
+            yield Step(Work((seed, seed)), slots)
+
+    owner._plan = plan
+    with pytest.raises(ReservationError, match="execution plan"):
+        owner.run(pair_batch(), CONTROL)
+    assert members.phases[2:] == [Phase.PREPARE, Phase.RUN, Phase.COMMIT, Phase.CLEAR]
+    assert all(not w.states and w.pinned is None for w in members.workers)
+    owner._plan = default
+    assert owner.run(pair_batch(), CONTROL) == [11, 22]
+
+
+def test_bad_first_slot_cannot_mask_failed_clear(simulated, monkeypatch):
+    owner, members = simulated
+
+    def plan(batch):
+        yield Step(Work(()), (-1,))
+
+    def fail(messages, deadline, *, discard):
+        assert Frame.decode(messages[0], owner.replica, 0).phase == Phase.CLEAR
+        raise BrokenPipeError("lost CLEAR")
+
+    owner._plan = plan
+    monkeypatch.setattr(members, "exchange", fail)
+    with pytest.raises(BrokenPipeError, match="lost CLEAR"):
+        owner.run(pair_batch(), CONTROL)
+    with pytest.raises(RuntimeError, match="failed"):
+        owner.check_alive()
+
+
 @pytest.mark.parametrize("units", [12, 13])
 def test_one_miss_requires_common_recompute_and_new_capacity_check(simulated, units):
     owner, members = simulated

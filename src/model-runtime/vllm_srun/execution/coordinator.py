@@ -24,7 +24,7 @@ from .protocol import (
     Words,
     stale,
 )
-from .steps import Step, StepResult, execute_ordered
+from .steps import InvalidPlanError, Step, StepResult, execute_ordered
 
 _PAIR = 2
 
@@ -276,10 +276,14 @@ class Coordinator:
     ) -> list[RowValue]:
         try:
             results = execute_ordered(count, plan, self._dispatch, self._commit)
-        except ReservationError:
+        except (InvalidPlanError, ReservationError) as exc:
             if self.pending:
                 raise ProtocolError("unsafe rejection after dispatch") from None
             self._barrier(Phase.CLEAR)
+            # Only validation between steps is safe. A bad worker reply or
+            # failed CLEAR must still retire the replica.
+            if isinstance(exc, InvalidPlanError):
+                raise ReservationError(str(exc)) from exc
             raise
         self._barrier(Phase.CLEAR)
         return results
