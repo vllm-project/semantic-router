@@ -358,10 +358,15 @@ requests.
 
 The packages above were made from `d3`. The `d3-turbo` packages are scored
 here on the typed decisions and on Box and Track, since Box and Track are the
-readouts quantization moves first. Every row is **card-reported**: it is copied
-from the package's Hugging Face card at the revision named below, and was not
-run for this record. The NVFP4 row in particular is not the #8361 run; keep its
-device and provenance with it.
+readouts quantization moves first. Only `d3-turbo` is scored here; the older
+`d3` packages above stay as they are.
+
+Every row is **card-reported**: it is copied from the package's Hugging Face
+card at the revision named below. The FP8 and INT4 numbers were measured with
+`vllm-srun serve` on one MI300X, as confirmed in review on issue #9200. The
+NVFP4 row is from its own card, on a different device, and is not the #8361
+run; keep its device and provenance with it. Card numbers are enough for this
+record.
 
 ### Provenance
 
@@ -376,17 +381,16 @@ device and provenance with it.
   at revision `28c39125`, 14,031 requests.
 - **Box:** d3-turbo's own BoxSet-test, 5,836 items. **Track:** 96 TrackSet-test
   clips of at most 60 s (2,690 moments at 1 update per second, 5,377 at 2).
-- **Source: unavailable.** No public, immutable revision of the Box and Track
-  sets could be established, and the cards name none. `vllm-sr/d3-perf-bench`
-  is a private fixed set for timing; whether it overlaps the Box and Track sets
-  is not established, so it is not cited as their source. The package and card
-  revisions below are pinned; the dataset revision is not, and the
-  reproducibility of these rows stays open.
+- **Source: unavailable.** The Box and Track test sets are not public, so there
+  is no dataset revision to pin. `vllm-sr/d3-perf-bench` is a private fixed set
+  for timing; whether it overlaps the Box and Track sets is not established, so
+  it is not cited as their source. The package and card revisions below are
+  pinned instead.
 
 | Package | Repository | Card revision | Baseline | Recipe | Weights file |
 | --- | --- | --- | --- | --- | --- |
 | FP8 | `vllm-sr/d3-turbo-FP8` | `9e4aa526` | `17a01e22` | W8A8 E4M3, per output channel, no calibration | 31.9 GB |
-| INT4 | `vllm-sr/d3-turbo-INT4` | not pinned | `17a01e22` | W4A16, AWQ smoothing then GPTQ, asymmetric, group 64 | 16.6 GB |
+| INT4 | `vllm-sr/d3-turbo-INT4` | `00ef9f54` | `17a01e22` | W4A16, AWQ smoothing then GPTQ, asymmetric, group 64 | 16.6 GB |
 | NVFP4 | `vllm-sr/d3-turbo-NVFP4` | `e2ba8520` | `689b3af1` | W4A4, AWQ smoothing then GPTQ, FP4 E2M1 in groups of 16 with E4M3 block scales under an FP32 global scale; calibrated on 384 requests | 17.2 GB |
 
 ### FP8 and INT4 on an MI300X
@@ -449,16 +453,12 @@ Track, as success AUC / accuracy at IoU 0.5 at the time asked / presence F1
 | BF16 | 0.792 / 0.887 / 0.966 | 0.807 / 0.899 / 0.966 |
 | NVFP4 | 0.773 / 0.882 / 0.969 | 0.790 / 0.892 / 0.969 |
 
-### Open rows
+### Notes
 
-- A public, immutable Box and Track source, its revision, and the scorer and
-  protocol, or a published reproducible snapshot. Until then the source is
-  unavailable and these rows cannot be reproduced.
-- FP8 and NVFP4 are pinned to the card revisions above; the INT4 numbers were
-  read from its card as retrieved on 2026-10-27, without a pinned card
-  revision, so they should be re-read once a revision is named.
-- A run of these rows by this record's own runtime, on one card per package,
-  in place of card-reported numbers.
-- The October INT4 package at group 128 (0.436 Box accuracy at IoU 0.5 against
-  0.896 for BF16) is not the group-64 package above; name its revision or
-  retire the number.
+- **Source unavailable:** the Box and Track test sets are not public, so these
+  rows cannot be reproduced from a pinned dataset revision. The package and
+  card revisions in the table are the pins.
+- **October INT4 package:** the 0.436 Box accuracy at IoU 0.5 for INT4 at
+  group 128, against 0.896 for BF16, is from the first upload, revision
+  `d6ca3e12`, which the group-64 package above replaced. It is not a row of
+  this record.
