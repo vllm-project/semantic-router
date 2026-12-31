@@ -236,25 +236,19 @@ func ProjectCitationHistory(request Request, target WireFormat) (Request, Diagno
 // OpenAI does not know the call, and Anthropic needs the encrypted results
 // only its own search returns. The answers that used them stay.
 func DropTranslatedSearches(request *Request) Diagnostics {
-	dropped := false
+	holds := func(message Message) bool { return slices.ContainsFunc(message.Content, isTranslatedSearch) }
+	if !slices.ContainsFunc(request.Messages, holds) {
+		return nil
+	}
 	messages := make([]Message, 0, len(request.Messages))
 	for _, message := range request.Messages {
-		contents := make([]Content, 0, len(message.Content))
-		for _, content := range message.Content {
-			if content.Kind == ContentServerTool && isTranslatedSearch(content) {
-				dropped = true
+		if holds(message) {
+			message.Content = slices.DeleteFunc(slices.Clone(message.Content), isTranslatedSearch)
+			if len(message.Content) == 0 {
 				continue
 			}
-			contents = append(contents, content)
 		}
-		if len(contents) == 0 && len(message.Content) > 0 {
-			continue
-		}
-		message.Content = contents
 		messages = append(messages, message)
-	}
-	if !dropped {
-		return nil
 	}
 	request.Messages = messages
 	request.Generation++ // The source bytes still carry the searches.
@@ -265,6 +259,9 @@ func DropTranslatedSearches(request *Request) Diagnostics {
 }
 
 func isTranslatedSearch(content Content) bool {
+	if content.Kind != ContentServerTool {
+		return false
+	}
 	var block struct {
 		ID        string `json:"id"`
 		ToolUseID string `json:"tool_use_id"`

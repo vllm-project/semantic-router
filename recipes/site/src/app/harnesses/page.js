@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { loadContent } from "@/lib/content";
 import { supportMatrix } from "@/lib/catalog";
 import { LEVELS } from "@/lib/support";
 import { OG_IMAGE, SITE } from "@/lib/site";
-import { LevelBadge, PROTOCOLS, StatusMark } from "@/components/support";
+import { LevelText, StatusMark } from "@/components/support";
 import { Logo } from "@/components/Logo";
 
 const description = "Which agent harnesses vLLM-SR supports, and the checks each one passes, from connecting it in one command to a real session replayed in CI.";
@@ -15,115 +16,87 @@ export const metadata = {
   openGraph: { title: "Harness support · vLLM-SR Recipes", description, url: "/harnesses/", images: [OG_IMAGE] },
 };
 
+const COUNT = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+
 export default function HarnessesPage() {
   const content = loadContent();
   const matrix = supportMatrix(content);
   const total = content.taxonomy.support.checks.length;
-  const titles = Object.fromEntries(matrix.harnesses.map((h) => [h.id, h.title]));
+  const n = matrix.harnesses.length;
   return (
-    <main className="max-w-[1180px] mx-auto px-4 sm:px-6 py-8">
-      <header className="max-w-3xl">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Harness support</h1>
-        <p className="text-[15px] text-muted-foreground mt-2 leading-relaxed">
-          Supporting a harness is one contract of {total} checks: it connects in one command and checks itself, the Router knows its
-          sessions, subagents and housekeeping calls, its API reaches any backend, and every recipe passes with it. Each check names
-          its evidence: a test, a docs section and the versions tested. The{" "}
-          <a href={SITE.harnessSupportDocs} className="text-accent-text underline underline-offset-2">Agent harness support</a>{" "}
-          docs define the checks and how a harness is added.
+    <main className="wrap pb-24 pt-14 sm:pt-20 lg:pb-32">
+      <div className="grid items-end gap-x-16 gap-y-7 xl:grid-cols-[minmax(0,1fr)_27rem]">
+        <h1 className="text-[2.375rem] font-semibold leading-[1.04] tracking-[-0.042em] sm:text-display">{COUNT[n] || n} agents,<br />checked end to end.</h1>
+        <p className="text-pretty max-w-3xl text-lead text-muted-foreground xl:pb-2">
+          One contract of {total} checks: it connects in one command, the Router knows its sessions, its API reaches any backend, and every recipe passes with it.
         </p>
-        <dl className="grid sm:grid-cols-2 gap-3 mt-5 text-[13px]">
-          {Object.entries(LEVELS).map(([id, level]) => (
-            <div key={id} className="rounded-lg border border-border px-3 py-2.5">
-              <dt><LevelBadge level={id} /></dt>
-              <dd className="text-muted-foreground mt-1.5">{level.summary}</dd>
-            </div>
-          ))}
-        </dl>
-      </header>
+      </div>
 
-      {matrix.harnesses.length === 0 ? (
-        <p className="mt-8 text-[14px] text-muted-foreground">No harness has reached Preview yet.</p>
-      ) : (
-        <>
-          <section aria-labelledby="harnesses" className="mt-8">
-            <h2 id="harnesses" className="sr-only">Harnesses</h2>
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {matrix.harnesses.map((h) => (
-                <li key={h.id}>
-                  <Link
-                    prefetch={false}
-                    href={`/harnesses/${h.id}/`}
-                    className="block h-full rounded-xl border border-border bg-card px-4 py-3 hover:border-vsr-blue/60 transition-colors"
-                  >
-                    <span className="flex items-start justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 font-semibold"><Logo id={h.id} size={18} />{h.title}</span>
-                      <LevelBadge level={h.level} />
-                    </span>
-                    <span className="block text-[12px] text-muted-foreground mt-1">
-                      {[h.vendor, PROTOCOLS[h.protocol]].filter(Boolean).join(" · ")}
-                    </span>
-                    <span className="block text-[12px] mt-2">
-                      <span className="font-medium tabular-nums">{h.done} of {h.applicable}</span> checks done
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section aria-labelledby="checks" className="mt-10">
-            <h2 id="checks" className="text-lg font-semibold tracking-tight">The checks</h2>
-            <div role="region" aria-labelledby="checks" tabIndex={0} className="mt-3 overflow-x-auto rounded-xl border border-border">
-              <table className="w-full min-w-[44rem] table-fixed text-[13px] border-collapse">
-                <thead>
-                  <tr className="border-b border-border">
-                    <th scope="col" className="sticky left-0 z-10 bg-background text-left font-semibold px-3 py-2.5 w-44 lg:w-64">Check</th>
-                    {matrix.harnesses.map((h) => (
-                      <th key={h.id} scope="col" className="text-left font-semibold px-3 py-2.5 align-bottom">
-                        <Link prefetch={false} href={`/harnesses/${h.id}/`} className="inline-flex items-center gap-1.5 hover:text-accent-text"><Logo id={h.id} size={14} />{h.title}</Link>
-                        <span className="block mt-1"><LevelBadge level={h.level} /></span>
-                      </th>
-                    ))}
+      {n > 0 && (
+        <div className="mt-16 lg:mt-24">
+          <h2 id="checks" className="sr-only">The checks</h2>
+          <div role="region" aria-labelledby="checks" tabIndex={0} className="relative -mx-5 overflow-x-auto px-5 sm:mx-0 sm:px-0">
+            <table className="w-full table-fixed border-collapse sm:min-w-[46rem]">
+              <thead>
+                <tr>
+                  <td className="w-[6.75rem] sm:w-[13rem] lg:w-[24rem]" />
+                  {matrix.harnesses.map((h) => (
+                    <th key={h.id} scope="col" className="pb-3 text-left align-top font-normal">
+                      <Link prefetch={false} href={`/harnesses/${h.id}/`} className="group flex flex-col gap-3">
+                        <Logo id={h.id} size={26} />
+                        <span className="text-[15px] font-semibold leading-tight group-hover:text-accent-text max-sm:sr-only">{h.title}</span>
+                      </Link>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {matrix.layers.map((layer) => (
+                <tbody key={layer.id}>
+                  <tr>
+                    <th scope="rowgroup" colSpan={n + 1} className="pb-3 pt-9 text-left text-head font-semibold">{layer.title}</th>
                   </tr>
-                </thead>
-                {matrix.layers.map((layer) => (
-                  <tbody key={layer.id}>
-                    <tr className="bg-muted/50 border-t border-border">
-                      <th scope="rowgroup" colSpan={matrix.harnesses.length + 1} className="text-left font-normal px-3 py-2">
-                        <span className="sticky left-3">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider">{layer.title}</span>
-                          {layer.summary && <span className="text-[12px] text-muted-foreground ml-2">{layer.summary}</span>}
-                        </span>
+                  {layer.checks.map((c) => (
+                    <tr key={c.id} className="border-t border-border">
+                      <th scope="row" className="py-4 pr-2 text-left align-top font-medium leading-snug max-sm:text-[14px] sm:pr-10 sm:leading-normal">
+                        {c.title}
+                        {c.description && <span className="mt-0.5 hidden text-[15px] font-normal text-muted-foreground lg:block">{c.description}</span>}
                       </th>
+                      {c.cells.map((cell) => (
+                        <td key={cell.harness} className="py-4 align-top">
+                          <Link prefetch={false} href={`/harnesses/${cell.harness}/#check-${c.id}`} title={cell.note || undefined} className="inline-block rounded-full">
+                            <span className="sr-only">{matrix.harnesses.find((h) => h.id === cell.harness).title}, {c.title}: </span>
+                            <StatusMark status={cell.status} />
+                          </Link>
+                        </td>
+                      ))}
                     </tr>
-                    {layer.checks.map((c) => (
-                      <tr key={c.id} className="border-t border-border align-top">
-                        <th scope="row" className="sticky left-0 z-10 bg-background text-left font-medium px-3 py-2.5">
-                          <span className="text-muted-foreground tabular-nums mr-1">{c.number}.</span>{c.title}
-                          {c.description && <span className="hidden md:block text-[12px] font-normal text-muted-foreground leading-snug mt-0.5">{c.description}</span>}
-                        </th>
-                        {c.cells.map((cell) => (
-                          <td key={cell.harness} className="px-3 py-2.5">
-                            <Link prefetch={false} href={`/harnesses/${cell.harness}/#check-${c.id}`} className="block rounded hover:bg-muted/60 -m-1 p-1">
-                              <span className="sr-only">{titles[cell.harness]}, {c.title}: </span>
-                              <StatusMark status={cell.status} />
-                              {cell.note && <span className="hidden lg:line-clamp-2 text-[12px] text-muted-foreground leading-snug mt-0.5 [overflow-wrap:anywhere]">{cell.note}</span>}
-                            </Link>
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                ))}
-              </table>
-            </div>
-            <p className="text-[12px] text-muted-foreground mt-3">
-              Generated from{" "}
-              <a href={`${SITE.recipesTree}/harnesses`} className="font-mono underline hover:text-vsr-blue-strong dark:hover:text-vsr-blue">recipes/harnesses</a>.
-              Each cell opens that check on the harness&apos;s page, with its full note and evidence.
+                  ))}
+                </tbody>
+              ))}
+              <tbody>
+                <tr className="border-t border-border-strong">
+                  <th scope="row" className="pt-6 text-left align-top text-head font-semibold max-sm:text-base">Together</th>
+                  {matrix.harnesses.map((h) => (
+                    <td key={h.id} className="pt-6 align-top text-[15px]">
+                      <span className="block font-semibold tabular-nums max-sm:text-[12px]">{h.done}<span className="max-sm:hidden"> of </span><span className="sm:hidden">/</span>{h.applicable}</span>
+                      <span className="max-sm:sr-only"><LevelText level={h.level} /></span>
+                    </td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-16 grid gap-x-16 gap-y-8 border-t border-border pt-8 text-muted-foreground lg:grid-cols-2">
+            <ul className="space-y-2">
+              {Object.entries(LEVELS).map(([id, level]) => <li key={id}><LevelText level={id} />: {level.summary}</li>)}
+              <li>Every mark opens its check, with its note, its test and the versions tested.</li>
+            </ul>
+            <p className="flex flex-wrap gap-x-8 gap-y-3 lg:justify-end">
+              <a href={SITE.harnessSupportDocs} className="go self-start">How the checks are defined <ArrowRight size={16} aria-hidden /></a>
+              <a href={`${SITE.recipesTree}/harnesses`} className="go self-start">On GitHub <ArrowRight size={16} aria-hidden /></a>
             </p>
-          </section>
-        </>
+          </div>
+        </div>
       )}
     </main>
   );

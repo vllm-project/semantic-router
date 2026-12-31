@@ -1,8 +1,9 @@
 package protocolcodec
 
 import (
-	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,43 +43,69 @@ func usageFixture(t *testing.T, format llmprotocol.WireFormat, streaming bool, u
 	return []byte(strings.Join(lines, "\n"))
 }
 
-// A provider that counts its reasoning outside its output (some
-// OpenAI-compatible endpoints report a total of prompt + completion +
-// reasoning while the completion count excludes reasoning) gets its reply
-// through, with the total derived from input and output and a diagnostic for
-// x-vsr-warnings, buffered and streamed.
-func TestAReplyWhoseUsageTotalsDisagreeIsNotFailed(t *testing.T) {
+// Some providers count what a model thought beside its output: xAI's total is that of
+// the prompt, the completion and the reasoning. It is output for whoever reads the
+// reply, since every other API's output has it. Counts that add up in no way get the
+// reply through too, with a total of input and output and a diagnostic for
+// x-vsr-warnings. Both on both APIs, whole and streamed.
+func TestReasoningBesideTheOutputCountsAsOutput(t *testing.T) {
 	for _, format := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1} {
 		input, output, details := "prompt_tokens", "completion_tokens", "completion_tokens_details"
 		if format == llmprotocol.OpenAIResponsesV1 {
 			input, output, details = "input_tokens", "output_tokens", "output_tokens_details"
 		}
-		usage := map[string]any{input: 10, output: 2, details: map[string]any{"reasoning_tokens": 30}, "total_tokens": 42}
-		for _, streaming := range []bool{false, true} {
-			engine := NewBuiltinEngine()
-			body := usageFixture(t, format, streaming, usage)
-			var response llmprotocol.Response
-			var diagnostics llmprotocol.Diagnostics
-			var err error
-			if streaming {
-				response, diagnostics, err = engine.DecodeResponseStream(format, body, llmprotocol.StreamContext{Context: context.Background(), PublicModel: "public-model"})
-			} else {
-				response, _, diagnostics, err = engine.DecodeResponse(format, body)
+		for total, want := range map[int]struct {
+			counts   string // output, its reasoning, the rest of it, total
+			reported bool
+		}{42: {"32 30 2 42", false}, 50: {"2 - - 12", true}} {
+			for _, streaming := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, a total of %d, streamed %t", format, total, streaming), func(t *testing.T) {
+					body := usageFixture(t, format, streaming, map[string]any{input: 10, output: 2, details: map[string]any{"reasoning_tokens": 30}, "total_tokens": total})
+					engine := NewBuiltinEngine()
+					var response llmprotocol.Response
+					var diagnostics llmprotocol.Diagnostics
+					var err error
+					if streaming {
+						response, diagnostics, err = engine.DecodeResponseStream(format, body, llmprotocol.StreamContext{Context: t.Context(), PublicModel: "public-model"})
+					} else {
+						response, _, diagnostics, err = engine.DecodeResponse(format, body)
+					}
+					if err != nil {
+						t.Fatalf("the reply fails over its usage: %v", err)
+					}
+					var counts []string
+					for _, count := range []llmprotocol.TokenCount{response.Usage.OutputTotal, response.Usage.OutputReasoning, response.Usage.OutputOther, response.Usage.Total} {
+						if count.Value == nil {
+							counts = append(counts, "-")
+							continue
+						}
+						counts = append(counts, fmt.Sprint(*count.Value))
+					}
+					if got := strings.Join(counts, " "); got != want.counts {
+						t.Errorf("output, reasoning, other, total = %s, want %s", got, want.counts)
+					}
+					reported := slices.ContainsFunc(diagnostics, func(d llmprotocol.Diagnostic) bool {
+						return d.Field == "usage.total" && d.Action == llmprotocol.DiagnosticApproximated
+					})
+					if reported != want.reported {
+						t.Errorf("a diagnostic says that the total was derived: %t, want %t: %+v", reported, want.reported, diagnostics)
+					}
+				})
 			}
-			if err != nil {
-				t.Fatalf("%s stream=%t: the reply fails over its usage totals: %v", format, streaming, err)
-			}
-			total := response.Usage.Total
-			if total.Value == nil || *total.Value != 12 || total.Provenance != llmprotocol.UsageDerived {
-				t.Fatalf("%s stream=%t: the total is input + output, derived: %+v", format, streaming, total)
-			}
-			found := false
-			for _, d := range diagnostics {
-				found = found || (d.Field == "usage.total" && d.Action == llmprotocol.DiagnosticApproximated)
-			}
-			if !found {
-				t.Fatalf("%s stream=%t: a diagnostic says the totals were derived: %+v", format, streaming, diagnostics)
-			}
+		}
+	}
+}
+
+// What a Messages client is told of a reply of Grok's.
+func TestAMessagesClientIsToldWhatGrokThought(t *testing.T) {
+	usage := map[string]any{"prompt_tokens": 34, "completion_tokens": 8, "total_tokens": 266, "completion_tokens_details": map[string]any{"reasoning_tokens": 224}}
+	translated, err := NewBuiltinEngine().TranslateResponse(llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, usageFixture(t, llmprotocol.OpenAIChatV1, false, usage), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"output_tokens":232`, `"thinking_tokens":224`} {
+		if !strings.Contains(string(translated.Body), want) {
+			t.Errorf("no %s in %s", want, translated.Body)
 		}
 	}
 }

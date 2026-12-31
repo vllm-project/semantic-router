@@ -137,6 +137,10 @@ var (
 	cargoSummary = regexp.MustCompile(`^test result: (ok|FAILED)\. \d+ passed; \d+ failed`)
 )
 
+// summaryFirstBytes are those that the expressions above can begin with. An agent sends
+// every result it has with every step, and few of their lines begin with one.
+const summaryFirstBytes = "=0123456789FO-oTt"
+
 // TestRunStatusOf reads the summary a test runner ends its output with:
 // pytest, Python's unittest, go test, Jest, Vitest and cargo test. Only a
 // summary line in the runner's own format counts, and the last one in the
@@ -149,6 +153,9 @@ func TestRunStatusOf(text string) TestRunStatus {
 	goStatus := TestRunUnknown
 	for index := len(lines) - 1; index >= 0; index-- {
 		line := strings.TrimSpace(lines[index])
+		if line == "" || strings.IndexByte(summaryFirstBytes, line[0]) < 0 {
+			continue
+		}
 		if status := summaryLineStatus(lines, index, line); status != TestRunUnknown {
 			return status
 		}
@@ -240,6 +247,13 @@ func withoutInterruptMarkers(text string) (string, bool) {
 		}
 	}
 	return text, found
+}
+
+// HasInterruptMarker reports whether a user message's text says the user
+// stopped the assistant.
+func HasInterruptMarker(text string) bool {
+	_, found := withoutInterruptMarkers(text)
+	return found
 }
 
 // IsInstruction reports whether a user message's text gives an instruction:

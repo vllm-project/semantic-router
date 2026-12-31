@@ -68,7 +68,11 @@ func TestCandidateBudgetRejectionClientAndReplayAgree(t *testing.T) {
 					t.Fatalf("want HTTP400: %+v", immediate)
 				}
 				translated, err := protocolcodec.NewBuiltinEngine().TranslateTransportError(format, format, immediate.Body, nil)
-				if err != nil || translated.TransportError.Error.Category != llmprotocol.ErrorInvalidRequest || translated.TransportError.Error.Message != rejection.Message {
+				want := rejection.Message
+				if format == llmprotocol.AnthropicMessagesV1 {
+					want = "prompt is too long: " + want // what agents compact on
+				}
+				if err != nil || translated.TransportError.Error.Category != llmprotocol.ErrorInvalidRequest || translated.TransportError.Error.Message != want {
 					t.Fatalf("client lost budget reason: %s (%v)", immediate.Body, err)
 				}
 				record, ok := recorder.GetRecord(ctx.RouterReplayID)

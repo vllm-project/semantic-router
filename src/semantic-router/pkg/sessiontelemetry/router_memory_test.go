@@ -380,3 +380,27 @@ func TestRouterSessionMemoryExpiredSessionStartsFreshBeforeSweep(t *testing.T) {
 		t.Fatalf("expired session must not keep old model turns: %v", snapshot.ModelTurns)
 	}
 }
+
+// The user turn a session was last decided at is read from this Router's own
+// memory, for as long as it keeps the session.
+func TestLocalDecisionTurnIsThisRoutersOwn(t *testing.T) {
+	ResetRouterSessionMemoryForTesting()
+	store := &fakeRouterSessionStateStore{}
+	SetRouterSessionStateStore(store)
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		ResetRouterSessionMemoryForTesting()
+	})
+	at := time.Now()
+	RecordSessionDecision(SessionDecisionParams{SessionID: "session", SelectedModel: "model", DecisionTurn: 3, Timestamp: at})
+	if turn, ok := LocalDecisionTurn("session", at.Add(routerMemoryTTL)); !ok || turn != 3 {
+		t.Fatalf("turn = %d, %v, want 3", turn, ok)
+	}
+	if _, ok := LocalDecisionTurn("session", at.Add(routerMemoryTTL+time.Second)); ok {
+		t.Fatal("a session past its time is still known")
+	}
+	ResetRouterSessionMemoryForTesting()
+	if _, ok := LocalDecisionTurn("session", at); ok {
+		t.Fatal("the shared store was asked")
+	}
+}

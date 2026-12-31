@@ -52,6 +52,7 @@ def problems(tree: compose.Recipes) -> list[str]:
     out += _routing(tree)
     out += _styles(tree)
     out += _decision_models(tree)
+    out += _answers(tree)
     out += _harnesses(tree)
     out += _compositions(tree)
     out += _leaks(tree.root)
@@ -80,6 +81,21 @@ def _taxonomy(tree: compose.Recipes) -> list[str]:
             ids.append(entry.get("id"))
         if len(ids) != len(set(ids)):
             out.append(f"taxonomy.yaml: {section}: duplicate ids")
+    new = tree.taxonomy.get("new_models") or []
+    if len(new) != len(set(new)):
+        out.append("taxonomy.yaml: new_models: duplicate ids")
+    out += [
+        f"taxonomy.yaml: new_models: no decision model {slug!r}"
+        for slug in new
+        if slug not in tree.decision_models
+    ]
+    out += [
+        f"taxonomy.yaml: new_models: {slug} has no meta.{key}, which its card shows"
+        for slug in new
+        if slug in tree.decision_models
+        for key in ("tagline", "size")
+        if not tree.decision_models[slug]["meta"].get(key)
+    ]
     return out
 
 
@@ -90,7 +106,6 @@ def _schemas(tree: compose.Recipes) -> list[str]:
         "routing-recipe": sorted((tree.root / "routing").glob("*/recipe.yaml")),
         "model-pack": sorted((tree.root / "packs").glob("*.yaml")),
         "decision-model": sorted((tree.root / "decision-models").glob("*/*.yaml")),
-        "judgment-set": sorted((tree.root / "judgments").glob("*/judgment.yaml")),
         "harness": sorted((tree.root / "harnesses").glob("*.yaml")),
     }
     for layer, paths in layers.items():
@@ -151,8 +166,6 @@ def _routing(tree: compose.Recipes) -> list[str]:
                 out.append(
                     f"{where}: its {key} default {model} has no serving entry for {', '.join(missing)}"
                 )
-        if not (tree.root / "judgments" / dm["judgment"] / "judgment.yaml").is_file():
-            out.append(f"{where}: unknown judgment set {dm['judgment']!r}")
         used = {compose.parse_slot(step["model"])[0] for step in recipe["ladder"]}
         if used - set(recipe["levels"]):
             out.append(
@@ -251,11 +264,71 @@ def _styles(tree: compose.Recipes) -> list[str]:
     return out
 
 
+def _answers(tree: compose.Recipes) -> list[str]:
+    """A recipe's default decision models answer every question type its signals ask."""
+    out = []
+    runtime = build.catalog()
+    for rid, recipe in tree.routing.items():
+        asked = set(compose.question_types(recipe))
+        for model in dict.fromkeys(recipe["decision_model"]["default"].values()):
+            known = runtime.get(model)
+            if known and asked - set(known.question_types):
+                out.append(
+                    f"routing/{rid}: its default {model} doesn't answer {', '.join(sorted(asked - set(known.question_types)))}"
+                )
+    return out
+
+
+def _formats(tree: compose.Recipes) -> list[str]:
+    """One file for a model: each of its formats is a variant there, once, by the model id the runtime's catalog has for
+    it, and none has a file of its own."""
+    out = []
+    runtime = build.catalog()
+    owners: dict[str, str] = {}
+    for slug, doc in tree.decision_models.items():
+        where = f"decision-models/{doc['provider']['id']}/{slug}"
+        seen: dict[str, str] = {}
+        for name, model_id in compose.variant_ids(doc).items():
+            precision = doc["variants"][name]["precision"]
+            if precision in seen:
+                out.append(
+                    f"{where}: {precision} is both its {seen[precision]} and its {name} variant"
+                )
+            seen.setdefault(precision, name)
+            model = runtime.get(model_id)
+            if model is None:
+                out.append(
+                    f"{where}: its {name} variant {model_id} is not in the runtime catalog"
+                )
+                continue
+            if name == "default":
+                if model.quantized:
+                    out.append(
+                        f"{where}: {model_id} is a format of another model: list it under that model's variants"
+                    )
+                continue
+            if model.quantized and model.quantized.lower() != precision:
+                out.append(
+                    f"{where}: its {name} variant {model_id} is {model.quantized} in the runtime catalog, not {precision}"
+                )
+            if model_id.split("/", 1)[0] != doc["provider"]["id"]:
+                out.append(
+                    f"{where}: its {name} variant {model_id} is not under its provider's org"
+                )
+            if model_id in owners:
+                out.append(f"{where}: {model_id} is also {owners[model_id]}'s variant")
+            owners.setdefault(model_id, where)
+    return out
+
+
 def _decision_models(tree: compose.Recipes) -> list[str]:
     """A verified platform has the runtime's reference answers for its device class, and each hardware it claims (its
     validated_on, else every hardware of the platform) is listed by a record of a run of the model on that
     hardware."""
     out = _decision_model_providers(tree)
+    formats = _formats(tree)
+    if formats:  # without them the catalog's facts can't be read
+        return out + formats
     runtime = build.facts(tree)
     hardware = tree.taxonomy["hardware"]
     for slug, doc in tree.decision_models.items():
@@ -309,6 +382,16 @@ def _decision_models(tree: compose.Recipes) -> list[str]:
                 if not _names_hardware(text, hardware.get(hw) or {}):
                     out.append(
                         f"{where}: record {record['source']} lists {hw}, but its text doesn't name it"
+                    )
+            for name in record.get("variants") or []:
+                variant = doc["variants"].get(name)
+                if variant is None:
+                    out.append(
+                        f"{where}: record {record['source']} lists {name}, which is none of its variants"
+                    )
+                elif not build.names_format(text, variant["precision"]):
+                    out.append(
+                        f"{where}: record {record['source']} lists {name}, but its text doesn't name {variant['precision']}"
                     )
     return out
 
