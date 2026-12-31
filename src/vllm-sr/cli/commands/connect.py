@@ -32,6 +32,7 @@ from cli.commands import runtime
 from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
 from cli.router_management_client import RouterManagementClient, RouterManagementError
 from cli.runtime_env_names import (
+    configured_model_name,
     matches_entrypoint,
     reject_listener_keys,
     requires_client_key,
@@ -564,7 +565,7 @@ def codex(
         {},
     )
     review_model, memory_model = (
-        (entrypoint.get(key) or "").strip() or None
+        configured_model_name(entrypoint.get(key)) or None
         for key in ("review_model", "memory_model")
     )
     review_window, review_notes = (
@@ -1669,10 +1670,11 @@ def _gateway(router_config: Path, base_url: str | None) -> tuple[str, dict | Non
     """The gateway's origin, from --base-url or the configuration's first listener,
     and the configuration when there is one to check: the file, or, with none here
     and no --config, the one the local Router serves now."""
-    if _from_running_router(router_config, base_url):
-        return _running_router()
+    gateway = None
     doc = None
-    if router_config.is_file():
+    if _from_running_router(router_config, base_url):
+        gateway, doc = _running_router()
+    elif router_config.is_file():
         try:
             doc = yaml.safe_load(router_config.read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as exc:
@@ -1680,9 +1682,10 @@ def _gateway(router_config: Path, base_url: str | None) -> tuple[str, dict | Non
     try:
         for index, listener in enumerate((doc or {}).get("listeners") or []):
             reject_listener_keys(listener, f"listeners[{index}]")
-        gateway = resolve_chat_base_url(
-            config_path=str(router_config), target=None, base_url=base_url
-        )
+        if gateway is None:
+            gateway = resolve_chat_base_url(
+                config_path=str(router_config), target=None, base_url=base_url
+            )
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     return gateway, doc

@@ -31,7 +31,11 @@ from cli.container_cli import (
 )
 from cli.container_runtime import get_container_runtime
 from cli.gateway_mode import GATEWAY_EXTPROC, runs_envoy
-from cli.runtime_env_names import requires_client_key
+from cli.runtime_env_names import (
+    configured_model_names,
+    entrypoint_api,
+    requires_client_key,
+)
 from cli.runtime_lifecycle_lock import acquire_runtime_lifecycle_lock
 from cli.runtime_stack import RuntimeStackLayout
 from cli.terminal import echo, fields, heading, progress, quiet_logs, success
@@ -698,12 +702,12 @@ def _example_model(config: dict | None, listener) -> str:
         ),
         None,
     )
-    allowed = (chat or {}).get("models") or []
+    allowed = configured_model_names((chat or {}).get("models"))
     preferred = "vllm-sr/auto"
     for entrypoint in (config or {}).get("entrypoints") or []:
-        if entrypoint.get("api") == "systemone":
+        if entrypoint_api(entrypoint) != "chat":
             continue
-        names = entrypoint.get("model_names") or []
+        names = configured_model_names(entrypoint.get("model_names"))
         if names:
             preferred = names[0]
             break
@@ -734,8 +738,8 @@ def _published_native_model(listeners):
     for listener in listeners:
         entry = (listener.get("apis") or {}).get("systemone")
         if isinstance(entry, dict):
-            models = entry.get("models") or [None]
-            return listener, models[0]
+            models = configured_model_names(entry.get("models"))
+            return listener, models[0] if models else None
     return None
 
 

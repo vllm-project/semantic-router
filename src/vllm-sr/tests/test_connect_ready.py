@@ -117,6 +117,18 @@ def test_with_no_configuration_and_no_router_it_says_how_to_start_one(monkeypatc
     assert "vllm-sr serve --recipe" in result.output
 
 
+@pytest.mark.parametrize("field", ["api_keys", "api_key_files"])
+def test_connect_rejects_removed_listener_keys_from_a_running_router(
+    monkeypatch, field
+):
+    doc = _doc(8899, [])
+    doc["listeners"][0][field] = ["legacy"]
+    _serving(monkeypatch, doc)
+    result = _connect()
+    assert result.exit_code == 1, result.output
+    assert f"listeners[0].{field} is removed" in result.output
+
+
 def test_it_refuses_a_router_still_in_setup(monkeypatch, gateway):
     port, _, _ = gateway
     doc = _doc(port, [_decision("d", "alive")])

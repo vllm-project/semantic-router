@@ -24,6 +24,11 @@ from cli.harness_connect import MAX_OUTPUT_TOKENS
 from cli.model_catalog import DEFAULT_CHANNEL, _load_catalog_document
 from cli.model_catalog_types import ModelCatalogError
 from cli.models import _fallback_duration_seconds
+from cli.runtime_env_names import (
+    configured_model_names,
+    entrypoint_api,
+    matches_entrypoint,
+)
 from cli.runtime_stack import resolve_runtime_stack
 
 # Each harness's identity headers, by the names this module has always given them.
@@ -328,7 +333,7 @@ def system_one_models(doc: dict | None, gateway: str | None = None) -> list[str]
             port -= resolve_runtime_stack().port_offset
         listeners = [one for one in listeners if str(one.get("port")) == str(port)]
     first = listeners[0] if listeners else None
-    return [str(m) for m in _get(first, "apis", "systemone", "models") or []]
+    return configured_model_names(_get(first, "apis", "systemone", "models"))
 
 
 def entrypoint_models(doc: dict, model: str) -> list[str] | None:
@@ -347,9 +352,7 @@ def _own_losses(doc: dict, router: dict, model: str | None) -> dict:
     allow_lossy_translation replaces the global list for its requests."""
     for entrypoint in doc.get("entrypoints") or []:
         if (
-            isinstance(entrypoint, dict)
-            and entrypoint.get("api") in (None, "", "chat")
-            and model in (entrypoint.get("model_names") or [])
+            matches_entrypoint(entrypoint, model)
             and entrypoint.get("allow_lossy_translation") is not None
         ):
             return {
@@ -378,14 +381,10 @@ def _entrypoint_recipes(doc: dict, model: str) -> list[dict] | None:
     chat = [
         e
         for e in doc.get("entrypoints") or []
-        if isinstance(e, dict) and e.get("api") in (None, "", "chat")
+        if isinstance(e, dict) and entrypoint_api(e) == "chat"
     ]
     matched_names = next(
-        (
-            _entrypoint_target_recipes(e)
-            for e in chat
-            if model in (e.get("model_names") or [])
-        ),
+        (_entrypoint_target_recipes(e) for e in chat if matches_entrypoint(e, model)),
         None,
     )
     if matched_names is None and model == "vllm-sr/auto":

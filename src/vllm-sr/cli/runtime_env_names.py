@@ -26,17 +26,30 @@ def reject_listener_keys(listener: object, path: str = "listeners[]") -> None:
             )
 
 
+def configured_model_name(value: str | None) -> str:
+    """Expand a model name from the source config once, never a request value."""
+    return expand_router_references(value or "", os.environ.get).strip()
+
+
+def configured_model_names(names: Iterable[str] | None) -> list[str]:
+    """Keep the nonempty aliases in declaration order after expansion."""
+    return [
+        name
+        for value in names or []
+        if isinstance(value, str) and (name := configured_model_name(value))
+    ]
+
+
+def entrypoint_api(entry: dict) -> str:
+    return expand_router_references(entry.get("api") or "", os.environ.get) or "chat"
+
+
 def matches_entrypoint(entry: object, model: str | None, api: str = "chat") -> bool:
     """Match the request against the Router's expanded, trimmed aliases."""
-    if not isinstance(entry, dict) or (entry.get("api") or "chat") != api:
-        return False
-    requested = (model or "").strip()
-    if not requested:
-        return False
-    return any(
-        expand_router_references(name, os.environ.get).strip() == requested
-        for name in entry.get("model_names") or []
-        if isinstance(name, str)
+    return (
+        isinstance(entry, dict)
+        and entrypoint_api(entry) == api
+        and (model or "").strip() in configured_model_names(entry.get("model_names"))
     )
 
 

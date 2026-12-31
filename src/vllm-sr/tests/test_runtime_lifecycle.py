@@ -163,6 +163,34 @@ def test_runtime_example_matches_what_its_listener_serves(capsys):
     assert "8800" not in output and "CLIENT_KEY" not in output
 
 
+@pytest.mark.parametrize("api", ["chat", "systemone"])
+def test_runtime_example_uses_the_expanded_protected_alias(capsys, monkeypatch, api):
+    monkeypatch.setenv("MODEL_ALIAS", "protected")
+    monkeypatch.setenv("ENTRY_API", api)
+    monkeypatch.setenv("CLIENT_KEY", "secret-do-not-print")
+    listener_api = "chat_completions" if api == "chat" else api
+    allowed = ["other", "$MODEL_ALIAS"] if api == "chat" else ["$MODEL_ALIAS"]
+    listener = {"port": 8899, "apis": {listener_api: {"models": allowed}}}
+    config = {
+        "global": {"router": {"enabled": api == "chat"}},
+        "entrypoints": [
+            {
+                "api": "$ENTRY_API",
+                "model_names": [" $MODEL_ALIAS "],
+                "client_auth": {
+                    "type": "bearer_api_key",
+                    "api_key_envs": ["CLIENT_KEY"],
+                },
+            }
+        ],
+    }
+    runtime_lifecycle._print_curl_example([listener], resolve_runtime_stack(), config)
+    output = capsys.readouterr().out
+    assert '"model": "protected"' in output
+    assert "Authorization: Bearer $VLLM_SR_API_KEY" in output
+    assert "secret-do-not-print" not in output
+
+
 def test_runtime_example_is_left_out_when_no_listener_serves_chat(capsys):
     runtime_lifecycle._print_curl_example(
         [{"port": 8899, "apis": {"messages": {}, "responses": {}}}],

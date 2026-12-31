@@ -546,7 +546,9 @@ def test_codex_findings_cover_only_the_models_the_entrypoint_reaches():
     assert not signature("vllm-sr/chat")
 
 
-def test_router_check_reads_the_connected_entrypoints_own_losses():
+@pytest.mark.parametrize("alias", ["vllm-sr/codex", "$CODEX_ALIAS"])
+def test_router_check_reads_the_connected_entrypoints_own_losses(monkeypatch, alias):
+    monkeypatch.setenv("CODEX_ALIAS", "vllm-sr/codex")
     session = {
         "enabled": True,
         "adaptation": {"enabled": False},
@@ -557,7 +559,7 @@ def test_router_check_reads_the_connected_entrypoints_own_losses():
     doc["entrypoints"] = [
         {"model_names": ["vllm-sr/claude-code"], "recipe": "default", "default": True},
         {
-            "model_names": ["vllm-sr/codex"],
+            "model_names": [alias],
             "recipe": "default",
             "allow_lossy_translation": [],
         },
@@ -572,7 +574,7 @@ def test_router_check_reads_the_connected_entrypoints_own_losses():
     (finding,) = needs("vllm-sr/codex")
     assert finding.need.startswith("tools.defer_loading")
     assert finding.snippet == (
-        "entrypoints:\n  - model_names: [vllm-sr/codex]\n"
+        f"entrypoints:\n  - model_names: [{alias}]\n"
         "    allow_lossy_translation: [tools.defer_loading]"
     )
     doc["entrypoints"][1]["allow_lossy_translation"] = ["tools.defer_loading"]
@@ -2328,6 +2330,30 @@ def test_codex_external_runtime_does_not_inherit_local_policy_or_chat_key(
         assert "VLLM_SR_API_KEY" in (tmp_path / "vllm-sr.config.toml").read_text()
 
 
+def test_connect_checks_the_expanded_system_one_model_before_writing(
+    tmp_path, monkeypatch
+):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("NATIVE_ALIAS", "native/private")
+    config = PROTECTED_SYSTEM_ONE.replace("native/private", "$NATIVE_ALIAS")
+    (tmp_path / "config.yaml").write_text(config)
+    args = ["connect", "codex", "--no-serve", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1, result.output
+    assert "needs a key for System One model native/private" in result.output
+    assert not (tmp_path / hc.MANIFEST).exists()
+    assert not (tmp_path / "vsr.json").exists()
+
+    monkeypatch.setenv("VSR_RUNTIME_TOKEN", "plugin-only-fixture")
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert (
+        json.loads((tmp_path / "vsr.json").read_text())["runtimeModel"]
+        == "native/private"
+    )
+
+
 def test_codex_plugin_can_use_its_own_runtime_token(tmp_path, monkeypatch):
     _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
     monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
@@ -2470,22 +2496,27 @@ entrypoints:
     )
 
 
-def test_codex_checks_the_memory_model_of_an_expanded_alias(tmp_path, monkeypatch):
+@pytest.mark.parametrize("role", ["review_model", "memory_model"])
+def test_codex_checks_the_secondary_model_of_an_expanded_alias(
+    tmp_path, monkeypatch, harness_bin, role
+):
     monkeypatch.chdir(tmp_path)
     home = tmp_path / "codex"
     monkeypatch.setenv("CODEX_HOME", str(home))
     monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
     monkeypatch.setenv("CHAT_ALIAS", "chat/session")
+    monkeypatch.setenv("SECONDARY_ALIAS", " chat/private ")
+    monkeypatch.setattr(rc, "probe_gateway", lambda *_: pytest.fail("unexpected probe"))
     (tmp_path / "config.yaml").write_text(
-        """listeners:
+        f"""listeners:
   - port: 8899
 entrypoints:
   - model_names: ["$CHAT_ALIAS"]
     recipe: default
-    memory_model: chat/memory
-  - model_names: [chat/memory]
-    recipe: memory
-    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
+    {role}: "$SECONDARY_ALIAS"
+  - model_names: ["$SECONDARY_ALIAS"]
+    recipe: private
+    client_auth: {{type: bearer_api_key, api_key_envs: [CLIENT_KEY]}}
 """
     )
     args = [
@@ -2495,11 +2526,90 @@ entrypoints:
         "chat/session",
         "--no-serve",
         "--no-vsr",
-        "--dry-run",
+        "--yes",
     ]
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 1, result.output
     assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
+    assert not home.exists()
+
+
+def test_codex_without_a_catalog_only_needs_the_memory_key(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("MEMORY_ALIAS", "")
+    monkeypatch.setenv("LITERAL", "unrelated")
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        """listeners:
+  - port: 8899
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    review_model: "$$LITERAL"
+    memory_model: "$MEMORY_ALIAS"
+  - model_names: ["$$LITERAL"]
+    recipe: private
+    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
+"""
+    )
+    args = ["connect", "codex", "--no-serve", "--no-vsr", "--dry-run"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert 'extract_model = "vllm-sr/auto"' in result.output
+
+    monkeypatch.setenv("MEMORY_ALIAS", "$LITERAL")
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1, result.output
+    assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
+
+
+def test_codex_writes_resolved_review_and_memory_models(
+    tmp_path, monkeypatch, harness_bin
+):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("VLLM_SR_API_KEY", "client-key-fixture")
+    monkeypatch.setenv("REVIEW_ALIAS", " chat/review ")
+    monkeypatch.delenv("MEMORY_ALIAS", raising=False)
+    monkeypatch.setattr(rc, "probe_gateway", lambda *_: [])
+    (tmp_path / "config.yaml").write_text(
+        """listeners:
+  - port: 8899
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    review_model: "$REVIEW_ALIAS"
+    memory_model: "${MEMORY_ALIAS:-chat/memory}"
+  - model_names: ["$REVIEW_ALIAS", "${MEMORY_ALIAS:-chat/memory}"]
+    recipe: private
+    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
+recipes:
+  - name: private
+    decisions:
+      - name: private
+        modelRefs: [{model: local}]
+providers:
+  models:
+    - {name: local, context_window_size: 32768}
+"""
+    )
+    args = ["connect", "codex", "--no-serve", "--no-vsr", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    profile = (home / "vllm-sr.config.toml").read_text()
+    assert 'env_key = "VLLM_SR_API_KEY"' in profile
+    assert 'extract_model = "chat/memory"' in profile
+    assert 'consolidation_model = "chat/memory"' in profile
+    catalog = json.loads((home / "vllm-sr.models.json").read_text())["models"]
+    assert catalog[0]["auto_review_model_override"] == "chat/review"
+    assert [(m["slug"], m["context_window"]) for m in catalog[1:]] == [
+        ("chat/review", 32768),
+        ("chat/memory", 32768),
+    ]
+    assert "client-key-fixture" not in profile + json.dumps(catalog) + result.output
 
 
 def test_a_second_run_with_nothing_to_change_writes_nothing(
