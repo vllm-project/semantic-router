@@ -83,16 +83,24 @@ def append_backend_section(ctx):
                 "these diagnostic events are not a disjoint terminal-request counter.",
             ),
             (
-                "Provider prompt-cache reads by model",
+                "Provider prompt-cache reads and writes",
                 [
                     create_target(
                         rate_sum("llm_provider_cache_read_tokens_total", "model"),
-                        "{{model}}",
-                    )
+                        "{{model}} reads",
+                    ),
+                    create_target(
+                        rate_sum(
+                            "llm_provider_cache_write_tokens_total", "model, retention"
+                        ),
+                        "{{model}} writes / {{retention}}",
+                        "B",
+                    ),
                 ],
                 "tps",
-                "Prompt tokens the provider served from its own prompt cache, from settled usage that reports them. "
-                "Router response-cache hits are not provider reads. Responses without read usage add nothing, so read a gap with the usage states.",
+                "Prompt tokens the provider served from its own prompt cache, and tokens it wrote there by retention tier, "
+                "unknown when it names none. From settled usage that reports them. Router response-cache hits are not provider "
+                "reads. Responses without this usage add nothing, so read a gap with the usage states.",
             ),
             (
                 "Provider prompt-cache usage states",

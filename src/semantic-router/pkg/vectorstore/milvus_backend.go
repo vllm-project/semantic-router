@@ -225,6 +225,16 @@ func (m *MilvusBackend) InsertChunks(ctx context.Context, vectorStoreID string, 
 	if len(chunks) == 0 {
 		return nil
 	}
+	if err := m.insertChunksNoFlush(ctx, vectorStoreID, chunks); err != nil {
+		return err
+	}
+	return m.flushCollection(ctx, vectorStoreID)
+}
+
+func (m *MilvusBackend) insertChunksNoFlush(ctx context.Context, vectorStoreID string, chunks []EmbeddedChunk) error {
+	if len(chunks) == 0 {
+		return nil
+	}
 
 	colName := m.collectionName(vectorStoreID)
 	now := time.Now().Unix()
@@ -261,11 +271,14 @@ func (m *MilvusBackend) InsertChunks(ctx context.Context, vectorStoreID string, 
 	if err != nil {
 		return fmt.Errorf("failed to insert chunks into %s: %w", colName, err)
 	}
+	return nil
+}
 
+func (m *MilvusBackend) flushCollection(ctx context.Context, vectorStoreID string) error {
+	colName := m.collectionName(vectorStoreID)
 	if err := m.client.Flush(ctx, colName, false); err != nil {
 		return fmt.Errorf("failed to flush %s: %w", colName, err)
 	}
-
 	return nil
 }
 

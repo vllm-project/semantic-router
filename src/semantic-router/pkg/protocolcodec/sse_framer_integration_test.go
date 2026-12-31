@@ -93,7 +93,7 @@ func TestChatPublicStreamFilterLargeEventAcrossChunks(t *testing.T) {
 		"data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":%q},\"finish_reason\":null}]}\n\n"+
 			"data: [DONE]\n\n", content))
 	run := func(size int) []byte {
-		filter := NewChatPublicStreamFilter(llmprotocol.DefaultPolicy().Limits.SSEFrameBytes, true, llmprotocol.DefaultPolicy().Limits.JSONDepth)
+		filter := NewChatPublicStreamFilter(llmprotocol.DefaultPolicy().Limits.SSEFrameBytes, true)
 		var output []byte
 		for offset := 0; offset < len(payload); offset += size {
 			chunk, err := filter.Push(payload[offset:min(offset+size, len(payload))])

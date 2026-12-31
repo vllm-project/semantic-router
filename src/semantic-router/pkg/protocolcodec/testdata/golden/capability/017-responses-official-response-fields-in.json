@@ -21,6 +21,7 @@
     {"name": "error", "patch": {"status": "failed", "error": {"code": "provider_error", "message": "provider failed"}}},
     {"name": "frequency_penalty", "patch": {"frequency_penalty": 0.0}},
     {"name": "id", "patch": {"id": "resp_2"}},
+    {"name": "image", "patch": {"image": {"context_compression": "disabled"}}},
     {"name": "incomplete_details", "patch": {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}},
     {"name": "input_messages", "patch": {"input_messages": null}},
     {"name": "instructions", "patch": {"instructions": "Be concise."}},

@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -220,10 +221,20 @@ func finalizeDecoderFrames(
 		events = append(events, decoded...)
 		diagnostics = appendDiagnostics(diagnostics, frameDiagnostics, diagnosticLimit)
 		if decodeErr != nil {
-			return events, diagnostics, decodeErr
+			return events, diagnostics, endedInside(decodeErr)
 		}
 	}
 	return events, diagnostics, nil
+}
+
+// endedInside is the error of an event that can't be read since the stream ended in the
+// middle of it: its client reads what it reads of any other stream that broke off.
+func endedInside(err error) error {
+	var failure *llmprotocol.ProtocolError
+	if errors.As(err, &failure) && failure.Code == "invalid_upstream_json" {
+		return llmprotocol.NewError(failure.Category, failure.Code, streamIncomplete, err)
+	}
+	return err
 }
 
 func parseSSEFrame(frame []byte, limit int) (sseFrame, error) {

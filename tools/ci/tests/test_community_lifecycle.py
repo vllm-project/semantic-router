@@ -1239,6 +1239,49 @@ class PullRequestReconciliationTests(unittest.TestCase):
                 )
                 self.assertIn(("GET", f"repos/{self.REPO}/issues/5"), client.requests)
 
+    def test_owner_label_follows_the_linked_issue(self) -> None:
+        maintainers = "owner/maintainers"
+        routing = "wg/mom-routing"
+        quality = "wg/evaluation-quality"
+        signals = {
+            "review_decision": "APPROVED",
+            "merge_state": "CLEAN",
+            "checks_state": "SUCCESS",
+        }
+
+        def sync(owner, *current):
+            pull_request = self.pull_request(
+                state="open",
+                labels=labels("pr/merge-ready", "dependencies", *current),
+                signals=signals,
+            )
+            issue = {**self.accepted_issue(), "labels": labels("accepted", owner)}
+            client = FakePullRequestApi([pull_request], [issue])
+            community_lifecycle_github.sync_pull_request(client, self.REPO, 7)
+            return client
+
+        cases = [
+            (routing, {maintainers}, {routing}, {maintainers}),
+            (maintainers, {routing}, {maintainers}, {routing}),
+            (quality, {routing}, {quality}, {routing}),
+            (routing, {maintainers, routing}, set(), {maintainers}),
+            (maintainers, {maintainers, routing}, set(), {routing}),
+        ]
+        for owner, current, added, removed in cases:
+            with self.subTest(owner=owner, current=current):
+                client = sync(owner, *current)
+                self.assertEqual(client.added, added)
+                self.assertEqual(client.removed, removed)
+
+        for owner in (maintainers, routing):
+            with self.subTest(unchanged=owner):
+                label_writes = [
+                    write
+                    for write in sync(owner, owner).writes
+                    if "/labels" in write[1]
+                ]
+                self.assertEqual(label_writes, [])
+
     def test_release_blocker_label_follows_the_linked_issue(self) -> None:
         blocker = community_lifecycle_github.RELEASE_BLOCKER
         signals = {

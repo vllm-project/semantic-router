@@ -1,0 +1,66 @@
+[
+  {
+    "name": "Both inputs reach the high band",
+    "description": "0.6 + 0.5 = 1.1 satisfies both bands, and only the first one, escalation_high, is emitted",
+    "query": "This is urgent: the production database is down.",
+    "expected_decision": "escalation_high_routing",
+    "expected_matched_signal": "escalation_high",
+    "should_match": true
+  },
+  {
+    "name": "One input reaches the lower band",
+    "description": "urgent_kw alone scores 0.6, above 0.5 and below 1.0",
+    "query": "This is urgent: please proofread my cover letter.",
+    "expected_decision": "escalation_any_routing",
+    "expected_matched_signal": "escalation_any",
+    "should_match": true
+  },
+  {
+    "name": "Score on the band's boundary",
+    "description": "production_kw alone scores exactly 0.5, which gte includes",
+    "query": "Summarize how a production database differs from a test one.",
+    "expected_decision": "escalation_any_routing",
+    "expected_matched_signal": "escalation_any",
+    "should_match": true
+  },
+  {
+    "name": "No input matches",
+    "description": "The score is 0, below every band, so no projection output is emitted",
+    "query": "Suggest a name for my new kitten.",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  },
+  {
+    "name": "A score reads another score",
+    "description": "oncall_score adds the 0.6 of escalation_score to weekend_kw's 1.0; read as 0, it would stay below 1.5",
+    "query": "This is urgent: who covers the weekend shift?",
+    "expected_decision": "oncall_page_routing",
+    "expected_matched_signal": "escalation_any,oncall_page",
+    "should_match": true
+  },
+  {
+    "name": "The score it reads is 0",
+    "description": "weekend_kw alone scores 1.0, below oncall_page's 1.5",
+    "query": "Suggest a weekend hike for beginners.",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  },
+  {
+    "name": "multi_emit emits every match",
+    "description": "0.6 + 0.5 = 1.1 satisfies both outputs, and multi_emit emits both",
+    "query": "I want a refund, and I suspect fraud on my card.",
+    "expected_decision": "payment_audit_routing",
+    "expected_matched_signal": "payment_audit,payment_review",
+    "should_match": true
+  },
+  {
+    "name": "multi_emit emits only the matches",
+    "description": "refund_kw alone scores 0.6, which satisfies payment_review and not payment_audit",
+    "query": "How do I get a refund for my order?",
+    "expected_decision": "payment_review_routing",
+    "expected_matched_signal": "payment_review",
+    "should_match": true
+  }
+]

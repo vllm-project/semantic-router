@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -104,9 +105,9 @@ func fittedWarning(field string) string {
 
 // An output limit the window cannot hold beside the input, on a request the
 // window checks send on, comes down to what it holds, less the margin, and
-// the client is told under its own field. A limit that fits stays as sent,
-// and so does one the window has too little room left to lower to: the
-// window checks decide that request.
+// the client is told under its own field. A limit that fits stays as sent. Where
+// the count leaves no room for an answer, one that cannot fit comes down to that
+// room, and one that may stays: the backend decides.
 func TestAnOutputLimitComesDownToWhatTheWindowHolds(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
@@ -128,10 +129,15 @@ func TestAnOutputLimitComesDownToWhatTheWindowHolds(t *testing.T) {
 			require.Equal(t, int64(1200), sentOutputLimit(t, kept.bodies[0]))
 			require.NotContains(t, kept.header.Get("x-vsr-warnings"), fittedOutputLimitReason)
 
-			cramped := ask(950, 3000)
+			cramped := ask(3000, 3600)
 			require.Equal(t, http.StatusOK, cramped.status, string(cramped.body))
-			require.Equal(t, int64(950), sentOutputLimit(t, cramped.bodies[0]))
-			require.NotContains(t, cramped.header.Get("x-vsr-warnings"), fittedOutputLimitReason)
+			require.Equal(t, int64(4000/8), sentOutputLimit(t, cramped.bodies[0]))
+			require.Contains(t, cramped.header.Get("x-vsr-warnings"), fittedWarning("max_tokens"))
+
+			unsure := ask(950, 3600)
+			require.Equal(t, http.StatusOK, unsure.status, string(unsure.body))
+			require.Equal(t, int64(950), sentOutputLimit(t, unsure.bodies[0]))
+			require.NotContains(t, unsure.header.Get("x-vsr-warnings"), fittedOutputLimitReason)
 		})
 	}
 }
@@ -149,7 +155,7 @@ func TestEachFallbackCandidateGetsTheLimitItsWindowHolds(t *testing.T) {
 			require.Equal(t, int64(2000), sentOutputLimit(t, answer.bodies[0]))
 			narrow := sentOutputLimit(t, answer.bodies[1])
 			require.Less(t, narrow, int64(4000-2200))
-			require.GreaterOrEqual(t, narrow, int64(minFittedOutputTokens))
+			require.Greater(t, narrow, int64(4000*0.97-2300))
 		})
 	}
 }
@@ -220,10 +226,10 @@ func TestAShadowGetsTheLimitItsWindowHolds(t *testing.T) {
 	require.Equal(t, int64(3000), limit)
 }
 
-// fitOutputLimit never raises a limit, leaves alone one with media or
-// without a window, keeps a Chat backend's thinking budget, and keeps a
-// Messages thinking budget as it is when no budget Anthropic takes fits
-// below the lowered limit.
+// fitOutputLimit never raises a limit, and leaves alone one without a window.
+// Images and files count by their estimate, which is no proof that a limit cannot
+// fit. A Chat backend's thinking budget stays, and so does a Messages one when no
+// budget Anthropic takes fits below the lowered limit.
 func TestFitOutputLimit(t *testing.T) {
 	router := &OpenAIRouter{Config: &config.RouterConfig{}}
 	encoding, err := tokencount.Builtin(config.DefaultProxyTokenizer)
@@ -240,6 +246,19 @@ func TestFitOutputLimit(t *testing.T) {
 		}
 	}
 	budget := func(value int64) *int64 { return &value }
+	// leaves is what a window of 40,000 has beside a prompt with so much media.
+	leaves := func(r *llmprotocol.Request, media int) int64 {
+		return router.outputCeiling(40_000) - int64(countPromptTokens(encoding, r)+media)
+	}
+	pictured, filed := request(windowPrompt("x", 1500), 40_000, nil, true), request(windowPrompt("x", 1500), 40_000, nil, false)
+	filed.Messages[0].Content = append(filed.Messages[0].Content, llmprotocol.Content{
+		Kind: llmprotocol.ContentFile, Data: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("note", 7_500))),
+	})
+	shortened := func(limit int64) *llmprotocol.Request {
+		r := request(windowPrompt("x", 1500), limit, nil, false)
+		r.Truncation = llmprotocol.TruncationAuto
+		return r
+	}
 	for _, test := range []struct {
 		name            string
 		request         *llmprotocol.Request
@@ -249,8 +268,15 @@ func TestFitOutputLimit(t *testing.T) {
 	}{
 		{"short prompt", request("hello", 500, nil, false), llmprotocol.OpenAIChatV1, 4000, 500, 0},
 		{"limit that fits is kept", request(windowPrompt("x", 1500), 1200, nil, false), llmprotocol.OpenAIChatV1, 4000, 1200, 0},
-		{"too little room left", request(windowPrompt("x", 3000), 2000, nil, false), llmprotocol.OpenAIChatV1, 4000, 2000, 0},
-		{"media is not counted", request(windowPrompt("x", 1500), 3000, nil, true), llmprotocol.OpenAIChatV1, 4000, 3000, 0},
+		{"too little room left", request(windowPrompt("x", 3600), 2000, nil, false), llmprotocol.OpenAIChatV1, 4000, 500, 0},
+		{"too little room, if the count is right", request(windowPrompt("x", 3600), 900, nil, false), llmprotocol.OpenAIChatV1, 4000, 900, 0},
+		{"limit as large as the window", request(windowPrompt("x", 1500), 4000, nil, false), llmprotocol.OpenAIChatV1, 4000, -1, 0},
+		{"an image that may fill the window", request(windowPrompt("x", 1500), 2000, nil, true), llmprotocol.OpenAIChatV1, 4000, 2000, 0},
+		{"that beside too much text", request(windowPrompt("x", 1500), 3000, nil, true), llmprotocol.OpenAIChatV1, 4000, 500, 0},
+		{"an image beside a wide window", pictured, llmprotocol.OpenAIChatV1, 40_000, leaves(pictured, llmprotocol.InputImageTokens), 0},
+		{"a file beside a wide window", filed, llmprotocol.OpenAIChatV1, 40_000, leaves(filed, 7_500), 0},
+		{"an input the backend shortens", shortened(3000), llmprotocol.OpenAIResponsesV1, 4000, 3000, 0},
+		{"that with a limit as large as the window", shortened(4000), llmprotocol.OpenAIResponsesV1, 4000, -1, 0},
 		{"no window", request(windowPrompt("x", 1500), 3000, nil, false), llmprotocol.OpenAIChatV1, 0, 3000, 0},
 		{"chat budget is not Anthropic's", request(windowPrompt("x", 1500), 3000, budget(2800), false), llmprotocol.OpenAIChatV1, 4000, -1, 2800},
 		{"budget comes down with it", request(windowPrompt("x", 1500), 3000, budget(2800), false), llmprotocol.AnthropicMessagesV1, 4000, -1, 0},
@@ -262,7 +288,7 @@ func TestFitOutputLimit(t *testing.T) {
 				require.Equal(t, test.limit, *test.request.Sampling.MaxOutputTokens)
 			} else {
 				require.Less(t, *test.request.Sampling.MaxOutputTokens, int64(4000-1500))
-				require.GreaterOrEqual(t, *test.request.Sampling.MaxOutputTokens, int64(minFittedOutputTokens))
+				require.Greater(t, *test.request.Sampling.MaxOutputTokens, int64(4000*0.97-1600))
 			}
 			if test.thinking > 0 {
 				require.Equal(t, test.thinking, *test.request.ReasoningBudgetTokens)
