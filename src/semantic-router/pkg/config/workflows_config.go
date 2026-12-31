@@ -49,10 +49,12 @@ type WorkflowsAlgorithmConfig struct {
 }
 
 type WorkflowRoleConfig struct {
-	Name       string   `yaml:"name,omitempty" json:"name,omitempty"`
-	Models     []string `yaml:"models,omitempty" json:"models,omitempty"`
-	Prompt     string   `yaml:"prompt,omitempty" json:"prompt,omitempty"`
-	AccessList []string `yaml:"access_list,omitempty" json:"access_list,omitempty"`
+	Name   string   `yaml:"name,omitempty" json:"name,omitempty"`
+	Models []string `yaml:"models,omitempty" json:"models,omitempty"`
+	Prompt string   `yaml:"prompt,omitempty" json:"prompt,omitempty"`
+	// AccessList holds the ids of the earlier roles or agents whose outputs
+	// this role reads. Omitted, it reads all of them; an empty list, none.
+	AccessList *[]string `yaml:"access_list,omitempty" json:"access_list,omitempty"`
 }
 
 type WorkflowFinalConfig struct {

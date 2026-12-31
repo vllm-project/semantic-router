@@ -248,7 +248,7 @@ func fillFusionPromptFields(cfg *config.FusionAlgorithmConfig, fields map[string
 func (c *Compiler) compileWorkflowsAlgo(fields map[string]Value) *config.WorkflowsAlgorithmConfig {
 	cfg := &config.WorkflowsAlgorithmConfig{}
 	compileWorkflowIdentity(fields, cfg)
-	cfg.Roles = compileWorkflowRoles(fields)
+	cfg.Roles = c.compileWorkflowRoles(fields)
 	cfg.Final = compileWorkflowFinalField(fields)
 	compileWorkflowPlanner(fields, cfg)
 	compileWorkflowLimits(fields, cfg)
@@ -309,7 +309,7 @@ func compileWorkflowLimits(fields map[string]Value, cfg *config.WorkflowsAlgorit
 	}
 }
 
-func compileWorkflowRoles(fields map[string]Value) []config.WorkflowRoleConfig {
+func (c *Compiler) compileWorkflowRoles(fields map[string]Value) []config.WorkflowRoleConfig {
 	raw, ok := fields["roles"].(ArrayValue)
 	if !ok {
 		return nil
@@ -329,6 +329,14 @@ func compileWorkflowRoles(fields map[string]Value) []config.WorkflowRoleConfig {
 		}
 		if v, ok := getStringField(roleObj.Fields, "prompt"); ok {
 			role.Prompt = v
+		}
+		if value, ok := roleObj.Fields["access_list"]; ok {
+			var access []string
+			if err := decodeStrict(valueToInterface(value), &access); err != nil {
+				c.addError(Position{}, "invalid workflows role %q access_list: %v", role.Name, err)
+			} else {
+				role.AccessList = &access
+			}
 		}
 		roles = append(roles, role)
 	}

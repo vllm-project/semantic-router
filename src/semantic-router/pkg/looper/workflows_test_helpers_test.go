@@ -198,7 +198,7 @@ func workflowTwoStepToolLooperRequest(req *openai.ChatCompletionNewParams) *Requ
 				Mode: config.WorkflowModeStatic,
 				Roles: []config.WorkflowRoleConfig{
 					{Name: "thinker", Models: []string{"thinker-model"}, Prompt: "Prepare evidence."},
-					{Name: "worker", Models: []string{"worker-model"}, Prompt: "Use tools when needed, then solve.", AccessList: []string{"thinker"}},
+					{Name: "worker", Models: []string{"worker-model"}, Prompt: "Use tools when needed, then solve.", AccessList: &[]string{"thinker"}},
 				},
 				Final:                        config.WorkflowFinalConfig{Model: "verifier-model"},
 				MaxSteps:                     3,
@@ -225,7 +225,7 @@ func workflowAccessListToolLooperRequest(req *openai.ChatCompletionNewParams) *R
 				Mode: config.WorkflowModeStatic,
 				Roles: []config.WorkflowRoleConfig{
 					{Name: "lookup-agent", Models: []string{"worker-a"}, Prompt: "Use tools when needed, then provide only the useful result."},
-					{Name: "consumer", Models: []string{"worker-b"}, Prompt: "Use only accessible prior outputs, not private tool traces.", AccessList: []string{"lookup-agent"}},
+					{Name: "consumer", Models: []string{"worker-b"}, Prompt: "Use only accessible prior outputs, not private tool traces.", AccessList: &[]string{"lookup-agent"}},
 				},
 				Final:                        config.WorkflowFinalConfig{Model: "verifier-model"},
 				MaxSteps:                     3,
