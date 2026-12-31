@@ -445,12 +445,12 @@ class SDPAHeadTiles:
     """Limit simultaneous score elements for queries sharing one KV head."""
 
     max_scores: int
-    # A short rectangular GQA call can change kernels with half the heads.
+    # Short rectangular GQA calls can change kernels with fewer heads.
     # Only enabled by a TP worker, never by the native reference.
     block_copies: int = 1
 
     def __post_init__(self) -> None:
-        if self.max_scores <= 0 or self.block_copies not in (1, 2):
+        if self.max_scores <= 0 or self.block_copies not in (1, 2, 4):
             raise ValueError("expected a positive SDPA score budget")
 
     def width(self, heads: int, area: int) -> int:

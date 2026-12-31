@@ -23,7 +23,7 @@ pytestmark = [
     pytest.mark.npu,
     pytest.mark.skipif(
         os.environ.get("SR_TEST_NPU") != "1",
-        reason="requires two assigned NPUs",
+        reason="requires assigned NPUs",
     ),
 ]
 
@@ -69,7 +69,7 @@ def _running(package, backend):
     owner = text_binding(
         package,
         backend,
-        limits=(32 << 30,) * 2,
+        limits=(32 << 30,) * len(backend.placement.devices),
         reserve_bytes=1 << 20,
         output_rank=1,
         verify=pytest.fail,
@@ -108,7 +108,7 @@ def _interrupt_resume(owner, run, backend, monkeypatch):
             # Shorten only the next step's deadline, after all lazy startup.
             coordinator.timeout = 5
         if phase == Phase.PROBE:
-            assert [r.data for r in replies] == [(1,), (1,)]
+            assert [r.data for r in replies] == [(1,)] * len(backend.placement.devices)
             backend.marker.touch()
         return replies
 
@@ -138,7 +138,9 @@ def test_cached_step_failure_fences_the_group_and_reloads(tmp_path, monkeypatch)
         fork=2,
     )
     package = MobiusFamily().verify(PackageRef(root))
-    placement = NPUDevices((1, 0))
+    size = int(os.environ.get("SR_TEST_TP_SIZE", "2"))
+    assert size in (2, 4)
+    placement = NPUDevices(tuple(reversed(range(size))))
     epochs = set()
     expected = None
     # A reload must reproduce the exact routed result with the same partition.

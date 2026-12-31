@@ -178,7 +178,7 @@ class TextExecutor(WorkerGroup[MobiusItem, Read]):
         size = len(limits)
         # Preserve native BF16 projection width before selecting local KV heads.
         # Even FP32 partials can round differently from one full dot. Keep
-        # the inner dimension intact on CPU and two-device Ascend replicas.
+        # the inner dimension intact on CPU and supported Ascend replicas.
         channels = isinstance(backend, NPUBackend) and backend.preserve_inner_product(
             size
         )

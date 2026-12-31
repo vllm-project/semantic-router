@@ -19,6 +19,7 @@ from .collectives import DeviceTPGroup
 from .topology import Replica
 
 PAIR_SIZE = 2
+CHANNEL_SIZES = (PAIR_SIZE, 4)
 _SCRATCH_BYTES = 32 << 20
 
 
@@ -66,8 +67,8 @@ class HCCLTPGroup(DeviceTPGroup):
     def planned_channels(
         self, operations: Iterable[ChannelProjection]
     ) -> Iterator[None]:
-        """Only this TP2 group participates in the schedule and the transfers."""
-        if self._failed or self._channels is not None or self.size != PAIR_SIZE:
+        """Only this TP group participates in the schedule and the transfers."""
+        if self._failed or self._channels is not None or self.size not in CHANNEL_SIZES:
             raise RuntimeError("invalid HCCL channel scope")
         try:
             with torch.inference_mode(False), torch.no_grad():
@@ -102,7 +103,7 @@ class HCCLTPGroup(DeviceTPGroup):
             self._sequence += 1
             with torch.inference_mode(False), torch.no_grad():
                 return project_channels(
-                    operation, value, project, self._device, self._group
+                    operation, value, project, self._device, self._group, self.size
                 )
         except BaseException:
             self._failed = True

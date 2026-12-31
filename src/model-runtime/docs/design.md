@@ -1658,29 +1658,38 @@ See the [910B2 measurements](records/mobius-tp4-precision.md#long-input-admissio
 The text group projects K and V at the published width, including their
 adapter contributions, then copies only the KV heads owned by each rank.
 For this release each rank computes 256 channels and retains 128 per
-projection. The load plan counts the extra weights and the step budget
+projection. On TP4, each KV head serves two ranks with different query
+heads. The load plan counts the extra weights and the step budget
 includes the wider temporary output. Cached states retain the local width.
 
-CUDA TP2 and Ascend TP4 reduce FP32 partial sums for attention output
-and MLP down projections. On Ascend TP2, even an FP32 sum of partial
-products can round differently from a single full dot product. As in the
-CPU verifier, these two projections own disjoint output channels. Each
-rank gathers the BF16 inputs, computes complete dot products for its own
+CUDA TP2 reduces FP32 partial sums for attention output and MLP down
+projections. Even an FP32 sum of partial products can round differently
+from a single full dot product. On Ascend TP2 and TP4, as in the CPU
+verifier, ranks own disjoint output channels for these projections.
+Each rank gathers the BF16 inputs, computes complete dot products for its own
 outputs and gathers the BF16 results in rank order. It loads only its own
 weight shard. Small calls can repeat that shard temporarily to keep the
 native matrix width, discarding the duplicate outputs before applying LoRA.
 Large projections can overlap transfers and computation on successive tiles.
+Halving the output width from TP2 to TP4 changes the matrix shape. The
+MLP down projection therefore uses 4,096-row tiles on TP4 and 2,048-row
+tiles on TP2. For a routed attention output, TP4 can split the base
+multiplication locally and apply LoRA once at the original row offsets.
 
 Before exchanging activations, HCCL ranks compare the ordered projection
 descriptors for the forward, including shapes and tile boundaries. A local
 mismatch, incomplete plan or failed transfer invalidates the group. When
-one native forward has several independent fresh states, Ascend TP2 keeps
+one native forward has several independent fresh states, both sizes keep
 their projections together if the step fits. Attention and readouts stay
 separate for each state. Reused states retain the versioned cache protocol.
 The admission check accounts for the transient wider projections, gathered
 activations and any repeated heads for rectangular attention blocks.
-See [Ascend TP2 measurements](records/mobius-ascend-tp2-projection-parity.md)
-for the latency and memory trade-off.
+The last channel transfer finishes before the next attention call. Admission
+retains shared tensors and reserves the larger of the attention scratch
+space and the MLP plus channel buffers. Per-device capacity checks still
+apply. See the [TP2](records/mobius-ascend-tp2-projection-parity.md) and
+[TP4](records/mobius-tp4-precision.md) measurements for the latency and
+memory trade-offs.
 
 At startup, workers check device identities and the collective backend. The
 runtime runs each golden request twice through the group. Missing, malformed
@@ -1707,8 +1716,9 @@ the thresholds used by the application.
 
 An Ascend 910B2 test used a synthetic 3,966-token prefix and three
 question blocks (48, 42 and 40 tokens). The most likely difficulty
-level stayed at 0. The full-width K/V projections improved agreement
-but TP4 still crossed a confidence threshold of 0.30.
+level stayed at 0. Full-width K/V alone left TP4 across a confidence
+threshold of 0.30. Keeping each dot product intact and choosing a
+suitable tile size restored the native answer on this input.
 
 | Execution | Difficulty score | Confidence | Confidence ≥ 0.30 |
 | --- | ---: | ---: | --- |
@@ -1717,11 +1727,11 @@ but TP4 still crossed a confidence threshold of 0.30.
 | TP4, sharded K/V (earlier) | 0.461561 | 0.307659 | Yes |
 | TP2, full K/V, partial sums (earlier) | 0.478994 | 0.281509 | No |
 | TP2, full K/V, output channels | 0.491959 | 0.262061 | No |
-| TP4, full K/V | 0.466241 | 0.300638 | Yes |
+| TP4, full K/V, partial sums (earlier) | 0.466241 | 0.300638 | Yes |
+| TP4, full K/V, output channels | 0.491959 | 0.262061 | No |
 
-The TP2 confidence difference fell from 0.019448 to zero on this input.
-On TP4, both the score
-difference (0.025718) and confidence difference (0.038577) exceed 0.02.
+On this input the TP2 and TP4 confidence differences fell from
+0.019448 and 0.038577 respectively to zero.
 Both widths matched the independent startup record. The startup
 tolerance applies to the checked golden requests and their available
 references. It gives no bound on differences from single-device scores

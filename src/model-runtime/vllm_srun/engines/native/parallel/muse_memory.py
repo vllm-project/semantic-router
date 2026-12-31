@@ -112,12 +112,17 @@ class MuseWorkspace:
             # K and V are projected consecutively. Each temporary survives
             # only until its local heads have been copied into compact storage.
             common += n * self.kv_projection_width
-        # A gathered input or output can coexist with the checked SUM copy
-        # and the conversion back to model precision.
-        common += 3 * n * self.gather_width
+        # Retain the full bound for gathered inputs, outputs and staging.
+        # HCCL projection transfers start after SDPA has returned and wait
+        # for their last output before the next layer. The score tensors
+        # and these buffers are never live together. Keep the CPU verifier's
+        # checked SUM copy in its original common allocation.
+        exchange = 3 * n * self.gather_width
         if self.channel_exchange:
-            # Transient native-width projection for short contractions.
-            common += self.hidden * (self.gather_width + 1)
+            exchange += self.hidden * (self.gather_width + 1)
+        else:
+            common += exchange
+            exchange = 0
         # SDPA math can keep scores, probabilities and an isneginf bitmap
         # together. Also allow for mask conversion and GQA expansion of K/V.
         # Branches share projections but never attend to other states.
@@ -151,4 +156,4 @@ class MuseWorkspace:
                 self.hidden, self.inner, q, self.kv_projection_width, self.gather_width
             )
             common += n * (4 * width + 2 * self.adapter_rank)
-        return common * FP32_BYTES + max(attention, mlp)
+        return common * FP32_BYTES + max(attention, mlp + exchange * FP32_BYTES)

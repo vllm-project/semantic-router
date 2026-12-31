@@ -10,7 +10,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from ....distributed.channel_gather import ChannelProjection
+from ....distributed.channel_gather import ChannelProjection, tile_sizes
 from ..models.branch_lora import BranchLinear, Route, adapted
 
 
@@ -41,6 +41,9 @@ class ColumnParallelLinear(nn.Module):
 
 
 _CHANNEL_TILE = 2048
+# A contraction just beyond one tile can still use the small-matrix
+# reduction. Keep native output positions until 1.5 tiles (3,072 rows).
+_NATIVE_ROWS = 3 * _CHANNEL_TILE // 2
 
 
 @runtime_checkable
@@ -80,17 +83,31 @@ class GatheredColumnLinear(nn.Module):
             raise RuntimeError("unexpected channel projection")
         return layer
 
-    def _short_contraction(self, x: torch.Tensor) -> torch.Tensor:
-        # On a single tile, output width can also select the accumulation
-        # order. Restore the native width without fetching peer weights.
-        # The kernel may also split K differently near the right edge.
-        # Keep this rank's original column positions before applying LoRA.
+    @property
+    def _contraction_tile(self) -> int:
+        return _CHANNEL_TILE * (self.group.size // 2)
+
+    def _wide_projection(self, x: torch.Tensor) -> torch.Tensor:
+        # The output width and position within a tile can change the
+        # reduction order. Restore native width on short rows and the
+        # two-way width on irregular TP4 rows without loading peer weights.
         layer = self._column()
-        weight = torch.cat((layer.weight, layer.weight))
-        bias = torch.cat((layer.bias, layer.bias)) if layer.bias is not None else None
-        start = self.group.rank * layer.out_features
+        copies = self.group.size if x.shape[0] < _NATIVE_ROWS else 2
+        weight = torch.cat((layer.weight,) * copies)
+        bias = torch.cat((layer.bias,) * copies) if layer.bias is not None else None
+        start = (self.group.rank % copies) * layer.out_features
         full = F.linear(x, weight, bias)
         y = full.narrow(-1, start, layer.out_features).contiguous()
+        if isinstance(self.projection, BranchLinear):
+            return adapted(x, [self.projection], [y])[0]
+        return y
+
+    def _routed_expansion(self, x: torch.Tensor) -> torch.Tensor:
+        # LoRA row indices refer to the whole batch. Tile only the base
+        # projection and apply the adapter once in its original coordinates.
+        layer = self._column()
+        sizes = tile_sizes(x.shape[0], _CHANNEL_TILE)
+        y = torch.cat([layer(tile) for tile in torch.split(x, sizes)])
         if isinstance(self.projection, BranchLinear):
             return adapted(x, [self.projection], [y])[0]
         return y
@@ -106,11 +123,15 @@ class GatheredColumnLinear(nn.Module):
         # wider contraction also needs identical row counts across tiles.
         # The other path can merge the short tail into the preceding tile.
         minimum = 2 if contraction else 4
+        # Halving each output shard from TP2 to TP4 also halves the
+        # output area per tile. Double the contraction's row count to
+        # avoid the small-matrix reduction order on Ascend.
+        unit = self._contraction_tile if contraction else _CHANNEL_TILE
         tile = (
-            _CHANNEL_TILE
+            unit
             if not routed
-            and (not contraction or tokens % _CHANNEL_TILE == 0)
-            and minimum * _CHANNEL_TILE <= tokens <= 32 * _CHANNEL_TILE
+            and (not contraction or tokens % unit == 0)
+            and minimum * unit <= tokens <= 32 * unit
             else 0
         )
         return ChannelProjection(
@@ -136,10 +157,23 @@ class GatheredColumnLinear(nn.Module):
             op = self.operation(x.shape[0])
             # Decide on the original logical shape. A tile from a longer
             # request must keep the local width for the whole pipeline.
-            short = op.shape[0] <= _CHANNEL_TILE and op.shape[1] > op.output_channels
-            return self.channels.gather_projection(
-                op, x, self._short_contraction if short else self.projection
-            )
+            project: Callable[[torch.Tensor], torch.Tensor] = self.projection
+            rows, width = op.shape
+            if width > op.output_channels:
+                unit = self._contraction_tile
+                irregular = (
+                    self.group.size == 4 and rows < 2 * unit and rows % unit != 0
+                )
+                if rows < _NATIVE_ROWS or irregular:
+                    project = self._wide_projection
+            elif self.group.size == 4:
+                # Small attention outputs can also select a different
+                # reduction when their width falls to a quarter.
+                if rows <= _CHANNEL_TILE // 2:
+                    project = self._wide_projection
+                elif not op.tile_rows and rows >= 4 * _CHANNEL_TILE:
+                    project = self._routed_expansion
+            return self.channels.gather_projection(op, x, project)
         local = self.projection(self._gather(x, "input"))
         return self._gather(local, "output")
 

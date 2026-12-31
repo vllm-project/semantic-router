@@ -85,7 +85,8 @@ class MuseForward:
             # Keep a single score tensor within a signed 32-bit element
             # count where possible. Bind the same policy to PREPARE and RUN.
             tiles = SDPAHeadTiles(
-                (1 << 31) - 1, block_copies=2 if self.workspace.gather_width else 1
+                (1 << 31) - 1,
+                block_copies=shard.plan.size if self.workspace.gather_width else 1,
             )
             for layer in model.layers:
                 attn = layer.self_attn

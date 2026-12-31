@@ -126,10 +126,11 @@ CUDA reference, when available, must pass. For a short request without
 starting HTTP, run `python examples/mobius_cuda_tp2.py`.
 
 **Validate routing thresholds at each TP size.** On an Ascend 910B2 synthetic
-4,096-token request, difficulty confidence was 0.2621 on both one device
-and TP2, and 0.3006 on TP4. At a cutoff of 0.30 only TP4 triggers
-the rule. Passing the startup check gives no error bound for other
-requests. Review the [TP2 accuracy and memory measurements](docs/records/mobius-ascend-tp2-projection-parity.md)
+4,096-token request, TP4 previously moved difficulty confidence from
+0.2621 to 0.3006, crossing a 0.30 cutoff. With complete dot products,
+one device, TP2 and TP4 all returned 0.2621 on that input. Passing the
+startup check gives no error bound for other requests. Review the
+[accuracy and memory measurements](docs/records/mobius-tp4-precision.md)
 and [replay representative inputs](docs/records/mobius-tp4-precision.md#reproduce-a-comparison)
 before switching a threshold-sensitive route.
 See [placement and verification](docs/design.md#1011-tensor-parallel-placement)

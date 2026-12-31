@@ -7,7 +7,7 @@ from typing import Any
 
 import torch
 
-from ....distributed.hccl import HCCLTPGroup
+from ....distributed.hccl import CHANNEL_SIZES, HCCLTPGroup
 from ....distributed.npu import NPUDevices
 from ....distributed.topology import Replica
 from ....execution.bootstrap import DeviceBudgetError, RankMemory
@@ -114,8 +114,8 @@ class NPUBackend:
     placement: NPUDevices
 
     def preserve_inner_product(self, size: int) -> bool:
-        """The checked two-rank exchange supports output-sharded contractions."""
-        return size == 2
+        """Use output shards only on groups with a checked channel exchange."""
+        return size in CHANNEL_SIZES
 
     def bind(
         self, replica: Replica, rank: int, group: Any, weights: int, limit: int

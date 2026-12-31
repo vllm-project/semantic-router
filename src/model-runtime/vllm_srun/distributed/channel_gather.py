@@ -90,14 +90,24 @@ class _Gather:
         return torch.cat(self.buffer.unbind(0), dim=1, out=target)
 
 
+def tile_sizes(rows: int, tile: int) -> list[int]:
+    """Keep a full last tile. A tiny tail may change the reduction order."""
+    if not 0 < tile <= rows:
+        raise ValueError("invalid projection tile")
+    sizes = [tile] * (rows // tile - 1)
+    sizes.append(rows - len(sizes) * tile)
+    return sizes
+
+
 def project_channels(
     operation: ChannelProjection,
     value: torch.Tensor,
     project: Callable[[torch.Tensor], torch.Tensor],
     device: torch.device,
     group: Any,
+    size: int,
 ) -> torch.Tensor:
-    """One agreed TP2 projection. No partial dot product crosses the wire."""
+    """One projection on the agreed TP group. No partial dot product crosses the wire."""
     rows, width = operation.shape
     local_out = operation.output_channels
 
@@ -110,7 +120,7 @@ def project_channels(
         ):
             raise RuntimeError("invalid channel gather")
         x = x.contiguous()
-        buffer = x.new_empty((2, count, channels))
+        buffer = x.new_empty((size, count, channels))
         work = dist.all_gather_into_tensor(
             buffer.view(-1), x.view(-1), group=group, async_op=True
         )
@@ -124,13 +134,9 @@ def project_channels(
 
     if value.shape != operation.shape or value.layout != torch.strided:
         raise RuntimeError("unexpected channel projection shape")
-    # Leave at least one full tile for the last multiplication. A tiny tail
-    # can select a different accumulation order on the device.
-    tile = operation.tile_rows
-    sizes = [tile] * (rows // tile - 1)
-    sizes.append(rows - len(sizes) * tile)
+    sizes = tile_sizes(rows, operation.tile_rows)
     inputs = torch.split(value, sizes)
-    result = value.new_empty((rows, 2 * local_out))
+    result = value.new_empty((rows, size * local_out))
     outputs = torch.split(result, sizes)
     current = submit(inputs[0], sizes[0], width)
     pending: _Gather | None = None

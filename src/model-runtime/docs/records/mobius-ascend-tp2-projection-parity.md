@@ -24,7 +24,7 @@ readout boundaries. The worker checks memory for these operations before
 starting the step. The [placement design](../design.md#1011-tensor-parallel-placement)
 describes the ordering and cache rules.
 
-## Accuracy against each device's native execution
+## Initial TP2 comparison against each device's native execution
 
 We used the pinned BF16 model, PyTorch 2.10.0+cpu and torch_npu
 2.10.0.post7. The comparison includes the LoRA paths and FP32 readout.
@@ -33,7 +33,7 @@ thresholds and token counts and measured the largest absolute difference
 over scores, probabilities and confidence values. Each single-device
 response also matched the saved native response for that input exactly.
 
-| Device | Compared requests | Earlier TP2 over 0.02 | Current TP2 over 0.02 | Current max difference | Current exact replies |
+| Device | Compared requests | Earlier TP2 over 0.02 | Output channels over 0.02 | Max difference | Exact replies |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 910B2 | 44 | 15 | 0 | 0.005648 | 39 |
 | 950DT, diagnostic only | 45 | 14 | 0 | 0.015049 | 31 |
@@ -48,7 +48,9 @@ The new layout does not reduce every individual difference. On 950DT
 the 4,096-token article probe moved from 0.000936 to 0.014649. On 910B2
 the same probe improved from 0.019448 to zero. Neither observation gives
 a bound for other prompts or a measure of task accuracy against labeled
-answers. [TP4 still has a threshold-crossing case](mobius-tp4-precision.md).
+answers. See the [TP4 follow-up](mobius-tp4-precision.md) for the
+4,096-token threshold crossing and a wider comparison. That replay also
+covers the subsequent TP2 change for 2,049 to 3,071 rows and its cost.
 CUDA TP2 also retains the existing projection layout.
 
 ## Long mixed request

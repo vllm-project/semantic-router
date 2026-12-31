@@ -144,17 +144,45 @@ def test_worker_binds_the_budget_to_each_layer_and_respects_limits(tmp_path):
     assert engine.admits(batch, 0, False, {}) is Refusal.LIMIT
 
 
-def test_repeated_local_heads_keep_every_query_and_one_copy_of_each_key():
+@pytest.mark.parametrize("copies", [2, 4])
+def test_repeated_local_heads_keep_every_query_and_one_copy_of_each_key(copies):
     attn = Attention(
         dict(CONFIG, num_attention_heads=4, num_key_value_heads=1, head_dim=16), 0
     )
     q, k, v = (torch.randn(n, h, 16) for n, h in ((3, 4), (11, 1), (11, 1)))
     expected = attn.attend(q, k, v)
-    for limit, heads in [(300, 8), (140, 4)]:
-        attn.head_tiles = SDPAHeadTiles(limit, block_copies=2)
+    limit = 3 * 11 * 4 * copies
+    for budget, heads in [(limit, 4 * copies), (limit - 1, 4)]:
+        attn.head_tiles = SDPAHeadTiles(budget, block_copies=copies)
         with patch.object(attn, "_sdpa", wraps=attn._sdpa) as call:
             result = attn.attend(q, k, v)
         torch.testing.assert_close(result, expected)
         queries, keys = call.call_args.args[:2]
         assert queries.shape == (3, heads, 16)
         assert keys.shape == (11, heads // 4, 16)
+
+
+def test_tp4_channel_workspace_uses_the_peak_of_sequential_phases():
+    ws = MuseWorkspace(
+        hidden=6656,
+        inner=4992,
+        heads=8,
+        kv_heads=1,
+        dim=128,
+        full=True,
+        window=128,
+        adapter_rank=0,
+        kv_per_token=0,
+        kv_projection_width=256,
+        head_tiles=SDPAHeadTiles((1 << 31) - 1, block_copies=4),
+    )
+    channels = replace(ws, gather_width=19968, channel_exchange=True)
+    large = MuseInput((1,) * 32638, ((2,) * 48, (3,) * 42, (4,) * 40))
+    # At 32K, attention alone bounds the later projection phase.
+    assert channels.bytes_for(large) == ws.bytes_for(large)
+    small = MuseInput((1,) * 222, ((2,) * 48, (3,) * 42, (4,) * 40))
+    # A short request must still pay for the restored weight width and
+    # gathered activations, even with small attention scores.
+    required = 4 * (6656 * (19968 + 1) + 3 * 352 * 19968)
+    assert channels.bytes_for(small) >= required + 4 * 352 * 4992 * 4
+    assert channels.bytes_for(small) > ws.bytes_for(small)
