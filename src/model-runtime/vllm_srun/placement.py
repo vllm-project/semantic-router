@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from . import dtypes
@@ -31,6 +31,8 @@ class Placement:
     accelerator: Accelerator
     device: DeviceInfo
     estimated_bytes: int
+    # Linear weights stored in BF16 stay in BF16 on a CPU that computes FP32 (``accel.widened_linear``).
+    keeps_stored: bool = False
 
 
 def parse_device(value: str) -> tuple[str, int | None]:
@@ -203,23 +205,30 @@ def lm_head_parameters(spec: ModelSpec) -> int:
 
 
 def estimate_bytes(
-    spec: ModelSpec, parameters: int, accelerator: str, bf16_parameters: int = 0
+    spec: ModelSpec,
+    parameters: int,
+    accelerator: str,
+    bf16_parameters: int = 0,
+    stored: int = 0,
 ) -> int:
     """The weights in the dtype ``accelerator`` holds them in, plus an activation reserve.
 
     Weights a family holds in BF16 there (``gpu_weights`` / ``cpu_weights``)
     count two bytes each plus ``RESIDENT_HEADROOM``, and so do the
     ``bf16_parameters`` a ``bf16_resident`` family holds in BF16 on a GPU, its
-    BF16-stored Linear weights (docs/records/bf16-resident-device-memory.md);
-    the rest count as FP32. The reserve covers loading and ordinary requests:
-    inputs of tens of thousands of tokens need more, and a forward that runs
-    out of device memory fails only its own requests. A quantized checkpoint
-    counts its files instead.
+    BF16-stored Linear weights (docs/records/bf16-resident-device-memory.md),
+    and the ``stored`` ones a CPU that computes FP32 keeps
+    (``Placement.keeps_stored``); the rest count as FP32. The reserve covers
+    loading and ordinary requests: inputs of tens of thousands of tokens need
+    more, and a forward that runs out of device memory fails only its own
+    requests. A quantized checkpoint counts its files instead.
     """
     width = DTYPE_BYTES.get(resident_dtype(spec, accelerator), FP32_BYTES)
     held = parameters if width < FP32_BYTES else 0
     if width == FP32_BYTES and accelerator != "cpu" and spec.dtype.bf16_resident:
         width, held = DTYPE_BYTES["bfloat16"], min(bf16_parameters, parameters)
+    elif width == FP32_BYTES and stored:
+        width, held = DTYPE_BYTES["bfloat16"], min(stored, parameters)
     weights = held * width
     if spec.backbone.quantized is not None:
         # Quantized weights load as stored; the files bound them (the rest is BF16).
@@ -237,10 +246,13 @@ def place(
     bf16_parameters: int = 0,
     dtype: str = "auto",
     cpu_bf16: bool = True,
+    stored_bf16: Callable[[], int] | None = None,
 ) -> Placement:
     """A device for ``spec`` at ``dtype`` (``--dtype``), which decides the dtypes its weights are held in.
 
     ``cpu_bf16`` lets ``auto`` hold BF16 on a CPU class with its own BF16 references (``dtypes.on_host``).
+    ``stored_bf16`` counts the Linear weights a CPU can keep as stored, in BF16. It is asked only where the
+    FP32 weights do not fit the CPU's free memory or the budget, and then they are kept (``keeps_stored``).
     """
     kind, index = parse_device(device)
     budget = int(memory_budget_gib * GIB) if memory_budget_gib else None
@@ -272,6 +284,11 @@ def place(
             needed = estimate_bytes(
                 running, parameters, name, bf16_parameters if gpu else 0
             )
+            keeps_stored = False
+            room = min(info.free_memory or needed, budget or needed)
+            if name == "cpu" and stored_bf16 is not None and needed > room:
+                kept = estimate_bytes(running, parameters, name, stored=stored_bf16())
+                needed, keeps_stored = min(needed, kept), kept < needed
             if budget is not None and needed > budget:
                 reasons.append(
                     f"{name}: {spec.name} needs about {needed / GIB:.1f} GiB, "
@@ -298,7 +315,10 @@ def place(
                 )
                 continue
             return Placement(
-                accelerator=accelerator, device=info, estimated_bytes=needed
+                accelerator=accelerator,
+                device=info,
+                estimated_bytes=needed,
+                keeps_stored=keeps_stored,
             )
         if not devices:
             reasons.append(

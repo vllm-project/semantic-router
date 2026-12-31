@@ -669,6 +669,14 @@ def _execute_serve(
     ),
 )
 @click.option(
+    "--batch-invariant/--no-batch-invariant",
+    default=None,
+    help=(
+        "Answer every row the same alone or in any batch; needs --dtype auto and "
+        "no shared context (runtime default: off)."
+    ),
+)
+@click.option(
     "--runtime-profile",
     hidden=True,
     expose_value=False,
@@ -714,6 +722,7 @@ def serve(
     batch_window_ms: float | None,
     dtype: str | None,
     enable_shared_context: bool | None,
+    batch_invariant: bool | None,
 ) -> None:
     ctx = click.get_current_context()
     recipe = None
@@ -736,6 +745,7 @@ def serve(
             "batch_window_ms": batch_window_ms,
             "dtype": dtype,
             "enable_shared_context": enable_shared_context,
+            "batch_invariant": batch_invariant,
         },
     )
     resolved_target = resolve_target(target)

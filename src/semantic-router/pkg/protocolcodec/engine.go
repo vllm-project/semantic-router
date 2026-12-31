@@ -990,7 +990,7 @@ func (engine *StreamEngine) transportFailureEvents(
 	return append(events, llmprotocol.Event{
 		Type:       llmprotocol.EventResponseFailed,
 		StopReason: llmprotocol.StopError,
-		Error:      streamFinalizationError(reason, "stream ended before completion"),
+		Error:      streamFinalizationError(reason),
 		Failure:    llmprotocol.FailureTransport,
 	})
 }
