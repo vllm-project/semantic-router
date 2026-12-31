@@ -1,4 +1,4 @@
-"""GPU: the native engine's fast path reproduces its eager backbone bit for bit (ROCm gfx942, gfx1201).
+"""GPU: the native engine's fast path reproduces its eager backbone bit for bit (ROCm gfx942, gfx1201, gfx1151).
 
 Random backbones at the released sizes' layer dimensions (few layers), held as the engine holds them
 (BF16-resident Linear weights, everything else FP32): Qwen3 dense at Kai-0.6B's dims, Qwen3.5 hybrids at
