@@ -160,6 +160,9 @@ func (r *OpenAIRouter) newDecisionMultiFactorSelector(decisionCfg *config.MultiF
 	selectorCfg := buildMultiFactorSelectionConfig(decisionCfg)
 	if r != nil && decisionCfg != nil && decisionCfg.RuntimeMetrics != nil {
 		selectorCfg.RuntimeMetrics = r.runtimeMetricsSource(*decisionCfg.RuntimeMetrics)
+		selectorCfg.RuntimeFeedback = r.runtimeMetricsFeedback(*decisionCfg.RuntimeMetrics)
+		selectorCfg.RuntimeEstimator = r.runtimeMetricsEstimator()
+		selectorCfg.RuntimeDispatch = runtimeMetricsDispatchMapper(*decisionCfg.RuntimeMetrics)
 		selectorCfg.RuntimeMetricsOnError = decisionCfg.RuntimeMetrics.OnError
 		selectorCfg.RuntimeModelIDs = decisionCfg.RuntimeMetrics.ModelIDs
 	}

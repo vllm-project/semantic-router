@@ -60,6 +60,7 @@ func (r *OpenAIRouter) observeRouterLearningUsageTelemetry(
 }
 
 func (r *OpenAIRouter) observeRouterLearningProviderStatus(ctx *RequestContext, statusCode int) {
+	r.observeRuntimeMetricsStatusFailure(ctx, statusCode)
 	if statusCode != 429 && statusCode < 500 {
 		return
 	}

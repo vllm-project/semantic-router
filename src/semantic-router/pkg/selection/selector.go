@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
@@ -225,6 +226,18 @@ type SelectionResult struct {
 	// Later learning/session policy may choose among them; this is not a final
 	// dispatch trace. Weighted objectives omit it.
 	MultiFactor *selectiontrace.MultiFactorObjective
+
+	// RuntimeExecutionEstimates holds the SR-local request/session execution
+	// and switching lifecycle cost estimates keyed by logical candidate model.
+	RuntimeExecutionEstimates map[string]runtimemetrics.CandidateExecutionEstimate
+
+	// RuntimeManifest summarizes the observed upstream vLLM Router capabilities
+	// and active collection surfaces used during selection.
+	RuntimeManifest *runtimemetrics.CapabilityManifest
+
+	// RuntimeDispatchPlan records the policy-compatible affinity and served
+	// model mapping planned for the selected model.
+	RuntimeDispatchPlan *runtimemetrics.DispatchPlan
 
 	// SessionPolicy records the session-aware stay/switch policy trace when
 	// Method is session_aware.

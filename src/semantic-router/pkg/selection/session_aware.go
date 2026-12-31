@@ -234,19 +234,26 @@ func (s *SessionAwareSelector) Select(ctx context.Context, selCtx *SelectionCont
 		trace.DecisionReason = "stay_has_best_adjusted_score"
 	}
 	recordCacheEconomics(trace, candidateTraces, proposal, scoreBest, bestRef.Model)
+	if base != nil {
+		trace.RuntimeManifest = base.RuntimeManifest
+		trace.RuntimeDispatchPlan = base.RuntimeDispatchPlan
+	}
 	logging.Infof("[SessionAwareSelector] %s score=%.4f confidence=%.2f", reason, bestScore, confidence)
 	return &SelectionResult{
-		SelectedModel:     bestRef.Model,
-		SelectedCandidate: bestRef,
-		LoRAName:          bestRef.LoRAName,
-		Score:             bestScore,
-		Confidence:        confidence,
-		Method:            MethodSessionAware,
-		Tier:              TierSupported,
-		Reasoning:         reason,
-		AllScores:         adjusted.Diagnostics(),
-		CandidateScores:   adjusted,
-		SessionPolicy:     trace,
+		SelectedModel:             bestRef.Model,
+		SelectedCandidate:         bestRef,
+		LoRAName:                  bestRef.LoRAName,
+		Score:                     bestScore,
+		Confidence:                confidence,
+		Method:                    MethodSessionAware,
+		Tier:                      TierSupported,
+		Reasoning:                 reason,
+		AllScores:                 adjusted.Diagnostics(),
+		CandidateScores:           adjusted,
+		RuntimeExecutionEstimates: base.RuntimeExecutionEstimates,
+		RuntimeManifest:           base.RuntimeManifest,
+		RuntimeDispatchPlan:       base.RuntimeDispatchPlan,
+		SessionPolicy:             trace,
 	}, nil
 }
 
@@ -357,6 +364,10 @@ func (s *SessionAwareSelector) forceCurrent(selCtx *SelectionContext, base *Sele
 		trace.DecisionReason = reason
 		trace.SelectedModel = current
 		trace.FinalScores = cloneScores(allScores)
+		if base != nil {
+			trace.RuntimeManifest = base.RuntimeManifest
+			trace.RuntimeDispatchPlan = base.RuntimeDispatchPlan
+		}
 		trace.CandidateTraces = map[string]SessionCandidateTrace{
 			current: {
 				Current:    true,
@@ -366,17 +377,20 @@ func (s *SessionAwareSelector) forceCurrent(selCtx *SelectionContext, base *Sele
 		}
 	}
 	return &SelectionResult{
-		SelectedModel:     current,
-		SelectedCandidate: ref,
-		CandidateScores:   scores,
-		LoRAName:          loRA,
-		Score:             currentScore,
-		Confidence:        1.0,
-		Method:            MethodSessionAware,
-		Tier:              TierSupported,
-		Reasoning:         fmt.Sprintf("session_aware: %s current=%s base=%s", reason, current, base.Method),
-		AllScores:         allScores,
-		SessionPolicy:     trace,
+		SelectedModel:             current,
+		SelectedCandidate:         ref,
+		CandidateScores:           scores,
+		LoRAName:                  loRA,
+		Score:                     currentScore,
+		Confidence:                1.0,
+		Method:                    MethodSessionAware,
+		Tier:                      TierSupported,
+		Reasoning:                 fmt.Sprintf("session_aware: %s current=%s base=%s", reason, current, base.Method),
+		AllScores:                 allScores,
+		RuntimeExecutionEstimates: base.RuntimeExecutionEstimates,
+		RuntimeManifest:           base.RuntimeManifest,
+		RuntimeDispatchPlan:       base.RuntimeDispatchPlan,
+		SessionPolicy:             trace,
 	}
 }
 

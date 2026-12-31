@@ -131,6 +131,7 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	r.settleRequestSpend(ctx, &replayUsage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
 	r.observeRouterLearningUsageTelemetry(ctx, completionLatency, usage, replayUsage)
+	r.observeRuntimeMetricsFeedback(ctx, completionLatency, usage)
 	r.keepPromptWarm(ctx, usage)
 }
 
