@@ -29,7 +29,12 @@ func applyRawRouting(prog *Program, raw *rawRoutingDecl) []error {
 	if err := applyRoutingPolicies(prog, fields); err != nil {
 		return []error{fmt.Errorf("%s: ROUTING %w", posFromLexer(raw.Pos), err)}
 	}
-	prog.Strategy, prog.SessionNamespace = strategy, namespace
+	if ok {
+		prog.Strategy = strategy
+	}
+	if named {
+		prog.SessionNamespace = namespace
+	}
 	if value, exists := fields["model_bindings"]; exists {
 		bindings, err := parseModelBindings(value)
 		if err != nil {
