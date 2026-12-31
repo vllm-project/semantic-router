@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -295,6 +296,48 @@ func TestAReadDatesTheSessionsCache(t *testing.T) {
 	require.WithinDuration(t, time.Now(), time.Unix(memory().Warm[0].LastUsedAt, 0), 10*time.Second)
 	for index, at := range receipts() {
 		require.True(t, at.After(answered[index]), "the receipt still dates from the answer")
+	}
+}
+
+// After a compaction the old prompt can still be read, but the session's cache
+// is the compacted prompt's. No read of the old one dates it, not even one that
+// starts later than an earlier read.
+func TestReadsOfAnOldPromptLeaveTheCompactedOneAlone(t *testing.T) {
+	h, _ := newWarmHarness(t, keepWarm("{enabled: true}"), withSessionPolicy)
+	answer := h.send(t, "/v1/messages", warmRequest(t, "PLAINMSG build it", false, nil), warmSession(t)...)
+	require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+	routerWarmPrompts.mu.Lock()
+	require.Len(t, routerWarmPrompts.byThread, 1)
+	prompt := routerWarmPrompts.order.Front().Value.(*warmPrompt)
+	routerWarmPrompts.mu.Unlock()
+	routerWarmPrompts.drop(prompt.thread)
+	session, model, keys := prompt.session, prompt.model, slices.Clone(prompt.session.keys)
+
+	compacted := session.dated.Add(time.Minute)
+	for _, key := range keys {
+		sessiontelemetry.RecordSessionUsage(sessiontelemetry.SessionUsageParams{
+			SessionID: key, Model: model, PromptTokens: 2000, CacheWriteTokens: 1800, CacheReported: true, Timestamp: compacted,
+		})
+	}
+	entry, ok := routerRoutingMemories.peekLocal(session.memory, time.Now())
+	require.True(t, ok)
+	memory, err := sessionpolicy.Decode([]byte(entry.value))
+	require.NoError(t, err)
+	memory.LastAt = compacted.Unix()
+	memory.Warm[0].LastUsedAt = compacted.Unix()
+	(&routingMemoryRequest{key: session.memory, policy: session.policy, memory: memory}).store()
+
+	for read := 1; read <= 3; read++ {
+		session.readAt(model, compacted.Add(time.Duration(read)*4*time.Minute))
+		for _, key := range keys {
+			snapshot, found := sessiontelemetry.PeekRouterSessionSnapshot(key, compacted)
+			require.True(t, found)
+			require.True(t, snapshot.LastCacheReceipt.At.Equal(compacted), "read %d dated the compacted prompt's receipt", read)
+		}
+		entry, _ = routerRoutingMemories.peekLocal(session.memory, time.Now())
+		memory, err = sessionpolicy.Decode([]byte(entry.value))
+		require.NoError(t, err)
+		require.Equal(t, compacted.Unix(), memory.Warm[0].LastUsedAt, "read %d dated the compacted prompt's memory", read)
 	}
 }
 

@@ -363,20 +363,22 @@ func cloneCacheReceipt(receipt *modelpricing.Receipt) *modelpricing.Receipt {
 // RecordCacheRead dates the session's cache from a read of its prompt that no
 // answer reports, such as one the Router made to keep the prompt cached. The
 // receipt's usage stays, since the read left the same prompt in the cache. A
-// receipt from after since is a later prompt's, which was not read.
-func RecordCacheRead(sessionID, model string, since, at time.Time) {
+// receipt from after since is a later prompt's, which was not read. It reports
+// whether the receipt is the read prompt's.
+func RecordCacheRead(sessionID, model string, since, at time.Time) bool {
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	st := s.sessions[sessionID]
 	if st == nil || st.lastCacheReceipt == nil || st.lastCacheReceipt.Model != model || st.lastCacheReceipt.At.After(since) {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	receipt := *st.lastCacheReceipt
 	receipt.At = at
 	st.lastCacheReceipt = &receipt
 	s.mu.Unlock()
 	persistRouterSessionState(sessionID)
+	return true
 }
 
 // GetRouterSessionSnapshot returns a clone of the router-owned session memory.

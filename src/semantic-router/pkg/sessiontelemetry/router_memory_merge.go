@@ -61,7 +61,7 @@ func mergeRouterSessionFacts(remote, local, merged RouterSessionSnapshot, now ti
 	merged.SwitchTimestamps = mergeSwitchTimestamps(remote.SwitchTimestamps, local.SwitchTimestamps, windowTTL, now)
 	merged.LastSwitchAt = laterTime(remote.LastSwitchAt, local.LastSwitchAt)
 	merged.LastCacheReceipt = local.LastCacheReceipt
-	if remote.LastCacheReceipt != nil && (local.LastCacheReceipt == nil || remote.LastCacheReceipt.At.After(local.LastCacheReceipt.At)) {
+	if laterCacheReceipt(remote, local) {
 		merged.LastCacheReceipt = remote.LastCacheReceipt
 	}
 
@@ -87,6 +87,12 @@ func mergeRouterSessionFacts(remote, local, merged RouterSessionSnapshot, now ti
 	// IdleFor is recomputed by the loader for the reader's clock.
 	merged.IdleFor = 0
 	return merged
+}
+
+// laterCacheReceipt reports whether remote's cache receipt is later than local's.
+func laterCacheReceipt(remote, local RouterSessionSnapshot) bool {
+	return remote.LastCacheReceipt != nil &&
+		(local.LastCacheReceipt == nil || remote.LastCacheReceipt.At.After(local.LastCacheReceipt.At))
 }
 
 // newerRouterSessionSnapshot returns the view with the later LastSeen; the

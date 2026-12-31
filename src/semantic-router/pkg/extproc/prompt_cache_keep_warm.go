@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -129,23 +130,33 @@ func warmPromptSessionOf(ctx *RequestContext) warmPromptSession {
 }
 
 // readAt dates the session's cache of model from a read the Router made, so
-// that a policy weighing a move sees the prompt as warm as it is.
+// that a policy weighing a move sees the prompt as warm as it is. A state that
+// is a later prompt's, as after a compaction, is left alone by every later read
+// too: the time of this one would make it look like the read prompt's.
 func (session *warmPromptSession) readAt(model string, at time.Time) {
 	since := session.dated
 	session.dated = at
-	for _, key := range session.keys {
-		sessiontelemetry.RecordCacheRead(key, model, since, at)
+	session.keys = slices.DeleteFunc(session.keys, func(key string) bool {
+		return !sessiontelemetry.RecordCacheRead(key, model, since, at)
+	})
+	if session.policy.Enabled {
+		session.policy.Enabled = session.memoryReadAt(model, since, at)
 	}
-	if !session.policy.Enabled {
-		return
-	}
+}
+
+// memoryReadAt is readAt for the routing memory and reports whether that is
+// the read prompt's.
+func (session *warmPromptSession) memoryReadAt(model string, since, at time.Time) bool {
 	entry, ok := routerRoutingMemories.getLatest(session.memory, session.policy.TTL, at, laterRoutingMemory)
 	if !ok {
-		return
+		return false
 	}
-	if memory, err := sessionpolicy.Decode([]byte(entry.value)); err == nil && memory.ReadAgain(model, since, at) {
-		(&routingMemoryRequest{key: session.memory, policy: session.policy, memory: memory}).store()
+	memory, err := sessionpolicy.Decode([]byte(entry.value))
+	if err != nil || !memory.ReadAgain(model, since, at) {
+		return false
 	}
+	(&routingMemoryRequest{key: session.memory, policy: session.policy, memory: memory}).store()
+	return true
 }
 
 // warmPrompts holds the prompts waiting to be read again, one for each agent

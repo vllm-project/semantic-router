@@ -318,7 +318,8 @@ func loadRouterSessionFromStore(store RouterSessionStateStore, sessionID string,
 // session when another Router recorded a turn after this one last did, so a
 // session whose requests reach several Routers holds the step its last turn
 // was served with. An answer that settles late adds usage without a later turn
-// or time, so higher token totals count as newer too. With mutate the snapshot
+// or time, so higher token totals count as newer too, and so does the later
+// cache receipt that RecordCacheRead leaves. With mutate the snapshot
 // goes into this Router's entry, and the result also holds what this Router
 // recorded alone, such as a turn during the read or the outcome window of its
 // policy.
@@ -326,7 +327,7 @@ func newerSharedRouterSessionSnapshot(local RouterSessionSnapshot, now time.Time
 	shared, found, answered := loadSharedRouterSessionSnapshotMode(local.SessionID, now, false)
 	later := shared.TurnCount > local.TurnCount || shared.LastSeen.After(local.LastSeen)
 	moreUsage := shared.CumulativePromptTokens > local.CumulativePromptTokens || shared.CumulativeCompletionTokens > local.CumulativeCompletionTokens
-	if !found || (!later && !moreUsage) {
+	if !found || (!later && !moreUsage && !laterCacheReceipt(shared, local)) {
 		return RouterSessionSnapshot{}, false, answered
 	}
 	switch {
