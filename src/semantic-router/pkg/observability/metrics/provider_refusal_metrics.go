@@ -21,3 +21,19 @@ func RecordProviderRefusal(model, outcome string) {
 	}
 	ProviderRefusals.WithLabelValues(model, outcome).Inc()
 }
+
+// ThinkingLeftOut counts the requests that a provider refused for thinking
+// that is bound to another conversation, or for encrypted reasoning that it can't
+// read, and that the Router sent again without it.
+var ThinkingLeftOut = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "llm_thinking_left_out_total",
+	Help: "Requests sent again without the thinking their provider refused as bound to another conversation or encrypted elsewhere, by model and by what changed (system, tools, messages, provider or unknown).",
+}, []string{"model", "changed"})
+
+// RecordThinkingLeftOut counts one such request.
+func RecordThinkingLeftOut(model, changed string) {
+	if model == "" {
+		model = consts.UnknownLabel
+	}
+	ThinkingLeftOut.WithLabelValues(model, changed).Inc()
+}

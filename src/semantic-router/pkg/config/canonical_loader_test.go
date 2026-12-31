@@ -524,7 +524,7 @@ recipes:
 	}
 
 	pricing := cfg.ModelConfig["qwen3"].Pricing
-	if pricing.PromptPer1M != 0.24 || pricing.CachedInputPer1M != 0.06 || pricing.CacheWritePer1M == nil || *pricing.CacheWritePer1M != 0.30 || pricing.CompletionPer1M != 0.96 || pricing.Currency != "USD" {
+	if pricing.PromptPer1M != 0.24 || pricing.CachedInputPer1M == nil || *pricing.CachedInputPer1M != 0.06 || pricing.CacheWritePer1M == nil || *pricing.CacheWritePer1M != 0.30 || pricing.CompletionPer1M != 0.96 || pricing.Currency != "USD" {
 		t.Fatalf("expected provider pricing to be preserved in model config, got %#v", pricing)
 	}
 

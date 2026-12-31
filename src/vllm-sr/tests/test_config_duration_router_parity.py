@@ -3,8 +3,8 @@
 `cli.durations.parse_duration` documents itself as Go's `time.ParseDuration`,
 and every duration field it validates is read by the Router through that
 function (src/semantic-router/pkg/config/provider_reliability.go,
-validator_native_algorithm.go). These tests cover the int64 nanosecond range and Go's two microsecond
-spellings, not every detail of Go's scanner or fractional conversion.
+validator_native_algorithm.go). These tests cover ASCII syntax, fractional
+nanosecond conversion, the int64 range, and both microsecond spellings.
 """
 
 import pytest
@@ -75,7 +75,10 @@ def _verdict(tmp_path, value: str) -> list[str]:
     return [error.message for error in validate_user_config(config, log_summary=False)]
 
 
-@pytest.mark.parametrize("value", ["10000000000s", "9223372036.854775808s"])
+@pytest.mark.parametrize(
+    "value",
+    ["10000000000s", "9223372036.854775808s", "\uff11ms", "0.5ns", "0.6ns0.6ns"],
+)
 def test_validate_rejects_a_duration_go_cannot_load(tmp_path, value):
     # The Router refuses this value at load; the CLI must not call it valid.
     errors = _verdict(tmp_path, value)
@@ -84,6 +87,37 @@ def test_validate_rejects_a_duration_go_cannot_load(tmp_path, value):
     ), errors
 
 
-@pytest.mark.parametrize("value", ["1\u00b5s", "1\u03bcs", "9223372036.854775807s"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1\u00b5s",
+        "1\u03bcs",
+        "9223372036.854775807s",
+        "9223372036.8547758079s",
+        "1.5ns",
+        "1ms",
+        "1.25ms",
+        "+1us",
+    ],
+)
 def test_validate_accepts_a_duration_go_loads(tmp_path, value):
     assert _verdict(tmp_path, value) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "nanoseconds"),
+    [
+        ("0.5ns", 0),
+        ("0.6ns0.6ns", 0),
+        ("1.5ns", 1),
+        ("1.9ns1.9ns", 2),
+        ("0.3333333333h", 1199999999880),
+        ("0.9999999999999999999ns", 1),
+        ("0.12345678901234567890123456789s", 123456789),
+        ("0.0000000019999999999s", 1),
+        ("000000000000000000000000000001ns", 1),
+        ("9223372036.8547758079s", GO_MAX_DURATION_NANOSECONDS),
+    ],
+)
+def test_each_duration_part_is_truncated_to_nanoseconds(value, nanoseconds):
+    assert parse_duration(value) * 10**9 == nanoseconds

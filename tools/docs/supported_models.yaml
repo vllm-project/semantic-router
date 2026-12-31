@@ -55,9 +55,9 @@ models:
   vllm-sr/d3.1-nano:
     page: d3-1-nano
     summary: >-
-      A 2B Decision 3.0 model for your own questions about text, images and
-      video, released after d3-nano. It reads a request's input once and
-      answers every question from that reading.
+      A newer 2B Decision 3.0 model at d3-nano's size, for your own questions
+      about text, images and video. Like d3-turbo, it reads a request's input
+      once and answers every question from that reading.
     records: [rocm-d3.1-nano.md]
   vllm-sr/d3-mini:
     page: d3-mini
@@ -278,6 +278,28 @@ models:
       things in images and videos.
     api_question_types: [verify, extract, relation, span, box, track]
     records: [rocm-mobius-1-parity.md, rocm-mobius-1-throughput.md, rocm-mobius-1-many-questions.md]
+  vllm-sr/mobius-1-FP8:
+    page: mobius-1-fp8
+    title: MOBIUS-1 (30B) FP8
+    precision: FP8
+    weights: 27.9 GB
+    summary: >-
+      MOBIUS-1 (30B) in FP8: 27.9 GB of weights for the language model instead of
+      53.0. It takes the same requests, gives the BF16 package's answer in
+      99 of 100 cases and answers faster.
+    api_question_types: [verify, extract, relation, span, box, track]
+    records: [rocm-mobius-1-formats.md]
+  vllm-sr/mobius-1-INT4:
+    page: mobius-1-int4
+    title: MOBIUS-1 (30B) INT4
+    precision: INT4
+    weights: 15.7 GB
+    summary: >-
+      MOBIUS-1 (30B) in INT4: 15.7 GB of weights for the language model, for a card
+      of 32 GB. It takes the same requests and gives the BF16 package's answer in
+      98 of 100 cases. It saves memory, not time.
+    api_question_types: [verify, extract, relation, span, box, track]
+    records: [rocm-mobius-1-formats.md]
   vllm-sr/mobius-1-flash:
     page: mobius-1-flash
     title: MOBIUS-1 Flash

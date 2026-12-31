@@ -196,6 +196,13 @@ successful automatic receipts from the same repository PR workflow run only
 when the head, merge revision, base, and contract digest match; missing, failed,
 or invalid evidence runs again.
 
+Model Runtime can reuse the type check and CPU tests from a successful job
+without reinstalling the Transformers reference environment. The worker still
+runs `make model-runtime-fresh-check` in a new environment without Transformers,
+including the CPU suite and the latest-tokenizers check, before publishing a
+receipt. If the handoff is unavailable or the worker cannot reproduce the
+receipt digest, it runs all three Make targets.
+
 Command feedback uses 👀 for receipt, 🚀 after the rerun API succeeds, and 😕
 with an actionable bot reply for rejected requests or a trigger that could not
 be confirmed. Feedback starts when the command-handler job gets a runner. A

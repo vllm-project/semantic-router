@@ -17,7 +17,7 @@ func TestValidateModelPricingContracts(t *testing.T) {
 			name: "complete pricing",
 			pricing: ModelPricing{
 				Currency: "USD", PromptPer1M: 0.5, CompletionPer1M: 1.5,
-				CachedInputPer1M: 0.05, CacheWritePer1M: &cacheWrite,
+				CachedInputPer1M: float64Ptr(0.05), CacheWritePer1M: &cacheWrite,
 				CacheWrite1hPer1M: &cacheWrite,
 			},
 		},
