@@ -645,23 +645,29 @@ def _packed_gated_delta(
 ) -> torch.Tensor:
     """``packed.packed_gated_delta`` with the fused kernels: ``gdn_prep`` over the gapped rows.
 
-    The projections feeding the convolution have no bias, so the zero rows
-    ``gapped`` puts before every row stay zero through them; their outputs are
-    dropped before the delta rule.
+    Projects ``in_proj_qkv``, ``in_proj_z``, ``in_proj_b``, and ``in_proj_a``
+    on the real packed tokens before inserting ``window - 1`` zero gap rows
+    (identical since none of those projections carry a bias, avoiding gap-token
+    GEMM work and keeping token indices aligned with ``AdapterGate.token_spans``).
     """
     _, length, _ = normed.shape
     window = m.conv_kernel_size
-    gapped = packed.gapped(normed, window)
+    mixed, z, b, a = project(
+        normed, m.in_proj_qkv, m.in_proj_z, m.in_proj_b, m.in_proj_a
+    )
     q, k, v, g, beta = (
         packed.ungapped(x, window)
         for x in kernels("gdn_prep")(
-            m.in_proj_qkv(gapped).contiguous(), m.in_proj_b(gapped).contiguous(),
-            m.in_proj_a(gapped).contiguous(), p["conv_w"], p["A_log"], p["dt_bias"],
-            m.num_k_heads, m.head_k_dim,
+            packed.gapped(mixed, window).contiguous(),
+            packed.gapped(b, window).contiguous(),
+            packed.gapped(a, window).contiguous(),
+            p["conv_w"],
+            p["A_log"],
+            p["dt_bias"],
+            m.num_k_heads,
+            m.head_k_dim,
         )
-    )  # fmt: skip
-    # in_proj_z reads the ungapped rows, so it cannot share in_proj_qkv's quantization here
-    z = m.in_proj_z(normed)
+    )
     repeat = m.num_v_heads // m.num_k_heads
     if repeat > 1:
         q = q.repeat_interleave(repeat, dim=2)
