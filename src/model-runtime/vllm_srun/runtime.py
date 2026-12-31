@@ -116,6 +116,26 @@ def _bf16_parameters(spec: ModelSpec, config: ModelConfig, dtype: str) -> int:
     return bf16_resident_parameters(spec.backbone)
 
 
+def _stored_bf16_parameters(spec: ModelSpec, config: ModelConfig, dtype: str) -> int:
+    """The Linear weights the native engine can keep in BF16 on a CPU that computes ``spec`` in FP32: a decoder's.
+
+    An encoder's layers are laid out for oneDNN and copied, and a quantized package keeps its own weights.
+    """
+    backbone = spec.backbone
+    if (
+        spec.encoder
+        or backbone.quantized is not None
+        or backbone.branches
+        or backbone.adapters
+        or config.engine not in (AUTO_ENGINE, "native")
+        or dtypes.published(dtypes.apply(spec, dtype, False).dtype, False) != "float32"
+    ):
+        return 0
+    from .engines.native.engine import bf16_resident_parameters
+
+    return bf16_resident_parameters(backbone)
+
+
 def _auto_rank(engine: str, preferred: str | None) -> tuple[int, int, str]:
     """Where ``auto`` tries an engine: ``preferred``, then by ``Engine.auto_priority``, then by name.
 
@@ -518,6 +538,7 @@ class ServedModel:
             _bf16_parameters(spec, config, dtype),
             dtype,
             cpu_bf16,
+            partial(_stored_bf16_parameters, spec, config, dtype),
         )
         device = placement.device
         if (
@@ -594,6 +615,7 @@ class ServedModel:
             threads=process.threads,
             cpu_neighbors=neighbors,
             batch_invariant=invariant,
+            keep_stored=placement.keeps_stored,
         )
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
         free = device.free_memory
@@ -1711,13 +1733,17 @@ class Runtime:
             ]
             timing.tokenize = time.monotonic() - received
         elif len(requests) == 1:
-            from starlette.concurrency import run_in_threadpool
+            from anyio import to_thread
 
             # The thread runs on when this task is cancelled (the client left); it stops between batches.
+            # Starlette's run_in_threadpool would wait for it to end first, with anyio 4.17 or newer.
             left = threading.Event()
             try:
-                prepared, lookups[0] = await run_in_threadpool(
-                    self._prepare_and_run, *requests[0], received, timing, left
+                prepared, lookups[0] = await to_thread.run_sync(
+                    partial(
+                        self._prepare_and_run, *requests[0], received, timing, left
+                    ),
+                    abandon_on_cancel=True,
                 )
             except asyncio.CancelledError:
                 left.set()

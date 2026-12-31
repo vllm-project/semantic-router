@@ -236,8 +236,9 @@ func (r *OpenAIRouter) noteServerError(ctx *RequestContext, attempt fallback.Att
 	return again
 }
 
-// noteBrokenAnswer counts an answer that its backend broke off as a failure of
-// that backend with status: its circuit breaker learns of it, and so does the
+// noteBrokenAnswer counts an answer that its backend broke off, or that failed in
+// its stream (serverFailure), as a failure of that backend with status: its circuit
+// breaker learns of it, and so does the
 // session's failover. The client has the start of the answer, so it is the
 // client that tries again. Its first try goes to the same model, as the retry
 // of a server error does; when that vendor fails the session a second time, the

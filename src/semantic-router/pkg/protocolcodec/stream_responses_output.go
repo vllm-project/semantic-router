@@ -368,7 +368,7 @@ func (encoder *responsesStreamEncoder) Finalize(reason error) ([][]byte, llmprot
 	if err != nil {
 		return nil, nil, err
 	}
-	protocolError := streamFinalizationError(reason, "stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	frame, err := encoder.encodeTransportError(protocolError)
 	return append(frames, frame), nil, err
 }

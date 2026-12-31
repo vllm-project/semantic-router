@@ -95,6 +95,9 @@ func unsignedReasoning(content Content) bool {
 // signatures and redacted reasoning, those inside tool results included, and
 // reports whether there were any. It never edits the caller's slices.
 func withoutReasoningSignatures(contents []Content) ([]Content, bool) {
+	if !slices.ContainsFunc(contents, carriesReasoningSignature) {
+		return contents, false
+	}
 	out, unsigned := make([]Content, 0, len(contents)), false
 	for _, content := range contents {
 		switch {
@@ -113,6 +116,11 @@ func withoutReasoningSignatures(contents []Content) ([]Content, bool) {
 		out = append(out, content)
 	}
 	return out, unsigned
+}
+
+func carriesReasoningSignature(content Content) bool {
+	return IsRedactedReasoning(content) || content.Kind == ContentReasoning && content.Signature != "" ||
+		content.Kind == ContentToolResult && content.ToolResult != nil && slices.ContainsFunc(content.ToolResult.Content, carriesReasoningSignature)
 }
 
 // IsRedactedReasoning reports reasoning that a Claude's provider redacted: state

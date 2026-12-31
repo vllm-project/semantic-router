@@ -37,8 +37,10 @@ const (
 	openClawUserAgentPrefix   = "openai/js "
 )
 
-// openClawSessionKey is the prompt_cache_key OpenClaw sends since 2026.12.16.
-var openClawSessionKey = regexp.MustCompile(`^openclaw-[0-9a-f]{32}$`)
+// openClawCacheKey is the prompt_cache_key OpenClaw sends since 2026.12.15: a
+// hash of the agent, provider, API, base URL, model and auth profile, so the
+// agent's conversations share it.
+var openClawCacheKey = regexp.MustCompile(`^openclaw-[0-9a-f]{32}$`)
 
 // OpenClaw sends a turn's runtime context, such as its exec sessions and
 // subagents, as user messages of its own: after the instruction it sends the
@@ -84,7 +86,7 @@ func isOpenClaw(ctx *RequestContext) bool {
 		return false
 	}
 	request := ctx.SemanticRequest
-	if openClawSessionKey.MatchString(strings.TrimSpace(request.PromptCacheKey)) {
+	if openClawCacheKey.MatchString(strings.TrimSpace(request.PromptCacheKey)) {
 		return true
 	}
 	instructions := leadingInstructionText(request)
@@ -99,17 +101,24 @@ func isOpenClaw(ctx *RequestContext) bool {
 // prompt_cache_key.
 const maxOpenClawSessionBytes = 128
 
-// openClawSession is the session OpenClaw names in prompt_cache_key when its
-// model entry turns prompt cache keys on: openclaw-<session hash> since
-// OpenClaw 2026.12.16, which its subagents share, and before it
-// <session>:<compaction generation> on an agent turn and the bare session on
-// a compaction. Empty for any other request, or a key too long to be a
-// session id.
+// openClawSession is the session of an OpenClaw call whose model entry turns
+// prompt cache keys on. Under an openClawCacheKey it is the one the runtime
+// context names, a subagent's being its requester's, else the key itself.
+// Before it the key named the session: <session>:<compaction generation> on an
+// agent turn and the bare session on a compaction. Empty for any other
+// request, or a key too long to be a session id.
 func openClawSession(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil {
 		return ""
 	}
-	session, _, _ := strings.Cut(strings.TrimSpace(ctx.SemanticRequest.PromptCacheKey), ":")
+	key := strings.TrimSpace(ctx.SemanticRequest.PromptCacheKey)
+	if openClawCacheKey.MatchString(key) {
+		if session := openClawConversationSession(ctx.SemanticRequest); session != "" {
+			return "openclaw-" + session
+		}
+		return key
+	}
+	session, _, _ := strings.Cut(key, ":")
 	if session == "" || len(session) > maxOpenClawSessionBytes {
 		return ""
 	}
@@ -117,6 +126,26 @@ func openClawSession(ctx *RequestContext) string {
 		return session
 	}
 	return "openclaw-" + session
+}
+
+// openClawRuntimeSession is the session key the runtime context OpenClaw opens
+// a turn with names: `Runtime: agent=main | session=agent:main:main | ...`.
+var openClawRuntimeSession = regexp.MustCompile(`(?:^|\s)Runtime: agent=[^|\n]*\| session=(agent:[^\s|]+)`)
+
+// openClawConversationSession is the session key an OpenClaw request names.
+func openClawConversationSession(request *llmprotocol.Request) string {
+	if requester := openClawRequester(request); requester != "" {
+		return requester
+	}
+	for _, message := range request.Messages {
+		if message.Role != llmprotocol.RoleUser {
+			continue
+		}
+		if match := openClawRuntimeSession.FindStringSubmatch(semanticText(message.Content)); match != nil && len(match[1]) <= maxOpenClawSessionKeyBytes {
+			return match[1]
+		}
+	}
+	return ""
 }
 
 // derivedConversationID is the session Router Replay files a call of a

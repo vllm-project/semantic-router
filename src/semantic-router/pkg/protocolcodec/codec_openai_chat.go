@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type OpenAIChatCodec struct{}
@@ -562,7 +563,7 @@ func decodeChatMessageName(raw json.RawMessage) (string, error) {
 		return "", nil
 	}
 	var name string
-	if err := json.Unmarshal(trimmed, &name); err != nil {
+	if err := wirejson.Unmarshal(trimmed, &name); err != nil {
 		return "", llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_messages_name", "messages.name must be a string", nil)
 	}
 	return name, nil
@@ -590,8 +591,7 @@ func decodeChatRequestMessageContent(
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
 	}
 	var partBodies []json.RawMessage
@@ -765,7 +765,7 @@ func validateChatContentVariant(body json.RawMessage, typeName string) error {
 		return nil
 	}
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
+	if err := wirejson.Unmarshal(body, &object); err != nil {
 		return err
 	}
 	allowedSet := make(map[string]struct{}, len(allowed))

@@ -66,9 +66,10 @@ type Call struct {
 	// this call, lowest first: the decision's, then a request-graph step's.
 	// Each merges over the ones before it; none keeps the provider model's.
 	Reliability []*Reliability
-	// ResponseStartDeadline bounds the wait for a response to commit, across
-	// retries. A zero deadline leaves the call's existing timeouts in effect.
-	// The accepted response body keeps its own timeouts.
+	// ResponseStartDeadline bounds the wait for a response to commit, or for
+	// an answer that Streamed reads whole to start, across retries. A zero
+	// deadline leaves the call's existing timeouts in effect. The accepted
+	// response body keeps its own timeouts.
 	ResponseStartDeadline time.Time
 	// Started, when set, reports whether the first bytes of a streamed
 	// response carry the start of the answer. The call's first-byte timeout
@@ -76,6 +77,10 @@ type Call struct {
 	// nothing yet, such as a role, and then stalls can still be retried or
 	// fall back. Without it the first byte counts.
 	Started func(head []byte) bool
+	// Streamed, when set, asks for an answer that the client gets whole as a
+	// stream. A call with a first-byte timeout or a ResponseStartDeadline is sent
+	// so, since a backend sends the first byte of a whole answer with its last.
+	Streamed *StreamedAnswer
 	// Refusal, when set, reads the first bytes of a successful event stream
 	// for the provider refusing to answer: settled once they carry the
 	// answer's start or the stream's end, refused when the stream ended
@@ -174,6 +179,14 @@ func (p *Plan) Finish(err error) {
 	p.finish.Do(func() { p.session.Close(err) })
 }
 
+// LocalReplyHeader is what the session adds to a local reply for the planned call.
+func (p *Plan) LocalReplyHeader() Header {
+	if session, ok := p.session.(LocalReplySession); ok {
+		return session.LocalReplyHeader()
+	}
+	return nil
+}
+
 func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 	if req == nil {
 		return nil, errors.New("routing: nil request")
@@ -223,6 +236,9 @@ func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 		}
 		if startSession, ok := session.(ResponseStartSession); ok {
 			plan.Call.Started = startSession.ResponseStarted()
+		}
+		if answerSession, ok := session.(StreamedAnswerSession); ok {
+			plan.Call.Streamed = answerSession.StreamedAnswer()
 		}
 		if refusalSession, ok := session.(ResponseRefusalSession); ok {
 			plan.Call.Refusal = refusalSession.ResponseRefusal()

@@ -23,6 +23,13 @@ func (r *OpenAIRouter) projectRequestForBackend(
 	return projected, err
 }
 
+// projectionGuard gets each request before its projections, and what it returns is
+// called after them: once for those here, and once for those that the encoder runs
+// itself. What a projection leaves as it is, it shares with everybody who reads the
+// request, so none may write into what it was given. The tests hold every
+// projection to that.
+var projectionGuard = func(llmprotocol.Request) (after func()) { return func() {} }
+
 func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	ctx *RequestContext,
 	request llmprotocol.Request,
@@ -30,7 +37,12 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	target llmprotocol.WireFormat,
 	shadows ...*shadowTarget,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
+	defer projectionGuard(request)()
 	request = r.projectItemIDs(ctx, request, model, target)
+	request, budgetDiagnostics, err := r.projectReasoningBudget(ctx, request, model, target)
+	if err != nil {
+		return request, nil, err
+	}
 	asked := request
 	request = r.fitReasoningEffort(r.projectMessageEfforts(ctx, request, model, target), model, target)
 	thinkingDiagnostics := thinksAnyway(asked, request, target)
@@ -52,10 +64,6 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, historyDiagnostics := r.projectReasoningHistory(projected, model, target)
 	if len(historyDiagnostics) > 0 {
 		signatureDiagnostics = nil // The signatures went with the reasoning they signed.
-	}
-	projected, budgetDiagnostics, err := r.projectUnsupportedReasoningBudget(ctx, projected, model, target)
-	if err != nil {
-		return projected, nil, err
 	}
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, target)
 	projected, metadataDiagnostics := llmprotocol.ProjectResponsesMetadataForMessages(projected, target)
@@ -82,7 +90,7 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, messageExtraDiagnostics := r.projectMessageExtraContent(projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
-	return projected, slices.Concat(thinkingDiagnostics, changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, budgetDiagnostics, verbosityDiagnostics,
+	return projected, slices.Concat(budgetDiagnostics, thinkingDiagnostics, changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, verbosityDiagnostics,
 		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, imageDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
 		customToolDiagnostics, cacheDiagnostics, displayDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics, messageExtraDiagnostics), err
 }
@@ -221,24 +229,31 @@ func (r *OpenAIRouter) projectSamplingForFormat(
 	return llmprotocol.ProjectSamplingForFormat(request, available, target)
 }
 
-// projectUnsupportedReasoningBudget follows the same projection path during
-// candidate qualification and final dispatch. A non-vLLM Chat provider fails
-// closed unless the operator explicitly accepts dropping its budget.
-func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
+// projectReasoningBudget gives model a client's thinking budget in the way that it has,
+// the same during candidate qualification and at dispatch: as it is where the model takes
+// a budget, as the effort nearest to it where the model is known to take efforts, and
+// otherwise not at all, which fails closed unless the operator accepts it. Where the
+// decision has the say, the budget counts as little as a client's effort.
+func (r *OpenAIRouter) projectReasoningBudget(
 	ctx *RequestContext,
 	request llmprotocol.Request,
 	model string,
 	target llmprotocol.WireFormat,
 ) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
-	if request.ReasoningBudgetTokens == nil || target != llmprotocol.OpenAIChatV1 {
+	if request.ReasoningBudgetTokens == nil || r == nil || r.Config == nil {
 		return request, nil, nil
 	}
-	providerType, err := r.providerTypeForModel(model)
-	if err != nil {
+	if taken, err := r.takesReasoningBudget(model, target); taken || err != nil {
 		return request, nil, err
 	}
-	if providerType == vllmProviderType {
-		return request, nil, nil
+	if r.decisionSetsReasoning(ctx, model) {
+		projected, _ := llmprotocol.ProjectUnsupportedReasoningBudget(request, target)
+		return projected, nil, nil
+	}
+	if takes := r.knownEfforts(model, target); len(takes) > 0 {
+		effort := nearestEffort(takes, llmprotocol.EffortOfBudget(*request.ReasoningBudgetTokens))
+		projected, diagnostics := llmprotocol.ProjectReasoningBudgetToEffort(request, target, effort)
+		return projected, diagnostics, nil
 	}
 	field := llmprotocol.LossyFieldReasoningBudget
 	if !slices.Contains(r.acceptedLosses(ctx), field) {
@@ -251,6 +266,25 @@ func (r *OpenAIRouter) projectUnsupportedReasoningBudget(
 	}
 	projected, diagnostics := llmprotocol.ProjectUnsupportedReasoningBudget(request, target)
 	return projected, diagnostics, nil
+}
+
+// takesReasoningBudget reports whether model takes a thinking budget as far as is known:
+// a vLLM server does, and a Claude unless its family has other ways to think and not
+// this one. Claude 4.7 and later answer it with a 400:
+// https://platform.claude.com/docs/en/build-with-claude/extended-thinking
+func (r *OpenAIRouter) takesReasoningBudget(model string, target llmprotocol.WireFormat) (bool, error) {
+	switch target {
+	case llmprotocol.OpenAIChatV1:
+		providerType, err := r.providerTypeForModel(model)
+		return providerType == vllmProviderType, err
+	case llmprotocol.OpenAIResponsesV1:
+		return false, nil
+	case llmprotocol.AnthropicMessagesV1:
+		family := r.getModelReasoningFamily(model)
+		return !reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeAdaptive)) ||
+			reasoningFamilySupportsMode(family, string(llmprotocol.ReasoningModeEnabled)), nil
+	}
+	return true, nil
 }
 
 // providerTypeForModel resolves the provider selected by the same primary

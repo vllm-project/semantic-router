@@ -397,7 +397,8 @@ recorded it, with the `replay.read` permission, labels and numbers only:
   scan; a read that finds it older than 30 s starts a refresh in the
   background and still answers from it, so a read never waits on a scan. `refreshed_at` says when that scan finished and
   `since` where its window starts. A window's very first read waits up to 2 s
-  for its scan and otherwise answers 503; retry it shortly.
+  for its scan and otherwise answers 503; retry it shortly. A Router keeps the
+  scans of the 32 windows read last.
 - `ref` is an HMAC of the session id under `USER_SCOPE_NAMESPACE_SECRET`, 16
   hex characters; no response carries a session id, a hash of an instruction
   or text from the conversation.
@@ -494,7 +495,9 @@ remembers:
   otherwise, within ten minutes, the session keeps off it for
   `cooldown_seconds`, and the rest of the instruction goes to the nearest-rung
   candidate of another vendor, its tool loop included. The log says
-  `session_handed_over`. A buffered answer that breaks off counts too.
+  `session_handed_over`. A buffered answer that breaks off counts too, and so
+  does a stream that ends with the vendor's own error, such as `overloaded_error`,
+  or that can't be read. An error that blames the request, or a rate limit, doesn't.
 - **The session returns to its anchor.** A fallback that answers notes the
   model it took the instruction from: the model the instruction was held on,
   or the one it was routed to. The instruction keeps the model that answered
