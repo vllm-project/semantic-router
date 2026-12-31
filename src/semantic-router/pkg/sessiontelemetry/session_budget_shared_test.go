@@ -112,6 +112,41 @@ func TestSharedHoldLapsesWhenNeverSettled(t *testing.T) {
 	mustReserve(t, "s", 1000, 1000)
 }
 
+func TestSharedLateSettleIsChargedOnce(t *testing.T) {
+	server := useSharedBudgetStore(t)
+	late := mustReserve(t, "s", 600, 1000)
+
+	// The hold lapses, and a turn on another replica reserves in between.
+	otherReplica()
+	server.SetTime(time.Now().Add(sharedReservationHold + time.Minute))
+	mustReserve(t, "s", 100, 1000)
+
+	for range 2 {
+		RecordSessionUsage(SessionUsageParams{SessionID: "s", Model: "m", PromptTokens: 200, CompletionTokens: 100, Reservation: late})
+	}
+	if got := ledgerFields(t, server, "s")["settled"]; got != "300" {
+		t.Fatalf("ledger settled %q after a late settle, want 300", got)
+	}
+}
+
+func TestSharedAbandonedHoldIsDroppedAfterTheTTL(t *testing.T) {
+	server := useSharedBudgetStore(t)
+	mustReserve(t, "s", 600, 1000)
+
+	lapse := time.Now().Add(sharedReservationHold)
+	for _, tt := range []struct {
+		at   time.Duration
+		want int
+	}{{time.Minute, 2}, {routerMemoryTTL + time.Minute, 2}} {
+		otherReplica()
+		server.SetTime(lapse.Add(tt.at))
+		mustReserve(t, "s", 1, 1000)
+		if got := ledgerFields(t, server, "s"); len(got) != tt.want {
+			t.Fatalf("%s after the hold lapsed the ledger has %v, want %d fields", tt.at, got, tt.want)
+		}
+	}
+}
+
 func TestSharedStoreErrorLeavesNoLocalHold(t *testing.T) {
 	server := useSharedBudgetStore(t)
 	server.Close()
