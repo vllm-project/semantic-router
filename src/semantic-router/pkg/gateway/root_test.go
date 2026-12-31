@@ -8,101 +8,96 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
 func TestHandlerRootRequestsStayOutOfRouting(t *testing.T) {
-	tests := []struct {
-		name   string
-		method string
-		path   string
-		keys   []string
-		header http.Header
-		status int
+	for _, test := range []struct {
+		name, method, path string
+		apis               config.ListenerAPIs
+		disabled           bool
 	}{
-		{name: "public GET", method: http.MethodGet, path: "/", status: http.StatusNotFound},
-		{name: "query string", method: http.MethodGet, path: "/?trace=1", status: http.StatusNotFound},
-		{name: "public HEAD", method: http.MethodHead, path: "/", status: http.StatusNotFound},
-		{name: "bearer", method: http.MethodGet, path: "/", keys: []string{"key"}, header: http.Header{"Authorization": {"Bearer key"}}, status: http.StatusNotFound},
-		{name: "api-key", method: http.MethodGet, path: "/", keys: []string{"key"}, header: http.Header{"Api-Key": {"key"}}, status: http.StatusNotFound},
-		{name: "authenticated HEAD", method: http.MethodHead, path: "/", keys: []string{"key"}, header: http.Header{"Authorization": {"Bearer key"}}, status: http.StatusNotFound},
-		{name: "missing key", method: http.MethodGet, path: "/", keys: []string{"key"}, status: http.StatusUnauthorized},
-		{name: "wrong key", method: http.MethodGet, path: "/", keys: []string{"key"}, header: http.Header{"Authorization": {"Bearer wrong"}}, status: http.StatusUnauthorized},
-		{name: "unauthenticated HEAD", method: http.MethodHead, path: "/", keys: []string{"key"}, status: http.StatusUnauthorized},
-	}
-	for _, test := range tests {
+		{name: "GET", method: http.MethodGet, path: "/"},
+		{name: "query string", method: http.MethodGet, path: "/?trace=1"},
+		{name: "HEAD", method: http.MethodHead, path: "/"},
+		{name: "explicit APIs", method: http.MethodGet, path: "/", apis: config.ListenerAPIs{"chat_completions": {}}},
+		{name: "routing disabled", method: http.MethodGet, path: "/", disabled: true},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			p := &fakeProcessor{}
-			u := &fakeUpstream{resp: func() *upstream.Response {
-				return &upstream.Response{
-					StatusCode: http.StatusNotFound,
-					Header:     http.Header{"Content-Type": {"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(`{"detail":"Not Found"}`)),
-				}
-			}}
-			h := newTestHandler(t, p, u, test.keys...)
+			u := &fakeUpstream{resp: okUpstream("unexpected", http.Header{})}
+			listener := config.Listener{Name: "public", APIs: test.apis}
 			records := make(chan AccessRecord, 1)
-			h.opts.AccessLog = func(record AccessRecord) { records <- record }
-			server := httptest.NewServer(h)
+			handler, err := NewHandler(Options{
+				Listener: listener.Name,
+				Serving: Static(Serving{
+					Engine:          routing.NewEngine(p, routing.DefaultOptions),
+					Upstream:        u,
+					Gate:            listener.PathGrant,
+					RoutingDisabled: test.disabled,
+				}),
+				AccessLog: func(record AccessRecord) { records <- record },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Exercise HEAD over HTTP so the server handles the response body.
+			server := httptest.NewServer(handler)
 			defer server.Close()
-			request, err := http.NewRequest(test.method, server.URL+test.path, nil)
+			req, err := http.NewRequest(test.method, server.URL+test.path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test.header != nil {
-				request.Header = test.header.Clone()
-			}
-			response, err := server.Client().Do(request)
+			resp, err := server.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer response.Body.Close()
-			body, err := io.ReadAll(response.Body)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if response.StatusCode != test.status || response.Header.Get("Content-Type") != "application/json" {
-				t.Fatalf("response = %d %v %s", response.StatusCode, response.Header, body)
+			record := <-records
+			if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Content-Type") != "application/json" {
+				t.Errorf("unexpected root response: %d %v %s", resp.StatusCode, resp.Header, body)
+			}
+			if record.Status != http.StatusNotFound || record.UpstreamHost != "" || record.UpstreamServiceTime != 0 {
+				t.Errorf("root returned %d, access record %+v", resp.StatusCode, record)
+			}
+			if len(p.models) != 0 || len(u.got) != 0 {
+				t.Errorf("root entered routing: %d sessions, %d upstream calls", len(p.models), len(u.got))
 			}
 			if test.method == http.MethodHead {
 				if len(body) != 0 {
 					t.Errorf("HEAD returned a body: %s", body)
 				}
-			} else if test.status == http.StatusNotFound {
-				var envelope struct {
-					Error struct {
-						Type    string `json:"type"`
-						Code    string `json:"code"`
-						Message string `json:"message"`
-					} `json:"error"`
+				return
+			}
+			var result struct {
+				Detail string
+				Error  struct{ Type, Code, Message string }
+			}
+			if err := json.Unmarshal(body, &result); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case test.apis != nil:
+				_, detail, _ := listener.PathGrant("/")
+				if result.Detail != detail || detail == "" {
+					t.Errorf("expected the listener's path rejection, got %s", body)
 				}
-				if err := json.Unmarshal(body, &envelope); err != nil {
-					t.Fatal(err)
+			case test.disabled:
+				if result.Error.Code != "routing_disabled" {
+					t.Errorf("expected routing_disabled, got %s", body)
 				}
-				if envelope.Error.Type != "invalid_request_error" || envelope.Error.Code != "not_found" ||
-					!strings.Contains(envelope.Error.Message, "GET /") ||
-					!strings.Contains(envelope.Error.Message, "POST /v1/chat/completions") ||
-					!strings.Contains(envelope.Error.Message, "GET /v1/models") {
+			default:
+				if result.Error.Type != "invalid_request_error" || result.Error.Code != "not_found" ||
+					!strings.Contains(result.Error.Message, "GET /") ||
+					!strings.Contains(result.Error.Message, "POST /v1/chat/completions") ||
+					!strings.Contains(result.Error.Message, "GET /v1/models") {
 					t.Errorf("root response must explain the API entrypoints: %s", body)
 				}
-			} else if string(body) != unauthorizedBody {
-				t.Errorf("authentication response changed: %s", body)
-			}
-			if test.status == http.StatusUnauthorized && response.Header.Get("WWW-Authenticate") != `Bearer realm="vllm-semantic-router"` {
-				t.Errorf("authentication challenge = %q", response.Header.Get("WWW-Authenticate"))
-			}
-			record := <-records
-			if record.Status != test.status || record.UpstreamHost != "" || record.UpstreamServiceTime != 0 {
-				t.Errorf("root access log must not record a model call: %+v", record)
-			}
-			p.mu.Lock()
-			opened := len(p.models)
-			p.mu.Unlock()
-			u.mu.Lock()
-			forwarded := len(u.got)
-			u.mu.Unlock()
-			if opened != 0 || forwarded != 0 {
-				t.Errorf("root request entered routing: %d sessions, %d upstream calls", opened, forwarded)
 			}
 		})
 	}

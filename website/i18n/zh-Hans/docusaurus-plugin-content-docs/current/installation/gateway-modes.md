@@ -41,6 +41,7 @@ vllm-sr serve --target kubernetes --config config.yaml
 
 ## standalone 模式下 Router 做什么
 
+- **根路径** — 在 Router 模式下，默认 listener 完成必要的鉴权后，会直接对 `GET /` 和 `HEAD /` 返回 `404 not_found`，不会请求模型后端。显式配置 `apis` 时，listener 仍按原有规则对未提供服务的路径返回 404。列出模型请用 `GET /v1/models`，发起对话请用 `POST /v1/chat/completions`。
 - **listener：** `listeners` 中的每一项都以 HTTP/1.1 和基于先验知识的 HTTP/2（明文 `h2c`）提供服务，与 Envoy 的自动编解码行为一致。不再支持 HTTP/1.1 `Upgrade: h2c`（`101 Switching Protocols`），携带 `Upgrade: h2c` 的请求会直接按 HTTP/1.1 处理（需要 HTTP/2 的客户端请使用 prior-knowledge HTTP/2 或基于 TLS ALPN 的 HTTP/2）。`timeout` 限制读取请求的时间（客户端停止发送请求体时返回 408）和空闲连接保持的时间，
   不限制后端仍在流式返回的响应。请求体上限 500 MiB，每个 listener 最多 50,000 个连接，与 Envoy 模板的限制一致。
 - **API key：** 设置 `api_keys` 后，客户端需以 `Authorization: Bearer <key>` 或 `api-key: <key>` 发送其中之一；
