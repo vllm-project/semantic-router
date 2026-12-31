@@ -14,17 +14,24 @@ REPLAYS_PATH = "/api/v1/observability/replays"
 PAGE = 100  # the API caps a page at 100 records
 
 
-def _auth_headers() -> dict[str, str]:
-    token = (
-        os.environ.get("VSR_MGMT_TOKEN") or os.environ.get("VLLM_SR_API_KEY") or ""
+def _auth_headers(token: str | None = None) -> dict[str, str]:
+    resolved = (
+        token
+        or os.environ.get("VSR_MGMT_TOKEN")
+        or os.environ.get("VLLM_SR_API_KEY")
+        or ""
     ).strip()
-    if not token:
+    if not resolved:
         return {"Accept": "application/json"}
-    return {"Accept": "application/json", "Authorization": f"Bearer {token}"}
+    return {"Accept": "application/json", "Authorization": f"Bearer {resolved}"}
 
 
 def fetch_records(
-    base_url: str, *, max_records: int = 20000, timeout: float = 20.0
+    base_url: str,
+    *,
+    max_records: int = 20000,
+    timeout: float = 20.0,
+    token: str | None = None,
 ) -> list[dict[str, Any]]:
     """Page through ``GET {base}/api/v1/observability/replays``."""
     root = base_url.rstrip("/")
@@ -32,7 +39,7 @@ def fetch_records(
         root = root[: -len("/api/v1")]
     out: list[dict[str, Any]] = []
     offset = 0
-    headers = _auth_headers()
+    headers = _auth_headers(token)
     while len(out) < max_records:
         q = urllib.parse.urlencode({"limit": PAGE, "offset": offset})
         req = urllib.request.Request(

@@ -69,10 +69,12 @@ type IngestionJob struct {
 	ChunkingStrategy  *ChunkingStrategy
 }
 
-// defaultStopTimeout bounds a Stop call from a shutdown path that does not
-// supply its own deadline. It keeps process shutdown responsive even when a
-// backend or embedder is wedged.
-const defaultStopTimeout = 25 * time.Second
+const (
+	defaultStopTimeout        = 25 * time.Second
+	defaultIngestionBatchSize = 128
+	cleanupPendingErrorCode   = "cleanup_pending"
+	cleanupRecoveredErrorCode = "cleanup_recovered"
+)
 
 type lifecycleState uint8
 
@@ -103,10 +105,11 @@ type IngestionPipeline struct {
 	embedder     Embedder
 	workers      int
 	queueSize    int
+	batchSize    int
 	lifecycleMu  sync.Mutex
 	mu           sync.RWMutex
 	jobs         map[string]*jobControl
-	fileStatuses map[string]*VectorStoreFile // vsf_id -> status
+	fileStatuses map[string]*VectorStoreFile
 	state        lifecycleState
 	generation   *pipelineGeneration
 }
@@ -114,8 +117,9 @@ type IngestionPipeline struct {
 // PipelineConfig holds configuration for the ingestion pipeline.
 type PipelineConfig struct {
 	Registry  VectorStoreFileRegistry
-	Workers   int // number of concurrent workers (default 2)
-	QueueSize int // job queue buffer size (default 100)
+	Workers   int
+	QueueSize int
+	BatchSize int
 }
 
 // NewIngestionPipeline creates a new ingestion pipeline.
@@ -127,6 +131,10 @@ func NewIngestionPipeline(backend VectorStoreBackend, fileStore *FileStore, mana
 	queueSize := cfg.QueueSize
 	if queueSize <= 0 {
 		queueSize = 100
+	}
+	batchSize := cfg.BatchSize
+	if batchSize <= 0 {
+		batchSize = defaultIngestionBatchSize
 	}
 
 	if cfg.Registry == nil {
@@ -141,6 +149,7 @@ func NewIngestionPipeline(backend VectorStoreBackend, fileStore *FileStore, mana
 		embedder:     embedder,
 		workers:      workers,
 		queueSize:    queueSize,
+		batchSize:    batchSize,
 		jobs:         make(map[string]*jobControl),
 		fileStatuses: make(map[string]*VectorStoreFile),
 		state:        stateStopped,
@@ -205,8 +214,8 @@ func (p *IngestionPipeline) LoadFromRegistry(ctx context.Context) error {
 			}
 			continue
 		}
-		if vsf.Status == "in_progress" {
-			if err := p.interruptAttachment(ctx, vsf); err != nil {
+		if needsStartupCleanup(vsf) {
+			if err := p.reconcilePendingAttachment(ctx, vsf); err != nil {
 				return err
 			}
 		}
@@ -244,12 +253,21 @@ func (p *IngestionPipeline) deleteChunksAllowMissingCollection(ctx context.Conte
 	return nil
 }
 
-func (p *IngestionPipeline) interruptAttachment(ctx context.Context, vsf *VectorStoreFile) error {
+func needsStartupCleanup(vsf *VectorStoreFile) bool {
+	return vsf.Status == "in_progress" ||
+		(vsf.Status == "failed" && vsf.LastError != nil && vsf.LastError.Code == cleanupPendingErrorCode)
+}
+
+func (p *IngestionPipeline) reconcilePendingAttachment(ctx context.Context, vsf *VectorStoreFile) error {
 	if err := p.deleteChunksAllowMissingCollection(ctx, vsf.VectorStoreID, vsf.FileID); err != nil {
 		return fmt.Errorf("clean up interrupted attachment %s: %w", vsf.ID, err)
 	}
-	vsf.Status = "failed"
-	vsf.LastError = &FileError{Code: "interrupted", Message: "ingestion interrupted by router restart"}
+	if vsf.Status == "in_progress" {
+		vsf.Status = "failed"
+		vsf.LastError = &FileError{Code: "interrupted", Message: "ingestion interrupted by router restart"}
+	} else {
+		vsf.LastError = &FileError{Code: cleanupRecoveredErrorCode, Message: "partial chunks cleaned up after router restart"}
+	}
 	if err := p.registry.SaveVectorStoreFile(ctx, cloneVectorStoreFile(vsf)); err != nil {
 		return fmt.Errorf("persist interrupted attachment %s: %w", vsf.ID, err)
 	}
@@ -699,6 +717,37 @@ func (p *IngestionPipeline) processJob(ctx context.Context, job IngestionJob) {
 	p.ingest(jobCtx, job)
 }
 
+type ingestFailure struct {
+	fileErr *FileError
+}
+
+func (e *ingestFailure) Error() string {
+	return e.fileErr.Message
+}
+
+func (p *IngestionPipeline) isJobCancelled(vsfID string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	ctrl := p.jobs[vsfID]
+	return ctrl == nil || ctrl.cancelled
+}
+
+func (p *IngestionPipeline) readAndExtractText(fileID string) (string, string, *FileError) {
+	content, err := p.fileStore.Read(fileID)
+	if err != nil {
+		return "", "", &FileError{Code: "read_error", Message: fmt.Sprintf("failed to read file: %v", err)}
+	}
+	record, err := p.fileStore.Get(fileID)
+	if err != nil {
+		return "", "", &FileError{Code: "metadata_error", Message: fmt.Sprintf("failed to get file metadata: %v", err)}
+	}
+	text, err := ExtractText(content, record.Filename)
+	if err != nil {
+		return "", "", &FileError{Code: "parse_error", Message: fmt.Sprintf("failed to extract text: %v", err)}
+	}
+	return record.Filename, text, nil
+}
+
 func (p *IngestionPipeline) ingest(ctx context.Context, job IngestionJob) {
 	if err := ctx.Err(); err != nil {
 		p.failJob(ctx, job, "cancelled", "ingestion cancelled before start")
@@ -709,24 +758,9 @@ func (p *IngestionPipeline) ingest(ctx context.Context, job IngestionJob) {
 		return
 	}
 
-	// Step 1: Read file content.
-	content, err := p.fileStore.Read(job.FileID)
-	if err != nil {
-		p.failJob(ctx, job, "read_error", fmt.Sprintf("failed to read file: %v", err))
-		return
-	}
-
-	// Step 2: Get filename for parser.
-	record, err := p.fileStore.Get(job.FileID)
-	if err != nil {
-		p.failJob(ctx, job, "metadata_error", fmt.Sprintf("failed to get file metadata: %v", err))
-		return
-	}
-
-	// Step 3: Extract text.
-	text, err := ExtractText(content, record.Filename)
-	if err != nil {
-		p.failJob(ctx, job, "parse_error", fmt.Sprintf("failed to extract text: %v", err))
+	filename, text, extractFailure := p.readAndExtractText(job.FileID)
+	if extractFailure != nil {
+		p.finishJob(ctx, job, extractFailure)
 		return
 	}
 
@@ -735,64 +769,66 @@ func (p *IngestionPipeline) ingest(ctx context.Context, job IngestionJob) {
 		return
 	}
 
-	// Step 4: Chunk text.
-	chunks := ChunkText(text, job.ChunkingStrategy)
-	if len(chunks) == 0 {
-		p.failJob(ctx, job, "empty_content", "file produced no text chunks")
-		return
-	}
-
-	// Step 5: Embed each chunk.
-	embeddedChunks, ok := p.embedChunks(ctx, job, record.Filename, chunks)
-	if !ok {
-		return
-	}
-
-	if err := ctx.Err(); err != nil {
-		p.failJob(ctx, job, "cancelled", "ingestion cancelled before storage")
-		return
-	}
-
-	// Step 6: Insert into backend.
-	if err := p.manager.InsertChunks(ctx, job.VectorStoreID, embeddedChunks); err != nil {
-		code := "storage_error"
-		if ctx.Err() != nil {
-			code = "cancelled"
-		}
-		p.failJob(ctx, job, code, fmt.Sprintf("failed to store chunks: %v", err))
+	failure, insertAttempted := p.ingestTextBatches(ctx, job, filename, text)
+	if failure != nil {
+		p.failIngest(ctx, job, failure, insertAttempted)
 		return
 	}
 
 	p.finishJob(ctx, job, nil)
 }
 
-// embedChunks embeds each chunk, checking ctx before each embedding call so a
-// cancelled lifecycle context aborts promptly. On any error it fails the job
-// and returns ok=false; the caller should stop processing.
-func (p *IngestionPipeline) embedChunks(ctx context.Context, job IngestionJob, filename string, chunks []TextChunk) ([]EmbeddedChunk, bool) {
-	embeddedChunks := make([]EmbeddedChunk, 0, len(chunks))
-	for _, chunk := range chunks {
+func (p *IngestionPipeline) ingestTextBatches(ctx context.Context, job IngestionJob, filename, text string) (*FileError, bool) {
+	var batch []EmbeddedChunk
+	chunkCount := 0
+	insertAttempted := false
+
+	flushBatch := func() *FileError {
+		if len(batch) == 0 {
+			return nil
+		}
 		if err := ctx.Err(); err != nil {
-			p.failJob(ctx, job, "cancelled", fmt.Sprintf("ingestion cancelled before embedding chunk %d", chunk.ChunkIndex))
-			return nil, false
+			return &FileError{Code: "cancelled", Message: "ingestion cancelled before storage"}
 		}
-
-		embedding, err := p.embedder.Embed(ctx, chunk.Content)
-		if err != nil {
-			// A cooperative embedder returns context.Canceled/DeadlineExceeded
-			// when the lifecycle root is cancelled during shutdown. That is an
-			// intentional termination, not a backend fault, so record it with
-			// the "cancelled" code rather than misclassifying it as an
-			// embedding error in status/metrics.
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				p.failJob(ctx, job, "cancelled", fmt.Sprintf("ingestion cancelled while embedding chunk %d: %v", chunk.ChunkIndex, err))
-				return nil, false
+		insertAttempted = true
+		if err := p.manager.insertChunkBatch(ctx, job.VectorStoreID, batch); err != nil {
+			code := "storage_error"
+			if ctx.Err() != nil {
+				code = "cancelled"
 			}
-			p.failJob(ctx, job, "embedding_error", fmt.Sprintf("failed to embed chunk %d: %v", chunk.ChunkIndex, err))
-			return nil, false
+			return &FileError{Code: code, Message: fmt.Sprintf("failed to store chunks: %v", err)}
+		}
+		batch = nil
+		return nil
+	}
+
+	err := forEachChunk(text, job.ChunkingStrategy, func(chunk TextChunk) error {
+		chunkCount++
+		if err := ctx.Err(); err != nil {
+			return &ingestFailure{fileErr: &FileError{
+				Code:    "cancelled",
+				Message: fmt.Sprintf("ingestion cancelled before embedding chunk %d", chunk.ChunkIndex),
+			}}
 		}
 
-		embeddedChunks = append(embeddedChunks, EmbeddedChunk{
+		embedding, embedErr := p.embedder.Embed(ctx, chunk.Content)
+		if embedErr != nil {
+			if errors.Is(embedErr, context.Canceled) || errors.Is(embedErr, context.DeadlineExceeded) {
+				return &ingestFailure{fileErr: &FileError{
+					Code:    "cancelled",
+					Message: fmt.Sprintf("ingestion cancelled while embedding chunk %d: %v", chunk.ChunkIndex, embedErr),
+				}}
+			}
+			return &ingestFailure{fileErr: &FileError{
+				Code:    "embedding_error",
+				Message: fmt.Sprintf("failed to embed chunk %d: %v", chunk.ChunkIndex, embedErr),
+			}}
+		}
+
+		if batch == nil {
+			batch = make([]EmbeddedChunk, 0, p.batchSize)
+		}
+		batch = append(batch, EmbeddedChunk{
 			ID:            fmt.Sprintf("%s_chunk_%d", job.FileID, chunk.ChunkIndex),
 			FileID:        job.FileID,
 			Filename:      filename,
@@ -801,8 +837,55 @@ func (p *IngestionPipeline) embedChunks(ctx context.Context, job IngestionJob, f
 			ChunkIndex:    chunk.ChunkIndex,
 			VectorStoreID: job.VectorStoreID,
 		})
+		if len(batch) >= p.batchSize {
+			if failure := flushBatch(); failure != nil {
+				return &ingestFailure{fileErr: failure}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		var failed *ingestFailure
+		if errors.As(err, &failed) {
+			return failed.fileErr, insertAttempted
+		}
+		return &FileError{Code: "ingestion_error", Message: err.Error()}, insertAttempted
 	}
-	return embeddedChunks, true
+	if chunkCount == 0 {
+		return &FileError{Code: "empty_content", Message: "file produced no text chunks"}, false
+	}
+	if failure := flushBatch(); failure != nil {
+		return failure, insertAttempted
+	}
+	if err := ctx.Err(); err != nil {
+		return &FileError{Code: "cancelled", Message: "ingestion cancelled before flush"}, insertAttempted
+	}
+	if err := p.manager.flushChunkBatches(ctx, job.VectorStoreID); err != nil {
+		code := "storage_error"
+		if ctx.Err() != nil {
+			code = "cancelled"
+		}
+		return &FileError{Code: code, Message: fmt.Sprintf("failed to flush chunks: %v", err)}, insertAttempted
+	}
+	return nil, insertAttempted
+}
+
+func (p *IngestionPipeline) failIngest(ctx context.Context, job IngestionJob, failure *FileError, insertAttempted bool) {
+	if p.isJobCancelled(job.VectorStoreFileID) {
+		return
+	}
+	if insertAttempted {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := p.deleteChunksAllowMissingCollection(cleanupCtx, job.VectorStoreID, job.FileID); err != nil {
+			logging.Warnf("Failed to clean up partial chunks for %s in %s: %v", job.FileID, job.VectorStoreID, err)
+			failure = &FileError{
+				Code:    cleanupPendingErrorCode,
+				Message: fmt.Sprintf("%s (partial cleanup failed: %v)", failure.Message, err),
+			}
+		}
+	}
+	p.finishJob(ctx, job, failure)
 }
 
 func (p *IngestionPipeline) failJob(ctx context.Context, job IngestionJob, code, message string) {
