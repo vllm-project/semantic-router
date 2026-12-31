@@ -29,7 +29,7 @@ func TestProjectUnsupportedSamplingDropsOnlyDeclaredControls(t *testing.T) {
 		{name: "none"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			projected, diagnostics := ProjectUnsupportedSampling(request, Capabilities(tc.declared...), OpenAIChatV1)
+			projected, diagnostics := ProjectUnsupportedFields(request, Capabilities(tc.declared...), OpenAIChatV1)
 			var fields []string
 			for _, diagnostic := range diagnostics {
 				if diagnostic.Action != DiagnosticDropped || diagnostic.Source != OpenAIChatV1 || diagnostic.Target != OpenAIChatV1 ||
@@ -57,7 +57,7 @@ func TestProjectUnsupportedSamplingDropsOnlyDeclaredControls(t *testing.T) {
 			}
 		})
 	}
-	if _, diagnostics := ProjectUnsupportedSampling(Request{}, Capabilities(CapabilitySamplingMinP, CapabilitySamplingLogitBias), OpenAIChatV1); diagnostics != nil {
+	if _, diagnostics := ProjectUnsupportedFields(Request{}, Capabilities(CapabilitySamplingMinP, CapabilitySamplingLogitBias), OpenAIChatV1); diagnostics != nil {
 		t.Fatalf("a request without the controls reported %+v", diagnostics)
 	}
 }

@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -151,9 +152,16 @@ func (engine *Engine) EncodeRequest(format llmprotocol.WireFormat, request llmpr
 	if err := llmprotocol.ValidateRequest(request, engine.policy.Limits); err != nil {
 		return RequestResult{Request: request, Envelope: envelope}, err
 	}
-	projected, projectionDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(request, format)
+	projected, projectionDiagnostics, err := projectConversationChanges(request, format, engine.policy)
+	if err != nil {
+		return RequestResult{Request: request, Envelope: envelope}, err
+	}
+	projected, cacheDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(projected, format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, cacheDiagnostics, engine.policy.Limits.Diagnostics)
 	projected, verbosityDiagnostics := llmprotocol.ProjectTextVerbosity(projected, format)
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, verbosityDiagnostics, engine.policy.Limits.Diagnostics)
+	projected, metadataDiagnostics := llmprotocol.ProjectResponsesMetadataForMessages(projected, format)
+	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, metadataDiagnostics, engine.policy.Limits.Diagnostics)
 	projected, samplingDiagnostics := llmprotocol.ProjectSamplingForFormat(projected, pair.buffered.Capabilities(), format)
 	projectionDiagnostics = appendDiagnostics(projectionDiagnostics, samplingDiagnostics, engine.policy.Limits.Diagnostics)
 	projected, serverToolDiagnostics, err := llmprotocol.ProjectServerToolsForFormat(projected, format, engine.policy)
@@ -191,9 +199,7 @@ func (engine *Engine) EncodeResponse(format llmprotocol.WireFormat, response llm
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope}, err
 	}
-	diagnostics := projectReasoningContinuity(envelope.Format, format, pair.buffered.Capabilities(), &response)
-	diagnostics = appendDiagnostics(diagnostics,
-		projectReasoningSignature(engine.policy, envelope.Format, format, pair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
+	diagnostics := engine.projectResponse(envelope.Format, format, pair.buffered.Capabilities(), &response)
 	if err := llmprotocol.RequireCapabilities(format, pair.buffered.Capabilities(), llmprotocol.RequiredResponseCapabilities(response)); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
@@ -241,9 +247,16 @@ func (engine *Engine) TranslateRequest(source, target llmprotocol.WireFormat, bo
 	if err := llmprotocol.ValidateRequest(request, engine.policy.Limits); err != nil {
 		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
-	request, projectionDiagnostics := llmprotocol.ProjectAnthropicCacheDirectives(request, target)
+	request, projectionDiagnostics, translateRequestErr := projectConversationChanges(request, target, engine.policy)
+	if translateRequestErr != nil {
+		return RequestResult{Request: request, Envelope: envelope, Diagnostics: diagnostics}, translateRequestErr
+	}
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectAnthropicCacheDirectives(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	request, projectionDiagnostics = llmprotocol.ProjectTextVerbosity(request, target)
+	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
+	request, projectionDiagnostics = llmprotocol.ProjectResponsesMetadataForMessages(request, target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
 	request, projectionDiagnostics = llmprotocol.ProjectSamplingForFormat(request, targetPair.buffered.Capabilities(), target)
 	diagnostics = appendDiagnostics(diagnostics, projectionDiagnostics, engine.policy.Limits.Diagnostics)
@@ -305,21 +318,37 @@ func (engine *Engine) TranslateResponse(source, target llmprotocol.WireFormat, b
 	if err := llmprotocol.ValidateResponse(response, engine.policy.Limits); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
-	if !engine.carriesMatchedStopSequence(target) {
-		diagnostics = appendDiagnostics(diagnostics,
-			projectMatchedStopSequence(source, target, &response), engine.policy.Limits.Diagnostics)
-	}
 	diagnostics = appendDiagnostics(diagnostics,
-		projectReasoningContinuity(source, target, targetPair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
-	diagnostics = appendDiagnostics(diagnostics,
-		projectReasoningSignature(engine.policy, source, target, targetPair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
-	diagnostics = appendDiagnostics(diagnostics, projectToolCallNamespaces(source, target, &response), engine.policy.Limits.Diagnostics)
+		engine.projectResponse(source, target, targetPair.buffered.Capabilities(), &response), engine.policy.Limits.Diagnostics)
 	if err := llmprotocol.RequireCapabilities(target, targetPair.buffered.Capabilities(), llmprotocol.RequiredResponseCapabilities(response)); err != nil {
 		return ResponseResult{Response: response, Envelope: envelope, Diagnostics: diagnostics}, err
 	}
 	encoded, encodeDiagnostics, translateResponseErr := targetPair.buffered.EncodeResponse(response, envelope, engine.policy)
 	diagnostics = appendDiagnostics(diagnostics, encodeDiagnostics, engine.policy.Limits.Diagnostics)
 	return ResponseResult{Response: response, Envelope: envelope, Body: encoded, Diagnostics: diagnostics}, translateResponseErr
+}
+
+// projectResponse leaves out of a reply what the client's format has no place
+// for, and reports each loss. Every way a reply leaves the Router goes through
+// it: translated, or encoded from one the Router holds, such as a cached one,
+// in one piece or as a stream.
+func (engine *Engine) projectResponse(
+	source, target llmprotocol.WireFormat,
+	capabilities llmprotocol.CapabilitySet,
+	response *llmprotocol.Response,
+) llmprotocol.Diagnostics {
+	var diagnostics llmprotocol.Diagnostics
+	if !engine.carriesMatchedStopSequence(target) {
+		diagnostics = appendDiagnostics(diagnostics, projectMatchedStopSequence(source, target, response), engine.policy.Limits.Diagnostics)
+	}
+	for _, losses := range []llmprotocol.Diagnostics{
+		projectReasoningContinuity(source, target, capabilities, response),
+		projectReasoningSignature(engine.policy, source, target, capabilities, response),
+		projectToolCallNamespaces(source, target, response),
+	} {
+		diagnostics = appendDiagnostics(diagnostics, losses, engine.policy.Limits.Diagnostics)
+	}
+	return diagnostics
 }
 
 // projectMatchedStopSequence drops a matched stop sequence the client format
@@ -530,6 +559,8 @@ func (engine *Engine) NewStreamWithMutation(
 		targetFormat:       target,
 		targetCapabilities: targetPair.buffered.Capabilities(),
 		maxDiagnostics:     engine.policy.Limits.Diagnostics,
+		dropsSignatures: !targetPair.buffered.Capabilities().Supports(llmprotocol.CapabilityReasoningSignature) &&
+			slices.Contains(engine.policy.AllowedLossyFields, llmprotocol.LossyFieldReasoningSignature),
 	}, nil
 }
 
@@ -729,6 +760,10 @@ type StreamEngine struct {
 	answerSeparator    answerSeparator
 	// continuityDropped reports the continuity drop once per stream.
 	continuityDropped bool
+	// dropsSignatures says that the operator accepts the loss of reasoning
+	// signatures for this client, and redacted is the item left out over it.
+	dropsSignatures bool
+	redacted        map[int]bool
 }
 
 func (engine *StreamEngine) Push(frame []byte) ([][]byte, []llmprotocol.Event, llmprotocol.Diagnostics, error) {
@@ -818,6 +853,9 @@ func (engine *StreamEngine) prepareEvent(event *llmprotocol.Event) (llmprotocol.
 	var diagnostics llmprotocol.Diagnostics
 	if !engine.targetCapabilities.Supports(llmprotocol.CapabilityMatchedStopSequence) {
 		diagnostics = projectMatchedStopSequenceEvent(engine.sourceFormat, engine.targetFormat, event)
+	}
+	if dropped, omitted := engine.omitRedactedReasoning(event); omitted {
+		return append(diagnostics, dropped...), ErrOmitStreamEvent
 	}
 	if err := projectReasoningContinuityEvent(engine.targetFormat, engine.targetCapabilities, *event); err != nil {
 		if !engine.continuityDropped {
@@ -952,7 +990,7 @@ func (engine *StreamEngine) transportFailureEvents(
 	return append(events, llmprotocol.Event{
 		Type:       llmprotocol.EventResponseFailed,
 		StopReason: llmprotocol.StopError,
-		Error:      streamFinalizationError(reason, "stream ended before completion"),
+		Error:      streamFinalizationError(reason),
 		Failure:    llmprotocol.FailureTransport,
 	})
 }

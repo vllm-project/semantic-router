@@ -291,6 +291,7 @@ func (w *warmedRouter) Activate(context.Context) error {
 		defer release()
 	}
 	inheritRouterLearningState(s.service.GetRouter(), w.router)
+	inheritCircuitBreakers(s.service.GetRouter(), w.router, s.service.Snapshot(), snapshot)
 
 	// Registry-backed generations publish only after a successful swap.
 	if source != configsnapshot.SourceKubernetes && s.runtime == nil {
