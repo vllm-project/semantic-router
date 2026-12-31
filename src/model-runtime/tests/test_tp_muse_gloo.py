@@ -58,14 +58,16 @@ def reference(model, items):
     return torch.stack(outputs)
 
 
-def executor(index, size=2, output_rank=1, limit_bytes=64 << 20, *, max_tokens=7):
+def executor(
+    index, size=2, output_rank=1, limit_bytes=64 << 20, *, max_tokens=7, **options
+):
     return cpu_muse_executor(
         CONFIG,
         index,
         replica_id=7,
         size=size,
         output_rank=output_rank,
-        limits=CPULimits(max_tokens, limit_bytes, 1 << 20),
+        limits=CPULimits(max_tokens, limit_bytes, 1 << 20, **options),
     )
 
 
@@ -88,6 +90,16 @@ def running(owner):
 
 def run(owner, items=QUESTIONS):
     return torch.tensor(owner.run(BatchInput(items, True, 0, "text", False), CONTROL))
+
+
+def test_muse_step_deadline_is_independent_of_startup(checkpoint):
+    _, index = checkpoint
+    owner = executor(index, startup_timeout=60, step_timeout=120)
+    assert owner._control.timeout == 120
+    assert owner._step_timeout == 120
+    assert owner._startup_timeout == 60
+    with pytest.raises(ValueError, match="deadlines"):
+        executor(index, step_timeout=float("inf"))
 
 
 @pytest.mark.parametrize(("size", "output"), [(2, 1), (4, 0)])
@@ -125,7 +137,13 @@ def test_real_shards_reuse_and_recompute(checkpoint, size, output, monkeypatch):
             return replies
 
         monkeypatch.setattr(control, "_exchange", capture)
+        # Enough blocks for several chunks, but no state to save or resume.
+        pids = owner._group.pids
+        with pytest.raises(ReservationError, match="invalid Muse prefix"):
+            run(owner, [MuseQuestion((), (1, 2, 3))] * 6)
+        assert not commands and not probes
         torch.testing.assert_close(run(owner), expected, atol=1e-5, rtol=1e-5)
+        assert owner._group.pids == pids
         assert commands == [Access.SAVE, Access.READ, Access.RELEASE, Access.NONE]
         assert probes == [[(1,)] * size] * 2
         evict = True

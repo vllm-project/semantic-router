@@ -15,6 +15,10 @@ Result = TypeVar("Result")
 Feedback = TypeVar("Feedback")
 
 
+class InvalidPlanError(ValueError):
+    """Host slot validation failed between steps, with no dispatch in flight."""
+
+
 @dataclass(frozen=True, slots=True)
 class Step(Generic[Payload]):
     """One runner call and the item slots it must produce, in runner order."""
@@ -64,7 +68,9 @@ def execute_ordered(
                 type(slot) is not int or not 0 <= slot < count or slot in results
                 for slot in step.slots
             ) or len(set(step.slots)) != len(step.slots):
-                raise ValueError("invalid or repeated output slot in execution plan")
+                raise InvalidPlanError(
+                    "invalid or repeated output slot in execution plan"
+                )
             reply = dispatch(step)
             rows = tuple(reply.rows)
             slots = tuple(slot for slot, _ in rows)
@@ -82,5 +88,5 @@ def execute_ordered(
             raise failure from cleanup
         raise
     if len(results) != count:
-        raise ValueError("execution plan did not complete every input")
+        raise InvalidPlanError("execution plan did not complete every input")
     return [results[i] for i in range(count)]

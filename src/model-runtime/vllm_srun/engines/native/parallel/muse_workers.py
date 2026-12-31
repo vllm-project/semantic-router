@@ -77,6 +77,8 @@ class MuseLimits:
     workspace_bytes: int
     max_batch_tokens: int | None = None
     startup_timeout: float = 60
+    # Covers the entire step, including PREPARE, compute and COMMIT.
+    step_timeout: float = 15
 
     def __post_init__(self) -> None:
         for size in (self.max_forward_tokens, self.limit_bytes, self.workspace_bytes):
@@ -419,4 +421,5 @@ def muse_executor(
         size=size,
         output_rank=output_rank,
         startup_timeout=limits.startup_timeout,
+        step_timeout=limits.step_timeout,
     )
