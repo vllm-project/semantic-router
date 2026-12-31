@@ -176,6 +176,10 @@ func (r *OpenAIRouter) handleProcessReceiveError(ctx *RequestContext, err error)
 		// an open request therefore means the response was never completed.
 		ctx.TraceReceiveError = io.ErrUnexpectedEOF
 	}
+	if state := ctx.SemanticStreamState; ctx.IsStreamingResponse && !ctx.StreamingComplete && state != nil && state.failed != nil {
+		// An error had ended the answer, and the client left at that.
+		r.finalizeSemanticStreamingResponse(ctx, nil)
+	}
 	if ctx.IsStreamingResponse && !ctx.StreamingComplete {
 		ctx.StreamingAborted = true
 		// The evidence window is count-bounded, so a turn that never reaches EOS
