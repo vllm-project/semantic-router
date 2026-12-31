@@ -30,6 +30,7 @@ class FileActuator:
         self.path = Path(path)
         self.reload_command = reload_command
         self.render = render  # document -> full config (e.g. embed into a base config)
+        self._baseline: dict[str, Any] | None = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def _target(self, mode: str) -> Path:
@@ -46,26 +47,70 @@ class FileActuator:
         os.replace(tmp, path)
 
     def apply(
-        self, document: dict, *, mode: str = "full", traffic_percent: float = 100.0
+        self,
+        document: dict,
+        *,
+        mode: str = "full",
+        traffic_percent: float = 100.0,
+        base_document: dict | None = None,
     ) -> dict:
-        target = self._target(mode)
-        if mode == "full" and target.exists():
-            shutil.copyfile(target, target.with_name(target.name + ".prev"))
-        self._dump(
-            target,
-            (
-                self.render(copy.deepcopy(document))
-                if self.render
-                else copy.deepcopy(document)
-            ),
+        live_canary = mode == "canary" and (
+            self.render is not None or base_document is not None
         )
+        if live_canary:
+            baseline = (
+                copy.deepcopy(base_document)
+                if base_document is not None
+                else (
+                    copy.deepcopy(self._baseline)
+                    if self._baseline is not None
+                    else self.current_config()
+                )
+            )
+            if not baseline or not baseline.get("recipes"):
+                raise RuntimeError(
+                    "cannot apply canary without a baseline configuration"
+                )
+            pct = max(1.0, min(99.0, float(traffic_percent)))
+            if self.render is not None:
+                rendered = self.render(
+                    baseline,
+                    canary_document=copy.deepcopy(document),
+                    canary_percent=pct,
+                )
+            else:
+                from recipe_lab.rsi.live.renderer import render_router_config
+
+                rendered = render_router_config(
+                    baseline,
+                    baseline,
+                    canary_document=copy.deepcopy(document),
+                    canary_percent=pct,
+                )
+            target = self.path
+            traffic_percent = pct
+            self._dump(target, rendered)
+        else:
+            target = self._target(mode)
+            if mode == "full":
+                self._baseline = copy.deepcopy(document)
+                if target.exists():
+                    shutil.copyfile(target, target.with_name(target.name + ".prev"))
+            self._dump(
+                target,
+                (
+                    self.render(copy.deepcopy(document))
+                    if self.render
+                    else copy.deepcopy(document)
+                ),
+            )
         out: dict[str, Any] = {
             "status": "applied",
             "mode": mode,
             "path": str(target),
             "traffic_percent": traffic_percent,
         }
-        if mode == "full" and self.reload_command:
+        if (mode == "full" or live_canary) and self.reload_command:
             r = subprocess.run(
                 self.reload_command,
                 shell=True,

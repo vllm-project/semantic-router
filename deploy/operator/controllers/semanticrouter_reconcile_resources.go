@@ -81,6 +81,265 @@ func (r *SemanticRouterReconciler) reconcileServiceAccount(ctx context.Context, 
 	return nil
 }
 
+func (r *SemanticRouterReconciler) cleanupRetiredServiceAccounts(
+	ctx context.Context,
+	sr *vllmv1alpha1.SemanticRouter,
+) (bool, error) {
+	reader := r.reader()
+
+	// Find ServiceAccounts controlled by this SemanticRouter.
+	serviceAccounts := &corev1.ServiceAccountList{}
+	if err := reader.List(
+		ctx,
+		serviceAccounts,
+		client.InNamespace(sr.Namespace),
+	); err != nil {
+		return false, fmt.Errorf(
+			"list ServiceAccounts in namespace %q: %w",
+			sr.Namespace,
+			err,
+		)
+	}
+
+	desiredName := serviceAccountName(sr)
+
+	var retired []corev1.ServiceAccount
+
+	for i := range serviceAccounts.Items {
+		sa := &serviceAccounts.Items[i]
+
+		// Never delete the namespace default account or the desired account.
+		if sa.Name == "default" || sa.Name == desiredName {
+			continue
+		}
+
+		// Ownership must match the current SemanticRouter UID.
+		if !metav1.IsControlledBy(sa, sr) {
+			continue
+		}
+
+		retired = append(retired, *sa.DeepCopy())
+	}
+
+	// Nothing to clean up. Do not schedule another reconciliation.
+	if len(retired) == 0 {
+		return false, nil
+	}
+
+	// Read the actual Deployment, bypassing the controller cache.
+	deployment := &appsv1.Deployment{}
+	key := types.NamespacedName{
+		Name:      sr.Name,
+		Namespace: sr.Namespace,
+	}
+
+	if err := reader.Get(ctx, key, deployment); err != nil {
+		if errors.IsNotFound(err) {
+			// We cannot establish rollout or reference safety yet.
+			return true, nil
+		}
+
+		return false, fmt.Errorf(
+			"get Router Deployment for ServiceAccount cleanup: %w",
+			err,
+		)
+	}
+
+	if !metav1.IsControlledBy(deployment, sr) {
+		// Fail closed if the Deployment is not controlled by this Router.
+		return true, nil
+	}
+
+	// Rollout completion is necessary, but not sufficient.
+	if deploymentRolloutState(deployment) != nil {
+		return true, nil
+	}
+
+	referenced := make(map[string]struct{})
+
+	addReference := func(name string) {
+		if name != "" {
+			referenced[name] = struct{}{}
+		}
+	}
+
+	// Protect ServiceAccounts declared by every SemanticRouter in the namespace.
+	// This includes Routers using externally managed accounts (create: false).
+	semanticRouters := &vllmv1alpha1.SemanticRouterList{}
+	if err := reader.List(
+		ctx,
+		semanticRouters,
+		client.InNamespace(sr.Namespace),
+	); err != nil {
+		return false, fmt.Errorf(
+			"list SemanticRouters for ServiceAccount cleanup in namespace %q: %w",
+			sr.Namespace,
+			err,
+		)
+	}
+
+	for i := range semanticRouters.Items {
+		addReference(serviceAccountName(&semanticRouters.Items[i]))
+	}
+
+	// Protect every Deployment Pod template in the namespace.
+	// Do not restrict this to Deployments owned by the current Router.
+	deployments := &appsv1.DeploymentList{}
+	if err := reader.List(
+		ctx,
+		deployments,
+		client.InNamespace(sr.Namespace),
+	); err != nil {
+		return false, fmt.Errorf(
+			"list Deployments for ServiceAccount cleanup in namespace %q: %w",
+			sr.Namespace,
+			err,
+		)
+	}
+
+	for i := range deployments.Items {
+		addReference(
+			deployments.Items[i].Spec.Template.Spec.ServiceAccountName,
+		)
+	}
+
+	// Protect every retained ReplicaSet template in the namespace,
+	// including zero-replica ReplicaSets that may be used for rollback.
+	replicaSets := &appsv1.ReplicaSetList{}
+	if err := reader.List(
+		ctx,
+		replicaSets,
+		client.InNamespace(sr.Namespace),
+	); err != nil {
+		return false, fmt.Errorf(
+			"list ReplicaSets for ServiceAccount cleanup in namespace %q: %w",
+			sr.Namespace,
+			err,
+		)
+	}
+
+	for i := range replicaSets.Items {
+		addReference(
+			replicaSets.Items[i].Spec.Template.Spec.ServiceAccountName,
+		)
+	}
+
+	// Explicitly protect the current Router's actual Deployment template.
+	addReference(deployment.Spec.Template.Spec.ServiceAccountName)
+
+	pending := false
+
+	for i := range retired {
+		candidate := &retired[i]
+
+		if _, inUse := referenced[candidate.Name]; inUse {
+			pending = true
+			continue
+		}
+
+		// Inspect every Pod in the namespace immediately before deletion.
+		// List includes terminating Pods; do not filter by Pod phase or
+		// deletionTimestamp.
+		pods := &corev1.PodList{}
+		if err := reader.List(
+			ctx,
+			pods,
+			client.InNamespace(sr.Namespace),
+		); err != nil {
+			return false, fmt.Errorf(
+				"list Pods before deleting ServiceAccount %q: %w",
+				candidate.Name,
+				err,
+			)
+		}
+
+		podReferenceFound := false
+
+		for j := range pods.Items {
+			if pods.Items[j].Spec.ServiceAccountName == candidate.Name {
+				podReferenceFound = true
+				break
+			}
+		}
+
+		if podReferenceFound {
+			pending = true
+			continue
+		}
+		// Re-read the SemanticRouter immediately before deletion. The object
+		// passed to reconciliation may be stale.
+		liveSR := &vllmv1alpha1.SemanticRouter{}
+		if err := reader.Get(ctx, client.ObjectKeyFromObject(sr), liveSR); err != nil {
+			if errors.IsNotFound(err) {
+				pending = true
+				continue
+			}
+
+			return false, fmt.Errorf(
+				"re-read SemanticRouter before deleting ServiceAccount %q: %w",
+				candidate.Name,
+				err,
+			)
+		}
+
+		// Do not perform cleanup using an outdated reconciliation object
+		// or a different SemanticRouter instance with the same name.
+		if liveSR.UID != sr.UID || liveSR.Generation != sr.Generation {
+			pending = true
+			continue
+		}
+
+		// Protect the account if it is now the live desired account.
+		if candidate.Name == serviceAccountName(liveSR) {
+			pending = true
+			continue
+		}
+		// Re-read the account immediately before deletion. Its ownership
+		// might have changed since the initial namespace-wide list.
+		current := &corev1.ServiceAccount{}
+
+		if err := reader.Get(
+			ctx,
+			client.ObjectKeyFromObject(candidate),
+			current,
+		); err != nil {
+			if errors.IsNotFound(err) {
+				continue
+			}
+
+			return false, fmt.Errorf(
+				"get retired ServiceAccount %q before deletion: %w",
+				candidate.Name,
+				err,
+			)
+		}
+
+		if current.Name == "default" ||
+			current.Name == desiredName ||
+			!metav1.IsControlledBy(current, sr) {
+			continue
+		}
+
+		// Protect against stale-object deletion and same-name replacement.
+		if err := client.IgnoreNotFound(r.Delete(
+			ctx,
+			current,
+			client.Preconditions{
+				UID:             &current.UID,
+				ResourceVersion: &current.ResourceVersion,
+			},
+		)); err != nil {
+			return false, fmt.Errorf(
+				"delete retired ServiceAccount %q: %w",
+				current.Name,
+				err,
+			)
+		}
+	}
+
+	return pending, nil
+}
+
 func (r *SemanticRouterReconciler) reconcilePVC(ctx context.Context, sr *vllmv1alpha1.SemanticRouter) error {
 	if sr.Spec.Persistence.Enabled == nil || !*sr.Spec.Persistence.Enabled {
 		return nil
@@ -169,22 +428,47 @@ func podTemplateUsesOtherGateway(template *corev1.PodTemplateSpec, mode string) 
 }
 
 // deploymentReplicaSets lists the ReplicaSets that belong to the Deployment.
-func (r *SemanticRouterReconciler) deploymentReplicaSets(ctx context.Context, deployment *appsv1.Deployment) ([]appsv1.ReplicaSet, error) {
+func (r *SemanticRouterReconciler) deploymentReplicaSets(
+	ctx context.Context,
+	deployment *appsv1.Deployment,
+) ([]appsv1.ReplicaSet, error) {
+	return listDeploymentReplicaSets(ctx, r.Client, deployment)
+}
+
+func listDeploymentReplicaSets(
+	ctx context.Context,
+	reader client.Reader,
+	deployment *appsv1.Deployment,
+) ([]appsv1.ReplicaSet, error) {
 	replicaSets := &appsv1.ReplicaSetList{}
-	listOptions := []client.ListOption{client.InNamespace(deployment.Namespace)}
-	if deployment.Spec.Selector != nil && len(deployment.Spec.Selector.MatchLabels) > 0 {
-		listOptions = append(listOptions, client.MatchingLabels(deployment.Spec.Selector.MatchLabels))
+
+	listOptions := []client.ListOption{
+		client.InNamespace(deployment.Namespace),
 	}
-	if err := r.List(ctx, replicaSets, listOptions...); err != nil {
-		return nil, fmt.Errorf("list ReplicaSets for the Router Deployment: %w", err)
+
+	if deployment.Spec.Selector != nil &&
+		len(deployment.Spec.Selector.MatchLabels) > 0 {
+		listOptions = append(
+			listOptions,
+			client.MatchingLabels(deployment.Spec.Selector.MatchLabels),
+		)
+	}
+
+	if err := reader.List(ctx, replicaSets, listOptions...); err != nil {
+		return nil, fmt.Errorf(
+			"list ReplicaSets for the Router Deployment: %w",
+			err,
+		)
 	}
 
 	var owned []appsv1.ReplicaSet
+
 	for i := range replicaSets.Items {
 		if metav1.IsControlledBy(&replicaSets.Items[i], deployment) {
 			owned = append(owned, replicaSets.Items[i])
 		}
 	}
+
 	return owned, nil
 }
 
@@ -631,20 +915,23 @@ func (r *SemanticRouterReconciler) reconcileHPA(ctx context.Context, sr *vllmv1a
 	if sr.Spec.Autoscaling.Enabled == nil || !*sr.Spec.Autoscaling.Enabled {
 		hpa := &autoscalingv2.HorizontalPodAutoscaler{}
 		err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, hpa)
-		if err == nil {
-			if !metav1.IsControlledBy(hpa, sr) {
-				return nil
-			}
-			// The read above may come from a stale cache. Delete only if the
-			// HPA is still the exact object we checked; if it was replaced by
-			// another HPA with the same name, the API server returns a
-			// Conflict and the next reconcile re-reads it.
-			return r.Delete(ctx, hpa, client.Preconditions{
-				UID:             &hpa.UID,
-				ResourceVersion: &hpa.ResourceVersion,
-			})
+		if err != nil {
+			// A missing HPA needs no cleanup. Any other read error must be
+			// returned so controller-runtime retries the reconcile instead of
+			// reporting success while the resource stays in place.
+			return client.IgnoreNotFound(err)
 		}
-		return nil
+		if !metav1.IsControlledBy(hpa, sr) {
+			return nil
+		}
+		// The read above may come from a stale cache. Delete only if the
+		// HPA is still the exact object we checked; if it was replaced by
+		// another HPA with the same name, the API server returns a
+		// Conflict and the next reconcile re-reads it.
+		return r.Delete(ctx, hpa, client.Preconditions{
+			UID:             &hpa.UID,
+			ResourceVersion: &hpa.ResourceVersion,
+		})
 	}
 
 	hpa := r.generateHPA(sr)
@@ -693,7 +980,13 @@ func (r *SemanticRouterReconciler) reconcileIngress(ctx context.Context, sr *vll
 	if sr.Spec.Ingress.Enabled == nil || !*sr.Spec.Ingress.Enabled {
 		ing := &networkingv1.Ingress{}
 		err := r.Get(ctx, types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, ing)
-		if err != nil || !metav1.IsControlledBy(ing, sr) {
+		if err != nil {
+			// A missing Ingress needs no cleanup. Any other read error must
+			// be returned so controller-runtime retries instead of reporting
+			// success while the resource stays in place.
+			return client.IgnoreNotFound(err)
+		}
+		if !metav1.IsControlledBy(ing, sr) {
 			return nil
 		}
 		// If the cached Ingress was replaced or changed, the API server returns
@@ -776,16 +1069,22 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 				Reason:             "Pending",
 				Message:            "No replicas are ready",
 			})
-			meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			if rollout := deploymentDeadlineExceeded(deployment); rollout != nil {
+				setProgressingCondition(sr, rollout)
+			} else {
+				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
+			}
 		} else if deployment.Status.ReadyReplicas < deployment.Status.Replicas {
 			sr.Status.Phase = "Progressing"
-			meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-				ObservedGeneration: sr.Generation,
-				Type:               typeProgressingSemanticRouter,
-				Status:             metav1.ConditionTrue,
-				Reason:             "Progressing",
-				Message:            fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
-			})
+			rollout := deploymentDeadlineExceeded(deployment)
+			if rollout == nil {
+				rollout = &deploymentRollout{
+					status:  metav1.ConditionTrue,
+					reason:  "Progressing",
+					message: fmt.Sprintf("%d/%d replicas ready", deployment.Status.ReadyReplicas, deployment.Status.Replicas),
+				}
+			}
+			setProgressingCondition(sr, rollout)
 			meta.SetStatusCondition(&sr.Status.Conditions, availableCondition(deployment, sr.Generation))
 		} else {
 			// Every remaining Pod is ready, but there may be fewer of them
@@ -797,13 +1096,7 @@ func (r *SemanticRouterReconciler) updateStatus(ctx context.Context, sr *vllmv1a
 			// true, but the current generation has not rolled out yet.
 			if rollout := deploymentRolloutState(deployment); rollout != nil {
 				sr.Status.Phase = "Progressing"
-				meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
-					ObservedGeneration: sr.Generation,
-					Type:               typeProgressingSemanticRouter,
-					Status:             rollout.status,
-					Reason:             rollout.reason,
-					Message:            rollout.message,
-				})
+				setProgressingCondition(sr, rollout)
 			} else {
 				sr.Status.Phase = "Running"
 				meta.RemoveStatusCondition(&sr.Status.Conditions, typeProgressingSemanticRouter)
@@ -832,14 +1125,8 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 			message: "Waiting for the Deployment controller to observe the latest spec",
 		}
 	}
-	for _, c := range deployment.Status.Conditions {
-		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
-			return &deploymentRollout{
-				status:  metav1.ConditionFalse,
-				reason:  "ProgressDeadlineExceeded",
-				message: c.Message,
-			}
-		}
+	if rollout := deploymentDeadlineExceeded(deployment); rollout != nil {
+		return rollout
 	}
 	status := deployment.Status
 	if deployment.Spec.Replicas != nil && status.UpdatedReplicas < *deployment.Spec.Replicas {
@@ -864,6 +1151,35 @@ func deploymentRolloutState(deployment *appsv1.Deployment) *deploymentRollout {
 		}
 	}
 	return nil
+}
+
+// deploymentDeadlineExceeded returns the Deployment's ProgressDeadlineExceeded
+// condition, unless it predates a spec the Deployment controller has not yet
+// observed.
+func deploymentDeadlineExceeded(deployment *appsv1.Deployment) *deploymentRollout {
+	if deployment.Generation > deployment.Status.ObservedGeneration {
+		return nil
+	}
+	for _, c := range deployment.Status.Conditions {
+		if c.Type == appsv1.DeploymentProgressing && c.Reason == "ProgressDeadlineExceeded" {
+			return &deploymentRollout{
+				status:  metav1.ConditionFalse,
+				reason:  "ProgressDeadlineExceeded",
+				message: c.Message,
+			}
+		}
+	}
+	return nil
+}
+
+func setProgressingCondition(sr *vllmv1alpha1.SemanticRouter, rollout *deploymentRollout) {
+	meta.SetStatusCondition(&sr.Status.Conditions, metav1.Condition{
+		ObservedGeneration: sr.Generation,
+		Type:               typeProgressingSemanticRouter,
+		Status:             rollout.status,
+		Reason:             rollout.reason,
+		Message:            rollout.message,
+	})
 }
 
 // availableCondition reports Available for a Deployment with at least one ready

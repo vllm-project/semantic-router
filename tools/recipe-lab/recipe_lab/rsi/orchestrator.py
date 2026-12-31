@@ -126,11 +126,23 @@ class RSIOrchestrator:
                         type(getattr(self.graduation_state, k))(st[k]),
                     )
 
-    def _deploy(self, document: dict, *, mode: str, percent: float) -> dict | None:
+    def _deploy(
+        self,
+        document: dict,
+        *,
+        mode: str,
+        percent: float,
+        base_document: dict | None = None,
+    ) -> dict | None:
         """Apply through the actuator, and the failure when it did not deploy:
         a version becomes active only once its document is live."""
         try:
-            out = self.actuator.apply(document, mode=mode, traffic_percent=percent)
+            out = self.actuator.apply(
+                document,
+                mode=mode,
+                traffic_percent=percent,
+                base_document=base_document,
+            )
         except Exception as exc:  # a Router that refuses the config raises
             out = {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
         status = (out or {}).get("status", "applied")
@@ -430,7 +442,12 @@ class RSIOrchestrator:
         new_ver = self._materialize_version(picked, active, goal, verdicts, mode=mode)
         new_ver.traffic_percent = percent
         new_ver.rollback_target = active.id
-        if failed := self._deploy(new_ver.document, mode=mode, percent=percent):
+        if failed := self._deploy(
+            new_ver.document,
+            mode=mode,
+            percent=percent,
+            base_document=active.document if mode == "canary" else None,
+        ):
             result.status = "apply_failed"
             result.detail = str(failed.get("status"))
             result.promotion = {"version_id": new_ver.id, "result": failed}
@@ -586,8 +603,16 @@ class RSIOrchestrator:
             )
         ]
         doc = apply_sites(version.document, sites)
+        parent = (
+            self.versions.get(version.parent_id)
+            if version.traffic_mode == "canary" and version.parent_id
+            else None
+        )
         if self._deploy(
-            doc, mode=version.traffic_mode, percent=version.traffic_percent
+            doc,
+            mode=version.traffic_mode,
+            percent=version.traffic_percent,
+            base_document=parent.document if parent is not None else None,
         ):
             return
         version.document = doc

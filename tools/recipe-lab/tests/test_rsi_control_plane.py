@@ -196,9 +196,9 @@ class _Refusing(MemoryActuator):
         super().__init__()
         self.refuse = False
 
-    def apply(self, document, *, mode="full", traffic_percent=100.0):
-        out = super().apply(document, mode=mode, traffic_percent=traffic_percent)
-        if self.refuse and mode != "shadow":
+    def apply(self, document, **kw):
+        out = super().apply(document, **kw)
+        if self.refuse and kw["mode"] != "shadow":
             return {"status": "applied_reload_failed"}
         return out
 
@@ -291,10 +291,10 @@ def test_a_failed_bootstrap_ends_the_round_instead_of_crashing(tmp_path):
 
 def test_a_refusing_router_is_a_failed_deploy_not_a_crash(tmp_path):
     class Raising(MemoryActuator):
-        def apply(self, document, *, mode="full", traffic_percent=100.0):
+        def apply(self, document, **kw):
             if self.apply_calls:
                 raise RuntimeError("409 config changed")
-            return super().apply(document, mode=mode, traffic_percent=traffic_percent)
+            return super().apply(document, **kw)
 
     orch = _orch(tmp_path, actuator=Raising())
     orch.ensure_bootstrap()

@@ -61,6 +61,31 @@ func TestFinalQuotaChargesRequestAndSelectedModelOnce(t *testing.T) {
 	}
 }
 
+func TestReleaseModelQuotaKeepsRequestCharges(t *testing.T) {
+	limiter := NewLocalLimiter([]Rule{
+		{Name: "request", TokensPerUnit: 3, Unit: time.Minute},
+		{Name: "small", Match: RuleMatch{Model: "small"}, TokensPerUnit: 1, Unit: time.Minute},
+	})
+	resolver := NewRateLimitResolver(limiter)
+	ctx := Context{Model: "small", TokenCount: 1}
+	reservation, decision := resolver.ReserveLocal(ctx)
+	if !decision.Allowed {
+		t.Fatalf("proposal denied: %+v", decision)
+	}
+	reservation.ReleaseModelQuota()
+	if next, err := limiter.Check(ctx); err != nil || !next.Allowed {
+		t.Fatalf("model tokens were not released: %+v, %v", next, err)
+	}
+	reservation.ReleaseModelQuota()
+	if next, err := limiter.Check(ctx); err != nil || next.Allowed || next.Limit != 1 {
+		t.Fatalf("repeat release refunded another request's tokens: %+v, %v", next, err)
+	}
+	ctx.TokenCount = 2
+	if next, err := limiter.Check(ctx); err != nil || next.Allowed || next.Limit != 3 {
+		t.Fatalf("expected the request token limit to apply: %+v, %v", next, err)
+	}
+}
+
 func TestFinalModelDenialRefundsLocalReservations(t *testing.T) {
 	for _, scope := range []string{"rpm", "tpm"} {
 		t.Run(scope, func(t *testing.T) {

@@ -715,11 +715,15 @@ class DatasetReader:
 
     def _compose(self, dataset_ids, benchmarks, spool):
         groups, sources, identity, custom = {}, {}, None, False
+        custom_selection = False
         preparation = {}
         single_source = None
         input_bytes, spool_bytes, index_bytes = 0, 0, 0
         for dataset_id in dict.fromkeys(dataset_ids):
             manifest = self._read_manifest(dataset_id)
+            custom_selection = (
+                custom_selection or manifest.get("selection") != "stratified-hash-v1"
+            )
             _, path = self._paths(dataset_id)
             size = _identity(path)[2]
             current = (manifest["profile"], manifest.get("seed"), manifest["split"])
@@ -807,11 +811,16 @@ class DatasetReader:
                 yield json.loads(content)
 
         return _write_dataset(
-            self.root,
-            cases(),
-            identity[0],
-            identity[1],
-            {benchmark: sources[benchmark] for benchmark in sorted(sources)},
-            custom,
+            root=self.root,
+            cases=cases(),
+            profile=identity[0],
+            seed=identity[1],
+            sources={benchmark: sources[benchmark] for benchmark in sorted(sources)},
+            custom=custom,
             preparation=preparation or None,
+            selection=(
+                "frozen-source-composition-v1"
+                if custom_selection and not preparation
+                else None
+            ),
         )

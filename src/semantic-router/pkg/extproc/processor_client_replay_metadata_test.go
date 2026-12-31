@@ -61,7 +61,7 @@ func TestChatTurnReplayingALiteLLMParsedReplyReachesTheBackend(t *testing.T) {
 				require.NoError(t, err)
 				require.NotContains(t, string(dispatched), "provider_specific_fields")
 				require.Contains(t, string(dispatched), `"tool_call_id":"call_1"`)
-				require.Contains(t, responseWarnings(second), `field="messages[].provider_specific_fields"`)
+				require.Empty(t, responseWarnings(second), "no backend reads what a client library adds")
 
 				if stream {
 					response := router.handleSemanticStreamingResponseBody([]byte(replayVLLMTextStream), true, second)

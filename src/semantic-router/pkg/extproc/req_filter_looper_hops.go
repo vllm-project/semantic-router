@@ -84,9 +84,7 @@ func (r *OpenAIRouter) executeLooperGraph(
 	// The hops act for the client request: they share its principal, and
 	// with it its delegated credential.
 	ctx = principal.Inherit(ctx, reqCtx.TraceContext)
-	if scope, ok := masking.RequestScope(reqCtx.TraceContext); ok {
-		ctx = masking.WithRequestScope(ctx, scope)
-	}
+	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
 	ctx = r.withReplayRunParent(ctx, reqCtx)
 	ctx = withHopEntrypoint(ctx, reqCtx)
 	ctx, refusals := withLooperHopRefusals(ctx)

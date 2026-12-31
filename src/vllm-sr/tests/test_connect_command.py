@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -195,6 +196,27 @@ def state_home(tmp_path_factory, monkeypatch):
     state = tmp_path_factory.mktemp("state")
     monkeypatch.setenv("XDG_STATE_HOME", str(state))
     return state
+
+
+@pytest.fixture(autouse=True)
+def no_installed_harness(monkeypatch):
+    """A PATH without the directories that hold a claude or codex, as CI has none:
+    connect runs `codex debug models` and the checks start the harness they find,
+    which on a developer's machine is their own. A test that needs one puts a
+    recording stand-in on PATH (harness_bin, checked_harness)."""
+    kept = [
+        directory
+        for directory in os.environ.get("PATH", "").split(os.pathsep)
+        if not any(
+            os.path.isfile(os.path.join(directory, name))
+            for name in ("claude", "codex")
+        )
+    ]
+    monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
+def test_a_developers_own_harness_is_out_of_reach():
+    assert shutil.which("codex") is None and shutil.which("claude") is None
 
 
 @pytest.fixture
@@ -579,6 +601,17 @@ def test_codex_findings_name_only_the_entrypoints_own_decisions():
         f.need for f in rc.check_router_config(doc, "codex", "vllm-sr/chat")
     )
     assert "decision e" in found and "decision d" not in found
+
+
+def test_a_preview_hides_an_inline_header_key_it_shows_whole():
+    shown = hc.hide_secrets(
+        'http_headers = { "X-Api-Key" = "' + "k" * 300 + '", "X-Team" = "routing" }\n',
+        cut=False,
+    )
+    assert "X-Api-Key" in shown and "kkkk" not in shown
+    # an ordinary long line is still shown whole
+    whole = hc.hide_secrets('base_instructions = "' + "x" * 300 + '"\n', cut=False)
+    assert "x" * 300 in whole
 
 
 def test_a_preview_cuts_a_long_line_short():

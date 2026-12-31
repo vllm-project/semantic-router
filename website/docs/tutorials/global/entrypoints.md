@@ -73,7 +73,7 @@ An entrypoint can also set `allow_lossy_translation`, the protocol losses the
 Router accepts for its requests. It replaces
 `global.router.allow_lossy_translation` for that entrypoint, and `[]` accepts
 none, so two agent harnesses can share one gateway with different losses. See
-[One gateway for Claude Code and Codex](../../installation/agent-harness#one-gateway-for-claude-code-and-codex).
+[One gateway for Claude Code and Codex](../../installation/agent-harness-router#one-gateway-for-claude-code-and-codex).
 
 ## Request resolution
 
@@ -125,8 +125,8 @@ Codex reviews with the session model. `memory_model` works the same way for
 Codex's background memory extraction and consolidation, such as on a small
 local model. Each target must exist, cannot be any of the entrypoint’s own
 model names, and cannot have a `review_model` or `memory_model` itself. See the
-complete [Codex review configuration](../../installation/agent-harness#approve-for-me-reviews)
-and [Codex memories configuration](../../installation/agent-harness#codex-memories).
+complete [Codex review configuration](../../installation/agent-harness-features#approve-for-me-reviews)
+and [Codex memories configuration](../../installation/agent-harness-features#codex-memories).
 
 Configuration loading rejects an entrypoint when:
 

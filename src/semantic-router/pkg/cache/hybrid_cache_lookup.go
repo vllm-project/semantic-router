@@ -68,28 +68,27 @@ func (h *HybridCache) findSimilar(
 	}
 
 	candidatesWithIDs, totalCandidates := h.searchCandidates(queryEmbedding, threshold)
-	if len(candidatesWithIDs) == 0 {
-		h.recordLookupMiss(start, metricOp, logPrefix, threshold, model, totalCandidates, 0)
-		return SimilarEntries{}, nil
-	}
-
 	logging.Debugf("%s: HNSW returned %d candidates, %d above threshold",
 		logPrefix, totalCandidates, len(candidatesWithIDs))
 
-	var queryTokenBuffer [32]string
-	queryTokens := tokenizeForPolarity(query, queryTokenBuffer[:0])
-	fetched, fetchErr := h.fetchResponsesFromCandidates(ctx, logPrefix, model, queryTokens, candidatesWithIDs, bounds)
-	if len(fetched.hits) >= max(bounds.TopK, 1) {
-		entries := fetched.entries()
-		h.recordLookupHit(start, metricOp, threshold, model, entries.Hits[0].Similarity)
-		return entries, nil
+	var fetched similarHits
+	var fetchErr error
+	if len(candidatesWithIDs) > 0 {
+		var queryTokenBuffer [32]string
+		queryTokens := tokenizeForPolarity(query, queryTokenBuffer[:0])
+		fetched, fetchErr = h.fetchResponsesFromCandidates(ctx, logPrefix, model, queryTokens, candidatesWithIDs, bounds)
+		if len(fetched.hits) >= max(bounds.TopK, 1) {
+			entries := fetched.entries()
+			h.recordLookupHit(start, metricOp, threshold, model, entries.Hits[0].Similarity)
+			return entries, nil
+		}
 	}
 
 	// The global HNSW graph may return a nearest neighbor from another model
 	// partition or one rejected by the lexical polarity floor, and holds only
 	// the recent entries. Milvus owns the exact model filter, every entry, and
 	// checks each fetched candidate's original query.
-	stored, err := h.milvusCache.LookupSimilar(ctx, model, query, bounds)
+	stored, err := h.milvusCache.lookupSimilarWithEmbedding(ctx, model, query, queryEmbedding, bounds, time.Now())
 	if err != nil {
 		metrics.RecordCacheOperation("hybrid", metricOp, "error", time.Since(start).Seconds())
 		return SimilarEntries{}, err

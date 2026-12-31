@@ -194,36 +194,7 @@ export function auditLogsCsv(
   return `${[header, ...rows].map((row) => row.map(csvCell).join(',')).join('\n')}\n`
 }
 
-export const isAbortError = (error: unknown) =>
-  error instanceof DOMException
-    ? error.name === 'AbortError'
-    : error instanceof Error && error.name === 'AbortError'
-
-export const createLatestAuditRequest = () => {
-  let sequence = 0
-  let activeController: AbortController | null = null
-
-  return {
-    start() {
-      activeController?.abort()
-      const controller = new AbortController()
-      const requestSequence = ++sequence
-      activeController = controller
-
-      return {
-        signal: controller.signal,
-        isCurrent: () => requestSequence === sequence,
-        finish: () => {
-          if (requestSequence === sequence) {
-            activeController = null
-          }
-        },
-      }
-    },
-    abort() {
-      sequence += 1
-      activeController?.abort()
-      activeController = null
-    },
-  }
-}
+export {
+  createLatestRequest as createLatestAuditRequest,
+  isAbortError,
+} from '../utils/latestRequest'

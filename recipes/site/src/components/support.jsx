@@ -1,36 +1,26 @@
-// The harness support contract's marks: a harness's level and one check's status, each
-// readable without its color.
-import { CircleCheck, CircleDashed, FlaskConical, Minus, ShieldCheck } from "lucide-react";
+// The harness support contract's marks: a harness's level and one check's status, each readable
+// without its color.
+import { Check, Minus } from "lucide-react";
 import { LEVELS } from "@/lib/support";
 
 export const PROTOCOLS = { chat: "Chat Completions", responses: "OpenAI Responses", messages: "Anthropic Messages" };
 
-export function LevelBadge({ level, className = "" }) {
+export function LevelText({ level }) {
   if (!LEVELS[level]) return null;
-  const style = level === "supported"
-    ? "border-verified/40 text-verified"
-    : "border-amber-700/40 text-amber-700 dark:border-amber-400/40 dark:text-amber-400";
-  const Icon = level === "supported" ? ShieldCheck : FlaskConical;
-  return (
-    <span className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${style} ${className}`}>
-      <Icon size={12} aria-hidden />
-      {LEVELS[level].title}
-    </span>
-  );
+  return <span className={level === "supported" ? "text-verified" : "text-warn"}>{LEVELS[level].title}</span>;
 }
 
-const MARKS = {
-  done: { Icon: CircleCheck, label: "Done", style: "text-verified" },
-  open: { Icon: CircleDashed, label: "Open", style: "text-amber-700 dark:text-amber-400" },
-  "not-applicable": { Icon: Minus, label: "Not applicable", style: "text-muted-foreground" },
-};
+const LABELS = { done: "Done", open: "Open", "not-applicable": "Not applicable" };
 
+// Done is a filled disc with a check, open an empty ring, not applicable a dash.
 export function StatusMark({ status, showLabel = false }) {
-  const { Icon, label, style } = MARKS[status];
   return (
-    <span className={`inline-flex items-center gap-1 ${style}`}>
-      <Icon size={15} aria-hidden className="shrink-0" />
-      <span className={showLabel ? "text-[12px] font-medium whitespace-nowrap" : "sr-only"}>{label}</span>
+    <span className="inline-flex items-center gap-2.5">
+      <span aria-hidden className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full ${status === "done" ? "bg-accent text-on-accent" : status === "open" ? "border-2 border-warn" : "text-muted-foreground"}`}>
+        {status === "done" && <Check size={14} strokeWidth={3} />}
+        {status === "not-applicable" && <Minus size={16} />}
+      </span>
+      <span className={showLabel ? "whitespace-nowrap text-[15px]" : "sr-only"}>{LABELS[status]}</span>
     </span>
   );
 }

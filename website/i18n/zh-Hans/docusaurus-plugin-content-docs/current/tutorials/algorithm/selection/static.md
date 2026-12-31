@@ -1,4 +1,6 @@
 ---
+title: 静态选择
+description: static 在没有指标或已学习状态的情况下提供确定性模型选择。
 is_mtpe: false
 translation:
   source_commit: "7c874be29871f6d00b36b2e21b3e549e846b98c5"

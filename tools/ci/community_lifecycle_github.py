@@ -19,17 +19,20 @@ from community_lifecycle_policy import (
     ISSUE_DELIVERY_STATE_LABELS,
     MAINTAINER_PERMISSIONS,
     NEEDS_ACCEPTANCE,
+    OWNER_LABELS,
     PR_STATE_LABELS,
     PROTECTED_ISSUE_LABELS,
     RELEASE_BLOCKER,
     WORKGROUP_LABELS,
     WORKGROUP_OPTIONS,
+    IssuePlan,
     PullRequestEvaluation,
     assignment_command,
     evaluate_issue_acceptance,
     evaluate_pull_request,
     extract_related_issue_numbers,
     label_names,
+    normalize_delivery_state,
     plan_issue,
     plan_issue_kind,
     title_format_error,
@@ -321,6 +324,50 @@ def sync_issue_assignment_event(client: GitHubClient, event: dict[str, Any]) -> 
         issue,
         event_action=ASSIGNMENT_COMMAND_EVENT,
     )
+
+
+def sync_released_issue(client: GitHubClient, repo: str, number: int) -> None:
+    """Apply only delivery labels, never ownership or acceptance changes."""
+
+    # A claim can land between the read and the label write. Recheck once
+    # after a change so a delayed DELETE cannot erase the new claim's label.
+    for _ in range(2):
+        issue = client.request(f"repos/{repo}/issues/{number}", ignore_not_found=True)
+        if not issue or issue.get("state") != "open" or "pull_request" in issue:
+            return
+        labels = label_names(issue)
+        if ACCEPTED not in labels:
+            return
+
+        plan = IssuePlan()
+        normalize_delivery_state(
+            plan,
+            labels,
+            accepted=True,
+            workgroups=labels.intersection(WORKGROUP_LABELS),
+            assignees={user["login"] for user in issue["assignees"]},
+        )
+        remove = plan.remove_labels & labels
+        add = plan.add_labels - labels
+        if not remove and not add:
+            return
+        remove_labels(client, repo, number, remove)
+        add_labels(client, repo, number, add)
+
+
+def sync_released_issues(client: GitHubClient, event: dict[str, Any]) -> None:
+    """Reconcile this sweep's successful releases, independently per issue."""
+
+    repo = repository_name(event)
+    failed = []
+    for number in map(int, os.environ["RELEASED_ISSUES"].split()):
+        try:
+            sync_released_issue(client, repo, number)
+        except SystemExit:
+            # GitHubClient exits on API errors. Still process the other releases.
+            failed.append(f"#{number}")
+    if failed:
+        raise SystemExit(f"Failed to reconcile released issues: {', '.join(failed)}")
 
 
 def sync_labeled_closed_issues(client: GitHubClient, repo: str) -> None:
@@ -1023,10 +1070,10 @@ def apply_pull_request_evaluation(
     remove = current_labels.intersection(PR_STATE_LABELS) - desired_state
     add = desired_state - current_labels
 
-    current_workgroups = current_labels.intersection(WORKGROUP_LABELS)
-    desired_workgroups = {evaluation.owner_label} if evaluation.owner_label else set()
-    remove.update(current_workgroups - desired_workgroups)
-    add.update(desired_workgroups - current_workgroups)
+    current_owners = current_labels.intersection(OWNER_LABELS)
+    desired_owners = {evaluation.owner_label} if evaluation.owner_label else set()
+    remove.update(current_owners - desired_owners)
+    add.update(desired_owners - current_owners)
     if evaluation.release_blocker:
         add.add(RELEASE_BLOCKER)
     else:
@@ -1054,7 +1101,7 @@ def apply_pull_request_evaluation(
             pull_request,
             graph,
             evaluation.owner_label,
-            current_workgroups,
+            current_owners.intersection(WORKGROUP_LABELS),
         )
 
 
