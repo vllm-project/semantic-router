@@ -47,8 +47,8 @@ func TestOpenRouterClaudeMessagesStream(t *testing.T) {
 		`{"reasoning_details":[{"type":"reasoning.encrypted","index":1,"data":"data"},{"type":"reasoning.text","index":0,"signature":"end"}]}`,
 		`{"content":"Done"}`,
 	} {
-		frames, _, ds, err := stream.Push([]byte(`data: {"id":"r","model":"m","choices":[{"index":0,"delta":` + delta + `}]}` + "\n\n"))
-		require.NoError(t, err)
+		frames, _, ds, pushErr := stream.Push([]byte(`data: {"id":"r","model":"m","choices":[{"index":0,"delta":` + delta + `}]}` + "\n\n"))
+		require.NoError(t, pushErr)
 		require.Empty(t, ds)
 		if i == 0 {
 			require.True(t, stream.HasPendingContent())

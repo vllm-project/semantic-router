@@ -328,7 +328,7 @@ func testOpenRouterClaudeToolLoop(ctx context.Context, session *fixtures.Service
 			return err
 		}
 		if first.StatusCode != http.StatusOK || hasProtocolFieldDiagnostic(first.Headers.Get(warningsHeader), "dropped", "reasoning_details") {
-			return fmt.Errorf("Claude tool turn stream=%t returned HTTP %d, warnings %q", streamed, first.StatusCode, first.Headers.Get(warningsHeader))
+			return fmt.Errorf("initial Claude tool turn stream=%t returned HTTP %d, warnings %q", streamed, first.StatusCode, first.Headers.Get(warningsHeader))
 		}
 		blocks, err := openRouterClaudeBlocks(first.Body, streamed)
 		if err != nil {
@@ -338,7 +338,7 @@ func testOpenRouterClaudeToolLoop(ctx context.Context, session *fixtures.Service
 			blocks[0]["signature"] != "fixture-signature" || blocks[1]["type"] != "redacted_thinking" || blocks[1]["data"] != openRouterOpaqueData ||
 			blocks[2]["type"] != "thinking" || blocks[2]["thinking"] != "" || blocks[2]["signature"] != "fixture-hidden-signature" ||
 			blocks[3]["type"] != "tool_use" || blocks[3]["name"] != "lookup" || blocks[3]["id"] != "toolu_fixture" {
-			return fmt.Errorf("Claude tool turn stream=%t lost or reordered thinking or tool blocks", streamed)
+			return fmt.Errorf("initial Claude tool turn stream=%t lost or reordered thinking or tool blocks", streamed)
 		}
 		request["messages"] = []map[string]any{
 			{"role": "user", "content": openRouterReasoningMarker},
@@ -350,7 +350,7 @@ func testOpenRouterClaudeToolLoop(ctx context.Context, session *fixtures.Service
 			return err
 		}
 		if second.StatusCode != http.StatusOK || !strings.Contains(string(second.Body), openRouterReplyAnswer) {
-			return fmt.Errorf("Claude reasoning follow-up stream=%t failed: HTTP %d %s", streamed, second.StatusCode, truncateString(string(second.Body), 500))
+			return fmt.Errorf("follow-up with Claude reasoning stream=%t failed: HTTP %d %s", streamed, second.StatusCode, truncateString(string(second.Body), 500))
 		}
 	}
 	return nil
