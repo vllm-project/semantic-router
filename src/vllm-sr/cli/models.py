@@ -3045,10 +3045,10 @@ class Model(ModelFacts):
         description="Request capabilities the model's backends reject: optional "
         "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
         "repetition_penalty, sampling_min_p, sampling_logit_bias) and options no "
-        "answer depends on (end_user_id, request_metadata, request_storage, "
-        "prompt_cache_key, prompt_cache_retention, cache_isolation, text_verbosity, "
-        "chat_template_kwargs), which the Router leaves out of this model's "
-        "requests, or developer_role.",
+        "answer depends on (end_user_id, participant_names, request_metadata, "
+        "request_storage, prompt_cache_key, prompt_cache_retention, cache_isolation, "
+        "text_verbosity, chat_template_kwargs), which the Router leaves out of this "
+        "model's requests, or developer_role.",
     )
     reasoning_history: Optional[Literal["accepted", "refused", "required"]] = Field(
         default=None,
@@ -3063,6 +3063,22 @@ class Model(ModelFacts):
         "where it stands, first reads one system message alone; omitted, the "
         "provider's catalog entry says it, else messages[].role in "
         "allow_lossy_translation decides.",
+    )
+    reasoning_efforts: Optional[
+        List[Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]]
+    ] = Field(
+        default=None,
+        description="The efforts the model's backends take when they refuse any "
+        "other: the Router sends the one nearest to what a client or a decision "
+        "asks for, the higher of two, and the lowest for none. It needs no reasoning "
+        "family.",
+    )
+    sealed_reasoning: Optional[List[Literal["messages", "chat", "responses"]]] = Field(
+        default=None,
+        description="The client APIs whose clients carry the model's reasoning for "
+        "it, sealed in a field that they send back as they got it, so that the model "
+        "has it in the next step of a tool loop: messages for a GPT, chat for a GPT "
+        "or a Claude, responses for a Claude or an open model. Omitted, none does.",
     )
     max_tools: Optional[int] = Field(
         default=None,
@@ -3323,6 +3339,23 @@ class CandidateRequirements(BaseModel):
     context: Optional[Literal["known_limits"]] = None
 
 
+class EntrypointTarget(BaseModel):
+    """Weighted target recipe inside a chat entrypoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recipe: str = Field(min_length=1)
+    weight: int = Field(gt=0)
+
+    @field_validator("recipe")
+    @classmethod
+    def normalize_target_recipe(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("recipe must not be empty")
+        return normalized
+
+
 class EntrypointClientAuth(BaseModel):
     """Client key references carried by configuration tools."""
 
@@ -3342,13 +3375,14 @@ class EntrypointClientAuth(BaseModel):
 
 
 class Entrypoint(BaseModel):
-    """Request-facing virtual model names mapped to one routing recipe."""
+    """Request-facing virtual model names mapped to one routing recipe or weighted targets."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     api: Literal["chat", "systemone"] | None = None
     model_names: List[str] = Field(min_length=1)
-    recipe: str = Field(min_length=1)
+    recipe: Optional[str] = Field(default=None, min_length=1)
+    targets: Optional[List[EntrypointTarget]] = None
     client_auth: EntrypointClientAuth | None = None
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
@@ -3385,6 +3419,40 @@ class Entrypoint(BaseModel):
         if not normalized:
             raise ValueError(f"{info.field_name} must not be empty")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_recipe_or_targets(self) -> "Entrypoint":
+        if self.targets is not None and len(self.targets) == 0:
+            raise ValueError("targets must not be empty")
+        has_recipe = self.recipe is not None
+        has_targets = self.targets is not None
+        if has_recipe and has_targets:
+            raise ValueError("cannot set both recipe and targets")
+        if not has_recipe and not has_targets:
+            raise ValueError("recipe or targets must be set")
+        if has_targets:
+            if self.api == "systemone":
+                raise ValueError("only chat entrypoints support weighted targets")
+            seen: set[str] = set()
+            for target in self.targets or []:
+                if target.recipe in seen:
+                    raise ValueError(f"duplicate target recipe '{target.recipe}'")
+                seen.add(target.recipe)
+        return self
+
+    @property
+    def primary_recipe(self) -> Optional[str]:
+        if self.targets:
+            return self.targets[0].recipe
+        return self.recipe
+
+    @property
+    def target_recipes(self) -> List[str]:
+        if self.targets:
+            return [target.recipe for target in self.targets]
+        if self.recipe:
+            return [self.recipe]
+        return []
 
 
 class Recipe(BaseModel):
@@ -3464,8 +3532,9 @@ class UserConfig(BaseModel):
             return self.recipes[0]
         for entrypoint in self.entrypoints:
             if entrypoint.default:
+                primary = entrypoint.primary_recipe
                 for recipe in self.recipes:
-                    if recipe.name == entrypoint.recipe:
+                    if recipe.name == primary:
                         return recipe
         for recipe in self.recipes:
             if recipe.name == DEFAULT_RECIPE_NAME:

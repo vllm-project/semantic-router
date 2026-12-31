@@ -190,9 +190,9 @@ smaller than the estimated input, or whose declared capabilities lack a
 required input such as images:
 
 - **Conservative estimate.** Structured data such as tool-call arguments
-  counts one token per byte, and images, audio, video and files carry
-  reserves of their own. A coding agent's long session can therefore be
-  estimated above a window it fits.
+  counts one token per byte, and images, audio, video, files and encrypted or
+  signed reasoning carry reserves of their own. A coding agent's long session
+  can therefore be estimated above a window it fits.
 - **Second count.** When the estimate exceeds every candidate's window, the
   Router counts the request without those reserves and keeps the candidates
   that fit. When none fits, the widest candidates stay: an estimate never

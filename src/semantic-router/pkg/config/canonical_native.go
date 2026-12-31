@@ -74,10 +74,14 @@ func validateNativeRoutingConfig(cfg *RouterConfig) error {
 	nativeRecipes := map[RecipeName]bool{}
 	chatRecipes := map[RecipeName]bool{}
 	for _, entrypoint := range cfg.EffectiveEntrypoints(SystemOneAPI) {
-		nativeRecipes[entrypoint.Recipe] = true
+		for _, recipeName := range entrypoint.TargetRecipes() {
+			nativeRecipes[recipeName] = true
+		}
 	}
 	for _, entrypoint := range cfg.EffectiveEntrypoints(ChatAPI) {
-		chatRecipes[entrypoint.Recipe] = true
+		for _, recipeName := range entrypoint.TargetRecipes() {
+			chatRecipes[recipeName] = true
+		}
 	}
 	for _, recipe := range cfg.Recipes {
 		if err := validateNativeRecipe(cfg, recipe, nativeRecipes[recipe.Name], chatRecipes[recipe.Name]); err != nil {

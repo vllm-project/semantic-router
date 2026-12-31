@@ -66,7 +66,8 @@ vllm-sr serve --engine --platform rocm -dp 2 --device-ids 0
 ## Ask about images and videos
 
 Decision 3.0 models (`vllm-sr/d3`, `d3-turbo`, `d3-ultra`, `d3-flash`,
-`d3-mini`, `d3-nano`, `d3-lite`, `d3-edge`) read images and videos as well as text.
+`d3-mini`, `d3-nano`, `d3.1-nano`, `d3-lite`, `d3-edge`) read images and videos
+as well as text.
 Serve one on an AMD Instinct MI325X:
 
 ```bash

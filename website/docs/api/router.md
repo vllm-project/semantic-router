@@ -448,10 +448,8 @@ For GitHub Copilot CLI, set `COPILOT_PROVIDER_TYPE=azure`, point
 `COPILOT_PROVIDER_WIRE_API=responses`, the CLI uses `/openai/v1/responses`, or
 `/openai/responses` when `COPILOT_PROVIDER_AZURE_API_VERSION` is set. The
 supported Chat paths are `/openai/v1/chat/completions` and the deployment
-route. The Router accepts Copilot's `reasoning.summary` on Responses
-turns. It forwards the setting to a Responses backend. With a Chat Completions
-or Messages backend, the turn still runs, but the summary request is dropped
-and reported in `x-vsr-warnings`.
+route. The Router puts Copilot's `reasoning.summary` on Responses turns into
+[the words of the backend's API](../installation/protocol-compatibility#what-a-client-sees-of-the-reasoning).
 
 Protocol translation is limited to fields the router supports. When a request
 crosses protocols, inspect the `client_protocol` and `upstream_protocol`
@@ -605,7 +603,7 @@ Anthropic's error envelope has no code field, so there the message of
 `context_length_exceeded` starts with `prompt is too long:`, the words agents
 compact on.
 
-Before dispatch, the router checks the prepared input and its output reserve against the selected model's window. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
+Before dispatch, the router checks that the prepared input leaves room for an answer in the selected model's window, and [lowers an output limit](../installation/model-configuration#check-prompts-against-the-context-window) that the window cannot hold beside it. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
 
 Missing capabilities, unknown limits, unavailable selection evidence, and mixed
 failures retain their selection-error behavior, `no_eligible_model`. Budget checks do not
@@ -1078,7 +1076,7 @@ asked to omit.
 | `budget_exceeded`, `budget_unpriced` | A [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) refused the call before it was sent. |
 | `request_processing_failed` | The Router failed after routing. It answered with its own `5xx`, such as for a failed RAG retrieval, context compression that fails closed, a cached answer it cannot serve, a fast response it cannot encode, or a failed context recovery follow-up, or the request failed with an internal error. In standalone mode the record of such an error keeps the gateway's `500`. Behind Envoy, the ext_proc filter's `failure_mode_allow` decides what the client gets, so the record has no status. |
 | `upstream_invalid_response` | The Router cannot read or pass on the upstream answer, such as a cut body or one with no output whose stop does not explain it (an answer that ended its turn with nothing to say is an empty completion; see [Empty answers](../installation/protocol-compatibility#empty-answers)), and answers `502` in place of the upstream's `200`, also to a streaming client whose backend answered with one body instead of a stream. In standalone mode that includes a body the backend closes before its declared length; behind Envoy, Envoy answers such a body with its own `502` before the Router reads it, so that record ends `aborted`. A held stream it read to its end but could not rebuild an answer from ends this way too, under its `200`. |
-| `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
+| `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with, also when the client leaves at it. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
 | `upstream_stream_incomplete` | The upstream broke off a streamed answer: it closed the connection or ended the body before its protocol's end. The client got an error event under the `200` the stream began with. Behind Envoy, a connection that closes resets the client's stream, which the Router does not see, so that record ends `aborted`. |
 | `upstream_<failure>` | No backend answered: in standalone mode, the gateway's `503` or `504` local reply, such as `upstream_connect_failure` or `upstream_reset`, once the fallback chain has tried its candidates, and, in both modes, a fallback chain whose last candidate, which the Router calls itself, did not answer. In standalone mode an answer that a timeout stops partway ends `upstream_timeout`, a buffered one with the Router's `504` and a streamed one with an error event under its `200`. Behind Envoy no candidate follows a first attempt that got no answer: the client gets Envoy's local reply, which the Router never sees, and the record ends `aborted` with `stream_ended_before_terminal_response` and no status, as for a client that left before the answer began. |
 

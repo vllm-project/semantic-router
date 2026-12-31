@@ -2089,8 +2089,8 @@ configuration is retained.
 MODEL overrides the configured default judgment deployment's artifact.
 Omitting MODEL preserves that deployment (a new configuration uses Vela 3.0
 vela3-fast). Only explicit model, placement and engine options override saved
-settings: --max-num-seqs, --max-num-batched-tokens, --batch-window-ms, --dtype
-and --enable-shared-context set the deployment's engine arguments.
+settings: --max-num-seqs, --max-num-batched-tokens, --batch-window-ms, --dtype,
+--enable-shared-context and --batch-invariant set the deployment's engine arguments.
 Backend LLMs, named deployments, listeners and API grants belong in --config.
 
 | Parameter | Description |
@@ -2131,6 +2131,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `--batch-window-ms FLOAT RANGE` | How long the model runtime waits after the first request to collect more (runtime default 2.0).  [0&lt;=x&lt;=1000] |
 | `--dtype CHOICE` | Precision the model computes in; auto (the runtime default) is the one it was published in. Choices: auto, float32, bfloat16, float16. |
 | `--enable-shared-context / --no-enable-shared-context` | Compute the shared state of a multi-question decision request once (runtime default: on where the model family's records show no accuracy loss, Decision 2.0). |
+| `--batch-invariant / --no-batch-invariant` | Answer every row the same alone or in any batch; needs --dtype auto and no shared context (runtime default: off). |
 | `--help` | Show this message and exit. Default: false. |
 
 ## `vllm-sr status` {#vllm-sr-status}

@@ -293,16 +293,20 @@ providers:
 ```
 
 Built-in cards do not require `providers.models`. An intentional override
-uses the canonical catalog identity as its card name:
+states the facts on the entry that has the `catalog`:
 
 ```yaml
 recipes:
   - name: default
 providers:
   models:
-    - name: organization/model
+    - name: production
+      catalog: organization/model
       tags: [production, approved]
 ```
+
+The other facts still come from the built-in card. Every alias of that card
+shares the override, so only one of them may state facts.
 
 `api_format` only selects the upstream wire contract; never use it to infer the
 Provider from the current registry contents. A physical model behind a

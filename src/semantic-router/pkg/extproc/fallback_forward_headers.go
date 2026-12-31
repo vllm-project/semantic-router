@@ -43,6 +43,16 @@ func fallbackRequestHeaders(ctx *RequestContext, dispatch *providerDispatch, orc
 		}
 		out[name] = headerValueCI(ctx, name)
 	}
+	if needsMessageEffortBeta(dispatch) {
+		betas := http.CanonicalHeaderKey(messagesFeatureHeaders[1])
+		for name, value := range out {
+			if http.CanonicalHeaderKey(name) == betas {
+				out[name] = withMessageEffortBeta(value)
+				return out
+			}
+		}
+		out[messagesFeatureHeaders[1]] = messageEffortBeta
+	}
 	return out
 }
 

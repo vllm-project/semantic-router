@@ -18394,6 +18394,9 @@
                             "nullable": true,
                             "type": "object",
                             "properties": {
+                              "batch_invariant": {
+                                "type": "boolean"
+                              },
                               "batch_window_ms": {
                                 "type": "number"
                               },
@@ -18415,7 +18418,8 @@
                               "max_num_batched_tokens",
                               "batch_window_ms",
                               "dtype",
-                              "enable_shared_context"
+                              "enable_shared_context",
+                              "batch_invariant"
                             ]
                           },
                           "family": {

@@ -1,16 +1,13 @@
 package contextcompression
 
 import (
-	"encoding/json"
-
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// HistorySnapshot owns an immutable copy captured before RAG and Memory. Its
-// accessor returns detached semantic values, including nested tool/media blocks.
-// The encoding is private storage of typed Go values, never a provider payload.
+// HistorySnapshot owns an immutable copy captured before RAG and Memory, nested tool and
+// media blocks included.
 type HistorySnapshot struct {
-	data []byte
+	history ConversationHistory
 }
 
 type ConversationHistory struct {
@@ -22,22 +19,22 @@ func CaptureHistory(request *llmprotocol.Request) *HistorySnapshot {
 	if request == nil {
 		return nil
 	}
-	data, err := json.Marshal(ConversationHistory{Instructions: request.Instructions, Messages: request.Messages})
-	if err != nil {
-		return nil
-	}
-	return &HistorySnapshot{data: data}
+	snapshot := &HistorySnapshot{}
+	snapshot.history.Instructions, snapshot.history.Messages = llmprotocol.CloneConversation(request.Instructions, request.Messages)
+	return snapshot
 }
 
+// Conversation is the conversation as it was captured. Every reader gets the same one, so
+// none may change it: OriginalHistory gives a copy.
 func (snapshot *HistorySnapshot) Conversation() ConversationHistory {
-	var history ConversationHistory
-	if snapshot != nil {
-		// Only bytes produced by CaptureHistory are stored here.
-		_ = json.Unmarshal(snapshot.data, &history)
+	if snapshot == nil {
+		return ConversationHistory{}
 	}
-	return history
+	return snapshot.history
 }
 
 func (request *RequestIR) OriginalHistory() ConversationHistory {
-	return request.originalHistory.Conversation()
+	history := request.originalHistory.Conversation()
+	history.Instructions, history.Messages = llmprotocol.CloneConversation(history.Instructions, history.Messages)
+	return history
 }
