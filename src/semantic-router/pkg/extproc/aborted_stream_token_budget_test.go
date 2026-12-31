@@ -2,13 +2,18 @@ package extproc
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
+	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	http_ext "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
+	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
@@ -109,7 +114,7 @@ func TestAbortedLooperStreamKeepsTheChargeOfItsFinalPrompt(t *testing.T) {
 		usage llmprotocol.Usage
 		spent int64
 	}{
-		"the provider reported it": {reported, 500},
+		"the provider reported it": {reported, 501},
 		"no usage yet":             {llmprotocol.Usage{}, 300},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -127,6 +132,86 @@ func TestAbortedLooperStreamKeepsTheChargeOfItsFinalPrompt(t *testing.T) {
 			require.Equal(t, tc.spent, before-remaining())
 		})
 	}
+}
+
+// The provider reads the prompt of a Looper's last call as soon as it answers
+// with successful headers, so the admission estimate stays charged from then on,
+// next to the 300 tokens of the calls before. Before the headers it is refunded.
+func TestAbortedLooperStreamKeepsItsAdmissionAfterTheHeaders(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answered bool
+		state    *semanticResponseStreamState
+		spent    int64
+	}{
+		"before the headers":        {spent: 300},
+		"after the headers":         {answered: true, spent: 1300},
+		"after the first keepalive": {answered: true, state: &semanticResponseStreamState{}, spent: 1300},
+	} {
+		t.Run(name, func(t *testing.T) {
+			router, remaining := tokenBudgetRouter(t, 10_000)
+			before := remaining()
+			ctx := &RequestContext{
+				RequestID: "req-aborted-looper", IsStreamingResponse: tc.answered, LooperStreamingActive: true,
+				LooperIntermediateUsage: looper.TokenUsage{PromptTokens: 200, CompletionTokens: 100, TotalTokens: 300},
+				SemanticStreamState:     tc.state,
+			}
+			limitContext := ratelimit.Context{UserID: "user-1", TokenCount: 1000}
+			decision, err := router.RateLimiter.Check(limitContext)
+			require.NoError(t, err)
+			require.Nil(t, router.finishRateLimitCheck(ctx, limitContext, decision, nil))
+			require.EqualValues(t, 1000, before-remaining())
+
+			require.NoError(t, router.handleProcessReceiveError(ctx, context.Canceled))
+
+			require.Equal(t, tc.spent, before-remaining())
+		})
+	}
+}
+
+// failingSendStream fails every send from the one numbered failAt on.
+type failingSendStream struct {
+	*MockStream
+	sends, failAt int
+}
+
+func (s *failingSendStream) Send(response *ext_proc.ProcessingResponse) error {
+	if s.sends++; s.failAt > 0 && s.sends >= s.failAt {
+		return errors.New("the gateway is gone")
+	}
+	return s.MockStream.Send(response)
+}
+
+// A stream also ends early when a reply can't be sent to the gateway. It is
+// debited once, as if the client had closed it after the same chunks.
+func TestStreamIsDebitedWhenASendFails(t *testing.T) {
+	chunk := func(text string) *ext_proc.ProcessingRequest {
+		data := `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"worker","choices":[{"index":0,"delta":{"role":"assistant","content":"` + text + `"}}]}` + "\n\n"
+		return &ext_proc.ProcessingRequest{Request: &ext_proc.ProcessingRequest_ResponseBody{ResponseBody: &ext_proc.HttpBody{Body: []byte(data)}}}
+	}
+	requests := []*ext_proc.ProcessingRequest{
+		headersRequest(http_ext.ProcessingMode_BUFFERED, "POST", "/v1/chat/completions", false, &core.HeaderValue{Key: headers.AuthzUserID, RawValue: []byte("user-1")}),
+		bodyRequest(`{"model":"worker","stream":true,"messages":[{"role":"user","content":"hello"}]}`, true),
+		{Request: looperTransportHeaders(200, "text/event-stream")},
+		chunk(strings.Repeat("answer ", 200)),
+		chunk(strings.Repeat("more ", 200)),
+	}
+	spent := func(t *testing.T, failAt int) int64 {
+		limited, remaining := tokenBudgetRouter(t, 10_000)
+		router := fullDuplexRoutingRouter()
+		router.RateLimiter = limited.RateLimiter
+		before := remaining()
+		stream := &failingSendStream{MockStream: NewMockStream(requests), failAt: failAt}
+		err := router.Process(stream)
+		if failAt > 0 {
+			require.Error(t, err)
+			require.Equal(t, failAt, stream.sends)
+		}
+		return before - remaining()
+	}
+
+	closed := spent(t, 0)
+	require.GreaterOrEqual(t, closed, int64(300))
+	require.Equal(t, closed, spent(t, len(requests)))
 }
 
 // A Looper answer that ends without usage is estimated once, although the
