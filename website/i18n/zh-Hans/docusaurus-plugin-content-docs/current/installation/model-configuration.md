@@ -149,7 +149,7 @@ providers:
 | `total_timeout` | listener 的 `timeout` | 整个调用的时间：所有尝试以及流式响应。`0s` 关闭它。 |
 | `idle_timeout` | listener 的 `timeout` | 等待流式响应后续内容的最长时间。`0s` 关闭它。 |
 | `per_try_timeout` | 无 | 每次尝试直到响应开始的时间。 |
-| `first_byte_timeout` | 无 | 等待响应开始的时间，这样在开始前就卡住的流仍可重试或回退。Router 能读懂的流从第一段文本、推理或工具调用开始，角色块或空块不算；其他响应从第一个字节开始。仅 standalone 模式。 |
+| `first_byte_timeout` | 无 | 等待响应开始的时间，这样在开始前就卡住的模型仍可重试或回退。Router 能读懂的流从第一段文本、推理或工具调用开始，角色块或空块不算；其他响应从第一个字节开始。对于不使用流式的客户端，Router 会向设置了该超时的模型请求流，再返回完整响应，因为服务器发送完整响应时，第一个字节与最后一个字节几乎同时到达。仅 standalone 模式。 |
 | `retry_count` | `0` | 第一次尝试之后的重试次数，最多 5 次。 |
 | `retry_on` | `connect-failure,refused-stream` | 何时重试，使用 Envoy 的条件名称。两种网关都会处理 `5xx`、`gateway-error`、`reset`、`connect-failure`、`refused-stream`、`retriable-status-codes`、`retriable-4xx`、`reset-before-request` 和 `envoy-ratelimited`。Envoy 的其他名称（`retriable-headers`、`http3-post-connect-failure`，以及 gRPC 的 `cancelled`、`deadline-exceeded`、`internal`、`resource-exhausted`、`unavailable`）可以加载，但 standalone 网关会忽略它们。Envoy 不认识的名称会导致配置加载失败。 |
 | `retriable_status_codes` | 无 | 在 `retriable-status-codes` 下重试的状态码，例如 `429`。 |
@@ -166,7 +166,7 @@ providers:
 - 重试优先选择该请求尚未尝试过的副本。
 - 响应的任何部分一旦到达客户端，就不再重试。
 - 健康检查失败或被剔除的副本会退出轮转。如果健康副本少于一半，Router 会把请求分散到所有副本，而不是压垮剩下的副本。
-- 没有任何尝试得到响应时，客户端收到 `503`（超时则为 `504`），即 Envoy 的纯文本本地回复，例如 `upstream connect error or disconnect/reset before headers. reset reason: remote connection failure`。响应阶段不会在它上面运行，因此它不是客户端 API 的错误格式。
+- 没有任何尝试得到响应时，客户端收到 `503`（超时则为 `504`），即 Envoy 的纯文本本地回复，例如 `upstream connect error or disconnect/reset before headers. reset reason: remote connection failure`。响应阶段不会在它上面运行，因此它不是客户端 API 的错误格式。在 standalone 模式下，它的头与其他响应一样给出模型（`x-vsr-selected-model`）。
 
 Envoy 数据面没有首字节超时，因此设置了 `first_byte_timeout` 的配置会在 Router 渲染其 Envoy 配置时失败。
 
@@ -327,7 +327,7 @@ recipes:
 - **各层。**某一层省略的字段保持下一层的值，`enabled` 只在你写出它的地方设置。
 - **决策。**决策的块接受除 `circuit_breaker` 以外的所有字段，`circuit_breaker` 属于后端。
 - **候选**始终是决策中对该请求仍有资格的排名模型。没有单独的回退列表，提供方模型也没有自己的回退：同一模型的其他副本改由其重试、剔除和健康检查来尝试。
-- **推理。**候选按它自己在 `modelRefs` 中的推理设置（`use_reasoning`、`reasoning_effort`、`reasoning_mode`）发送，并像第一次尝试那样写成其后端的格式。为失败的模型设置的推理不会带给它。Router 无法准备的候选（例如被其限流拒绝的候选）会被跳过，改试下一个，并以 `fallback_candidate_skipped` 记录日志，注明原因。
+- **推理。**候选按它自己在 `modelRefs` 中的推理设置（`use_reasoning`、`reasoning_effort`、`reasoning_mode`）发送，并像第一次尝试那样写成其后端的格式。为失败的模型设置的推理不会带给它。响应头、`x-vsr-trace` 和 Router Replay 中的推理强度是该候选的，`x-vsr-warnings` 中的翻译损失也是。Router 无法准备的候选（例如被其限流拒绝的候选）会被跳过，改试下一个，并以 `fallback_candidate_skipped` 记录日志，注明原因。
 - **流式。**流式请求同样会回退，无论它带有什么 `stream_options`。在 Envoy 之后，Router 以非流式方式调用候选，再按客户端自己的 `stream_options` 把回答以流式发给客户端，因此设置了 `include_usage` 的客户端仍会最后收到用量块。在 standalone 模式下，候选以流式发送，并像第一次尝试那样向 Chat Completions 后端请求用量。
 - **应答。**没有成功就结束的回退链以最后一次尝试应答。候选的错误保留其状态码，并以客户端的协议到达客户端，因此候选的 `400` 仍是 `400`，而对超出窗口的提示的拒绝会变成 `context_length_exceeded`。最后一次尝试没有任何后端应答时，客户端收到带 `upstream_unavailable` 的 `503`，或带 `upstream_timeout` 的 `504`，不包含传输层的任何细节。
 - **长提示。**Router 的[计数](#check-prompts-against-the-context-window)超出其窗口区间的候选从不尝试。后端因长度拒绝提示后，回退链只会继续到窗口更宽的候选。两者都以 `fallback_candidate_skipped` 记录日志。在 Envoy 之后看不到第一个模型的错误响应体，因此当计数落在该模型窗口的区间内时，它的 `400` 或 `413` 视为因长度的拒绝。

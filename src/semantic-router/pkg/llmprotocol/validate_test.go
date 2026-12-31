@@ -208,6 +208,13 @@ func TestValidateRequestReasoningModesAreUnambiguous(t *testing.T) {
 			request.ReasoningMode = ReasoningModeAdaptive
 			request.ReasoningBudgetTokens = Int64(512)
 		},
+		"between_tools with budget": func(request *Request) {
+			request.ReasoningMode = ReasoningModeBetweenTools
+			request.ReasoningBudgetTokens = Int64(512)
+		},
+		"between_tools with display": func(request *Request) {
+			request.ReasoningMode, request.ReasoningDisplay = ReasoningModeBetweenTools, "updates"
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			request := validSemanticRequest()
@@ -227,6 +234,9 @@ func TestValidateRequestReasoningModesAreUnambiguous(t *testing.T) {
 	request.ReasoningBudgetTokens = nil
 	if err := ValidateRequest(request, limits); err != nil {
 		t.Fatalf("valid adaptive reasoning rejected: %v", err)
+	}
+	if request.ReasoningMode = ReasoningModeBetweenTools; ValidateRequest(request, limits) != nil || !RequiredCapabilities(request).Supports(CapabilityReasoning|CapabilityReasoningAdaptive) {
+		t.Fatal("reasoning between tool calls is not taken for adaptive reasoning")
 	}
 	request.ReasoningMode, request.ReasoningEffort = ReasoningModeDisabled, "xhigh"
 	if err := ValidateRequest(request, limits); err != nil {

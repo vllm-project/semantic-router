@@ -79,7 +79,13 @@ func (r *OpenAIRouter) modifyRequestBodyForLooper(
 		if err != nil {
 			return fmt.Errorf("resolve looper target format: %w", err)
 		}
-		changed = r.applySemanticReasoningMode(request, modelName, targetFormat, useReasoning, ctx.VSRSelectedDecision) || changed
+		changed = r.applyDispatchReasoning(request, &providerDispatch{
+			decisionName: decisionName, logicalModel: modelName, targetFormat: targetFormat, useReasoning: useReasoning,
+		}, ctx) || changed
+		if targetFormat == llmprotocol.OpenAIChatV1 && !r.passesReasoningThrough(ctx) && !r.keepsClientEffort(ctx) {
+			// The hop's record opens before the provider's adapter writes the effort.
+			changed = r.applySemanticReasoningMode(request, modelName, targetFormat, useReasoning, ctx.VSRSelectedDecision) || changed
+		}
 		injected, err := r.addSemanticSystemPromptIfConfigured(request, decisionName, modelName, ctx)
 		if err != nil {
 			return fmt.Errorf("apply looper system instruction: %w", err)
@@ -340,7 +346,7 @@ func (r *OpenAIRouter) startLooperInternalReplay(
 	if ctx.SemanticRequest != nil {
 		ctx.dispatchReasoningEffort = ctx.SemanticRequest.ReasoningEffort
 	}
-	if decisionName != "" && r.getModelReasoningFamily(modelName) != nil {
+	if decisionName != "" && r.getModelReasoningFamily(modelName) != nil && !r.passesReasoningThrough(ctx) {
 		ctx.dispatchReasoningMode = ctx.VSRReasoningMode
 	}
 	r.startRouterReplay(ctx, looperHopLabel(ctx.VSRSelectedDecision), modelName, decisionName)

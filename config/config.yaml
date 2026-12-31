@@ -428,6 +428,12 @@ entrypoints:
     recipe: privacy-first
     # Clients of this entrypoint keep the reasoning effort they set.
     reasoning_effort_policy: when_client_unset
+  - model_names: ["vllm-sr/exhaustive-canary"]
+    targets:
+      - recipe: default
+        weight: 90
+      - recipe: privacy-first
+        weight: 10
   - api: systemone
     model_names: ["vllm-sr/auto"]
     recipe: native-handwritten
@@ -3429,6 +3435,7 @@ global:
         dtype: auto
         enable_shared_context: true
         max_model_len: 4096
+        batch_invariant: false
       # An attached model runtime: endpoint connects to a runtime started
       # elsewhere (`vllm-srun serve <hf-model>`) instead of starting one, and
       # model selects its served model. An attached runtime takes the

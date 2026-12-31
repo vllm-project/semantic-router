@@ -174,8 +174,9 @@ type UserText struct {
 // Walk starts a request walk over the user messages of one request. The walk
 // of a nil selector leaves out only what the harness wrote. When none of
 // messages would be left with routing text, every one skipped or stripped to
-// nothing, the walk routes on the last of them with text instead, so a request
-// is never refused for want of routing text.
+// nothing, the walk routes on the last one that routing_input leaves some of,
+// and else on the last with text, so a request is never refused for want of
+// routing text.
 func (s *Selector) Walk(messages ...UserText) *Walk {
 	walk := &Walk{selector: s, writers: map[int]Writer{}, routing: -1, keep: -1}
 	for _, message := range messages {
@@ -183,19 +184,16 @@ func (s *Selector) Walk(messages ...UserText) *Walk {
 			walk.writers[message.Index] = message.Writer
 		}
 	}
+	kept := false
 	for _, message := range slices.Backward(messages) {
-		if message.Text == "" {
-			continue
-		}
-		if walk.keep < 0 {
-			walk.routing, walk.keep = message.Index, message.Index
-		}
-		if message.TextOnly && (message.Writer != User || s.SkipsMessage(message.Text)) {
-			continue
-		}
-		if routed, _ := s.Strip(message.Text); routed != "" {
+		routed, _ := s.Strip(message.Text)
+		left := routed != "" && (!message.TextOnly || !s.SkipsMessage(message.Text))
+		switch {
+		case left && (!message.TextOnly || message.Writer == User):
 			walk.routing, walk.keep = message.Index, -1
-			break
+			return walk
+		case left && !kept, walk.keep < 0 && message.Text != "":
+			walk.routing, walk.keep, kept = message.Index, message.Index, left
 		}
 	}
 	return walk

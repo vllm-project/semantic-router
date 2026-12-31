@@ -86,7 +86,10 @@ func TestALoopStaysOnItsModelThroughAPassingError(t *testing.T) {
 					step := agent.toolTurn(t, "package a")
 					require.Equal(t, http.StatusOK, step.status, string(step.body))
 					require.Equal(t, []string{tc.model, tc.model}, step.called)
-					require.Equal(t, step.bodies[0], step.bodies[1])
+					again := step.bodies[1]
+					delete(again, "stream") // which only the second try has a deadline for
+					delete(again, "stream_options")
+					require.Equal(t, step.bodies[0], again)
 					outcome := fallbackOf(step.record)
 					require.Equal(t, "true", outcome["retry_same_model"])
 					require.Equal(t, "succeeded", outcome["final_status"])

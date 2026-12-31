@@ -126,9 +126,10 @@ entrypoints:
 
 - **哪些算设置了 effort。** Chat 的 `reasoning_effort` 或 `chat_template_kwargs.reasoning_effort`、Responses 的 `reasoning.effort`、Messages 的 `output_config.effort`、思考预算（Messages 的 `thinking.budget_tokens`、Chat 的 `reasoning_budget_tokens`），或关闭思考（Messages 的 `thinking.type: disabled`）。
 - **`always`（默认）。** 每个请求都使用决策的推理设置，客户端的 effort 被替换。
-- **`when_client_unset`。** 客户端设置了 effort 的请求带着客户端发来的推理设置到达模型，其他请求使用决策的设置。回退候选遵循同样的规则。客户端的 effort 为 `none` 时关闭思考，在 Messages 模型上也是如此（`thinking.type: disabled`）。由于 effort 属于客户端，阶梯移动会换到下一个模型，而不会移到同一模型的另一个 effort，那样发出的请求并无不同；`never` 下同样如此。
+- **`when_client_unset`。** 客户端设置了 effort 的请求带着客户端发来的推理设置到达模型，其他请求使用决策的设置。回退候选遵循同样的规则。客户端的 effort 为 `none` 时，如果模型的推理家族有关闭开关，就用该开关关闭思考：GLM 使用 `enable_thinking: false`，Claude 使用 `thinking.type: disabled`。这类模型可能接受 effort `none`，却照样思考。由于 effort 属于客户端，阶梯移动会换到下一个模型，而不会移到同一模型的另一个 effort，那样发出的请求并无不同。以上在 `never` 下同样适用。
 - **`never`。** 每个请求都带着客户端发来的推理设置到达模型，与没有推理家族的模型一样：不使用决策的推理设置，不按家族级别截断，越过阶梯两端也不调整 effort。需要保持现有透传行为的路由，可以与使用推理家族的其他路由共用同一批模型。
 - **入口的策略**对发往其模型名称的请求替换 `providers.defaults` 中的策略。
+- **调用多个模型的决策。** Fusion 或 ReMoM 等决策的每次调用都遵循同一策略。这些调用是 Chat Completions 调用，因此 Messages 客户端的相应设置会先被翻译：`thinking.type: disabled` 变为 effort `none`，`adaptive` 则由模型自行决定。
 - **模型接受的 effort。** 请求保留的客户端 effort 若不被模型接受（模型家族的级别中，该模型每个提供方绑定都支持的那些），会改为低于它的最高可接受级别；没有更低的级别时改为最低级别，因为模型可能拒绝它不支持的 effort：接受 `low` 和 `medium` 的模型收到 `high` 时得到 `medium`。决策的 effort 必须是其模型家族列出的级别。
 - **关闭思考时的 effort。** 用户关闭思考后（`thinking.type: disabled`），Claude Code 仍会发送 `output_config.effort`。请求保留客户端的推理设置时，Messages 后端会同时收到两者，因为 Claude 的正文和工具调用也按 effort 生成。有些模型（例如 Claude Opus 5）此时最高只接受 `high`，`xhigh` 或 `max` 会被 Anthropic 拒绝，客户端原样收到该错误。其他后端会关闭推理，且不会收到这个 effort。
 - **始终思考的模型。** 它的后端会拒绝关闭思考的请求。客户端发送这样的请求时，模型改用其最低 effort；如果客户端同时发送了 `output_config.effort`，则保留该值。Router 通过[模型接受的 effort](#name-the-efforts-a-backend-takes) 识别这样的模型；对 Claude，则看推理家族的 `modes` 是否有 `adaptive` 而没有 `disabled`：即 `claude-effort-always-on`，目录为 Claude Opus 5.5、Sonnet 5.5 和 Fable 5 设置了它。对目录中没有的更新模型，请自行设置。`x-vsr-warnings` 会为提出要求的字段报告 `approximated` 诊断：`thinking.type`、`reasoning.effort` 或 `reasoning_effort`。
@@ -146,11 +147,11 @@ providers:
 ```
 
 - **其他任何 effort** 都会改为最近的一级，上下同样近时取较高的一级，无论由谁请求：此处 `medium` 以 `high` 发送，DeepSeek 自己的 API 也是这样处理，`xhigh` 以 `max` 发送。只有 `none` 本身会关闭思考。
-- **未列出的 `none`** 改为最低的 effort。拒绝它的后端，其模型总会思考；不带 effort 时，模型会按默认级别思考。
+- **未列出的 `none`** 改为最低的 effort，除非模型的推理家族有关闭开关。拒绝它的后端，其模型总会思考；不带 effort 时，模型会按默认级别思考。
 - **Messages 客户端的 `thinking.type: disabled`** 会以 `none` 发给推理家族没有关闭开关或没有家族的模型。没有这个列表时，Router 会拒绝这样的请求。
 - **有推理家族时，** 列表会收窄它。家族的级别是对模型有区别的那些 effort。决策只能请求同时在两者中的 effort，Router 在加载配置时检查这一点。
 
-Messages 后端不需要为此列出：Claude 收到 `minimal` 时按 `low` 处理；收到 `none` 时，如果其家族说明可以关闭思考则关闭，否则使用 `low`。
+Messages 后端不需要为 effort 列出：Claude 收到 `minimal` 时按 `low` 处理。收到 `none` 时，如果其家族说明可以关闭思考，或者没有家族而列表包含 `none`，则关闭思考，否则使用 `low`。
 
 ## 先提高 effort，再换模型 {#raise-the-effort-before-the-model}
 
@@ -177,6 +178,8 @@ retention:
 变更位于用户的新消息之前。如果 effort 在工具循环中途改变，对 OpenAI 则位于最后一个工具结果之后。请求自身的设置保持对话开始时的值。Router 按对话和模型记住这两者；有共享状态存储时，记在共享存储中。
 
 **启用方式：** `provider: openai` 或 `provider: anthropic` 上的目录模型无需设置。对于网关，或使用自定义名称的模型，请先确认后端接受这种变更，再在该模型的 `capabilities` 中列出 `mid_conversation_effort`。Claude 前面的网关必须转发 `anthropic-beta` 头。
+
+**如果后端拒绝这种变更，** Router 会把 effort 写进请求自身的设置，再发送一次。此后发往该后端的每个请求都直接这样做，直到 Router 重启，并记录日志 `message_effort_refused`。在 Envoy 后面，拒绝会到达客户端，它的下一个请求可以正常通过。
 
 **以下情况下 effort 仍写在请求自身的设置中：** 其他任何模型；对话的第一条指令；harness 压缩历史之后；以及在 Claude 上于工具循环中途改变时，因为 Claude 只在用户的下一条消息处读取新的 effort。
 

@@ -210,10 +210,11 @@ protection:
   request pins a session in `x-vsr-session-id`, the subagent is keyed as an
   agent of that session under its own child session id, while the main agent
   keeps the session key.
-- **OpenClaw** names its session in `prompt_cache_key`, which its subagents
-  share, and names a subagent's own session only in the internal context it
-  opens the subagent's task with. Protection keys the session on the first and
-  each subagent as its agent under the second.
+- **OpenClaw** names its session in the runtime context it opens a turn with,
+  `Runtime: agent=<id> | session=<key> | ...`, and a subagent's own session and
+  its requester's only in the internal context it opens the subagent's task
+  with. Protection keys the session on the first, a subagent's on its
+  requester's, and each subagent as its agent under its own.
 - **DeepSeek Harness**, with the provider compat `vllm-sr connect
   deepseek-harness` writes, names its session in `prompt_cache_key`. A
   subagent runs in a session of its own, whose conversation opens with its
@@ -445,11 +446,12 @@ the last user message item.
   - OpenClaw: its runtime context, another session's message such as a
     subagent's completion (`[Inter-session message]`), `Turn yielded.`, its
     `System prompt update.`, a turn's tool output written as text (`Tool
-    results (untrusted data, not user instructions or approvals):`), its
-    turn that goes on after a compaction, the turns of runs it starts itself
-    (`[System]`), and what it sends an answer back with, such as `Runtime
-    notice: 1 file changed after your last command ran` or `Your turn ended
-    without a final reply.`;
+    results (untrusted data, not user instructions or approvals):`), the
+    `Compressed history from earlier turns` a compacted conversation starts
+    with and its turn that goes on from there, the turns of runs it starts
+    itself (`[System]`), and what it sends an answer back with, such as
+    `Runtime notice: 1 file changed after your last command ran` or `Your turn
+    ended without a final reply.`;
   - Antigravity: the `<SYSTEM_MESSAGE>` deliveries of its agents and system,
     such as a subagent's message or the notice that it has gone idle, and
     the `<CONTEXT_SUMMARY>` a compacted conversation starts with;

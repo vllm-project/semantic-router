@@ -427,6 +427,9 @@ type RequestContext struct {
 	// compactionContinuity is the conversation the request goes on with,
 	// resolved once for the request (continueConversation).
 	compactionContinuity *compactionContinuity
+	// compacts marks an agent's summary of its session. It is noted as the request
+	// comes in: a decision's system prompt goes before the words it is known by.
+	compacts bool
 	// retentionMoves are where the retention.move decisions the request can
 	// take route it, by decision name.
 	retentionMoves map[string]retentionMove
@@ -496,9 +499,7 @@ type RequestContext struct {
 	VSRMatchedLanguage        []string // Matched language signals
 	VSRMatchedContext         []string // Matched context rule names (e.g. "low_token_count")
 	VSRContextTokenCount      int      // Conservative request-context token estimate used for routing
-	VSRContextTextBytes       int      // Actual semantic-text bytes eligible for online text calibration
 	VSRContextEquivalentBytes int      // Content-free byte equivalent of the conservative routing floor
-	VSRContextHasNonText      bool     // Structured JSON or image reserves make text-only calibration unsafe
 	VSRMatchedComplexity      []string // Matched complexity rules with difficulty level (e.g. "code_complexity:hard")
 	VSRMatchedModality        []string // Matched modality rule names
 	VSRMatchedAuthz           []string // Matched authz rule names for user-level routing
@@ -664,7 +665,6 @@ type RequestContext struct {
 	ToolsSelection            *toolsSelection
 	LooperStreamingActive     bool              // True when a native streaming final stage is dispatched through Envoy
 	LooperTargetModel         string            // Physical target model executing the streamed final stage
-	LooperSynthesisTextBytes  int               // Semantic text bytes of the dispatched synthesis request for token calibration
 	LooperIntermediateUsage   looper.TokenUsage // Token usage accumulated from intermediate panel/analysis stages
 	LooperExecutionTrace      any               // Execution trace from intermediate stages (e.g. *looper.FusionTrace, *workflowTrace, []RoundResponse)
 	LooperModelsUsed          []string          // All model identifiers dispatched across intermediate and final streaming stages
@@ -696,6 +696,9 @@ type RequestContext struct {
 	// FallbackRequest preserves the input before candidate-specific compression.
 	FallbackRequest          *llmprotocol.Request
 	fallbackNeedsCompression bool
+	// firstDispatch has what the client asked for before anything was written for a
+	// model. Every model that is asked after the first one starts from that.
+	firstDispatch            *providerDispatch
 	OriginalContextHistory   *contextcompression.HistorySnapshot
 	ContextRequestIR         *contextcompression.RequestIR
 	ContextHistorySteps      []contextcompression.TransformationStep

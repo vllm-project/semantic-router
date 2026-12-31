@@ -43,7 +43,7 @@ func (r *OpenAIRouter) projectAnthropicRequestForBackendWithDiagnostics(
 		changed = true
 	}
 	switch request.ReasoningMode {
-	case llmprotocol.ReasoningModeAdaptive:
+	case llmprotocol.ReasoningModeAdaptive, llmprotocol.ReasoningModeBetweenTools:
 		// Adaptive means the model decides. An OpenAI-compatible backend's
 		// default is the only portable representation; effort still translates.
 		projected.ReasoningMode = ""
@@ -130,9 +130,12 @@ func thinkingIsOff(request *llmprotocol.Request) bool {
 
 // offOrOn is what becomes of such a request at a model: "off", or "on" where its
 // family always thinks. For any other request it is "".
-func (r *OpenAIRouter) offOrOn(request *llmprotocol.Request, dispatch *providerDispatch) string {
+func (r *OpenAIRouter) offOrOn(ctx *RequestContext, request *llmprotocol.Request, dispatch *providerDispatch) string {
 	switch {
 	case !thinkingIsOff(request):
+		if r.noneIsASwitch(ctx, dispatch) {
+			return "off"
+		}
 		return ""
 	case alwaysThinks(r.getModelReasoningFamily(dispatch.effectiveBackendModel())):
 		return "on"

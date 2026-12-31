@@ -5,14 +5,13 @@ import "slices"
 // WithoutItemIDs leaves out the ids of the model's items that drop says, by the
 // message they are in, and returns those ids. A Responses backend that gets the
 // whole conversation needs none of them: it reads an item, and encrypted reasoning
-// as well, by what the item holds. A hosted tool's item and a generated image keep
-// theirs, which the API requires.
+// as well, by what the item holds.
 func WithoutItemIDs(request Request, drop func(message int, id string) bool) (Request, []string) {
 	messages := slices.Clone(request.Messages)
 	var left []string
 	for index := range messages {
 		message := &messages[index]
-		if message.Role != RoleAssistant || holdsHostedItem(message.Content) {
+		if message.Role != RoleAssistant || needsItemID(message.Content) {
 			continue
 		}
 		drops := func(id string) bool {
@@ -44,8 +43,11 @@ func WithoutItemIDs(request Request, drop func(message int, id string) bool) (Re
 	return request, left
 }
 
-func holdsHostedItem(contents []Content) bool {
-	return slices.ContainsFunc(contents, func(content Content) bool {
-		return content.Kind == ContentGeneratedImage || content.Kind == ContentServerTool
+// needsItemID reports whether the API wants the item of a message with its id: a
+// hosted tool's, a generated image, and reasoning that isn't encrypted.
+func needsItemID(contents []Content) bool {
+	return !slices.ContainsFunc(contents, func(content Content) bool {
+		return content.Kind != ContentGeneratedImage && content.Kind != ContentServerTool &&
+			(content.Kind != ContentReasoning || IsResponsesReasoning(content.ReasoningDetail))
 	})
 }

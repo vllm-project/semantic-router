@@ -290,6 +290,8 @@ func TestAnotherEffortByEachProvidersRules(t *testing.T) {
 			}, "reasoning.effort has an invalid value: none"},
 		})
 		require.Equal(t, "high", talk.send(t, talk.changed(t, func(r map[string]any) { insert(r, "input", -1, update) }), thinks(5)).Effort)
+		talk.session.Steady()
+		talk.check(t, []rule{{"one effort for all turns", func(r map[string]any) { insert(r, "input", -1, update) }, "not supported with this model"}})
 	})
 	t.Run("Anthropic", func(t *testing.T) {
 		change := map[string]any{"role": "system", "content": []any{}, "output_config": map[string]any{"effort": "high"}}
@@ -314,6 +316,8 @@ func TestAnotherEffortByEachProvidersRules(t *testing.T) {
 				}
 			}), thinks(5)).Effort)
 		}
+		talk.session.Steady()
+		talk.check(t, []rule{{"one effort for all turns", func(r map[string]any) { insert(r, "messages", -1, change) }, "output_config: Extra inputs are not permitted"}})
 	})
 }
 

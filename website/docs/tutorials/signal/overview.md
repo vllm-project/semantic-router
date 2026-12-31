@@ -203,8 +203,9 @@ instruction. A strip block cuts it.
 The routing text is the last user message that is not skipped, because its
 harness wrote it or a pattern matches it, and still has text after stripping.
 When no user message is left, every one skipped or stripped to nothing, the
-routing text is the last user message with text: such a request is routed,
-never refused. The Router logs `routing_input_fallback` when it was
+routing text is the last one of the harness's that `routing_input` leaves text
+of, or else the last user message with text: such a request is routed, never
+refused. The Router logs `routing_input_fallback` when it was
 `routing_input` that left none. The routing text takes the place of the last
 user message for:
 

@@ -25,6 +25,7 @@ providers:
   models:
     - {name: claude, api_format: messages, reasoning: {family: claude-effort-adaptive}, backend_refs: [{name: fake-claude, endpoint: BACKEND, protocol: http, provider: anthropic}]}
     - {name: other, api_format: messages, reasoning: {family: claude-effort-adaptive}, backend_refs: [{name: fake-other, endpoint: BACKEND, protocol: http, provider: anthropic}]}
+    - {name: plain, api_format: messages, backend_refs: [{name: fake-plain, endpoint: BACKEND, protocol: http, provider: anthropic}]}
     - {name: always, api_format: messages, reasoning: {family: claude-effort-always-on}, backend_refs: [{name: fake-always, endpoint: BACKEND, protocol: http, provider: anthropic}]}
     - {name: gpt, api_format: responses, reasoning: {family: gpt-5.6}, backend_refs: [{name: fake-gpt, endpoint: BACKEND, protocol: http, provider: openai}]}
     - {name: open, api_format: openai, backend_refs: [{name: fake-open, endpoint: BACKEND, protocol: http, provider: deepseek}]}
@@ -62,7 +63,7 @@ type viewer struct {
 func newViewer(t *testing.T, models string, edits ...func(string) string) *viewer {
 	t.Helper()
 	providers := &agentmatrix.Providers{Models: map[string]agentmatrix.Family{
-		"claude": agentmatrix.Claude{}, "other": agentmatrix.Claude{}, "always": agentmatrix.Claude{Thinks: true}, "gpt": agentmatrix.Responses{}, "open": agentmatrix.OpenModel(),
+		"claude": agentmatrix.Claude{}, "other": agentmatrix.Claude{}, "plain": agentmatrix.Claude{}, "always": agentmatrix.Claude{Thinks: true}, "gpt": agentmatrix.Responses{}, "open": agentmatrix.OpenModel(),
 	}}
 	v := &viewer{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

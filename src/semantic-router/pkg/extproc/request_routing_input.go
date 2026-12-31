@@ -28,7 +28,8 @@ func (r *OpenAIRouter) requestSignals(ctx *RequestContext, request *llmprotocol.
 // conversationSummaries open the user message a harness puts in place of the
 // turns that a compaction folded, or of a branch that the conversation left.
 var conversationSummaries = append([]string{
-	codexSummaryPrefix, openCodeCheckpoint, antigravityContextSummary, deepSeekHarnessCheckpoint, piCompactionSummary, piBranchSummary,
+	codexSummaryPrefix, openCodeCheckpoint, openClawCompressedHistory, antigravityContextSummary, deepSeekHarnessCheckpoint,
+	piCompactionSummary, piBranchSummary,
 }, copilotSummaryOpenings...)
 
 // messageWriter is who wrote a user message, all of it: the harness when it
