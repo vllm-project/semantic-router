@@ -18,6 +18,7 @@ from torch import nn
 from ...accel import onednn, zentorch
 from ...accel.kernels import CONTIGUOUS
 from ...accel.transposed_linear import TransposedLinear
+from ...accel.widened_linear import hold_stored
 from ...plugins.base import (
     Accelerator,
     BackboneSpec,
@@ -305,6 +306,9 @@ class NativeEngineModel(EngineModel):
                 nvfp4.append(layer)
         self.fast: dict[str, Any] = {"lora_folded": folded} if folded else {}
         self.linear = self.kernels.select("linear")
+        self.keeps_stored = options.keep_stored
+        if self.keeps_stored:
+            self.fast["linear_weights"] = "bfloat16, widened to float32"
         if self._lays_out_linears:
             laid: dict[tuple[int, int | None], nn.Module] = (
                 {}
@@ -343,6 +347,7 @@ class NativeEngineModel(EngineModel):
         self.branch_graphs: fast.Graphs | None = None
         self.segment_graphs: fast.Graphs | None = None
         self.stage_graphs: fast.StageGraphs | None = None
+        self.noncausal_graphs: fast.Graphs | None = None
         self.threads_resolver = (
             adaptive_threads.AdaptiveThreads(
                 self._cpu_threads, serve=adaptive_threads.serving_enabled()
@@ -408,15 +413,22 @@ class NativeEngineModel(EngineModel):
         does (``fast.NoncausalMasks``), so its graphs capture those. A
         block-masked (state-once) backbone takes only the fused layers and
         builds its row masks per forward (``state_once_mask``); its branched
-        forwards replay their own graphs (``branch_graphs``).
+        forwards replay their own graphs (``branch_graphs``), and so do its
+        noncausal forwards (``noncausal_graphs``), under ``fast.NoncausalMasks``.
         """
         options, backbone = self.options, self.backbone
+        gate = self.gate if self.gated else None
         if options.fused_kernels:
             reason = fast.fused_unavailable(backbone, self.kernels)
             self.fast["fused_layers"] = 0 if reason else fast.install_fused(backbone)
             if reason:
                 self.fast["fused_skipped"] = reason
-        if getattr(backbone, "state_once", False) and options.graphs:
+        graphs = options.graphs and quantized.capture_safe(backbone)
+        if options.graphs and not graphs:
+            self.fast["graphs_skipped"] = (
+                "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
+            )
+        if graphs and getattr(backbone, "state_once", False):
             # Branched forwards replay per bucket (``models/branch.py`` ``static_layout``). A short
             # bucket (``first_capture_tokens``) is captured the first time it runs: its capture
             # costs a few short forwards, and such buckets (concurrent short requests) recur. A
@@ -440,6 +452,9 @@ class NativeEngineModel(EngineModel):
                     shared=True,
                     share=SHARES[1],
                 )
+            self.noncausal_graphs = fast.Graphs(
+                backbone, fast.NoncausalMasks(self.unmasked_above), gate=gate
+            )
         if not self.noncausal and getattr(backbone, "layout", "causal") != "causal":
             return
         if (
@@ -454,15 +469,9 @@ class NativeEngineModel(EngineModel):
                 if self.noncausal
                 else fast.Masks()
             )
-        if options.graphs and not quantized.capture_safe(backbone):
-            self.fast["graphs_skipped"] = (
-                "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
-            )
-        elif options.graphs:
+        if graphs:
             assert self.masks is not None
-            self.graphs = fast.Graphs(
-                backbone, self.masks, gate=self.gate if self.gated else None
-            )
+            self.graphs = fast.Graphs(backbone, self.masks, gate=gate)
 
     def _install_split(self) -> None:
         """A split backbone's fused layers and, when causal, its graphs, each stage's on its own device (``fast.StageGraphs``)."""
@@ -498,6 +507,8 @@ class NativeEngineModel(EngineModel):
             out["branch_graphs"] = self.branch_graphs.receipt()
         if self.segment_graphs is not None:
             out["segment_graphs"] = self.segment_graphs.receipt()
+        if self.noncausal_graphs is not None:
+            out["noncausal_graphs"] = self.noncausal_graphs.receipt()
         if self.encoder_graphs:
             out["encoder_graphs"] = graph_receipt(self.encoder_graphs)
         if self.reduced:
@@ -540,6 +551,11 @@ class NativeEngineModel(EngineModel):
     @property
     def replays_graphs(self) -> bool:
         return self.graphs is not None or self.stage_graphs is not None
+
+    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
+        return self.graphs is not None and self.graphs.admits(
+            (rows, width, padded), rows * width
+        )
 
     @property
     def approximate_kernels(self) -> bool:
@@ -837,7 +853,12 @@ class NativeEngineModel(EngineModel):
         """Backbone graphs captured or attempted so far (each such forward runs its body several times)."""
         return sum(
             graphs.stats["captures"] + graphs.stats["failed"]
-            for graphs in (self.graphs, self.branch_graphs, self.segment_graphs)
+            for graphs in (
+                self.graphs,
+                self.branch_graphs,
+                self.segment_graphs,
+                self.noncausal_graphs,
+            )
             if graphs is not None
         )
 
@@ -1881,8 +1902,10 @@ class NativeEngineModel(EngineModel):
         with torch.inference_mode(), self.autocast():
             if batch.images is not None:
                 hidden = self._forward_images(batch, input_ids, attention_mask, padded)
-            elif batch.noncausal:
-                # A noncausal request runs eager: the graphs and fast masks hold the model's own layout.
+            elif batch.noncausal and self.noncausal_graphs is not None:
+                hidden = self.noncausal_graphs(input_ids, attention_mask, batch.lengths)
+            elif batch.noncausal and not self.noncausal:
+                # A noncausal request on another layout runs eager: the graphs and fast masks hold the model's own.
                 hidden = self._forward_noncausal(input_ids, attention_mask, padded)
             elif self.graphs is not None:
                 hidden = self.graphs(input_ids, attention_mask, batch.lengths)
@@ -2213,7 +2236,9 @@ class NativeEngineModel(EngineModel):
     def _lays_out_linears(self) -> bool:
         """A variant, or an approximate linear the model consents to, lays the weights
         out once at load; the reference keeps ``nn.Linear``."""
-        return self.linear.variant is not None or not self.linear.exact
+        return not self.keeps_stored and (
+            self.linear.variant is not None or not self.linear.exact
+        )
 
     def _laid_out(
         self,
@@ -2417,6 +2442,8 @@ class NativeEngine(Engine):
             quantized.install(
                 backbone, backbone_spec.quantized, backbone_spec.weight_prefix
             )
+        if options.keep_stored:
+            lay_out_linears(backbone, hold_stored)
         load_backbone(
             backbone,
             backbone_spec.weight_files,
@@ -2467,6 +2494,8 @@ class NativeEngine(Engine):
             if held:
                 cast_parameters(module, dtype)
                 continue
+            if options.keep_stored and module is backbone:
+                continue  # read in FP32 but for the weights it keeps
             module.float()
             if target.type != "cpu" and spec.dtype.bf16_resident:
                 residency = keep_linear_bf16(module)

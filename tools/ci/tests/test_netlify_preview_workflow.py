@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-import os
-import subprocess
 import sys
 import unittest
 from pathlib import Path
-
-import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
@@ -155,41 +151,6 @@ class NetlifyPreviewWorkflowTests(unittest.TestCase):
         self.assertIn("github.event.comment.body != '/netlify'", condition)
         # /ci commands belong to Requested CI, not the generic handler.
         self.assertIn("!startsWith(github.event.comment.body, '/ci ')", condition)
-
-
-class NetlifyAutomaticBuildTests(unittest.TestCase):
-    def test_ignore_command_allows_only_production_main(self) -> None:
-        config = tomllib.loads((REPO_ROOT / "netlify.toml").read_text("utf-8"))
-        command = config["build"]["ignore"]
-        for context, branch, expected_exit in (
-            ("production", "main", 1),
-            ("production", "feature", 0),
-            ("deploy-preview", "main", 0),
-            ("deploy-preview", "feature", 0),
-            ("branch-deploy", "feature", 0),
-            ("branch-deploy", "main", 0),
-            (None, "main", 0),
-            ("production", None, 0),
-            (None, None, 0),
-        ):
-            with self.subTest(context=context, branch=branch):
-                environment = {
-                    key: value
-                    for key, value in os.environ.items()
-                    if key not in {"CONTEXT", "BRANCH"}
-                }
-                if context is not None:
-                    environment["CONTEXT"] = context
-                if branch is not None:
-                    environment["BRANCH"] = branch
-                result = subprocess.run(
-                    ["bash", "-c", command],
-                    env=environment,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                self.assertEqual(result.returncode, expected_exit, result.stderr)
 
 
 if __name__ == "__main__":

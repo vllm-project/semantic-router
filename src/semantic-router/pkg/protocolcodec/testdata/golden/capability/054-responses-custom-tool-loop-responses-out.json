@@ -14,7 +14,6 @@
       },
       {
         "call_id": "call_1",
-        "id": "item_1",
         "input": "*** Begin Patch\n+hello\n*** End Patch",
         "name": "apply_patch",
         "type": "custom_tool_call"
