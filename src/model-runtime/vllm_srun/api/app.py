@@ -13,7 +13,7 @@ from typing import Any, TypeVar
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
@@ -153,6 +153,10 @@ def create_app(runtime: Runtime, systemone_schema: str | None = None) -> Starlet
                 refused = JSON(failure, status_code=status)
                 refused.headers.update(headers)
                 return stamped(refused, timing, started)
+            except ClientDisconnect:
+                # The client left while still sending its body.
+                status = CLIENT_CLOSED
+                return Response(status_code=CLIENT_CLOSED)
             except Exception:
                 # Starlette answers an exception that leaves the handler with 500.
                 status = 500
@@ -187,6 +191,10 @@ def create_app(runtime: Runtime, systemone_schema: str | None = None) -> Starlet
         except RuntimeServiceError as exc:
             status = exc.status
             return stamped(JSON(exc.body(), status_code=exc.status), timing, started)
+        except ClientDisconnect:
+            # The client left while still sending its body.
+            status = CLIENT_CLOSED
+            return Response(status_code=CLIENT_CLOSED)
         except Exception:
             # Starlette answers an exception that leaves the handler with 500.
             status = 500

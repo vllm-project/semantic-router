@@ -236,12 +236,13 @@ def test_postgres_reads_its_password_from_a_file_never_from_argv(monkeypatch, tm
     assert not any("router-secret" in argument for argument in command)
 
 
+@pytest.mark.parametrize("status", ["exited", "restarting"])
 def test_replacing_a_storage_container_reads_its_volume_before_removing_it(
-    monkeypatch,
+    monkeypatch, status
 ):
     events = []
     monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
-    monkeypatch.setattr(container_services, "container_status", lambda _name: "exited")
+    monkeypatch.setattr(container_services, "container_status", lambda _name: status)
     monkeypatch.setattr(
         container_services,
         "adopted_volume_name",
@@ -272,6 +273,18 @@ def test_replacing_a_storage_container_reads_its_volume_before_removing_it(
     ]
 
 
+def test_restarting_container_is_not_removed_when_stop_fails(monkeypatch):
+    monkeypatch.setattr(container_services, "container_status", lambda _: "restarting")
+    monkeypatch.setattr(container_services, "container_stop_container", lambda _: False)
+    monkeypatch.setattr(
+        container_services,
+        "container_remove_container",
+        lambda _: pytest.fail("removed a container with an unconfirmed stop"),
+    )
+    with pytest.raises(RuntimeError, match="Failed to stop"):
+        container_services._replace_existing_container("redis")
+
+
 def test_a_replaced_container_with_no_volume_mount_is_not_an_error(monkeypatch):
     monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
     monkeypatch.setattr(container_services, "container_status", lambda _name: "exited")
@@ -292,11 +305,12 @@ def test_a_replaced_container_with_no_volume_mount_is_not_an_error(monkeypatch):
     )
 
 
+@pytest.mark.parametrize("status", ["exited", "restarting"])
 def test_an_adopted_volume_is_mounted_when_the_caller_records_no_name(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, status
 ):
     commands = []
-    _storage_start_environment(monkeypatch, commands, status="exited")
+    _storage_start_environment(monkeypatch, commands, status=status)
     monkeypatch.setattr(
         container_services, "adopted_volume_name", lambda _name, _dest: "anon-hex-id"
     )
@@ -307,12 +321,13 @@ def test_an_adopted_volume_is_mounted_when_the_caller_records_no_name(
 
     # No `data_volume`: the volume read off the replaced container is the only
     # thing that can carry the data forward here.
-    container_services.container_start_redis(
+    result = container_services.container_start_redis(
         "test-network",
         resolve_runtime_stack(),
         redis_conf_file=str(tmp_path / "redis.conf"),
     )
 
+    assert result[0] == 0
     assert f"anon-hex-id:{container_services.REDIS_DATA_MOUNT_PATH}" in commands[0]
 
 
@@ -352,3 +367,126 @@ def test_startup_container_operations_bound_subprocess_wait(monkeypatch, operati
     else:
         assert container_services.container_logs("router", timeout=0.25) is False
     assert observed == [0.25]
+
+
+def test_runtime_probes_and_removals_bound_subprocess_wait(monkeypatch):
+    observed = []
+
+    def answered(command, **kwargs):
+        observed.append(kwargs.get("timeout"))
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(container_services.subprocess, "run", answered)
+
+    container_services.container_status("router")
+    container_services.container_remove_container("router")
+    container_services.container_create_network("vllm-sr-network")
+    container_services.container_remove_network("vllm-sr-network")
+
+    assert observed and all(timeout for timeout in observed)
+
+
+def test_a_wedged_runtime_probe_reports_a_failure_not_a_block(monkeypatch):
+    def wedged(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 10))
+
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(container_services.subprocess, "run", wedged)
+
+    assert container_services.container_status("router") == "error"
+    assert container_services.container_remove_container("router") is False
+    assert container_services.container_create_network("vllm-sr-network")[0] != 0
+    assert container_services.container_remove_network("vllm-sr-network")[0] != 0
+
+
+def test_redis_aborts_after_unknown_inspect_without_replacing(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if command[1:3] == ["container", "inspect"]:
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(command, 10)
+            return subprocess.CompletedProcess(command, 0, stdout="running", stderr="")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(container_services.subprocess, "run", fake_run)
+    monkeypatch.setattr(container_services, "_is_port_in_use", lambda _: False)
+    monkeypatch.setattr(container_services, "adopted_volume_name", lambda *_: "old")
+    result = container_services.container_start_redis(
+        "test-network",
+        resolve_runtime_stack(),
+        redis_conf_file=str(tmp_path / "redis.conf"),
+    )
+    assert result[0] != 0
+    assert len(calls) == 1
+
+
+def test_milvus_aborts_when_network_alias_inspection_times_out(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if command[1:3] == ["network", "inspect"]:
+            raise subprocess.TimeoutExpired(command, 10)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(container_services, "container_status", lambda _: "not found")
+    monkeypatch.setattr(container_services, "_is_port_in_use", lambda _: False)
+    monkeypatch.setattr(container_services.subprocess, "run", fake_run)
+    result = container_services.container_start_milvus(
+        "test-network", resolve_runtime_stack(), state_root_dir=str(tmp_path)
+    )
+    assert result[0] != 0
+    assert all(command[1:3] == ["network", "inspect"] for command in calls)
+
+
+def test_container_status_never_confuses_inspection_error_with_absence(monkeypatch):
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(
+        container_services.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, 1, stdout="", stderr="permission denied"
+        ),
+    )
+    assert container_services.container_status("router") == "error"
+
+
+def test_recreate_aborts_when_container_state_unknown(monkeypatch):
+    monkeypatch.setattr(container_services, "container_status", lambda _: "error")
+    for name in ("container_stop_container", "container_remove_container"):
+        monkeypatch.setattr(
+            container_services, name, lambda *_: pytest.fail("unexpected mutation")
+        )
+    with pytest.raises(RuntimeError, match="Cannot replace"):
+        container_services._replace_existing_container("redis")
+
+
+@pytest.mark.parametrize(
+    "payload, expected",
+    [
+        ('{"id":{"Name":"existing","Aliases":["milvus"]}}', "existing"),
+        ("{}", None),
+        ("null", None),
+    ],
+)
+def test_storage_alias_inspection_preserves_real_absence_and_reuse(
+    monkeypatch, payload, expected
+):
+    monkeypatch.setattr(
+        container_services.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, 0, stdout=payload, stderr=""
+        ),
+    )
+    assert (
+        container_services._running_container_for_network_alias(
+            "docker", "stack", "milvus"
+        )
+        == expected
+    )

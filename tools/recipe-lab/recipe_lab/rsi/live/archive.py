@@ -31,6 +31,7 @@ def slim(rec: dict[str, Any]) -> dict[str, Any]:
         # what the answering model's request measured
         "duration_ms": rec.get("duration_ms"),
         "response_status": rec.get("response_status"),
+        "currency": rec.get("currency"),
         "prompt_tokens": rec.get("prompt_tokens"),
         "completion_tokens": rec.get("completion_tokens"),
         "outcomes": rec.get("outcomes") or [],
@@ -60,9 +61,12 @@ class ReplayArchive:
         fresh = []
         for rec in self.source():
             rid = str(rec.get("id"))
-            if rid and rid != "None" and rid not in known:
-                known[rid] = slim(rec)
-                fresh.append(known[rid])
+            if not rid or rid == "None":
+                continue
+            current = slim(rec)
+            if rid not in known or known[rid] != current:
+                known[rid] = current
+                fresh.append(current)
         if fresh:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as fh:

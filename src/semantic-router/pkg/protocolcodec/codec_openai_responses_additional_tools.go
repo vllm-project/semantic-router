@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // In its Responses lite mode, which its catalog turns on for the gpt-6 and
@@ -22,11 +23,9 @@ type responsesAdditionalToolsWire struct {
 	Tools []json.RawMessage `json:"tools"`
 }
 
-func isResponsesAdditionalToolsItem(body json.RawMessage) bool {
-	var discriminator struct {
-		Type string `json:"type"`
-	}
-	return json.Unmarshal(body, &discriminator) == nil && discriminator.Type == responsesAdditionalToolsItem
+func responsesItemType(body json.RawMessage) string {
+	itemType, _ := jsonType(body)
+	return itemType
 }
 
 // decodeResponsesAdditionalToolsItem keeps an additional_tools item as sent and
@@ -65,7 +64,7 @@ func decodeResponsesInputItemTools(request *llmprotocol.Request, policy llmproto
 	for index := range request.InputToolItems {
 		item := &request.InputToolItems[index]
 		var wire responsesAdditionalToolsWire
-		if err := json.Unmarshal(item.Raw, &wire); err != nil {
+		if err := wirejson.Unmarshal(item.Raw, &wire); err != nil {
 			return responsesItemDecodeError(false, "additional_tools item is invalid", err)
 		}
 		var declared llmprotocol.Request
@@ -165,4 +164,36 @@ func (placer inputToolItemPlacer) append(items []responsesItemWire, due func(llm
 		}
 	}
 	return items
+}
+
+// joiningTools are the names of the tools that join a request's conversation
+// where a message names them (llmprotocol.Message.JoiningTools), instead of
+// standing in its own list.
+func joiningTools(request llmprotocol.Request) map[string]bool {
+	joining := map[string]bool{}
+	for _, message := range request.Messages {
+		for _, name := range message.JoiningTools {
+			joining[name] = true
+		}
+	}
+	return joining
+}
+
+// appendJoiningTools has the tools that join behind a message do so, in an
+// additional_tools item.
+func appendJoiningTools(items []responsesItemWire, request llmprotocol.Request, message llmprotocol.Message) []responsesItemWire {
+	var tools []json.RawMessage
+	for _, name := range message.JoiningTools {
+		for _, tool := range request.Tools {
+			if tool.Name == name {
+				definition, _ := json.Marshal(encodeResponsesTool(tool))
+				tools = append(tools, definition)
+			}
+		}
+	}
+	if len(tools) == 0 {
+		return items
+	}
+	item, _ := json.Marshal(responsesAdditionalToolsWire{Type: responsesAdditionalToolsItem, Role: string(llmprotocol.RoleDeveloper), Tools: tools})
+	return append(items, responsesItemWire{Type: responsesAdditionalToolsItem, raw: item})
 }

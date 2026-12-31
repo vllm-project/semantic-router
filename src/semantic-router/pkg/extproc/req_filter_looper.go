@@ -33,6 +33,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/masking"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -161,7 +162,7 @@ func (r *OpenAIRouter) shouldStreamLooperFinalStage(
 	if r == nil || r.Config == nil || !r.Config.Looper.IsStreamingEnabled() {
 		return false
 	}
-	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
+	if !supportsNativeLooperStreaming(decision) {
 		return false
 	}
 	if reqCtx == nil || !reqCtx.ExpectStreamingResponse {
@@ -214,13 +215,25 @@ func looperStreamingBufferingReason(
 	if ownership.BufferingReason != looper.BufferingReasonNone {
 		return string(ownership.BufferingReason)
 	}
-	if decision == nil || decision.Algorithm == nil || decision.Algorithm.Type != config.DecisionAlgorithmFusion {
+	if !supportsNativeLooperStreaming(decision) {
 		return string(looper.BufferingReasonUnsupportedAlgorithm)
 	}
 	if reqCtx != nil && reqCtx.SourceFormat != llmprotocol.OpenAIChatV1 {
 		return "unsupported_source_format"
 	}
 	return "streaming_ineligible"
+}
+
+func supportsNativeLooperStreaming(decision *config.Decision) bool {
+	if decision == nil || decision.Algorithm == nil {
+		return false
+	}
+	switch decision.Algorithm.Type {
+	case config.DecisionAlgorithmFusion, config.DecisionAlgorithmReMoM:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *OpenAIRouter) handleLooperStreamingDispatch(
@@ -253,6 +266,7 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		), nil
 	}
 
+	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
 	plan, err := streamingLooper.PrepareStreamingSynthesis(ctx, looperReq)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "looper_streaming_prepare_failed", map[string]interface{}{
@@ -291,6 +305,14 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 			evidence,
 		), nil
 	}
+	if plan.BufferedResponse != nil {
+		logging.ComponentWarnEvent("extproc", "looper_streaming_buffered_fallback", map[string]interface{}{
+			"request_id": reqCtx.RequestID,
+			"decision":   decision.Name,
+			"algorithm":  decision.Algorithm.Type,
+		})
+		return r.finalizeLooperBufferedResponse(plan.BufferedResponse, decision, originalModel, reqCtx)
+	}
 
 	rawSynthesisBody, err := json.Marshal(plan.SynthesisParams)
 	if err != nil {
@@ -313,7 +335,7 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		targetModel = strings.TrimSpace(plan.SynthesisParams.Model)
 	}
 
-	dispatchResponse, synthesisTextBytes, err := r.buildLooperStreamingDispatchResponse(
+	dispatchResponse, err := r.buildLooperStreamingDispatchResponse(
 		rawSynthesisBody, targetModel, decision, reqCtx,
 	)
 	if err != nil {
@@ -374,7 +396,6 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 	// Update RequestContext state for subsequent response stream handling and audit
 	reqCtx.LooperStreamingActive = true
 	reqCtx.LooperTargetModel = targetModel
-	reqCtx.LooperSynthesisTextBytes = synthesisTextBytes
 	reqCtx.LooperIntermediateUsage = plan.IntermediateUsage
 	reqCtx.LooperExecutionTrace = plan.Trace
 	reqCtx.LooperTrace = &looperTrace{
@@ -434,7 +455,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	targetModel string,
 	decision *config.Decision,
 	reqCtx *RequestContext,
-) (*ext_proc.ProcessingResponse, int, error) {
+) (*ext_proc.ProcessingResponse, error) {
 	if reqCtx != nil {
 		clientSemanticReq := reqCtx.SemanticRequest
 		clientEnvelope := reqCtx.ProtocolEnvelope
@@ -446,7 +467,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 
 	engine, err := r.protocolEngine(reqCtx)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	clientOptions := clientStreamOptions(reqCtx)
 	// openai.ChatCompletionNewParams has no Stream struct field (streaming is
@@ -456,12 +477,11 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	rawSynthesisBody = ensureStreamingRequestJSON(rawSynthesisBody)
 	synthesisReq, _, _, err := engine.DecodeRequest(llmprotocol.OpenAIChatV1, rawSynthesisBody)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	synthesisReq.Stream = true
 	synthesisReq.StreamOptions = clientOptions
 	synthesisReq.Generation++
-	synthesisTextBytes := extractSemanticRequestSignals(&synthesisReq).ContextTextBytes
 
 	// Retire the client's raw byte-replay envelope because the outgoing payload
 	// is now the synthesized/fallback stage request.
@@ -475,7 +495,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	if hasConfiguredBackend || r.Config.Looper.Endpoint == "" {
 		dispatch, prepErr := r.prepareProviderDispatch(&synthesisReq, targetModel, "", useReasoning, reqCtx)
 		if prepErr != nil {
-			return nil, 0, prepErr
+			return nil, prepErr
 		}
 		// Keep decision stage controls for final provider adaptation without
 		// re-inserting the semantic system prompt onto the synthesis request.
@@ -483,10 +503,9 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 		reqCtx.SemanticRequest.Stream = true
 		response := r.buildProviderDispatchResponse(dispatch, reqCtx)
 		if response.GetImmediateResponse() != nil {
-			return response, synthesisTextBytes, nil
+			return response, nil
 		}
-		finalized, finErr := r.finalizeProviderDispatchResponse(dispatch, response, reqCtx)
-		return finalized, synthesisTextBytes, finErr
+		return r.finalizeProviderDispatchResponse(dispatch, response, reqCtx)
 	}
 
 	// Legacy Looper.Endpoint-only test fixtures have no VLLMEndpoints; still
@@ -518,7 +537,7 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	}
 	if r.CredentialResolver != nil {
 		if credErr := r.appendProviderCredential(state, dispatch.effectiveBackendModel(), "", reqCtx); credErr != nil {
-			return credErr, synthesisTextBytes, nil
+			return credErr, nil
 		}
 	}
 	appendRoutingHeaders(&state.setHeaders, dispatch.effectiveBackendModel())
@@ -526,16 +545,16 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	r.applyDecisionHeaderMutations(state, reqCtx)
 
 	if maskErr := r.applyMaskingBeforeDispatch(reqCtx); maskErr != nil {
-		return nil, 0, maskErr
+		return nil, maskErr
 	}
 	prepared, err := r.materializePreparedProviderRequest(dispatch, reqCtx)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	appendContentLengthHeader(&state.setHeaders, prepared.byteLength())
 	response := buildRequestBodyContinueResponse(state, nil, r.shouldClearRouteCache())
 	bindPreparedDispatchArtifact(response.GetRequestBody().GetResponse(), reqCtx, prepared)
-	return response, synthesisTextBytes, nil
+	return response, nil
 }
 
 func (r *OpenAIRouter) finalizeLooperBufferedResponse(
@@ -707,6 +726,7 @@ func (r *OpenAIRouter) buildLooperRequest(
 		"streaming":        streaming,
 		"response_api":     isResponseAPIRequest(reqCtx),
 	})
+	reqCtx.routeOutputLimit = request.Sampling.MaxOutputTokens == nil
 	if _, err := r.applyDispatchRequestParams(request, reqCtx); err != nil {
 		return nil, r.createErrorResponse(400, "Invalid request parameter policy")
 	}
@@ -719,11 +739,40 @@ func (r *OpenAIRouter) buildLooperRequest(
 			"Looper cannot represent the request semantics", "looper_reasoning_continuity_unsupported",
 		)
 	}
+	// The hops are Chat calls, so signed thinking is accepted or refused as a
+	// single Chat model's is: without the signature once the operator accepts
+	// that loss, and otherwise refused with the client's own field. The hops
+	// are built from openai-go parameters, which leave out the thinking text
+	// as well, so the warning reports both as dropped.
+	unsigned, signatureDiagnostics, err := r.projectReasoningSignatures(reqCtx, *request, llmprotocol.OpenAIChatV1)
+	for i := range signatureDiagnostics {
+		signatureDiagnostics[i].Action = llmprotocol.DiagnosticDropped
+		signatureDiagnostics[i].Reason = looperReasoningSignatureDropped
+	}
+	if err != nil {
+		var protocolError *llmprotocol.ProtocolError
+		if errors.As(err, &protocolError) {
+			reqCtx.ImmediateProtocolError = protocolError
+			return nil, r.recordLooperFailure(reqCtx, request.Model, decision, 400, protocolError.Message, protocolError.Code)
+		}
+		return nil, r.recordLooperFailure(
+			reqCtx, request.Model, decision, 400,
+			"Looper cannot represent the request semantics", "looper_request_unsupported",
+		)
+	}
+	chat, chatDiagnostics, err := r.looperChatRequest(unsigned)
+	if err != nil {
+		return nil, r.recordLooperFailure(
+			reqCtx, request.Model, decision, 400,
+			"Looper cannot represent the request semantics", "looper_request_unsupported",
+		)
+	}
 	engine, err := r.protocolEngine(reqCtx)
 	if err == nil {
 		var encoded protocolcodec.RequestResult
-		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, *request, llmprotocol.Envelope{})
+		encoded, err = engine.EncodeRequest(llmprotocol.OpenAIChatV1, chat, llmprotocol.Envelope{})
 		if err == nil {
+			appendRequestProjectionDiagnostics(reqCtx, slices.Concat(signatureDiagnostics, chatDiagnostics))
 			// Chat drops a Responses blob the client replayed; the reply says so.
 			reqCtx.ProtocolDiagnostics = append(reqCtx.ProtocolDiagnostics, encoded.Diagnostics...)
 			var openAIRequest *openai.ChatCompletionNewParams
@@ -765,6 +814,25 @@ func (r *OpenAIRouter) buildLooperRequest(
 		"Looper cannot represent the request semantics", "looper_request_unsupported",
 	)
 }
+
+// looperChatRequest is a Messages client's request as the Chat request that a Looper's
+// hops are made of, translated as for a single Chat model. Thinking turned off is the
+// effort none there, which each hop's model then gets in its own words.
+func (r *OpenAIRouter) looperChatRequest(request llmprotocol.Request) (llmprotocol.Request, llmprotocol.Diagnostics, error) {
+	if thinkingIsOff(&request) {
+		request.ReasoningMode, request.ReasoningEffort = "", "none"
+	}
+	request, diagnostics, err := r.projectAnthropicRequestForBackendWithDiagnostics(request, "", llmprotocol.OpenAIChatV1)
+	if err != nil {
+		return request, nil, err
+	}
+	request, _ = r.projectReasoningDisplay(request, "", llmprotocol.OpenAIChatV1, false)
+	return request, diagnostics, nil
+}
+
+// looperReasoningSignatureDropped is the reason x-vsr-warnings gives when a
+// Looper run leaves out signed thinking its hops cannot carry.
+const looperReasoningSignatureDropped = "Looper calls cannot carry reasoning; the thinking text and its signature are left out"
 
 // carriesReasoningContinuity reports whether a request history or a reply holds
 // typed reasoning continuity blocks. Internal Looper calls are built from
@@ -863,6 +931,7 @@ func looperResponseUsageMetrics(usage looper.TokenUsage) responseUsageMetrics {
 		cachedPromptTokensReported: usage.CachedInputTokens > 0,
 		cacheWriteTokens:           int(usage.CacheWriteTokens),
 		cacheWriteTokensReported:   usage.CacheWriteTokens > 0,
+		cacheCountsAggregated:      true,
 		completionTokens:           int(usage.CompletionTokens),
 		completionTokensReported:   true,
 		totalTokens:                int(usage.TotalTokens),
