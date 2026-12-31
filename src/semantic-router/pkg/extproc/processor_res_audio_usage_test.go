@@ -35,7 +35,10 @@ func TestChatAudioUsageSurvivesPassedAndNotedReplies(t *testing.T) {
 						require.Contains(t, gjson.Get(body, "choices.0.message.content").String(), responseGuardNote)
 						require.NotEqual(t, usageBody, body)
 					} else {
-						require.Equal(t, usageBody, strings.TrimSpace(body))
+						// A passed reply must preserve its original JSON bytes, not only its decoded value.
+						if got := strings.TrimSpace(body); got != usageBody {
+							t.Fatalf("passed response was rewritten: got %q, want %q", got, usageBody)
+						}
 					}
 				})
 			}
