@@ -177,14 +177,33 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
             "recipes/routing/software-engineering/recipe.yaml",
             "config/catalog/resources/new-model.yaml",
             "src/model-runtime/vllm_srun/registry/tables/decision3.py",
+            "src/model-runtime/vllm_srun/families/decision3/family.py",
+            "src/model-runtime/vllm_srun/placement.py",
         ):
             with self.subTest(path=path):
                 plan = make_plan([fact, path], source_sha="a" * 40)
                 self.assertIn("recipe-conformance", plan["expected_verification_ids"])
-        plan = make_plan([fact], source_sha="a" * 40)
-        self.assertNotIn("recipe-conformance", plan["expected_verification_ids"])
-        self.assertIn("quality", plan["expected_verification_ids"])
-        self.assertEqual(plan["images"], [])
+        # Recorded GPU answers and kernel choices come with such facts.
+        recorded = "src/model-runtime/vllm_srun/registry/golden_answers_decision3.json"
+        for paths in ([fact], [fact, recorded]):
+            with self.subTest(paths=paths):
+                plan = make_plan(paths, source_sha="a" * 40)
+                self.assertNotIn(
+                    "recipe-conformance", plan["expected_verification_ids"]
+                )
+
+    def test_a_change_that_starts_no_preview_still_checks_the_recipes(self) -> None:
+        for path in (
+            "recipes/decision-models/vllm-sr/d3-mini.yaml",
+            "recipes/harnesses/codex.yaml",
+        ):
+            with self.subTest(path=path):
+                plan = make_plan([path], source_sha="a" * 40)
+                self.assertIn("recipes-site", plan["expected_verification_ids"])
+                self.assertEqual(plan["images"], [])
+        self.assertIn(
+            ["make", "recipes-check"], commands("recipes-site-test", Path("reports"))
+        )
 
     def test_recipe_tools_and_schema_contracts_select_the_single_unit_owner(
         self,
