@@ -870,10 +870,10 @@ class Masks:
     the form SDPA turns the eager boolean mask into: BF16 (the autocast query
     dtype), 0 where allowed and -inf elsewhere, its rows padded to a multiple of
     ``MASK_ALIGN`` so the memory-efficient kernel needs no re-padding.
-    """
 
-    def __init__(self) -> None:
-        self.causal: dict[tuple[int, Any], torch.Tensor] = {}
+    No mask is kept for the next forward: a [T, T] mask per length can fill the
+    device, and one that a captured graph reads could never be freed.
+    """
 
     def build(
         self, attention_mask: torch.Tensor, padded: bool
@@ -881,12 +881,9 @@ class Masks:
         if not padded:
             return {"full": None, "linear": None}
         length = attention_mask.shape[1]
-        key = (length, attention_mask.device)
-        causal = self.causal.get(key)
-        if causal is None:
-            causal = self.causal[key] = torch.ones(
-                length, length, dtype=torch.bool, device=attention_mask.device
-            ).tril()
+        causal = torch.ones(
+            length, length, dtype=torch.bool, device=attention_mask.device
+        ).tril()
         allowed = causal[None, None] & attention_mask.bool()[:, None, None, :]
         stride = -(-length // MASK_ALIGN) * MASK_ALIGN
         additive = torch.zeros(
@@ -915,7 +912,6 @@ class NoncausalMasks(Masks):
     """
 
     def __init__(self, unmasked_above: int | None = None):
-        super().__init__()
         self.unmasked_above = unmasked_above
 
     def build(
@@ -1117,6 +1113,15 @@ class Graphs:
         self.stats["replays"] += 1
         output: _Out = entry["output"]
         return output
+
+    def admits(self, key: Hashable, tokens: int) -> bool:
+        """Whether ``run`` replays ``key`` or may still capture it: not failed, small enough, room left."""
+        return key in self.graphs or (
+            key not in self.failed
+            and tokens <= self.max_tokens
+            and len(self.graphs) < self.max_graphs
+            and not self.stats["full"]
+        )
 
     def eager(
         self, input_ids: torch.Tensor, attention_mask: torch.Tensor, padded: bool

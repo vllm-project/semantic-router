@@ -35,9 +35,7 @@ type requestSignalSnapshot struct {
 	Metadata      map[string]string
 
 	ContextTokenFloor      int
-	ContextTextBytes       int
 	ContextEquivalentBytes int
-	ContextHasNonText      bool
 	ContextReserveTokens   int
 
 	HasDeveloperMessage       bool

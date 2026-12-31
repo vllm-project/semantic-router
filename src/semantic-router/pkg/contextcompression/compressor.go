@@ -447,28 +447,12 @@ func compressJSON(
 	originalTokens int,
 	targetTokens int,
 ) (Result, bool) {
-	decoder := json.NewDecoder(strings.NewReader(content))
-	decoder.UseNumber()
-	var value interface{}
-	if err := decoder.Decode(&value); err != nil {
+	value, ok := decodeJSONContainer(content)
+	if !ok {
 		return Result{}, false
 	}
-	var trailing interface{}
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return Result{}, false
-	}
-	switch value.(type) {
-	case map[string]interface{}, []interface{}:
-	default:
-		return Result{}, false
-	}
-
-	skeletonBytes, err := json.Marshal(stripJSONStringLeaves(value))
-	if err != nil {
-		return Result{}, false
-	}
-	skeletonTokens := estimateTokens(string(skeletonBytes))
-	if skeletonTokens >= targetTokens {
+	skeletonTokens, ok := jsonSkeletonTokens(value)
+	if !ok || skeletonTokens >= targetTokens {
 		return Result{}, false
 	}
 	totalStringTokens := countJSONStringTokens(value)
@@ -499,6 +483,35 @@ func compressJSON(
 		available = max(1, int(float64(available)*float64(targetTokens)/float64(max(1, compressedTokens))))
 	}
 	return Result{}, false
+}
+
+func decodeJSONContainer(content string) (interface{}, bool) {
+	decoder := json.NewDecoder(strings.NewReader(content))
+	decoder.UseNumber()
+	var value interface{}
+	if err := decoder.Decode(&value); err != nil {
+		return nil, false
+	}
+	var trailing interface{}
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, false
+	}
+	switch value.(type) {
+	case map[string]interface{}, []interface{}:
+		return value, true
+	default:
+		return nil, false
+	}
+}
+
+// jsonSkeletonTokens estimates a JSON value with its string leaves emptied:
+// the smallest size string-leaf compression can reach.
+func jsonSkeletonTokens(value interface{}) (int, bool) {
+	skeletonBytes, err := json.Marshal(stripJSONStringLeaves(value))
+	if err != nil {
+		return 0, false
+	}
+	return estimateTokens(string(skeletonBytes)), true
 }
 
 func stripJSONStringLeaves(value interface{}) interface{} {
