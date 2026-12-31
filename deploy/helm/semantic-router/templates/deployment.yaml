@@ -95,6 +95,10 @@
 {{- end }}
 {{- if .Release.IsUpgrade -}}
 {{- $installed := lookup "apps/v1" "Deployment" (include "semantic-router.namespace" .) (include "semantic-router.fullname" .) -}}
+{{- include "semantic-router.guardClaimHandoff" (dict "root" . "installed" $installed "storage" .Values.persistence "setting" "persistence" "suffix" "-models") -}}
+{{- if not $customDataMount -}}
+{{- include "semantic-router.guardClaimHandoff" (dict "root" . "installed" $installed "storage" .Values.data.persistence "setting" "data.persistence" "suffix" "-data") -}}
+{{- end -}}
 {{- if and $installed (ne (dig "spec" "selector" "matchLabels" "app.kubernetes.io/component" "" $installed) "router") -}}
 {{- fail (printf "Router Deployment %s has the legacy immutable selector; follow the Router selector migration in the chart README before upgrading" (include "semantic-router.fullname" .)) -}}
 {{- end -}}

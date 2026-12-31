@@ -131,7 +131,7 @@ the locked chart dependencies.
 | data.persistence.accessMode | string | `"ReadWriteOnce"` | Access mode. Several Router replicas share the data directory only through ReadWriteMany. |
 | data.persistence.annotations | object | `{}` | Annotations for the PVC |
 | data.persistence.enabled | bool | `false` | Keep the Router's data directory, `/var/lib/vsr`, on a PersistentVolumeClaim so it survives Pod replacement. Off, it is an emptyDir that a new Pod starts empty. |
-| data.persistence.existingClaim | string | `""` | Existing claim name (if provided, will use existing PVC instead of creating new one) |
+| data.persistence.existingClaim | string | `""` | Independent PVC to mount in place of the chart-managed `<fullname>-data` claim. Leave empty to keep the managed claim on upgrade. |
 | data.persistence.size | string | `"10Gi"` | Storage size of the data directory |
 | data.persistence.storageClassName | string | `""` | Storage class name. Leave empty for the cluster default; use "-" to render storageClassName: "". |
 | config.listeners[0].address | string | `"0.0.0.0"` |  |
@@ -270,7 +270,7 @@ the locked chart dependencies.
 | persistence.accessMode | string | `"ReadWriteOnce"` | Model PVC access mode. Set to auto to detect the mode of an existing claim. For chart-created claims, auto uses ReadWriteOnce. |
 | persistence.annotations | object | `{}` | Annotations for PVC |
 | persistence.enabled | bool | `true` | Enable persistent volume |
-| persistence.existingClaim | string | `""` | Existing claim name (if provided, will use existing PVC instead of creating new one) |
+| persistence.existingClaim | string | `""` | Independent PVC to mount in place of the chart-managed `<fullname>-models` claim. Leave empty to keep the managed claim on upgrade. |
 | persistence.size | string | `"10Gi"` | Storage size of the model volume. The runtime downloads the router's models here on first start; Vela Omni Mini alone takes 4.3 GB. |
 | persistence.storageClassName | string | `"standard"` | Storage class name. Leave empty for the cluster default; use "-" to render storageClassName: "". |
 | podAnnotations | object | `{}` |  |

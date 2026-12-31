@@ -600,3 +600,84 @@ class ModelClaimCustomMountTest(unittest.TestCase):
                         str(config),
                     )
                     self.assertEqual(rendered_claims(values, *args), expected)
+
+
+class RouterClaimHandoffTest(unittest.TestCase):
+    OWNER = {
+        "meta.helm.sh/release-name": RELEASE,
+        "meta.helm.sh/release-namespace": "default",
+    }
+
+    def test_rejects_the_releases_own_claim_even_after_a_rename(self) -> None:
+        for setting, claim in (
+            ("persistence", MANAGED_CLAIM),
+            ("data.persistence", f"{RELEASE}-semantic-router-data"),
+        ):
+            storage = {"enabled": True, "existingClaim": claim}
+            values = {"persistence": storage}
+            if setting == "data.persistence":
+                values = {"data": values}
+            with (
+                TemporaryDirectory() as directory,
+                lookup_kubeconfig(
+                    Path(directory),
+                    "ReadWriteOnce",
+                    claim_name=claim,
+                    claim_annotations=self.OWNER,
+                ) as config,
+            ):
+                args = ("--dry-run=server", "--kubeconfig", str(config))
+                for overrides in ({}, {"fullnameOverride": "renamed"}):
+                    with self.subTest(setting=setting, overrides=overrides):
+                        with self.assertRaisesRegex(
+                            AssertionError,
+                            f'{setting}.existingClaim points to PVC "{claim}", which this Helm release manages',
+                        ):
+                            render_spec({**values, **overrides}, *args)
+
+                if setting == "data.persistence":
+                    # An extra mount replaces the entire chart data volume.
+                    custom = {
+                        **values,
+                        "extraVolumes": [{"name": "custom-data", "emptyDir": {}}],
+                        "extraVolumeMounts": [
+                            {"name": "custom-data", "mountPath": "/var/lib/vsr"}
+                        ],
+                    }
+                    volumes = render_spec(custom, *args)["template"]["spec"]["volumes"]
+                    self.assertNotIn("router-data", [v["name"] for v in volumes])
+
+    def test_compares_both_owner_annotations_in_the_workload_namespace(self) -> None:
+        values = {
+            "global": {"namespace": "team-east"},
+            "persistence": {"existingClaim": MANAGED_CLAIM},
+        }
+        for owner in (
+            self.OWNER,
+            {},
+            {**self.OWNER, "meta.helm.sh/release-name": "other"},
+            {**self.OWNER, "meta.helm.sh/release-namespace": "team-east"},
+        ):
+            with (
+                self.subTest(owner=owner),
+                TemporaryDirectory() as directory,
+                lookup_kubeconfig(
+                    Path(directory),
+                    "ReadWriteOnce",
+                    claim_name=MANAGED_CLAIM,
+                    claim_annotations=owner,
+                    claim_namespace="team-east",
+                ) as config,
+            ):
+                args = ("--dry-run=server", "--kubeconfig", str(config))
+                if owner == self.OWNER:
+                    with self.assertRaisesRegex(
+                        AssertionError, "this Helm release manages"
+                    ):
+                        render_spec(values, *args)
+                else:
+                    volumes = render_spec(values, *args)["template"]["spec"]["volumes"]
+                    models = next(v for v in volumes if v["name"] == "models-volume")
+                    self.assertEqual(
+                        models["persistentVolumeClaim"]["claimName"], MANAGED_CLAIM
+                    )
