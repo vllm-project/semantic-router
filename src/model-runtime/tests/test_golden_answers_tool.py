@@ -387,6 +387,28 @@ def test_d3_cpu_diagnostics_precede_each_weight_read(
         runtime.stop()
 
 
+@pytest.mark.parametrize("free_gib,kept", [(1.9, True), (64, False)])
+def test_d3_cpu_log_distinguishes_weight_storage_for_fp32(
+    d3_package, monkeypatch, caplog, free_gib, kept
+):
+    monkeypatch.setattr("vllm_srun.accel.cpu.native_bf16", lambda: False)
+    monkeypatch.setattr(
+        "vllm_srun.accel.cpu.host_free_bytes", lambda total: int(free_gib * (1 << 30))
+    )
+    caplog.set_level(logging.INFO, logger="vllm_srun")
+    config = ModelConfig(name="primary", model=str(d3_package), device="cpu")
+    runtime = Runtime(ServeConfig(models=(config,)))
+    try:
+        runtime.load()
+        receipt = runtime.lookup(None).model.engine_model.receipt()
+        assert ("linear_weights" in receipt) == kept
+        (line,) = (msg for msg in caplog.messages if "CPU load primary " in msg)
+        assert "resolved=float32" in line
+        assert f"kept_bf16={kept}" in line.split()
+    finally:
+        runtime.stop()
+
+
 def test_diagnostic_key_failure_does_not_block_cpu_startup(
     d3_package, monkeypatch, caplog
 ):

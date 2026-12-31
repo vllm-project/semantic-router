@@ -500,13 +500,14 @@ class ServedModel:
         free = device.free_memory
         log.info(
             "CPU load %s requested=%s resolved=%s native_bf16=%s cpu_key=%s "
-            "reason=%s estimated_gib=%.1f free_gib=%s",
+            "reason=%s kept_bf16=%s estimated_gib=%.1f free_gib=%s",
             self.label,
             self.args.dtype,
             self.precision,
             device.bf16,
             cpu_key,
             reason,
+            placement.keeps_stored,
             placement.estimated_bytes / (1 << 30),
             f"{free / (1 << 30):.1f}" if free is not None else "unknown",
         )
