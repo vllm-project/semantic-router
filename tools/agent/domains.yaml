@@ -669,9 +669,7 @@ domains:
     verifications: [recipe-conformance]
 
   # The recipes tree: routing recipes, recommendation styles, decision models
-  # and harnesses. recipes/tools composes them with the model catalog's cards,
-  # and the routing recipes' probes are what recipe conformance runs
-  # (make recipes-bundles).
+  # and harnesses. The checks compose every recipe.
   recipes:
     owner: router-core
     paths:
@@ -679,6 +677,25 @@ domains:
       - config/catalog/resources/**
       - tools/make/recipes.mk
     checks: [make recipes-check, make recipes-validate]
+    verifications: [quality]
+
+  # What recipe conformance's live previews read (make recipes-bundles): the
+  # routing recipes with their probes, the packs, the taxonomy, the composer and
+  # the model catalog's cards. Of a decision model the bundles hold only its
+  # model_id, which the routing recipes name, and nothing of the harnesses or
+  # the site (recipes/tools/bundles_test.py). A new kind of file under recipes/
+  # belongs here unless test_recipe_conformance_workflow.py lists it.
+  recipe-bundles:
+    owner: router-core
+    paths:
+      - recipes/routing/**
+      - recipes/packs/**
+      - recipes/taxonomy.yaml
+      - recipes/tools/build.py
+      - recipes/tools/compose.py
+      - config/catalog/resources/**
+      - tools/make/recipes.mk
+    checks: [make recipes-check]
     verify: [make recipes-bundles recipe-conformance-live-cpu-all]
     verifications: [recipe-conformance]
 
