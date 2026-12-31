@@ -42,7 +42,8 @@ const (
 // every message role, structured message content, assistant tool calls, tool
 // results, and top-level tool/function schemas. Image payload bytes are
 // excluded and represented by ImageCount and ImageTokens, each image's
-// estimate from its size or the image-token reserve.
+// estimate from its size or the image-token reserve, and those of an inline
+// file by FileTokens (llmprotocol.InlineFileTokens).
 //
 // TokenFloor is a conservative routing floor. EquivalentBytes is its
 // content-free byte equivalent for bounded diagnostics and bookkeeping; it is
@@ -52,12 +53,13 @@ const (
 // The admission formula is:
 //
 //	ceil(TextBytes / 4) + StructuredBytes + ImageTokens +
-//	FramingTokens + OutputTokenReserve
+//	FileTokens + FramingTokens + OutputTokenReserve
 type RequestContextEstimate struct {
 	TextBytes           int
 	StructuredBytes     int
 	ImageCount          int
 	ImageTokens         int
+	FileTokens          int
 	MessageCount        int
 	ToolCallCount       int
 	ToolDefinitionCount int
@@ -68,8 +70,9 @@ type RequestContextEstimate struct {
 	EquivalentBytes     int
 	// ReserveTokens is the part of TokenFloor that is conservative reserve
 	// rather than a prose-rate count, defined as in llmprotocol.InputEstimate:
-	// structured bytes beyond the text rate, image reserves, and audio, video
-	// and file payloads. A refusal rests on TokenFloor less ReserveTokens.
+	// structured bytes beyond the text rate, image and file estimates, and
+	// audio and video payloads. A refusal rests on TokenFloor less
+	// ReserveTokens.
 	ReserveTokens int
 }
 
@@ -78,6 +81,7 @@ type requestContextAccumulator struct {
 	structuredBytes     int
 	imageCount          int
 	imageTokens         int
+	fileTokens          int
 	messageCount        int
 	toolCallCount       int
 	toolDefinitionCount int
@@ -486,10 +490,15 @@ func (estimate *requestContextAccumulator) addStructuredJSON(value gjson.Result)
 	estimate.addStructuredBytes(len(raw))
 }
 
-// addPart counts a content part that is neither text nor an image. Audio,
-// video and file payloads are media: their bytes count as structured data,
-// and all of them as reserve.
+// addPart counts a content part that is neither text nor an image. An inline
+// file has an estimate of its own. Audio, video and other files are media too:
+// their bytes count as structured data, and all of them as reserve.
 func (estimate *requestContextAccumulator) addPart(part gjson.Result) {
+	if tokens, inline := requestContextFileTokens(part); inline {
+		estimate.hasNonText = true
+		estimate.fileTokens = saturatingAddContextEstimate(estimate.fileTokens, tokens)
+		return
+	}
 	before := estimate.structuredBytes
 	estimate.addStructuredJSON(part)
 	if part.IsObject() && isContextMediaType(part) {
@@ -547,6 +556,31 @@ func requestContextImageTokens(part gjson.Result) int {
 	return RequestContextImageTokenBudget
 }
 
+// requestContextFileTokens estimates a part that is an inline file: an
+// Anthropic base64 document, or a Chat or Responses part with file_data. It
+// reports false for any other part.
+func requestContextFileTokens(part gjson.Result) (int, bool) {
+	path := ""
+	switch strings.ToLower(strings.TrimSpace(part.Get("type").String())) {
+	case "document":
+		if strings.EqualFold(part.Get("source.type").String(), "base64") {
+			path = "source.data"
+		}
+	case "file":
+		path = "file.file_data"
+	case "input_file":
+		path = "file_data"
+	}
+	if path == "" || part.Get(path).String() == "" {
+		return 0, false
+	}
+	data := part.Get(path).String()
+	if _, inline, isURL := strings.Cut(data, ";base64,"); isURL {
+		data = inline
+	}
+	return llmprotocol.InlineFileTokens(data), true
+}
+
 func (estimate requestContextAccumulator) result() RequestContextEstimate {
 	textTokens := ceilContextEstimateDivision(
 		estimate.textBytes,
@@ -558,6 +592,7 @@ func (estimate requestContextAccumulator) result() RequestContextEstimate {
 	)
 	tokenFloor := saturatingAddContextEstimate(textTokens, structuredTokens)
 	tokenFloor = saturatingAddContextEstimate(tokenFloor, estimate.imageTokens)
+	tokenFloor = saturatingAddContextEstimate(tokenFloor, estimate.fileTokens)
 	tokenFloor = saturatingAddContextEstimate(tokenFloor, estimate.framingTokens)
 	tokenFloor = saturatingAddContextEstimate(tokenFloor, estimate.outputTokenReserve)
 	withoutReserves := saturatingAddContextEstimate(textTokens, ceilContextEstimateDivision(
@@ -571,6 +606,7 @@ func (estimate requestContextAccumulator) result() RequestContextEstimate {
 		StructuredBytes:     estimate.structuredBytes,
 		ImageCount:          estimate.imageCount,
 		ImageTokens:         estimate.imageTokens,
+		FileTokens:          estimate.fileTokens,
 		MessageCount:        estimate.messageCount,
 		ToolCallCount:       estimate.toolCallCount,
 		ToolDefinitionCount: estimate.toolDefinitionCount,

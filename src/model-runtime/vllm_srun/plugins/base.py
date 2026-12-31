@@ -457,7 +457,9 @@ class EngineOptions:
     can tell): threads an engine leaves spinning after a run slow another
     engine's next forward on those cores. ``batch_invariant`` runs each kernel
     slot's ``invariant`` variant where the device registers one
-    (``KernelSet.use_invariant``).
+    (``KernelSet.use_invariant``). ``keep_stored`` keeps a decoder's Linear
+    weights in the BF16 they are stored in on a CPU that computes FP32
+    (``accel.widened_linear``).
     """
 
     graphs: bool = True
@@ -469,6 +471,7 @@ class EngineOptions:
     cpu_neighbors: frozenset[str] = frozenset()
     split: Split | None = None
     batch_invariant: bool = False
+    keep_stored: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -1172,6 +1175,9 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     batch_invariant: bool = False
     packs_rows: bool = False
     packs_merged_rows: bool = False
+    # Opt selected online jobs into their released, padded forwards. The
+    # scheduler checks serving limits before running any part of such a job.
+    strict_batches: Callable[[list[ItemT]], bool] | None = None
     # Planning can run a forward (a family that generates text while it plans).
     plans_run_forwards: bool = False
 
@@ -1417,6 +1423,8 @@ class Job:
     group: int | None = None
     reference: bool = False
     alone: bool = False
+    # Unlike a golden reference, a strict online job must fit all serving limits.
+    strict: bool = False
 
 
 @dataclass

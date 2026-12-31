@@ -1,9 +1,11 @@
 package extproc
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -95,8 +97,9 @@ func replacing(t *testing.T, old, with string) func(string) string {
 }
 
 // answerWithACall has every model answer with one tool call and its reasoning
-// as its provider sends them: a Claude's thinking signed, a Chat model's state
-// in an id clients cannot keep, a GPT's reasoning encrypted.
+// as its provider sends them: a Claude's thinking signed, chat-a's state in an
+// id clients cannot keep, a GPT's reasoning encrypted. A streamed answer is the
+// call alone.
 func answerWithACall() func(http.ResponseWriter, *http.Request, map[string]any) bool {
 	var replies atomic.Int64
 	return func(w http.ResponseWriter, r *http.Request, body map[string]any) bool {
@@ -121,17 +124,60 @@ func answerWithACall() func(http.ResponseWriter, *http.Request, map[string]any) 
 			}
 			reply["usage"] = map[string]any{"input_tokens": 200, "output_tokens": 20, "total_tokens": 220}
 		default:
+			id := signedCallID(model, int(n))
+			if model == "chat-b" {
+				id = fmt.Sprintf("call_%s_%d", model, n)
+			}
 			reply["id"], reply["object"], reply["created"] = fmt.Sprintf("chatcmpl-%d", n), "chat.completion", 1
 			reply["choices"] = []any{map[string]any{"index": 0, "finish_reason": "tool_calls", "message": map[string]any{
 				"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{
-					"id": signedCallID(model, int(n)), "type": "function", "function": map[string]any{"name": "read", "arguments": `{"path":"a.go"}`},
+					"id": id, "type": "function", "function": map[string]any{"name": "read", "arguments": `{"path":"a.go"}`},
 				}},
 			}}}
 			reply["usage"] = map[string]any{"prompt_tokens": 200, "completion_tokens": 20, "total_tokens": 220}
 		}
+		if body["stream"] == true {
+			streamACall(w, r, model, reply)
+			return true
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(reply)
 		return true
+	}
+}
+
+// streamACall streams a reply that answerWithACall made.
+func streamACall(w http.ResponseWriter, r *http.Request, model string, reply map[string]any) {
+	last := func(items any) map[string]any { list := items.([]any); return list[len(list)-1].(map[string]any) }
+	switch {
+	case reply["content"] != nil:
+		writeMessagesStream(w, reply)
+	case reply["output"] != nil:
+		w.Header().Set("Content-Type", "text/event-stream")
+		reasoning, call := reply["output"].([]any)[0], last(reply["output"])
+		for sequence, event := range []map[string]any{
+			{"type": "response.created", "response": map[string]any{"id": reply["id"], "object": "response", "created_at": 1, "model": model, "status": "in_progress", "output": []any{}}},
+			{"type": "response.output_item.added", "output_index": 0, "item": reasoning},
+			{"type": "response.output_item.done", "output_index": 0, "item": reasoning},
+			{"type": "response.output_item.added", "output_index": 1, "item": map[string]any{
+				"type": "function_call", "id": call["id"], "call_id": call["call_id"], "name": "read", "arguments": "", "status": "in_progress",
+			}},
+			{"type": "response.function_call_arguments.delta", "output_index": 1, "item_id": call["id"], "delta": call["arguments"]},
+			{"type": "response.function_call_arguments.done", "output_index": 1, "item_id": call["id"], "arguments": call["arguments"]},
+			{"type": "response.output_item.done", "output_index": 1, "item": call},
+			{"type": "response.completed", "response": map[string]any{
+				"id": reply["id"], "object": "response", "created_at": 1, "model": model, "status": "completed", "output": reply["output"], "usage": reply["usage"],
+			}},
+		} {
+			event["sequence_number"] = sequence
+			data, _ := json.Marshal(event)
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], data)
+		}
+	default:
+		call := last(last(reply["choices"])["message"].(map[string]any)["tool_calls"])
+		call["index"] = 0
+		delta, _ := json.Marshal(map[string]any{"tool_calls": []any{call}})
+		writeChatStream(w, r, model, chatStreamDelta{delta: string(delta)})
 	}
 }
 
@@ -146,9 +192,14 @@ func signedCallID(model string, n int) string {
 type loopAgent struct {
 	h         *servedModelHarness
 	client    llmprotocol.WireFormat
-	session   string
-	maxTokens int
+	session   string                // none when empty
+	extra     []routing.HeaderField // headers it sends beside its session's
+	stream    bool
+	stores    bool   // as OpenAI does for a client that says nothing of store
+	model     string // "vllm-sr/auto" when empty
+	maxTokens int    // 0 sends no output limit, which only Messages requires
 	history   []any
+	reply     int      // where the last reply starts in the history
 	calls     []string // the ids of the last reply's tool calls
 }
 
@@ -169,37 +220,74 @@ func newLoopAgent(t *testing.T, client llmprotocol.WireFormat, edits ...func(str
 // takes it.
 func (agent *loopAgent) request(t *testing.T) (string, string) {
 	t.Helper()
-	path, body, schema := "", map[string]any{"model": "vllm-sr/auto"}, map[string]any{"type": "object"}
+	path, body, schema := "", map[string]any{"model": cmp.Or(agent.model, "vllm-sr/auto")}, map[string]any{"type": "object"}
 	switch agent.client {
 	case llmprotocol.AnthropicMessagesV1:
 		path, body["max_tokens"], body["messages"] = "/v1/messages", agent.maxTokens, agent.history
 		body["tools"] = []any{map[string]any{"name": "read", "input_schema": schema}}
 	case llmprotocol.OpenAIResponsesV1:
 		path, body["max_output_tokens"], body["input"] = "/v1/responses", agent.maxTokens, agent.history
-		body["store"], body["include"] = false, []string{"reasoning.encrypted_content"}
+		if body["include"] = []string{"reasoning.encrypted_content"}; !agent.stores {
+			body["store"] = false
+		}
 		body["tools"] = []any{map[string]any{"type": "function", "name": "read", "parameters": schema}}
 	default:
 		path, body["max_completion_tokens"], body["messages"] = "/v1/chat/completions", agent.maxTokens, agent.history
 		body["tools"] = []any{map[string]any{"type": "function", "function": map[string]any{"name": "read", "parameters": schema}}}
+	}
+	if agent.maxTokens == 0 {
+		delete(body, "max_output_tokens")
+		delete(body, "max_completion_tokens")
+	}
+	if agent.stream {
+		body["stream"] = true
 	}
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
 	return path, string(raw)
 }
 
-func (agent *loopAgent) header() routing.HeaderField {
-	return routing.HeaderField{Name: "x-vsr-session-id", Value: agent.session}
+func (agent *loopAgent) headers() []routing.HeaderField {
+	if agent.session == "" {
+		return agent.extra
+	}
+	return append([]routing.HeaderField{{Name: "x-vsr-session-id", Value: agent.session}}, agent.extra...)
+}
+
+// beside is another conversation of the agent's session.
+func (agent *loopAgent) beside() *loopAgent {
+	return &loopAgent{h: agent.h, client: agent.client, session: agent.session, stream: agent.stream, maxTokens: agent.maxTokens}
 }
 
 // send sends the history and keeps the reply in it.
 func (agent *loopAgent) send(t *testing.T) servedCall {
 	t.Helper()
 	path, body := agent.request(t)
-	call := agent.h.send(t, path, body, agent.header())
-	if call.status == http.StatusOK {
+	call := agent.h.send(t, path, body, agent.headers()...)
+	if call.status == http.StatusOK && agent.stream {
+		agent.keep(t, agent.unstreamed(t, call.body))
+	} else if call.status == http.StatusOK {
 		agent.keep(t, call.body)
 	}
 	return call
+}
+
+var streamedCallID = regexp.MustCompile(`"(?:id|call_id)":"((?:call|toolu)[^"]*)"`)
+
+// unstreamed is the buffered form of a streamed tool call, under the id the
+// client read in the stream.
+func (agent *loopAgent) unstreamed(t *testing.T, stream []byte) []byte {
+	t.Helper()
+	id := streamedCallID.FindSubmatch(stream)
+	require.NotNil(t, id, string(stream))
+	form := `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":%q,"type":"function","function":{"name":"read","arguments":"{}"}}]}}]}`
+	switch agent.client {
+	case llmprotocol.AnthropicMessagesV1:
+		form = `{"content":[{"type":"tool_use","id":%q,"name":"read","input":{}}]}`
+	case llmprotocol.OpenAIResponsesV1:
+		form = `{"output":[{"type":"function_call","id":"fc_1","call_id":%q,"name":"read","arguments":"{}","status":"completed"}]}`
+	}
+	return fmt.Appendf(nil, form, id[1])
 }
 
 // exchange sends the history and keeps nothing: the request may be refused
@@ -207,7 +295,7 @@ func (agent *loopAgent) send(t *testing.T) servedCall {
 func (agent *loopAgent) exchange(t *testing.T) servedCall {
 	t.Helper()
 	path, body := agent.request(t)
-	return agent.h.exchange(t, path, body, agent.header())
+	return agent.h.exchange(t, path, body, agent.headers()...)
 }
 
 func (agent *loopAgent) keep(t *testing.T, reply []byte) {
@@ -220,7 +308,7 @@ func (agent *loopAgent) keep(t *testing.T, reply []byte) {
 		} `json:"choices"`
 	}
 	require.NoError(t, json.Unmarshal(reply, &decoded), string(reply))
-	agent.calls = nil
+	agent.calls, agent.reply = nil, len(agent.history)
 	switch agent.client {
 	case llmprotocol.AnthropicMessagesV1:
 		for _, block := range decoded.Content {
@@ -259,6 +347,25 @@ func (agent *loopAgent) toolTurn(t *testing.T, output any) servedCall {
 	t.Helper()
 	agent.answer(output)
 	return agent.send(t)
+}
+
+// say adds text as a reply that ends the loop: the model called no tool.
+func (agent *loopAgent) say(text string) {
+	switch agent.client {
+	case llmprotocol.AnthropicMessagesV1:
+		agent.history = append(agent.history, map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}})
+	case llmprotocol.OpenAIResponsesV1:
+		agent.history = append(agent.history, map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": text}}})
+	default:
+		agent.history = append(agent.history, map[string]any{"role": "assistant", "content": text})
+	}
+}
+
+// shorten puts opening in place of everything before the last reply, as a
+// client that shortens its history itself does.
+func (agent *loopAgent) shorten(opening string) {
+	agent.history = append([]any{map[string]any{"role": "user", "content": opening}}, agent.history[agent.reply:]...)
+	agent.reply = 1
 }
 
 // answer adds output, text or content blocks, as the result of the last

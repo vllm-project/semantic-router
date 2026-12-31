@@ -345,6 +345,7 @@ type ArrayVal struct {
 
 // Program is the root AST node, representing a complete DSL file.
 type Program struct {
+	SessionNamespace      string
 	CandidateRequirements *config.CandidateRequirements
 	ModelBindings         map[string]config.ModelBinding
 	// RecipePlugins are ROUTING plugins: the plugins every decision of the
@@ -363,12 +364,19 @@ type Program struct {
 	TestBlocks           []*TestBlockDecl
 }
 
+// EntrypointTargetDecl is one weighted recipe target inside EntrypointDecl.
+type EntrypointTargetDecl struct {
+	Recipe string
+	Weight int
+}
+
 // EntrypointDecl is the DSL form of one request-facing recipe binding.
 // Default marks the entrypoint of the default recipe.
 type EntrypointDecl struct {
 	API         string
 	ModelNames  []string
 	Recipe      string
+	Targets     []EntrypointTargetDecl
 	Default     bool
 	ClientAuth  *config.EntrypointClientAuth
 	ReviewModel string

@@ -349,6 +349,9 @@ func mergeProgram(dst, src *Program) {
 	if src.CandidateRequirements != nil {
 		dst.CandidateRequirements = src.CandidateRequirements.Clone()
 	}
+	if src.SessionNamespace != "" {
+		dst.SessionNamespace = src.SessionNamespace
+	}
 	if src.Strategy != "" {
 		dst.Strategy = src.Strategy
 	}

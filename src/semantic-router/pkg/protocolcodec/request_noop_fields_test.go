@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -25,12 +26,20 @@ func TestNoOpRequestValuesAreDropped(t *testing.T) {
 		{"chat default tier", llmprotocol.OpenAIChatV1, `{"model":"m",` + chatMessages + `,"service_tier":"default"}`, []string{"service_tier"}},
 		{"chat text modalities", llmprotocol.OpenAIChatV1, `{"model":"m",` + chatMessages + `,"modalities":["text"]}`, []string{"modalities"}},
 		{"chat safety identifier", llmprotocol.OpenAIChatV1, `{"model":"m",` + chatMessages + `,"safety_identifier":"user-1234"}`, []string{"safety_identifier"}},
+		{"chat zero top logprobs", llmprotocol.OpenAIChatV1, `{"model":"m",` + chatMessages + `,"top_logprobs":0}`, []string{"top_logprobs"}},
 		{
 			"chat all three", llmprotocol.OpenAIChatV1,
 			`{"model":"m",` + chatMessages + `,"service_tier":"auto","modalities":["text"],"safety_identifier":"user-1234"}`,
 			[]string{"modalities", "safety_identifier", "service_tier"},
 		},
 		{"responses default tier", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hi","service_tier":"default"}`, []string{"service_tier"}},
+		{"responses background false", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hi","background":false}`, []string{"background"}},
+		{"responses zero top logprobs", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hi","top_logprobs":0}`, []string{"top_logprobs"}},
+		{
+			"responses background false and zero top logprobs", llmprotocol.OpenAIResponsesV1,
+			`{"model":"m","input":"hi","background":false,"top_logprobs":0}`,
+			[]string{"background", "top_logprobs"},
+		},
 		{
 			"responses tier and identifier", llmprotocol.OpenAIResponsesV1,
 			`{"model":"m","input":"hi","service_tier":"auto","safety_identifier":"user-1234"}`,
@@ -43,15 +52,19 @@ func TestNoOpRequestValuesAreDropped(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var dropped []string
+			// Only the identifier is something the provider would have used.
+			var reported, lost []string
 			for _, diagnostic := range diagnostics {
 				if diagnostic.Action != llmprotocol.DiagnosticDropped || diagnostic.Source != test.format || diagnostic.Reason == "" {
 					t.Fatalf("diagnostic = %+v", diagnostic)
 				}
-				dropped = append(dropped, diagnostic.Field)
+				reported = append(reported, diagnostic.Field)
 			}
-			if !reflect.DeepEqual(dropped, test.dropped) {
-				t.Fatalf("dropped %v, want %v", dropped, test.dropped)
+			if slices.Contains(test.dropped, "safety_identifier") {
+				lost = []string{"safety_identifier"}
+			}
+			if !reflect.DeepEqual(reported, lost) {
+				t.Fatalf("reported %v, want %v", reported, lost)
 			}
 			encoded, err := engine.EncodeRequest(test.format, request, envelope)
 			if err != nil {
@@ -79,7 +92,11 @@ func TestOtherValuesOfNoOpFieldsAreRefused(t *testing.T) {
 		{"chat no modalities", `{"model":"m",` + chatMessages + `,"modalities":[]}`, "unsupported_modalities", llmprotocol.OpenAIChatV1},
 		{"chat numeric identifier", `{"model":"m",` + chatMessages + `,"safety_identifier":1234}`, "unsupported_safety_identifier", llmprotocol.OpenAIChatV1},
 		{"chat logprobs", `{"model":"m",` + chatMessages + `,"logprobs":true}`, "unsupported_logprobs", llmprotocol.OpenAIChatV1},
+		{"chat nonzero top logprobs", `{"model":"m",` + chatMessages + `,"top_logprobs":1}`, "unsupported_top_logprobs", llmprotocol.OpenAIChatV1},
+		{"chat string top logprobs", `{"model":"m",` + chatMessages + `,"top_logprobs":"0"}`, "unsupported_top_logprobs", llmprotocol.OpenAIChatV1},
 		{"responses scale tier", `{"model":"m","input":"hi","service_tier":"scale"}`, "unsupported_service_tier", llmprotocol.OpenAIResponsesV1},
+		{"responses background true", `{"model":"m","input":"hi","background":true}`, "unsupported_background", llmprotocol.OpenAIResponsesV1},
+		{"responses nonzero top logprobs", `{"model":"m","input":"hi","top_logprobs":1}`, "unsupported_top_logprobs", llmprotocol.OpenAIResponsesV1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, _, _, err := NewBuiltinEngine().DecodeRequest(test.format, []byte(test.body))

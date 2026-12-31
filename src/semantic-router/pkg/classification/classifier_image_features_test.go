@@ -82,7 +82,7 @@ func TestImageFeaturesCanceledStageIsUnknown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	image := encodeFeatureTestImage(t, func(x uint8) uint8 { return x })
-	results := c.evaluateBaseSignals(SignalEvaluationInput{RequestFacts: RequestFacts{
+	results := c.evaluateBaseSignals(newSignalResults(), SignalEvaluationInput{RequestFacts: RequestFacts{
 		Context: ctx, CurrentUserImages: []string{image},
 	}}, nil, false)
 	for _, key := range []string{"image_features:blur", "image_features:edge_density"} {

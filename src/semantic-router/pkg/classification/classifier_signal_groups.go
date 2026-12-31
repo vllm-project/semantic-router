@@ -1,6 +1,10 @@
 package classification
 
-import "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+import (
+	"slices"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+)
 
 func (c *Classifier) applySignalGroups(results *SignalResults) *SignalResults {
 	if results == nil || len(c.Config.Projections.Partitions) == 0 {
@@ -26,7 +30,7 @@ func (c *Classifier) applySignalGroupsForType(
 	result := matched
 	for _, group := range c.Config.Projections.Partitions {
 		members := c.signalGroupMembersForType(group, signalType)
-		if len(members) <= 1 {
+		if len(members) <= 1 || slices.ContainsFunc(members, func(member string) bool { return signalRuleUsed(results.leftOut, signalType, member) }) {
 			continue
 		}
 		result = applySignalGroupToMatches(signalType, group, members, result, confidences, results)

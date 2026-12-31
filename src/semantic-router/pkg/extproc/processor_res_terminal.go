@@ -14,6 +14,14 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
 		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)
 		usage.totalTokens += int(ctx.LooperIntermediateUsage.TotalTokens)
+		if cached := int(ctx.LooperIntermediateUsage.CachedInputTokens); cached > 0 {
+			usage.cachedPromptTokens += cached
+			usage.cachedPromptTokensReported = true
+		}
+		if written := int(ctx.LooperIntermediateUsage.CacheWriteTokens); written > 0 {
+			usage.cacheWriteTokens += written
+			usage.cacheWriteTokensReported = true
+		}
 		// The usage now spans the Looper's calls; the last call's charge is
 		// not their cost, nor its reasoning theirs, and its missing write count
 		// does not make the sum a reads-only receipt.

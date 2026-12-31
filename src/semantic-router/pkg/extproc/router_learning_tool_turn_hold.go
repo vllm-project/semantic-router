@@ -95,9 +95,10 @@ func (r *OpenAIRouter) holdOn(decision *config.Decision, step config.ModelRef) (
 
 // heldToolTurn reports the hold a request takes. Protection runs with
 // hold_decision_on_tool_turns, and the request continues an active tool loop
-// of the user turn whose decision its key holds, for the same user, or is the
+// of the user turn whose decision its key holds, by the turn it counts or by
+// the tool call it answers (answersInstruction), for the same user, or is the
 // first request of a compacted conversation that carries its instruction in
-// flight again (continueCompactedConversation), or ends with a turn the
+// flight again (continueConversation), or ends with a turn the
 // agent's harness wrote (requestTurnKind); those two hold whatever their
 // turn. The decision is still the recipe's and lists the held model, which
 // can serve the request. A recipe whose rules route by tool results is
@@ -123,8 +124,8 @@ func (r *OpenAIRouter) heldToolTurn(
 	if !anyTurn && !conversationFactsIndicateActiveToolLoop(facts) {
 		return toolTurnHold{}, false
 	}
-	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey))
-	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1 && !ctx.toolLoopAnswersHarnessTurn()) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
+	snapshot, ok := routerSessionSnapshotForKey(ctx, sessionStateKey(ctx, identity.memoryKey))
+	if !ok || (!anyTurn && snapshot.DecisionTurn != facts.TurnIndex+1 && !ctx.answersInstruction(snapshot.DecisionTurn) && !ctx.toolLoopAnswersHarnessTurn()) || strings.TrimSpace(snapshot.CurrentModel) == "" ||
 		snapshot.UserID != extractUserID(ctx) {
 		return toolTurnHold{}, false
 	}
@@ -136,7 +137,7 @@ func (r *OpenAIRouter) heldToolTurn(
 		return toolTurnHold{}, false
 	}
 	hold.continuation, hold.harness = continuation, harness && !continuation
-	owner := config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	owner := sessionStateKey(ctx, identity.memoryKey)
 	hold.refusal = r.heldAfterRefusal(ctx, owner, hold.candidate)
 	r.planHandoff(ctx, owner, facts, &hold)
 	return hold, true
@@ -147,13 +148,17 @@ func (r *OpenAIRouter) heldToolTurn(
 // model in apply or bypass mode, lists the candidate's model and the
 // candidate can serve the request.
 func (r *OpenAIRouter) holdOnSnapshot(ctx *RequestContext, decisionKey string, candidate config.ModelRef, candidates []config.Decision) (toolTurnHold, bool) {
-	listed := decisionWithStateKey(ctx.Routing.RecipeName(), decisionKey, candidates)
+	listed := decisionWithStateKey(ctx.Routing.SessionScope(), decisionKey, candidates)
 	if listed == nil || listed.Adaptations.ProtectionMode() == config.DecisionAdaptationModeObserve ||
 		listed.GetFastResponseConfig() != nil || listed.Action != nil || r.shouldUseLooper(listed) {
 		return toolTurnHold{}, false
 	}
 	held, rung, ok := r.holdOn(listed, candidate)
-	if !ok || !r.heldCandidateServes(ctx, held, candidate) {
+	// An image is no reason to decide anew: where the model reads none and another
+	// of the decision's does, that one serves the turn (selectHeldCandidate).
+	view := *ctx
+	view.VSRSelectedCandidate = &candidate
+	if !ok || !r.heldCandidateServes(&view, held, candidate) {
 		return toolTurnHold{}, false
 	}
 	return toolTurnHold{decision: held, candidate: candidate, rung: rung}, true
@@ -165,7 +170,7 @@ func routerSessionSnapshotForKey(ctx *RequestContext, key string) (sessionteleme
 	if ctx.learningPreview != nil {
 		return ctx.learningPreview.session(key)
 	}
-	return sessiontelemetry.GetRouterSessionSnapshot(key, time.Now())
+	return ctx.sessions.Snapshot(key, time.Now())
 }
 
 // decisionWithStateKey is the recipe decision whose state key is key.

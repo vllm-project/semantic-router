@@ -65,10 +65,6 @@
         },
         "diagnostics": [
           {
-            "field": "reasoning.summary",
-            "action": "dropped"
-          },
-          {
             "field": "max_tokens",
             "action": "generated"
           }

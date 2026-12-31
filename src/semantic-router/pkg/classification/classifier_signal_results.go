@@ -81,9 +81,13 @@ type SignalResults struct {
 	// windows read, keyed by "type:name": full, partial n/m or none.
 	ScanCoverage map[string]string
 	// SkippedQuestions are the used systemone rules the request had nothing
-	// to ask about, by rule (QuestionNoInput).
+	// to ask about (QuestionNoInput), or whose answer could not change its
+	// route (QuestionSettled), by rule.
 	SkippedQuestions map[string]string
 	Diagnostics      decision.EvaluationDiagnostics
+	// Open are the decisions of the input's Choice that could still win when a
+	// model was to be asked. Nil when none was, or without a Choice.
+	Open []config.Decision
 
 	// Signal metrics (only populated in eval mode)
 	Metrics *SignalMetricsCollection
@@ -91,6 +95,19 @@ type SignalResults struct {
 	// labelReferences are the "<type>:<rule>:<option>" references a rule a
 	// condition can name by itself publishes for label conditions only.
 	labelReferences map[string]bool
+	// leftOut are the signals, by "type:name", that the Choice did not depend
+	// on. Nothing is derived from them.
+	leftOut map[string]bool
+}
+
+func newSignalResults() *SignalResults {
+	return &SignalResults{
+		Metrics:            &SignalMetricsCollection{},
+		SignalConfidences:  make(map[string]float64),
+		SignalValues:       make(map[string]float64),
+		SignalErrors:       make(map[string]string),
+		SignalErrorMatches: make(map[string]bool),
+	}
 }
 
 // Matches is the decision engine's view of the results: the matches, values
