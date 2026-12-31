@@ -43,7 +43,7 @@ func stageAgenticSessionDecision(
 		PreviousModel:     previousModel,
 		SelectedModel:     selectedModelRef.Model,
 		SelectedCandidate: (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
-		DecisionName:      selectionDecisionStateKey(selCtx),
+		DecisionName:      selCtx.SessionDecisionKey(),
 		TurnIndex:         ctx.TurnIndex,
 		DecisionTurn:      replayUserTurnIndex(ctx) + 1,
 		ActiveToolLoop:    activeToolLoop,

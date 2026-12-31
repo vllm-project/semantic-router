@@ -378,6 +378,10 @@ class GatedDecisions(Vela3D3Model):
             return False
         return super()._packs(items)
 
+    def _gate(self, items: list[Item]) -> AdapterGate | None:
+        adapters = tuple(adapter_of(item) for item in items)
+        return AdapterGate(per_row=adapters) if any(adapters) else None
+
     def _readout(
         self,
         items: list[Item],
@@ -391,9 +395,8 @@ class GatedDecisions(Vela3D3Model):
         noncausal: bool = False,
     ) -> list[list[float] | None]:
         """The base's readout, routing each row to its gated adapter in one pass; a caller gate runs as set."""
-        adapters = [adapter_of(item) for item in items]
-        order = Gates.pass_order(adapters)
-        if not order or adapter is not None or noncausal:
+        gate = self._gate(items)
+        if gate is None or adapter is not None or noncausal:
             return super()._readout(
                 items, ids, mask, last, images, states, packed, adapter, noncausal
             )
@@ -406,7 +409,7 @@ class GatedDecisions(Vela3D3Model):
             last,
             None,
             states,
-            adapter=AdapterGate(per_row=tuple(adapters)),
+            adapter=gate,
         )
 
 

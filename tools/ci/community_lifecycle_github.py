@@ -19,6 +19,7 @@ from community_lifecycle_policy import (
     ISSUE_DELIVERY_STATE_LABELS,
     MAINTAINER_PERMISSIONS,
     NEEDS_ACCEPTANCE,
+    OWNER_LABELS,
     PR_STATE_LABELS,
     PROTECTED_ISSUE_LABELS,
     RELEASE_BLOCKER,
@@ -1069,10 +1070,10 @@ def apply_pull_request_evaluation(
     remove = current_labels.intersection(PR_STATE_LABELS) - desired_state
     add = desired_state - current_labels
 
-    current_workgroups = current_labels.intersection(WORKGROUP_LABELS)
-    desired_workgroups = {evaluation.owner_label} if evaluation.owner_label else set()
-    remove.update(current_workgroups - desired_workgroups)
-    add.update(desired_workgroups - current_workgroups)
+    current_owners = current_labels.intersection(OWNER_LABELS)
+    desired_owners = {evaluation.owner_label} if evaluation.owner_label else set()
+    remove.update(current_owners - desired_owners)
+    add.update(desired_owners - current_owners)
     if evaluation.release_blocker:
         add.add(RELEASE_BLOCKER)
     else:
@@ -1100,7 +1101,7 @@ def apply_pull_request_evaluation(
             pull_request,
             graph,
             evaluation.owner_label,
-            current_workgroups,
+            current_owners.intersection(WORKGROUP_LABELS),
         )
 
 

@@ -53,7 +53,7 @@ func TestSelectionPathsObserveErrorComposition(t *testing.T) {
 					input := router.buildSelectionContext(refs, "audit", "continue", "", nil, ctx)
 					base := (&selection.SelectionResult{Score: 1, Method: selection.MethodStatic}).WithCandidate(refs[0])
 					_, result, selected, applied, err := router.applyRouterLearning(input, base, &refs[0], ctx)
-					if mode == "apply" && boundary != "portable" {
+					if mode == "apply" && boundary == "opaque" {
 						require.ErrorIs(t, err, selection.ErrNoEligibleCandidates)
 						require.Nil(t, selected)
 						return

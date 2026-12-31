@@ -16,6 +16,22 @@ func IsResponsesReasoning(detail *ReasoningDetail) bool {
 	return detail != nil && detail.Type == ReasoningDetailEncrypted && detail.Format.Set() && detail.Format.Value == ReasoningFormatResponses
 }
 
+// ReasoningFormatSealed identifies a model's reasoning that the Router sealed for a
+// Chat client. The Router opens it when the history comes back, and no backend gets
+// it.
+const ReasoningFormatSealed = "vsr1"
+
+// IsSealedReasoning reports whether a detail is reasoning the Router sealed.
+func IsSealedReasoning(detail *ReasoningDetail) bool {
+	return detail != nil && detail.Type == ReasoningDetailEncrypted && detail.Format.Value == ReasoningFormatSealed
+}
+
+// needsContinuity reports whether a detail can only go to an API that has a place for
+// typed reasoning.
+func needsContinuity(detail *ReasoningDetail) bool {
+	return detail != nil && !IsResponsesReasoning(detail) && !IsSealedReasoning(detail)
+}
+
 const (
 	ReasoningDetailText      ReasoningDetailType = "text"
 	ReasoningDetailSummary   ReasoningDetailType = "summary"

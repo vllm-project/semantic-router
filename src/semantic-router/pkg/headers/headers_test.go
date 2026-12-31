@@ -24,6 +24,7 @@ func TestWarningCodes(t *testing.T) {
 		{WarningUnverifiedFactual, "unverified_factual"},
 		{WarningJailbreak, "response_jailbreak"},
 		{WarningGuard, "response_guard"},
+		{WarningThinkingLeftOut, "thinking_left_out"},
 		{WarningFallback, "fallback"},
 		{WarningProtocol, "protocol"},
 		{WarningTruncated, "truncated"},
@@ -35,7 +36,7 @@ func TestWarningCodes(t *testing.T) {
 }
 
 func TestWarningCodesDocumentEachCode(t *testing.T) {
-	want := []string{WarningScanPartial, WarningHallucination, WarningUnverifiedFactual, WarningJailbreak, WarningGuard, WarningPassedOver, WarningSearchUnavailable, WarningHostedToolExecutor, WarningSignalFailed, WarningFallback, WarningProtocol, WarningTruncated}
+	want := []string{WarningScanPartial, WarningHallucination, WarningUnverifiedFactual, WarningJailbreak, WarningGuard, WarningPassedOver, WarningSearchUnavailable, WarningHostedToolExecutor, WarningSignalFailed, WarningThinkingLeftOut, WarningFallback, WarningProtocol, WarningTruncated}
 	var got []string
 	for _, code := range WarningCodes() {
 		got = append(got, code.Code)

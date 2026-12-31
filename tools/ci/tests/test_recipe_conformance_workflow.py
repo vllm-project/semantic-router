@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fnmatch
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
 sys.path.insert(0, str(REPO_ROOT / "tools/calibration/recipe"))
 
 from ci_plan import make_plan  # noqa: E402
+from domain_registry import domain_records, matching_domains  # noqa: E402
 from recipe_conformance_sources import CI_SHARDS_PER_SOURCE  # noqa: E402
 from run_component_batch import commands  # noqa: E402
 from validate_workflows import Workflow, load_workflows, needs  # noqa: E402
@@ -134,6 +136,74 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
                 ids = plan["expected_verification_ids"]
                 self.assertEqual(ids.count("recipe-conformance"), 1)
                 self.assertNotIn("learning-tools", ids)
+
+    def test_only_files_the_bundles_read_start_the_live_previews(self) -> None:
+        # recipes/tools/bundles_test.py composes the bundles without these.
+        unread = (
+            "recipes/decision-models/",
+            "recipes/harnesses/",
+            "recipes/site/",
+            "recipes/tools/bundles_test.py",
+            "recipes/tools/check.py",
+            "recipes/tools/connect_matrix.py",
+            "recipes/tools/tools_test.py",
+            "recipes/CONTRIBUTING.md",
+            "recipes/README.md",
+            "recipes/SCHEMA.md",
+        )
+        tracked = subprocess.run(
+            ["git", "ls-files", "recipes"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        self.assertTrue(tracked)
+        domains = domain_records()
+        for path in tracked:
+            selected = {
+                verification
+                for name in matching_domains([path])
+                for verification in domains[name].get("verifications", [])
+            }
+            with self.subTest(path=path):
+                self.assertEqual(
+                    "recipe-conformance" in selected, not path.startswith(unread)
+                )
+
+    def test_a_decision_model_beside_a_runtime_change_keeps_the_previews(self) -> None:
+        fact = "recipes/decision-models/vllm-sr/d3-mini.yaml"
+        for path in (
+            "recipes/routing/software-engineering/recipe.yaml",
+            "config/catalog/resources/new-model.yaml",
+            "src/model-runtime/vllm_srun/registry/tables/decision3.py",
+            "src/model-runtime/vllm_srun/families/decision3/family.py",
+            "src/model-runtime/vllm_srun/placement.py",
+        ):
+            with self.subTest(path=path):
+                plan = make_plan([fact, path], source_sha="a" * 40)
+                self.assertIn("recipe-conformance", plan["expected_verification_ids"])
+        # Recorded GPU answers and kernel choices come with such facts.
+        recorded = "src/model-runtime/vllm_srun/registry/golden_answers_decision3.json"
+        for paths in ([fact], [fact, recorded]):
+            with self.subTest(paths=paths):
+                plan = make_plan(paths, source_sha="a" * 40)
+                self.assertNotIn(
+                    "recipe-conformance", plan["expected_verification_ids"]
+                )
+
+    def test_a_change_that_starts_no_preview_still_checks_the_recipes(self) -> None:
+        for path in (
+            "recipes/decision-models/vllm-sr/d3-mini.yaml",
+            "recipes/harnesses/codex.yaml",
+        ):
+            with self.subTest(path=path):
+                plan = make_plan([path], source_sha="a" * 40)
+                self.assertIn("recipes-site", plan["expected_verification_ids"])
+                self.assertEqual(plan["images"], [])
+        self.assertIn(
+            ["make", "recipes-check"], commands("recipes-site-test", Path("reports"))
+        )
 
     def test_recipe_tools_and_schema_contracts_select_the_single_unit_owner(
         self,

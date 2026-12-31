@@ -319,7 +319,7 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 		if err != nil {
 			return nil, err
 		}
-		return adaptMaxTokensOutputLimit(body, target.format, target.profile)
+		return adaptChatMemberNames(body, target.format, target.profile)
 	}
 }
 
