@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
@@ -107,7 +108,7 @@ func TestProviderCacheUsageMetricsKeepMissingUsageApartFromZero(t *testing.T) {
 }
 
 // The session's previous answer left 1000 tokens in the cache a minute ago, and
-// the next turn, of 1500, reads all or part of them.
+// the next turn, of 1500, which came in 20 seconds ago, reads all or part of them.
 func TestExpectedProviderCacheCountsWhatTheNextTurnNoLongerReads(t *testing.T) {
 	const model = "provider-cache-expected"
 	router := providerCacheUsageRouter(model)
@@ -134,7 +135,13 @@ func TestExpectedProviderCacheCountsWhatTheNextTurnNoLongerReads(t *testing.T) {
 		{name: "a turn without a read count", turn: func(_ *RequestContext, usage *responseUsageMetrics) {
 			usage.cachedPromptTokens, usage.cachedPromptTokensReported = 0, false
 		}},
-		{name: "a side call", turn: func(ctx *RequestContext, _ *responseUsageMetrics) { ctx.protectionKeyApart = true }},
+		{name: "a turn that ends after the TTL", expected: 1000, previous: func(p *sessiontelemetry.SessionUsageParams) {
+			p.Timestamp = p.Timestamp.Add(-250 * time.Second)
+		}},
+		{name: "a session that got another answer meanwhile", previous: func(p *sessiontelemetry.SessionUsageParams) { p.Timestamp = time.Now() }},
+		{name: "a side call without protection", turn: func(ctx *RequestContext, _ *responseUsageMetrics) {
+			ctx.Headers = map[string]string{headers.XClaudeCodeRequestClass: "compaction"}
+		}},
 		{name: "a streaming Looper", turn: func(ctx *RequestContext, _ *responseUsageMetrics) { ctx.LooperStreamingActive = true }},
 	} {
 		for path, report := range map[string]func(*RequestContext, time.Duration, responseUsageMetrics){
@@ -145,7 +152,7 @@ func TestExpectedProviderCacheCountsWhatTheNextTurnNoLongerReads(t *testing.T) {
 				t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
 				metrics.ProviderCacheExpectedTokens.DeleteLabelValues(model)
 				metrics.ProviderCacheMissingTokens.DeleteLabelValues(model)
-				ctx := &RequestContext{SessionID: t.Name(), RequestModel: model}
+				ctx := &RequestContext{SessionID: t.Name(), RequestModel: model, StartTime: time.Now().Add(-20 * time.Second)}
 				previous := sessiontelemetry.SessionUsageParams{
 					SessionID: routingSessionStateKey(ctx), Model: model, PromptTokens: 1000, CachedPromptTokens: 600,
 					CacheWriteTokens: 400, CacheReported: true, Timestamp: time.Now().Add(-time.Minute),

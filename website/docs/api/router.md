@@ -932,8 +932,10 @@ sum by (model) (increase(llm_provider_cache_missing_tokens_total[1h]))
 
 A turn is left out when its reads say nothing about the cache:
 
-- the previous answer came from another model or is older than the cache TTL, so
-  nothing is expected;
+- the previous answer came from another model or was older than the cache TTL
+  when the turn came in, so nothing is expected;
+- the session got another answer while the turn ran, so the prefix that the turn
+  was routed by is no longer known;
 - the turn or the previous answer has no reported cache count;
 - the prompt did not grow, since an edited or compacted prompt no longer starts
   with the prefix;
