@@ -4,9 +4,12 @@ the harness layer's entries for them."""
 import hashlib
 import importlib
 import json
+import os
+import sqlite3
 import stat
 import sys
 import threading
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -273,6 +276,42 @@ def test_agy_holds_the_key_and_shows_it_as_its_variable(tmp_path):
     assert found["login"] == "gateway key" and "sk-secret-key" not in json.dumps(found)
 
 
+def test_agy_takes_the_window_as_input_beside_a_quarter_for_output(tmp_path):
+    """agy 1.6.1 fails every turn on a 40,960 maxTokens, or on 8,960 input
+    beside 32,000 output, and answers on 30,720 input beside 10,240 output."""
+    models = ha.model_settings("vllm-sr/auto", 40960, 32000)
+    (entry,) = models["list"]
+    assert "maxTokens" not in entry
+    assert (entry["maxInputTokens"], entry["maxOutputTokens"]) == (30720, 10240)
+    path = tmp_path / "config.json"
+    change = ha.change(path, ha.gateway_settings("http://gw:8899", None), models, None)
+    hc.apply_changes([change], tmp_path)
+    (found,) = ha.connections(tmp_path)
+    assert found["context_window"] == 40960
+
+
+def test_folders_connect_makes_are_its_owners_only(tmp_path):
+    """OpenClaw drops its logs when its state folder is group-writable, as a
+    umask of 002 would make a folder created with the default mode."""
+    old = os.umask(0o002)
+    try:
+        hc.write_private(tmp_path / "state" / "inner" / "openclaw.json", "{}")
+    finally:
+        os.umask(old)
+    for folder in (tmp_path / "state", tmp_path / "state" / "inner"):
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+def test_the_check_runs_the_harness_with_pwd_at_its_directory(tmp_path):
+    """OpenCode runs its shell tool in $PWD, so the check's file has to be there."""
+    out, _, code, _ = hk._run_harness(
+        [sys.executable, "-c", "import os; print(os.environ['PWD'], end='')"],
+        {**os.environ, "PWD": "/"},
+        tmp_path,
+    )
+    assert code == 0 and out == str(tmp_path)
+
+
 # --- reading each harness's run for --check ------------------------------------
 
 TOKEN = "vsr-check-1234abcd"
@@ -422,6 +461,7 @@ def homes(tmp_path, monkeypatch):
         "HOME": tmp_path / "home",
         "XDG_CONFIG_HOME": tmp_path / "config",
         "XDG_STATE_HOME": tmp_path / "state",
+        "XDG_DATA_HOME": tmp_path / "data",
         "OPENCLAW_STATE_DIR": tmp_path / "openclaw",
         "DSH_HOME": tmp_path / "dsh",
         "PI_CODING_AGENT_DIR": tmp_path / "pi",
@@ -429,6 +469,7 @@ def homes(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setenv(name, str(value))
     monkeypatch.delenv("OPENCLAW_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("OPENCODE_DB", raising=False)
     monkeypatch.setattr("shutil.which", lambda *_, **__: None)
     monkeypatch.chdir(tmp_path)
     config = tmp_path / "router.yaml"
@@ -494,6 +535,25 @@ def test_connect_writes_probes_reports_and_undoes(
     undone = CliRunner().invoke(main, ["connect", harness, "--undo"])
     assert undone.exit_code == 0, undone.output
     assert _sha(target) == original
+
+
+def test_dsh_without_a_key_is_started_with_the_placeholder_it_needs(
+    homes, gateway, monkeypatch
+):
+    """dsh refuses a provider whose key variable is unset, so on a listener
+    without keys the start line sets it."""
+    tmp_path, config = homes
+    monkeypatch.delenv("VLLM_SR_API_KEY")
+    profile = tmp_path / "dsh" / "profiles" / "web"
+    profile.mkdir(parents=True)
+    (profile / "cordis.yml").write_text("[]\n")
+    args = ["connect", "deepseek-harness", "--config", str(config)]
+    written = CliRunner().invoke(main, [*args, "--base-url", gateway[0], "--yes"])
+    assert written.exit_code == 0, written.output
+    assert (
+        f"Start DeepSeek Harness with: VLLM_SR_API_KEY={hc.NO_KEY} dsh web"
+        in written.output
+    )
 
 
 def test_agy_denies_search_web_by_a_hook_beside_yours(homes, gateway):
@@ -605,3 +665,107 @@ def test_opencode_leaves_a_jsonc_configuration_alone(homes, gateway):
         main, ["connect", "opencode", "--config", str(config), "--base-url", url]
     )
     assert result.exit_code != 0 and "may hold comments" in result.output
+
+
+@pytest.mark.parametrize(
+    "harness, path, before",
+    [
+        ("opencode", "config/opencode/opencode.json", '{\n  "share": "disabled"\n}'),
+        ("openclaw", "openclaw/openclaw.json", '{"agents": {}}'),
+        ("deepseek-harness", "dsh/profiles/web/cordis.patch.yml", DSH_HEADER + "[]\n"),
+        ("antigravity", "home/.gemini/config/config.json", "{}\n"),
+    ],
+    ids=["opencode", "openclaw", "deepseek-harness", "antigravity"],
+)
+def test_connect_refuses_a_gateway_on_each_clients_own_login(
+    harness, path, before, homes, gateway
+):
+    tmp_path, config = homes
+    url, seen = gateway
+    doc = _router()
+    doc["providers"]["models"][0]["backend_refs"] = [
+        {"name": "a", "provider": "anthropic", "auth": {"credential": "caller"}}
+    ]
+    config.write_text(yaml.safe_dump(doc))
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    target.write_text(before)
+    if harness == "deepseek-harness":
+        (target.parent / "cordis.yml").write_text("[]\n")
+    original = _sha(target)
+    result = CliRunner().invoke(
+        main, ["connect", harness, "--config", str(config), "--base-url", url, "--yes"]
+    )
+    assert result.exit_code != 0
+    flat = " ".join(result.output.split())
+    assert "own anthropic login upstream" in flat
+    assert "sends no login of its own, so every call would be refused" in flat
+    assert _sha(target) == original and not seen
+
+
+@pytest.mark.parametrize("where", ["auth.json", "opencode 1 database", "opencode.db"])
+def test_opencode_refuses_while_it_holds_a_vllm_sr_credential(where, homes, gateway):
+    tmp_path, config = homes
+    url, seen = gateway
+    data = tmp_path / "data" / "opencode"
+    data.mkdir(parents=True)
+    if where == "opencode 1 database":
+        # OpenCode 1 keeps its sessions in a database and its keys in auth.json
+        with closing(sqlite3.connect(data / "opencode.db")) as conn:
+            conn.execute("CREATE TABLE session (id text)")
+            conn.commit()
+    if where != "opencode.db":
+        (data / "auth.json").write_text(
+            '{"vllm-sr": {"type": "api", "key": "sk-stored-secret"}}'
+        )
+    else:
+        with closing(sqlite3.connect(data / "opencode.db")) as conn:
+            conn.execute("CREATE TABLE credential (integration_id text, value text)")
+            conn.execute(
+                "INSERT INTO credential VALUES ('vllm-sr', 'sk-stored-secret')"
+            )
+            conn.commit()
+    result = CliRunner().invoke(
+        main, ["connect", "opencode", "--config", str(config), "--base-url", url]
+    )
+    assert result.exit_code != 0
+    assert "opencode auth logout" in " ".join(result.output.split())
+    assert "sk-stored-secret" not in result.output and not seen
+    assert not (tmp_path / "config" / "opencode" / "opencode.json").exists()
+
+
+def test_opencode_reads_auth_json_only_until_its_database_imports_it(homes):
+    tmp_path, _ = homes
+    data = tmp_path / "data" / "opencode"
+    data.mkdir(parents=True)
+    (data / "auth.json").write_text('{"vllm-sr": {"type": "api", "key": "k"}}')
+    with closing(sqlite3.connect(data / "opencode.db")) as conn:
+        conn.execute("CREATE TABLE credential (integration_id text, value text)")
+        conn.commit()
+    assert not ho.stored_key(dict(os.environ))
+
+
+def test_status_fails_the_opencode_probe_while_it_holds_a_credential(homes, gateway):
+    tmp_path, config = homes
+    url, _ = gateway
+    args = ["connect", "opencode", "--config", str(config), "--base-url", url]
+    written = CliRunner().invoke(main, [*args, "--yes"])
+    assert written.exit_code == 0, written.output
+    data = tmp_path / "data" / "opencode"
+    data.mkdir(parents=True)
+    (data / "auth.json").write_text('{"vllm-sr": {"type": "api", "key": "k"}}')
+    status = CliRunner().invoke(main, ["connect", "status", "--json"])
+    (entry,) = [
+        e
+        for e in json.loads(status.output)["connections"]
+        if e["harness"] == "opencode"
+    ]
+    assert entry["probe"] == {"state": "failed", "detail": ho.STORED_KEY}
+
+
+def test_opencode_ignores_a_credential_for_another_provider(homes):
+    tmp_path, _ = homes
+    data = tmp_path / "data" / "opencode"
+    data.mkdir(parents=True)
+    (data / "auth.json").write_text('{"anthropic": {"type": "oauth"}}')
+    assert not ho.stored_key(dict(os.environ))

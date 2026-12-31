@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 from recipe_lab.adapters.router_replay import (
+    CaseJoin,
     fetch_replays,
     load_cases,
     record_to_case,
@@ -350,3 +351,184 @@ def test_fetch_replays_parses_list():
     with mock.patch("urllib.request.urlopen", return_value=response):
         records = fetch_replays("http://127.0.0.1:8080")
     assert len(records) == 1 and records[0]["request_id"] == "r1"
+
+
+def test_records_to_rows_reads_go_wire_shape_and_nested_metadata():
+    go_tool_body = json.dumps(
+        {
+            "Messages": [
+                {
+                    "Role": "tool",
+                    "Content": [
+                        {
+                            "Kind": "tool_result",
+                            "ToolResult": {
+                                "CallID": "call_1",
+                                "Content": [{"Kind": "text", "Text": "ok"}],
+                            },
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+    records = [
+        fake_record(
+            "r-go-1",
+            "run tests",
+            "domain_code",
+            "local/model-b",
+            conversation_id="conv-1",
+            RequestBody=go_tool_body,
+            route_diagnostics={
+                "session_action": "switch",
+                "selection_reasoning": "session_aware: decision_drift",
+            },
+            agent={"harness": "claude_code", "id": "subagent-1"},
+        ),
+        fake_record(
+            "r-go-2",
+            "follow up",
+            "domain_code",
+            "local/model-b",
+            agent={"harness": "claude_code"},
+            session_policy={
+                "phase": "user_turn",
+                "identity": {"agent": {"status": "present", "hash": "agent-hash-9f"}},
+            },
+        ),
+        fake_record(
+            "r-legacy",
+            "legacy precedence",
+            "domain_code",
+            "local/model-a",
+            agent_id="top-agent",
+            session_action="stay",
+            selection_reasoning="top-level reason",
+            route_diagnostics={
+                "session_action": "switch",
+                "selection_reasoning": "nested reason",
+            },
+            agent={"harness": "claude_code", "id": "nested-agent"},
+        ),
+    ]
+
+    rows = records_to_rows(records)
+    assert rows[0]["phase"] == "tool_loop"
+    assert rows[0]["agent_id"] == "subagent-1"
+    assert rows[0]["session"]["session_action"] == "switch"
+    assert rows[0]["session"]["selection_reasoning"] == "session_aware: decision_drift"
+    assert rows[1]["phase"] == "user_turn"
+    assert rows[1]["agent_id"] == "agent-hash-9f"
+    assert rows[2]["agent_id"] == "top-agent"
+    assert rows[2]["session"]["session_action"] == "stay"
+    assert rows[2]["session"]["selection_reasoning"] == "top-level reason"
+
+    labeled, state = record_to_case(
+        records[0], {"run tests": CaseJoin("c-go", "run tests", "domain_code")}
+    )
+    assert state == "matched"
+    assert labeled["phase"] == "tool_loop"
+    assert labeled["agent_id"] == "subagent-1"
+    assert labeled["session"]["session_action"] == "switch"
+    assert labeled["session"]["selection_reasoning"] == "session_aware: decision_drift"
+
+
+def test_records_to_rows_privacy_trimmed_preserves_ag4_fields_and_http_status():
+    from recipe_lab.evidence.session_attribution import (
+        SESSION_CLASS_SELECTION_FAILED,
+        analyze_sessions,
+    )
+
+    trimmed = fake_record(
+        "r-priv-503",
+        "apply fix",
+        "domain_code",
+        "",
+        conversation_id="conv-priv",
+        session_id="conv-priv",
+        turn_index=0,
+        timestamp="2026-12-01T00:00:05Z",
+        request_body="",
+        lifecycle_state="failed",
+        terminal_reason="selection_rejected",
+        response_status=503,
+        route_diagnostics={
+            "session_phase": "tool_loop",
+            "session_action": "switch",
+            "selection_reasoning": "session_aware: candidate_rejected",
+        },
+        agent={"harness": "claude_code", "id": "subagent-1"},
+    )
+    rows = records_to_rows([trimmed])
+    row = rows[0]
+    assert row["phase"] == "tool_loop"
+    assert row["agent_id"] == "subagent-1"
+    assert row["response_status"] == 503
+    assert row["lifecycle_state"] == "failed"
+    assert row["terminal_reason"] == "selection_rejected"
+    assert row["session"]["session_action"] == "switch"
+    assert row["session"]["selection_reasoning"] == "session_aware: candidate_rejected"
+
+    analysis = analyze_sessions(rows)
+    assert analysis["event_counts"][SESSION_CLASS_SELECTION_FAILED] == 1
+    assert analysis["events"][0]["detail"]["response_status"] == 503
+    assert analysis["events"][0]["detail"]["terminal_reason"] == "selection_rejected"
+
+
+def test_records_to_rows_preserves_provider_state_for_complete_and_trimmed_records():
+    from recipe_lab.report.diagnose import phase_distributions
+
+    go_user_body = json.dumps(
+        {
+            "Messages": [
+                {
+                    "Role": "user",
+                    "Content": [{"Kind": "text", "Text": "continue stateful thread"}],
+                }
+            ]
+        }
+    )
+    openai_user_body = json.dumps(
+        {"messages": [{"role": "user", "content": "follow up with response id"}]}
+    )
+    records = [
+        fake_record(
+            "r-ps-complete-diag",
+            "continue stateful thread",
+            "domain_code",
+            "local/model-a",
+            RequestBody=go_user_body,
+            route_diagnostics={"session_phase": "provider_state"},
+        ),
+        fake_record(
+            "r-ps-complete-policy",
+            "follow up with response id",
+            "domain_code",
+            "local/model-a",
+            request_body=openai_user_body,
+            session_policy={"phase": "provider_state"},
+        ),
+        fake_record(
+            "r-ps-trimmed-diag",
+            "trimmed stateful thread",
+            "domain_code",
+            "local/model-a",
+            request_body="",
+            route_diagnostics={"session_phase": "provider_state"},
+        ),
+        fake_record(
+            "r-ps-trimmed-policy",
+            "trimmed stateful policy",
+            "domain_code",
+            "local/model-a",
+            request_body="",
+            session_policy={"phase": "provider_state"},
+        ),
+    ]
+    rows = records_to_rows(records)
+    assert [row.get("phase") for row in rows] == ["provider_state"] * 4
+    dist = phase_distributions(rows)
+    assert [(p["phase"], p["requests"]) for p in dist["phases"]] == [
+        ("provider_state", 4)
+    ]

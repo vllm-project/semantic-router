@@ -196,9 +196,9 @@ func cacheCheckoutCost(params config.ModelParams) float64 {
 	if params.Pricing.CacheWritePer1M != nil {
 		checkout = math.Max(*params.Pricing.CacheWritePer1M, 0)
 	}
-	cached := params.Pricing.CachedInputPer1M
-	if cached < 0 {
-		cached = 0
+	cached := prompt
+	if params.Pricing.CachedInputPer1M != nil {
+		cached = math.Max(*params.Pricing.CachedInputPer1M, 0)
 	}
 	delta := checkout - cached
 	if delta > 0 {

@@ -145,7 +145,7 @@ func assertIncompleteStreamFailure(
 	}
 	assertPublicStreamErrorWire(
 		t, target, frames, llmprotocol.FailureTransport,
-		wireCode, "upstream stream ended before completion", "",
+		wireCode, streamIncomplete, "",
 	)
 }
 

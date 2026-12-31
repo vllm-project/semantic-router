@@ -128,11 +128,13 @@ type OpenAIRouter struct {
 
 	// replayAggregates keeps this generation's recent answers to the replay
 	// aggregate, which scans the whole history, replayRuns its last scan of
-	// each window the runs list reads, and replayRunTrees its last read of
-	// each session's run tree.
+	// each window the runs list reads, replayRunTrees its last read of each
+	// session's run tree, and routingMemory its last scan of each window the
+	// routing-memory API reads.
 	replayAggregates replayReadCache[routerReplayAggregateResponse]
 	replayRuns       replayWindowScans[replayRunList]
 	replayRunTrees   replayWindowScans[routerreplay.RunResponse]
+	routingMemory    replayWindowScans[routingMemoryScan]
 
 	routerLearningMu      sync.Mutex
 	routerLearningRuntime *routerLearningRuntime

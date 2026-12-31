@@ -337,8 +337,8 @@ runtime speak runtime contract 4.0.0 and must come from one release.
 
 MODEL replaces only the default decision deployment's artifact; without it,
 `serve` keeps the configured one, and a new configuration uses vela3-fast.
-`--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`
-and `--enable-shared-context` set the deployment's engine arguments, and
+`--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`,
+`--enable-shared-context` and `--batch-invariant` set the deployment's engine arguments, and
 `--revision` pins a branch, tag or commit once at startup.
 
 `-dp N` (`--data-parallel-size N`) writes N replicas. A new placement uses the

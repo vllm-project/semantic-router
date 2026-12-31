@@ -195,13 +195,34 @@ see debug headers get the matched rules in `x-vsr-trace`.
 ## 6. Tune the predicate
 
 The probability scale of a zero-shot question depends on the model and on the
-wording. Before a rule gates traffic:
+wording. A predicate copied from an example can lie above, or below, every
+answer the model gives on your requests. Before a rule gates traffic:
 
 1. Collect a few dozen real requests on each side of the boundary.
 2. Ask the question about each, directly or through the preview.
-3. Choose the `predicate` that keeps the false-positive rate you can accept,
+3. Look at the spread of the answers on each side, such as the 5th and 95th
+   percentiles. A predicate outside the spread matches almost none of the
+   requests, or almost all of them, whichever side they are on.
+4. Choose the `predicate` that keeps the false-positive rate you can accept,
    and write it on the rule.
-4. Repeat when you change the wording or the decision model.
+5. Repeat when you change the wording, the decision model or its revision.
+
+:::note
+An example of a predicate outside the spread, from one measurement.
+`vllm-sr/Decision-2.0-Kai-0.6B`, at the revision the shipped configs pin
+(`cd49ea3`) and served on CPU, was asked the wording in
+`config/fragments/signal/systemone/decision-model.yaml` directly, for 1,746
+benchmark prompts: the GSM8K test set (math word problems) and sanitized MBPP
+(short Python tasks).
+
+| Rule | Predicate in that file | 5th to 95th percentile | Highest | Matched |
+| --- | --- | --- | --- | --- |
+| `needs_reasoning` (`noul`) | `gte: 0.7` | 0.36 to 0.57 | 0.63 | none |
+| `difficulty` (`score`, levels 0 to 2) | `gte: 1.5` | 0.89 to 1.12 | 1.20 | none |
+
+These numbers describe that model on those prompts. They do not say how it
+answers on your traffic, or which predicate is right for it.
+:::
 
 :::warning
 A rule that gates something costly or risky should also say what an unknown

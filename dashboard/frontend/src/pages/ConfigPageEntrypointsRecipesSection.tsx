@@ -245,11 +245,23 @@ export default function ConfigPageEntrypointsRecipesSection({
           if (index < 0) throw new Error(`Recipe "${originalName}" no longer exists.`)
           nextRecipes[index] = normalized
           if (normalized.name !== originalName) {
-            nextConfig.entrypoints = (nextConfig.entrypoints ?? []).map((entrypoint) =>
-              entrypoint.recipe === originalName
+            nextConfig.entrypoints = (nextConfig.entrypoints ?? []).map((entrypoint) => {
+              if (entrypoint.targets?.length) {
+                return entrypoint.targets.some((target) => target.recipe === originalName)
+                  ? {
+                      ...entrypoint,
+                      targets: entrypoint.targets.map((target) =>
+                        target.recipe === originalName
+                          ? { ...target, recipe: normalized.name }
+                          : target,
+                      ),
+                    }
+                  : entrypoint
+              }
+              return entrypoint.recipe === originalName
                 ? { ...entrypoint, recipe: normalized.name }
-                : entrypoint,
-            )
+                : entrypoint
+            })
           }
         }
         nextConfig.recipes = nextRecipes

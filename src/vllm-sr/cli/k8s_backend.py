@@ -603,7 +603,7 @@ class K8sBackend:
         source_config_file: str | None = None,
         image: str | None = None,
         pull_policy: str | None = None,
-        enable_observability: bool = True,
+        enable_observability: bool | None = True,
         minimal: bool = False,
         readonly: bool = False,
         gateway: str | None = None,
@@ -819,7 +819,6 @@ class K8sBackend:
             self.release_name,
             "--namespace",
             self.namespace,
-            "--show-desc",
         ]
         helm_result = self._run_display(helm_cmd)
         decision_model = self._live_decision_model()

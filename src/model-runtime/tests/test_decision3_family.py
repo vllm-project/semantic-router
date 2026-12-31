@@ -12,6 +12,7 @@ import pytest
 import torch
 from vllm_srun import media
 from vllm_srun.accel import cpu
+from vllm_srun.engines.native import fast
 from vllm_srun.errors import PackageError
 from vllm_srun.families.decision3 import images as img
 from vllm_srun.families.decision3 import package as pkg
@@ -19,6 +20,7 @@ from vllm_srun.families.decision3 import prompt
 from vllm_srun.families.decision3 import videos as vid
 from vllm_srun.families.decision3.family import (
     BATCH_SIZE,
+    BUCKET_TOKENS,
     Decision3Family,
     Decision3Model,
 )
@@ -547,6 +549,44 @@ def test_questions_run_eight_per_pass_in_request_order(d3_runtime):
     assert model.shared_context(list(plan.items), None) == 0
 
 
+def test_approximate_text_passes_pad_to_a_bucket_only_when_a_graph_admits_it(
+    d3_runtime, monkeypatch
+):
+    model = d3_runtime.lookup(None).model
+    engine = model.engine_model
+    items = list(model.plan("Merge two sorted lists.", QUESTIONS).items)
+    rows = len(items)
+    widest = max(len(item.ids) for item in items)
+    bucketed = -(-widest // BUCKET_TOKENS) * BUCKET_TOKENS
+    assert bucketed != widest
+    shapes = []
+    forward = engine.forward
+
+    def spy(batch):
+        shapes.append(tuple(batch.input_ids.shape))
+        return forward(batch)
+
+    monkeypatch.setattr(engine, "forward", spy)
+    exact = model.run(items)
+    model.run_approximate(items)
+    # A cache with room admits the bucketed shape, and the same cache once full does not.
+    graphs = fast.Graphs(None, None, max_graphs=1)
+    asked = []
+
+    def replays_shape(rows, width, padded, adapter):
+        assert adapter is None
+        asked.append((rows, width, padded))
+        return graphs.admits((rows, width, padded), rows * width)
+
+    monkeypatch.setattr(engine, "replays_shape", replays_shape)
+    approximate = model.run_approximate(items)
+    graphs.stats["full"] += 1
+    model.run_approximate(items)
+    assert shapes == [(rows, widest), (rows, widest), (rows, bucketed), (rows, widest)]
+    assert asked == [(rows, bucketed, True)] * 2
+    assert [len(row) for row in approximate] == [len(row) for row in exact]
+
+
 def test_the_prompt_lists_codes_and_renders_the_chat_format(d3_runtime):
     model = d3_runtime.lookup(None).model
     user = prompt.user_prompt(
@@ -961,3 +1001,76 @@ def test_coalesced_forwards_follow_the_measured_cost_per_token_of_their_lane(
         assert model._token_seconds["media"] < 1.0
     finally:
         model._token_seconds = saved
+
+
+def test_plan_tokenizes_shared_state_once_with_exact_token_ids(
+    d3_runtime, png_url, monkeypatch
+):
+    model = d3_runtime.lookup(None).model
+    state = "Summarize this input with <|im_end|> and punctuation!\nSecond line."
+    seen: list[list[prompt.Prompt]] = []
+    real_read_batch = model.prompts.read_batch
+
+    def spy_read_batch(prompts, limit):
+        seen.append(list(prompts))
+        return real_read_batch(prompts, limit)
+
+    monkeypatch.setattr(model.prompts, "read_batch", spy_read_batch)
+    plan = model.plan(state, QUESTIONS)
+    assert len(seen) == 2
+    assert len(seen[0]) == 1 and len(seen[1]) == len(QUESTIONS)
+    # Only the shared state_block prompt contains the request state text.
+    assert sum(state in "".join(parts) for batch in seen for parts in batch) == 1
+    read, _ = model._read(QUESTIONS)
+    header = model._header(read, None)
+    for item, (_, _, instructions, _, texts, _) in zip(plan.items, read, strict=True):
+        whole = model.prompts.encode(
+            prompt.render(
+                prompt.user_prompt(state, instructions, texts, model.codes, header)
+            )
+        )
+        assert item.ids == whole.ids
+
+    # Multimodal planning expands media placeholders once on the shared state block.
+    image = png_url(64, 64, 7)
+    media_plan = model.plan_images(state, QUESTIONS, [image])
+    req_media = model.request_media([image], None)
+    for item, (_, _, instructions, _, texts, _) in zip(
+        media_plan.items, read, strict=True
+    ):
+        whole = model.prompts.encode(
+            prompt.render(
+                prompt.user_prompt(state, instructions, texts, model.codes),
+                images=1,
+            )
+        )
+        assert item.ids == model._expand(whole.ids, req_media)
+
+    # An over-cap state refuses every question before tokenizing any question block.
+    head_len = len(model.prompts.encode(prompt.state_block(state)).ids)
+    seen.clear()
+    monkeypatch.setattr(model, "question_cap", lambda: (head_len - 1, False))
+    over_state = model.plan(state, QUESTIONS)
+    assert not over_state.items
+    assert all(
+        over_state.errors[qid]["error"] == "max_length_exceeded" for qid in QUESTIONS
+    )
+    assert len(seen) == 1 and len(seen[0]) == 1
+
+    # Combined length > room is refused even when state_block and question_block each fit alone.
+    max_q_len = max(
+        len(
+            model.prompts.encode(
+                prompt.question_block(instructions, texts, model.codes)
+            ).ids
+        )
+        for _, _, instructions, _, texts, _ in read
+    )
+    tight_cap = max(head_len, max_q_len) + 1
+    assert head_len < tight_cap and head_len + max_q_len > tight_cap
+    monkeypatch.setattr(model, "question_cap", lambda: (tight_cap, False))
+    capped = model.plan(state, QUESTIONS)
+    assert not capped.items
+    assert all(
+        capped.errors[qid]["error"] == "max_length_exceeded" for qid in QUESTIONS
+    )
