@@ -1,6 +1,10 @@
 # Repository tooling tests that do not require a running Router.
 
+# Without numpy, the tests of the live RSI loop skip themselves.
+CALIBRATION_PYTHON_DEPS ?= numpy==2.2.6 scipy==1.15.3
+
 test-calibration: $(HARNESS_VENV_DEPS) ## Test recipe probes and offline tuning tools
+	@"$(AGENT_PYTHON)" -c "import numpy, scipy" 2>/dev/null || "$(AGENT_PYTHON)" -m pip install --quiet $(CALIBRATION_PYTHON_DEPS)
 	@if [ ! -x "$(AGENT_VENV)/bin/vllm-sr" ]; then \
 		"$(AGENT_PYTHON)" -m pip install -q -e "$(CURDIR)/src/vllm-sr"; \
 	fi
@@ -103,6 +107,6 @@ test-coding-agent-live: $(HARNESS_VENV_DEPS) ## Test the Claude Code lane's comm
 test-agent-run-replay-bench: $(HARNESS_VENV_DEPS) ## Test the agent run replay against a stand-in Router
 	@"$(AGENT_PYTHON)" -m pytest -q bench/agent_run_replay
 
-test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live ## Test every registered bench/ research tool test-agent-run-replay-bench
+test-bench-tools: test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-router-flow-bench test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live test-agent-run-replay-bench ## Test every registered bench/ research tool
 
 .PHONY: bench-test-deps test-grounded-fusion-bench test-hallucination-bench test-reasoning-bench test-sr-bench-legacy-reasoning test-router-flow-bench router-flow-evalscope-deps test-router-flow-evalscope test-agent-crew test-looper-tts test-agent-kv-tier-bench test-agent-task-bench test-coding-agent-live test-bench-tools test-agent-run-replay-bench

@@ -16,12 +16,14 @@
     context_window_size: 1050000
     max_output_tokens: 128000
   capabilities:
+  - additional_tools
   - chat
   - reasoning
   - tools
   - structured_output
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -58,12 +60,14 @@
     context_window_size: 1050000
     max_output_tokens: 128000
   capabilities:
+  - additional_tools
   - chat
   - reasoning
   - tools
   - structured_output
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -100,12 +104,14 @@
     context_window_size: 1050000
     max_output_tokens: 128000
   capabilities:
+  - additional_tools
   - chat
   - reasoning
   - tools
   - structured_output
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -142,12 +148,14 @@
     context_window_size: 1050000
     max_output_tokens: 128000
   capabilities:
+  - additional_tools
   - chat
   - reasoning
   - tools
   - structured_output
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -184,6 +192,7 @@
     context_window_size: 1050000
     max_output_tokens: 128000
   capabilities:
+  - additional_tools
   - chat
   - reasoning
   - tools
@@ -225,6 +234,7 @@
     context_window_size: 1050000
     max_output_tokens: 128000
   capabilities:
+  - additional_tools
   - chat
   - reasoning
   - tools
@@ -266,6 +276,7 @@
     context_window_size: 1050000
     max_output_tokens: 128000
   capabilities:
+  - additional_tools
   - chat
   - reasoning
   - tools

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
+from vllm_srun.engines.native import fast
 from vllm_srun.families.vela3_d3.gates import Gates
 from vllm_srun.plugins.base import AdapterGate, ForwardBatch
 from vllm_srun.testing import vela3_d3 as fixture
@@ -126,9 +128,10 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
 
     ``describe()`` sees no device, so the policy carries the scope and the
     engine applies it: on any other accelerator the CUDA and ROCm approximate
-    kernels (``cuda-fused-approximate.md``) keep the base's consent, which is
-    off -- no GPU record covers this family. The decision3 base consents only
-    on ascend910_93 (``npu-fla-chunk-ascend910_93.md``), so vela3_d3's npu-wide
+    kernels keep the base's consent, which is off -- on CUDA they change span
+    answers of vela3-lite and a decision of vela3-mini
+    (``cuda-fused-approximate.md``). The decision3 base consents only on
+    ascend910_93 (``npu-fla-chunk-ascend910_93.md``), so vela3_d3's npu-wide
     scope widens it to every measured SoC. The scope leaves the CPU consent
     alone: zentorch's FP32 linear, which ``cpu-zentorch-d3.md`` measured on
     these sizes.
@@ -323,3 +326,45 @@ def test_adapter_gate_rejects_both_name_and_per_row(runtimes) -> None:
                 adapter=AdapterGate(name="decision", per_row=("decision",)),
             )
         )
+
+
+class HostGraphs(fast.Graphs):
+    """The graph cache with forwards on the host in place of device graphs."""
+
+    def eager(self, input_ids, attention_mask, padded):
+        return self.backbone(input_ids, attention_mask)
+
+    def _capture(self, key, inputs, body):
+        if len(self.graphs) >= self.max_graphs:
+            self.stats["full"] += 1
+            return None
+        static = tuple(value.clone() for value in inputs)
+        output = body(*static)
+        entry = {
+            "inputs": static,
+            "graph": SimpleNamespace(replay=lambda: output.copy_(body(*static))),
+            "output": output,
+        }
+        self.graphs[key] = entry
+        self.stats["captures"] += 1
+        return entry
+
+
+def test_merged_gated_rows_keep_replaying_once_the_graph_cache_is_full(
+    runtimes, monkeypatch
+) -> None:
+    """A captured shape is asked for with the adapters its graph was captured with."""
+    model = runtimes[0].lookup(None).model
+    engine = model.engine_model
+    graphs = HostGraphs(engine.backbone, None, max_graphs=1, gate=engine.gate)
+    monkeypatch.setattr(engine, "graphs", graphs)
+    items = list(model.plan("Merge two sorted lists.", {"attack": NOUL}).items)
+    exact = model.run(items)
+    monkeypatch.setattr(graphs, "seen", {})
+    for _ in range(3):
+        merged = model.run_approximate(items)
+    assert graphs.stats["captures"] == 1 and graphs.stats["replays"] == 2
+    graphs.stats["full"] += 1  # another shape found no room
+    model.run_approximate(items)
+    assert graphs.stats["replays"] == 3
+    assert torch.allclose(torch.tensor(merged), torch.tensor(exact), atol=1e-4)

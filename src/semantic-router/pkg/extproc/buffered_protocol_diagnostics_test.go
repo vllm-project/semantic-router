@@ -16,18 +16,19 @@ import (
 func TestBufferedResponseDiagnosticsReachBodyHeaderAndMetrics(t *testing.T) {
 	router, model := routingTestRouterForFormat(llmprotocol.AnthropicMessagesV1)
 	request := testNeutralRequest(model, "hello")
-	ctx := routingTestContext(llmprotocol.AnthropicMessagesV1, request)
+	// A Chat client: one of Messages would get the refusal's details as they are.
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, request)
 	if _, err := router.prepareProviderDispatch(request, model, "", false, ctx); err != nil {
 		t.Fatal(err)
 	}
 	const earlyReason = "already known before response headers"
 	const lateReason = "structured refusal detail has no neutral representation"
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, llmprotocol.Diagnostic{
-		Source: llmprotocol.AnthropicMessagesV1, Target: llmprotocol.AnthropicMessagesV1,
+		Source: llmprotocol.OpenAIChatV1, Target: llmprotocol.AnthropicMessagesV1,
 		Action: llmprotocol.DiagnosticDropped, Field: "early_test", Reason: earlyReason,
 	})
-	earlyCounter := metrics.TranslationLossyTotal.WithLabelValues("anthropic", "anthropic", "dropped", earlyReason)
-	lateCounter := metrics.TranslationLossyTotal.WithLabelValues("anthropic", "anthropic", "dropped", lateReason)
+	earlyCounter := metrics.TranslationLossyTotal.WithLabelValues("openai", "anthropic", "dropped", earlyReason)
+	lateCounter := metrics.TranslationLossyTotal.WithLabelValues("openai", "anthropic", "dropped", lateReason)
 	earlyBefore := testutil.ToFloat64(earlyCounter)
 	lateBefore := testutil.ToFloat64(lateCounter)
 
@@ -67,7 +68,7 @@ func TestBufferedResponseDiagnosticsReachBodyHeaderAndMetrics(t *testing.T) {
 	}
 }
 
-func TestBufferedResponsePartialCacheWarningIsRecordedOnce(t *testing.T) {
+func TestBufferedResponseWithoutUsageIsReportedOnce(t *testing.T) {
 	router := &OpenAIRouter{}
 	ctx := &RequestContext{
 		SourceFormat: llmprotocol.AnthropicMessagesV1,
@@ -75,23 +76,23 @@ func TestBufferedResponsePartialCacheWarningIsRecordedOnce(t *testing.T) {
 		RequestModel: "public-model",
 		TraceContext: t.Context(),
 	}
-	const reason = "Messages requires numeric cache buckets; the unreported bucket is zero-filled for representation, while settlement retains unknown usage"
+	const reason = "backend response omitted usage; emitted an explicit zero-valued usage object"
 	counter := metrics.TranslationLossyTotal.WithLabelValues("anthropic", "openai", "dropped", reason)
 	before := testutil.ToFloat64(counter)
-	body := []byte(`{"id":"response_1","model":"source-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":1}}}`)
+	body := []byte(`{"id":"response_1","model":"source-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
 	response := router.handleNonStreamingResponseBody(body, ctx, 0, false)
 	if response.GetResponseBody() == nil {
 		t.Fatalf("buffered response failed: %+v", response)
 	}
 	warning := protocolDiagnosticsHeader(response.GetResponseBody().GetResponse().GetHeaderMutation())
-	if strings.Count(warning, `;field="usage.cache`) != 1 {
-		t.Fatalf("partial cache usage should emit one warning: %q", warning)
+	if strings.Count(warning, `;field="usage"`) != 1 {
+		t.Fatalf("zeros that nobody counted should emit one warning: %q", warning)
 	}
 	if got := testutil.ToFloat64(counter); got != before+1 {
-		t.Fatalf("partial cache warning counted %v times, want 1", got-before)
+		t.Fatalf("the warning counted %v times, want 1", got-before)
 	}
-	if ctx.SemanticResponse == nil || ctx.SemanticResponse.Usage.InputCacheWrite.Value != nil {
-		t.Fatalf("unreported cache writes must remain unknown for settlement: %+v", ctx.SemanticResponse)
+	if ctx.SemanticResponse == nil || ctx.SemanticResponse.Usage.State == llmprotocol.UsageAvailable {
+		t.Fatalf("an unreported usage must remain unknown for settlement: %+v", ctx.SemanticResponse)
 	}
 }
 

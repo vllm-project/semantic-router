@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type OpenAIChatCodec struct{}
@@ -167,6 +168,8 @@ type chatToolCallWire struct {
 	Custom   *chatCustomCallWire  `json:"custom,omitempty"`
 	// Ollama sends the stream-only index on buffered tool calls too.
 	Index *int `json:"index,omitempty"`
+	// Gemini signs a call here and requires the object back with the call.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 type chatFunctionCallWire struct {
@@ -205,6 +208,7 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 	}
 	dropped := dropNoOpRequestFields(map[string]*json.RawMessage{
 		"service_tier": &wire.ServiceTier, "modalities": &wire.Modalities, "safety_identifier": &wire.SafetyIdentifier,
+		"top_logprobs": &wire.TopLogprobs,
 	})
 	if err := validateChatRequestWire(wire); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
@@ -233,20 +237,22 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 		envelope.OutputLimitField = "max_tokens"
 	}
 	metadata.noteProviderSpecificFields(wire.Messages)
-	// Decoding drops client metadata, no-op values and the text alias beside
-	// typed reasoning blocks and replaces null tool schemas, so the source
-	// bytes no longer describe the request and must not be replayed upstream.
-	if metadata.removed || len(dropped) > 0 || chatMessagesDropReasoningAlias(wire.Messages) || chatToolsHaveNullSchema(wire.Tools) {
+	// Decoding drops client metadata, no-op values, a null extra_content and
+	// the text alias beside typed reasoning blocks and replaces null tool
+	// schemas, so the source bytes no longer describe the request and must not
+	// be replayed upstream.
+	if metadata.removed || len(dropped) > 0 || chatMessagesDropReasoningAlias(wire.Messages) || chatToolsHaveNullSchema(wire.Tools) ||
+		chatCallsHaveNullExtraContent(wire.Messages) {
 		envelope.Request = nil
 	}
-	diagnostics := metadata.diagnostics(policy)
-	appendNoOpFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
+	var diagnostics llmprotocol.Diagnostics
+	appendDroppedRequestFields(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
 	return request, envelope, diagnostics, nil
 }
 
 func chatMessagesDropReasoningAlias(messages []chatMessageWire) bool {
 	for _, message := range messages {
-		if len(message.ReasoningDetails) > 0 && (message.Reasoning != nil || message.AlternateReasoning != nil) {
+		if hasProviderReasoning(message.ReasoningDetails) && (message.Reasoning != nil || message.AlternateReasoning != nil) {
 			return true
 		}
 	}
@@ -421,6 +427,9 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 				nil,
 			)
 		}
+		if err := validateChatExtraContent(call.ExtraContent); err != nil {
+			return llmprotocol.Message{}, err
+		}
 	}
 	role, err := validateChatMessageEnvelope(wire)
 	if err != nil {
@@ -435,8 +444,9 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 		return llmprotocol.Message{}, err
 	}
 	// Returned history carries the same text in both forms. The typed blocks
-	// are what the provider needs back, so the alias is not forwarded twice.
-	return assembleChatMessage(wire, index, role, details, len(details) == 0, contents, policy)
+	// are what the provider needs back, so the alias is not forwarded twice. What
+	// the Router sealed is no form of the text.
+	return assembleChatMessage(wire, index, role, details, !hasProviderReasoning(wire.ReasoningDetails), contents, policy)
 }
 
 func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotocol.Policy) (llmprotocol.Message, error) {
@@ -542,7 +552,7 @@ func decodeChatMessageName(raw json.RawMessage) (string, error) {
 		return "", nil
 	}
 	var name string
-	if err := json.Unmarshal(trimmed, &name); err != nil {
+	if err := wirejson.Unmarshal(trimmed, &name); err != nil {
 		return "", llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_messages_name", "messages.name must be a string", nil)
 	}
 	return name, nil
@@ -570,8 +580,7 @@ func decodeChatRequestMessageContent(
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
 	}
 	var partBodies []json.RawMessage
@@ -745,7 +754,7 @@ func validateChatContentVariant(body json.RawMessage, typeName string) error {
 		return nil
 	}
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
+	if err := wirejson.Unmarshal(body, &object); err != nil {
 		return err
 	}
 	allowedSet := make(map[string]struct{}, len(allowed))
