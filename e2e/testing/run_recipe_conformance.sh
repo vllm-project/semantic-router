@@ -16,6 +16,9 @@ fi
 ROUTER_URL="${ROUTER_URL:-http://127.0.0.1:$((8080 + VLLM_SR_PORT_OFFSET))}"
 REPORT_ROOT="${REPORT_ROOT:-${ROOT_DIR}/.agent-harness/recipe-conformance}"
 READY_TIMEOUT_SECONDS="${READY_TIMEOUT_SECONDS:-900}"
+# The memory the Router's container may hold, such as 13g; it swaps what it needs beyond that. A machine its
+# model would fill keeps the rest for everything else, such as a CI runner's agent. Empty sets no limit.
+ROUTER_MEMORY="${ROUTER_MEMORY:-}"
 CONFORMANCE="${ROOT_DIR}/tools/calibration/recipe/recipe_conformance.py"
 READINESS_TOKEN=""
 
@@ -40,12 +43,22 @@ print(stack.router_container_name, stack.envoy_container_name, stack.dashboard_c
 PY
 )"
 
+limiter=""
 cleanup() {
+  [[ -z "${limiter}" ]] || kill "${limiter}" 2>/dev/null || true
   vllm-sr stop >/dev/null 2>&1 || true
   # Keep the invocation's configuration and state for failure diagnosis. Both
   # live output and generated config stay under ignored .agent-harness paths.
 }
 trap cleanup EXIT
+
+# The model loads while `vllm-sr serve` waits for it, so the limit goes on as soon as the container exists.
+limit_router_memory() {
+  until "${CONTAINER_RUNTIME}" update --memory "${ROUTER_MEMORY}" --memory-swap -1 "${CONTAINERS%% *}" >/dev/null 2>&1; do
+    sleep 1
+  done
+  echo "limited ${CONTAINERS%% *} to ${ROUTER_MEMORY} of memory"
+}
 
 wait_for_router() {
   local deadline=$((SECONDS + READY_TIMEOUT_SECONDS))
@@ -91,6 +104,8 @@ collect_logs() {
     "${CONTAINER_RUNTIME}" inspect "${container}" --format '{{.Id}} {{.Image}} {{.State.Status}}' \
       >>"${destination}/containers.txt" 2>&1 || true
   done
+  "${CONTAINER_RUNTIME}" exec "${CONTAINERS%% *}" sh -c 'cd /sys/fs/cgroup && grep . memory.max memory.peak memory.swap.peak' \
+    >"${destination}/memory.txt" 2>&1 || true
 }
 
 IFS=',' read -r -a recipe_names <<<"${RECIPES}"
@@ -103,6 +118,10 @@ for recipe in "${recipe_names[@]}"; do
   echo "=== recipe conformance: ${recipe} ==="
   cleanup
   configure_management_auth "${config}"
+  if [[ -n "${ROUTER_MEMORY}" ]]; then
+    limit_router_memory &
+    limiter=$!
+  fi
   if ! POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-router-secret}" \
     vllm-sr serve --image-pull-policy ifnotpresent --router-image "${ROUTER_IMAGE}" \
       --minimal --config "${config}"; then

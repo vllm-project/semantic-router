@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import fnmatch
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -168,6 +171,70 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         self.assertIn('--runtime-config "${config}"', self.runner)
         self.assertNotIn("docker system prune", self.text)
         self.assertNotIn("vllm-sr stop", self.text)
+
+    def test_hosted_probes_limit_the_router_memory(self) -> None:
+        steps = self.workflow.jobs["live-cpu"]["steps"]
+        probes = next(
+            step for step in steps if step.get("name") == "Run maintained recipe probes"
+        )
+        self.assertEqual(
+            probes["env"]["ROUTER_MEMORY"],
+            "${{ runner.environment == 'github-hosted' && '13g' || '' }}",
+        )
+
+    def test_the_memory_limit_goes_on_while_serve_waits_for_the_model(self) -> None:
+        for memory in ("13g", ""):
+            with self.subTest(memory=memory), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                runner = root / "e2e" / "testing" / "run_recipe_conformance.sh"
+                runner.parent.mkdir(parents=True)
+                runner.symlink_to(
+                    REPO_ROOT / "e2e" / "testing" / "run_recipe_conformance.sh"
+                )
+                # The container appears during serve, which returns once its limit is on.
+                for name, script in {
+                    "vllm-sr": """
+                        [ "$1" = serve ] || exit 0
+                        touch "$STATE/created"
+                        [ -n "$ROUTER_MEMORY" ] || exit 0
+                        for i in $(seq 100); do
+                          [ -e "$STATE/limited" ] && exit 0
+                          sleep 0.1
+                        done
+                        exit 1""",
+                    "docker": """
+                        [ "$1" = update ] || exit 0
+                        [ -e "$STATE/created" ] || exit 1
+                        echo "$*" > "$STATE/limited" """,
+                    "python3": '[ "$*" != - ] || echo router envoy dashboard',
+                    "curl": "exit 0",
+                }.items():
+                    command = root / name
+                    command.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+                    command.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", str(runner)],
+                    env={
+                        "PATH": f"{root}:{os.defpath}",
+                        "STATE": str(root),
+                        "RECIPES": "fixture",
+                        "ROUTER_IMAGE": "test-router",
+                        "ROUTER_MEMORY": memory,
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                limited = root / "limited"
+                if memory:
+                    self.assertEqual(
+                        limited.read_text(encoding="utf-8").split(),
+                        ["update", "--memory", "13g", "--memory-swap", "-1", "router"],
+                    )
+                else:
+                    self.assertFalse(limited.exists())
 
     def test_plan_keeps_envoy_external_and_requires_the_candidate_router(self) -> None:
         plan = make_plan([], source_sha="a" * 40, requested=("recipe-conformance",))

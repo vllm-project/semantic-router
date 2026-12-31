@@ -73,7 +73,8 @@ jobs:
     name: Preview (${{ matrix.shard }})
     needs: inventory
     runs-on: ${{ fromJSON(inputs.verification).runner }}
-    timeout-minutes: 90
+    # The slowest hosted runners need 76 to 87 minutes.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.inventory.outputs.matrix) }}
@@ -96,8 +97,8 @@ jobs:
           min-free-gb: "40"
 
       - name: Add swap for the decision model
-        # d3-mini, the probes' reader, runs in FP32 on CPU and holds about 19 GiB, more than a hosted runner's
-        # 16 GB; without swap the kernel kills it while it loads or answers.
+        # d3-mini, the probes' reader, peaks at 13.6 GiB while it loads, close to all of a hosted runner's
+        # 15.6 GiB. ROUTER_MEMORY keeps it below that, and what it needs above the limit goes here.
         if: runner.environment == 'github-hosted'
         run: |
           sudo fallocate -l 16G /mnt/recipe-conformance.swap
@@ -136,6 +137,8 @@ jobs:
 
       - name: Run maintained recipe probes
         env:
+          # Leaves the runner's agent its memory while the model loads; serving takes less than this.
+          ROUTER_MEMORY: ${{ runner.environment == 'github-hosted' && '13g' || '' }}
           RECIPE_CONFORMANCE_RECIPES: ${{ matrix.recipes }}
           RECIPE_CONFORMANCE_PROBE_SHARD: ${{ matrix.probe_shard }}
           RECIPE_CONFORMANCE_RECIPES_ROOT: ${{ matrix.recipes_root }}
