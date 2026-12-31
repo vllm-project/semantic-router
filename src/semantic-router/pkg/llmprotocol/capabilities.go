@@ -71,6 +71,13 @@ const (
 	// operation (POST /v1/audio/speech). It is not interchangeable with
 	// audio input or audio output.
 	CapabilitySpeechGeneration
+	// The rest are optional fields of a Chat request, which backends only
+	// declare unsupported. No request requires them.
+	CapabilityEndUserID
+	CapabilityParticipantNames
+	CapabilityPromptCacheKey
+	CapabilityPromptCacheRetention
+	CapabilityChatTemplateKwargs
 )
 
 // CapabilitySet is an immutable value bitset.
@@ -163,6 +170,11 @@ func (set CapabilitySet) Names() []string {
 		{CapabilityDeveloperRole, "developer_role"},
 		{CapabilityServerTools, "server_tools"},
 		{CapabilitySpeechGeneration, "speech_generation"},
+		{CapabilityEndUserID, "end_user_id"},
+		{CapabilityParticipantNames, "participant_names"},
+		{CapabilityPromptCacheKey, "prompt_cache_key"},
+		{CapabilityPromptCacheRetention, "prompt_cache_retention"},
+		{CapabilityChatTemplateKwargs, "chat_template_kwargs"},
 	}
 	names := make([]string, 0, len(known))
 	for _, item := range known {
@@ -287,7 +299,7 @@ func outputOptionCapabilities(request Request) Capability {
 	if request.ReasoningMode == ReasoningModeDisabled {
 		required |= CapabilityReasoningDisable
 	}
-	if request.ReasoningMode == ReasoningModeAdaptive {
+	if request.ReasoningMode == ReasoningModeAdaptive || request.ReasoningMode == ReasoningModeBetweenTools {
 		required |= CapabilityReasoning | CapabilityReasoningAdaptive
 	}
 	return required
@@ -359,7 +371,7 @@ func RequiredEventCapabilities(event Event) CapabilitySet {
 	var required CapabilitySet
 	if event.Content != nil && event.Content.ReasoningDetail != nil {
 		required.bits |= CapabilityReasoning
-		if !IsResponsesReasoning(event.Content.ReasoningDetail) {
+		if needsContinuity(event.Content.ReasoningDetail) {
 			required.bits |= CapabilityReasoningContinuity
 		}
 	}
@@ -413,11 +425,11 @@ func requestContentCapabilities(content Content) Capability {
 	case ContentToolResult:
 		return requestToolResultCapabilities(content.ToolResult) | cache
 	case ContentReasoning:
-		if IsResponsesReasoning(content.ReasoningDetail) {
-			return CapabilityReasoning | cache
+		if needsContinuity(content.ReasoningDetail) {
+			return CapabilityReasoning | CapabilityReasoningContinuity | cache
 		}
 		if content.ReasoningDetail != nil {
-			return CapabilityReasoning | CapabilityReasoningContinuity | cache
+			return CapabilityReasoning | cache
 		}
 		return reasoningContentCapabilities(content.Signature) | cache
 	case ContentGeneratedImage:
@@ -442,11 +454,11 @@ func responseContentCapabilities(content Content) Capability {
 	case ContentToolResult:
 		return responseToolResultCapabilities(content.ToolResult)
 	case ContentReasoning:
-		if IsResponsesReasoning(content.ReasoningDetail) {
-			return CapabilityReasoning
+		if needsContinuity(content.ReasoningDetail) {
+			return CapabilityReasoning | CapabilityReasoningContinuity
 		}
 		if content.ReasoningDetail != nil {
-			return CapabilityReasoning | CapabilityReasoningContinuity
+			return CapabilityReasoning
 		}
 		return reasoningContentCapabilities(content.Signature)
 	case ContentGeneratedImage:
@@ -557,6 +569,12 @@ func ParseCapabilities(names []string) (CapabilitySet, error) {
 		"reasoning_continuity":  CapabilityReasoningContinuity,
 		"developer_role":        CapabilityDeveloperRole,
 		"server_tools":          CapabilityServerTools,
+
+		"end_user_id":            CapabilityEndUserID,
+		"participant_names":      CapabilityParticipantNames,
+		"prompt_cache_key":       CapabilityPromptCacheKey,
+		"prompt_cache_retention": CapabilityPromptCacheRetention,
+		"chat_template_kwargs":   CapabilityChatTemplateKwargs,
 	}
 	var set CapabilitySet
 	for _, name := range names {

@@ -53,9 +53,7 @@ func TestOpenAIChatResponseMetadataRoundTrip(t *testing.T) {
 			if total := result.Response.Usage.Total.Value; total == nil || *total != test.total {
 				t.Errorf("usage.Total = %+v, want %d", result.Response.Usage.Total, test.total)
 			}
-			if !hasDiagnostic(result.Diagnostics, "metadata", llmprotocol.DiagnosticDropped) {
-				t.Errorf("missing metadata omission: %+v", result.Diagnostics)
-			}
+			assertNotReported(t, result.Diagnostics, "metadata")
 			if !bytes.Equal(result.Body, test.body) {
 				t.Errorf("same-format replay changed the upstream bytes: %s", result.Body)
 			}

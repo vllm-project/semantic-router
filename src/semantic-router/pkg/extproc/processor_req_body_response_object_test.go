@@ -183,7 +183,7 @@ func TestPrepareObjectStateConversationMembershipIsStrictlyExplicit(t *testing.T
 		if state.ConversationID != "" {
 			t.Fatalf("ConversationID = %q, want empty for a standalone turn", state.ConversationID)
 		}
-		if state.SessionTrackingID != sessionTrackingStandalonePrefix+state.GeneratedResponseID {
+		if state.SessionTrackingID != sessionTrackingLineagePrefix+state.GeneratedResponseID {
 			t.Fatalf("SessionTrackingID = %q, want standalone prefix over the generated response id", state.SessionTrackingID)
 		}
 	})

@@ -25,7 +25,8 @@ Humans provide IntentSpec (providers, redlines, autonomy). RSI writes versioned 
 
 - Orchestrator & unified `d3_stage_bo` search: `tools/recipe-lab/recipe_lab/rsi/`
 - Pluggable decision backends (`hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`): `tools/recipe-lab/recipe_lab/rsi/d3/client.py`
-- CLI facade: `vllm-sr rsi …` / `python -m recipe_lab.rsi.cli …`
+- Recipe-lab CLI: `python -m recipe_lab.rsi.cli …`
+- Agent project RSI: `vllm-sr rsi …` (see `src/vllm-sr/cli/rsi/AGENT.md`)
 - Dashboard control plane: `/self-evolution` (`dashboard/backend/handlers/rsi.go`, `dashboard/frontend/src/pages/SelfEvolutionPage.tsx`)
 - User guide: [Configuration Self-Evolution (RSI)](../tutorials/learning/self-evolution.md)
 - Live harness: `tools/recipe-lab/examples/rsi-live/`

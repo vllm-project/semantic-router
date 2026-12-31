@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -44,7 +45,8 @@ const (
 	envoyGatewayValuesURL   = "https://raw.githubusercontent.com/envoyproxy/ai-gateway/v0.4.0/manifests/envoy-gateway-values.yaml"
 
 	// File path constants
-	valuesFile = "e2e/profiles/authz-rbac/values.yaml"
+	valuesFile         = "e2e/profiles/authz-rbac/values.yaml"
+	gwapiResourcesFile = "e2e/profiles/authz-rbac/gateway-resources/gwapi-resources.yaml"
 
 	// Timeout constants
 	timeoutSemanticRouterInstall = "30m"
@@ -177,6 +179,8 @@ func (p *Profile) GetTestCases() []string {
 		"chat-completions-request",
 		// Security test — validates that client-supplied identity headers are stripped
 		"authz-header-spoofing",
+		// Signal test — validated JWT identities route to their authz decisions
+		"authz-routing",
 	}
 }
 
@@ -200,6 +204,9 @@ func (p *Profile) deploySemanticRouter(ctx context.Context, deployer *helm.Deplo
 			"image.repository": imageRepository,
 			"image.tag":        opts.ImageTag,
 			"image.pullPolicy": imagePullPolicy,
+			// authz-routing asserts the selected decision and the matched
+			// authz rules, which the Router sends no client by default.
+			"config.global.router.headers.debug": "any",
 		},
 		Wait:    true,
 		Timeout: timeoutSemanticRouterInstall,
@@ -266,9 +273,10 @@ func (p *Profile) deployGatewayResources(ctx context.Context, opts *framework.Se
 		return fmt.Errorf("failed to apply authz-rbac backend resources: %w", err)
 	}
 
-	// Apply gateway API resources with AIGatewayRoute rules
-	if err := p.kubectlApply(ctx, opts.KubeConfig, "e2e/profiles/authz-rbac/gateway-resources/gwapi-resources.yaml"); err != nil {
-		return fmt.Errorf("failed to apply gateway API resources: %w", err)
+	// Apply gateway API resources with AIGatewayRoute rules and a JWT
+	// validator keyed to a pair generated for this setup.
+	if err := p.applyGatewayResourcesWithIssuer(ctx, opts); err != nil {
+		return err
 	}
 
 	// Wait for both vLLM simulator deployments to be ready
@@ -285,6 +293,37 @@ func (p *Profile) deployGatewayResources(ctx context.Context, opts *framework.Se
 	}
 
 	return nil
+}
+
+// applyGatewayResourcesWithIssuer generates the test issuer's key pair,
+// renders its public JWKS into the gateway resources, applies them, and
+// stores the identities' signed tokens for the authz-routing testcase.
+func (p *Profile) applyGatewayResourcesWithIssuer(ctx context.Context, opts *framework.SetupOptions) error {
+	issuer, err := newTestIssuer()
+	if err != nil {
+		return err
+	}
+	jwks, err := issuer.jwks()
+	if err != nil {
+		return err
+	}
+	manifest, err := os.ReadFile(gwapiResourcesFile)
+	if err != nil {
+		return fmt.Errorf("failed to read gateway API resources: %w", err)
+	}
+	rendered, err := renderGatewayResources(string(manifest), jwks)
+	if err != nil {
+		return err
+	}
+	if err = p.runKubectlWithInput(ctx, opts.KubeConfig, rendered, "apply", "-f", "-"); err != nil {
+		return fmt.Errorf("failed to apply gateway API resources: %w", err)
+	}
+
+	tokens, err := issuer.tokens(time.Now())
+	if err != nil {
+		return err
+	}
+	return storeTokens(ctx, opts.KubeClient, tokens)
 }
 
 func (p *Profile) verifyEnvironment(ctx context.Context, opts *framework.SetupOptions) error {
@@ -364,7 +403,10 @@ func (p *Profile) verifyDeployments(ctx context.Context, client *kubernetes.Clie
 }
 
 func (p *Profile) cleanupGatewayResources(ctx context.Context, opts *framework.TeardownOptions) error {
-	if err := p.kubectlDelete(ctx, opts.KubeConfig, "e2e/profiles/authz-rbac/gateway-resources/gwapi-resources.yaml"); err != nil {
+	if err := deleteTokens(ctx, opts.KubeClient); err != nil {
+		p.log("Warning: failed to delete test tokens: %v", err)
+	}
+	if err := p.kubectlDelete(ctx, opts.KubeConfig, gwapiResourcesFile); err != nil {
 		p.log("Warning: failed to delete gwapi-resources: %v", err)
 	}
 	if err := p.kubectlDelete(ctx, opts.KubeConfig, "e2e/profiles/authz-rbac/gateway-resources/backend.yaml"); err != nil {
@@ -382,8 +424,15 @@ func (p *Profile) kubectlDelete(ctx context.Context, kubeConfig, manifest string
 }
 
 func (p *Profile) runKubectl(ctx context.Context, kubeConfig string, args ...string) error {
+	return p.runKubectlWithInput(ctx, kubeConfig, "", args...)
+}
+
+func (p *Profile) runKubectlWithInput(ctx context.Context, kubeConfig, input string, args ...string) error {
 	args = append(args, "--kubeconfig", kubeConfig)
 	cmd := exec.CommandContext(ctx, "kubectl", args...)
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	if p.verbose {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr

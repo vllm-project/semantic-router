@@ -88,8 +88,9 @@ func TestProjectReasoningSignaturesLeavesOtherRequestsAlone(t *testing.T) {
 
 // A Messages backend gets the history without the reasoning no model of its
 // own signed, such as an OpenAI model's reasoning summary, and without an
-// assistant turn that held nothing else. Signed and redacted thinking and
-// typed continuity blocks stay, and the caller's request is not changed.
+// assistant turn that held nothing else. Signed and redacted thinking, typed
+// continuity blocks and an effort set in the conversation stay, and the caller's
+// request is not changed.
 func TestProjectUnsignedReasoningLeavesOutWhatMessagesRefuses(t *testing.T) {
 	request := signedHistory()
 	request.Trusted.SourceFormat = OpenAIResponsesV1
@@ -103,6 +104,7 @@ func TestProjectUnsignedReasoningLeavesOutWhatMessagesRefuses(t *testing.T) {
 		}},
 		Message{Role: RoleTool, Content: []Content{{Kind: ContentToolResult, ToolResult: &ToolResult{CallID: "call_1", Content: []Content{{Kind: ContentText, Text: "ok"}}}}}},
 		Message{Role: RoleAssistant, Content: []Content{{Kind: ContentReasoning, Text: "nothing else"}}},
+		Message{Role: RoleSystem, ReasoningEffort: "high"},
 		Message{Role: RoleUser, Content: []Content{{Kind: ContentText, Text: "go on"}}},
 	)
 
@@ -117,13 +119,13 @@ func TestProjectUnsignedReasoningLeavesOutWhatMessagesRefuses(t *testing.T) {
 		kept[2].Kind != ContentToolCall {
 		t.Fatalf("assistant content = %+v", kept)
 	}
-	if projected.Messages[5].Role != RoleUser {
-		t.Fatalf("the turn after the left-out one is %+v", projected.Messages[5])
+	if projected.Messages[5].ReasoningEffort != "high" || projected.Messages[6].Role != RoleUser {
+		t.Fatalf("after the left-out turn come %+v", projected.Messages[5:])
 	}
 	if projected.Generation != request.Generation+1 {
 		t.Fatalf("generation = %d, want %d", projected.Generation, request.Generation+1)
 	}
-	if len(request.Messages) != 7 || len(request.Messages[3].Content) != 4 || request.Messages[3].Content[0].Text != "I will run the command first." {
+	if len(request.Messages) != 8 || len(request.Messages[3].Content) != 4 || request.Messages[3].Content[0].Text != "I will run the command first." {
 		t.Fatal("the source request was changed")
 	}
 	want := Diagnostic{

@@ -73,6 +73,38 @@ describe('public model cards', () => {
     expect(fallback.targets).toEqual(['model-a', 'model-b'])
     expect(cards[3].index).toBe(2)
   })
+
+  it('resolves weighted target entrypoints via their primary recipe and attaches both recipes in recipeRows', () => {
+    const weightedConfig: ConfigData = {
+      ...config,
+      entrypoints: [
+        ...(config.entrypoints ?? []),
+        {
+          model_names: ['vllm-sr/exhaustive-canary'],
+          targets: [
+            { recipe: 'default', weight: 90 },
+            { recipe: 'privacy', weight: 10 },
+          ],
+        },
+      ],
+    }
+    const card = publicModelCards(weightedConfig).find(
+      (candidate) => candidate.key === 'vllm-sr/exhaustive-canary',
+    )!
+    expect(publicModelResolution(card)).toBe('resolving')
+    expect(card.decisions.map((decision) => decision.name)).toEqual(['high', 'low'])
+    expect(card.targets).toEqual(['model-a', 'model-b'])
+
+    const rows = recipeRows(weightedConfig, null, null)
+    const defaultRow = rows.find((row) => row.kind === 'config' && row.id === 'default')
+    const privacyRow = rows.find((row) => row.kind === 'config' && row.id === 'privacy')
+    expect(defaultRow?.kind === 'config' && defaultRow.publicModels).toContain(
+      'vllm-sr/exhaustive-canary',
+    )
+    expect(privacyRow?.kind === 'config' && privacyRow.publicModels).toContain(
+      'vllm-sr/exhaustive-canary',
+    )
+  })
 })
 
 describe('recipe rows', () => {
