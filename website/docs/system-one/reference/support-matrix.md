@@ -17,17 +17,17 @@ model.
 **TC** trained and calibrated, **T** trained, **B** the base model with every
 adapter off, **Z** zero-shot, **—** cannot run.
 
-| Preset | vela3-fast | vela3.1-pico-380m, -150m | vela3-lite | vela3-mini, -flash, -turbo | d3 (local or hosted) | Decision 2.0 | Vela 2.0 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| domain, fact_check, feedback | TC | T | T | T | Z | Z | TC |
-| jailbreak | TC | T | B | B | Z | Z | TC |
-| harm | TC | T | B at the request stage; T at the response stage | B at the request stage; T at the response stage | Z | Z | TC |
-| harm categories | T | T | T at the request stage; Z at the response stage | Z | Z | Z | Z |
-| pii | TC | T | T | T | — | — | TC |
-| hallucination | T | T | T | T | — | — | T |
-| refusal | T | T | T | T | Z | Z | Z |
-| modality | TC for `text`, `image`, `text_image`; Z for the others | T for the three; Z | T for the three; Z | T for the three; Z | Z | Z | Z |
-| turn_relation, complexity, relevance, same_request, tool_rank, tool_need, answer_check | Z | Z | Z | Z | Z | Z | Z |
+| Preset | vela3-fast | vela3.1-pico-380m, -150m | vela3-lite | vela3-mini, -flash, -turbo | vela3-fast-vision | d3 (local or hosted) | Decision 2.0 | Vela 2.0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| domain, fact_check, feedback | TC | T | T | T | Z | Z | Z | TC |
+| jailbreak | TC | T | B | B | Z | Z | Z | TC |
+| harm | TC | T | B at the request stage; T at the response stage | B at the request stage; T at the response stage | Z | Z | Z | TC |
+| harm categories | T | T | T at the request stage; Z at the response stage | Z | Z | Z | Z | Z |
+| pii | TC | T | T | T | — | — | — | TC |
+| hallucination | T | T | T | T | — | — | — | T |
+| refusal | T | T | T | T | Z | Z | Z | Z |
+| modality | TC for `text`, `image`, `text_image`; Z for the others | T for the three; Z | T for the three; Z | T for the three; Z | Z | Z | Z | Z |
+| turn_relation, complexity, relevance, same_request, tool_rank, tool_need, answer_check | Z | Z | Z | Z | Z | Z | Z | Z |
 
 - The Vela 3.0 d3 sizes turn trained adapters on by question ID: `domain`,
   `factcheck`, `feedback`, `r_harm`, `r_refusal`, `modality`, and, on
@@ -39,7 +39,10 @@ adapter off, **Z** zero-shot, **—** cannot run.
   against the base's 0.9992 for an injection after 8K tokens of prose) and rate
   benign text higher, and guard thresholds such as 0.995 were set on the base's
   answers.
-- Image input is read by the d3 family and the Vela 3.0 d3 sizes. No current
+- vela3-fast-vision loads with the Vela 3.0 family but has none of its
+  adapters, so the Router asks it every preset in its canonical wording.
+- Image input is read by the d3 family, the Vela 3.0 d3 sizes and
+  vela3-fast-vision. No current
   decision model reads audio or video for routing rules.
 
 ## Calibrated thresholds

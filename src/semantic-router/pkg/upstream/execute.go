@@ -26,7 +26,7 @@ const (
 type Result struct {
 	Response  *Response
 	Immediate *routing.Response
-	// Hops counts the calls sent: one, plus one per fallback candidate.
+	// Hops counts the calls sent: one, plus one per step of the fallback.
 	Hops int
 }
 
@@ -44,7 +44,11 @@ func (s *Set) Execute(ctx context.Context, call *routing.Call, listener string) 
 	var primary *Response
 	started := time.Now()
 	for hop := 1; ; hop++ {
-		resp, err := s.do(ctx, RequestFromCall(call, listener), hop > 1)
+		req := RequestFromCall(call, listener)
+		if primary == nil {
+			req.primaryFallback, _ = fallback.(routing.PrimaryStatusFallback)
+		}
+		resp, err := s.do(ctx, req, primary != nil)
 		switch {
 		case err != nil && primary == nil:
 			return nil, err
@@ -60,13 +64,14 @@ func (s *Set) Execute(ctx context.Context, call *routing.Call, listener string) 
 				return nil, err
 			}
 			return &Result{Response: primary, Hops: hop}, nil
-		case fallback == nil || !failed(resp):
+		case fallback == nil || (!failed(resp) && !resp.Refused):
 			if primary != nil {
 				_ = primary.Body.Close()
 			}
 			return &Result{Response: resp, Hops: hop}, nil
 		}
-		outcome, replay := failureOutcome(call.Route, resp, time.Since(started))
+		statusOnly := resp.Local == nil && req.usePrimaryStatus(resp.StatusCode)
+		outcome, replay := failureOutcome(call, resp, time.Since(started), statusOnly)
 		if primary == nil {
 			resp.Body, primary = replay, resp
 		} else {
@@ -79,6 +84,10 @@ func (s *Set) Execute(ctx context.Context, call *routing.Call, listener string) 
 		if step.Immediate != nil {
 			_ = primary.Body.Close()
 			return &Result{Immediate: step.Immediate, Hops: hop}, nil
+		}
+		if step.Again && primary == resp {
+			_ = primary.Body.Close()
+			primary = nil
 		}
 		call, started = step.Call, time.Now()
 	}
@@ -107,20 +116,27 @@ func readFailureBody(body io.Reader) []byte {
 // failureOutcome describes a failed response to the fallback. It reads at most
 // fallbackBodyLimit of the body and returns a body that replays those bytes
 // ahead of the rest, so the response can still be returned whole.
-func failureOutcome(route string, resp *Response, elapsed time.Duration) (routing.Outcome, io.ReadCloser) {
-	head := readFailureBody(resp.Body)
+func failureOutcome(call *routing.Call, resp *Response, elapsed time.Duration, statusOnly bool) (routing.Outcome, io.ReadCloser) {
 	outcome := routing.Outcome{
-		Route:    route,
+		Call:     call,
+		Route:    call.Route,
 		Status:   resp.StatusCode,
 		Local:    resp.Local != nil,
 		Header:   boundedHeader(resp.Header),
-		Body:     head,
 		Duration: elapsed,
 	}
 	if resp.Local != nil {
 		outcome.Failure = string(resp.Local.Kind)
 	}
-	return outcome, replayBody{Reader: io.MultiReader(bytes.NewReader(head), resp.Body), closer: resp.Body}
+	if resp.Refused {
+		outcome.Failure = routing.FailureRefusal
+	}
+	if statusOnly {
+		outcome.BodySkipped = !resp.BodyEmpty
+		return outcome, resp.Body
+	}
+	outcome.Body = readFailureBody(resp.Body)
+	return outcome, replayBody{Reader: io.MultiReader(bytes.NewReader(outcome.Body), resp.Body), closer: resp.Body}
 }
 
 type replayBody struct {
@@ -170,5 +186,8 @@ func RequestFromCall(call *routing.Call, listener string) *Request {
 		Listener:              listener,
 		Reliability:           call.Reliability,
 		ResponseStartDeadline: call.ResponseStartDeadline,
+		Started:               call.Started,
+		Streamed:              call.Streamed,
+		Refusal:               call.Refusal,
 	}
 }

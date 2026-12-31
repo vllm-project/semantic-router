@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
@@ -37,6 +38,46 @@ func TestEntrypointsOnlyCatalogListsOnlyExplicitChatAliases(t *testing.T) {
 	cfg.Entrypoints = append(cfg.Entrypoints, config.EntrypointMapping{ModelNames: []string{"company/chat"}, Recipe: "other"})
 	if data := NewOpenAIModelList(cfg, 123).Data; len(data) != 1 || data[0].ID != "company/chat" {
 		t.Fatalf("catalog with one explicit chat entrypoint = %#v", data)
+	}
+}
+
+func TestClientCatalogHidesAnUncompiledEntrypointEvenIfItsBackendSharesTheName(t *testing.T) {
+	cfg := &config.RouterConfig{
+		RouterOptions: config.RouterOptions{ListBackendModels: true},
+		BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{"private": {}, "backend": {}}},
+		Entrypoints: []config.EntrypointMapping{
+			{ModelNames: []string{"public"}, Recipe: config.DefaultRecipeName},
+			{ModelNames: []string{"private"}, Recipe: config.DefaultRecipeName, ClientAuth: &config.EntrypointClientAuth{
+				Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{"PRIVATE_KEY"},
+			}},
+		},
+	}
+	policy, problems := clientauth.Compile(cfg.Entrypoints, false, func(string) (string, bool) { return "fixture-key", true })
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	for _, tc := range []struct {
+		name           string
+		served, active *clientauth.Policy
+		want           []string
+	}{
+		{"startup", nil, nil, []string{"public", "backend"}},
+		{"publishing", nil, policy, []string{"public", "backend"}},
+		{"activated", policy, policy, []string{"public", "private", "backend"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := NewClientOpenAIModelList(cfg, 0, tc.served, tc.active, "Bearer fixture-key")
+			var names []string
+			for _, model := range list.Data {
+				names = append(names, model.ID)
+				if model.ID == "private" && model.Routing.Source != config.EntrypointExplicit {
+					t.Fatalf("private model listed as a backend: %+v", model)
+				}
+			}
+			if !reflect.DeepEqual(names, tc.want) {
+				t.Fatalf("listed %v, want %v", names, tc.want)
+			}
+		})
 	}
 }
 
@@ -259,5 +300,42 @@ recipes:
 				t.Errorf("default%q: %s routing = %+v, want delegates %q selectable %v", marked, id, got[id], want.roles, want.selectable)
 			}
 		}
+	}
+}
+
+func TestWeightedEntrypointModelsListUsesPrimaryRecipe(t *testing.T) {
+	cfg, err := config.ParseYAMLBytes([]byte(`
+version: v0.5
+providers:
+  models:
+    - name: m
+      backend_refs: [{provider: vllm, endpoint: "10.0.0.1:8000"}]
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    default: true
+    targets:
+      - recipe: primary-recipe
+        weight: 90
+      - recipe: canary-recipe
+        weight: 10
+recipes:
+  - name: primary-recipe
+    description: Primary weighted recipe
+  - name: canary-recipe
+    description: Canary weighted recipe
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := NewOpenAIModelList(cfg, 0)
+	if len(list.Data) != 1 || list.Data[0].ID != "vllm-sr/auto" {
+		t.Fatalf("unexpected models list: %+v", list.Data)
+	}
+	m := list.Data[0]
+	if m.Description != "Primary weighted recipe" {
+		t.Fatalf("description = %q, want Primary weighted recipe", m.Description)
+	}
+	if m.Routing.Recipe != "primary-recipe" || !m.Routing.DefaultRoute || !m.Routing.Selectable {
+		t.Fatalf("unexpected routing metadata: %+v", m.Routing)
 	}
 }

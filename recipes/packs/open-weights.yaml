@@ -1,0 +1,31 @@
+# The Open Weights recommendation style: open models, served by vLLM, for every level. See recipes/SCHEMA.md.
+schema: vllm-sr/model-pack/v1
+id: open-weights
+title: Open Weights
+summary: Open models served by vLLM on your own GPUs, from a small Gemma to Kimi K3.
+description: >-
+  Every level on open-weight models that read pictures and call tools, each served by vLLM on your own hardware. A
+  recommendation, not a requirement: any model can take a level's place.
+deployment: self-hosted
+providers:
+  vllm: {}
+# Each model is served by vLLM on the port the composed config expects; recipes.vllm.ai has the serve command for
+# each model and GPU.
+models:
+  google/gemma-4-e4b-it: {provider: vllm, protocol: chat, hf_id: google/gemma-4-E4B-it, port: 8001}
+  qwen/qwen3.6-35b-a3b: {provider: vllm, protocol: chat, hf_id: Qwen/Qwen3.6-35B-A3B, port: 8002}
+  google/gemma-4-26b-a4b-it: {provider: vllm, protocol: chat, hf_id: google/gemma-4-26B-A4B-it, port: 8003}
+  zai/glm-5.3-flash: {provider: vllm, protocol: chat, hf_id: zai-org/GLM-5.3-Flash, port: 8004}
+  qwen/qwen3.8-27b: {provider: vllm, protocol: chat, hf_id: Qwen/Qwen3.8-27B, port: 8005}
+  deepseek/deepseek-v4.1-flash: {provider: vllm, protocol: chat, hf_id: deepseek-ai/DeepSeek-V4.1-Flash, port: 8006}
+  moonshot/kimi-k2.6: {provider: vllm, protocol: chat, hf_id: moonshotai/Kimi-K2.6, port: 8007}
+  moonshot/kimi-k3: {provider: vllm, protocol: chat, hf_id: moonshotai/Kimi-K3, port: 8008}
+levels:
+  free: [google/gemma-4-e4b-it]
+  fast: [qwen/qwen3.6-35b-a3b, google/gemma-4-26b-a4b-it]
+  general: [zai/glm-5.3-flash, qwen/qwen3.8-27b]
+  strong: [deepseek/deepseek-v4.1-flash, moonshot/kimi-k2.6]
+  max: [moonshot/kimi-k3, deepseek/deepseek-v4.1-flash]
+pools:
+  free-tier: [google/gemma-4-e4b-it, qwen/qwen3.6-35b-a3b]
+  vision: [zai/glm-5.3-flash, qwen/qwen3.8-27b]

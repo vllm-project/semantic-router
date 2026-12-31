@@ -148,6 +148,9 @@ func (encoder *responsesStreamEncoder) responsesWireForEvent(
 
 func (encoder *responsesStreamEncoder) encodeResponsesItemStart(event llmprotocol.Event) ([][]byte, error) {
 	encoder.neutralItemIDs[event.ItemIndex] = event.ItemID
+	if event.Phase != "" {
+		encoder.itemPhases[event.ItemIndex] = event.Phase
+	}
 	if event.ToolCall != nil {
 		// A Chat stream may reveal the call ID, name, kind, and input in
 		// separate deltas. A Responses item needs the full identity at start.
@@ -159,6 +162,10 @@ func (encoder *responsesStreamEncoder) encodeResponsesItemStart(event llmprotoco
 	}
 	if event.Content != nil && event.Content.Kind == llmprotocol.ContentGeneratedImage {
 		frames, _, err := encoder.openResponsesOutput(event, responsesOutputImage)
+		return frames, err
+	}
+	if event.Content != nil && event.Content.Kind == llmprotocol.ContentServerTool {
+		frames, _, err := encoder.openResponsesOutput(event, responsesOutputHostedTool)
 		return frames, err
 	}
 	if event.Content != nil && event.Content.Kind == llmprotocol.ContentReasoning {
@@ -191,12 +198,14 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	encoder.nextOutputIndex++
 	encoder.openOutputs = append(encoder.openOutputs, key)
 	encoder.itemOutputKeys[event.ItemIndex] = append(encoder.itemOutputKeys[event.ItemIndex], key)
-	id := encoder.responsesOutputID(event, key)
-	encoder.outputIDs[key] = id
-	item := responsesItemWire{Type: string(key.kind), ID: id, Status: "in_progress"}
+	if key.kind == responsesOutputHostedTool {
+		return encoder.startResponsesHostedTool(event, key)
+	}
+	item := responsesItemWire{Type: string(key.kind), Status: "in_progress"}
 	switch key.kind {
 	case responsesOutputMessage:
 		item.Role = "assistant"
+		item.Phase = encodeResponsesPhase(encoder.itemPhases[event.ItemIndex])
 	case responsesOutputTool:
 		item.Type = "function_call"
 		if event.ToolCall != nil {
@@ -211,6 +220,8 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	case responsesOutputImage:
 		item.Type = "image_generation_call"
 	}
+	item.ID = encoder.responsesOutputID(event, key, item.Type)
+	encoder.outputIDs[key] = item.ID
 	wire := responsesEventWire{
 		Type:        "response.output_item.added",
 		Sequence:    encoder.nextWireSequence(),
@@ -224,7 +235,9 @@ func (encoder *responsesStreamEncoder) startResponsesOutput(event llmprotocol.Ev
 	return [][]byte{frame}, nil
 }
 
-func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event, key responsesOutputKey) string {
+// responsesOutputID is the id of the wire item of key, of itemType, named as
+// the buffered encoder names it from its neutral item's id.
+func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event, key responsesOutputKey, itemType string) string {
 	base := event.ItemID
 	if base == "" {
 		base = encoder.neutralItemIDs[event.ItemIndex]
@@ -232,13 +245,7 @@ func (encoder *responsesStreamEncoder) responsesOutputID(event llmprotocol.Event
 	if base == "" {
 		base = llmprotocol.StableID("responses-output", event.ResponseID, string(key.kind), strconv.Itoa(event.ItemIndex))
 	}
-	if len(encoder.itemOutputKeys[event.ItemIndex]) == 1 {
-		return base
-	}
-	if key.segment > 0 {
-		return llmprotocol.StableID("responses-output-split", base, string(key.kind), strconv.Itoa(key.segment))
-	}
-	return llmprotocol.StableID("responses-output-split", base, string(key.kind))
+	return responsesItemID(base, len(encoder.itemOutputKeys[event.ItemIndex])-1, itemType)
 }
 
 func (encoder *responsesStreamEncoder) encodeResponsesStart(event llmprotocol.Event) ([][]byte, error) {
@@ -288,20 +295,8 @@ func (encoder *responsesStreamEncoder) encodeResponsesToolProgress(
 	}
 	emitted := encoder.toolArgumentsEmitted[event.ItemIndex]
 	if emitted > len(allArguments) {
-		// A stream that ends mid-call closes the members the model finished:
-		// the close is shorter than the fragments the deltas already carried,
-		// so nothing is appended and the done events name the close.
-		streamed, repaired := encoder.closedToolArguments[event.ItemIndex]
-		var closed string
-		var ok bool
-		if repaired {
-			closed, ok = llmprotocol.TruncatedJSONObject(streamed, encoder.policy.Limits.JSONDepth)
-		}
-		if !repaired || !ok || closed != allArguments {
-			return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable,
-				"stream_tool_arguments_mismatch", "upstream tool input changed after it was streamed", nil)
-		}
-		return nil, nil
+		return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable,
+			"stream_tool_arguments_mismatch", "upstream tool input changed after it was streamed", nil)
 	}
 	if encoder.outputDone[encoder.currentResponsesOutput(event.ItemIndex, responsesOutputTool)] {
 		// A call closed before its item once its arguments formed a JSON
@@ -316,6 +311,15 @@ func (encoder *responsesStreamEncoder) encodeResponsesToolProgress(
 		return nil, err
 	}
 	if emitted == len(allArguments) {
+		return frames, nil
+	}
+	if encoder.context.Source == llmprotocol.AnthropicMessagesV1 && event.Type == llmprotocol.EventToolCallDelta &&
+		event.ToolCall.Arguments == "" && emitted == 0 && strings.TrimSpace(allArguments) == "{}" {
+		// Anthropic starts a tool_use with an input of {}, a placeholder the
+		// first input_json_delta replaces, and Claude sends an empty one first.
+		// Emitted here, the placeholder would precede the arguments, and every
+		// later delta would start two bytes late. Completion emits {} when no
+		// argument follows.
 		return frames, nil
 	}
 	if encoder.context.Source == llmprotocol.OpenAIChatV1 && event.ToolCall.Kind == "" && event.Type == llmprotocol.EventToolCallDelta &&
@@ -507,6 +511,9 @@ func (encoder *responsesStreamEncoder) responsesTextKind(event llmprotocol.Event
 	if event.Content != nil && event.Content.Kind == llmprotocol.ContentRefusal {
 		kind = llmprotocol.ContentRefusal
 	}
+	if event.Content != nil && len(event.Content.Raw) > 0 {
+		return "", errForeignCitations
+	}
 	if existing := encoder.encodedKinds[contentKey(event)]; existing != "" && existing != kind {
 		return "", llmprotocol.NewError(
 			llmprotocol.ErrorUpstreamUnavailable, "stream_content_kind_mismatch", "upstream stream changed a content block kind", nil,
@@ -602,6 +609,10 @@ func (encoder *responsesStreamEncoder) responsesContentWireIndex(
 func (encoder *responsesStreamEncoder) encodeCompletedResponsesItem(
 	event llmprotocol.Event,
 ) ([][]byte, llmprotocol.Diagnostics, error) {
+	if event.Phase != "" {
+		// A backend may label a message only when it completes.
+		encoder.itemPhases[event.ItemIndex] = event.Phase
+	}
 	var frames [][]byte
 	if event.ToolCall != nil {
 		progress, err := encoder.encodeResponsesToolProgress(event, event.ToolCall.Arguments)
@@ -651,6 +662,8 @@ func responsesCompletionOutputKind(event llmprotocol.Event) responsesOutputKind 
 		return responsesOutputReasoning
 	case llmprotocol.ContentGeneratedImage:
 		return responsesOutputImage
+	case llmprotocol.ContentServerTool:
+		return responsesOutputHostedTool
 	default:
 		return responsesOutputMessage
 	}
@@ -669,6 +682,9 @@ func (encoder *responsesStreamEncoder) encodeCompletedResponsesOutput(
 	}
 	if key.kind == responsesOutputImage {
 		return encoder.encodeCompletedResponsesImage(event, key)
+	}
+	if key.kind == responsesOutputHostedTool {
+		return encoder.encodeCompletedResponsesHostedTool(event, key)
 	}
 	if event.ToolCall == nil {
 		return nil, nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "tool_event_invalid", "tool event is invalid", nil)
@@ -721,6 +737,9 @@ func (encoder *responsesStreamEncoder) encodeCompletedResponsesContent(
 	if err != nil {
 		return nil, nil, err
 	}
+	if outputKey.kind == responsesOutputMessage {
+		item.Phase = encodeResponsesPhase(encoder.itemPhases[event.ItemIndex])
+	}
 	// An item has one encrypted_content field. Prefer the lowest neutral content
 	// index so multiple details cannot make the replay snapshot depend on map order.
 	lowest := -1
@@ -729,6 +748,11 @@ func (encoder *responsesStreamEncoder) encodeCompletedResponsesContent(
 			llmprotocol.IsResponsesReasoning(&detail) && (lowest < 0 || key.content < lowest) {
 			lowest = key.content
 			item.EncryptedContent, _ = json.Marshal(detail.Data.Value)
+		}
+	}
+	if outputKey.kind == responsesOutputReasoning && lowest < 0 && encoder.context.EncryptReasoning != nil {
+		if encrypted := encoder.context.EncryptReasoning(parts.reasoning()); encrypted != "" {
+			item.EncryptedContent, _ = json.Marshal(encrypted)
 		}
 	}
 	if outputKey.kind == responsesOutputMessage && hold {

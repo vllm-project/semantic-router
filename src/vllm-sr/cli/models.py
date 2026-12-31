@@ -56,6 +56,7 @@ from .context_bands import (
     validate_context_band,
 )
 from .durations import parse_duration
+from .runtime_env_names import valid_entrypoint_key_env_name
 
 RoutingStrategy = Literal["priority", "confidence"]
 DEFAULT_RECIPE_NAME = "default"
@@ -318,10 +319,11 @@ class Listener(BaseModel):
     apis: Optional[Dict[str, ListenerAPI]] = Field(
         default=None,
         description="The APIs this listener serves, by API name: "
-        "chat_completions, responses, messages, images, speech and systemone (openai "
-        "and anthropic are aliases of chat_completions and messages). Other "
-        "API paths answer 404. Omitted, the listener serves chat_completions, "
-        "responses, messages, images and speech, and not systemone. A model "
+        "chat_completions, responses, messages, images, image_edits, speech and "
+        "systemone (openai and anthropic are aliases of chat_completions and "
+        "messages). Other API paths answer 404. Omitted, the listener serves "
+        "chat_completions, responses, messages, images, image_edits and speech, and "
+        "not systemone. A model "
         "allow-list is enforced in standalone mode; --gateway extproc rejects it. "
         "Standalone mode serves systemone; --gateway extproc rejects it.",
     )
@@ -363,7 +365,7 @@ class Listener(BaseModel):
         if not apis:
             raise ValueError(
                 "apis names no API; name the APIs the listener serves, or omit apis to serve "
-                "chat_completions, responses, messages, images and speech"
+                "chat_completions, responses, messages, images, image_edits and speech"
             )
         resolved: dict[str, ListenerAPI] = {}
         named: dict[str, str] = {}
@@ -678,7 +680,7 @@ class InputModalityRule(BaseModel):
 
     name: str
     description: Optional[str] = None
-    modality: Literal["text", "image", "audio", "video"]
+    modality: Literal["text", "image", "audio", "video", "file"]
 
     @model_validator(mode="after")
     def validate_canonical_names(self):
@@ -717,7 +719,7 @@ class AgentRule(BaseModel):
                 f"harness must be one of {', '.join(AGENT_HARNESSES)},"
                 f" got {self.harness!r}"
             )
-        if self.request_classes and self.harness in ("deepseek_harness", "cursor"):
+        if self.request_classes and self.harness == "cursor":
             raise ValueError(
                 f"{self.harness} calls carry no request class, so"
                 f" request_classes cannot go with harness {self.harness}"
@@ -1270,6 +1272,9 @@ class ResponseGuardPluginConfig(BaseModel):
     Each rule reads named signals over the answer (and the request); a rule
     whose response-stage signal could not be read takes on_unknown.
     enabled: false turns off the guard a decision inherits.
+    hold_stream holds a streamed answer until the guard has read all of it so
+    annotate-only rules' codes reach x-vsr-warnings, at the cost of time to
+    first token; mirrors the Go-side ResponseGuardPluginConfig.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1277,6 +1282,7 @@ class ResponseGuardPluginConfig(BaseModel):
     enabled: bool = True
     rules: List[ResponseGuardRule] = Field(default_factory=list)
     on_unknown: Optional[ResponseGuardAction] = None
+    hold_stream: bool = False
 
     @model_validator(mode="after")
     def rules_when_enabled(self):
@@ -1727,6 +1733,12 @@ class RouterLearningIdentityConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     headers: Optional[RouterLearningIdentityHeadersConfig] = None
+    # trust (default) or ignore the session, thread and turn ids a request
+    # carries in its body and in Codex's turn metadata header.
+    body: Optional[Literal["trust", "ignore"]] = None
+    # Key a request that names no session on its conversation, marked
+    # synthesized.
+    synthesize: Optional[Literal["none", "conversation_start"]] = None
 
 
 class RouterLearningProtectionTuningConfig(BaseModel):
@@ -1750,6 +1762,110 @@ class RouterLearningProtectionReleaseConfig(BaseModel):
     min_user_turns_between: Optional[int] = Field(default=None, ge=0)
 
 
+class RouterLearningSessionMemoryConfig(BaseModel):
+    """Bounds of a session's routing memory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ttl_seconds: Optional[int] = Field(default=None, ge=60, le=86400)
+    max_bytes: Optional[int] = Field(default=None, ge=1024, le=16384)
+    opener_excerpt_bytes: Optional[int] = Field(default=None, ge=16, le=400)
+    max_instructions: Optional[int] = Field(default=None, ge=4, le=64)
+    max_segments: Optional[int] = Field(default=None, ge=2, le=32)
+    max_warm_models: Optional[int] = Field(default=None, ge=1, le=16)
+
+
+class RouterLearningSessionPolicyQuestions(BaseModel):
+    """The systemone rules whose answers the routing memory records."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    continuity: Optional[StrictStr] = None
+    feedback: Optional[StrictStr] = None
+    role: Optional[StrictStr] = None
+    pace: Optional[StrictStr] = None
+    complexity: Optional[StrictStr] = None
+    task_type: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPolicyCues(BaseModel):
+    """The keyword rules the session policy reads: an explicit ask for another
+    approach, and the cues that stand in for a missing continuity or feedback
+    answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    another_approach: Optional[StrictStr] = None
+    satisfied: Optional[StrictStr] = None
+    side: Optional[StrictStr] = None
+    back: Optional[StrictStr] = None
+    wrong: Optional[StrictStr] = None
+    reask: Optional[StrictStr] = None
+    faster: Optional[StrictStr] = None
+    deeper: Optional[StrictStr] = None
+
+
+class RouterLearningSessionPriorRates(BaseModel):
+    """One ladder place's first-time success rates by complexity."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    easy: float = Field(gt=0, lt=1)
+    medium: float = Field(gt=0, lt=1)
+    hard: float = Field(gt=0, lt=1)
+
+
+class RouterLearningSessionPriors(BaseModel):
+    """The session policy's base success rates inline, by ladder place."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bottom: RouterLearningSessionPriorRates
+    middle: RouterLearningSessionPriorRates
+    top: RouterLearningSessionPriorRates
+
+
+class RouterLearningSessionFailover(BaseModel):
+    """A session's failover after a vendor's server error."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[StrictBool] = None
+    cooldown_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
+
+
+class RouterLearningSessionFreshGate(BaseModel):
+    """The calibration of the gate on the step an agent session's new task
+    starts on, which decisions turn on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    calibration_id: Optional[StrictStr] = None
+    score_threshold: Optional[float] = Field(default=None, ge=-1, le=2)
+    type_threshold: Optional[float] = Field(default=None, ge=0, le=1)
+    code_harnesses: Optional[List[StrictStr]] = None
+
+
+class RouterLearningSessionPolicyConfig(BaseModel):
+    """Protection's session policy: a routing memory of each agent session."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[StrictBool] = None
+    mode: Optional[Literal["observe", "apply"]] = None
+    memory: Optional[RouterLearningSessionMemoryConfig] = None
+    questions: Optional[RouterLearningSessionPolicyQuestions] = None
+    cues: Optional[RouterLearningSessionPolicyCues] = None
+    # The base success rates the policy scores each step with.
+    calibration_id: Optional[StrictStr] = None
+    priors_file: Optional[StrictStr] = None
+    priors: Optional[RouterLearningSessionPriors] = None
+    value_usd: Optional[float] = Field(default=None, ge=0)
+    margin_usd: Optional[float] = Field(default=None, ge=0)
+    failover: Optional[RouterLearningSessionFailover] = None
+    fresh_gate: Optional[RouterLearningSessionFreshGate] = None
+
+
 class RouterLearningProtectionConfig(BaseModel):
     """Global Router Learning protection controls."""
 
@@ -1760,6 +1876,11 @@ class RouterLearningProtectionConfig(BaseModel):
     identity: Optional[RouterLearningIdentityConfig] = None
     tuning: Optional[RouterLearningProtectionTuningConfig] = None
     release: Optional[RouterLearningProtectionReleaseConfig] = None
+    # A tool-loop continuation reuses its instruction's decision and model
+    # without evaluating routing signals; tool-result guards still run.
+    hold_decision_on_tool_turns: Optional[StrictBool] = None
+    # A routing memory of each agent session, under its protection key.
+    session_policy: Optional[RouterLearningSessionPolicyConfig] = None
 
 
 class RouterLearningRedisStateStoreConfig(BaseModel):
@@ -1893,7 +2014,8 @@ class DecisionRetention(BaseModel):
 
     Mirrors the Go-side `config.DecisionRetention`: drop suppresses response
     cache, memory and Responses-object writes; ttl_turns bounds cache entries;
-    keep_current_model and prefer_prefix_retention are retention hints.
+    keep_current_model and move route from the model protection holds;
+    prefer_prefix_retention is a retention hint.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1902,6 +2024,9 @@ class DecisionRetention(BaseModel):
     ttl_turns: Optional[int] = Field(default=None, ge=0)
     keep_current_model: Optional[StrictBool] = None
     prefer_prefix_retention: Optional[StrictBool] = None
+    # Routes from the step protection holds along the decision's modelRefs
+    # rungs: a step up or down, the held step, or the next model.
+    move: Optional[Literal["up", "down", "keep", "next_model"]] = None
 
     @model_validator(mode="after")
     def reject_drop_with_ttl(self):
@@ -1909,10 +2034,36 @@ class DecisionRetention(BaseModel):
             raise ValueError(
                 f"retention: drop=true conflicts with ttl_turns={self.ttl_turns}"
             )
+        if self.move and self.keep_current_model:
+            raise ValueError(
+                "retention: keep_current_model and move both route from the model "
+                "protection holds; use move: keep"
+            )
         return self
 
 
 OUTPUT_KINDS = ("text", "image", "audio", "video")
+
+
+class DecisionFreshGate(BaseModel):
+    """A decision's fresh gate: the model a new task the gate passes starts
+    on, and the one every other new task starts on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "apply"]
+    model: StrictStr
+    otherwise: StrictStr
+
+
+class DecisionSessionPolicy(BaseModel):
+    """A decision's override of protection's session policy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value_usd: Optional[float] = Field(default=None, ge=0)
+    fresh_gate: Optional[DecisionFreshGate] = None
+    mode: Optional[Literal["observe", "apply"]] = None
 
 
 class DecisionOutput(BaseModel):
@@ -2245,6 +2396,7 @@ class Decision(BaseModel):
     fallback: Optional[FallbackOverride] = None
     plugins: Optional[List[PluginConfig]] = []
     retention: Optional[DecisionRetention] = None
+    session_policy: Optional[DecisionSessionPolicy] = None
     output: Optional[DecisionOutput] = None
     annotations: Optional[Dict[str, Any]] = None
 
@@ -2321,7 +2473,9 @@ class ModelPricing(BaseModel):
 
     currency: Optional[str] = Field(default="USD", pattern=r"^[A-Z]{3}$")
     prompt_per_1m: Optional[float] = Field(default=0.0, ge=0, allow_inf_nan=False)
-    cached_input_per_1m: Optional[float] = Field(default=0.0, ge=0, allow_inf_nan=False)
+    cached_input_per_1m: Optional[float] = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
     cache_write_per_1m: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     cache_write_1h_per_1m: Optional[float] = Field(
         default=None, ge=0, allow_inf_nan=False
@@ -2401,6 +2555,57 @@ class ProviderReliability(BaseModel):
         if self.retry_count is not None:
             return self.retry_count
         return 0 if self.retry_on else DEFAULT_RETRY_COUNT
+
+
+class PromptCacheKeepWarm(BaseModel):
+    """How the Router keeps a prompt cached while the client runs tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        default=False,
+        description="Read a prompt sent over Anthropic Messages again shortly "
+        "before the provider drops it, for as long as the client runs the "
+        "tools its answer asked for.",
+    )
+    max_reads: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=12,
+        description="How many times a prompt is read again after one answer; "
+        "omitted or 0, 4.",
+    )
+    min_prompt_tokens: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The smallest cached prompt worth reading again; omitted "
+        "or 0, 20000 tokens.",
+    )
+
+
+class ModelPromptCache(BaseModel):
+    """How the Router marks prompt-cache breakpoints in the requests it sends
+    one provider model, and whether it keeps those prompts cached."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    automatic: bool = Field(
+        default=False,
+        description="Add breakpoints to a request sent over Anthropic Messages "
+        "whose client sent no cache_control: the end of the tools and system "
+        "prompt, the end of the conversation, and the end of the previous "
+        "user turn.",
+    )
+    ttl: Optional[Literal["5m", "1h"]] = Field(
+        default=None,
+        description="How long the provider keeps what the breakpoints mark; "
+        "omitted, 5m.",
+    )
+    keep_warm: Optional[PromptCacheKeepWarm] = Field(
+        default=None,
+        description="Whether the Router reads a prompt again while the client "
+        "runs tools, so the provider still holds it when they end.",
+    )
 
 
 TOKENIZER_BUILTINS = ("o200k_base", "cl100k_base")
@@ -2844,8 +3049,8 @@ class Model(ModelFacts):
     api_format: Optional[str] = Field(
         default=None,
         description="The API the model's backends serve: chat_completions "
-        "(the default), responses, messages, images, speech or systemone; openai and "
-        "anthropic are aliases of chat_completions and messages.",
+        "(the default), responses, messages, images, image_edits, speech or "
+        "systemone; openai and anthropic are aliases of chat_completions and messages.",
     )
     schema_: Optional[str] = Field(
         default=None,
@@ -2856,9 +3061,51 @@ class Model(ModelFacts):
     external_model_ids: Optional[Dict[str, str]] = None
     unsupported_capabilities: Optional[List[str]] = Field(
         default=None,
-        description="Request capabilities the model's backends reject, "
-        "sampling_min_p or sampling_logit_bias; the Router sends this model "
-        "requests without those fields.",
+        description="Request capabilities the model's backends reject: optional "
+        "sampling controls (sampling_seed, sampling_top_k, sampling_penalties, "
+        "repetition_penalty, sampling_min_p, sampling_logit_bias) and options no "
+        "answer depends on (end_user_id, participant_names, request_metadata, "
+        "request_storage, prompt_cache_key, prompt_cache_retention, cache_isolation, "
+        "text_verbosity, chat_template_kwargs), which the Router leaves out of this "
+        "model's requests, or developer_role.",
+    )
+    reasoning_history: Optional[Literal["accepted", "refused", "required"]] = Field(
+        default=None,
+        description="What the model's Chat Completions backends do with the "
+        "reasoning of earlier replies in reasoning_content: accepted, refused "
+        "or required; omitted, the provider's catalog entry says it, else accepted.",
+    )
+    system_messages: Optional[Literal["anywhere", "first"]] = Field(
+        default=None,
+        description="What the model's Chat Completions and Responses backends do "
+        "with a system message that is not the first message: anywhere follows it "
+        "where it stands, first reads one system message alone; omitted, the "
+        "provider's catalog entry says it, else messages[].role in "
+        "allow_lossy_translation decides.",
+    )
+    reasoning_efforts: Optional[
+        List[Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]]
+    ] = Field(
+        default=None,
+        description="The efforts the model's backends take when they refuse any "
+        "other: the Router sends the one nearest to what a client or a decision "
+        "asks for, the higher of two, and the lowest for none. It needs no reasoning "
+        "family.",
+    )
+    sealed_reasoning: Optional[List[Literal["messages", "chat", "responses"]]] = Field(
+        default=None,
+        description="The client APIs whose clients carry the model's reasoning for "
+        "it, sealed in a field that they send back as they got it, so that the model "
+        "has it in the next step of a tool loop: messages for a GPT, chat for a GPT "
+        "or a Claude, responses for a Claude or an open model. Omitted, none does.",
+    )
+    max_tools: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="The most tools the model's backends accept in one "
+        "request, such as 512 for Gemini on Vertex AI. Auto routing passes the "
+        "model over for a request that declares more; unset, "
+        "global.router.max_tools_per_request bounds it.",
     )
     tokenizer: Optional[str] = Field(
         default=None,
@@ -2868,6 +3115,11 @@ class Model(ModelFacts):
         "(o200k_base, cl100k_base), or a path to a tokenizer.json. Omitted, it "
         "is the repo the model comes from, if any; else "
         "global.router.context_window.proxy_tokenizer counts.",
+    )
+    prompt_cache: Optional[ModelPromptCache] = Field(
+        default=None,
+        description="How the Router marks prompt-cache breakpoints in the "
+        "requests it sends the model.",
     )
 
     @field_validator("api_format")
@@ -3106,14 +3358,51 @@ class CandidateRequirements(BaseModel):
     context: Optional[Literal["known_limits"]] = None
 
 
-class Entrypoint(BaseModel):
-    """Request-facing virtual model names mapped to one routing recipe."""
+class EntrypointTarget(BaseModel):
+    """Weighted target recipe inside a chat entrypoint."""
 
     model_config = ConfigDict(extra="forbid")
 
+    recipe: str = Field(min_length=1)
+    weight: int = Field(gt=0)
+
+    @field_validator("recipe")
+    @classmethod
+    def normalize_target_recipe(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("recipe must not be empty")
+        return normalized
+
+
+class EntrypointClientAuth(BaseModel):
+    """Client key references carried by configuration tools."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    type: Literal["bearer_api_key"]
+    api_key_envs: List[StrictStr] = Field(min_length=1, strict=True)
+
+    @field_validator("api_key_envs")
+    @classmethod
+    def validate_key_env_names(cls, names: list[str]) -> list[str]:
+        if any(not valid_entrypoint_key_env_name(name) for name in names):
+            raise ValueError("api_key_envs entries must be environment variable names")
+        if len(set(names)) != len(names):
+            raise ValueError("api_key_envs entries must be distinct")
+        return names
+
+
+class Entrypoint(BaseModel):
+    """Request-facing virtual model names mapped to one routing recipe or weighted targets."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
     api: Literal["chat", "systemone"] | None = None
     model_names: List[str] = Field(min_length=1)
-    recipe: str = Field(min_length=1)
+    recipe: Optional[str] = Field(default=None, min_length=1)
+    targets: Optional[List[EntrypointTarget]] = None
+    client_auth: EntrypointClientAuth | None = None
     default: Optional[bool] = None
     review_model: Optional[str] = Field(default=None, min_length=1)
     memory_model: Optional[str] = Field(default=None, min_length=1)
@@ -3142,6 +3431,40 @@ class Entrypoint(BaseModel):
         if not normalized:
             raise ValueError(f"{info.field_name} must not be empty")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_recipe_or_targets(self) -> "Entrypoint":
+        if self.targets is not None and len(self.targets) == 0:
+            raise ValueError("targets must not be empty")
+        has_recipe = self.recipe is not None
+        has_targets = self.targets is not None
+        if has_recipe and has_targets:
+            raise ValueError("cannot set both recipe and targets")
+        if not has_recipe and not has_targets:
+            raise ValueError("recipe or targets must be set")
+        if has_targets:
+            if self.api == "systemone":
+                raise ValueError("only chat entrypoints support weighted targets")
+            seen: set[str] = set()
+            for target in self.targets or []:
+                if target.recipe in seen:
+                    raise ValueError(f"duplicate target recipe '{target.recipe}'")
+                seen.add(target.recipe)
+        return self
+
+    @property
+    def primary_recipe(self) -> Optional[str]:
+        if self.targets:
+            return self.targets[0].recipe
+        return self.recipe
+
+    @property
+    def target_recipes(self) -> List[str]:
+        if self.targets:
+            return [target.recipe for target in self.targets]
+        if self.recipe:
+            return [self.recipe]
+        return []
 
 
 class Recipe(BaseModel):
@@ -3173,7 +3496,9 @@ class Recipe(BaseModel):
 class UserConfig(BaseModel):
     """Canonical v0.5 user configuration."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(
+        populate_by_name=True, extra="forbid", hide_input_in_errors=True
+    )
 
     version: str
     listeners: List[Listener] = Field(default_factory=list)
@@ -3219,8 +3544,9 @@ class UserConfig(BaseModel):
             return self.recipes[0]
         for entrypoint in self.entrypoints:
             if entrypoint.default:
+                primary = entrypoint.primary_recipe
                 for recipe in self.recipes:
-                    if recipe.name == entrypoint.recipe:
+                    if recipe.name == primary:
                         return recipe
         for recipe in self.recipes:
             if recipe.name == DEFAULT_RECIPE_NAME:

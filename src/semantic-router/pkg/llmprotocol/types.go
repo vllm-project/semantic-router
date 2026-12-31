@@ -5,6 +5,8 @@ package llmprotocol
 
 import (
 	"encoding/json"
+	"math"
+	"slices"
 	"time"
 )
 
@@ -28,6 +30,10 @@ const (
 	// to /v1/images/generations, and the generated image is decoded back into
 	// the protocol-neutral GeneratedImage output item.
 	OpenAIImagesV1 WireFormat = "openai.images.v1"
+	// OpenAIImageEditsV1 is the OpenAI image-edit multipart dialect
+	// (POST /v1/images/edits) served by diffusion edit backends such as
+	// vLLM-Omni Qwen-Image-Edit.
+	OpenAIImageEditsV1 WireFormat = "openai.image_edits.v1"
 	// OpenAISpeechV1 is the OpenAI Speech API dialect (POST /v1/audio/speech)
 	// served by TTS backends such as vLLM-Omni. It is a sink dialect: the
 	// router reads the input text and forwards the other request fields, and
@@ -47,6 +53,8 @@ func (format WireFormat) APIName() string {
 		return "Anthropic Messages"
 	case OpenAIImagesV1:
 		return "Images"
+	case OpenAIImageEditsV1:
+		return "Image Edits"
 	default:
 		return string(format)
 	}
@@ -125,6 +133,13 @@ type Content struct {
 	// citations a server tool attached to it, as a JSON array. Neither has a
 	// neutral form, so only the wire format they came from carries them.
 	Raw json.RawMessage `json:",omitempty"`
+	// RawFormat is the wire format a ContentServerTool block is written in.
+	// Empty is Anthropic Messages, whose server tools were the first carried.
+	RawFormat WireFormat `json:",omitempty"`
+	// ToolReference is the deferred tool that an Anthropic tool_reference block
+	// names. Text holds the name too, for a backend without such blocks
+	// (ProjectConversationChanges).
+	ToolReference string `json:",omitempty"`
 }
 
 // CacheDirective marks a request block or tool definition as an explicit
@@ -147,21 +162,45 @@ type Citation struct {
 }
 
 type Message struct {
-	ID              string
-	Role            Role
-	Content         []Content
-	ReasoningEffort string // Anthropic per-message output_config.effort.
+	ID      string
+	Role    Role
+	Content []Content
+	// ReasoningEffort is the effort from this system message on: Anthropic's
+	// per-message output_config.effort, OpenAI's configuration_update.
+	ReasoningEffort string
 	Name            string // Chat Completions participant name; formats without one drop it.
+	// Phase is the Responses label of an assistant message: commentary or
+	// final_answer. Formats without one drop it.
+	Phase MessagePhase `json:",omitempty"`
 	// WithToolResults marks user content the client sent in the same message
 	// as tool results, which decoding splits into a message of its own: text
-	// next to an Anthropic tool_result block. It continues the tool loop
-	// rather than starting a user turn. It is not a wire field.
+	// next to an Anthropic tool_result block. Decoding also sets it on a
+	// ToolResultMedia message. It continues the tool loop rather than
+	// starting a user turn. It is not a wire field.
 	WithToolResults bool `json:",omitempty"`
+	// ToolResultMedia marks a user message that only carries a tool result's
+	// media: a client whose format cannot put an image or a file in a tool
+	// result sends it in a user message right after the tool results
+	// (MarkToolResultMedia). Its text is the client's label for the media,
+	// not the user's, and it opens no turn. It is not a wire field.
+	ToolResultMedia bool `json:",omitempty"`
 	// SourcePosition is the client message this one was decoded from, counted
 	// from one, so a refusal can name the client's own field. Only Anthropic
 	// Messages decoding sets it; zero means unknown, as for a message the
 	// Router added. It is not a wire field.
 	SourcePosition int `json:",omitempty"`
+	// ToolChanges are the tool_addition and tool_removal blocks of an Anthropic
+	// system message: this one's own, or those of a system message with nothing
+	// else in it, which stood right after this message
+	// (ProjectConversationChanges).
+	ToolChanges []ToolChange `json:",omitempty"`
+	// JoiningTools names those of Request.Tools that join the conversation right
+	// after this message, for a Responses backend that takes an additional_tools
+	// item there (ConversationForms.AdditionalTools). A backend projection sets it.
+	JoiningTools []string `json:",omitempty"`
+	// ClearAt is when a turn-scoped Anthropic system message stops being read:
+	// next_user_message, or never.
+	ClearAt string `json:",omitempty"`
 }
 
 type InstructionBlock struct {
@@ -191,6 +230,38 @@ type ToolCall struct {
 	// Name is then the tool's name inside it. A backend receives it only where
 	// the request keeps namespaces; others get the flat name of the tool.
 	Namespace string
+	// ExtraContent is the Chat extra_content object a provider put on the call,
+	// where Gemini puts its thought signature. It is provider state and no part
+	// of the conversation, so whatever serializes a neutral request or response,
+	// such as a cache identity or a token count, leaves it out.
+	ExtraContent json.RawMessage `json:"-"`
+}
+
+// HasExtraContent reports whether ExtraContent says anything. A stream can open
+// a call with an empty object, {} or {"google":{}}, and bring the signature in
+// a later chunk, and a client can keep the empty one.
+func (call ToolCall) HasExtraContent() bool {
+	var object map[string]any
+	return len(call.ExtraContent) > 0 && json.Unmarshal(call.ExtraContent, &object) == nil && saysAnything(object)
+}
+
+func saysAnything(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return false
+	case string:
+		return value != ""
+	case map[string]any:
+		for _, member := range value {
+			if saysAnything(member) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		return slices.ContainsFunc(value, saysAnything)
+	}
+	return true
 }
 
 type ToolResult struct {
@@ -214,7 +285,8 @@ type ToolKind string
 const ToolKindCustom ToolKind = "custom"
 
 // ToolKindServer is a tool its provider defines, such as Anthropic's
-// web_search_20250305. Raw holds the definition as the client sent it.
+// web_search_20250305 or OpenAI's hosted web_search. Raw holds the definition
+// as the client sent it, in RawFormat.
 const ToolKindServer ToolKind = "server"
 
 type Tool struct {
@@ -235,6 +307,19 @@ type Tool struct {
 	NamespaceDescription string
 	// Raw is a ToolKindServer definition as sent, in the source wire format.
 	Raw json.RawMessage `json:",omitempty"`
+	// RawFormat is the wire format Raw is written in. Empty is Anthropic
+	// Messages, whose server tools were the first carried.
+	RawFormat WireFormat `json:",omitempty"`
+	// InputItem is the 1-based index in Request.InputToolItems of the
+	// additional_tools item that declared the tool, 0 for a top-level tool.
+	InputItem int `json:",omitempty"`
+	// Replaced is the top-level definition of the same name that this later
+	// one takes the place of, which a backend that receives the items in place
+	// still receives among the top-level tools.
+	Replaced *Tool `json:",omitempty"`
+	// DeferLoading keeps an Anthropic tool out of the model's sight until a tool
+	// search or a system message names it (ProjectConversationChanges).
+	DeferLoading bool `json:",omitempty"`
 }
 
 type CustomToolFormat struct {
@@ -281,6 +366,10 @@ const (
 	ReasoningModeEnabled  ReasoningMode = "enabled"
 	ReasoningModeDisabled ReasoningMode = "disabled"
 	ReasoningModeAdaptive ReasoningMode = "adaptive"
+	// ReasoningModeBetweenTools is no thinking up front, but updates beside the tool
+	// calls. Claude Sonnet 5.5 has it, and for any other model it is adaptive:
+	// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
+	ReasoningModeBetweenTools ReasoningMode = "between_tools"
 )
 
 type Sampling struct {
@@ -347,24 +436,36 @@ type Request struct {
 	ReasoningEffort       string
 	ReasoningBudgetTokens *int64
 	// ReasoningSummary asks a Responses provider for a reasoning summary: auto,
-	// concise or detailed. Chat Completions and Messages cannot carry it.
+	// concise or detailed. A Messages provider is asked in ReasoningDisplay, and
+	// Chat Completions cannot ask.
 	ReasoningSummary string
+	// ReasoningContext tells a Responses provider which turns' reasoning the
+	// model reads: auto, current_turn or all_turns. Chat Completions and
+	// Messages cannot carry it.
+	ReasoningContext string
 	// IncludeEncryptedReasoning requests Responses encrypted continuation state.
 	IncludeEncryptedReasoning bool
+	// IncludeWebSearchSources asks a Responses provider for the sources each
+	// hosted web search consulted.
+	IncludeWebSearchSources bool
 	// ReasoningDisplay controls whether a provider returns summarized reasoning
 	// content or only its signed continuation token. It is distinct from whether
 	// reasoning itself is enabled.
-	ReasoningDisplay   string
-	Stream             bool
-	StreamOptions      StreamOptions
-	Metadata           map[string]string
-	EndUserID          string
-	PreviousResponseID string
-	ConversationID     string
-	Truncation         string
-	Store              *bool
-	AutoStore          *bool
-	Trusted            TrustedMetadata
+	ReasoningDisplay string
+	// ReasoningPrefixMismatch tells an Anthropic provider what to do with
+	// thinking whose prefix is not what it was written after: error or
+	// drop_block. Other wire formats report its omission.
+	ReasoningPrefixMismatch string
+	Stream                  bool
+	StreamOptions           StreamOptions
+	Metadata                map[string]string
+	EndUserID               string
+	PreviousResponseID      string
+	ConversationID          string
+	Truncation              string
+	Store                   *bool
+	AutoStore               *bool
+	Trusted                 TrustedMetadata
 	// ChatTemplateKwargs carries provider-specific chat template arguments
 	// (e.g. vLLM enable_thinking) opaquely from decode to encode. It is not
 	// interpreted by the router.
@@ -381,6 +482,9 @@ type Request struct {
 	// PromptCacheKey is an OpenAI cache-routing hint. It never changes model
 	// output, but targets that cannot carry it must reject it, not drop it.
 	PromptCacheKey string
+	// PromptCacheRetention is an OpenAI prompt-cache retention hint, in_memory
+	// or 24h. Like PromptCacheKey it never changes model output.
+	PromptCacheRetention string
 	// ExtensionFields holds operator-whitelisted top-level request members
 	// the wire format does not declare (Policy.AllowedRequestExtensions),
 	// captured opaquely at ingress. Same-format dispatch merges them back;
@@ -397,6 +501,39 @@ type Request struct {
 	// namespace under that namespace again, to a Responses backend that reads
 	// namespaces. A backend projection sets it; no wire carries it.
 	KeepToolNamespaces bool
+	// BlankReasoning has a Chat request carry a space as the reasoning of a
+	// reply that has none, for a backend that refuses a reply without
+	// (ReasoningHistoryRequired). A backend projection sets it; no wire carries
+	// it.
+	BlankReasoning bool
+	// InputToolItems are the additional_tools items of a Responses input, as
+	// sent. Their tools are among Tools as well, marked with InputItem, so
+	// every backend and routing signal sees them. A Responses backend that
+	// keeps namespaces receives the items themselves, in place.
+	InputToolItems []InputToolItem
+	// ToolChanges says how the system messages of a Messages client changed its
+	// tools, nil if they did not.
+	ToolChanges *ToolChanges `json:",omitempty"`
+	// KeepConversationForms are the forms of ToolChanges, of deferred tools and of
+	// turn-scoped system messages that the backend takes as the client sent them.
+	// A backend projection sets it; no wire carries it.
+	KeepConversationForms ConversationForms `json:",omitzero"`
+	// KeepMessageEfforts sends the efforts that messages set (Message.
+	// ReasoningEffort) to a Responses backend that takes such a change in the
+	// conversation. A backend projection sets it; no wire carries it. A Messages
+	// backend always gets them.
+	KeepMessageEfforts bool `json:",omitempty"`
+}
+
+// InputToolItem is a Responses additional_tools input item as sent, and where
+// it stood: after Instructions instruction blocks when no message came before
+// it, else after Messages messages.
+type InputToolItem struct {
+	Raw          json.RawMessage
+	Instructions int
+	Messages     int
+	// Names are the flat names of the tools the item declares.
+	Names []string
 }
 
 type StopReason string
@@ -442,6 +579,21 @@ type Usage struct {
 	InputTotal        TokenCount
 	OutputTotal       TokenCount
 	Total             TokenCount
+	// BilledCost is what the provider charged for the call, as a gateway that
+	// bills per call reports it beside the token counts, in the currency it
+	// bills in. It is never derived from the token counts; nil when none was
+	// reported.
+	BilledCost *float64
+}
+
+// ProviderBilledCost reads a provider's reported charge for a call. A
+// negative or non-finite amount is no charge the Router can use.
+func ProviderBilledCost(amount *float64) *float64 {
+	if amount == nil || *amount < 0 || math.IsNaN(*amount) || math.IsInf(*amount, 0) {
+		return nil
+	}
+	value := *amount
+	return &value
 }
 
 type UsageState string
@@ -460,17 +612,37 @@ type Response struct {
 	// Alternatives preserves additional, ordered model choices when a source
 	// format supports them. A target that cannot represent alternatives must
 	// apply the configured lossy policy; it may never silently pick one.
-	Alternatives        [][]OutputItem
+	Alternatives [][]OutputItem
+	// AlternativeStopReasons follows Alternatives in order. Chat encoding uses
+	// StopReason for any missing or empty entry.
+	AlternativeStopReasons []StopReason
+	// AlternativeSourceStopReasons follows Alternatives in order, preserving
+	// each alternative choice's validated provider finish_reason when present.
+	AlternativeSourceStopReasons []string
+
 	StopReason          StopReason
 	SourceStopReason    string
 	MatchedStopSequence string
 	Usage               Usage
 	ProviderRequestID   string
+	// Reported is what the reply says about who answered it. The Router keeps
+	// it for its own records; no encoder writes it into a reply.
+	Reported ReportedIdentity
 	// Evidence is bounded, protocol-neutral model evidence for Router
 	// algorithms. It is never usage evidence and codecs do not publish it unless
 	// the target protocol explicitly represents the same semantic field.
 	Evidence ResponseEvidence
 	Error    *ProtocolError
+}
+
+// ReportedIdentity is what a provider's reply says about who answered it: the
+// model the reply names and, from a gateway that passes calls on to other
+// providers, the provider it names, such as OpenRouter's provider. A field the
+// reply leaves out is empty: not reported. A provider a gateway names is its
+// claim, not proof of where the call ran.
+type ReportedIdentity struct {
+	Model    string
+	Provider string
 }
 
 type ResponseEvidence struct {
@@ -492,6 +664,22 @@ type OutputItem struct {
 	ID      string
 	Role    Role
 	Content []Content
+	// Phase is the Responses label of an output message, as Message.Phase.
+	Phase MessagePhase `json:",omitempty"`
+}
+
+// MessagePhase is how OpenAI's Responses API labels an assistant message:
+// commentary for text between tool calls, final_answer for the answer. OpenAI
+// asks clients to send the label back, since a model can do worse without it.
+type MessagePhase string
+
+const (
+	PhaseCommentary  MessagePhase = "commentary"
+	PhaseFinalAnswer MessagePhase = "final_answer"
+)
+
+func (phase MessagePhase) Valid() bool {
+	return phase == PhaseCommentary || phase == PhaseFinalAnswer
 }
 
 func Int64(value int64) *int64       { return &value }

@@ -27,7 +27,7 @@ translation:
 | `--device` | `auto` | `auto`，或镜像跑得动的：`cpu`、`--platform amd` 时的 `rocm[:N]`、`--platform nvidia` 时的 `cuda[:N]`，或镜像里装了插件时的插件加速器。 |
 | `--host` | `127.0.0.1` | runtime 端口发布在哪个宿主地址。 |
 | `--port` | `8100` | runtime 发布在哪个宿主端口。 |
-| `--max-num-seqs`、`--max-num-batched-tokens`、`--batch-window-ms`、`--dtype`、`--enable-shared-context` | 已配置的值，或 runtime 默认值 | 默认部署的[引擎参数](../deploy/engine-args.md)，与副本数和放置位置无关。 |
+| `--max-num-seqs`、`--max-num-batched-tokens`、`--batch-window-ms`、`--dtype`、`--enable-shared-context`、`--batch-invariant` | 已配置的值，或 runtime 默认值 | 默认部署的[引擎参数](../deploy/engine-args.md)，与副本数和放置位置无关。 |
 | `--image` | 平台对应的镜像 | 换一个镜像，比如装了插件的。 |
 | `--image-pull-policy` | `always` | `always`、`ifnotpresent` 或 `never`。 |
 | `--container-runtime` | 自动探测 | `docker` 或 `podman`。 |
@@ -42,11 +42,11 @@ translation:
 | `MODEL ...` | | Hub 仓库、内置模型名或本地包目录。多个模型共用一个进程。`MODEL@REVISION` 钉 revision。 |
 | `--models FILE` | | 用 models 文件代替 `MODEL` 参数。 |
 | `--revision SHA` | | 要加载的 40 位 commit，对一个 `MODEL` 生效。 |
-| `--device` | `auto` | `auto`，或带可选索引的加速器：`cpu`、`cuda[:N]`、`rocm[:N]`、`xpu[:N]`、`npu[:N]`、`mps`，或插件加的。 |
+| `--device` | `auto` | `auto`，或带可选索引的加速器：`cpu`、`cuda[:N]`、`rocm[:N]`、`xpu[:N]`、`npu[:N]`、`mps`，或插件加的。同一种加速器的 GPU 列表，例如 `cuda:0,cuda:1`，会把模型的层拆到这些 GPU 上（CUDA，Qwen3.5 骨干）。 |
 | `--host` | `127.0.0.1` | 监听地址。 |
 | `--port` | `8100` | 监听端口。 |
 | `--uds PATH` | | 监听 Unix socket，不走 TCP。 |
-| `--engine` | `auto` | 引擎插件：`auto`（首个能跑这个模型的，native 优先）、`native`（PyTorch）或 `onnxruntime`（`onnx` extra）。 |
+| `--engine` | `auto` | 引擎插件：`auto`（首个能跑这个模型的，native 优先）、`native`（PyTorch）、`onnxruntime`（`onnx` extra）或 `vllm`（`vllm` extra，CUDA）。 |
 | `--family` | 自动探测 | 强制指定模型家族插件。 |
 | `--served-model-name` | 模型名 | API 报告的模型 ID，对一个 `MODEL` 生效。 |
 | `--threads` | 全部核 | 进程的 CPU 线程数。ONNX Runtime 模型的每张图各跑一个至多这么多线程的池，大机器上值得设。 |

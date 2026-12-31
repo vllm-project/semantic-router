@@ -79,7 +79,7 @@ type ModelPricing struct {
 	Currency          string   `yaml:"currency,omitempty"`
 	PromptPer1M       float64  `yaml:"prompt_per_1m,omitempty"`
 	CompletionPer1M   float64  `yaml:"completion_per_1m,omitempty"`
-	CachedInputPer1M  float64  `yaml:"cached_input_per_1m,omitempty"`
+	CachedInputPer1M  *float64 `yaml:"cached_input_per_1m,omitempty"`
 	CacheWritePer1M   *float64 `yaml:"cache_write_per_1m,omitempty"`
 	CacheWrite1hPer1M *float64 `yaml:"cache_write_1h_per_1m,omitempty"`
 }
@@ -107,6 +107,44 @@ type ModelParams struct {
 	Pricing            ModelPricing        `yaml:"pricing,omitempty"`
 	Reliability        ProviderReliability `yaml:"reliability,omitempty"`
 	ReasoningFamily    string              `yaml:"reasoning_family,omitempty"`
+	// CacheDirectives says that the model's backends read Anthropic's
+	// cache_control markers on an API that doesn't define them.
+	CacheDirectives bool `yaml:"-" json:"-"`
+	// ThoughtSignatures says that they put a thought signature in a tool call's
+	// extra_content, as Gemini does, and need it back with the call.
+	ThoughtSignatures bool `yaml:"-" json:"-"`
+	// ThinkingBlockBinding says that they take thinking.block_binding, which
+	// Anthropic's own API does. A gateway in front of a Claude can refuse a
+	// request that has it.
+	ThinkingBlockBinding bool `yaml:"-" json:"-"`
+	// DeferredTools says that they take a Messages client's deferred tools and
+	// their references as it sent them, and MidConversationChanges the tool changes
+	// in a system message and one that ends by itself as well
+	// (llmprotocol.ConversationForms). Anthropic's own API takes all of them.
+	DeferredTools          bool `yaml:"-" json:"-"`
+	MidConversationChanges bool `yaml:"-" json:"-"`
+	// AdditionalTools says that a Responses backend takes an additional_tools item
+	// anywhere in the input, where such a tool then joins.
+	AdditionalTools bool `yaml:"-" json:"-"`
+	// MidConversationEffort says that they take another effort in the middle of a
+	// conversation, which leaves the prompt before it cached: OpenAI's
+	// configuration_update, Anthropic's per-message output_config.
+	MidConversationEffort bool `yaml:"-" json:"-"`
+	// ReasoningHistory is what the model's Chat Completions backends do with the
+	// reasoning of earlier replies (llmprotocol.ReasoningHistory).
+	ReasoningHistory string `yaml:"reasoning_history,omitempty"`
+	// SystemMessages is what its Chat Completions and Responses backends do with
+	// a system message that is not the first message (llmprotocol.SystemMessages).
+	SystemMessages string `yaml:"system_messages,omitempty"`
+	// ReasoningEfforts are the only efforts the model's backends take, any if it
+	// is empty.
+	ReasoningEfforts []string `yaml:"reasoning_efforts,omitempty"`
+	// SealedReasoning are the client APIs whose clients carry the model's reasoning
+	// for it (SealedReasoningClients).
+	SealedReasoning []string `yaml:"sealed_reasoning,omitempty"`
+	// Publisher is the model card's publisher, such as Anthropic or OpenAI;
+	// empty when the card names none.
+	Publisher string `yaml:"-" json:"-"`
 	// AuthoredModel preserves the typed user declaration across materialization.
 	// Effective catalog defaults must not leak into exported user YAML, and an
 	// api_key_env reference must not be replaced by its expanded secret value.
@@ -131,10 +169,16 @@ type ModelParams struct {
 	// backends lack; the Router leaves their fields out for this model, or
 	// sends its developer messages as system messages.
 	UnsupportedCapabilities []string `yaml:"unsupported_capabilities,omitempty"`
+	// MaxTools is the most tools the model's backends accept in one request;
+	// zero sets no limit beyond the Router's.
+	MaxTools int `yaml:"max_tools,omitempty"`
 	// Tokenizer counts the model's prompts for the context window check;
 	// empty counts them with the tokenizer of HubRepo, else with the proxy
 	// tokenizer.
 	Tokenizer string `yaml:"tokenizer,omitempty"`
+	// PromptCache is how the Router marks prompt-cache breakpoints in the
+	// requests it sends the model.
+	PromptCache ModelPromptCache `yaml:"prompt_cache,omitempty"`
 	// HubRepo is the Hugging Face repo the model comes from: the
 	// open-weights source of its catalog card, else the id a self-hosted
 	// engine serves it under. Empty when it has neither.
@@ -241,3 +285,17 @@ const (
 	PIITypeUSSSN           = "US_SSN"
 	PIITypeZipCode         = "ZIP_CODE"
 )
+
+// The Messages, the Chat Completions and the Responses API among
+// SealedReasoningClients.
+const (
+	SealedReasoningMessages  = "messages"
+	SealedReasoningChat      = "chat"
+	SealedReasoningResponses = "responses"
+)
+
+// SealedReasoningClients are the client APIs that have a place for sealed
+// reasoning (ModelParams.SealedReasoning).
+func SealedReasoningClients() []string {
+	return []string{SealedReasoningMessages, SealedReasoningChat, SealedReasoningResponses}
+}

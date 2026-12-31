@@ -33,9 +33,9 @@ func (r *OpenAIRouter) extractRequestSignalSnapshot(
 		ctx.SemanticRequest.Generation++
 	}
 	captureOriginalContextHistory(ctx)
-	snapshot := extractSemanticRequestSignalsWith(ctx.SemanticRequest, r.routingInputSelector())
+	snapshot := r.requestSignals(ctx, ctx.SemanticRequest)
 	ctx.RoutingInput = snapshot.RoutingInput
-	captureOriginalRequestDemand(ctx, ctx.SemanticRequest, snapshot)
+	r.captureOriginalRequestDemand(ctx, ctx.SemanticRequest, snapshot)
 	if snapshot.Stream {
 		logging.ComponentDebugEvent("extproc", "stream_parameter_detected", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -59,6 +59,7 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 	if refusal := r.refuseExhaustedSpend(ctx); refusal != nil {
 		return requestDecisionState{}, r.respondBudgetRefused(ctx, "", refusal)
 	}
+	ctx.responseThread = r.openResponseThread(ctx)
 	// Keep the general snapshot payload-free, but attach tool-result text at the
 	// signal-history boundary so opt-in PII rules can inspect it. This is the
 	// only pre-routing path for normal request-body processing.
@@ -71,6 +72,9 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 		ctx,
 	)
 	if refusal := r.contextAdmissionRefusal(ctx); refusal != nil {
+		// The count runs beside the signals, so the decision may or may not
+		// have finished; the refusal is the same either way.
+		ctx.refusedBeforeRouting = true
 		logRoutingFailure(ctx, "context_window_exceeded", routingFailureContextLength.code, refusal)
 		return requestDecisionState{}, r.routingFailureResponse(ctx, refuseForLength(refusal, ctx.SourceFormat))
 	}
@@ -114,12 +118,7 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 	}
 	ctx.PluginBackendModel = selectedModel
 	if resp := r.handleFastResponse(ctx, decisionName); resp != nil {
-		r.startRouterReplay(ctx, originalModel, selectedModel, decisionName)
-		// A fast response that could not be encoded is an error, which ends
-		// the record when requestBodyReply sends it.
-		status := int(resp.GetImmediateResponse().GetStatus().GetCode())
-		r.updateRouterReplayStatus(ctx, status, false)
-		r.attachRouterReplayResponse(ctx, resp.GetImmediateResponse().GetBody(), status < http.StatusBadRequest)
+		r.recordFastResponse(ctx, resp, originalModel, selectedModel, decisionName)
 		return requestDecisionState{}, resp
 	}
 	metrics.RecordModelRequest(selectedModel)
@@ -127,7 +126,7 @@ func (r *OpenAIRouter) runRequestPreRoutingStages(
 	ctx.InflightToken = inflight.Begin(selectedModel)
 	checkRateLimit := r.applyRateLimit
 	if r.RateLimiter != nil && selectedModel != originalModel && ctx.Routing.SelectedRecipe() != nil &&
-		!r.routeExecutesLooper(ctx) && len(ctx.VSREligibleModelRefs) > 1 && !finalModelLocked(ctx) {
+		!r.routeExecutesLooper(ctx) && len(ctx.VSREligibleModelRefs) > 0 {
 		checkRateLimit = r.reserveRateLimit
 	}
 	if resp := checkRateLimit(ctx, selectedModel); resp != nil {
@@ -181,7 +180,14 @@ func (r *OpenAIRouter) respondRoutingRejected(
 	if errors.As(routingErr, &budgetError) {
 		status = http.StatusBadRequest
 		terminalReason = "request_budget_exceeded"
-		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, budgetError.Code, budgetError.Message, routingErr)
+		message := budgetError.Message
+		if ctx.SourceFormat == llmprotocol.AnthropicMessagesV1 && isFinalContextOverflow(routingErr) {
+			// Messages errors carry no code. Agents know a prompt to compact by
+			// these words of Anthropic's own error.
+			message = "prompt is too long: " + message
+		}
+		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, budgetError.Code, message, routingErr)
+		noteEscalationOverflow(ctx, routingErr)
 		resp = r.createErrorResponse(status, routingErr.Error())
 		logRoutingFailure(ctx, terminalReason, budgetError.Code, routingErr)
 	} else {
@@ -232,9 +238,7 @@ func applyRequestContextEstimate(snapshot *requestSignalSnapshot, ctx *RequestCo
 		return
 	}
 	ctx.VSRContextTokenCount = snapshot.ContextTokenFloor
-	ctx.VSRContextTextBytes = snapshot.ContextTextBytes
 	ctx.VSRContextEquivalentBytes = snapshot.ContextEquivalentBytes
-	ctx.VSRContextHasNonText = snapshot.ContextHasNonText
 	ctx.VSRContextReserveTokens = snapshot.ContextReserveTokens
 }
 

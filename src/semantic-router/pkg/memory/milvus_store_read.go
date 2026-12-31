@@ -4,12 +4,17 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
 func (m *MilvusStore) Get(ctx context.Context, id string) (*Memory, error) {
+	return m.get(ctx, id)
+}
+
+func (m *MilvusStore) get(ctx context.Context, id string, opts ...client.SearchQueryOptionFunc) (*Memory, error) {
 	if !m.enabled {
 		return nil, fmt.Errorf("milvus store is not enabled")
 	}
@@ -33,6 +38,7 @@ func (m *MilvusStore) Get(ctx context.Context, id string) (*Memory, error) {
 			[]string{}, // All partitions
 			filterExpr,
 			outputFields,
+			opts...,
 		)
 		return retryErr
 	})
@@ -120,10 +126,10 @@ func (m *MilvusStore) parseListResults(queryResult []entity.Column, projectIDFil
 		return []*Memory{}
 	}
 
-	rowCount, cols := indexListResultColumns(queryResult)
+	rowCount, cols := indexMilvusReadColumns(queryResult)
 	memories := make([]*Memory, 0, rowCount)
 	for i := 0; i < rowCount; i++ {
-		mem := memoryFromListRow(cols, i)
+		mem := cols.memoryAt(i, "")
 		if mem.ID == "" {
 			continue
 		}

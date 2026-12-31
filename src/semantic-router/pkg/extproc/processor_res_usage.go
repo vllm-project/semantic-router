@@ -4,8 +4,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
@@ -27,8 +29,17 @@ type responseUsageMetrics struct {
 	completionTokensReported   bool
 	totalTokens                int
 	totalTokensReported        bool
-	invalid                    bool
-	invalidReason              string
+	// billedCost is the provider's own charge for the call, nil when its
+	// usage reported none.
+	billedCost *float64
+	// reasoningTokens are the output tokens the usage says went to
+	// reasoning, 0 when it reports none.
+	reasoningTokens int
+	invalid         bool
+	invalidReason   string
+	// cacheCountsAggregated marks counts summed over several calls, where an
+	// omitted cache field and a zero look the same.
+	cacheCountsAggregated bool
 }
 
 func responseUsageTotal(usage responseUsageMetrics) int {
@@ -120,30 +131,20 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	r.settleRequestSpend(ctx, &replayUsage)
 	r.updateRouterReplayUsageCost(ctx, replayUsage)
 	r.observeRouterLearningUsageTelemetry(ctx, completionLatency, usage, replayUsage)
+	r.keepPromptWarm(ctx, usage)
 }
 
+// calibrateTokenEstimator has the backend's count of a request teach the Router how many
+// bytes a token takes: of text, and for context compression of the request's JSON.
 func (r *OpenAIRouter) calibrateTokenEstimator(ctx *RequestContext, actualPromptTokens int) {
-	if r == nil || ctx == nil {
+	if r == nil || ctx == nil || ctx.responseGroundingRequest == nil || actualPromptTokens <= 0 {
 		return
 	}
-	r.calibrateTokenEstimatorForModel(
-		ctx,
-		calibrationTargetModel(ctx),
-		tokenCalibrationByteLen(ctx),
-		actualPromptTokens,
-	)
-}
-
-func (r *OpenAIRouter) calibrateTokenEstimatorForModel(
-	ctx *RequestContext,
-	targetModel string,
-	byteLen int,
-	actualPromptTokens int,
-) {
-	if r == nil || ctx == nil || actualPromptTokens <= 0 || byteLen <= 0 {
+	sent := llmprotocol.EstimateInput(ctx.responseGroundingRequest)
+	if sent.HasNonText {
 		return
 	}
-	model := strings.TrimSpace(targetModel)
+	model := calibrationTargetModel(ctx)
 	if ctx.LooperStreamingActive && model == "" {
 		return
 	}
@@ -155,12 +156,14 @@ func (r *OpenAIRouter) calibrateTokenEstimatorForModel(
 		return
 	}
 
-	classifier.ObserveTokenUsage("", byteLen, actualPromptTokens)
-	if model != "" {
-		classifier.ObserveTokenUsage("model:"+model, byteLen, actualPromptTokens)
-	}
-	if category := tokenCalibrationCategory(ctx); category != "" {
-		classifier.ObserveTokenUsage(category, byteLen, actualPromptTokens)
+	if countedTextOnly(ctx, sent) {
+		classifier.ObserveTokenUsage("", sent.TextBytes, actualPromptTokens)
+		if model != "" {
+			classifier.ObserveTokenUsage("model:"+model, sent.TextBytes, actualPromptTokens)
+		}
+		if category := tokenCalibrationCategory(ctx); category != "" {
+			classifier.ObserveTokenUsage(category, sent.TextBytes, actualPromptTokens)
+		}
 	}
 	if compressionCategory := contextCompressionTokenCalibrationCategoryForModel(ctx, model); compressionCategory != "" {
 		classifier.ObserveTokenUsage(
@@ -227,23 +230,13 @@ func contextCompressionTokenCalibrationCategoryForModel(ctx *RequestContext, tar
 	return "context_compression:" + model
 }
 
-func tokenCalibrationByteLen(ctx *RequestContext) int {
-	if ctx == nil {
-		return 0
-	}
-	// Structured JSON uses a separate dense-token floor and images use a fixed
-	// reserve. Treating either as prose bytes would poison the online 4B/token
-	// calibrator with provider-specific schema/vision costs.
-	if ctx.VSRContextHasNonText {
-		return 0
-	}
-	if ctx.VSRContextTextBytes > 0 {
-		return ctx.VSRContextTextBytes
-	}
-	if ctx.RequestQuery != "" {
-		return len(ctx.RequestQuery)
-	}
-	return ctx.IngressBodyBytes
+// countedTextOnly reports whether what the backend counted is text that people write, and
+// nothing beside it. Tools and an output schema are counted too, and so is what a provider's
+// own tool reads. A compaction is the calls and results of an agent's session written out,
+// which take far more tokens than such text.
+func countedTextOnly(ctx *RequestContext, sent llmprotocol.InputEstimate) bool {
+	request := ctx.responseGroundingRequest
+	return !ctx.compacts && sent.StructuredBytes == 0 && len(request.Tools) == 0 && request.ImageGeneration == nil
 }
 
 func tokenCalibrationCategory(ctx *RequestContext) string {
@@ -263,6 +256,9 @@ func (r *OpenAIRouter) recordResponseCost(
 ) routerreplay.UsageCost {
 	totalTokens := responseUsageTotal(usage)
 	replayUsage := r.buildReplayUsageCost(ctx, usage)
+	recordProviderCacheWriteMetrics(ctx.RequestModel, replayUsage)
+	ctx.reasoningTokens = usage.reasoningTokens
+	recordProviderCacheUsageMetrics(ctx, replayUsage)
 	eventFields := map[string]interface{}{
 		"request_id":            ctx.RequestID,
 		"model":                 ctx.RequestModel,
@@ -270,6 +266,7 @@ func (r *OpenAIRouter) recordResponseCost(
 		"cached_prompt_tokens":  usage.cachedPromptTokens,
 		"cache_write_tokens":    usage.cacheWriteTokens,
 		"completion_tokens":     usage.completionTokens,
+		"reasoning_tokens":      usage.reasoningTokens,
 		"total_tokens":          totalTokens,
 		"completion_latency_ms": completionLatency.Milliseconds(),
 	}
@@ -291,30 +288,37 @@ func (r *OpenAIRouter) recordResponseCost(
 		return replayUsage
 	}
 
+	var pricing config.ModelPricing
+	var rates *config.ModelPricing
 	if r.Config != nil {
-		pricing, ok := r.Config.GetFullModelPricing(ctx.RequestModel)
-		if ok {
-			if !responseUsageHasPricableBreakdown(usage) {
-				eventFields["pricing"] = "usage_breakdown_unavailable"
-				logging.LogEvent("llm_usage", eventFields)
-				return replayUsage
-			}
-			costAmount := costForResponseUsage(usage, pricing)
-			currency := pricing.Currency
-			metrics.RecordModelCost(ctx.RequestModel, currency, costAmount)
-			ctx.RequestCost = costAmount
-			ctx.RequestCostCurrency = currency
-			ctx.RequestCostPriced = true
-			eventFields["cost"] = costAmount
-			eventFields["currency"] = currency
+		var priced bool
+		if pricing, priced = r.Config.GetFullModelPricing(ctx.RequestModel); priced {
+			rates = &pricing
+		}
+	}
+	if rates != nil && usage.billedCost == nil && !responseUsageHasPricableBreakdown(usage) {
+		eventFields["pricing"] = "usage_breakdown_unavailable"
+		logging.LogEvent("llm_usage", eventFields)
+		return replayUsage
+	}
+	if costAmount, currency, source, ok := responseCost(usage, rates); ok {
+		metrics.RecordModelCost(ctx.RequestModel, currency, costAmount)
+		ctx.RequestCost = costAmount
+		ctx.RequestCostCurrency = currency
+		ctx.RequestCostPriced = true
+		ctx.RequestCostSource = source
+		eventFields["cost"] = costAmount
+		eventFields["currency"] = currency
+		eventFields["cost_source"] = source
+		if rates != nil {
 			eventFields["pricing_prompt_per_1m"] = pricing.PromptPer1M
-			eventFields["pricing_cached_input_per_1m"] = pricing.CachedInputPer1M
+			eventFields["pricing_cached_input_per_1m"] = effectiveCachedInputRate(pricing)
 			eventFields["pricing_cache_write_per_1m"] = effectiveCacheWriteRate(pricing)
 			eventFields["pricing_cache_write_1h_per_1m"] = effectiveCacheWrite1hRate(pricing)
 			eventFields["pricing_completion_per_1m"] = pricing.CompletionPer1M
-			logging.LogEvent("llm_usage", eventFields)
-			return replayUsage
 		}
+		logging.LogEvent("llm_usage", eventFields)
+		return replayUsage
 	}
 
 	eventFields["cost"] = 0.0

@@ -6,8 +6,26 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..errors import MAX_LENGTH_EXCEEDED, QuestionError
+from ..errors import MAX_LENGTH_EXCEEDED, DependencyError, QuestionError
 from . import bounds
+
+
+def check_tokenizers() -> None:
+    """Refuse an installed ``tokenizers`` without the encoding API the families read, before a model loads.
+
+    tokenizers 1.0 encodes only through a compiled tokenizer, and its encodings
+    carry no character offsets or word IDs (huggingface/tokenizers#2521).
+    """
+    import tokenizers
+
+    if hasattr(tokenizers.Tokenizer, "encode") and hasattr(
+        tokenizers.Encoding, "offsets"
+    ):
+        return
+    raise DependencyError(
+        f"tokenizers {tokenizers.__version__} has no Tokenizer.encode or Encoding.offsets, which the model families "
+        "read (huggingface/tokenizers#2521); install tokenizers older than 1.0: pip install 'tokenizers<1'"
+    )
 
 
 class Tokenizer:

@@ -4,16 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, policy llmprotocol.Policy) error {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "input_required", "input is required", nil)
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		request.Messages = append(request.Messages, llmprotocol.Message{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}})
 		return nil
 	}
@@ -22,7 +23,21 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 		return err
 	}
 	for index, itemBody := range itemBodies {
-		item, err := decodeResponsesItemWire(withoutCodexItemMetadata(itemBody), policy, false)
+		itemBody = withoutCodexItemMetadata(itemBody)
+		itemType := responsesItemType(itemBody)
+		if itemType == responsesAdditionalToolsItem {
+			if err := decodeResponsesAdditionalToolsItem(itemBody, request, policy); err != nil {
+				return err
+			}
+			continue
+		}
+		if itemType == responsesConfigurationUpdateItem {
+			if err := decodeResponsesConfigurationUpdate(itemBody, request, policy); err != nil {
+				return err
+			}
+			continue
+		}
+		item, err := decodeResponsesItemWire(itemBody, policy, false)
 		if err != nil {
 			return err
 		}
@@ -30,22 +45,23 @@ func decodeResponsesInput(raw json.RawMessage, request *llmprotocol.Request, pol
 			return err
 		}
 	}
+	// A client that does not put media in function_call_output sends a tool
+	// result's images in a user item after it.
+	llmprotocol.MarkToolResultMedia(request.Messages)
 	return nil
 }
 
 var responsesItemUnionFields = []string{
-	"arguments", "async", "call_id", "caller", "content", "encrypted_content", "id", "input", "name", "namespace",
-	"output", "phase", "result", "role", "status", "summary", "type",
+	"action", "arguments", "async", "background", "call_id", "caller", "content", "encrypted_content", "id", "input", "name",
+	"namespace", "output", "output_format", "phase", "quality", "result", "revised_prompt", "role", "size", "status", "summary",
+	"type",
 }
 
 func decodeResponsesItemWire(body json.RawMessage, policy llmprotocol.Policy, providerOutput bool) (responsesItemWire, error) {
-	var discriminator struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(body, &discriminator); err != nil {
+	itemType, err := jsonType(body)
+	if err != nil {
 		return responsesItemWire{}, responsesItemDecodeError(providerOutput, "item discriminator is invalid", err)
 	}
-	itemType := discriminator.Type
 	if itemType == "" && !providerOutput {
 		itemType = "message"
 	}
@@ -59,7 +75,6 @@ func decodeResponsesItemWire(body json.RawMessage, policy llmprotocol.Policy, pr
 		return responsesItemWire{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, code, message, nil)
 	}
 	var item responsesItemWire
-	var err error
 	if providerOutput {
 		err = decodeProviderValue(body, &item, policy)
 	} else {
@@ -71,35 +86,44 @@ func decodeResponsesItemWire(body json.RawMessage, policy llmprotocol.Policy, pr
 	if err := validateResponsesItemVariant(body, itemType, providerOutput); err != nil {
 		return responsesItemWire{}, err
 	}
+	if isResponsesHostedToolItem(itemType) {
+		item.raw = append(json.RawMessage(nil), bytes.TrimSpace(body)...)
+	}
 	return item, nil
 }
 
 func isSupportedResponsesItemType(itemType string, providerOutput bool) bool {
 	if providerOutput {
-		return itemType == "message" || itemType == "function_call" || itemType == "custom_tool_call" || itemType == "reasoning" || itemType == "image_generation_call"
+		return itemType == "message" || itemType == "function_call" || itemType == "custom_tool_call" || itemType == "reasoning" ||
+			itemType == "image_generation_call" || isResponsesHostedToolItem(itemType)
 	}
 	switch itemType {
 	case "message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "reasoning", "item_reference", "image_generation_call":
 		return true
 	default:
-		return false
+		return isResponsesHostedToolItem(itemType)
 	}
 }
 
+// isResponsesHostedToolItem names the item a hosted tool the Router carries
+// leaves in a reply, which it keeps as written.
+func isResponsesHostedToolItem(itemType string) bool {
+	return itemType == "web_search_call"
+}
+
+// responsesHostedToolContent is a hosted tool's item as protocol-neutral content.
+func responsesHostedToolContent(item responsesItemWire) llmprotocol.Content {
+	return llmprotocol.Content{Kind: llmprotocol.ContentServerTool, Raw: item.raw, RawFormat: llmprotocol.OpenAIResponsesV1}
+}
+
 func validateResponsesItemVariant(body json.RawMessage, itemType string, providerOutput bool) error {
-	allowed := map[string]struct{}{}
-	for _, field := range responsesItemAllowedFields(itemType) {
-		allowed[field] = struct{}{}
-	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
+	allowed := responsesItemAllowedFields(itemType)
+	object, err := jsonMembers(body)
+	if err != nil {
 		return responsesItemDecodeError(providerOutput, "item object is invalid", err)
 	}
 	for _, field := range responsesItemUnionFields {
-		if _, present := object[field]; !present {
-			continue
-		}
-		if _, valid := allowed[field]; valid {
+		if _, present := object[field]; !present || slices.Contains(allowed, field) {
 			continue
 		}
 		return responsesItemDecodeError(providerOutput, "item includes a field from another union variant: "+field, nil)
@@ -148,7 +172,11 @@ func responsesItemAllowedFields(itemType string) []string {
 	case "item_reference":
 		return []string{"id", "type"}
 	case "image_generation_call":
-		return []string{"id", "result", "status", "type"}
+		// OpenAI's item names the operation it ran, generate or edit, and the
+		// settings it chose.
+		return []string{"action", "background", "id", "output_format", "quality", "result", "revised_prompt", "size", "status", "type"}
+	case "web_search_call":
+		return []string{"action", "id", "status", "type"}
 	default:
 		return nil
 	}
@@ -190,7 +218,6 @@ func validateResponsesInputItemMetadata(item responsesItemWire) error {
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
 		"input.async":  item.Async,
 		"input.caller": item.Caller,
-		"input.phase":  item.Phase,
 	}); err != nil {
 		return err
 	}
@@ -233,6 +260,11 @@ func decodeResponsesInputItemKind(
 			}},
 		})
 		return nil
+	case "web_search_call":
+		request.Messages = append(request.Messages, llmprotocol.Message{
+			ID: item.ID, Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{responsesHostedToolContent(item)},
+		})
+		return nil
 	case "item_reference":
 		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unresolved_item_reference", "item references must be resolved before model dispatch", nil)
 	default:
@@ -261,12 +293,16 @@ func decodeResponsesMessageItem(item responsesItemWire, request *llmprotocol.Req
 	if err != nil {
 		return err
 	}
+	phase, err := decodeResponsesInputPhase(item)
+	if err != nil {
+		return err
+	}
 	// System and developer items before the conversation lead the request. A
 	// later one applies from where the client put it, so it stays in place.
 	if (role == llmprotocol.RoleSystem || role == llmprotocol.RoleDeveloper) && len(request.Messages) == 0 {
 		request.Instructions = append(request.Instructions, llmprotocol.InstructionBlock{Role: role, Content: content})
 	} else {
-		request.Messages = append(request.Messages, llmprotocol.Message{ID: item.ID, Role: role, Content: content})
+		request.Messages = append(request.Messages, llmprotocol.Message{ID: item.ID, Role: role, Content: content, Phase: phase})
 	}
 	return nil
 }
@@ -365,8 +401,7 @@ func decodeResponsesContent(
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		return decodeResponsesStringContent(text, context)
 	}
 	partBodies, err := decodeResponsesContentBodies(raw, policy, context)
@@ -541,12 +576,10 @@ func responsesInputContentAllowed(context responsesContentContext) bool {
 		context == responsesFunctionOutputContent
 }
 
-func validateResponsesContentVariant(
-	body json.RawMessage,
-	typeName string,
-	context responsesContentContext,
-) error {
-	allowedByType := map[string][]string{
+// The members of each type of content part: those that it may have and those that it can't do
+// without. responsesContentFields are all there are.
+var (
+	responsesAllowedContentFields = map[string][]string{
 		"input_text":     {"prompt_cache_breakpoint", "text", "type"},
 		"input_image":    {"detail", "file_id", "image_url", "prompt_cache_breakpoint", "type"},
 		"input_file":     {"detail", "file_data", "file_id", "file_url", "filename", "prompt_cache_breakpoint", "type"},
@@ -554,12 +587,29 @@ func validateResponsesContentVariant(
 		"refusal":        {"refusal", "type"},
 		"reasoning_text": {"text", "type"},
 	}
-	allowed, recognized := allowedByType[typeName]
+	responsesRequiredContentFields = map[string][]string{
+		"input_text":     {"text"},
+		"output_text":    {"text"},
+		"refusal":        {"refusal"},
+		"reasoning_text": {"text"},
+	}
+	responsesContentFields = []string{
+		"annotations", "detail", "file_data", "file_id", "file_url", "filename", "image_url",
+		"logprobs", "prompt_cache_breakpoint", "refusal", "text", "type",
+	}
+)
+
+func validateResponsesContentVariant(
+	body json.RawMessage,
+	typeName string,
+	context responsesContentContext,
+) error {
+	allowed, recognized := responsesAllowedContentFields[typeName]
 	if !recognized {
 		return nil
 	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
+	object, err := jsonMembers(body)
+	if err != nil {
 		return err
 	}
 	if err := requireResponsesContentFields(object, typeName, context); err != nil {
@@ -573,13 +623,7 @@ func requireResponsesContentFields(
 	typeName string,
 	context responsesContentContext,
 ) error {
-	requiredByType := map[string][]string{
-		"input_text":     {"text"},
-		"output_text":    {"text"},
-		"refusal":        {"refusal"},
-		"reasoning_text": {"text"},
-	}
-	for _, name := range requiredByType[typeName] {
+	for _, name := range responsesRequiredContentFields[typeName] {
 		if _, present := object[name]; present {
 			continue
 		}
@@ -601,19 +645,8 @@ func rejectResponsesContentVariantFields(
 	allowed []string,
 	context responsesContentContext,
 ) error {
-	known := []string{
-		"annotations", "detail", "file_data", "file_id", "file_url", "filename", "image_url",
-		"logprobs", "prompt_cache_breakpoint", "refusal", "text", "type",
-	}
-	allowedSet := make(map[string]struct{}, len(allowed))
-	for _, name := range allowed {
-		allowedSet[name] = struct{}{}
-	}
-	for _, name := range known {
-		if _, present := object[name]; !present {
-			continue
-		}
-		if _, valid := allowedSet[name]; valid {
+	for _, name := range responsesContentFields {
+		if _, present := object[name]; !present || slices.Contains(allowed, name) {
 			continue
 		}
 		category := llmprotocol.ErrorInvalidRequest
@@ -775,8 +808,7 @@ func unsupportedResponsesToolChoice(typeName string) bool {
 // codexItemMetadataField is the bookkeeping Codex CLI attaches to each input
 // message since 0.163 (content_item_kinds, turn_id, create_time). Like the
 // request's client_metadata it is client metadata, not model input, so it is
-// removed before the strict item decode and reported by
-// decodeResponsesDroppedFields.
+// removed before the strict item decode (responsesClientMetadata).
 const codexItemMetadataField = "internal_chat_message_metadata_passthrough"
 
 func withoutCodexItemMetadata(body json.RawMessage) json.RawMessage {
@@ -784,7 +816,7 @@ func withoutCodexItemMetadata(body json.RawMessage) json.RawMessage {
 		return body
 	}
 	var object map[string]json.RawMessage
-	if json.Unmarshal(body, &object) != nil {
+	if wirejson.Unmarshal(body, &object) != nil {
 		return body
 	}
 	if _, found := object[codexItemMetadataField]; !found {

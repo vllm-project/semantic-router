@@ -155,8 +155,14 @@ func DeploymentsInUse(cfg *RouterConfig) map[string]ModelDeployment {
 	}
 	for _, scoped := range cfg.consumerScopes() {
 		for _, rule := range scoped.ApplicationRules() {
-			if scoped.AsksApplicationRule(rule) {
-				mark(rule.Rule.Deployment)
+			if !scoped.AsksApplicationRule(rule) {
+				continue
+			}
+			mark(rule.Rule.Deployment)
+			if rule.FailsOver {
+				for _, deployment := range scoped.DecisionDeploymentChain(scoped.SystemOneRuleDeployment(rule.Rule)) {
+					mark(deployment)
+				}
 			}
 		}
 		if _, grounds := scoped.GroundingFusionDecision(); grounds {
@@ -236,8 +242,8 @@ func (d ModelDeployment) validateModelRuntime() error {
 }
 
 // validateAttachedConnection checks the connection block of a model_runtime
-// deployment: it applies to its attached endpoints, never to a worker the
-// Router starts.
+// deployment: it applies to its attached endpoints. A worker the Router
+// starts takes only timeout_ms, which bounds each failover attempt on it.
 func (d ModelDeployment) validateAttachedConnection() error {
 	if d.Capabilities != nil {
 		return fmt.Errorf("a model_runtime deployment's capabilities come from its model card; capabilities apply to remote deployments")
@@ -254,10 +260,12 @@ func (d ModelDeployment) validateAttachedConnection() error {
 		}
 	}
 	if !attached {
-		if d.hasConnectionBlock() {
-			return fmt.Errorf("model, auth, headers, timeout_ms, max_retries, tls and limits apply to an attached endpoint, not to a worker the Router starts")
+		local := d
+		local.TimeoutMs = 0
+		if local.hasConnectionBlock() {
+			return fmt.Errorf("model, auth, headers, max_retries, tls and limits apply to an attached endpoint, not to a worker the Router starts")
 		}
-		return nil
+		return d.validateConnection(nil, MaxRemoteTimeoutMs)
 	}
 	// The runtime contract answers each call once and bounds its own
 	// bodies; a retry could repeat a batched call.
@@ -292,7 +300,7 @@ func validateModelRuntimeEndpoint(endpoint string) error {
 
 // HasEngineArgs reports whether the deployment sets any engine argument.
 func (d ModelDeployment) HasEngineArgs() bool {
-	return d.MaxNumSeqs != nil || d.MaxNumBatchedTokens != nil || d.BatchWindowMS != nil || d.Dtype != "" || d.EnableSharedContext != nil || d.MaxModelLen != nil
+	return d.MaxNumSeqs != nil || d.MaxNumBatchedTokens != nil || d.BatchWindowMS != nil || d.Dtype != "" || d.EnableSharedContext != nil || d.MaxModelLen != nil || d.BatchInvariant != nil
 }
 
 func (d ModelDeployment) validateEngineArgs() error {
@@ -313,6 +321,14 @@ func (d ModelDeployment) validateEngineArgs() error {
 	}
 	if d.MaxModelLen != nil && (d.Endpoint != "" || len(d.Replicas) > 0) {
 		return fmt.Errorf("max_model_len applies only to a managed worker, not to an attached endpoint or replicas")
+	}
+	if d.BatchInvariant != nil && *d.BatchInvariant {
+		if d.EnableSharedContext != nil && *d.EnableSharedContext {
+			return fmt.Errorf("batch_invariant runs without enable_shared_context")
+		}
+		if d.Dtype != "" && d.Dtype != "auto" {
+			return fmt.Errorf("batch_invariant runs at dtype auto only")
+		}
 	}
 	return nil
 }

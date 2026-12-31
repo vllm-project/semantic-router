@@ -18,6 +18,27 @@ func preserveBaseDecisionFields(baseRoot, fragmentRoot *yaml.Node) {
 	}
 }
 
+// preserveBaseRecipeFields copies each base recipe's dsl.BaseRecipeFields
+// into the fragment recipe with the same name. The DSL cannot express them, so
+// compiled fragments never carry them; a value already in the fragment wins.
+func preserveBaseRecipeFields(baseRoot, fragmentRoot *yaml.Node) {
+	baseRecipes := sequenceItemsByName(mappingValueNode(baseRoot, "recipes"))
+	for _, recipe := range sequenceItems(mappingValueNode(fragmentRoot, "recipes")) {
+		baseRecipe := baseRecipes[itemName(recipe)]
+		if baseRecipe == nil {
+			continue
+		}
+		for _, field := range dsl.BaseRecipeFields() {
+			if mappingValueNode(recipe, field) != nil {
+				continue
+			}
+			if value := mappingValueNode(baseRecipe, field); value != nil {
+				setMappingValueNode(recipe, field, value)
+			}
+		}
+	}
+}
+
 func preserveDecisionFields(baseRecipe, fragmentRecipe *yaml.Node) {
 	baseDecisions := sequenceItemsByName(mappingValueNode(baseRecipe, "decisions"))
 	for _, decision := range sequenceItems(mappingValueNode(fragmentRecipe, "decisions")) {

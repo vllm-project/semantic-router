@@ -320,6 +320,15 @@ def check_config(config: Any) -> dict[str, Any]:
     return config
 
 
+def input_limit(decision: dict[str, Any], config: dict[str, Any]) -> int:
+    limit = decision.get("max_length") or config["text_config"].get(
+        "max_position_embeddings"
+    )
+    if type(limit) is not int or limit < MIN_INPUT_TOKENS:
+        raise PackageError("the package declares no usable input limit")
+    return limit
+
+
 def tensor_groups(
     root: Path, weights: tuple[str, ...]
 ) -> tuple[dict[str, int], str, str | None]:
@@ -493,11 +502,6 @@ def verify(root: Path) -> tuple[Decision3Package, str]:
             processor = check_processor(read_json(root / IMAGE_FILES[0]))
         if processor is not None and VIDEO_FILES[0] in names:
             video = check_video_processor(read_json(root / VIDEO_FILES[0]))
-    limit = decision.get("max_length") or config["text_config"].get(
-        "max_position_embeddings"
-    )
-    if type(limit) is not int or limit < MIN_INPUT_TOKENS:
-        raise PackageError("the package declares no usable input limit")
     details = Decision3Package(
         root=root,
         manifest=manifest,
@@ -509,6 +513,6 @@ def verify(root: Path) -> tuple[Decision3Package, str]:
         processor_config=processor,
         video_config=video,
         model_sha256=model_sha256,
-        max_input_tokens=limit,
+        max_input_tokens=input_limit(decision, config),
     )
     return details, manifest_sha256

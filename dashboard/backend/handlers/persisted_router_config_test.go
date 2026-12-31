@@ -59,13 +59,6 @@ var healthyModelBackend = modelVerificationRoundTripper(func(*http.Request) (*ht
 	return modelVerificationHTTPResponse(http.StatusOK, `{"data":[]}`), nil
 })
 
-func resetPersistedRouterConfigCache() {
-	cache := &persistedRouterConfigCache
-	cache.Lock()
-	defer cache.Unlock()
-	cache.target, cache.readAt, cache.data, cache.err = configwriter.ConfigMapTarget{}, time.Time{}, nil, nil
-}
-
 // usePersistedConfigClock moves the persisted config's clock by hand.
 func usePersistedConfigClock(t *testing.T) *modelHealthTestClock {
 	t.Helper()
@@ -214,6 +207,20 @@ func TestPersistedRouterConfigViewsFollowTheConfigMap(t *testing.T) {
 			require.Equal(t, persistedConfigDocument("alpha", 10, 600), string(mounted))
 		})
 	}
+}
+
+// The Dashboard's own save shows in the views at once, though another writer's
+// change waits for the TTL: a preview right after a save is not checked against
+// the document the save replaced.
+func TestPersistedRouterConfigViewsFollowTheDashboardsOwnSave(t *testing.T) {
+	clock := usePersistedConfigClock(t)
+	configPath, _ := usePersistedConfigMap(t, persistedConfigDocument("alpha", 10, 600), true)
+	require.Equal(t, 605*time.Second, topologyPreviewTimeout(configPath))
+
+	require.NoError(t, writeConfigAtomically(configPath, []byte(persistedConfigDocument("beta", 20, 900))))
+	clock.Advance(time.Second)
+	require.Equal(t, 905*time.Second, topologyPreviewTimeout(configPath))
+	require.Equal(t, 20, evaluatedRoutePriority(configPath))
 }
 
 // The Models page's health read stops listing a model the saved ConfigMap

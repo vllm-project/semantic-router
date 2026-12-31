@@ -4,12 +4,14 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Braces, FileUp, Rocket, ShieldCheck, X } from 'lucide-react'
 
 import { selectHasUnsavedChanges, useDSLStore } from '@/stores/dslStore'
+import type { DslMutationOutcome } from '@/stores/dslStoreTypes'
 import type { Diagnostic, DSLFieldObject, QuickFix } from '@/types/dsl'
 import { useReadonly } from '@/contexts/ReadonlyContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { canDeployConfig } from '@/utils/accessControl'
 import {
   Alert,
+  Badge,
   Button,
   IconTile,
   PageContainer,
@@ -20,6 +22,7 @@ import {
   SheetDescription,
   SheetTitle,
   Tooltip,
+  copyTextWithFeedback,
   toast,
 } from '../ui'
 import DslGuide from '../components/DslGuide'
@@ -146,20 +149,30 @@ const BuilderPage: React.FC = () => {
   // The source differs from the last load, import, reset, or successful deploy snapshot.
   const unsaved = useDSLStore(selectHasUnsavedChanges)
 
-  const { serverReadonly, runtimeConfigWritable, isLoading: readonlyLoading } = useReadonly()
+  const {
+    serverReadonly: settingReadonly,
+    runtimeConfigWritable,
+    isLoading: readonlyLoading,
+  } = useReadonly()
+  // A newer Router's config loads without the fields this Dashboard does not
+  // know, so the editor stays read-only and no save drops them.
+  const unknownFields = useDSLStore((state) => state.activeUnknownFields)
+  const serverReadonly = settingReadonly || unknownFields.length > 0
   const { user } = useAuth()
   const hasDeployPermission = canDeployConfig(user)
   const deployDisabled =
     readonlyLoading || serverReadonly || !runtimeConfigWritable || !hasDeployPermission
   const deployDisabledReason = readonlyLoading
     ? 'Checking deploy permissions…'
-    : serverReadonly
+    : settingReadonly
       ? 'Deploy is disabled by the server-wide read-only policy'
-      : !runtimeConfigWritable
-        ? 'Deploy requires a writable runtime configuration mount'
-        : !hasDeployPermission
-          ? 'Deploy requires the config.deploy permission'
-          : undefined
+      : unknownFields.length > 0
+        ? 'Deploy is off: this configuration has fields this Dashboard does not know'
+        : !runtimeConfigWritable
+          ? 'Deploy requires a writable runtime configuration mount'
+          : !hasDeployPermission
+            ? 'Deploy requires the config.deploy permission'
+            : undefined
 
   const [params, setParams] = useSearchParams()
   const setParam = React.useCallback(
@@ -271,10 +284,7 @@ const BuilderPage: React.FC = () => {
       setConfigLoadError(null)
       try {
         await loadFromRouter()
-        if (!cancelled) {
-          await compile()
-          autoLoaded.current = true
-        }
+        if (!cancelled) autoLoaded.current = true
       } catch (error) {
         if (!cancelled) setConfigLoadError(`Failed to load router config: ${errorMessage(error)}`)
       } finally {
@@ -286,19 +296,22 @@ const BuilderPage: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [compilerReady, readonlyLoading, dslSource, loadFromRouter, compile])
+  }, [compilerReady, readonlyLoading, dslSource, loadFromRouter])
 
   React.useEffect(() => {
     setCheckedAt(Date.now())
   }, [diagnostics])
 
-  // The compiled YAML view is always current when it opens.
+  // The compiled YAML view is always current when it opens, including a view
+  // opened before the configuration finished loading.
+  const hasDslSource = Boolean(dslSource.trim())
   React.useEffect(() => {
-    if (view !== 'yaml' || !compilerReady || !dslSource.trim()) return
+    if (view !== 'yaml' || !compilerReady || !hasDslSource) return
     if (dirty || !yamlOutput) void compile()
-    // Opening the view compiles once; later edits happen in the other views.
+    // Opening the view, or the source arriving, compiles once; later edits
+    // happen in the other views.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, compilerReady])
+  }, [view, compilerReady, hasDslSource])
 
   // A pending reveal runs once the DSL editor has mounted.
   const revealPending = React.useCallback(() => {
@@ -351,42 +364,60 @@ const BuilderPage: React.FC = () => {
     setSelection,
   })
 
-  const saved = (name: string) =>
+  // Runs a mutation and reports one that did not reach the source. Neither error changes the
+  // working copy, so an open form keeps what was typed.
+  const reachesSource = (
+    name: string,
+    mutate: () => DslMutationOutcome,
+    target = name,
+  ): boolean => {
+    try {
+      if (mutate() !== 'not-found') return true
+      toast.error(`Could not find ${target} in the source`, {
+        description: 'Edit it in the DSL view instead.',
+      })
+    } catch (error) {
+      toast.error(`Could not write ${name}`, { description: errorMessage(error) })
+    }
+    return false
+  }
+  const save = (name: string, mutate: () => DslMutationOutcome) => {
+    if (!reachesSource(name, mutate)) return
     toast.success(`Saved ${name}`, {
       description: 'Written to the working copy. Review and deploy to apply it.',
     })
+  }
+  // A new entity has no block to find, but the recipe it goes into does.
+  const add = (name: string, mutate: () => DslMutationOutcome) => {
+    reachesSource(name, mutate, `recipe ${activeScope?.recipeName}`)
+  }
   const handlers: EntityHandlers = {
-    onUpdateModel: (name, fields) => {
-      mutations.handleUpdateModelFields(name, fields)
-      saved(name)
-    },
-    onUpdateSignal: (signalType, name, fields) => {
-      mutations.handleUpdateSignalFields(signalType, name, fields)
-      saved(name)
-    },
-    onUpdatePlugin: (name, pluginType, fields) => {
-      mutations.handleUpdatePluginFields(name, pluginType, fields)
-      saved(name)
-    },
-    onUpdateProjection: (kind, name, fields) => {
-      if (kind === 'partition') mutations.handleUpdateProjectionPartitionFields(name, fields)
-      else if (kind === 'score') mutations.handleUpdateProjectionScoreFields(name, fields)
-      else mutations.handleUpdateProjectionMappingFields(name, fields)
-      saved(name)
-    },
-    onUpdateRoute: (name, input) => {
-      mutations.handleUpdateRoute(name, input)
-      saved(name)
-    },
+    onUpdateModel: (name, fields) =>
+      save(name, () => mutations.handleUpdateModelFields(name, fields)),
+    onUpdateSignal: (signalType, name, fields) =>
+      save(name, () => mutations.handleUpdateSignalFields(signalType, name, fields)),
+    onUpdatePlugin: (name, pluginType, fields) =>
+      save(name, () => mutations.handleUpdatePluginFields(name, pluginType, fields)),
+    onUpdateProjection: (kind, name, fields) =>
+      save(name, () => {
+        if (kind === 'partition')
+          return mutations.handleUpdateProjectionPartitionFields(name, fields)
+        if (kind === 'score') return mutations.handleUpdateProjectionScoreFields(name, fields)
+        return mutations.handleUpdateProjectionMappingFields(name, fields)
+      }),
+    onUpdateRoute: (name, input) => save(name, () => mutations.handleUpdateRoute(name, input)),
     onAddModel: mutations.handleAddModel,
-    onAddSignal: mutations.handleAddSignal,
-    onAddPlugin: mutations.handleAddPlugin,
-    onAddProjection: (kind, name, fields: DSLFieldObject) => {
-      if (kind === 'partition') mutations.handleAddProjectionPartition(name, fields)
-      else if (kind === 'score') mutations.handleAddProjectionScore(name, fields)
-      else mutations.handleAddProjectionMapping(name, fields)
-    },
-    onAddRoute: mutations.handleAddRoute,
+    onAddSignal: (signalType, name, fields) =>
+      add(name, () => mutations.handleAddSignal(signalType, name, fields)),
+    onAddPlugin: (name, pluginType, fields) =>
+      add(name, () => mutations.handleAddPlugin(name, pluginType, fields)),
+    onAddProjection: (kind, name, fields: DSLFieldObject) =>
+      add(name, () => {
+        if (kind === 'partition') return mutations.handleAddProjectionPartition(name, fields)
+        if (kind === 'score') return mutations.handleAddProjectionScore(name, fields)
+        return mutations.handleAddProjectionMapping(name, fields)
+      }),
+    onAddRoute: (name, input) => add(name, () => mutations.handleAddRoute(name, input)),
   }
 
   const restoreSource = (source: string) => {
@@ -397,13 +428,7 @@ const BuilderPage: React.FC = () => {
 
   const deleteEntity = (kind: EntityKind, name: string, subType?: string) => {
     const before = useDSLStore.getState().dslSource
-    mutations.handleDeleteEntity(kind, name, subType)
-    if (useDSLStore.getState().dslSource === before) {
-      toast.error(`Could not find ${name} in the source`, {
-        description: 'Edit it in the DSL view instead.',
-      })
-      return
-    }
+    if (!reachesSource(name, () => mutations.handleDeleteEntity(kind, name, subType))) return
     toast(`${groupMeta[groupOf(kind)].one} ${name} deleted`, {
       description: 'Removed from the working copy.',
       action: { label: 'Undo', onClick: () => restoreSource(before) },
@@ -540,6 +565,9 @@ const BuilderPage: React.FC = () => {
   }
 
   const runFormat = async () => {
+    // The read-only viewer hides Format; its keyboard shortcut must not
+    // rewrite the source either.
+    if (serverReadonly) return
     setFormatting(true)
     try {
       await format()
@@ -680,6 +708,7 @@ const BuilderPage: React.FC = () => {
         onDelete={deleteEntity}
         onShowSource={showSource}
         onBack={showOverview}
+        readOnly={serverReadonly}
       />
     ) : busyLoading && !ast ? (
       <OverviewSkeleton />
@@ -690,7 +719,7 @@ const BuilderPage: React.FC = () => {
         entities={entities}
         errors={errorCount}
         warnings={warningCount}
-        readOnly={false}
+        readOnly={serverReadonly}
         onSelect={openEntity}
         onAdd={startAdd}
         onShowProblems={() => setShowProblems(true)}
@@ -704,8 +733,23 @@ const BuilderPage: React.FC = () => {
         <PageHeader
           className="mb-5"
           icon={<IconTile icon={Braces} tone="violet" size="lg" />}
-          title="Config editor"
-          description="Edit routing as code or with forms, validate it with the compiler and deploy it as a new version."
+          title={
+            <span className="inline-flex items-center gap-2">
+              Config editor
+              {serverReadonly ? (
+                <Badge tone="warning" dot>
+                  Read-only
+                </Badge>
+              ) : null}
+            </span>
+          }
+          description={
+            settingReadonly
+              ? 'This Router configuration is managed elsewhere. Browse, search and validate it here; editing and deploying are off.'
+              : serverReadonly
+                ? 'This configuration was written for a newer Router. Browse and validate it here; editing and deploying are off.'
+                : 'Edit routing as code or with forms, validate it with the compiler and deploy it as a new version.'
+          }
           actions={
             <>
               <Button
@@ -744,6 +788,22 @@ const BuilderPage: React.FC = () => {
           }
         />
 
+        {unknownFields.length > 0 ? (
+          <Alert tone="warning" title="Fields this Dashboard does not know" className="mb-4">
+            {unknownFields.length === 1
+              ? 'One field of this configuration is'
+              : `${unknownFields.length} fields of this configuration are`}{' '}
+            unknown to this Dashboard, likely written for a newer Router. The editor shows the rest
+            and stays read-only, so no save drops them:{' '}
+            <span className="font-mono text-xs">
+              {unknownFields
+                .slice(0, 3)
+                .map((field) => field.replace(/^unknown field /, ''))
+                .join('; ')}
+              {unknownFields.length > 3 ? `; and ${unknownFields.length - 3} more` : ''}
+            </span>
+          </Alert>
+        ) : null}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs">
           <EditorToolbar
             scopes={routingScopes}
@@ -765,9 +825,9 @@ const BuilderPage: React.FC = () => {
             onToggleProblems={() => setShowProblems((current) => !current)}
             onToggleGuide={() => setGuideOpen((current) => !current)}
             onReloadFromRouter={() => void reloadFromRouter()}
+            readOnly={serverReadonly}
             onCopyDsl={() => {
-              void navigator.clipboard?.writeText(dslSource)
-              toast.success('DSL copied')
+              void copyTextWithFeedback(dslSource, 'DSL copied')
             }}
             onDownloadDsl={() => downloadText(dslSource, 'routing.dsl')}
             onClear={clearEditor}
@@ -819,7 +879,7 @@ const BuilderPage: React.FC = () => {
                 }}
                 onGlobal={showGlobal}
                 onSelect={openEntity}
-                onAdd={startAdd}
+                onAdd={serverReadonly ? undefined : startAdd}
               />
             </aside>
 
@@ -856,6 +916,7 @@ const BuilderPage: React.FC = () => {
                     ref={codePane}
                     value={dslSource}
                     diagnostics={diagnostics}
+                    readOnly={serverReadonly}
                     onChange={setDslSource}
                     onCursor={setCursor}
                     onCompile={() => void runCompile()}

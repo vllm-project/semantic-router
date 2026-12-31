@@ -16,7 +16,7 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:writer
   monogram: W
   monochrome: true
 conformance:

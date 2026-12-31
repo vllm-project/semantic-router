@@ -32,6 +32,9 @@ const (
 	responsesOutputReasoning responsesOutputKind = "reasoning"
 	responsesOutputTool      responsesOutputKind = "tool"
 	responsesOutputImage     responsesOutputKind = "image_generation"
+	// responsesOutputHostedTool is a hosted tool's item, such as a web search
+	// call, which streams as written.
+	responsesOutputHostedTool responsesOutputKind = "hosted_tool"
 )
 
 type responsesOutputKey struct {
@@ -84,6 +87,7 @@ type responsesStreamEncoder struct {
 	toolArgumentsEmitted   map[int]int
 	itemOutputKeys         map[int][]responsesOutputKey
 	neutralItemIDs         map[int]string
+	itemPhases             map[int]llmprotocol.MessagePhase // each neutral item's message label, from its start
 	nextOutputIndex        int
 	contentIndexes         map[streamContentKey]int
 	nextContentIndex       map[responsesOutputContentKey]int
@@ -94,8 +98,10 @@ type responsesStreamEncoder struct {
 	contentCitations       map[streamContentKey][]llmprotocol.Citation
 	completedOutput        map[int]json.RawMessage
 	imageProgressCompleted map[responsesOutputKey]bool
-	responseStarted        bool
-	createdAt              int64
+	// hostedItems is each hosted tool output's item as it started.
+	hostedItems     map[responsesOutputKey]json.RawMessage
+	responseStarted bool
+	createdAt       int64
 	// outputSegments is the latest segment of an item's outputs of one kind,
 	// keyed by the first of them; contentSegments is the segment each content
 	// block last streamed into.
@@ -136,7 +142,7 @@ func (OpenAIResponsesCodec) NewDecoder(context llmprotocol.StreamContext, policy
 }
 
 func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
-	return &responsesStreamEncoder{
+	return newSearchTranslatingEncoder(&responsesStreamEncoder{
 		streamState:            streamState{context: context, policy: policy},
 		outputIndexes:          make(map[responsesOutputKey]int),
 		outputIDs:              make(map[responsesOutputKey]string),
@@ -147,6 +153,7 @@ func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy
 		toolArgumentsEmitted:   make(map[int]int),
 		itemOutputKeys:         make(map[int][]responsesOutputKey),
 		neutralItemIDs:         make(map[int]string),
+		itemPhases:             make(map[int]llmprotocol.MessagePhase),
 		contentIndexes:         make(map[streamContentKey]int),
 		nextContentIndex:       make(map[responsesOutputContentKey]int),
 		contentStarted:         make(map[streamContentKey]bool),
@@ -156,7 +163,8 @@ func (OpenAIResponsesCodec) NewEncoder(context llmprotocol.StreamContext, policy
 		contentCitations:       make(map[streamContentKey][]llmprotocol.Citation),
 		completedOutput:        make(map[int]json.RawMessage),
 		imageProgressCompleted: make(map[responsesOutputKey]bool),
-	}
+		hostedItems:            make(map[responsesOutputKey]json.RawMessage),
+	}, llmprotocol.OpenAIResponsesV1)
 }
 
 type responsesEventWire struct {
@@ -321,12 +329,11 @@ func (decoder *responsesStreamDecoder) decodeResponsesWireFrame(
 		decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIResponsesV1,
 			prefixedUnknownFieldPaths("output[]", responsesItemUnknownFields(wire.Item, decoder.policy)))
 		decoder.appendProviderFieldsOnce(&diagnostics, responsesItemMetadataDiagnostics(wire.Item, decoder.policy))
+		decoder.appendProviderFieldsOnce(&diagnostics, decoder.messagePhaseDiagnostics(wire.Item))
 	}
 	if wire.Response != nil {
 		decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIResponsesV1,
 			responsesOutputUnknownFields(wire.Response.Output, decoder.policy))
-		decoder.appendProviderFieldsOnce(&diagnostics,
-			responsesProviderDecorationDiagnostics(*wire.Response, decoder.policy, "stream.response."))
 	}
 	if wire.Type == "" {
 		wire.Type = eventType
@@ -454,6 +461,8 @@ func (decoder *responsesStreamDecoder) validateResponsesEventItemType(wire respo
 	case "response.image_generation_call.in_progress", "response.image_generation_call.generating",
 		"response.image_generation_call.partial_image", "response.image_generation_call.completed":
 		expected = "image_generation_call"
+	case "response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
+		expected = "web_search_call"
 	}
 	if expected != "" && decoder.itemTypes[*wire.OutputIndex] != expected {
 		return invalidProviderResponse(
@@ -569,6 +578,7 @@ func isSupportedResponsesEvent(eventType string) bool {
 		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
 		"response.image_generation_call.in_progress", "response.image_generation_call.generating",
 		"response.image_generation_call.partial_image", "response.image_generation_call.completed",
+		"response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed",
 		// Not in the published inventory: ChatGPT's Codex backend sends it.
 		"response.metadata":
 		return true

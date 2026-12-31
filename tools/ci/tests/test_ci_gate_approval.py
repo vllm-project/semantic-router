@@ -5,12 +5,15 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/ci"))
@@ -22,10 +25,15 @@ from execution_batches import (  # noqa: E402
     expected_dispatch_jobs,
     platform_batches,
 )
+from manual_ci import (  # noqa: E402
+    qualification_attempt_ready,
+    qualification_status_url,
+)
 from test_ci_artifact_selection import write_builds, write_receipts  # noqa: E402
 from test_ci_gate import SHA, completed  # noqa: E402
 
 BASE = "b" * 40
+HEAD = "c" * 40
 PATHS = ["src/model-runtime/Dockerfile"]
 
 
@@ -238,16 +246,18 @@ class GateApprovalCLITests(unittest.TestCase):
         self.outputs = self.directory / "outputs.txt"
         self.report = self.directory / "report" / "ci-gate.json"
 
-    def run_gate(self, *arguments, **environment):
+    def run_gate(self, *arguments, checkout=ROOT, **environment):
         env = {
             key: value
             for key, value in os.environ.items()
-            if not key.startswith("GITHUB_") and key != "EXECUTOR_RESULTS"
+            if not key.startswith("GITHUB_")
+            and key not in {"EXECUTOR_RESULTS", "PYTHONPATH"}
         }
         env.update(
             GITHUB_SHA=SHA,
             GITHUB_RUN_ID="12345",
             GITHUB_RUN_ATTEMPT="2",
+            CI_PLAN_RUN="12345:2",
             GITHUB_STEP_SUMMARY=str(self.summary),
             GITHUB_OUTPUT=str(self.outputs),
         )
@@ -255,7 +265,7 @@ class GateApprovalCLITests(unittest.TestCase):
         return subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "tools/ci/check_ci_gate.py"),
+                "tools/ci/check_ci_gate.py",
                 "--plan",
                 str(self.plan_path),
                 "--results",
@@ -264,11 +274,58 @@ class GateApprovalCLITests(unittest.TestCase):
                 str(self.report),
                 *arguments,
             ],
+            cwd=checkout,
             env=env,
             capture_output=True,
             text=True,
             check=False,
         )
+
+    def sparse_checkout(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        checkouts = [
+            step
+            for step in workflow["jobs"]["gate"]["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        ]
+        self.assertEqual(len(checkouts), 1)
+        inputs = checkouts[0].get("with", {})
+        self.assertNotIn("ref", inputs)
+        self.assertIs(inputs.get("sparse-checkout-cone-mode"), False)
+        checkout = self.directory / "checkout"
+        for path in inputs["sparse-checkout"].splitlines():
+            self.assertRegex(
+                path,
+                r"^(tools/ci/[a-z0-9_]+\.(py|yaml)|tools/agent/domains\.yaml|"
+                r"e2e/profiles/all/imports\.go)$",
+            )
+            target = checkout / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, target)
+        return checkout
+
+    def test_sparse_checkout_matches_full_gate_on_a_deferred_pr(self):
+        # Deferred PRs also reclassify paths and resolve E2E image dependencies.
+        def reconcile(checkout):
+            self.outputs.write_text("")
+            self.report.unlink(missing_ok=True)
+            result = self.run_gate(
+                "--allow-deferred", checkout=checkout, PR_HEAD_SHA=HEAD
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return self.report.read_bytes(), self.outputs.read_bytes()
+
+        self.assertEqual(reconcile(self.sparse_checkout()), reconcile(ROOT))
+
+    def test_missing_profile_registration_cannot_publish_a_revision(self):
+        checkout = self.sparse_checkout()
+        (checkout / "e2e/profiles/all/imports.go").unlink()
+        result = self.run_gate("--allow-deferred", checkout=checkout, PR_HEAD_SHA=HEAD)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        report = json.loads(self.report.read_text())
+        self.assertEqual(report["status"], "failure")
+        self.assertIn("imports.go", " ".join(report["errors"]))
+        self.assertNotIn("reconciled_revision=", self.outputs.read_text())
 
     def test_default_cli_remains_strict_while_reporting_waiting(self):
         result = self.run_gate()
@@ -284,12 +341,72 @@ class GateApprovalCLITests(unittest.TestCase):
         self.assertEqual(report["run_attempt"], 2)
 
     def test_explicit_allow_deferred_exits_zero_without_reporting_passed(self):
-        result = self.run_gate("--allow-deferred")
+        result = self.run_gate(
+            "--allow-deferred", PR_HEAD_SHA=HEAD, CI_PLAN_RUN="12345:2"
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             json.loads(self.report.read_text())["status"], "awaiting-approval"
         )
         self.assertIn("passed=false\n", self.outputs.read_text())
+        self.assertIn(
+            f"reconciled_revision={HEAD}:{SHA}:12345:2\n", self.outputs.read_text()
+        )
+
+    def test_native_execution_needs_a_current_pending_status_on_a_rerun(self):
+        repo = "example/router"
+        for attempt, prior, prior_run, prior_attempt, allowed in (
+            (1, None, 0, 0, True),
+            (1, "success", 12344, 1, False),
+            (1, "pending", 12345, 1, True),
+            (2, None, 0, 0, False),
+            (2, "success", 12345, 1, False),
+            (2, "success", 12345, 2, False),
+            (2, "pending", 12345, 1, False),
+            (2, "pending", 12344, 2, False),
+            (2, "pending", 12345, 2, True),
+        ):
+            with self.subTest(attempt=attempt, prior=prior, prior_run=prior_run):
+                status = (
+                    {
+                        "state": prior,
+                        "target_url": qualification_status_url(
+                            repo, prior_run, prior_attempt
+                        ),
+                    }
+                    if prior
+                    else {}
+                )
+                with patch(
+                    "manual_ci.latest_qualification_status", return_value=status
+                ):
+                    self.assertEqual(
+                        qualification_attempt_ready(
+                            object(), repo, HEAD, 12345, attempt
+                        ),
+                        allowed,
+                    )
+
+    def test_partial_cli_approval_reconciles_without_qualifying(self):
+        plan, receipts, builds = completed(
+            PATHS,
+            full=True,
+            require_approval=True,
+            base_sha=BASE,
+            authorization={"authorized": True, "scopes": ["operator"]},
+        )
+        self.plan_path.write_text(json.dumps(plan))
+        write_receipts(self.results, plan, receipts)
+        write_builds(self.results, builds)
+        result = self.run_gate(
+            "--allow-deferred", PR_HEAD_SHA=HEAD, CI_PLAN_RUN="12345:2"
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("status=awaiting-approval\n", self.outputs.read_text())
+        self.assertIn("passed=false\n", self.outputs.read_text())
+        self.assertIn(
+            f"reconciled_revision={HEAD}:{SHA}:12345:2\n", self.outputs.read_text()
+        )
 
     def test_complete_cli_reports_success_without_allow_deferred(self):
         self.plan, receipts, builds = completed(
@@ -301,15 +418,25 @@ class GateApprovalCLITests(unittest.TestCase):
         self.plan_path.write_text(json.dumps(self.plan))
         write_receipts(self.results, self.plan, receipts)
         write_builds(self.results, builds)
-        result = self.run_gate()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        report = json.loads(self.report.read_text())
-        self.assertEqual(report["status"], "success")
-        self.assertEqual(report["deferred_verifications"], [])
-        self.assertEqual(report["deferred_images"], [])
-        self.assertEqual(report["errors"], [])
-        self.assertIn("status=success\n", self.outputs.read_text())
-        self.assertIn("passed=true\n", self.outputs.read_text())
+        for plan_run in ("12345:1", "12346:2", "", "12345:2"):
+            with self.subTest(plan_run=plan_run):
+                self.outputs.write_text("")
+                result = self.run_gate(PR_HEAD_SHA=HEAD, CI_PLAN_RUN=plan_run)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                report = json.loads(self.report.read_text())
+                self.assertEqual(report["status"], "success")
+                self.assertEqual(report["deferred_verifications"], [])
+                self.assertEqual(report["deferred_images"], [])
+                self.assertEqual(report["errors"], [])
+                outputs = self.outputs.read_text()
+                self.assertIn("status=success\n", outputs)
+                self.assertIn("passed=true\n", outputs)
+                if plan_run == "12345:2":
+                    self.assertIn(
+                        f"reconciled_revision={HEAD}:{SHA}:12345:2\n", outputs
+                    )
+                else:
+                    self.assertNotIn("reconciled_revision=", outputs)
 
     def test_allow_deferred_does_not_hide_a_missing_receipt(self):
         removed = next(self.results.rglob(f"{self.receipts[0]['id']}.json"))

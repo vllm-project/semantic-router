@@ -5,7 +5,10 @@ import hashlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -237,6 +240,24 @@ class ManualCITests(unittest.TestCase):
     def bootstrap(self, scope="full"):
         self.github.comment["body"] = f"/ci run {scope} {HEAD} {BASE} {MERGE}"
         self.github.comments = [self.github.comment]
+
+    def test_only_verified_controller_approvals_expose_receipt_sources_on_rerun(self):
+        record = self.authorize()
+        self.github.add_authorization(record)
+        self.assertNotIn("receipt_sources", self.resolve())
+        with patch.dict(os.environ, {"GITHUB_RUN_ATTEMPT": "2"}):
+            self.assertEqual(
+                self.resolve()["receipt_sources"],
+                [
+                    {
+                        "controller_run_id": record["controller_run_id"],
+                        "controller_run_attempt": record["controller_run_attempt"],
+                        "comment_id": record["comment_id"],
+                        "plan_sha256": record["plan_sha256"],
+                    }
+                ],
+            )
+            self.assertNotIn("receipt_sources", self.resolve(source="f" * 40))
 
     def test_command_parser_whitelists_scopes_and_full(self):
         self.assertEqual(
@@ -866,18 +887,48 @@ class ManualCIWorkflowTests(unittest.TestCase):
             (ROOT / manual_ci.CONTROLLER).read_text(), Loader=yaml.BaseLoader
         )
 
+    def checkout_inputs(self, job):
+        checkouts = [
+            step["with"]
+            for step in job["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        ]
+        self.assertEqual(len(checkouts), 1)
+        return checkouts[0]
+
     def test_only_created_comments_trigger_trusted_code(self):
         self.assertEqual(self.workflow["on"], {"issue_comment": {"types": ["created"]}})
         for job in self.workflow["jobs"].values():
             self.assertEqual(job["runs-on"], "ubuntu-24.04")
             self.assertNotIn("secrets", job)
-            checkout = next(
-                step
-                for step in job["steps"]
-                if step.get("uses", "").startswith("actions/checkout@")
-            )
-            self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
-            self.assertEqual(checkout["with"]["persist-credentials"], "false")
+            inputs = self.checkout_inputs(job)
+            self.assertEqual(inputs["ref"], "${{ github.sha }}")
+            self.assertEqual(inputs["persist-credentials"], "false")
+
+    def test_each_job_starts_with_only_its_sparse_checkout(self):
+        for name, entrypoints in (
+            ("authorize", ["tools/ci/manual_ci.py"]),
+            ("rerun", ["tools/ci/manual_ci.py", "tools/ci/ci_reuse.py"]),
+        ):
+            with self.subTest(job=name), tempfile.TemporaryDirectory() as directory:
+                inputs = self.checkout_inputs(self.workflow["jobs"][name])
+                self.assertEqual(inputs.get("sparse-checkout-cone-mode"), "false")
+                paths = inputs["sparse-checkout"].splitlines()
+                self.assertCountEqual(
+                    paths, [*entrypoints, "tools/ci/manual_ci_feedback.py"]
+                )
+                root = Path(directory)
+                (root / "tools/ci").mkdir(parents=True)
+                for path in paths:
+                    shutil.copyfile(ROOT / path, root / path)
+                # Don't let PYTHONPATH or installed packages supply missing imports.
+                for script in entrypoints:
+                    subprocess.run(
+                        [sys.executable, "-E", "-S", "-B", script, "--help"],
+                        cwd=root,
+                        stdout=subprocess.DEVNULL,
+                        check=True,
+                    )
 
     def test_actions_write_is_confined_to_rerun_after_successful_authorization(self):
         self.assertNotIn("write", self.workflow["permissions"].values())
@@ -912,6 +963,17 @@ class ManualCIWorkflowTests(unittest.TestCase):
         self.assertNotIn("labeled", workflow["on"]["pull_request"]["types"])
         self.assertNotIn("unlabeled", workflow["on"]["pull_request"]["types"])
         self.assertEqual(workflow["jobs"]["pr-gate"]["if"], "${{ !cancelled() }}")
+
+    def test_handoff_is_optional_and_uploaded_before_rerunning_inside_the_lock(self):
+        steps = self.workflow["jobs"]["rerun"]["steps"]
+        collect, upload, rerun = steps[2:5]
+        self.assertEqual(collect["id"], "receipt-handoff")
+        self.assertEqual(collect["continue-on-error"], "true")
+        self.assertIn("timeout 45s", collect["run"])
+        self.assertEqual(upload["continue-on-error"], "true")
+        self.assertEqual(upload["if"], "steps.receipt-handoff.outputs.artifact != ''")
+        self.assertEqual(upload["with"]["path"], "request/handoff.json")
+        self.assertIn("manual_ci.py rerun", rerun["run"])
 
     def test_artifact_feedback_fallback_cannot_replace_handler_rejections(self):
         for job in self.workflow["jobs"].values():

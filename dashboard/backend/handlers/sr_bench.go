@@ -133,12 +133,21 @@ func srBenchRouteMethod(path string) (string, bool) {
 	switch rest {
 	case "/health", "/catalog", "/datasets", "/datasets/selection", "/targets", "/replay-options", "/comparison-options", "/dataset-preparations/options":
 		return http.MethodGet, true
+	case "/workloads/status":
+		return http.MethodGet, true
+	case "/workloads/projects":
+		return "GET, POST", true
 	case "/plans", "/comparisons", "/replays", "/datasets/compose":
 		return http.MethodPost, true
 	case "/runs", "/experiments", "/dataset-preparations":
 		return "GET, POST", true
 	}
 	parts := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+	if len(parts) == 4 && parts[0] == "workloads" && parts[1] == "projects" &&
+		strings.HasPrefix(parts[2], "proj-") && validSRBenchHexID(strings.TrimPrefix(parts[2], "proj-"), 32) &&
+		(parts[3] == "retention" || parts[3] == "delete") {
+		return http.MethodPost, true
+	}
 	if len(parts) == 2 && parts[0] == "dataset-preparations" &&
 		strings.HasPrefix(parts[1], "prep-") && validSRBenchHexID(strings.TrimPrefix(parts[1], "prep-"), 32) {
 		return http.MethodGet, true

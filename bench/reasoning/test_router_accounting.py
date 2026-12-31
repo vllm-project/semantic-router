@@ -1,3 +1,4 @@
+import textwrap
 from types import SimpleNamespace
 
 import pandas as pd
@@ -135,3 +136,68 @@ def test_analyze_results_without_router_columns_is_unchanged():
 
     assert "selected_model_counts" not in analysis
     assert analysis["overall_accuracy"] == 1.0
+
+
+def test_metrics_delta_handles_counter_reset():
+    before = textwrap.dedent(
+        """
+        llm_model_routing_latency_seconds_sum 100.0
+        llm_model_routing_latency_seconds_count 1000
+    """
+    )
+
+    after = textwrap.dedent(
+        """
+        llm_model_routing_latency_seconds_sum 0.5
+        llm_model_routing_latency_seconds_count 5
+    """
+    )
+
+    result = metrics_delta(
+        parse_metrics_text(before),
+        parse_metrics_text(after),
+    )
+
+    assert result["routing_decisions"] == 5
+    assert result["routing_latency_ms_mean"] == 100.0
+
+
+def test_metrics_delta_handles_cost_counter_reset():
+    before = 'llm_model_cost_total{currency="USD",model="cloud"} 2.5'
+    after = 'llm_model_cost_total{currency="USD",model="cloud"} 0.75'
+
+    result = metrics_delta(
+        parse_metrics_text(before),
+        parse_metrics_text(after),
+    )
+
+    assert result["cost_by_model"] == {"cloud": {"USD": 0.75}}
+
+
+def test_metrics_delta_detects_restart_when_counters_exceed_previous_values():
+    before = textwrap.dedent(
+        """
+        process_start_time_seconds 1000
+        llm_model_cost_total{currency="USD",model="cloud"} 0.5
+        llm_model_routing_latency_seconds_sum 1.0
+        llm_model_routing_latency_seconds_count 10
+        """
+    )
+
+    after = textwrap.dedent(
+        """
+        process_start_time_seconds 2000
+        llm_model_cost_total{currency="USD",model="cloud"} 0.75
+        llm_model_routing_latency_seconds_sum 2.4
+        llm_model_routing_latency_seconds_count 14
+        """
+    )
+
+    result = metrics_delta(
+        parse_metrics_text(before),
+        parse_metrics_text(after),
+    )
+
+    assert result["routing_decisions"] == 14
+    assert result["routing_latency_ms_mean"] == 171.429
+    assert result["cost_by_model"] == {"cloud": {"USD": 0.75}}

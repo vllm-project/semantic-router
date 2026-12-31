@@ -33,6 +33,7 @@ import {
 import { findNavItem } from './navigation'
 import { useShell } from './shell-context'
 import { ThemeToggle } from './ThemeToggle'
+import { withBasePath } from '../utils/basePath'
 
 /** The button that opens the navigation drawer, which gets focus back when the drawer closes. */
 export const NAVIGATION_TRIGGER_ID = 'shell-navigation-trigger'
@@ -130,7 +131,13 @@ export function Topbar({
         <Tooltip content={status.detail ? `${status.label} · ${status.detail}` : status.label}>
           <Button variant="ghost" size="icon-sm" className="hidden sm:inline-flex" asChild>
             <Link to="/observe/status" aria-label={`Status: ${status.label}`}>
-              <StatusDot tone={status.tone} pulse={status.tone !== 'neutral'} />
+              {/* Keyed by tone: a new status pulses a few times, and an idle page stays still. */}
+              <StatusDot
+                key={status.tone}
+                tone={status.tone}
+                pulse={status.tone !== 'neutral'}
+                pulseCount={3}
+              />
             </Link>
           </Button>
         </Tooltip>
@@ -229,7 +236,7 @@ export function Topbar({
               </a>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <a href="/api/router/docs" target="_blank" rel="noreferrer">
+              <a href={withBasePath('/api/router/docs')} target="_blank" rel="noreferrer">
                 <BookOpen />
                 Router API reference
                 <ExternalLink className="ml-auto size-3.5" />

@@ -62,6 +62,9 @@ FAKE_TOKEN = "<fake_token_around_image>"
 GLOBAL_TOKEN = "<global-img>"
 QUESTION_MARK = "?"
 WEIGHT_DTYPE = "F32"
+# UltraBERT's layer types: global attention, and the local band of ``sliding_window``.
+FULL, SLIDING = "full_attention", "sliding_attention"
+LAYER_TYPES = (FULL, SLIDING)
 
 
 @dataclass(frozen=True)
@@ -176,6 +179,47 @@ def check_config(config: dict[str, Any]) -> None:
         _integer(text.get(key), f"config.json: text_config.{key}")
     for key in ("hidden_size", "intermediate_size", "num_hidden_layers"):
         _integer(vision.get(key), f"config.json: vision_config.{key}")
+    check_text_layers(text)
+    if text["num_key_value_heads"] != text["num_attention_heads"]:
+        raise PackageError(
+            "config.json: the UltraBERT text encoder must have as many key and value heads as query heads"
+        )
+    if text.get("hidden_act", "silu") != "silu":
+        raise PackageError("config.json: the UltraBERT text encoder must use SiLU")
+    if not vision.get("vision_use_head", True):
+        raise PackageError(
+            "config.json: the vision encoder must have its attention pooling head"
+        )
+
+
+def check_text_layers(text: dict[str, Any]) -> None:
+    """The text layers the native UltraBERT reproduces: full or sliding attention, each with default rotary embeddings."""
+    kinds = text.get("layer_types")
+    if (
+        not isinstance(kinds, list)
+        or len(kinds) != text["num_hidden_layers"]
+        or not set(kinds) <= set(LAYER_TYPES)
+    ):
+        raise PackageError(
+            "config.json: text_config.layer_types must give every layer full_attention or sliding_attention"
+        )
+    if SLIDING in kinds:
+        _integer(text.get("sliding_window"), "config.json: text_config.sliding_window")
+    rope = _mapping(
+        text.get("rope_parameters"), "config.json: text_config.rope_parameters"
+    )
+    for kind in sorted(set(kinds)):
+        where = f"config.json: text_config.rope_parameters.{kind}"
+        entry = _mapping(rope.get(kind), where)
+        if entry.get("rope_type", "default") != "default":
+            raise PackageError(f"{where} must be default rotary embeddings")
+        theta = entry.get("rope_theta")
+        if (
+            isinstance(theta, bool)
+            or not isinstance(theta, (int, float))
+            or not theta > 0
+        ):
+            raise PackageError(f"{where}.rope_theta must be a positive number")
 
 
 def backbone_layout(config: dict[str, Any]) -> dict[str, list[int]]:

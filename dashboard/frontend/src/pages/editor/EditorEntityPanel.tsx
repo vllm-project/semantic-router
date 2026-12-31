@@ -99,6 +99,7 @@ export function EditorEntityPanel({
   onDelete,
   onShowSource,
   onBack,
+  readOnly = false,
 }: {
   selection: Selection
   entity: BuilderSelectedEntity
@@ -109,6 +110,8 @@ export function EditorEntityPanel({
   onDelete: (kind: EntityKind, name: string, subType?: string) => void
   onShowSource: (entity: EditorEntity) => void
   onBack: () => void
+  /** A read-only viewer shows the entity's fields without letting them change. */
+  readOnly?: boolean
 }) {
   if (!entity) {
     return (
@@ -209,18 +212,22 @@ export function EditorEntityPanel({
                 </Button>
               </Tooltip>
             ) : null}
-            <Button
-              variant="destructive-ghost"
-              size="sm"
-              onClick={() => onDelete(kind, selection.name, subType)}
-            >
-              <Trash2 />
-              Delete
-            </Button>
+            {readOnly ? null : (
+              <Button
+                variant="destructive-ghost"
+                size="sm"
+                onClick={() => onDelete(kind, selection.name, subType)}
+              >
+                <Trash2 />
+                Delete
+              </Button>
+            )}
           </>
         }
       />
-      {form}
+      <fieldset disabled={readOnly} className="m-0 min-w-0 border-0 p-0">
+        {form}
+      </fieldset>
     </div>
   )
 }

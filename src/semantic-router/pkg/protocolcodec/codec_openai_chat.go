@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type OpenAIChatCodec struct{}
@@ -53,6 +54,7 @@ type chatRequestWire struct {
 	ResponseFormat       *chatOutputWire        `json:"response_format,omitempty"`
 	ReasoningEffort      string                 `json:"reasoning_effort,omitempty"`
 	ReasoningBudget      *int64                 `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningDisplay     string                 `json:"reasoning_display,omitempty"`
 	Stream               bool                   `json:"stream,omitempty"`
 	StreamOptions        *chatStreamOptionsWire `json:"stream_options,omitempty"`
 	Metadata             map[string]string      `json:"metadata,omitempty"`
@@ -166,6 +168,8 @@ type chatToolCallWire struct {
 	Custom   *chatCustomCallWire  `json:"custom,omitempty"`
 	// Ollama sends the stream-only index on buffered tool calls too.
 	Index *int `json:"index,omitempty"`
+	// Gemini signs a call here and requires the object back with the call.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 type chatFunctionCallWire struct {
@@ -204,12 +208,16 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 	}
 	dropped := dropNoOpRequestFields(map[string]*json.RawMessage{
 		"service_tier": &wire.ServiceTier, "modalities": &wire.Modalities, "safety_identifier": &wire.SafetyIdentifier,
+		"top_logprobs": &wire.TopLogprobs,
 	})
 	if err := validateChatRequestWire(wire); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
 	request := decodeChatBaseRequest(wire)
 	if err := decodeTextVerbosity(wire.Verbosity, &request.TextVerbosity); err != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
+	}
+	if err := decodePromptCacheRetention(wire.PromptCacheRetention, &request.PromptCacheRetention); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
 	if err := decodeChatMessages(wire.Messages, &request, policy); err != nil {
@@ -229,20 +237,22 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 		envelope.OutputLimitField = "max_tokens"
 	}
 	metadata.noteProviderSpecificFields(wire.Messages)
-	// Decoding drops client metadata, no-op values and the text alias beside
-	// typed reasoning blocks and replaces null tool schemas, so the source
-	// bytes no longer describe the request and must not be replayed upstream.
-	if metadata.removed || len(dropped) > 0 || chatMessagesDropReasoningAlias(wire.Messages) || chatToolsHaveNullSchema(wire.Tools) {
+	// Decoding drops client metadata, no-op values, a null extra_content and
+	// the text alias beside typed reasoning blocks and replaces null tool
+	// schemas, so the source bytes no longer describe the request and must not
+	// be replayed upstream.
+	if metadata.removed || len(dropped) > 0 || chatMessagesDropReasoningAlias(wire.Messages) || chatToolsHaveNullSchema(wire.Tools) ||
+		chatCallsHaveNullExtraContent(wire.Messages) {
 		envelope.Request = nil
 	}
-	diagnostics := metadata.diagnostics(policy)
-	appendNoOpFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
+	var diagnostics llmprotocol.Diagnostics
+	appendDroppedRequestFields(&diagnostics, policy, llmprotocol.OpenAIChatV1, dropped)
 	return request, envelope, diagnostics, nil
 }
 
 func chatMessagesDropReasoningAlias(messages []chatMessageWire) bool {
 	for _, message := range messages {
-		if len(message.ReasoningDetails) > 0 && (message.Reasoning != nil || message.AlternateReasoning != nil) {
+		if hasProviderReasoning(message.ReasoningDetails) && (message.Reasoning != nil || message.AlternateReasoning != nil) {
 			return true
 		}
 	}
@@ -264,8 +274,7 @@ func validateChatRequestWire(wire chatRequestWire) error {
 		logprobs = nil // false asks for the default: no log probabilities
 	}
 	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
-		"prompt_cache_retention": wire.PromptCacheRetention,
-		"prompt_cache_options":   wire.PromptCacheOptions, "safety_identifier": wire.SafetyIdentifier,
+		"prompt_cache_options": wire.PromptCacheOptions, "safety_identifier": wire.SafetyIdentifier,
 		"audio": wire.Audio, "function_call": wire.FunctionCall, "functions": wire.Functions,
 		"logprobs": logprobs, "modalities": wire.Modalities,
 		"moderation": wire.Moderation, "prediction": wire.Prediction, "service_tier": wire.ServiceTier,
@@ -307,7 +316,7 @@ func decodeChatBaseRequest(wire chatRequestWire) llmprotocol.Request {
 		Generation: 1, Model: wire.Model, Stream: wire.Stream, Metadata: wire.Metadata,
 		EndUserID: wire.User, Store: wire.Store,
 		ParallelToolCalls: wire.ParallelToolCalls, CandidateCount: wire.CandidateCount,
-		ReasoningEffort: wire.ReasoningEffort, ReasoningBudgetTokens: wire.ReasoningBudget,
+		ReasoningEffort: wire.ReasoningEffort, ReasoningBudgetTokens: wire.ReasoningBudget, ReasoningDisplay: wire.ReasoningDisplay,
 		Sampling: llmprotocol.Sampling{
 			Temperature: wire.Temperature, TopP: wire.TopP, Seed: wire.Seed,
 			TopK: wire.TopK, MinP: wire.MinP, LogitBias: wire.LogitBias, RepetitionPenalty: wire.RepetitionPenalty,
@@ -348,6 +357,9 @@ func decodeChatMessages(messages []chatMessageWire, request *llmprotocol.Request
 			request.Messages = append(request.Messages, message)
 		}
 	}
+	// A tool message takes only text here, so a client moves a tool result's
+	// images and files to a user message after it.
+	llmprotocol.MarkToolResultMedia(request.Messages)
 	return nil
 }
 
@@ -415,6 +427,9 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 				nil,
 			)
 		}
+		if err := validateChatExtraContent(call.ExtraContent); err != nil {
+			return llmprotocol.Message{}, err
+		}
 	}
 	role, err := validateChatMessageEnvelope(wire)
 	if err != nil {
@@ -429,8 +444,9 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 		return llmprotocol.Message{}, err
 	}
 	// Returned history carries the same text in both forms. The typed blocks
-	// are what the provider needs back, so the alias is not forwarded twice.
-	return assembleChatMessage(wire, index, role, details, len(details) == 0, contents, policy)
+	// are what the provider needs back, so the alias is not forwarded twice. What
+	// the Router sealed is no form of the text.
+	return assembleChatMessage(wire, index, role, details, !hasProviderReasoning(wire.ReasoningDetails), contents, policy)
 }
 
 func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotocol.Policy) (llmprotocol.Message, error) {
@@ -502,7 +518,9 @@ func assembleChatMessage(
 	if reasoning == nil {
 		reasoning = wire.AlternateReasoning
 	}
-	if reasoning != nil && keepReasoningText {
+	// LM Studio sends "reasoning_content":"" with a message that carries no
+	// reasoning. That empty string is not reasoning, so it makes no part.
+	if reasoning != nil && *reasoning != "" && keepReasoningText {
 		message.Content = append(message.Content, llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: *reasoning, Reasoning: llmprotocol.ReasoningScopeText,
 		})
@@ -534,7 +552,7 @@ func decodeChatMessageName(raw json.RawMessage) (string, error) {
 		return "", nil
 	}
 	var name string
-	if err := json.Unmarshal(trimmed, &name); err != nil {
+	if err := wirejson.Unmarshal(trimmed, &name); err != nil {
 		return "", llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_messages_name", "messages.name must be a string", nil)
 	}
 	return name, nil
@@ -562,8 +580,7 @@ func decodeChatRequestMessageContent(
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
 	}
 	var partBodies []json.RawMessage
@@ -737,7 +754,7 @@ func validateChatContentVariant(body json.RawMessage, typeName string) error {
 		return nil
 	}
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
+	if err := wirejson.Unmarshal(body, &object); err != nil {
 		return err
 	}
 	allowedSet := make(map[string]struct{}, len(allowed))

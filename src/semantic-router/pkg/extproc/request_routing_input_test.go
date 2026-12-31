@@ -76,7 +76,7 @@ func TestRoutingInputRoutesOnTheQuestionAcrossWireFormats(t *testing.T) {
 				t.Fatalf("without routing_input the routing text = %q, want the runtime-context turn", plain.UserContent)
 			}
 
-			routed := extractSemanticRequestSignalsWith(request, router.routingInputSelector())
+			routed := extractSemanticRequestSignalsWith(request, router.routingInputSelector(), nil)
 			if routed.UserContent != routingInputQuestion || len(routed.PriorUserMessages) != 0 {
 				t.Fatalf("routing text = %q, prior = %q; want only the question", routed.UserContent, routed.PriorUserMessages)
 			}
@@ -182,7 +182,7 @@ func TestRoutingInputNeverSkipsMessagesWithMedia(t *testing.T) {
 			{Kind: llmprotocol.ContentImage, MediaType: "image/png", Data: tinyPNG},
 		},
 	}}}
-	snapshot := extractSemanticRequestSignalsWith(request, router.routingInputSelector())
+	snapshot := extractSemanticRequestSignalsWith(request, router.routingInputSelector(), nil)
 	if snapshot.RoutingInput.SkippedMessages != 0 || snapshot.UserContent != routingInputContext || snapshot.InputModality.ImageContentCount != 1 {
 		t.Fatalf("a message with an image was skipped: %+v", snapshot.RoutingInput)
 	}
@@ -197,7 +197,7 @@ func TestRoutingInputStripKeepsAMessagesMedia(t *testing.T) {
 			{Kind: llmprotocol.ContentImage, MediaType: "image/png", Data: tinyPNG},
 		},
 	}}}
-	snapshot := extractSemanticRequestSignalsWith(request, router.routingInputSelector())
+	snapshot := extractSemanticRequestSignalsWith(request, router.routingInputSelector(), nil)
 	if snapshot.UserContent != "What is in this picture?" || snapshot.RoutingInput.StrippedBlocks != 1 {
 		t.Fatalf("routing text = %q, outcome %+v", snapshot.UserContent, snapshot.RoutingInput)
 	}
@@ -218,7 +218,7 @@ func TestRoutingInputWithoutMatchesLeavesFactsUnchanged(t *testing.T) {
 		neutralTextMessage(llmprotocol.RoleUser, "Now list the changed clauses."),
 	}}
 	plain := extractSemanticRequestSignals(request)
-	routed := extractSemanticRequestSignalsWith(request, router.routingInputSelector())
+	routed := extractSemanticRequestSignalsWith(request, router.routingInputSelector(), nil)
 	if routed.RoutingInput.Changed() || routed.RoutingInput.MessageIndex != 2 {
 		t.Fatalf("nothing matched, yet routing_input reports %+v", routed.RoutingInput)
 	}
@@ -234,7 +234,7 @@ func TestRoutingInputDrivesCacheMemoryAndReplay(t *testing.T) {
 		neutralTextMessage(llmprotocol.RoleUser, routingInputMemories+"\n\n"+routingInputQuestion),
 		neutralTextMessage(llmprotocol.RoleUser, routingInputContext),
 	}}
-	snapshot := extractSemanticRequestSignalsWith(request, router.routingInputSelector())
+	snapshot := extractSemanticRequestSignalsWith(request, router.routingInputSelector(), nil)
 	ctx := &RequestContext{SemanticRequest: request, UserContent: snapshot.UserContent, RoutingInput: snapshot.RoutingInput}
 
 	identity, err := cacheIdentityForContext(ctx)
@@ -251,7 +251,7 @@ func TestRoutingInputDrivesCacheMemoryAndReplay(t *testing.T) {
 	if got := replayPrompt(ctx, request); got != routingInputQuestion {
 		t.Fatalf("replay prompt = %q", got)
 	}
-	history := router.extractConversationHistory(request)
+	history := router.extractConversationHistory(&RequestContext{}, request)
 	if len(history) != 1 || history[0].Content != routingInputQuestion {
 		t.Fatalf("memory query rewriting history = %+v", history)
 	}
@@ -267,5 +267,29 @@ func TestRoutingInputDrivesCacheMemoryAndReplay(t *testing.T) {
 	}
 	if got := replayPrompt(unchanged, request); got != routingInputContext {
 		t.Fatalf("without routing_input the replay prompt = %q", got)
+	}
+}
+
+// OpenClaw puts a timestamp before every user message and ends every turn
+// with a runtime-context message. With the skip pattern and a strip pattern
+// for the timestamp, the turn-relation and feedback questions read the
+// user's words: the current turn and the turns before it.
+func TestRoutingInputNormalizesOpenClawTurnsForTheDecisionModel(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{RouterOptions: config.RouterOptions{RoutingInput: config.RoutingInputConfig{
+		SkipUserMessagesMatching: []string{`(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$`},
+		StripMatching:            []string{`^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*`},
+	}}}}
+	conversation := &llmprotocol.Request{Messages: []llmprotocol.Message{
+		neutralTextMessage(llmprotocol.RoleUser, "[Mon 2026-11-30 09:15 GMT+1] Summarize the supplier contracts."),
+		neutralTextMessage(llmprotocol.RoleUser, routingInputContext),
+		neutralTextMessage(llmprotocol.RoleAssistant, "Here is the summary."),
+		neutralTextMessage(llmprotocol.RoleUser, "[Mon 2026-11-30 09:17 GMT+1] That is wrong, the dates are off."),
+		neutralTextMessage(llmprotocol.RoleUser, routingInputContext),
+	}}
+	routed := router.prepareSignalEvaluationInput(extractSignalConversationHistoryWith(conversation, router.routingInputSelector()))
+	if routed.currentUserText != "That is wrong, the dates are off." ||
+		!slices.Equal(routed.priorUserMessages, []string{"Summarize the supplier contracts."}) ||
+		!routed.hasAssistantReply || routed.conversationFacts.UserMessageCount != 2 {
+		t.Fatalf("OpenClaw turns routed as %+v", routed)
 	}
 }

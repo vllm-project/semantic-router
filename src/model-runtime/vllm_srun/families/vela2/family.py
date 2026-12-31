@@ -465,16 +465,24 @@ class Vela2Model(DecisionModel[EncoderSequence | DecoderTree, Any]):
     def finish_surface(
         self, plan: SurfacePlan[EncoderSequence | DecoderTree], results: Any
     ) -> dict[str, Any]:
-        state: Vela2Plan = plan.state
+        """Answers in request order: each question's error, its deadline, or its readout.
+
+        The plan's ``question_ids`` and ``errors`` include the questions
+        ``plan_surface`` failed itself; a request none of whose questions
+        reached this model has a plain plan, answered by the base.
+        """
+        state = plan.state
+        if not isinstance(state, Vela2Plan):
+            return super().finish_surface(plan, results)
         request = state.request
         assert request is not None
         answers: dict[str, Any] = {}
         if results is DEADLINE:
-            for question_id in request.question_ids:
+            for question_id in state.question_ids:
                 question = next(
                     (q for q in request.questions if q.id == question_id), None
                 )
-                answers[question_id] = request.errors.get(question_id) or {
+                answers[question_id] = state.errors.get(question_id) or {
                     "type": cast(Question, question).kind,
                     "error": DEADLINE_EXCEEDED,
                 }
@@ -495,9 +503,9 @@ class Vela2Model(DecisionModel[EncoderSequence | DecoderTree, Any]):
         }
         by_id = {question.id: question for question in request.questions}
         response: dict[str, Any] = {"answers": answers}
-        for question_id in request.question_ids:
-            if question_id in request.errors:
-                answers[question_id] = request.errors[question_id]
+        for question_id in state.question_ids:
+            if question_id in state.errors:
+                answers[question_id] = state.errors[question_id]
                 continue
             question = by_id[question_id]
             raw = raws[row_of[question_id]]

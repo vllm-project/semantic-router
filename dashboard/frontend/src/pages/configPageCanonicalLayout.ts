@@ -54,7 +54,28 @@ const isChatEntrypoint = (entrypoint: CanonicalEntrypoint) =>
 function defaultRecipeName(recipes: FlatRecipe[], entrypoints: CanonicalEntrypoint[]): string {
   if (recipes.length === 1) return recipes[0].name
   const marked = entrypoints.find((entrypoint) => entrypoint.default)
-  return marked?.recipe ?? DEFAULT_RECIPE_NAME
+  return marked?.recipe ?? marked?.targets?.[0]?.recipe ?? DEFAULT_RECIPE_NAME
+}
+
+function remapEntrypointRecipes(
+  entrypoint: CanonicalEntrypoint,
+  fromName: string,
+  toName: string,
+): CanonicalEntrypoint {
+  if (entrypoint.targets?.length) {
+    return {
+      ...entrypoint,
+      targets: entrypoint.targets.map((target) => ({
+        ...target,
+        recipe: target.recipe === fromName ? toName : target.recipe,
+      })),
+    }
+  }
+  if (entrypoint.recipe === undefined) return entrypoint
+  return {
+    ...entrypoint,
+    recipe: entrypoint.recipe === fromName ? toName : entrypoint.recipe,
+  }
 }
 
 function profileOf(recipe: FlatRecipe | undefined): RoutingConfig {
@@ -65,18 +86,26 @@ function profileOf(recipe: FlatRecipe | undefined): RoutingConfig {
   return profile as RoutingConfig
 }
 
-function takeModelCards(providers: ProviderModelConfig[]): RoutingModelCard[] {
+// The Router reads facts by this ID: the aliases of a catalog entry share them,
+// and only one of the aliases may state them.
+const cardID = (model: ProviderModelConfig) => model.catalog?.trim() || model.name
+
+function takeModelCards(next: ConfigData): RoutingModelCard[] {
   const cards: RoutingModelCard[] = []
-  for (const model of providers) {
+  next.fact_aliases = []
+  for (const model of next.providers?.models ?? []) {
     const record = model as unknown as MutableRecord
-    const card: MutableRecord = { name: model.name }
+    const card: MutableRecord = { name: cardID(model) }
     for (const key of MODEL_FACT_KEYS) {
       if (record[key] !== undefined) {
         card[key] = record[key]
         delete record[key]
       }
     }
-    if (Object.keys(card).length > 1) cards.push(card as unknown as RoutingModelCard)
+    if (Object.keys(card).length > 1) {
+      cards.push(card as unknown as RoutingModelCard)
+      next.fact_aliases.push(model.name)
+    }
   }
   return cards
 }
@@ -90,7 +119,7 @@ export function fromCanonicalLayout(config: ConfigData): ConfigData {
   const defaultRecipe = recipes.find((recipe) => recipe.name === name)
 
   next.routing = profileOf(defaultRecipe)
-  const cards = takeModelCards(next.providers?.models ?? [])
+  const cards = takeModelCards(next)
   if (cards.length > 0) next.routing.modelCards = cards
   next.default_recipe = { name, description: defaultRecipe?.description }
   next.recipes = recipes
@@ -105,22 +134,18 @@ export function fromCanonicalLayout(config: ConfigData): ConfigData {
       (entrypoint) =>
         !(
           entrypoint.default &&
+          entrypoint.client_auth === undefined &&
           !entrypoint.review_model &&
           !entrypoint.memory_model &&
           entrypoint.allow_lossy_translation === undefined &&
+          entrypoint.reasoning_effort_policy === undefined &&
+          !entrypoint.targets?.length &&
           entrypoint.recipe === name &&
           entrypoint.model_names.length === 1 &&
           entrypoint.model_names[0] === DEFAULT_ENTRYPOINT_MODEL
         ),
     )
-    .map((entrypoint) => {
-      const view: CanonicalEntrypoint = {
-        ...entrypoint,
-        recipe: entrypoint.recipe === name ? DEFAULT_RECIPE_NAME : entrypoint.recipe,
-      }
-      delete view.default
-      return view
-    })
+    .map((entrypoint) => remapEntrypointRecipes(entrypoint, name, DEFAULT_RECIPE_NAME))
   if (named.length > 0) next.entrypoints = named
   else delete next.entrypoints
   return next
@@ -131,10 +156,9 @@ function attachModelFacts(next: ConfigData, cards: RoutingModelCard[]) {
   if (!next.providers) next.providers = { models: [] }
   const models = next.providers.models
   for (const card of cards) {
-    let model = models.find((candidate) => candidate.name === card.name)
-    if (!model) {
-      model = models.find((candidate) => candidate.catalog?.trim() === card.name)
-    }
+    const aliases = models.filter((candidate) => cardID(candidate) === card.name)
+    // The facts go back to the alias that stated them.
+    let model = aliases.find(({ name }) => next.fact_aliases?.includes(name)) ?? aliases[0]
     if (!model) {
       model = { name: card.name }
       models.push(model)
@@ -149,7 +173,9 @@ function attachModelFacts(next: ConfigData, cards: RoutingModelCard[]) {
 function markDefaultEntrypoint(entrypoints: CanonicalEntrypoint[], name: string) {
   if (entrypoints.some((entrypoint) => entrypoint.default)) return entrypoints
   const own = entrypoints.find(
-    (entrypoint) => entrypoint.recipe === name && isChatEntrypoint(entrypoint),
+    (entrypoint) =>
+      (entrypoint.recipe === name || entrypoint.targets?.[0]?.recipe === name) &&
+      isChatEntrypoint(entrypoint),
   )
   if (own) {
     own.default = true
@@ -182,14 +208,14 @@ export function toCanonicalLayout(view: ConfigData): ConfigData {
   ]
   attachModelFacts(next, modelCards)
 
-  let entrypoints = (next.entrypoints ?? []).map((entrypoint) => ({
-    ...entrypoint,
-    recipe: entrypoint.recipe === DEFAULT_RECIPE_NAME ? meta.name : entrypoint.recipe,
-  })) as CanonicalEntrypoint[]
+  let entrypoints = (next.entrypoints ?? []).map((entrypoint) =>
+    remapEntrypointRecipes(entrypoint as CanonicalEntrypoint, DEFAULT_RECIPE_NAME, meta.name),
+  )
   if (recipes.length > 1) entrypoints = markDefaultEntrypoint(entrypoints, meta.name)
 
   delete next.routing
   delete next.default_recipe
+  delete next.fact_aliases
   next.version = CANONICAL_CONFIG_VERSION
   next.recipes = recipes as unknown as RecipeConfig[]
   if (entrypoints.length > 0) next.entrypoints = entrypoints

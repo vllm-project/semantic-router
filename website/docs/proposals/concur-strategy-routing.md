@@ -324,6 +324,16 @@ on #3412 or #3518; PR 5 is the only step that does, and it waits for both.
 | **6** | Optional trained forms: per-candidate bindings trained from sr-bench outcomes, served by the model runtime | Separate acceptance by Router Models & Inference Runtime; only if PR 1 and PR 2 data show a zero-shot gap worth closing | None by itself |
 | **7** | Tutorial and config reference; remove the experimental marker | Holdout results meet the graduation criteria | None by itself |
 
+**Progress.** PR 0 merged as [#6900](https://github.com/vllm-project/semantic-router/pull/6900),
+PR 1 as [#7148](https://github.com/vllm-project/semantic-router/pull/7148)
+with the follow-up [#7147](https://github.com/vllm-project/semantic-router/pull/7147),
+PR 2 as [#7307](https://github.com/vllm-project/semantic-router/pull/7307),
+and PRs 3 and 4 together as [#7857](https://github.com/vllm-project/semantic-router/pull/7857).
+The CONCUR reference-predictor baseline script listed under PR 1 has not been
+added yet. The [multi-factor tutorial](../tutorials/algorithm/selection/multi-factor#candidate-estimates)
+already covers PRs 2 to 4, so PR 7 is left with the holdout results and
+removing the experimental marker.
+
 PRs 2 to 4 change the `router_config_contract` surface: the Go types,
 `router-config-v0.5.schema.json` and the generated Dashboard contract, and the
 Python CLI schema. They are additive, so `vllm-sr config migrate` has nothing to

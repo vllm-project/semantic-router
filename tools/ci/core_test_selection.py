@@ -38,6 +38,12 @@ INPUTS = {
     "src/vllm-sr/cli/templates/": ("pkg/config",),
     # Cross-package fixture reads do not appear in Go's import graph.
     MODULE_PATH + "/pkg/config/testdata/": ("pkg/classification",),
+    MODULE_PATH
+    + "/pkg/config/testdata/recipes/": (
+        "pkg/dsl",
+        "pkg/extproc",
+        "pkg/modeldownload",
+    ),
     MODULE_PATH + "/pkg/codexreview/testdata/": ("pkg/extproc",),
     MODULE_PATH + "/pkg/protocolcodec/testdata/": ("pkg/extproc",),
     MODULE_PATH
@@ -76,6 +82,8 @@ FULL_RUN_INPUTS = (
     "tools/ci/core_test_profiles.json",
     "tools/ci/storage_inventory.py",
 )
+# How long go list may take by default, including module downloads.
+GO_LIST_TIMEOUT_SECONDS = 120
 # Non-Go sources the Go toolchain compiles into a package.
 COMPILED_SUFFIXES = (".go", ".c", ".h", ".s", ".S", ".cc", ".cpp", ".syso")
 _JOIN = re.compile(r"(?:filepath|path)\.Join\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
@@ -372,7 +380,10 @@ def decode_graph(raw: str) -> list[dict]:
     return records
 
 
-def load_graph(root: Path, env: dict[str, str]) -> list[dict]:
+def load_graph(
+    root: Path, env: dict[str, str], *, timeout: float = GO_LIST_TIMEOUT_SECONDS
+) -> list[dict]:
+    """Read the Router module's package graph; timeout bounds module downloads."""
     return decode_graph(
         subprocess.check_output(
             ["go", "list", "-mod=readonly", "-buildvcs=false", "-json", "./..."],
@@ -380,7 +391,7 @@ def load_graph(root: Path, env: dict[str, str]) -> list[dict]:
             env=env,
             text=True,
             stderr=subprocess.PIPE,
-            timeout=120,
+            timeout=timeout,
         )
     )
 

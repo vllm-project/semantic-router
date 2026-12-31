@@ -7,6 +7,8 @@ default_base_url: https://api.moonshot.ai/v1
 protocols:
 - openai/chat-completions@1
 default_protocol: openai/chat-completions@1
+# https://platform.moonshot.ai/docs/guide/use-kimi-k2-thinking-model
+reasoning_history: required
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models

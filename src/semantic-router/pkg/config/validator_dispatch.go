@@ -16,20 +16,24 @@ const (
 // state belong in the routing groups; each family still owns its own rules.
 var (
 	globalConfigContractValidators = []configContractValidator{
+		validateConfigSourceContract,
 		validateListenerContracts,
 		validateRoutingPreviewConfig,
 		validateModelPricingContracts,
 		validateReasoningFamilyContracts,
 		validateGlobalMemoryContracts,
 		validateEmbeddingStores,
+		validateVectorStoreConfig,
 		validateModelSelectionConfig,
 		validateGlobalRouterLearningConfig,
 		validateLossyTranslationContracts,
 		validateRoutingInputContracts,
 		validateContextWindowContracts,
+		validateMaxToolsPerRequest,
 		validateRouterHeadersContracts,
 		validateDrainTimeoutContract,
 		validateBudgetsContract,
+		validateRateLimitContracts,
 		validateFlowContracts,
 		validateModelAdmissionContracts,
 		validateModelSignalTimeoutContracts,
@@ -41,10 +45,13 @@ var (
 		validateGlobalModelBindingContracts,
 		validateGlobalToolSessionsContracts,
 		validateGuardVerdictStore,
+		validateSharedRedis,
+		validateResponseAPIEncryption,
 		validateGlobalRouterReplayCaptureContracts,
 		validateGlobalRouterReplayStoreBackend,
 		validateGlobalPluginContracts,
 		validateMaskingIdentity,
+		validateObservabilityContracts,
 	}
 
 	// These contracts need the complete routing graph, including all recipes.

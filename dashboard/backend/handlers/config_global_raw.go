@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log"
@@ -24,19 +25,17 @@ func GlobalConfigYAMLHandler(configPath string) http.HandlerFunc {
 			return
 		}
 
-		globalYAML, err := readEffectiveGlobalYAML(configPath)
+		data, err := readPersistedDashboardConfig(configPath)
 		if err != nil {
 			log.Printf("Failed to read global config: %v", err)
 			http.Error(w, "Failed to read global config", http.StatusInternalServerError)
 			return
 		}
-
-		if !callerCanViewConfigSecrets(r) {
-			globalYAML, err = redactConfigYAML(globalYAML)
-			if err != nil {
-				http.Error(w, "Failed to read global config", http.StatusInternalServerError)
-				return
-			}
+		globalYAML, err := effectiveGlobalYAMLView(data, callerCanViewConfigSecrets(r))
+		if err != nil {
+			log.Printf("Failed to read global config: %v", err)
+			http.Error(w, "Failed to read global config", http.StatusInternalServerError)
+			return
 		}
 
 		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
@@ -125,25 +124,34 @@ func UpdateGlobalConfigYAMLHandler(configPath string, readonlyMode bool, configD
 	}
 }
 
-func readEffectiveGlobalYAML(configPath string) ([]byte, error) {
-	data, err := readPersistedDashboardConfig(configPath)
-	if err != nil {
-		return nil, err
-	}
+// effectiveGlobalYAMLView is the effective global block a viewer reads, with
+// secrets redacted for one without the secrets permission. Each revision's
+// view is built once: it parses the whole configuration.
+func effectiveGlobalYAMLView(data []byte, withCredentials bool) ([]byte, error) {
+	return configViews.get(fmt.Sprintf("globalraw:%x:%t", sha256.Sum256(data), withCredentials), func() ([]byte, error) {
+		globalYAML, err := effectiveGlobalYAMLOf(data)
+		if err != nil || withCredentials {
+			return globalYAML, err
+		}
+		return redactConfigYAML(globalYAML)
+	})
+}
 
+func effectiveGlobalYAMLOf(data []byte) ([]byte, error) {
 	defaults := routerconfig.DefaultCanonicalGlobal()
 	global := &defaults
 	// A field this build does not know elsewhere in config.yaml, such as a
 	// newer Router's capability, must not hide the global view: the defaults
 	// merged with what config.yaml writes under global still describe it.
-	if parsed, parseErr := routerconfig.ParseYAMLBytesWithoutEnvExpansion(data); parseErr != nil {
+	readable, _ := readableRouterConfig(data)
+	if parsed, parseErr := routerconfig.ParseYAMLBytesWithoutEnvExpansion(readable); parseErr != nil {
 		log.Printf("Global config view: config.yaml did not parse, showing its written global block: %v", parseErr)
 	} else if canonical := routerconfig.CanonicalGlobalFromRouterConfig(parsed); canonical != nil {
 		global = canonical
 	}
 
 	var effective yaml.Node
-	if err = effective.Encode(global); err != nil {
+	if err := effective.Encode(global); err != nil {
 		return nil, fmt.Errorf("marshal effective global config: %w", err)
 	}
 	// The typed global omits an explicit false or empty value, which a save of

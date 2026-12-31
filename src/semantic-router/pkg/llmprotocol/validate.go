@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -126,7 +127,10 @@ func validateRequestCardinality(request Request, limits Limits) error {
 		return NewError(ErrorInvalidRequest, "instructions_limit", "instruction limit exceeded", nil)
 	}
 	if limits.Tools > 0 && len(request.Tools) > limits.Tools {
-		return NewError(ErrorInvalidRequest, "tools_limit", "tool limit exceeded", nil)
+		return NewError(ErrorInvalidRequest, "tools_limit", fmt.Sprintf(
+			"tool limit exceeded: the request declares %d tools, and the Router accepts at most %d",
+			len(request.Tools), limits.Tools,
+		), nil)
 	}
 	return nil
 }
@@ -197,7 +201,7 @@ func validateRequestMessage(
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort requires a system message", nil)
 		}
 		switch message.ReasoningEffort {
-		case "low", "medium", "high", "xhigh", "max":
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort is invalid", nil)
 		}
@@ -493,19 +497,28 @@ func validateReasoning(request Request, limits Limits) error {
 	if err := validateReasoningDisplay(request); err != nil {
 		return err
 	}
+	if err := validateReasoningPrefixMismatch(request); err != nil {
+		return err
+	}
 	if err := validateReasoningSummary(request); err != nil {
 		return err
 	}
+	if err := validateReasoningContext(request); err != nil {
+		return err
+	}
 	return validateReasoningMode(request)
+}
+
+// ReasoningEfforts are the efforts a request can ask for, lowest first.
+func ReasoningEfforts() []string {
+	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 }
 
 func validateReasoningEffort(request Request, limits Limits) error {
 	if exceeds(request.ReasoningEffort, limits.ReasoningEffortBytes) {
 		return NewError(ErrorInvalidRequest, "reasoning_effort_limit", "reasoning effort exceeds the configured limit", nil)
 	}
-	switch request.ReasoningEffort {
-	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
-	default:
+	if request.ReasoningEffort != "" && !slices.Contains(ReasoningEfforts(), request.ReasoningEffort) {
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_effort", "reasoning effort is invalid", nil)
 	}
 	if request.ReasoningBudgetTokens != nil && *request.ReasoningBudgetTokens <= 0 {
@@ -520,10 +533,22 @@ func validateReasoningDisplay(request Request) error {
 	default:
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_display", "reasoning display mode is invalid", nil)
 	}
-	if request.ReasoningDisplay != "" &&
-		request.ReasoningMode != ReasoningModeEnabled &&
-		request.ReasoningMode != ReasoningModeAdaptive {
-		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires enabled or adaptive reasoning", nil)
+	if request.ReasoningDisplay != "" && (request.ReasoningMode == ReasoningModeDisabled || request.ReasoningMode == ReasoningModeBetweenTools) {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires reasoning that is not "+string(request.ReasoningMode), nil)
+	}
+	return nil
+}
+
+func validateReasoningPrefixMismatch(request Request) error {
+	switch request.ReasoningPrefixMismatch {
+	case "":
+		return nil
+	case "error", "drop_block":
+	default:
+		return NewError(ErrorInvalidRequest, "invalid_reasoning_prefix_mismatch", "reasoning prefix mismatch behavior must be error or drop_block", nil)
+	}
+	if request.ReasoningMode == ReasoningModeDisabled {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_prefix_mismatch", "reasoning prefix mismatch behavior requires reasoning that is not disabled", nil)
 	}
 	return nil
 }
@@ -536,16 +561,20 @@ func validateReasoningSummary(request Request) error {
 	return NewError(ErrorInvalidRequest, "invalid_reasoning_summary", "reasoning summary must be auto, concise, or detailed", nil)
 }
 
+func validateReasoningContext(request Request) error {
+	switch request.ReasoningContext {
+	case "", "auto", "current_turn", "all_turns":
+		return nil
+	}
+	return NewError(ErrorInvalidRequest, "invalid_reasoning_context", "reasoning context must be auto, current_turn, or all_turns", nil)
+}
+
 func validateReasoningMode(request Request) error {
 	switch request.ReasoningMode {
 	case "", ReasoningModeEnabled:
-	case ReasoningModeDisabled:
-		if request.ReasoningBudgetTokens != nil || strings.TrimSpace(request.ReasoningEffort) != "" {
-			return NewError(ErrorInvalidRequest, "conflicting_reasoning_control", "disabled reasoning cannot include an effort or token budget", nil)
-		}
-	case ReasoningModeAdaptive:
+	case ReasoningModeDisabled, ReasoningModeAdaptive, ReasoningModeBetweenTools:
 		if request.ReasoningBudgetTokens != nil {
-			return NewError(ErrorInvalidRequest, "conflicting_reasoning_control", "adaptive reasoning cannot include a token budget", nil)
+			return NewError(ErrorInvalidRequest, "conflicting_reasoning_control", string(request.ReasoningMode)+" reasoning cannot include a token budget", nil)
 		}
 	default:
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_mode", "reasoning mode is invalid", nil)
@@ -783,9 +812,6 @@ func validateTextContent(content Content, limits Limits) error {
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_reasoning_scope", "reasoning content scope is unsupported", nil)
 		}
-		if content.Reasoning == ReasoningScopeSummary && content.Signature != "" {
-			return NewError(ErrorInvalidRequest, "invalid_reasoning_signature", "reasoning summaries cannot carry a private reasoning signature", nil)
-		}
 		if content.Reasoning == ReasoningScopeRedacted && (content.Signature == "" || content.Text != "") {
 			return NewError(ErrorInvalidRequest, "invalid_reasoning_signature", "redacted reasoning requires an opaque signature and no text", nil)
 		}
@@ -883,7 +909,7 @@ func validateToolCallContent(content Content, limits Limits, truncatable bool) e
 			return NewError(ErrorInvalidRequest, "invalid_tool_call", "tool call arguments must be one strict JSON object", err)
 		}
 	}
-	if exceeds(call.ID, limits.IdentifierBytes) || exceeds(call.Name, limits.ToolNameBytes) || exceeds(call.Namespace, limits.ToolNameBytes) {
+	if exceeds(call.ID, limits.ToolCallIDBytes) || exceeds(call.Name, limits.ToolNameBytes) || exceeds(call.Namespace, limits.ToolNameBytes) {
 		return NewError(ErrorInvalidRequest, "tool_call_limit", "tool call ID or name exceeds the configured limit", nil)
 	}
 	if limits.ToolArgumentsBytes > 0 && len(call.Arguments) > limits.ToolArgumentsBytes {
@@ -903,7 +929,7 @@ func validateToolResultContent(content Content, blocks *int, limits Limits, dept
 	if result.Kind != "" && result.Kind != ToolKindCustom {
 		return NewError(ErrorInvalidRequest, "invalid_tool_result", "tool result kind is invalid", nil)
 	}
-	if exceeds(result.CallID, limits.IdentifierBytes) {
+	if exceeds(result.CallID, limits.ToolCallIDBytes) {
 		return NewError(ErrorInvalidRequest, "tool_result_id_limit", "tool result call ID exceeds the configured limit", nil)
 	}
 	if hasToolControlForeignFields(content) || content.ToolCall != nil {

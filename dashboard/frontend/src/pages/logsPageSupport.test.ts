@@ -168,7 +168,11 @@ describe('logs page support', () => {
         requestError: null,
         following: false,
       }),
-    ).toMatchObject({ kind: 'unavailable', title: 'No log source', description: 'No spool.' })
+    ).toMatchObject({
+      kind: 'unavailable',
+      title: 'No logs to show',
+      description: 'This deployment does not share the Router’s logs with the Dashboard.',
+    })
 
     expect(
       describeEmptyLogs({ response: null, requestError: 'Offline.', following: true }),

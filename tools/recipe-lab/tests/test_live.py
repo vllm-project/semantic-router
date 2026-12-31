@@ -2444,6 +2444,38 @@ def test_verify_reference_arms_bind_and_cache(tmp_path):
     assert result2["references"]["strong"]["cached"] is True
     assert result2["references"]["strong"]["metric"] == 0.85
 
+    # a changed target definition under the same alias is new evidence
+    stub3 = VerifyStub(
+        compare_values=_ref_compare_payload(),
+        ref_statuses={"ref-strong": "completed", "ref-weak": "completed"},
+        registry=[
+            {"id": "mom-router", "config_hash": _MOM_CONFIG_HEX},
+            {"id": "ref-strong", "endpoint": "http://127.0.0.1:9009/v1"},
+            {"id": "ref-weak"},
+        ],
+    )
+    stub3.ref_reports = reports
+    result3 = verify_live(cli=stub3, **kwargs)
+    assert stub3.ref_runs == 1
+    assert result3["references"]["strong"]["cached"] is False
+    assert result3["references"]["weak"]["cached"] is True
+
+    # --force bypasses even a matching cache entry
+    stub4 = VerifyStub(
+        compare_values=_ref_compare_payload(),
+        ref_statuses={"ref-strong": "completed", "ref-weak": "completed"},
+        registry=[
+            {"id": "mom-router", "config_hash": _MOM_CONFIG_HEX},
+            {"id": "ref-strong", "endpoint": "http://127.0.0.1:9009/v1"},
+            {"id": "ref-weak"},
+        ],
+    )
+    stub4.ref_reports = reports
+    result4 = verify_live(cli=stub4, **kwargs, force=True)
+    assert stub4.ref_runs == 2
+    assert result4["references"]["strong"]["cached"] is False
+    assert result4["references"]["weak"]["cached"] is False
+
 
 def test_verify_failed_reference_arm_is_inconclusive(tmp_path):
     stub = VerifyStub(

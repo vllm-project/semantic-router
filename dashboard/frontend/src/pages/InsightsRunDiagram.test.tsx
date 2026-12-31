@@ -167,7 +167,7 @@ describe('run diagram', () => {
     expect(html).toContain('title="keyword:email"')
     expect(html).toContain('high')
     expect(html).toContain('failed 502')
-    expect(html).toContain('Hidden from this viewer')
+    expect(html).toContain('Content hidden')
     expect(html).toContain('href="/observe/requests/rec-2"')
   })
 

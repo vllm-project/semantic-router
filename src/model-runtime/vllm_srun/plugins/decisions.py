@@ -15,7 +15,7 @@ import contextvars
 import math
 from abc import abstractmethod
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from typing import Any, ClassVar, Generic
 
@@ -91,7 +91,14 @@ class RenderedItem:
 
 @dataclass
 class RequestPlan(Generic[ItemT]):
-    """A request after validation and rendering, before execution."""
+    """A request after validation and rendering, before execution.
+
+    ``question_ids`` and ``errors`` cover the whole request, in request order.
+    ``plan_surface`` may replace them, keeping the plan's type and its other
+    fields, to add the questions it fails itself, so a family answers from
+    them rather than from its own copies. A request none of whose questions
+    reaches the family is planned as a plain ``RequestPlan``.
+    """
 
     question_ids: list[str]
     items: Sequence[ItemT]
@@ -602,18 +609,22 @@ class DecisionModel(LoadedModel[ItemT, ResultT]):
         plan: RequestPlan[ItemT],
         failures: dict[str, dict[str, Any]],
     ) -> SurfacePlan[ItemT]:
+        """The surface plan of ``plan``, with the questions ``plan_surface`` failed itself.
+
+        Those questions join ``plan``'s ``question_ids`` and ``errors`` in
+        request order; ``replace`` keeps ``plan``'s type and every field a
+        family's plan adds.
+        """
         if failures:
             order = list(request.body["questions"])
-            plan = RequestPlan(
+            plan = replace(
+                plan,
                 question_ids=order,
-                items=plan.items,
                 errors={
                     question_id: failures.get(question_id) or plan.errors[question_id]
                     for question_id in order
                     if question_id in failures or question_id in plan.errors
                 },
-                input_tokens=plan.input_tokens,
-                complete_inputs=plan.complete_inputs,
             )
         if not request.part:
             refuse_unanswerable(plan)
@@ -629,13 +640,14 @@ class DecisionModel(LoadedModel[ItemT, ResultT]):
         request_plan: RequestPlan[RenderedItem] = plan.state
         answered: dict[str, dict[str, Any]] = {}
         for index, item in enumerate(request_plan.items):
-            if isinstance(results, Expired):
+            result = results if isinstance(results, Expired) else results[index]
+            if isinstance(result, Expired):
                 answered[item.question_id] = {
                     "type": item.task_type,
                     "error": DEADLINE_EXCEEDED,
                 }
             else:
-                logits: Any = results[index]
+                logits: Any = result
                 answer = self.answer(item, logits)
                 if (
                     item.question_id in request_plan.complete_inputs

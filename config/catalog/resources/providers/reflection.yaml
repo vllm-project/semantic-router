@@ -7,6 +7,8 @@ default_base_url: https://api.reflection.ai/openai/v1
 protocols:
 - openai/chat-completions@1
 default_protocol: openai/chat-completions@1
+# https://github.com/cline/cline/pull/15530
+reasoning_history: required
 supported_operations:
 - openai/chat-completions@1#create
 reasoning_transport: top_level_effort
@@ -15,9 +17,9 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:reflection
   monogram: R
-  monochrome: true
+  monochrome: false
 conformance:
   status: unverified
 models:

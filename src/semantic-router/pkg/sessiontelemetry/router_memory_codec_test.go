@@ -84,7 +84,7 @@ func TestRedisSessionSnapshotRoundTrip(t *testing.T) {
 		CurrentModel: "frontier", LastSeen: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC),
 		TurnCount: 3, SwitchCount: 1, ModelTurns: map[string]int{"cheap": 1, "frontier": 2},
 		CumulativePromptTokens: 30, CumulativeCompletionTokens: 6, CumulativeCost: .04,
-		ActiveToolLoop: true, LastDecisionName: "reasoning", LastDecisionReason: "stay",
+		ActiveToolLoop: true, LastDecisionName: "reasoning", LastDecisionReason: "stay", DecisionTurn: 2,
 	}
 	if err := store.Save(snapshot, time.Minute); err != nil {
 		t.Fatal(err)

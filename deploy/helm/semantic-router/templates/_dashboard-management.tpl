@@ -3,12 +3,8 @@
 {{- and .Values.dashboard.enabled (dig "enabled" true (.Values.dashboard.managementApi | default (dict))) -}}
 {{- end -}}
 
-{{- define "semantic-router.dashboardManagementManagedSecretName" -}}
-{{- printf "%s-dashboard-management" (include "semantic-router.fullname" .) -}}
-{{- end -}}
-
 {{- define "semantic-router.dashboardManagementSecretName" -}}
-{{- dig "existingSecret" "" (.Values.dashboard.managementApi | default (dict)) | default (include "semantic-router.dashboardManagementManagedSecretName" .) -}}
+{{- dig "existingSecret" "" (.Values.dashboard.managementApi | default (dict)) | default (printf "%s-dashboard-management" (include "semantic-router.fullname" .)) -}}
 {{- end -}}
 
 {{- define "semantic-router.dashboardManagementSecretKey" -}}

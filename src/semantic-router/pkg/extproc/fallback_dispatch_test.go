@@ -110,6 +110,7 @@ func prepareDuplicateLoRAPrimary(t *testing.T, router *OpenAIRouter) *RequestCon
 func TestPrimarySuccessAccountingUsesSelectedLoRABackend(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.CircuitBreaker.ConsecutiveFailures = 1
+	policy.CircuitBreaker.MinDistinctSessions = 1
 	router := setupDuplicateLoRAAccountingRouter(t, policy)
 	ctx := prepareDuplicateLoRAPrimary(t, router)
 	circuitBreaker := router.FallbackOrchestrator.CircuitBreaker()
@@ -127,11 +128,12 @@ func TestPrimaryFailureAccountingUsesSelectedLoRABackend(t *testing.T) {
 	policy := fallback.DefaultEnabledPolicy()
 	policy.MaxAttempts = 1
 	policy.CircuitBreaker.ConsecutiveFailures = 1
+	policy.CircuitBreaker.MinDistinctSessions = 1
 	router := setupDuplicateLoRAAccountingRouter(t, policy)
 	ctx := prepareDuplicateLoRAPrimary(t, router)
 	ctx.UpstreamStatusCode = http.StatusServiceUnavailable
 
-	resp := router.maybeExecuteFallback([]byte("upstream unavailable"), ctx)
+	resp := router.maybeExecuteFallback([]byte("upstream unavailable"), true, ctx)
 	require.Nil(t, resp)
 	require.NotNil(t, ctx.FallbackRecord)
 	require.Len(t, ctx.FallbackRecord.Attempts, 1)
@@ -1885,6 +1887,7 @@ func TestFallbackRecipeCircuitBreakerConfigApplied(t *testing.T) {
 			ConsecutiveFailures: 1, // Recipe-level override
 			CooldownPeriod:      15 * time.Second,
 			HalfOpenProbes:      1,
+			MinDistinctSessions: 1,
 		},
 	}
 	defaultRecipePolicy := fallback.FallbackPolicy{
@@ -2013,6 +2016,12 @@ func TestFallbackCircuitBreakerPrimarySuccessResetsConsecutiveFailures(t *testin
 	if err != nil {
 		t.Fatalf("unexpected error on ctx2: %v", err)
 	}
+	_, err = router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{ResponseBody: &ext_proc.HttpBody{
+		Body: []byte(`{"id":"chatcmpl-2","choices":[{"message":{"role":"assistant","content":"primary"}}]}`), EndOfStream: true,
+	}}, ctx2)
+	if err != nil {
+		t.Fatalf("unexpected error on ctx2's body: %v", err)
+	}
 
 	// 3. Second primary failure (503) -> 1 consecutive failure recorded because previous 200 reset count
 	ctx3 := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
@@ -2032,6 +2041,36 @@ func TestFallbackCircuitBreakerPrimarySuccessResetsConsecutiveFailures(t *testin
 	}
 	if router.FallbackOrchestrator.CircuitBreaker().Allow(backend) {
 		t.Fatalf("expected %s to be OPEN (disallowed) after 2 consecutive failures", backend)
+	}
+}
+
+// Neither the body of an error nor the answer to a call of the Looper's own is a
+// success of its backend: the failures around it are failures in a row.
+func TestWhatIsNoSuccessOfABackend(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		looper bool
+		body   string
+	}{
+		"an error's body":                    {http.StatusServiceUnavailable, false, `{"error":{"message":"overloaded"}}`},
+		"the answer to a call of the Looper": {http.StatusOK, true, `{"id":"1","choices":[{"message":{"role":"assistant","content":"ok"}}]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			policy := fallback.DefaultEnabledPolicy()
+			policy.CircuitBreaker.ConsecutiveFailures = 3
+			router, _ := setupFallbackTestRouter(t, policy)
+			breaker := router.FallbackOrchestrator.CircuitBreaker()
+			breaker.RecordFailure("backend-primary")
+			breaker.RecordFailure("backend-primary")
+			ctx := testFallbackRequestContext("model-primary", []string{"model-primary"})
+			ctx.UpstreamStatusCode, ctx.LooperRequest = tc.status, tc.looper
+			_, err := router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{ResponseBody: &ext_proc.HttpBody{
+				Body: []byte(tc.body), EndOfStream: true,
+			}}, ctx)
+			require.NoError(t, err)
+			breaker.RecordFailure("backend-primary")
+			require.Equal(t, fallback.StateOpen, breaker.GetState("backend-primary"))
+		})
 	}
 }
 
@@ -2099,7 +2138,7 @@ func TestFallbackVendorDecoratedCandidateResponseDecodedSuccessfully(t *testing.
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
 	}
 
-	resp := router.maybeExecuteFallback(nil, ctx)
+	resp := router.maybeExecuteFallback(nil, false, ctx)
 	if resp == nil || resp.GetImmediateResponse() == nil {
 		t.Fatalf("expected ImmediateResponse from Azure candidate, got: %#v", resp)
 	}
@@ -2493,7 +2532,7 @@ func TestFallbackResponsesAPIStreamingWithPersistence(t *testing.T) {
 // decision's response_guard reads with server and blocks over its jailbreak
 // threshold, for a client that streams or not, with an exact response cache
 // on the decision. It returns the Router's reply and the cache.
-func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDecider) (*ext_proc.ImmediateResponse, *RequestContext, *mockStreamingCache) {
+func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDecider, setup ...func(*OpenAIRouter, *RequestContext)) (*ext_proc.ImmediateResponse, *RequestContext, *mockStreamingCache) {
 	t.Helper()
 	router, ctx := newResponseStageRouter(t, server, "", config.ResponseGuardBlock)
 	responseCache := &mockStreamingCache{}
@@ -2567,6 +2606,10 @@ func guardedFallbackAnswer(t *testing.T, streaming bool, server *responseStageDe
 		return nil, 500, fmt.Errorf("unexpected model: %s", model)
 	}
 
+	for _, apply := range setup {
+		apply(router, ctx)
+	}
+
 	reqHeaders := &ext_proc.ProcessingRequest_ResponseHeaders{
 		ResponseHeaders: &ext_proc.HttpHeaders{
 			Headers: &core.HeaderMap{
@@ -2621,22 +2664,19 @@ func TestFallbackAnswerTheGuardPassesIsCached(t *testing.T) {
 	}
 }
 
-// A streaming client receives a blocked fallback answer's refusal as a
-// stream, as it receives a blocked held stream's.
-func TestFallbackResponsePolicyRefusesAStreamingClientInStreamForm(t *testing.T) {
+// A streaming client receives a blocked fallback answer as a stream of the
+// block's message, as it receives a blocked held stream's.
+func TestFallbackResponsePolicyAnswersAStreamingClientWithTheBlockMessage(t *testing.T) {
 	imm, ctx, responseCache := guardedFallbackAnswer(t, true, newJailbreakDecider(0.95))
 	body := string(imm.GetBody())
 	reply := &ext_proc.ProcessingResponse{Response: &ext_proc.ProcessingResponse_ImmediateResponse{ImmediateResponse: imm}}
 	if imm.GetStatus().GetCode() != typev3.StatusCode_OK || immediateHeaderValue(reply, "content-type") != "text/event-stream" {
-		t.Fatalf("reply = %d %s, want the refusal as a 200 event stream", imm.GetStatus().GetCode(), body)
+		t.Fatalf("reply = %d %s, want the block's message as a 200 event stream", imm.GetStatus().GetCode(), body)
 	}
 	if path := immediateHeaderValue(reply, headers.VSRResponsePath); path != headers.ResponsePathBlocked {
 		t.Fatalf("%s = %q, want %q", headers.VSRResponsePath, path, headers.ResponsePathBlocked)
 	}
-	if !strings.HasPrefix(body, `data: {"error":`) || !strings.Contains(body, "jailbreak content detected in LLM output") ||
-		strings.Contains(body, unsafeAnswer) {
-		t.Fatalf("stream = %s, want one error chunk naming the block and none of the answer", body)
-	}
+	assertBlockedStream(t, llmprotocol.OpenAIChatV1, body, "jailbreak content detected in LLM output", unsafeAnswer)
 	if ctx.FallbackRecord.FinalStatus != "policy_blocked" {
 		t.Fatalf("fallback status = %q, want policy_blocked", ctx.FallbackRecord.FinalStatus)
 	}
@@ -3117,6 +3157,8 @@ func TestFallbackPreservesInflightModelOwnershipDuringSettlement(t *testing.T) {
 
 	router.fallbackCaller = func(callCtx context.Context, model string, body []byte, headers map[string]string) ([]byte, int, error) {
 		if model == candidateModel {
+			require.Zero(t, inflight.Get(primaryModel))
+			require.Equal(t, 2, inflight.Get(candidateModel))
 			return candidateRespJSON, http.StatusOK, nil
 		}
 		return nil, http.StatusInternalServerError, errors.New("unexpected model")

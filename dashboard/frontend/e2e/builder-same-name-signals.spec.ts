@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-import { mockAuthenticatedAppShell, test } from './support/compiler'
+import { mockAuthenticatedAppShell, test, routeActiveConfig } from './support/compiler'
 
 // Signal names are unique per type only: a keyword and a context signal share one name.
 const config = `version: v0.5
@@ -35,7 +35,7 @@ recipes:
 
 const openBuilder = async (page: Page) => {
   await mockAuthenticatedAppShell(page)
-  await page.route('**/api/router/config/yaml', (route) => route.fulfill({ body: config }))
+  await routeActiveConfig(page, config)
   await page.goto('/builder')
 }
 

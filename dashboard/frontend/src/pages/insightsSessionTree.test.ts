@@ -182,7 +182,7 @@ describe('signals by harness', () => {
     expect(Object.keys(cursor.cells)).not.toContain('tool_loops')
   })
 
-  it('names Cursor and OpenClaw among the identified harnesses', () => {
+  it('names Cursor, OpenClaw and Antigravity among the identified harnesses', () => {
     expect(PRIMARY_HARNESSES).toEqual([
       'claude_code',
       'codex',
@@ -190,8 +190,18 @@ describe('signals by harness', () => {
       'cursor',
       'openclaw',
       'deepseek_harness',
+      'antigravity',
+      'pi',
+      'copilot_cli',
     ])
+    expect(harnessInfo('pi')).toMatchObject({ label: 'Pi', known: true })
     expect(harnessInfo('openclaw')).toMatchObject({ label: 'OpenClaw', known: true })
     expect(harnessInfo('cursor')).toMatchObject({ label: 'Cursor', known: true })
+    expect(harnessInfo('agy')).toMatchObject({
+      id: 'antigravity',
+      label: 'Antigravity',
+      known: true,
+    })
+    expect(harnessInfo('copilot_cli')).toMatchObject({ label: 'Copilot CLI', known: true })
   })
 })

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 // TestDoRequestPreservesEscapedBasePathSegments covers issue #6150: a base URL
@@ -85,6 +87,38 @@ func TestDoRequestPreservesEscapedBasePathSegments(t *testing.T) {
 				t.Fatalf("outgoing RequestURI = %q, want %q", gotURI, test.wantURI)
 			}
 		})
+	}
+}
+
+// TestForDeploymentPreservesEscapedBasePathSegments covers the configured
+// deployment path: config.SplitEndpoint runs before the connector joins the
+// operation path, so it must keep tenant%2Fblue escaped as well.
+func TestForDeploymentPreservesEscapedBasePathSegments(t *testing.T) {
+	var gotURI string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURI = r.RequestURI
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+
+	deployment := config.ModelDeployment{
+		Provider: config.OpenAIEmbeddingsProvider,
+		Endpoint: server.URL + "/gateway/tenant%2Fblue/v1",
+		Model:    "m",
+	}
+	client, err := ForDeployment(deployment, testOptions())
+	if err != nil {
+		t.Fatalf("ForDeployment() error = %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	operation := testOperation
+	operation.Path = "/embeddings"
+	if _, err := client.Do(context.Background(), operation, nil); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if want := "/gateway/tenant%2Fblue/v1/embeddings"; gotURI != want {
+		t.Fatalf("outgoing RequestURI = %q, want %q", gotURI, want)
 	}
 }
 

@@ -39,6 +39,8 @@ from vllm_srun.testing.vela3v import (
     write_vision_package,
 )
 
+from .conftest import needs_lanczos
+
 CASES = json.loads(
     resources.files("vllm_srun.testing")
     .joinpath("data/vela3v_decision_cases.json")
@@ -59,11 +61,6 @@ RELEASE_SPECIALS = Specials(
     base_vocab=49152,
 )
 LIMIT = 32768
-# test_lanczos_needs_pytorch_2_12 checks the refusal these tests skip on.
-needs_lanczos = pytest.mark.skipif(
-    not vision_images.has_lanczos(),
-    reason="the image path needs PyTorch 2.12 or newer",
-)
 
 
 def _url(name: str) -> str:

@@ -13,6 +13,10 @@ propose candidate configs deterministically, evaluate them through the real
 router against a frozen answer bank, and rank the results into an append-only
 ledger - no LLM generation anywhere in the replay tier.
 
+For official templates, see [Optimize a maintained recipe](REFERENCE.md#optimize-a-maintained-recipe).
+It covers model bindings, scoped edits and native session replay before
+allocating a whole-task evaluation.
+
 ## Install
 
 ```bash
@@ -28,11 +32,23 @@ pip install -e '.[dev]'
 | `hash` | frozen dataset identity: sha256 over the raw bytes (A4) |
 | `split` | deterministic group-wise calib / dev / frozen_test split (B) |
 | `collect-replays` | pull `router_replay` records from the router management API and join them against the labeled case list (`--unlabeled` emits raw diagnostic rows) |
+| `replay-deliveries` | verify candidate deliveries on complete development sessions with the Router |
+| `compare-continuations` | compare paired development branches on independent checks and verified delivery times ([guide](REFERENCE.md#compare-matched-continuations)) |
+| `signal-evidence` | normalize replay records into one deterministic per-request signal packet (`recipe-lab-signal-evidence-v1`) with explicit coverage exclusions |
 | `attribute` | run the E1 / decision_mismatch / E2 / E3 misroute attribution over labeled records |
 | `attribute-session` | session-aware agentic attribution: lane_flap / tool_loop_interrupted / selection_failed (sub-issue 6 P2) |
-| `bank` | build / apply the per-case, per-model answer bank |
+| `bank` | build / apply the per-case, per-model answer bank (`build` / `apply` / `import`) |
+| `observe-labels` | C2 legacy path: the domain label each case actually hits, read from the real router's own replay records (seed config + labels + summary) |
+| `observe-lanes` | C2 template path: the template lane each case hits, through an observation config the recipes' composer writes with placeholder models in every group |
+| `profile` | C3: per-label / per-lane accuracy and token cost for every model, measured by the real model_eval scripts direct to each endpoint |
+| `bindings` | C4+C5 template path: capability-aware bindings of the recipe's model groups per lambda, composed by the recipes' composer into validated candidates |
+| `bootstrap` | C4+C5 legacy path: the real result_to_config per lambda (scaffold + candidate + sidecar), completed, validated and label-checked |
+| `bundle` | C9: package one live PASS final record's evidence into a hash-bound reviewable directory |
 | `propose-thresholds` | bounded single-signal threshold perturbations over a base config |
 | `propose-rule-thresholds` | move every predicate site of one signal inside a decision's rule at once, with site provenance (C) |
+| `diagnose` | label-free distribution diagnosis over unlabeled replay rows: dead/rare decisions, signal distributions, unreachable threshold sites (D) |
+| `propose-calibrated` | rule threshold candidates at observed distribution quantiles, each sidecar citing its diagnosis (D) |
+| `suggest-depth` | propose a Speed depth cutoff from a captured parent, its direct fast backend and one graded development run |
 | `run` | replay-tier evaluation of candidate configs -> RANKED ledger records (A1/A5) |
 | `ledger` | inspect or append to the evidence ledger (`show` / `append` / `top`) |
 | `cases` | case-file utilities; `to-srbench` renders the labeled case list as an sr-bench dataset, and the printed `srbench_sha256` freezes into the contract's split declaration (X3) |
@@ -43,6 +59,13 @@ pip install -e '.[dev]'
 | `propose-session-policy` | AG6: cause-keyed one-variable session-protection candidates from a diagnosis or route-replay summary; drift releases and rejected selections come back as handoffs, not knobs |
 | `run-agentic` | AG2: drive a real agent client (headless Claude Code) over a task file through one target, one session per task |
 | `judge-agentic` | AG2: judge a run-agentic directory with the SWE-bench official harness -> sr-bench-shaped per-task results |
+| `draft` | create a dataset-free, fixed-binding derivative of the installed Speed recipe |
+| `loop` | drive the development ledger: `record`, `next`, `tree`, `state`, `plan-space`, `plan-dev`, `propose`, `schedule`, `decision-summary`, `headroom`, `screen-dev` and the search commands |
+| `next` | export development attribution, casebook references and the next check as JSON |
+| `report` | write a Markdown handoff from explicitly selected saved evidence |
+| `provenance` | emit the `recipe-lab-run-v1` provenance manifest from a ledger |
+| `record-draft` | draft a promotion package from the latest live PASS record |
+| `score-candidate` | score one deployed candidate against a saved sr-bench baseline run |
 
 Worked examples with a runnable spec and records live in
 [`examples/`](examples/):
@@ -81,9 +104,11 @@ reimplementation, and no generation is invoked. The workflow:
    / attribute refuse to touch it) and reserved for the live verdict.
 3. **Answer bank.** `bank build` asks each candidate model directly for every
    case once, offline; `bank apply` joins correctness onto replay records by
-   (case, routed model). Cases routed to a model without a saved answer are
-   no-evidence, never wrong; a candidate above the coverage threshold is
-   flagged with `coverage_warning`.
+   (case, routed model). Each bank row must set `answer_ok` to JSON `true`,
+   `false`, or `null` (ungraded). A quoted value such as `"false"` raises
+   an error with the JSONL line number. Cases routed to a model without a
+   saved answer are no-evidence, never wrong; a candidate above the coverage
+   threshold is flagged with `coverage_warning`.
 4. **Proposals.** `propose-thresholds` perturbs a single decision-signal
    threshold (bounded, clamped, baseline dropped); `propose-rule-thresholds`
    moves all predicate sites of one signal within a decision rule in one
@@ -119,7 +144,7 @@ recipe-lab propose-rule-thresholds --base-config config.yaml \
 
 # a document with several recipes: edit the one a public model serves
 recipe-lab propose-thresholds --base-config config.yaml \
-  --public-model vllm-sr/mom-v1-blend --signal verification --deltas 0.1 \
+  --public-model vllm-sr/software-engineering --signal verification --deltas 0.1 \
   --output-dir cands/
 
 # replay evaluation over the dev split with pre-flight validation
@@ -149,6 +174,292 @@ unverifiable references are rejected (exit 2):
   the file bytes
 - `diag:<path>@sha256:<hex>#<anchor>`: a diagnosis artifact anchored at a
   location inside the file
+
+## Diagnosis and distribution calibration (D)
+
+Two label-free commands turn unlabeled traffic into a proposal basis:
+
+- **`diagnose`** runs three checks over `collect-replays --unlabeled` rows:
+  dead decisions (never matched) and rare decisions (hit but below the
+  `--rare-pct` traffic share; `--expect-rare` whitelists legitimately rare
+  decisions such as security containment - reported, never warned), per-signal
+  quantiles / histogram / range utilization (`--utilization-warn` flags an
+  under-used range, `--min-sample` warns about small samples), and rule
+  predicate sites no traffic ever satisfies (unreachable). It writes
+  `diagnosis.json` (`recipe-lab-diagnosis-v1`, input-hashed, byte-stable -
+  the `next --diagnosis` input) and `diagnosis.md`. The diagnosis reads one
+  recipe of the canonical v0.5 document and records it as `inputs.recipe`;
+  a document with several recipes takes `--recipe <name>` or
+  `--public-model <name>` to name the one to diagnose.
+- **`propose-calibrated`** reads one signal's observed distribution from
+  `diagnosis.json` and proposes rule threshold candidates at chosen quantiles
+  (`--quantiles`) or at a target traffic share (`--target-share`, quantile
+  `1 - share`). It delegates to the rule-level proposer, so sites sharing
+  (signal, op, value) move together, inside the recipe the diagnosis names.
+  Each sidecar cites the diagnosis it came
+  from; a diagnosis whose config hash does not match `--base-config` is
+  rejected (exit 2). `--from` restricts the move to sites currently at that
+  value (the BUG-3 `2.5 -> 1.75` calibration).
+
+```bash
+recipe-lab collect-replays --url http://127.0.0.1:8080 --unlabeled --output raw.jsonl
+recipe-lab diagnose --records raw.jsonl --config config.yaml --output-dir diag/ \
+  --expect-rare local_security_containment,local_privacy_policy
+recipe-lab propose-calibrated --diagnosis diag/diagnosis.json \
+  --base-config config.yaml --signal difficulty --quantiles 0.75 --output-dir cands/
+```
+
+## Speed depth proposal
+
+`recipe-lab suggest-depth` reads one completed sr-bench development run that
+contains the captured Speed parent (`capture_recipe: true`) and its direct
+fast backend, compares the first comparable opening request of each case,
+previews the parent's routing natively (`vllm-sr route preview`), and moves
+the observed cutoff below the lowest protected reasoning score:
+
+```bash
+recipe-lab suggest-depth --workspace "$WORK" --config "$PARENT_YAML" \
+  --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" \
+  --dev-run "$DEV_RUN" --parent-target "$PARENT_TARGET" \
+  --fast-target "$FAST_TARGET" --endpoint "$PARENT_ORIGIN" \
+  --out "$WORK/candidate.yaml"
+```
+
+`--deployed-config` binds the materialized runtime YAML and its adjacent
+`*.provenance.json` instead of the authored parent; `--signal` selects the
+SystemOne signal (default `depth`); `--vllm-sr` overrides the CLI binary.
+The `recipe-lab-sr-bench-depth-v1` receipt reports `status` (`proposed` /
+`keep-parent` / `inconclusive`), the `observations` with their per-case
+`role` (`move` / `protect` / `skip`) and both finish reasons, `before` /
+`after` / `candidate` / `candidate_sha256` when a threshold separates the
+observations, and the identity fields (`dev_run`, `parent_target`,
+`fast_target`, `parent_sha256`, `deployed_source_sha256`,
+`parent_runtime_hash`, `output_policy`). Candidates are published through
+the shared atomic writer; the saved receipt never changes shape even when
+Markdown delivery fails. A slower or unsuccessful fast case protects its
+score - no proposal without separating evidence, and the returned candidate
+is a development proposal that still has to earn a live verdict.
+
+## Development loop
+
+Already have a deployed recipe and independently graded development runs?
+`recipe-lab loop` drives the planning and scheduling workflow over one
+append-only development ledger:
+
+```bash
+recipe-lab loop --workspace "$WORK" record --run "$RUN" --arm speed \
+  --config "$CONFIG" --public-model "$PUBLIC" --strong "$STRONG" \
+  --hypothesis "Measure tool-result traffic on the strong model"
+recipe-lab loop --workspace "$WORK" next > "$WORK/next.json"
+recipe-lab loop --workspace "$WORK" tree --parent "$PARENT" --fast "$FAST" \
+  --schedule-card card.json --signal-evidence packet.json > "$WORK/tree.json"
+recipe-lab loop --workspace "$WORK" state --parent "$PARENT" --fast "$FAST" \
+  --schedule-card card.json --signal-evidence packet.json > "$WORK/state.json"
+recipe-lab loop --workspace "$WORK" plan-space --config "$CONFIG" \
+  --public-model "$PUBLIC" --strong "$STRONG" --fast "$FAST" --anchor "$HAND_TUNED"
+recipe-lab loop --workspace "$WORK" plan-dev --base "$PARENT" --fast "$FAST" \
+  --anchor "$HAND_TUNED" --out-candidate "$WORK/candidate.yaml"
+recipe-lab loop --workspace "$WORK" propose --base "$PARENT" \
+  --space space.yaml --upper 8 --out candidate.yaml
+recipe-lab loop --workspace "$WORK" schedule --card card.json
+recipe-lab loop --workspace "$WORK" decision-summary --card card.json
+```
+
+`record` imports one arm behind its fingerprint. Include the predeclared task
+IDs as `planned_tasks` in `dsh/frozen.json` to require exactly that denominator.
+Keep missing runs and infrastructure failures in the experiment's coverage
+report and retry them before recording a complete arm.
+
+### Submission receipts
+
+Endpoint and routed runs use the same terminal evidence. A verified grade
+establishes submission even when the answer is wrong. An unfinished artifact,
+a canceled request or a missing grade cannot establish submission or a
+verified stop. Keep the original `termination` in `result.json`.
+
+For an unsubmitted attempt set `submitted` to `false` in both `result.json`
+and `execution-end.json`. The latter must carry the same `termination` and
+the SHA-256 of the exact result bytes as `result_sha256`. Omit all grader
+fields and `grade/score.json`. Budget stops (`timeout`, `agent_step_limit`,
+`max_tokens`) use this pair. Retain any declared task deadline.
+
+Other stops (`interrupted`, `stopped` or the existing `validation_error_loop`)
+also require an independently verified `unsubmitted.json` from the producer.
+The end receipt pins its bytes as `unsubmitted_proof_sha256` and repeats
+its `classification`. For example, an adapter that verified an explicit
+client stop can supply the following proof.
+
+```json
+{
+  "submitted": false,
+  "termination": "interrupted",
+  "classification": "client_stop",
+  "origin": "client",
+  "result": "unresolved",
+  "result_sha256": "<result digest>",
+  "proof": {"stop.json": "<source digest>"}
+}
+```
+
+Use `client`, `agent`, `policy`, `plugin` or `model` for the observed origin.
+Place each source under `proof/` with its single-component name. The producer
+checks the meaning of the source events. Recipe Lab verifies the source bytes,
+result binding and consistency of the receipts. Producers that seal evidence
+before packaging a result can instead bind `native-evidence.json` through
+`result.native_evidence_sha256`. This manifest maps source identifiers to
+digests. It must cover every proof digest, including the end receipt's
+`native_status_sha256`. The measured `terminal_class` preserves the observed
+cause separately from the runner's raw reason. Neither field issues a retry.
+Missing evidence and infrastructure errors invalidate the measurement.
+
+The same result and execution-end contract applies to archived runs.
+Convert client-specific logs in the external adapter before import. The
+reader rejects the experimental `undelivered` map. Re-export the evidence
+without changing the original frozen bundle. A residual patch or a later
+diagnostic grade cannot turn an unsubmitted attempt into a strict pass.
+`compare` reports strict passes, exhausted budgets and other verified
+stops. Graded submissions require the complete independent grade.
+
+`next` exports development attribution with related casebook references and, with
+`--memory selective`, the three-part agent context (ancestor path, Pareto
+front and recent reflections); `tree`
+derives the read-only search tree (root, edit family, equivalence class,
+completed study, cross-root ancestry) from the same ledger and cards;
+`--signal-evidence` adds each class's changed-request signature and exposure
+seconds, prunes zero-behavior classes, and lets `recipe_lab/search/control_map.yaml`
+declare and verify every family's ordered flag and direction; `state` turns
+that tree into the F1–F7 posture features and a rule-based
+`STOP`/`MEASURE`/`EXPLORE`/`EXPLOIT` diagnosis (missing evidence stays `null`;
+F1 needs a headroom matrix with `mde.independent_tasks >= 8`);
+`plan-space` inventories the deployed recipe and its supported edits;
+`plan-dev` ranks candidate probes on verified request prefixes; `propose`
+materializes a bounded edit (typed `--space` values or a recipe replacement);
+`signature` measures a window edit on observed prefixes; `schedule` and
+`decision-summary` run and read back the paired whole-task experiment. The
+commands preserve sibling recipes and frozen fields, refuse assigned
+measurements without a completed schedule card, and keep report delivery on
+stderr. The workflow and its receipts are documented in
+[SCENARIOS.md](SCENARIOS.md) and [REFERENCE.md](REFERENCE.md#optimize-a-deployed-v05-recipe).
+
+With a signal packet, `tree.evidence.parent_diagnostics` describes the current
+development parent. It groups SystemOne scores, label counts, explicit errors
+and timeouts by task and observed stage. Sample request and replay IDs locate
+the source record. Inspect its retained request body, the named question in the
+parent recipe and any scan-coverage receipt to investigate a concentrated
+label. Prompt capture truncation describes the archived text. The exact input
+seen by the classifier requires model-side evidence when absent from replay.
+
+Each condition has its own rule path. The report forces that occurrence false
+and replays priority selection, recording covering rules, branch transitions,
+model switches and same-model execution settings. `impact` is null when any
+scoped request lacks the evidence needed for that counterfactual.
+`observed_impact` and `evaluated` describe the decidable subset.
+
+## Bring your own recipe and benchmark
+
+Recipe Lab does not run your benchmark. Three roles stay separate:
+
+- **You** deploy the exact recipe and run your own harness, keeping each
+  task's selection, transcript and independent grade.
+- **The benchmark adapter** launches the stock agent, invokes the grader and
+  exports evidence in one of the supported formats. For a scheduled study it
+  also writes the assignment ID into the execution binding before launch.
+- **Recipe Lab** chooses tasks, verifies receipts, compares results and
+  records the decision.
+
+1. **Freeze the parent.** Pick one canonical v0.5 file, record
+   `sha256sum "$PARENT"`, and do not edit those bytes during the study. Any
+   recipe works, not only Speed; see [custom parent
+   requirements](REFERENCE.md#use-your-own-parent-configuration).
+2. **Measure in your environment.** Deploy that file and run the stock agent
+   with your harness. Keep the frozen task packet, per-task logs and the
+   independent grader output.
+3. **Export evidence.** If your runner can emit DSH receipts (`frozen.json`,
+   per-task `protocol/provider/result/grade/requests` and `bindings`), import
+   them with `record`. Otherwise export the audited matrix and read it with
+   `headroom` or `screen-dev`. The Lab validates the files; it does not
+   convert arbitrary traces. See [runner result
+   formats](REFERENCE.md#runner-result-formats).
+4. **Import the baseline.** `record` returns one measurement ID; a matrix
+   manifest is read in place. `tree` and `state` then derive the read-only
+   search tree and posture from the same ledger.
+5. **Plan and propose.** `plan-space` inventories the recipe, `plan-dev`
+   ranks probes, and `propose --base ... --recipe` submits a hand-edited
+   candidate. `capture` and `decide` add live evidence and an allocator choice
+   for a tree-guided study.
+6. **Run a paired study.** `schedule --card` issues `next.assignment_id`; the
+   adapter writes it into the binding, runs the baseline or candidate task,
+   and imports the graded result. Then call `schedule --card --attempt` and
+   `decision-summary`.
+
+## Custom parent configuration
+
+The parent does not have to be the built-in Speed recipe. Any canonical v0.5
+document works if one entrypoint serves the public model you call, the target
+recipe is not shared with another public name, the provider cards declare
+their capabilities and limits, and the measured bytes stay unchanged. Freeze
+and import it with `record` (or the matrix) before planning, then use
+`plan-space --config "$PARENT"`, `plan-dev --base "$PARENT_ID"` and
+`propose --base "$PARENT_ID" --recipe "$EDITED"`. A comparison requires the
+same deployment outside the target recipe; [the parent
+section](REFERENCE.md#use-your-own-parent-configuration) lists the exact
+requirements and commands.
+
+## Matched-budget search evaluation
+
+To evaluate the optimizer itself, `search-preflight` checks the common search
+space and allocations. `search-enroll` reserves each declared method's trial
+slots (a v2 protocol adds `tree_guided`). `search-freeze` fixes each selected configuration and the controls
+before `improver-eval` scores the held-out tasks. To evaluate a change to the
+agent's skill, `skill-replay` compares two versions on the same historical
+development evidence. [Search and evaluation guide](SEARCH.md)
+
+## Cold start
+
+No existing config to tune? Two starter paths exist before any dataset is
+measured. Without a dataset at all, `draft` derives a two-backend Speed
+recipe from the declared provider cards alone (`validate_cards`, native
+eligibility, the `recipe-lab-v05-speed-draft-v1` receipt and the
+`Serve two models before you have a dataset` scenario); see
+[SCENARIOS.md](SCENARIOS.md) and [REFERENCE.md](REFERENCE.md#draft-a-two-model-speed-recipe).
+With one labeled MCQ dataset, the cold-start chain generates, validates and
+ships a candidate:
+
+```bash
+recipe-lab split ...                # freeze calib/dev/frozen_test identities first
+recipe-lab cases to-model-eval ...  # C1: model_eval task renderings per split
+recipe-lab observe-labels ...       # C2 legacy: domain labels the real router assigns
+recipe-lab observe-lanes ...        # C2 template: lane assignments of a routing recipe
+recipe-lab profile ...              # C3: per-model accuracy and token costs, direct to endpoints
+recipe-lab bootstrap ...            # C4+C5 legacy: scaffold + candidate per lambda
+recipe-lab bindings ...             # C4+C5 template: model group bindings per lambda
+recipe-lab bank import ...          # C6: dev judged rows become the answer bank
+recipe-lab run ...                  # replay ranking on dev (RANKED records)
+recipe-lab verify --final ...       # live verdict on frozen_test (the only consumer)
+recipe-lab bundle ...               # C9: package the promoted evidence
+```
+
+The template path (default; the spec declares `spec.template`) replaces the
+legacy 14-domain seed config with an installed recipe template, and the
+legacy path stays behind `bootstrap --legacy-domain-template`. `observe-*`
+and `bootstrap` start the real router with mock backends; `profile` calls
+the real model_eval scripts per model; every candidate passes
+`config validate` before it lands on disk. `examples/cold-start/cold-start.sh`
+chains every step from environment variables only (no private paths), skips
+the stages whose inputs already exist, and stops at the first failure.
+
+The `verify` model_eval driver (workloads with `driver: model_eval`) grades
+baseline and candidate arms through their own routers and the S/W reference
+arms direct to `spec.models`; `--tasks` must be the contract's declared
+rendering (hash and task_id pairing checked), `--labels` rewrites the task
+categories from the C2 labels, and the candidate's management endpoint must
+confirm the exact `--candidate-config` is active before any arm runs (Y4). A
+cost-matched random mix R is derived from the candidate arm's replay records
+(C8) and judged beside the arms. `bundle` refuses any record that is not a
+live PASS with `final: true`, re-binds every packaged hash (config,
+skeleton/bindings, profile, Y2 classification projection) against the
+candidate sidecar, and writes a byte-stable reviewable directory - any
+mismatch or private-content match exits 2 without writing.
 
 ## Record format (attribution input)
 
@@ -286,6 +597,11 @@ recipe-lab provenance --ledger ledger.jsonl --output manifest.json
 # promotion draft from the latest PASS live record (a draft, never a merge)
 recipe-lab record-draft --ledger ledger.jsonl --output promotion-draft.md
 
+# per-request routing evidence from router replay records
+recipe-lab signal-evidence --records replays.jsonl --output signals.json
+recipe-lab signal-evidence --management-url http://127.0.0.1:8080 \
+  --output signals.json
+
 # next-round context for an agent (same input -> byte-identical output)
 recipe-lab next --spec spec.yaml --ledger ledger.jsonl \
   --symptom timeout --output next-context.md
@@ -301,9 +617,23 @@ the latest attribution summary (read through the hash-verified
 references - casebook entries are repository reference material, never
 measurements of this run. Frozen-test case content is never exported.
 
+`signal-evidence` normalizes router replay records into one deterministic
+`recipe-lab-signal-evidence-v1` packet. Per request it keeps the matched
+decision, the selected model, the observed duration, the published signal
+values (`systemone:<question>` and `systemone:<question>:<label>`) and the
+projection scores. A record that did not carry those facts is counted under
+`coverage.excluded` with a reason instead of being read as an observed value.
+
+`rule_replay` decides a choice label only when the published values can: a
+condition-level predicate reads that option's probability, a two-option
+question with a signal predicate is an operating point, and a signal predicate
+the option fails proves a non-match. Otherwise the router matches the option
+the model chose, and the replay record publishes every option's probability but
+not the chosen key, so the condition is reported as unknown rather than guessed.
+
 ## Agent-driven loop
 
-The [recipe-lab-loop skill](../../agent/skills/recipe-lab-loop/SKILL.md)
+The [recipe-lab-loop skill](../agent/skills/recipe-lab-loop/SKILL.md)
 packages this workflow for coding agents: read the evidence (`next`), propose
 one candidate, evaluate, record the verdict. A candidate the agent authored
 itself is submitted like any proposer output - pass the config through
@@ -314,18 +644,24 @@ the tag is recorded verbatim in the ledger provenance and is filterable in
 
 ## Scope of this slice
 
-This slice owns the replay tier and the live tier: contracts
-(spec/candidate/gates/budget/constraints), splits, the answer bank, the
-deterministic proposers, replay evaluation through the real router, the
-ledger, sr-bench integration and the three-state live verdict. Reports,
-context export and provenance manifests arrive with
-[sub-issue 4](https://github.com/vllm-project/semantic-router/issues/5492).
+This checkout owns the replay tier, the live tier and the development loop:
+contracts (spec/candidate/gates/budget/constraints), splits, the answer bank,
+the deterministic proposers, replay evaluation through the real router, the
+ledger, sr-bench integration, the three-state live verdict, and the
+development loop (record, planning, paired scheduling, search tree, casebook,
+headroom/screening and matched-budget search evaluation). Reports, context
+export and provenance manifests are included and described above.
 
 ## Tests
 
 ```bash
 pytest
 ```
+
+`examples/smoke/calibration-smoke.sh` is fully offline (no GPU, no router):
+it walks the synthetic pilot rows through `diagnose` ->
+`propose-calibrated` and asserts the candidate matches the BUG-3 golden
+result; the same flow is a unit test (`tests/test_calibration_smoke.py`).
 
 `tests/native_srbench_run.py` is opt-in: it drives `score-candidate` through
 the installed `recipe-lab` executable against the real sr-bench worker with
@@ -334,3 +670,26 @@ local HTTP fixtures, so it needs the Recipe Lab wheel on `PATH`:
 ```bash
 pytest tests/native_srbench_run.py
 ```
+
+## Configuration Self-Evolution (RSI Control Plane)
+
+`recipe_lab.rsi` provides the live closed-loop control plane driven by a single unified proposer (`d3_stage_bo`: pluggable semantic decision model + multi-constraint STAGE-BO).
+
+```bash
+# Create an IntentSpec with one of 4 presets (cost_saver | balanced | quality_first | latency_first)
+python -m recipe_lab.rsi.cli init \
+  --output .vllm-sr/rsi/intent.yaml \
+  --preset balanced \
+  --min-quality 0.78 \
+  --max-cost-per-1k 4.0 \
+  --max-p95-ms 1500 \
+  --decision-backend auto \
+  --autonomy shadow
+
+# Run one evaluation/proposal round or start the continuous live loop
+python -m recipe_lab.rsi.cli autotune --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --rounds 1
+python -m recipe_lab.rsi.cli autotune --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --every 300 --forever
+python -m recipe_lab.rsi.cli rollback --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi
+```
+
+Supported `--decision-backend` values: `auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`. See `website/docs/tutorials/learning/self-evolution.md` and `examples/rsi-live/README.md` for full details.
