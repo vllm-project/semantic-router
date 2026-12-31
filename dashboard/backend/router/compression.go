@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/middleware"
 )
 
 // compressMinBytes is the smallest answer worth compressing.
@@ -27,7 +29,7 @@ func compressResponses(next http.Handler) http.Handler {
 		// Every variant names Accept-Encoding, so a shared cache never hands an
 		// identity answer to a client that takes gzip, or the other way round.
 		if r.Header.Get("Upgrade") == "" {
-			addVaryAcceptEncoding(w.Header())
+			middleware.AddVaryHeader(w.Header(), "Accept-Encoding")
 		}
 		if r.Method == http.MethodHead || r.Header.Get("Range") != "" || r.Header.Get("Upgrade") != "" ||
 			!acceptsGzip(r.Header.Get("Accept-Encoding")) {
@@ -38,17 +40,6 @@ func compressResponses(next http.Handler) http.Handler {
 		defer writer.finish()
 		next.ServeHTTP(writer, r)
 	})
-}
-
-func addVaryAcceptEncoding(header http.Header) {
-	for _, value := range header.Values("Vary") {
-		for _, field := range strings.Split(value, ",") {
-			if strings.EqualFold(strings.TrimSpace(field), "Accept-Encoding") {
-				return
-			}
-		}
-	}
-	header.Add("Vary", "Accept-Encoding")
 }
 
 // gzipResponseWriter holds an answer's first bytes until it can tell whether
