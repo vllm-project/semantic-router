@@ -231,18 +231,17 @@ function serializeValue(value: DSLFieldValue, currentIndent = '  '): string {
   if (isDSLFieldObject(value)) {
     const entries = Object.entries(value).filter(([, v]) => v !== undefined && v !== null) as Array<[string, DSLFieldValue]>
     if (entries.length === 0) return '{}'
+    // Unlike a block field, a map key that is not a bare identifier can be quoted (pkg/dsl/ast.go).
+    const childIndent = currentIndent + '  '
+    const parts = entries.map(([k, v]) => `${formatDslName(k)}: ${serializeValue(v, childIndent)}`)
     // Inline small flat objects (≤3 leaf fields, all primitive) — matches Go decompiler style
     const leafCount = countLeafFields(value)
     const allPrimitive = entries.every(([, v]) => typeof v !== 'object' || v === null)
     if (allPrimitive && leafCount <= 3) {
-      const parts = entries.map(([k, v]) => `${k}: ${serializeValue(v, currentIndent)}`)
       return `{ ${parts.join(', ')} }`
     }
     // Multi-line nested object
-    const childIndent = currentIndent + '  '
-    const inner = serializeFields(value, childIndent)
-    if (!inner.trim()) return '{}'
-    return `{\n${inner}\n${currentIndent}}`
+    return `{\n${parts.map((part) => childIndent + part).join('\n')}\n${currentIndent}}`
   }
   return String(value)
 }
