@@ -84,8 +84,34 @@ func checkRawClientAuth(raw map[string]interface{}) error {
 		if holdsEnvReference(auth) {
 			return fmt.Errorf("%s must not contain $ references: name the variables in api_key_envs and the Router reads them itself", path)
 		}
-		if auth == nil {
-			return fmt.Errorf("%s: expected a bearer_api_key policy, omit client_auth for public access", path)
+		if err := checkClientAuthShape(auth, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Check the shape before typed YAML decoding can quote a pasted key in a
+// type error or silently turn a boolean or number into a variable name.
+func checkClientAuthShape(auth interface{}, path string) error {
+	switch auth.(type) {
+	case nil:
+		return fmt.Errorf("%s: expected a bearer_api_key policy, omit client_auth for public access", path)
+	case map[string]interface{}, map[interface{}]interface{}:
+	default:
+		return fmt.Errorf("%s must be a mapping", path)
+	}
+	raw, present := nestedStringMap(auth)["api_key_envs"]
+	if !present {
+		return nil // Validate reports a missing or empty list.
+	}
+	names, ok := raw.([]interface{})
+	if !ok {
+		return fmt.Errorf("%s.api_key_envs must be a list of strings", path)
+	}
+	for i, name := range names {
+		if _, ok := name.(string); !ok {
+			return fmt.Errorf("%s.api_key_envs[%d] must be a string", path, i)
 		}
 	}
 	return nil

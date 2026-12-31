@@ -32,10 +32,11 @@ from cli.commands import runtime
 from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
 from cli.router_management_client import RouterManagementClient, RouterManagementError
 from cli.runtime_env_names import (
-    configured_model_name,
+    local_model_names,
     matches_entrypoint,
     reject_listener_keys,
     requires_client_key,
+    with_local_entrypoints,
 )
 from cli.runtime_management_config import _configured_management_port
 from cli.runtime_stack import resolve_runtime_stack
@@ -565,7 +566,7 @@ def codex(
         {},
     )
     review_model, memory_model = (
-        configured_model_name(entrypoint.get(key)) or None
+        (entrypoint.get(key) or "").strip() or None
         for key in ("review_model", "memory_model")
     )
     review_window, review_notes = (
@@ -1679,6 +1680,15 @@ def _gateway(router_config: Path, base_url: str | None) -> tuple[str, dict | Non
             doc = yaml.safe_load(router_config.read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as exc:
             raise click.ClickException(f"cannot read {router_config}: {exc}") from exc
+        # A management API response already contains the Router's names. Only
+        # a file on this host may refer to this process's environment.
+        doc = with_local_entrypoints(doc)
+        for listener in doc.get("listeners") or []:
+            if not isinstance(listener, dict):
+                continue
+            native = (listener.get("apis") or {}).get("systemone")
+            if isinstance(native, dict) and "models" in native:
+                native["models"] = local_model_names(native["models"])
     try:
         for index, listener in enumerate((doc or {}).get("listeners") or []):
             reject_listener_keys(listener, f"listeners[{index}]")

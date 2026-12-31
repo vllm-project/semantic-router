@@ -32,9 +32,10 @@ from cli.container_cli import (
 from cli.container_runtime import get_container_runtime
 from cli.gateway_mode import GATEWAY_EXTPROC, runs_envoy
 from cli.runtime_env_names import (
-    configured_model_names,
     entrypoint_api,
+    local_model_names,
     requires_client_key,
+    with_local_entrypoints,
 )
 from cli.runtime_lifecycle_lock import acquire_runtime_lifecycle_lock
 from cli.runtime_stack import RuntimeStackLayout
@@ -702,12 +703,12 @@ def _example_model(config: dict | None, listener) -> str:
         ),
         None,
     )
-    allowed = configured_model_names((chat or {}).get("models"))
+    allowed = local_model_names((chat or {}).get("models"))
     preferred = "vllm-sr/auto"
     for entrypoint in (config or {}).get("entrypoints") or []:
         if entrypoint_api(entrypoint) != "chat":
             continue
-        names = configured_model_names(entrypoint.get("model_names"))
+        names = entrypoint.get("model_names")
         if names:
             preferred = names[0]
             break
@@ -738,7 +739,7 @@ def _published_native_model(listeners):
     for listener in listeners:
         entry = (listener.get("apis") or {}).get("systemone")
         if isinstance(entry, dict):
-            models = configured_model_names(entry.get("models"))
+            models = local_model_names(entry.get("models"))
             return listener, models[0] if models else None
     return None
 
@@ -751,6 +752,7 @@ def _log_engine_ready(
     config: dict | None = None,
 ) -> None:
     """Engine mode's short summary: where to send System One requests, and how to stop."""
+    config = with_local_entrypoints(config)
     published = _published_native_model(listeners)
     if published is None:
         success(
@@ -781,6 +783,7 @@ def _log_engine_ready(
 def _print_curl_example(
     listeners, stack_layout: RuntimeStackLayout, config: dict | None = None
 ) -> None:
+    config = with_local_entrypoints(config)
     if _routing_disabled(config):
         _print_native_curl_example(listeners, stack_layout, config)
         return

@@ -55,6 +55,8 @@ entrypoints:
 		want string
 	}{
 		{"policy", "{type: bearer_api_key}", "api_key_envs"},
+		{"scalar", "invalid", "must be a mapping"},
+		{"scalar variables", "{type: bearer_api_key, api_key_envs: invalid}", "api_key_envs must be a list of strings"},
 		{"null", "null", "expected a bearer_api_key policy"},
 		{"empty", "", "expected a bearer_api_key policy"},
 		{"env reference", `{type: bearer_api_key, api_key_envs: ["${FAST_KEY}"]}`, "must not contain $ references"},
@@ -95,6 +97,12 @@ func TestEntrypointClientAuthValidation(t *testing.T) {
 		wantErr string
 		secret  string
 	}{
+		{"scalar policy", "pasted-key", "client_auth must be a mapping", "pasted"},
+		{"list policy", "[pasted-key]", "client_auth must be a mapping", "pasted"},
+		{"scalar variables", "{type: bearer_api_key, api_key_envs: pasted-key}", "client_auth.api_key_envs must be a list of strings", "pasted"},
+		{"null variables", "{type: bearer_api_key, api_key_envs: null}", "client_auth.api_key_envs must be a list of strings", ""},
+		{"nested variable", "{type: bearer_api_key, api_key_envs: [FAST_KEY, [pasted-key]]}", "client_auth.api_key_envs[1] must be a string", "pasted"},
+		{"boolean variable", "{type: bearer_api_key, api_key_envs: [true]}", "client_auth.api_key_envs[0] must be a string", ""},
 		{"missing type", `{api_key_envs: [FAST_KEY]}`, `client_auth.type must be "bearer_api_key"`, ""},
 		{"unsupported type", `{type: pasted-key, api_key_envs: [FAST_KEY]}`, `client_auth.type must be "bearer_api_key"`, "pasted-key"},
 		{"no variables", `{type: bearer_api_key}`, "client_auth.api_key_envs must name at least one environment variable", ""},

@@ -26,22 +26,40 @@ def reject_listener_keys(listener: object, path: str = "listeners[]") -> None:
             )
 
 
-def configured_model_name(value: str | None) -> str:
-    """Expand a model name from the source config once, never a request value."""
-    return expand_router_references(value or "", os.environ.get).strip()
+def local_model_names(names: Iterable[str] | None) -> list[str]:
+    """Resolve aliases in a local configuration once, including escaped dollars."""
+    return configured_model_names(
+        expand_router_references(value, os.environ.get)
+        for value in names or []
+        if isinstance(value, str)
+    )
+
+
+def with_local_entrypoints(document: dict | None) -> dict:
+    """Expand local entrypoint names once, leaving the source document unchanged."""
+    if not document or not document.get("entrypoints"):
+        return document or {}
+    entries = []
+    for entry in document["entrypoints"]:
+        if not isinstance(entry, dict):
+            continue
+        resolved = dict(entry)
+        if "model_names" in entry:
+            resolved["model_names"] = local_model_names(entry["model_names"])
+        for field in ("api", "review_model", "memory_model"):
+            if isinstance(value := entry.get(field), str):
+                resolved[field] = expand_router_references(value, os.environ.get)
+        entries.append(resolved)
+    return {**document, "entrypoints": entries}
 
 
 def configured_model_names(names: Iterable[str] | None) -> list[str]:
-    """Keep the nonempty aliases in declaration order after expansion."""
-    return [
-        name
-        for value in names or []
-        if isinstance(value, str) and (name := configured_model_name(value))
-    ]
+    """Read literal aliases from a resolved document without another expansion."""
+    return [name for v in names or [] if isinstance(v, str) and (name := v.strip())]
 
 
 def entrypoint_api(entry: dict) -> str:
-    return expand_router_references(entry.get("api") or "", os.environ.get) or "chat"
+    return entry.get("api") or "chat"
 
 
 def matches_entrypoint(entry: object, model: str | None, api: str = "chat") -> bool:

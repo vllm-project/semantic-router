@@ -243,7 +243,10 @@ global:
   `POST /v1/systemone` or `POST /v1/decisions` with that `model` ID.
 - A deployment uses its Hub artifact ID unless you set `public_name`; local
   artifacts need an explicit public name.
-- Configure `entrypoints[].client_auth` when clients must authenticate.
+- In Engine mode, enforce authentication at the deployment gateway for requests
+  to a model's public ID. With routing enabled, use `entrypoints[].client_auth`
+  to protect a routed System One alias. Give the alias a name distinct from
+  the deployment's public ID.
 - The native grant is separate from the Chat APIs' `listeners[].apis.<api>.models` allow-lists and
   works in either startup mode. An existing grant stays unchanged when a model
   is replaced or scaled; update it when you intend to publish another model.

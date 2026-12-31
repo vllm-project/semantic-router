@@ -546,9 +546,21 @@ def test_codex_findings_cover_only_the_models_the_entrypoint_reaches():
     assert not signature("vllm-sr/chat")
 
 
-@pytest.mark.parametrize("alias", ["vllm-sr/codex", "$CODEX_ALIAS"])
-def test_router_check_reads_the_connected_entrypoints_own_losses(monkeypatch, alias):
+def _serve_config(monkeypatch, doc):
+    client = importlib.import_module("cli.router_management_client")
+    monkeypatch.setattr(
+        client.RouterManagementClient,
+        "get_config",
+        lambda self: client.RouterResponse(payload=doc),
+    )
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_router_check_reads_the_connected_entrypoints_own_losses(
+    tmp_path, monkeypatch, local
+):
     monkeypatch.setenv("CODEX_ALIAS", "vllm-sr/codex")
+    alias = "vllm-sr/codex" if local else "$CODEX_ALIAS"
     session = {
         "enabled": True,
         "adaptation": {"enabled": False},
@@ -559,11 +571,20 @@ def test_router_check_reads_the_connected_entrypoints_own_losses(monkeypatch, al
     doc["entrypoints"] = [
         {"model_names": ["vllm-sr/claude-code"], "recipe": "default", "default": True},
         {
-            "model_names": [alias],
+            "model_names": ["$CODEX_ALIAS"],
             "recipe": "default",
             "allow_lossy_translation": [],
         },
     ]
+    config = tmp_path / "config.yaml"
+    doc["listeners"] = [{"port": 8899}]
+    if local:
+        config.write_text(yaml.safe_dump(doc))
+    else:
+        _serve_config(monkeypatch, doc)
+    command = importlib.import_module("cli.commands.connect")
+    with click.Context(click.Command("connect")):
+        _, doc = command._gateway(config, None)
 
     def needs(model):
         return rc.check_router_config(doc, "claude-code", model)
@@ -571,7 +592,7 @@ def test_router_check_reads_the_connected_entrypoints_own_losses(monkeypatch, al
     # an entrypoint without a list takes the global one
     assert needs("vllm-sr/claude-code") == []
     # its own list replaces the global one, and the advice names the entrypoint
-    (finding,) = needs("vllm-sr/codex")
+    (finding,) = needs(alias)
     assert finding.need.startswith("tools.defer_loading")
     assert finding.snippet == (
         f"entrypoints:\n  - model_names: [{alias}]\n"
@@ -579,7 +600,7 @@ def test_router_check_reads_the_connected_entrypoints_own_losses(monkeypatch, al
     )
     doc["entrypoints"][1]["allow_lossy_translation"] = ["tools.defer_loading"]
     doc["global"]["router"]["allow_lossy_translation"] = []
-    assert needs("vllm-sr/codex") == []
+    assert needs(alias) == []
     (finding,) = needs("vllm-sr/claude-code")
     assert finding.snippet.startswith("global:")
 
@@ -2330,28 +2351,30 @@ def test_codex_external_runtime_does_not_inherit_local_policy_or_chat_key(
         assert "VLLM_SR_API_KEY" in (tmp_path / "vllm-sr.config.toml").read_text()
 
 
-def test_connect_checks_the_expanded_system_one_model_before_writing(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("local", [True, False])
+def test_connect_checks_the_system_one_model_before_writing(
+    tmp_path, monkeypatch, local
 ):
     _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
     monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
     monkeypatch.setenv("NATIVE_ALIAS", "native/private")
     config = PROTECTED_SYSTEM_ONE.replace("native/private", "$NATIVE_ALIAS")
-    (tmp_path / "config.yaml").write_text(config)
+    if local:
+        (tmp_path / "config.yaml").write_text(config)
+    else:
+        _serve_config(monkeypatch, yaml.safe_load(config))
+    expected = "native/private" if local else "$NATIVE_ALIAS"
     args = ["connect", "codex", "--no-serve", "--yes"]
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 1, result.output
-    assert "needs a key for System One model native/private" in result.output
+    assert f"needs a key for System One model {expected}" in result.output
     assert not (tmp_path / hc.MANIFEST).exists()
     assert not (tmp_path / "vsr.json").exists()
 
     monkeypatch.setenv("VSR_RUNTIME_TOKEN", "plugin-only-fixture")
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
-    assert (
-        json.loads((tmp_path / "vsr.json").read_text())["runtimeModel"]
-        == "native/private"
-    )
+    assert json.loads((tmp_path / "vsr.json").read_text())["runtimeModel"] == expected
 
 
 def test_codex_plugin_can_use_its_own_runtime_token(tmp_path, monkeypatch):
@@ -2610,6 +2633,42 @@ providers:
         ("chat/memory", 32768),
     ]
     assert "client-key-fixture" not in profile + json.dumps(catalog) + result.output
+
+
+def test_codex_keeps_model_names_from_management_api_literal(
+    tmp_path, monkeypatch, harness_bin
+):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("REVIEW_ALIAS", "host-review")
+    monkeypatch.setenv("MEMORY_ALIAS", "host-memory")
+    monkeypatch.setattr(rc, "probe_gateway", lambda *_: [])
+    doc = {
+        "listeners": [{"port": 8899}],
+        "entrypoints": [
+            {
+                "model_names": ["vllm-sr/auto"],
+                "recipe": "default",
+                "review_model": "$REVIEW_ALIAS",
+                "memory_model": "${MEMORY_ALIAS:-fallback}",
+            }
+        ],
+    }
+    _serve_config(monkeypatch, doc)
+    args = ["connect", "codex", "--no-serve", "--no-vsr", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    profile = (home / "vllm-sr.config.toml").read_text()
+    catalog = (home / "vllm-sr.models.json").read_text()
+    assert 'extract_model = "${MEMORY_ALIAS:-fallback}"' in profile
+    assert 'consolidation_model = "${MEMORY_ALIAS:-fallback}"' in profile
+    assert (
+        json.loads(catalog)["models"][0]["auto_review_model_override"]
+        == "$REVIEW_ALIAS"
+    )
+    for value in ("host-review", "host-memory"):
+        assert value not in profile + catalog + result.output
 
 
 def test_a_second_run_with_nothing_to_change_writes_nothing(

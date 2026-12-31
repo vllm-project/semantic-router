@@ -129,6 +129,19 @@ def test_connect_rejects_removed_listener_keys_from_a_running_router(
     assert f"listeners[0].{field} is removed" in result.output
 
 
+def test_connect_checks_literal_aliases_from_the_running_router(monkeypatch):
+    monkeypatch.setenv("MODEL_ALIAS", "different-model")
+    doc = _doc(8899, [])
+    doc["entrypoints"][0].update(
+        model_names=["$MODEL_ALIAS"],
+        client_auth={"type": "bearer_api_key", "api_key_envs": ["CLIENT_KEY"]},
+    )
+    _serving(monkeypatch, doc)
+    result = _connect("--model", "$MODEL_ALIAS")
+    assert result.exit_code == 1, result.output
+    assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
+
+
 def test_it_refuses_a_router_still_in_setup(monkeypatch, gateway):
     port, _, _ = gateway
     doc = _doc(port, [_decision("d", "alive")])
