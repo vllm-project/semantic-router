@@ -7,6 +7,7 @@ import torch
 from vllm_srun.distributed.cuda import CUDADevices
 from vllm_srun.distributed.ownership import DeviceClaim
 from vllm_srun.engines.native.parallel.muse_cuda import MuseLimits, cuda_muse_executor
+from vllm_srun.engines.native.parallel.muse_forward import _allow_packed
 from vllm_srun.engines.native.parallel.muse_steps import MuseInput
 from vllm_srun.execution.bootstrap import RankMemory
 from vllm_srun.execution.protocol import ProtocolError
@@ -18,6 +19,14 @@ from .test_tp_muse import CONFIG, _checkpoint
 def test_ambiguous_device_order_is_rejected(devices):
     with pytest.raises(ValueError, match="ordinals"):
         CUDADevices(devices)
+
+
+def test_cuda_packed_attention_stays_inside_each_questions_window():
+    # Questions share the same fresh or cached prefix, never each other.
+    assert _allow_packed(2048, 2000, [48, 42, 40])
+    assert not _allow_packed(2048, 2001, [48, 42, 40])
+    assert not _allow_packed(2048, 2048, [1])
+    assert _allow_packed(None, 4096, [48])
 
 
 def test_build_is_host_only(tmp_path, monkeypatch):

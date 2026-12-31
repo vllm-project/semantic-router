@@ -159,8 +159,9 @@ test("the MOBIUS-1 TP guide is specific to BF16 and independent of managed repli
   const guide = dm.tensorParallel.bf16;
   assert.match(guide, /--device npu:0,1 --tensor-parallel-size 2/);
   assert.match(guide, /--device npu:0,1,2,3 --tensor-parallel-size 4/);
-  assert.match(guide, /python src\/model-runtime\/examples\/mobius_cuda_tp2\.py/);
-  assert.doesNotMatch(guide, /--device cuda:/);
+  assert.match(guide, /--device cuda:0,1 --tensor-parallel-size 2/);
+  assert.match(guide, /L20[^\n]+unverified/);
+  assert.doesNotMatch(guide, /--device cuda:.*--tensor-parallel-size 4/);
   const replicas = serveCommand(dm, "amd", { replicas: 2 });
   assert.match(replicas, /-dp 2 --device-ids 0,1/);
   assert.doesNotMatch(replicas, /--tensor-parallel-size/);

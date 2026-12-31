@@ -81,8 +81,9 @@ def test_configured_group_beside_a_cpu_model(monkeypatch, qwen3_package, group_f
     assert len(owners) == 1 and owners[0].closed
 
 
-def test_unsupported_checkpoint_fails_before_workers(qwen3_package):
-    model = _group(qwen3_package)
+@pytest.mark.parametrize("device", ["npu:3,1", "cuda:0,1"])
+def test_unsupported_checkpoint_fails_before_workers(qwen3_package, device):
+    model = replace(_group(qwen3_package), device=device)
     config = ServeConfig(models=(model,), offline=True)
     with pytest.raises(ValueError, match="conflicting"):
         Runtime(config, group_bindings={"group": lambda: pair_binding(Replica())})
@@ -130,8 +131,21 @@ def test_mobius_max_model_len_fails_without_retry(tmp_path, placement):
     reason="requires assigned NPUs and the pinned MOBIUS-1 release",
 )
 def test_text_service_from_cli():
-    size = int(os.environ.get("SR_TEST_TP_SIZE", "2"))
-    label = "npu:" + ",".join(map(str, reversed(range(size))))
+    _check_service("npu", int(os.environ.get("SR_TEST_TP_SIZE", "2")))
+
+
+@pytest.mark.gpu
+@pytest.mark.prod_weights
+@pytest.mark.skipif(
+    os.getenv("SR_TEST_GPU") != "1" or not os.getenv("SR_MOBIUS_PATH"),
+    reason="requires two assigned CUDA GPUs and the pinned MOBIUS-1 release",
+)
+def test_cuda_text_service_from_cli():
+    _check_service("cuda", 2)
+
+
+def _check_service(accelerator, size):
+    label = accelerator + ":" + ",".join(map(str, reversed(range(size))))
     config = config_from_args(
         build_parser().parse_args(
             [
@@ -153,12 +167,20 @@ def test_text_service_from_cli():
         card = client.get("/v1/models").json()["data"][0]
         assert card["device"] == label
         assert card["modalities"] == ["text"]
-        assert card["golden"] == {
-            "status": "matched",
-            "reference": "npu:Ascend910B2",
-            "checked": 6,
-            "matched": 6,
-        }
+        if accelerator == "cuda":
+            assert card["golden"] == {
+                "status": "unverified",
+                "reference": None,
+                "checked": 0,
+                "matched": 0,
+            }
+        else:
+            assert card["golden"] == {
+                "status": "matched",
+                "reference": "npu:Ascend910B2",
+                "checked": 6,
+                "matched": 6,
+            }
         response = client.post(
             "/v1/decisions",
             json={"state": GOLDEN_STATE, "questions": GOLDEN_QUESTIONS},

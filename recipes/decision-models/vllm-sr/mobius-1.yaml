@@ -81,8 +81,25 @@ variants:
         --device npu:0,1,2,3 --tensor-parallel-size 4 --host 127.0.0.1 --port 8100
       ```
 
+      ## NVIDIA L20 · serve text on two CUDA GPUs
+
+      Use two visible GPUs with native BF16 support and a CUDA build of PyTorch with NCCL.
+      A single L20 cannot hold the BF16 backbone. TP2 splits the weights across both GPUs.
+
+      ```bash
+      vllm-srun serve vllm-sr/mobius-1 --engine native --dtype bfloat16 \
+        --device cuda:0,1 --tensor-parallel-size 2 --host 127.0.0.1 --port 8100
+      ```
+
+      ## Check the running service
+
       In another terminal, check readiness and inspect the model. Look for the selected devices,
-      `modalities: ["text"]` and `golden.status` of `matched` against `npu:Ascend910B2`.
+      `modalities: ["text"]` and the startup check for your device.
+
+      - **Ascend 910B2** expects `golden.status` of `matched` against `npu:Ascend910B2`.
+      - **L20** reports `golden.status` of `unverified` with no reference and zero comparisons.
+        The runtime checks the answers twice for completeness and repeatability. This release
+        has no CUDA single-device recording. Passing that check does not establish accuracy.
 
       ```bash
       curl -fsS http://127.0.0.1:8100/health
@@ -107,22 +124,7 @@ variants:
 
       Replay representative requests at each TP size before setting routing thresholds.
       A passing startup check can still leave scores on opposite sides of a cutoff.
-      See the [single-device, TP2 and TP4 comparison](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/mobius-tp4-precision.md).
-
-      ## NVIDIA L20 · run one text request offline on two GPUs
-
-      Use a CUDA build of PyTorch with NCCL and two visible L20 GPUs. This example runs the
-      pinned model on visible devices 0 and 1, prints the answers and exits. It uses the runtime's
-      internal TP2 binding. The serving CLI does not accept CUDA TP groups.
-
-      ```bash
-      python src/model-runtime/examples/mobius_cuda_tp2.py
-      ```
-
-      The default request asks about the same programming task. Look for `answers.domain.choice`
-      of `code`. A `golden` result of `unverified` means there is no single-GPU CUDA reference
-      for this release. Repeated answers alone cannot establish accuracy. Use `--state` to try
-      another short text or `--model-dir` to load a complete local copy.
+      See the [Ascend single-device, TP2 and TP4 comparison](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/mobius-tp4-precision.md).
   fp8:
     precision: fp8
     model_id: vllm-sr/mobius-1-FP8

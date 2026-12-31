@@ -66,7 +66,10 @@ def _tp_placement(index: int, device: str, size: int) -> TPPlacement:
     parts = [part.strip().lower() for part in device.split(",")]
     kind, _, _ = parts[0].partition(":")
     if len(parts) != size or size not in TP_WIDTHS.get(kind, ()):
-        raise ValueError(f"tensor_parallel_size {size} requires {size} explicit NPUs")
+        raise ValueError(
+            f"tensor_parallel_size {size} requires {size} explicit devices "
+            "(two CUDA GPUs or two or four NPUs)"
+        )
     indices = [part.removeprefix(f"{kind}:") for part in parts]
     if any(not (part.isascii() and part.isdecimal()) for part in indices):
         raise ValueError("expected device indices in rank order, e.g. npu:3,npu:1")

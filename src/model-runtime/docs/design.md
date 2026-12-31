@@ -1595,9 +1595,9 @@ model may use lacks a capability, the failure is final instead of retried.
 
 #### 10.1.1 Tensor parallel placement
 
-With [tensor parallelism](../README.md#mobius-1-text-on-two-or-four-ascend-npus)
+With [tensor parallelism](../README.md#mobius-1-text-with-tensor-parallelism)
 the host plans a request once. Each worker owns a shard of the same model,
-runs the same ordered steps and sums partial results over a private HCCL
+runs the same ordered steps and exchanges data over a private NCCL or HCCL
 group. The last device in the list holds the FP32 readout heads. Workers
 keep their own attention keys and values across steps. If any member lacks
 the saved state, all members recompute the shared prefix.
@@ -1611,30 +1611,37 @@ adapter and verification before enabling it in the deployment matrix.
 The TP width counts cooperating shards of one request. It does not set
 the number of independent replicas or partition the input sequence.
 
-The direct worker supports the pinned MOBIUS-1 text model on two or four
-Ascend 910B2 NPUs. `engine: auto` selects `native` and `dtype: auto` selects
+The direct worker supports the pinned MOBIUS-1 text model on two
+CUDA GPUs with native BF16 support or two or four Ascend 910B2 NPUs. `engine: auto` selects `native` and `dtype: auto` selects
 the published BF16 backbone. Batch invariance, explicit shared context and
 layer yielding are unavailable. Each group needs distinct devices. Other
 models in the process must use disjoint, explicit placements such as `cpu`
-or an unclaimed `npu:N`. The launcher controls visibility across processes.
-For four ranks, workers default `HCCL_DETERMINISTIC` to `true` and accept
+or an unclaimed `cuda:N` or `npu:N`. The launcher controls visibility across processes.
+For four Ascend ranks, workers default `HCCL_DETERMINISTIC` to `true` and accept
 an existing value of `true` or `strict`.
 Workers reject a missing index in a nonempty device list, an unsupported
 chip or an incompatible collective setting before opening the group.
 These failures stop loading immediately. A backend that has not yet
 enumerated any devices can be retried under the load policy.
 
-`--memory-budget` or a model's `memory_budget_gib` applies to **each NPU**.
+`--memory-budget` or a model's `memory_budget_gib` applies to **each device**.
 Every worker checks its own device capacity and free memory before loading
 weights and before execution. The checks account for resident weights,
 cached state, temporary allocations and headroom. If one rank cannot fit a
 step, the whole group declines it before computation. A successful load
-alone gives no guarantee that a long input will fit. Each worker also
+alone gives no guarantee that a long input will fit. Each Ascend worker also
 checks its allocator peak after the step synchronizes, including temporary
 blocks released before the check. The check uses the current device usage
 outside the allocator and that step's reserved peak. A peak violation
 after dispatch invalidates the group. This accounting cannot reserve
 memory against other processes.
+
+On CUDA, each rank checks live usage and allocator growth on completion.
+A question can attend to its own block and the fresh or retained prefix.
+If that span exceeds the sliding window, the TP worker uses explicit
+segment masks. This avoids depending on how a particular CUDA flash kernel
+aligns unequal query and key lengths. Shorter branches retain packed attention
+where available. Ordinary single-device execution keeps its own dispatch.
 
 When an NPU text rank owns one KV head shared by multiple query heads,
 the worker binds the same head grouping policy to the memory estimate
@@ -1654,15 +1661,18 @@ For this release each rank computes 256 channels and retains 128 per
 projection. The load plan counts the extra weights and the step budget
 includes the wider temporary output. Cached states retain the local width.
 Attention output and MLP down projections still reduce FP32 partials on
-Ascend. The internal CPU verifier instead partitions those two projections
+Ascend and CUDA. The internal CPU verifier instead partitions those two projections
 by output channel, gathering disjoint inputs and outputs to preserve the
 native BF16 dot-product length. CPU parity alone cannot establish HCCL
 parity.
 
-At startup, workers check device identities and HCCL reductions. The runtime
-then runs each golden request twice through the group. Missing or malformed
-answers, non-finite scores, changes in answer structure or numerical drift
-above 0.02 in any comparable value fail readiness. If an NPU reference
+At startup, workers check device identities and the collective backend. The
+runtime runs each golden request twice through the group. Missing, malformed
+or non-finite answers fail readiness. CUDA requires identical answers across
+both runs. The pinned release has no CUDA reference, so L20 reports
+`unverified` with zero reference comparisons. A CUDA recording, if present,
+must match. NPU permits at most 0.02 absolute drift between the two runs,
+with identical structure and selections. If an NPU reference
 exists, both runs must also match its selections, probabilities, scores and
 confidence values. The pinned BF16 release has a hardware-specific
 `npu:Ascend910B2` record in `registry/golden_answers_mobius.json`. It comes

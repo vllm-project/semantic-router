@@ -20,6 +20,7 @@ class CUDADevices:
     """Ordered logical ordinals in the caller's existing CUDA visibility mask."""
 
     devices: tuple[int, ...]
+    require_bf16: bool = False
     accelerator = "cuda"
 
     def __post_init__(self) -> None:
@@ -42,6 +43,8 @@ class CUDADevices:
         device = torch.device("cuda", self.devices[rank])
         torch.cuda.set_device(device)
         props = torch.cuda.get_device_properties(device)
+        if self.require_bf16 and props.major < 8:
+            raise ValueError("MOBIUS-1 TP requires native CUDA BF16 support")
         uid = UUID(str(getattr(props, "uuid", "")).removeprefix("GPU-"))
         return (torch.cuda.current_device(), *uid.bytes)
 

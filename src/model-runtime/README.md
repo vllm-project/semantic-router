@@ -80,21 +80,27 @@ legacy semantics. Router-option schema expansion remains unchanged, matching
 the published package's outer router path. This does not change the default
 model or thresholds, or establish full-checkpoint parity.
 
-## MOBIUS-1 text on two or four Ascend NPUs
+## MOBIUS-1 text with tensor parallelism
 
-The standalone worker supports tensor parallelism for one replica across
-two (TP2) or four (TP4) Ascend 910B2 devices on one host. Use the pinned
-`vllm-sr/mobius-1` release and an Ascend environment with compatible
-PyTorch, `torch_npu`, CANN and HCCL. A local
-directory must match the complete pinned package, including the vision files,
-even though this mode serves text only.
+One replica can span two CUDA GPUs (tested on NVIDIA L20) or two or four
+Ascend 910B2 NPUs on one host. Use the complete pinned `vllm-sr/mobius-1`
+package, including the vision files, even though TP serves text only.
+
+For two GPUs with native BF16 support, use a CUDA build of PyTorch with NCCL.
+
+```bash
+vllm-srun serve vllm-sr/mobius-1 --engine native --dtype bfloat16 \
+  --device cuda:0,1 --tensor-parallel-size 2
+```
+
+For Ascend, use compatible versions of PyTorch, `torch_npu`, CANN and HCCL.
 
 ```bash
 vllm-srun serve vllm-sr/mobius-1 --engine native --dtype bfloat16 \
   --device npu:0,1 --tensor-parallel-size 2
 ```
 
-For four devices use `--device npu:0,1,2,3 --tensor-parallel-size 4`. The list
+For four NPUs use `--device npu:0,1,2,3 --tensor-parallel-size 4`. The list
 gives visible device indices in rank order. The default size of 1 keeps
 ordinary single-device placement. With `vllm-srun serve --models models.yaml`,
 set the size per model. This example caps each NPU at 48 GiB.
@@ -113,7 +119,13 @@ in `GET /v1/models`. For the pinned BF16 release on Ascend 910B2, expect
 checked twice against a native single-device recording). A failed group
 cannot fall back to a single device.
 
-**Validate routing thresholds at each TP size.** On a synthetic
+On L20, expect `unverified` with no reference and zero comparisons. One L20
+cannot fit the BF16 backbone. The runtime requires complete, identical
+answers on two startup runs. This checks repeatability only. A matching
+CUDA reference, when available, must pass. For a short request without
+starting HTTP, run `python examples/mobius_cuda_tp2.py`.
+
+**Validate routing thresholds at each TP size.** On an Ascend 910B2 synthetic
 4,096-token request, difficulty confidence was 0.2621 on one device,
 0.2815 on TP2 and 0.3006 on TP4. At a cutoff of 0.30 only TP4 triggers
 the rule. At 0.27 even TP2 changes the decision. Passing the startup

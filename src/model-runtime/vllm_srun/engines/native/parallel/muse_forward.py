@@ -40,6 +40,13 @@ class _Packed:
     fork: tuple[str, int] | None
 
 
+def _allow_packed(window: int | None, state: int, blocks: list[int]) -> bool:
+    # Some CUDA flash versions align a rectangular local window to the
+    # beginning of the keys, others to the end. Above the window use the
+    # explicit segment masks already accounted for by MuseWorkspace.
+    return window is None or state + max(blocks, default=0) <= window
+
+
 class MuseForward:
     """Local branch execution. The coordinator owns versions and replay."""
 
@@ -323,6 +330,7 @@ class MuseForward:
                 rows=torch.tensor(indices, dtype=torch.long, device="cpu"),
                 contexts=contexts,
                 keep=[context] if context is not None else [],
+                allow_packed=_allow_packed(model.window, n + kept, lengths),
             )[0]
         if len(indices) > block_reads:
             reads = hidden[block_reads:]

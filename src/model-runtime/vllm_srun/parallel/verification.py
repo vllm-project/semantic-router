@@ -1,4 +1,4 @@
-"""Check the NPU text group's answers through the ordinary serving path."""
+"""Check the text group's answers through the ordinary serving path."""
 
 from __future__ import annotations
 
@@ -68,10 +68,11 @@ def verify_text(
     frontend: FamilyFrontend[Any, Any],
     reference: Reference,
     *,
+    accelerator: str,
     arch: str | None = None,
     dtype: str = "auto",
 ) -> GoldenResult:
-    """Use the NPU architecture observed by the workers and the resolved dtype policy.
+    """Use the selected accelerator, validated architecture and resolved dtype.
 
     The published BF16 precision uses the plain (auto) reference key. Neither
     an entry for a different accelerator nor the group's first response is an
@@ -82,7 +83,7 @@ def verify_text(
         return GoldenResult(
             "failed", detail="missing or mismatched MOBIUS startup request"
         )
-    hardware = f"npu:{arch}" if arch else None
+    hardware = f"{accelerator}:{arch}" if arch else None
     runs = 0
 
     def run(surface: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -124,15 +125,17 @@ def verify_text(
     # absence of a recording or fall back to a less specific reference.
     for golden in goldens:
         records = golden.get("expected") or {}
-        key = qualified(hardware or "npu", dtype)
+        key = qualified(hardware or accelerator, dtype)
         if key not in records:
-            key = qualified("npu", dtype)
+            key = qualified(accelerator, dtype)
         if key in records and not _complete(golden["body"]["questions"], records[key]):
             return GoldenResult(
-                "failed", reference=key, detail="malformed NPU reference"
+                "failed",
+                reference=key,
+                detail=f"malformed {accelerator.upper()} reference",
             )
 
-    result = golden_check(run, compare, goldens, "npu", hardware, dtype)
+    result = golden_check(run, compare, goldens, accelerator, hardware, dtype)
     if result.status == "unverified":
-        result.detail = f"{runs} NPU self-checks passed without a matching reference"
+        result.detail = f"{runs} {accelerator.upper()} self-checks passed without a matching reference"
     return result

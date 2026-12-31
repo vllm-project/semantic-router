@@ -29,6 +29,8 @@ def test_default_stays_local_and_never_infers_width():
     [
         ("npu:3,npu:1", (3, 1)),
         ("NPU:3, 1", (3, 1)),
+        ("CUDA:1, 0", (1, 0)),
+        ("cuda:0,cuda:1", (0, 1)),
         ("npu:3,npu:0,npu:2,npu:1", (3, 0, 2, 1)),
         ("npu:3,0,2,1", (3, 0, 2, 1)),
     ],
@@ -55,7 +57,7 @@ def test_cli_and_yaml_keep_rank_order(tmp_path, device, targets):
     assert (
         tp_targets(config.models)
         == tp_targets(other.models)
-        == {0: TPPlacement(0, "npu", targets)}
+        == {0: TPPlacement(0, device.split(":")[0].lower(), targets)}
     )
 
 
@@ -116,7 +118,9 @@ def test_cli_rejects_invalid_width(value):
         "npu:0,",
         "0,1",
         "npu:0,cuda:1",
-        "cuda:0,1",
+        "cuda:0,npu:1",
+        "cuda:0,cuda:0",
+        "cuda:0,-1",
         "cpu:0,1",
         ["npu:0", "npu:1"],
     ],
@@ -124,6 +128,20 @@ def test_cli_rejects_invalid_width(value):
 def test_explicit_distinct_group_required(bad):
     with pytest.raises(ValueError, match=r"models\[0\]"):
         tp_targets([_tp(bad)])
+
+
+def test_cuda_width_and_device_ownership():
+    cuda = _tp("cuda:0,1")
+    with pytest.raises(ValueError, match="explicit devices"):
+        tp_targets([ModelConfig("m", device="cuda:0,1,2,3", tensor_parallel_size=4)])
+    with pytest.raises(ValueError, match="overlap on cuda:1"):
+        tp_targets([cuda, ModelConfig("local", device="cuda:1")])
+    with pytest.raises(ValueError, match="disjoint"):
+        tp_targets([cuda, ModelConfig("local", device="cuda")])
+    assert tp_targets([cuda, _tp("npu:0,1")]) == {
+        0: TPPlacement(0, "cuda", (0, 1)),
+        1: TPPlacement(1, "npu", (0, 1)),
+    }
 
 
 def test_effective_engine_and_dtype_are_checked(tmp_path):

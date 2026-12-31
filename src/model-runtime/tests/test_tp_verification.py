@@ -54,7 +54,7 @@ def check_pair(model, request, first, second):
         assert surface == request["surface"] and body == request["body"]
         return replies.pop(0)
 
-    result = verify_text(*model, run, arch=ARCH)
+    result = verify_text(*model, run, accelerator="npu", arch=ARCH)
     assert not replies
     return result
 
@@ -68,6 +68,32 @@ def test_no_applicable_reference_stays_unverified(text_model, golden):
     assert result.status == "unverified" and result.reference is None
     assert result.checked == result.matched == 0
     assert "2 NPU self-checks" in result.detail
+
+
+def test_cuda_checks_both_runs_without_borrowing_another_reference(text_model, golden):
+    request, reply = golden
+    request["expected"] = {KEY: reply["answers"], "rocm:gfx942": reply["answers"]}
+
+    def verify(first, second):
+        runs = iter([first, second])
+        return verify_text(*text_model, lambda *_: next(runs), accelerator="cuda")
+
+    result = verify(reply, deepcopy(reply))
+    assert result.status == "unverified" and result.reference is None
+    assert result.checked == result.matched == 0
+    assert "2 CUDA self-checks" in result.detail
+    assert verify({}, {}).status == "failed"
+    changed = deepcopy(reply)
+    changed["answers"]["reasoning"]["noul"] += 0.001
+    assert verify(reply, changed).status == "failed"
+
+    request["expected"]["cuda"] = reply["answers"]
+    assert verify(reply, reply) == GoldenResult("matched", 3, 3, "cuda")
+    wrong = deepcopy(reply)
+    wrong["answers"]["reasoning"]["noul"] += 0.1
+    assert verify(wrong, wrong).status == "failed"
+    request["expected"]["cuda"] = {}
+    assert verify(reply, reply).status == "failed"
 
 
 def test_prefer_hardware_record_and_check_both_runs(text_model, golden):
@@ -195,7 +221,7 @@ def test_unrecorded_npu_still_checks_drift(text_model, golden):
 def test_explicitly_broken_record_is_not_an_unverified_load(text_model, golden):
     request, reply = golden
     request["expected"] = {KEY: {}, "npu": reply["answers"]}
-    result = verify_text(*text_model, lambda *_: reply, arch=ARCH)
+    result = verify_text(*text_model, lambda *_: reply, accelerator="npu", arch=ARCH)
     assert result.status == "failed" and result.reference == KEY
 
 

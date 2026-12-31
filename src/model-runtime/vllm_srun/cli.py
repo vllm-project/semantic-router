@@ -91,7 +91,7 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         choices=TENSOR_PARALLEL_SIZES,
         help=(
             "devices per replica (default: 1). For native MOBIUS-1 text, list "
-            "two or four distinct NPUs in rank order, e.g. --device npu:3,npu:1 "
+            "two CUDA GPUs or two or four NPUs in rank order, e.g. --device cuda:0,1 "
             "--tensor-parallel-size 2. With multiple models, set tensor_parallel_size "
             "per entry in --models"
         ),

@@ -23,7 +23,7 @@ ONNX_RUNTIME_SPIN_COUNT = "10000"
 DTYPES = ("auto", "float32", "bfloat16", "float16")
 # Public placements that have passed deployment tests. Internal backends
 # can support more widths without making them available to the CLI.
-TP_WIDTHS = {"npu": (2, 4)}
+TP_WIDTHS = {"cuda": (2,), "npu": (2, 4)}
 TENSOR_PARALLEL_SIZES = (
     1,
     *sorted({n for widths in TP_WIDTHS.values() for n in widths}),

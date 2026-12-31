@@ -134,9 +134,9 @@ class PackedAttention:
         starts = branches.cu_states_host
         sizes = branches.states
         self.window = window
-        self.state_groups: list[tuple[torch.Tensor | None, torch.Tensor, int, bool]] = (
-            []
-        )
+        self.state_groups: list[
+            tuple[torch.Tensor | None, torch.Tensor, int, bool]
+        ] = []
         # Sliding blocks by the state keys they reach (-1: the window never binds, a causal call).
         self.banded: list[
             tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int, int, int]
@@ -928,6 +928,8 @@ class MuseGlimmerBackbone(nn.Module):
         rows: torch.Tensor | None = None,
         contexts: Sequence[Context] = (),
         keep: Sequence[Context | None] = (),
+        *,
+        allow_packed: bool = True,
     ) -> torch.Tensor:
         """Final-norm hidden states ``[1, T, hidden]`` of a packed row of states then blocks (``Branches``).
 
@@ -952,7 +954,12 @@ class MuseGlimmerBackbone(nn.Module):
         if kernel is not None:
             queries = None if rows is None or pruned is None else rows.tolist()
             attention = TiledAttention(kernel, branches, self.window, queries)
-        elif WINDOWED and x.is_cuda and x.dtype in (torch.bfloat16, torch.float16):
+        elif (
+            allow_packed
+            and WINDOWED
+            and x.is_cuda
+            and x.dtype in (torch.bfloat16, torch.float16)
+        ):
             attention = PackedAttention(branches, self.window)
         else:
             attention = SegmentAttention(branches)
