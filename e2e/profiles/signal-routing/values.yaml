@@ -17,9 +17,9 @@ config:
             provider: vllm
             endpoint: vllm-llama3-8b-instruct.default.svc.cluster.local:8000
             weight: 1
-  # One recipe per signal, each behind its own entrypoint, so the signals'
-  # decisions never compete for priority (#3178) and one deployment serves all
-  # eleven cases.
+  # One recipe per signal, and three for projections, each behind its own
+  # entrypoint, so their decisions never compete for priority (#3178) and one
+  # deployment serves all fourteen cases.
   entrypoints:
     - model_names: [vllm-sr/auto]
       recipe: structure
@@ -46,6 +46,12 @@ config:
       recipe: agent
     - model_names: [vllm-sr/domain]
       recipe: domain
+    - model_names: [vllm-sr/projection]
+      recipe: projection
+    - model_names: [vllm-sr/projection-failure]
+      recipe: projection_failure
+    - model_names: [vllm-sr/projection-partition]
+      recipe: projection_partition
   recipes:
     # From the former structure-routing profile.
     - name: structure
@@ -574,6 +580,277 @@ config:
               use_reasoning: false
         - name: default-route
           description: Fallback route for requests matching no domain rule.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    # The scores start from keywords only, so no model answers these cases. The
+    # payment score shares no keyword with the escalation and on-call scores.
+    - name: projection
+      signals:
+        keywords:
+          - name: urgent_kw
+            description: Requests that say they are urgent.
+            operator: OR
+            keywords: [urgent]
+          - name: production_kw
+            description: Requests that mention production.
+            operator: OR
+            keywords: [production]
+          - name: weekend_kw
+            description: Requests that mention the weekend.
+            operator: OR
+            keywords: [weekend]
+          - name: refund_kw
+            description: Requests that mention a refund.
+            operator: OR
+            keywords: [refund]
+          - name: fraud_kw
+            description: Requests that mention fraud.
+            operator: OR
+            keywords: [fraud]
+      projections:
+        scores:
+          # Reads escalation_score, declared after it, so the Router has to
+          # order the two itself. weekend_kw alone scores 1.0, and no
+          # escalation_score reaches 1.5 without it.
+          - name: oncall_score
+            method: weighted_sum
+            inputs:
+              - type: projection
+                name: escalation_score
+                weight: 1.0
+              - type: keyword
+                name: weekend_kw
+                weight: 1.0
+          - name: escalation_score
+            method: weighted_sum
+            inputs:
+              - type: keyword
+                name: urgent_kw
+                weight: 0.6
+              - type: keyword
+                name: production_kw
+                weight: 0.5
+          - name: payment_risk_score
+            method: weighted_sum
+            inputs:
+              - type: keyword
+                name: refund_kw
+                weight: 0.6
+              - type: keyword
+                name: fraud_kw
+                weight: 0.5
+        mappings:
+          # The bands overlap on purpose: a score of 1.0 or more satisfies
+          # both, and threshold_bands emits only the first.
+          - name: escalation_band
+            source: escalation_score
+            method: threshold_bands
+            outputs:
+              - name: escalation_high
+                gte: 1.0
+              - name: escalation_any
+                gte: 0.5
+          - name: oncall_band
+            source: oncall_score
+            method: threshold_bands
+            outputs:
+              - name: oncall_page
+                gte: 1.5
+          # The same overlap under multi_emit, which emits every match.
+          - name: payment_risk_tags
+            source: payment_risk_score
+            method: multi_emit
+            outputs:
+              - name: payment_audit
+                gte: 1.0
+              - name: payment_review
+                gte: 0.5
+      decisions:
+        - name: oncall_page_routing
+          description: Route escalated weekend requests. Above the escalation routes, whose outputs these requests also carry.
+          priority: 110
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: oncall_page
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: payment_audit_routing
+          description: Route requests tagged for audit. Above the review route, whose tag these requests also carry.
+          priority: 110
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: payment_audit
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: payment_review_routing
+          description: Route requests tagged for review only.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: payment_review
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: escalation_high_routing
+          description: Route requests whose escalation score reaches the high band.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: escalation_high
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: escalation_any_routing
+          description: Route requests whose escalation score reaches only the lower band.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: escalation_any
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests whose score reaches no band.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    # The risk score reads a signal the System One fixture can fail: a case's
+    # __SYSTEMONE_UNAVAILABLE__ marker makes it answer 503. risk_low includes
+    # 0, so a failed input read as 0 would route as low risk.
+    - name: projection_failure
+      signals:
+        safety:
+          - name: unsafe_request
+            description: Request that violates a safety policy.
+      projections:
+        scores:
+          - name: risk_score
+            method: weighted_sum
+            inputs:
+              - type: safety
+                name: unsafe_request
+                weight: 1.0
+        mappings:
+          - name: risk_band
+            source: risk_score
+            method: threshold_bands
+            outputs:
+              - name: risk_low
+                lt: 0.5
+              - name: risk_high
+                gte: 0.5
+      decisions:
+        - name: risk_high_routing
+          description: Route high-risk requests, and those whose risk is unknown.
+          priority: 110
+          rules:
+            operator: AND
+            on_unknown: match
+            conditions:
+              - type: projection
+                name: risk_high
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: risk_low_routing
+          description: Route low-risk requests.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: projection
+                name: risk_low
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route, reached by no case.
+          priority: 10
+          rules:
+            operator: AND
+            conditions: []
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+    # A recipe of its own: the partition adds its default member whenever no
+    # member matched, which would undo the domain recipe's negative cases.
+    # chemistry matches two members, and without the partition the request
+    # would take natural_science_routing, which has the higher priority.
+    - name: projection_partition
+      signals:
+        domains:
+          - name: chemistry_only
+            description: Chemistry questions.
+            labels: [chemistry]
+          - name: natural_science
+            description: Physics and chemistry questions.
+            labels: [physics, chemistry]
+          - name: general
+            description: Questions outside every other domain.
+            labels: [other]
+      projections:
+        partitions:
+          - name: subject
+            semantics: exclusive
+            members: [chemistry_only, natural_science, general]
+            default: general
+      decisions:
+        - name: natural_science_routing
+          description: Route physics and chemistry questions.
+          priority: 110
+          rules:
+            operator: AND
+            conditions:
+              - type: domain
+                name: natural_science
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: chemistry_routing
+          description: Route chemistry questions.
+          priority: 100
+          rules:
+            operator: AND
+            conditions:
+              - type: domain
+                name: chemistry_only
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: general_routing
+          description: Route questions in the partition's default domain.
+          priority: 90
+          rules:
+            operator: AND
+            conditions:
+              - type: domain
+                name: general
+          modelRefs:
+            - model: general-expert
+              use_reasoning: false
+        - name: default-route
+          description: Fallback route for requests with no known domain.
           priority: 10
           rules:
             operator: AND

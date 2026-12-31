@@ -12,6 +12,9 @@ system_messages: first
 # https://ai.google.dev/gemini-api/docs/thought-signatures
 capabilities:
 - thought_signatures
+# It answers a 400 to it: https://github.com/sipeed/picoclaw/pull/790
+unsupported_capabilities:
+- prompt_cache_key
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models

@@ -1,0 +1,34 @@
+[
+  {
+    "name": "Two members match",
+    "description": "chemistry matches chemistry_only and natural_science, and the partition keeps only the first declared, as their confidences are equal",
+    "query": "__SYSTEMONE_CHOICE__ chemistry Why does iron rust faster in salt water?",
+    "expected_decision": "chemistry_routing",
+    "expected_matched_signal": "chemistry_only",
+    "should_match": true
+  },
+  {
+    "name": "One member matches",
+    "description": "physics matches natural_science alone, which the partition leaves as it is",
+    "query": "__SYSTEMONE_CHOICE__ physics Why does a spinning top stay upright?",
+    "expected_decision": "natural_science_routing",
+    "expected_matched_signal": "natural_science",
+    "should_match": true
+  },
+  {
+    "name": "No member matches",
+    "description": "No rule lists math, so the partition adds its default member, general",
+    "query": "__SYSTEMONE_CHOICE__ math What is the derivative of x squared?",
+    "expected_decision": "general_routing",
+    "expected_matched_signal": "general",
+    "should_match": true
+  },
+  {
+    "name": "Members failed",
+    "description": "The fixture answers 503. A member may have matched, so the partition does not add its default",
+    "query": "__SYSTEMONE_UNAVAILABLE__ What is the derivative of x squared?",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  }
+]

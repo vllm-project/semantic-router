@@ -10,8 +10,11 @@ import (
 // Reply is an answer as a client understood it, whatever its API.
 type Reply struct {
 	Thinking, Text string
-	Calls          []ReplyCall
-	Usage          Usage
+	// Seen is what a person sees of Thinking: Codex shows the summary of a
+	// reasoning item and hides its content.
+	Seen  string
+	Calls []ReplyCall
+	Usage Usage
 	// Native is the answer as its API gives it to a client to keep: the content
 	// blocks of Messages, the output items of Responses, the one message of Chat.
 	Native []map[string]any
@@ -113,6 +116,7 @@ func ReadMessages(body []byte, stream bool) *Reply {
 			reply.Text += text(block["text"])
 		case "thinking":
 			reply.Thinking += text(block["thinking"])
+			reply.Seen = reply.Thinking
 			if block["signature"] == nil {
 				reply.fault("a thinking block without a signature")
 			}
@@ -171,6 +175,12 @@ func (reply *Reply) messageOf(events []event) []byte {
 			}
 			var block map[string]any
 			_ = json.Unmarshal(next.members["content_block"], &block)
+			if block["type"] == "thinking" {
+				if block["thinking"] != "" || block["signature"] != "" {
+					reply.fault("a thinking block that doesn't start empty: a client may join its start and its deltas")
+				}
+				block["thinking"], block["signature"] = "", "" // Claude Code reads the deltas alone.
+			}
 			blocks, partial, open = append(blocks, block), "", true
 		case "content_block_delta":
 			if !open || index != len(blocks)-1 {
@@ -216,6 +226,9 @@ func (reply *Reply) delta(block map[string]any, delta map[string]json.RawMessage
 	kind := text(delta["type"])
 	member := map[string]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}[kind]
 	owner := map[string]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "thinking", "input_json_delta": "tool_use"}[kind]
+	if kind == "thinking_delta" && block["type"] == "redacted_thinking" && text(delta["thinking"]) == "" {
+		return // how much is behind it
+	}
 	if owner != block["type"] {
 		reply.fault("a %s in a block of type %v", kind, block["type"])
 		return
@@ -258,6 +271,7 @@ func ReadChat(body []byte, stream bool) *Reply {
 	_ = json.Unmarshal(choice["message"], &native)
 	reply.Native = []map[string]any{native}
 	reply.Text, reply.Thinking = text(message["content"]), text(message["reasoning_content"])
+	reply.Seen = reply.Thinking
 	for _, raw := range list(message["tool_calls"]) {
 		call := object(raw)
 		function := object(call["function"])
@@ -285,6 +299,7 @@ func (reply *Reply) completionOf(events []event) []byte {
 	message := map[string]any{"role": "assistant", "content": nil}
 	completion := map[string]any{"object": "chat.completion"}
 	var calls []map[string]any
+	var details []json.RawMessage
 	finish, done := "", false
 	add := func(member string, raw json.RawMessage) {
 		if value := text(raw); value != "" {
@@ -317,6 +332,7 @@ func (reply *Reply) completionOf(events []event) []byte {
 			delta := object(choice["delta"])
 			add("content", delta["content"])
 			add("reasoning_content", delta["reasoning_content"])
+			details = append(details, list(delta["reasoning_details"])...)
 			if finish != "" && (len(list(delta["tool_calls"])) > 0 || text(delta["content"]) != "") {
 				reply.fault("content after the finish reason: %s", next.data)
 			}
@@ -337,6 +353,9 @@ func (reply *Reply) completionOf(events []event) []byte {
 	}
 	if len(calls) > 0 {
 		message["tool_calls"] = calls
+	}
+	if len(details) > 0 {
+		message["reasoning_details"] = details
 	}
 	completion["choices"] = []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}}
 	return []byte(Encode(completion))

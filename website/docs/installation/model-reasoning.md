@@ -188,10 +188,12 @@ entrypoints:
 - **`when_client_unset`.** A request whose client sets an effort reaches its
   model with the reasoning its client sent. Every other request gets the
   decision's. A fallback candidate follows the same rule. A client's effort
-  of `none` turns thinking off, on a Messages model too (`thinking.type:
-  disabled`). Since the effort is the client's, a ladder move goes to the
-  next model, never to the same model at another effort, which would send the
-  same request; the same holds under `never`.
+  of `none` turns thinking off by the switch of the model's reasoning family,
+  if it has one: `enable_thinking: false` for GLM, `thinking.type: disabled`
+  for a Claude. Such a model can take the effort `none` and think all the same.
+  Since the effort is the client's, a ladder move goes to the next model, never
+  to the same model at another effort, which would send the same request. All of
+  this holds under `never`, too.
 - **`never`.** Every request reaches its model with the reasoning its client
   sent, as to a model without a reasoning family: no decision's reasoning, no
   clamp to the family's levels and no effort step past a ladder's ends. Routes
@@ -199,16 +201,37 @@ entrypoints:
   routes use.
 - **An entrypoint's policy** replaces the `providers.defaults` one for the
   requests to its model names.
+- **A decision that calls several models,** such as Fusion or ReMoM, follows the
+  same policy in each of its calls. They are Chat Completions calls, so what a
+  Messages client says there is translated first: `thinking.type: disabled` is
+  the effort `none`, and `adaptive` leaves it to the model.
 - **An effort the model accepts.** A client's effort that a request keeps and
   the model does not accept (its family's levels that every provider binding
   of the model takes) goes as the highest accepted level below it, or the
   lowest when none is below, since a model can refuse an effort it does not
   take: a model that accepts `low` and `medium` gets `medium` for `high`. A
   decision's effort must be one its model's family lists.
+- **An effort beside thinking turned off.** Claude Code sends
+  `output_config.effort` also for a user who has turned thinking off
+  (`thinking.type: disabled`). Where a request keeps its client's reasoning, a
+  Messages backend gets both, since a Claude also writes its text and its tool
+  calls by the effort. Some, such as Claude Opus 5, take no more than `high`
+  then, and the client gets Anthropic's refusal of `xhigh` or `max` as it is. Any
+  other backend has its reasoning turned off, and the effort is left out.
+- **A model that always thinks.** Its backend refuses a request that turns
+  thinking off. A client that sends one gets the model's lowest effort in its
+  place, or keeps the `output_config.effort` it sent beside the off. The Router
+  knows such a model by the [efforts it takes](#name-the-efforts-a-backend-takes),
+  and a Claude by a reasoning family whose `modes` have `adaptive` and no
+  `disabled`: `claude-effort-always-on`, which the catalog has for Claude Opus
+  5.5, Sonnet 5.5 and Fable 5. Set it on a later one that the catalog doesn't
+  have. `x-vsr-warnings` reports an `approximated` diagnostic for the field that
+  asked: `thinking.type`, `reasoning.effort` or `reasoning_effort`.
 - **Reported.** The `reasoning` member of `x-vsr-trace` names the effort the
   request was sent with and where it came from, such as
   `on;effort=high;source=route` or `on;effort=low;source=client`, and Router
-  Replay records the effort.
+  Replay records the effort. A request that goes out with thinking turned off
+  reads `off`, whether its decision or its client turned it off.
 
 ## Name the efforts a backend takes
 
@@ -226,9 +249,9 @@ providers:
 - **Any other effort** becomes the nearest one, the higher of two, whoever asks for
   it: `medium` goes as `high` here, which is what DeepSeek's own API makes of it, and
   `xhigh` as `max`. Only `none` itself turns thinking off.
-- **`none` that isn't listed** becomes the lowest effort. A backend that refuses it
-  has a model that always thinks, and that would think at its default without an
-  effort.
+- **`none` that isn't listed** becomes the lowest effort, unless the model's
+  reasoning family has a switch for it. A backend that refuses it has a model that
+  always thinks, and that would think at its default without an effort.
 - **A Messages client's `thinking.type: disabled`** goes as `none` to a model whose
   reasoning family has no switch for it, or that has no family. Without the list
   the Router refuses such a request.
@@ -236,8 +259,9 @@ providers:
   efforts that make a difference to the model. A decision can only ask for one that
   is in both, which the Router checks when it loads the configuration.
 
-A Messages backend needs no list for this: a Claude gets `low` for `minimal`, and
-for `none` its thinking turned off where its family says that it can be, else `low`.
+A Messages backend needs no list for its efforts: a Claude gets `low` for `minimal`.
+For `none` its thinking is turned off if its family says that it can be, or, without a
+family, if the list has `none`. Any other Claude gets `low`.
 
 ## Raise the effort before the model
 
@@ -255,13 +279,56 @@ retention:
 ```
 
 `move: up` from the first rung keeps Claude Sonnet and sends it the request at
-`high`: the session holds the same model, counts no model switch and keeps
-its prompt cache, and protection records the move. The next `move: up` goes
+`high`: the session holds the same model and counts no model switch, and
+protection records the move. The prompt stays cached on a model that takes
+[another effort in the conversation](#change-the-effort-in-a-conversation). The next `move: up` goes
 to Claude Opus, and past the top rung Opus steps on to the next effort its
 family accepts. `move: down` lowers the effort before it changes model,
 `move: next_model` goes to the next model directly, and a keep holds the
 model at the effort the session holds; see
 [Move along a ladder](../tutorials/decision/retention#move-along-a-ladder).
+
+## Change the effort in a conversation
+
+A decision can give the next instruction of a conversation another effort. In
+the request's own setting that costs the whole cached prompt, and OpenAI also
+leaves out the model's earlier reasoning. OpenAI and Anthropic take such a change
+inside the conversation instead. The Router uses it for every model that takes it:
+
+- **OpenAI:** a
+  [`configuration_update` item](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation)
+  on the Responses API, for GPT-6 and later models.
+- **Anthropic:** a
+  [per-message effort](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)
+  with its beta header, which the Router adds.
+
+The change stands before the user's new message. When the effort changes in the
+middle of a tool loop, it stands behind the last tool result for OpenAI. The
+request's own setting stays what it was when the conversation began. The Router
+remembers both for each conversation and model, in the shared state store if
+there is one.
+
+**To turn it on:** a catalog model on `provider: openai` or `provider: anthropic`
+needs no setting. For a gateway, or a model under a name of its own, list
+`mid_conversation_effort` in the model's `capabilities` once you have seen that the
+backend takes it. A gateway in front of Claude has to pass on the
+`anthropic-beta` header.
+
+**If the backend refuses such a change,** the Router sends the request once more with
+the effort in its own setting. It does so at once for every later request to that
+backend until the Router restarts, and logs `message_effort_refused`. Behind Envoy the
+refusal reaches the client, and its next request goes through.
+
+**The effort still goes into the request's own setting** for any other model, for
+the first instruction, after the harness compacted its history, and on Claude when
+it changes in the middle of a tool loop, since Claude reads a new effort only with
+the user's next message.
+
+**A client can change the effort in its conversation too.** Its
+`configuration_update` or per-message `output_config.effort` stays where it stands
+on a model that takes one, and is in force there over the decision's. On any other
+model the decision's effort counts, or without one the effort the client asks for
+now. An effort that the model doesn't accept is fitted to it, as the request's own is.
 
 ## See the effort a request ran at
 
@@ -270,7 +337,7 @@ reports the reasoning tokens the provider's usage counts:
 
 | Where | What |
 | --- | --- |
-| `x-vsr-selected-reasoning-effort` | The effort the request was sent to the selected model with, such as `high` |
+| `x-vsr-selected-reasoning-effort` | The effort the selected model answers at, such as `high`, wherever the request sets it |
 | `x-vsr-ladder-move` | Under Router Learning protection, what the request did along its ladder: `effort_up`, `effort_down`, `model_up`, `model_down`, `keep`, `end`, `hold`, `handoff`, `return` or `fresh` |
 | `x-vsr-reasoning-tokens` | On a buffered response, the output tokens that went to reasoning: OpenAI's `completion_tokens_details.reasoning_tokens` or `output_tokens_details.reasoning_tokens`, Anthropic's `output_tokens_details.thinking_tokens` |
 | Router Replay | `reasoning_effort`, `reasoning_effort_source` (`route` or `client`), `ladder_move` and `cost_accounting.reasoning_tokens` |

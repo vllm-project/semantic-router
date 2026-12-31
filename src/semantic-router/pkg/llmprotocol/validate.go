@@ -201,7 +201,7 @@ func validateRequestMessage(
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort requires a system message", nil)
 		}
 		switch message.ReasoningEffort {
-		case "low", "medium", "high", "xhigh", "max":
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_message_reasoning_effort", "per-message effort is invalid", nil)
 		}
@@ -533,8 +533,8 @@ func validateReasoningDisplay(request Request) error {
 	default:
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_display", "reasoning display mode is invalid", nil)
 	}
-	if request.ReasoningDisplay != "" && request.ReasoningMode == ReasoningModeDisabled {
-		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires reasoning that is not disabled", nil)
+	if request.ReasoningDisplay != "" && (request.ReasoningMode == ReasoningModeDisabled || request.ReasoningMode == ReasoningModeBetweenTools) {
+		return NewError(ErrorInvalidRequest, "conflicting_reasoning_display", "reasoning display requires reasoning that is not "+string(request.ReasoningMode), nil)
 	}
 	return nil
 }
@@ -572,13 +572,9 @@ func validateReasoningContext(request Request) error {
 func validateReasoningMode(request Request) error {
 	switch request.ReasoningMode {
 	case "", ReasoningModeEnabled:
-	case ReasoningModeDisabled:
-		if request.ReasoningBudgetTokens != nil || strings.TrimSpace(request.ReasoningEffort) != "" {
-			return NewError(ErrorInvalidRequest, "conflicting_reasoning_control", "disabled reasoning cannot include an effort or token budget", nil)
-		}
-	case ReasoningModeAdaptive:
+	case ReasoningModeDisabled, ReasoningModeAdaptive, ReasoningModeBetweenTools:
 		if request.ReasoningBudgetTokens != nil {
-			return NewError(ErrorInvalidRequest, "conflicting_reasoning_control", "adaptive reasoning cannot include a token budget", nil)
+			return NewError(ErrorInvalidRequest, "conflicting_reasoning_control", string(request.ReasoningMode)+" reasoning cannot include a token budget", nil)
 		}
 	default:
 		return NewError(ErrorInvalidRequest, "invalid_reasoning_mode", "reasoning mode is invalid", nil)
@@ -820,9 +816,6 @@ func validateTextContent(content Content, limits Limits) error {
 		case "", ReasoningScopeText, ReasoningScopeSummary, ReasoningScopeRedacted:
 		default:
 			return NewError(ErrorInvalidRequest, "invalid_reasoning_scope", "reasoning content scope is unsupported", nil)
-		}
-		if content.Reasoning == ReasoningScopeSummary && content.Signature != "" {
-			return NewError(ErrorInvalidRequest, "invalid_reasoning_signature", "reasoning summaries cannot carry a private reasoning signature", nil)
 		}
 		if content.Reasoning == ReasoningScopeRedacted && (content.Signature == "" || content.Text != "") {
 			return NewError(ErrorInvalidRequest, "invalid_reasoning_signature", "redacted reasoning requires an opaque signature and no text", nil)

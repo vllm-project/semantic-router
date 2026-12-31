@@ -54,7 +54,8 @@ extra 会装上 vLLM 默认的 CUDA 构建。然后安装 extra，并用 `--devi
 检查使用 vLLM 0.35.0+rocm101 和 PyTorch 2.13.0+rocm10.1.0。Eos-0.8B 还需要 FLA 0.5.2，才能
 使用它记录的内核选择。
 
-- **显存：** 引擎为权重和 vLLM 的缓存预留 GPU 一半的显存。
+- **显存：** 引擎按放置时为模型估算的显存（Kai-0.6B 约 4.2 GiB）来存放权重和 vLLM 的缓存。
+  GPU 其余的显存留给其他模型。
 - **首次启动：** vLLM 会编译骨干网络，并按 GPU 把结果缓存在 `VLLM_CACHE_ROOT`
   （默认 `~/.cache/vllm`）下；之后的启动会复用它。
 - **共享上下文：** 关闭。引擎只运行填充后的行，`--enable-shared-context` 会在启动时失败。

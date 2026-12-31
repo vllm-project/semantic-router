@@ -107,13 +107,10 @@ func TestSignalConversationHistoryFromSnapshot(t *testing.T) {
 		AssistantToolCallCount: 2,
 		ToolResultCount:        2,
 		ContextTokenFloor:      16_384,
-		ContextTextBytes:       128,
 		ContextEquivalentBytes: 65_536,
-		ContextHasNonText:      true,
 	}
 	history := signalConversationHistoryFromSnapshot(snapshot)
 	assert.Equal(t, 16_384, history.contextTokenFloor)
-	assert.True(t, history.contextHasNonText)
 }
 
 func textBlocks(values ...string) []llmprotocol.Content {
@@ -142,10 +139,16 @@ func neutralToolResult(callID, output string) llmprotocol.Message {
 	}}}
 }
 
+// liveConversationHistory is the history of the request of ctx as the data
+// plane reads it.
+func liveConversationHistory(router *OpenAIRouter, ctx *RequestContext) signalConversationHistory {
+	return signalConversationHistoryFromRequest(ctx.SemanticRequest, router.requestSignals(ctx, ctx.SemanticRequest))
+}
+
 func extractSignalConversationHistory(req *llmprotocol.Request) signalConversationHistory {
 	return extractSignalConversationHistoryWith(req, nil)
 }
 
 func extractSignalConversationHistoryWith(req *llmprotocol.Request, selector *routinginput.Selector) signalConversationHistory {
-	return signalConversationHistoryFromRequest(req, extractSemanticRequestSignalsWith(req, selector))
+	return signalConversationHistoryFromRequest(req, extractSemanticRequestSignalsWith(req, selector, nil))
 }
