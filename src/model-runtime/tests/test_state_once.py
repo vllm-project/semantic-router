@@ -525,54 +525,6 @@ def test_sdpa_attention_prefers_the_npu_fused_kernel(monkeypatch):
     assert torch.allclose(fallback, want, atol=1e-6)
 
 
-def test_sdpa_attention_keeps_sdpa_without_approximate_permission(monkeypatch):
-    """An exact-only / unconsenting model must not reach the approximate FIA op."""
-    from vllm_srun.accel import npu_attention
-
-    torch.manual_seed(3)
-    q = torch.randn(4, 2, 8)
-    k, v = torch.randn(10, 1, 8), torch.randn(10, 1, 8)
-    calls = []
-
-    def fake(query, key, value, *, causal, scale):
-        calls.append(1)
-        return torch.zeros(query.shape, dtype=query.dtype)
-
-    monkeypatch.setattr(npu_attention, "attention", fake)
-    got = _sdpa_attention(q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2)
-    want = reference_attention(
-        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
-    )
-    assert calls == []
-    assert torch.allclose(got, want, atol=1e-6)
-
-
-def test_branch_attention_receives_the_kernels_sdpa_permission(monkeypatch):
-    """``common.attention`` passes the model's sdpa consent to the branch dispatch."""
-    from vllm_srun.accel.kernels import reference_kernels
-    from vllm_srun.engines.native.models import common
-
-    kernels = reference_kernels("npu:0")
-    seen = []
-
-    def fake_branch(query, key, value, branches, *, groups, scaling, allow_approximate):
-        seen.append(allow_approximate)
-        return "branch-out"
-
-    monkeypatch.setattr(common, "branch_attention", fake_branch)
-    mask = SimpleNamespace(is_branches=True)
-    query = torch.zeros(1, 1, 1, 1)
-    assert (
-        common.attention(kernels, query, query, query, mask, groups=1, scaling=0.5)
-        == "branch-out"
-    )
-    kernels.consent(True, exact_only=True)
-    common.attention(kernels, query, query, query, mask, groups=1, scaling=0.5)
-    kernels.consent(True)
-    common.attention(kernels, query, query, query, mask, groups=1, scaling=0.5)
-    assert seen == [False, False, True]
-
-
 def test_question_attention_receives_the_approximate_permission(monkeypatch):
     """The question pass carries the same permission into its ``_attend`` call."""
     from vllm_srun.engines.native.models import branch as branched
@@ -641,6 +593,147 @@ def test_attend_dispatches_half_precision_npu_segments_to_sdpa(monkeypatch):
     )
     assert out == "sdpa-out"
     assert calls == [([0, 4], [0, 6], True, 0.5, 2, True)]
+
+
+def test_unquantized_branch_attention_keeps_sdpa_with_the_opt_in(monkeypatch):
+    from vllm_srun.accel import npu_attention
+    from vllm_srun.accel.kernels import KernelSet
+    from vllm_srun.engines.native.models import common
+
+    monkeypatch.setenv("VLLM_SRUN_FUSED_ATTN", "1")
+    kernels = KernelSet(device="npu:0")
+    kernels.consent(False)
+    assert not kernels.allows("sdpa")
+
+    torch.manual_seed(3)
+    q = torch.randn(4, 2, 8)
+    k, v = torch.randn(10, 1, 8), torch.randn(10, 1, 8)
+    calls = []
+    monkeypatch.setattr(
+        npu_attention, "attention", lambda *args, **kwargs: calls.append(args)
+    )
+    got = _sdpa_attention(
+        q,
+        k,
+        v,
+        [0, 4],
+        [0, 10],
+        causal=True,
+        scale=0.5,
+        groups=2,
+        allow_approximate=kernels.allows("sdpa"),
+    )
+    want = reference_attention(
+        q, k, v, [0, 4], [0, 10], causal=True, scale=0.5, groups=2
+    )
+    assert torch.allclose(got, want, atol=1e-6)
+    assert calls == []
+
+    seen = []
+
+    def fake_branch(query, key, value, branches, *, groups, scaling, allow_approximate):
+        seen.append(allow_approximate)
+        return "branch-out"
+
+    monkeypatch.setattr(common, "branch_attention", fake_branch)
+    mask = SimpleNamespace(is_branches=True)
+    tensor = torch.zeros(1, 1, 1, 1)
+    assert (
+        common.attention(kernels, tensor, tensor, tensor, mask, groups=1, scaling=0.5)
+        == "branch-out"
+    )
+    kernels.consent(True)
+    assert (
+        common.attention(kernels, tensor, tensor, tensor, mask, groups=1, scaling=0.5)
+        == "branch-out"
+    )
+    assert seen == [False, True]
+
+
+def test_branch_attention_consent_covers_both_segments(monkeypatch):
+    """Exact-only and slot-restricted consent keep both branch segments on SDPA."""
+    from vllm_srun.accel import npu_attention
+    from vllm_srun.accel.kernels import KernelSet
+    from vllm_srun.engines.native.models import branch as branched
+    from vllm_srun.engines.native.models import common
+
+    class NpuView:
+        """A CPU tensor presented as NPU bf16 so both branch segments take the NPU path."""
+
+        def __init__(self, tensor):
+            self.tensor = tensor
+
+        @property
+        def dtype(self):
+            return self.tensor.dtype
+
+        @property
+        def device(self):
+            return SimpleNamespace(type="npu")
+
+        @property
+        def is_cuda(self):
+            return False
+
+        @property
+        def shape(self):
+            return self.tensor.shape
+
+        def __getitem__(self, item):
+            return NpuView(self.tensor[item])
+
+        def to(self, dtype):
+            return NpuView(self.tensor.to(dtype))
+
+        def transpose(self, dim0, dim1):
+            return NpuView(self.tensor.transpose(dim0, dim1))
+
+        def contiguous(self):
+            return NpuView(self.tensor.contiguous())
+
+    monkeypatch.setenv("VLLM_SRUN_FUSED_ATTN", "1")
+    torch.manual_seed(4)
+    heads, kv_heads, dim = 4, 2, 8
+    states, blocks, owners = [4], [2], [0]
+    total = sum(states) + sum(blocks)
+    q = NpuView(torch.randn(1, heads, total, dim).to(torch.bfloat16))
+    k = NpuView(torch.randn(1, kv_heads, total, dim).to(torch.bfloat16))
+    v = NpuView(torch.randn(1, kv_heads, total, dim).to(torch.bfloat16))
+    branches = Branches(states, blocks, owners, "prefix_bidir", torch.device("cpu"))
+
+    fia_calls = []
+    sdpa_calls = []
+
+    def fake_fia(query, key, value, *, causal, scale):
+        fia_calls.append((query.shape[0], causal))
+        return torch.zeros(query.shape, dtype=query.dtype)
+
+    def fake_sdpa(query, key, value, *, attn_mask, scale, is_causal, enable_gqa):
+        sdpa_calls.append((query.shape, is_causal))
+        return torch.zeros(query.shape, dtype=query.dtype)
+
+    monkeypatch.setattr(npu_attention, "attention", fake_fia)
+    monkeypatch.setattr(branched.F, "scaled_dot_product_attention", fake_sdpa)
+    kernels = KernelSet(device="npu:0")
+
+    kernels.consent(True, exact_only=True)
+    got = common.attention(kernels, q, k, v, branches, groups=2, scaling=dim**-0.5)
+    assert got.shape == (1, total, heads, dim)
+    assert fia_calls == []
+    assert sdpa_calls == [
+        (torch.Size([1, heads, 4, dim]), False),
+        (torch.Size([1, heads, 2, dim]), False),
+    ]
+
+    kernels.consent(frozenset({"linear"}))
+    common.attention(kernels, q, k, v, branches, groups=2, scaling=dim**-0.5)
+    assert fia_calls == []
+    assert len(sdpa_calls) == 4
+
+    kernels.consent(frozenset({"sdpa"}))
+    common.attention(kernels, q, k, v, branches, groups=2, scaling=dim**-0.5)
+    assert fia_calls == [(4, False), (2, False)]
+    assert len(sdpa_calls) == 4
 
 
 def test_attend_keeps_the_reference_attention_on_cpu(monkeypatch):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -43,20 +42,19 @@ class ManagementActuator:
         endpoint: str,
         *,
         token: str | None = None,
-        render: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+        render: Callable[..., dict[str, Any]] | None = None,
         mode: str = "replace",
     ) -> None:
         _ensure_vllm_sr_cli()
         from cli.router_management_client import RouterManagementClient
 
-        if token:
-            os.environ.setdefault("VSR_MGMT_TOKEN", token)
         # Large fullblood configs need a longer round-trip than the CLI default 15s.
-        self.client = RouterManagementClient(endpoint, timeout=120)
+        self.client = RouterManagementClient(endpoint, timeout=120, token=token)
         self.render = render
         self.mode = mode
         self._etag: str | None = None
         self._last_full: dict[str, Any] | None = None
+        self._baseline: dict[str, Any] | None = None
 
     def _pull(self) -> dict[str, Any]:
         resp = self.client.get_config()
@@ -79,32 +77,74 @@ class ManagementActuator:
         return cfg
 
     def apply(
-        self, document: dict, *, mode: str = "full", traffic_percent: float = 100.0
+        self,
+        document: dict,
+        *,
+        mode: str = "full",
+        traffic_percent: float = 100.0,
+        base_document: dict | None = None,
     ) -> dict:
-        # Shadow/canary side files are not a management API concept: fall back to
-        # embedding only on full traffic; non-full is recorded as a no-op apply of
-        # the rendered hybrid only when mode == "full".
-        if mode != "full":
+        if mode == "shadow":
             return {
                 "status": "skipped_non_full",
                 "mode": mode,
                 "traffic_percent": traffic_percent,
             }
-        full = (
-            self.render(copy.deepcopy(document))
-            if self.render
-            else copy.deepcopy(document)
-        )
+        if mode == "canary":
+            baseline = (
+                copy.deepcopy(base_document)
+                if base_document is not None
+                else (
+                    copy.deepcopy(self._baseline)
+                    if self._baseline is not None
+                    else self.current_config()
+                )
+            )
+            if not baseline or not baseline.get("recipes"):
+                raise RuntimeError(
+                    "cannot apply canary without a baseline configuration"
+                )
+            pct = max(1.0, min(99.0, float(traffic_percent)))
+            if self.render is not None:
+                full = self.render(
+                    baseline,
+                    canary_document=copy.deepcopy(document),
+                    canary_percent=pct,
+                )
+            else:
+                from recipe_lab.rsi.live.renderer import render_router_config
+
+                full = render_router_config(
+                    baseline,
+                    baseline,
+                    canary_document=copy.deepcopy(document),
+                    canary_percent=pct,
+                )
+            traffic_percent = pct
+        elif mode == "full":
+            self._baseline = copy.deepcopy(document)
+            full = (
+                self.render(copy.deepcopy(document))
+                if self.render is not None
+                else copy.deepcopy(document)
+            )
+        else:
+            return {
+                "status": "skipped_non_full",
+                "mode": mode,
+                "traffic_percent": traffic_percent,
+            }
         if self._etag is None:
             self._pull()
         etag = self._etag or ""
         yaml_text = yaml.safe_dump(full, sort_keys=False)
-        # Refresh etag via plan when possible.
+        # Refresh etag via plan when the router exposes /plan; surface validation errors.
         try:
             plan = self.client.plan_config(yaml_text, self.mode)
             etag = plan.etag or etag
-        except Exception:
-            pass
+        except Exception as exc:
+            if getattr(exc, "status", None) not in (404, 405, 501):
+                raise
         result = self.client.apply_config(yaml_text, self.mode, etag)
         self._etag = result.etag or etag
         self._last_full = full

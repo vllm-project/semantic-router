@@ -17,6 +17,7 @@ forward took 25 ms instead of 13 ms on 16 cores. One thread, one team.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import threading
@@ -28,6 +29,7 @@ import torch
 
 from ..plugins.base import Accelerator, DeviceInfo
 from . import onednn, zentorch
+from .gpu import host_free_bytes
 from .kernels import (
     CONTIGUOUS,
     Kernel,
@@ -151,21 +153,15 @@ class CPUAccelerator(Accelerator):
 
     def devices(self) -> list[DeviceInfo]:
         total = None
-        free = None
-        try:
-            pages = os.sysconf("SC_PHYS_PAGES")
-            page_size = os.sysconf("SC_PAGE_SIZE")
-            total = pages * page_size
-            free = os.sysconf("SC_AVPHYS_PAGES") * page_size
-        except (ValueError, OSError, AttributeError):
-            pass
+        with contextlib.suppress(ValueError, OSError, AttributeError):
+            total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
         return [
             DeviceInfo(
                 accelerator="cpu",
                 index=None,
                 name=platform.processor() or platform.machine(),
                 total_memory=total,
-                free_memory=free,
+                free_memory=host_free_bytes(total),
                 bf16=native_bf16(),
                 arch=platform.machine(),
             )

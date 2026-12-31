@@ -28,17 +28,19 @@ apply; the caller keeps ``F.scaled_dot_product_attention``.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import torch
 
-from . import npu_fused, npu_soc
+from . import npu_soc
 
 # The SoC the op was measured on, keyed by CANN soc_version: Ascend910_9362 is
 # ascend910_93 (accel/npu_soc.py). The op is approximate (2e-3..4e-3 BF16 diff),
 # so it never becomes a default kernel: attention needs this measured set and
 # the deployment's opt-in.
 MEASURED = frozenset({"ascend910_93"})
+OPT_IN_ENV = "VLLM_SRUN_FUSED_ATTN"
 
 # The compressed causal mask side the op takes with sparse_mode=3: beyond it
 # the kernel applies the compressed pattern to the full sequence.
@@ -72,6 +74,11 @@ def _op() -> Any:
 def measured(soc: str | None) -> bool:
     """Whether the infer-attention op was measured on ``soc`` (the gate's whitelist)."""
     return soc in MEASURED
+
+
+def opted_in() -> bool:
+    """Whether the deployment asked for the approximate attention (``OPT_IN_ENV``)."""
+    return os.environ.get(OPT_IN_ENV, "").strip().lower() not in ("", "0", "false")
 
 
 def _device_soc(device: torch.device) -> str | None:
@@ -157,7 +164,7 @@ def attention(
         return None
     if query.shape[-1] > MAX_HEAD_DIM:
         return None
-    if not npu_fused.opted_in() or not measured(_device_soc(query.device)):
+    if not opted_in() or not measured(_device_soc(query.device)):
         return None
     op = _op()
     if op is None:
