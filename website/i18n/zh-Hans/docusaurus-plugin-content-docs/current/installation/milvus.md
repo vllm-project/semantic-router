@@ -203,6 +203,37 @@ client.load_collection(name)
 
 Router 副本会在下一次搜索时使用新索引，无需重启。
 
+### 使用余弦向量存储时的升级和回滚
+
+创建 `IP` 索引的旧版本会用内积搜索所有 collection，因此无法搜索 `COSINE` collection，Milvus 会以 `metric type not match` 拒绝搜索。新旧版本都可以搜索 `IP` collection。
+
+要在升级期间避免搜索失败：
+
+1. 升级所有 Router 副本。现有的 `IP` collection 在整个过程中都可以搜索。
+2. 在最后一个旧副本下线之前，不要创建向量存储，也不要用余弦重建索引。
+3. 如有需要，再用余弦重建现有索引。
+
+要回滚：
+
+1. 停止创建向量存储，并让升级后的 Router 继续运行。
+2. 列出每个向量存储 collection 的度量。如果配置了其他 `collection_prefix`，请替换 `vsr_vs_`：
+
+   ```python
+   from pymilvus import MilvusClient
+
+   client = MilvusClient(uri="http://localhost:19530")
+   for name in client.list_collections():
+       if name.startswith("vsr_vs_"):
+           for index_name in client.list_indexes(name, field_name="embedding"):
+               index = client.describe_index(name, index_name)
+               print(name, index["metric_type"])
+   ```
+
+3. 对每个 `COSINE` collection，将上面重建脚本中的参数改为 `metric_type="IP"` 后运行。脚本完成之前，对该 collection 的搜索会失败；完成后，升级后的 Router 会用内积搜索它。
+4. 回滚 Router 副本。
+
+如果已经回滚，仍需执行第 2 步和第 3 步，在此之前对 `COSINE` collection 的搜索会失败。使用 `IP` 索引时，非单位长度的嵌入向量会再次出现评分错误。
+
 ### 连接超时
 
 检查 Service 和端点、Router 命名空间的 DNS、NetworkPolicy，以及配置的数据库：
