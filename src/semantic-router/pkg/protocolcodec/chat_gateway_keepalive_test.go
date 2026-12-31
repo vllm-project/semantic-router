@@ -14,7 +14,6 @@ func TestGatewayKeepaliveDoesNotEstablishChatStreamIdentity(t *testing.T) {
 		`{"id":"chatcmpl-real","object":"chat.completion.chunk","created":1,"model":"real","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}],"agent":{"pool":"a"}}`,
 		`{"id":"chatcmpl-real","object":"chat.completion.chunk","created":1,"model":"real","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
 	}
-	var sawAgentDiagnostic bool
 	var sawOutput bool
 	for _, frame := range frames {
 		events, diagnostics, err := decoder.Push([]byte("data: " + frame + "\n\n"))
@@ -26,13 +25,13 @@ func TestGatewayKeepaliveDoesNotEstablishChatStreamIdentity(t *testing.T) {
 				sawOutput = true
 			}
 		}
-		sawAgentDiagnostic = sawAgentDiagnostic || hasDiagnostic(diagnostics, "stream.agent", llmprotocol.DiagnosticDropped)
+		assertNotReported(t, diagnostics, "stream.agent")
 	}
 	if _, _, err := decoder.Push([]byte("data: [DONE]\n\n")); err != nil {
 		t.Fatal(err)
 	}
-	if !sawOutput || !sawAgentDiagnostic {
-		t.Fatalf("gateway stream missing output or agent diagnostic: output=%t diagnostic=%t", sawOutput, sawAgentDiagnostic)
+	if !sawOutput {
+		t.Fatal("the gateway's stream lost its output")
 	}
 }
 
