@@ -40,7 +40,7 @@ DEPLOYED = frozenset({"applied", "rolled_back"})
 
 
 class NotDeployed(RuntimeError):
-    """The Router did not take the recipe RSI starts from."""
+    """The Router did not take a recipe RSI has to have live to go on."""
 
 
 @dataclass
@@ -242,6 +242,8 @@ class RSIOrchestrator:
         with self._lock:
             try:
                 return self._run_once_locked()
+            except NotDeployed as exc:
+                return IterationResult(status="apply_failed", detail=str(exc))
             finally:
                 self._persist_graduation()
 

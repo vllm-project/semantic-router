@@ -1035,3 +1035,40 @@ def test_build_orchestrator_canary_restore_preserves_canary_split(tmp_path):
     assert isinstance(orch.evaluator, LiveCanaryEvaluator)
     orch.evaluator.canary.restore(v1.document)  # type: ignore[misc]
     assert calls == [("canary", 12.0, active.document)]
+
+
+@pytest.mark.parametrize("refused", ["canary", "restore"])
+def test_a_round_says_when_the_router_refused_its_canary(tmp_path, refused):
+    """A refused restore leaves the canary taking traffic, so the round fails with
+    that instead of ending as an inconclusive canary."""
+    from types import SimpleNamespace
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=120)
+    intent = _intent(replay, config)
+    settings = LiveSettings.from_intent(intent)
+    settings.live_canary, settings.internal_llm = True, False
+    settings.canary_timeout_s = settings.canary_poll_s = 0.0
+    orch = build_orchestrator(
+        intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted)
+    )
+    active = orch.versions.get_active()
+    document = json.loads(json.dumps(active.document))
+    document["recipes"][0]["decisions"] = document["recipes"][0]["decisions"][:1]
+    applied = []
+
+    def apply(doc, *, mode="full", traffic_percent=100.0, base_document=None):
+        applied.append(mode)
+        ok = mode != ("canary" if refused == "canary" else "full")
+        return {"status": "applied" if ok else "applied_reload_failed"}
+
+    orch.actuator.apply = apply  # type: ignore[method-assign]
+    candidate = SimpleNamespace(id="c1", document=document)
+    goal = SimpleNamespace(canary_traffic_percent=10)
+    orch._run_once_locked = lambda: orch.evaluator.canary.run(candidate, active, goal)
+    result = orch.run_once()
+    assert applied == ["canary", "full"]
+    assert result.status == "apply_failed"
+    said = "did not take the canary" if refused == "canary" else "still live"
+    assert said in result.detail
+    assert orch.ledger.list(kind="promotion.failed")

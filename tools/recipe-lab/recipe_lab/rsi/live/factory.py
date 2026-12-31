@@ -502,32 +502,37 @@ def build_orchestrator(
         from recipe_lab.rsi.live.canary import LiveCanaryEvaluator, ScopedCanary
         from recipe_lab.rsi.live.renderer import CANARY_RECIPE, RECIPE_NAME
 
-        def _restore_active(doc: dict[str, Any]) -> Any:
+        def _apply_canary(
+            doc: dict[str, Any], pct: float, *, base_document: dict | None = None
+        ) -> None:
+            if failed := orch._deploy(
+                doc, mode="canary", percent=pct, base_document=base_document
+            ):
+                raise NotDeployed(f"the Router did not take the canary: {failed}")
+
+        def _restore_active(doc: dict[str, Any]) -> None:
             active = orch.versions.get_active()
             if active is not None and active.traffic_mode == "canary":
                 parent = (
                     orch.versions.get(active.parent_id) if active.parent_id else None
                 )
-                base_doc = parent.document if parent is not None else None
-                return orch.actuator.apply(
+                failed = orch._deploy(
                     doc,
                     mode="canary",
-                    traffic_percent=active.traffic_percent,
-                    base_document=base_doc,
+                    percent=active.traffic_percent,
+                    base_document=parent.document if parent is not None else None,
                 )
-            return orch.actuator.apply(doc, mode="full", traffic_percent=100)
+            else:
+                failed = orch._deploy(doc, mode="full", percent=100)
+            if failed:
+                raise NotDeployed(f"the canary is still live, not restored: {failed}")
 
         tick = getattr(s, "_canary_tick", None) or (lambda: None)
         orch.evaluator = LiveCanaryEvaluator(
             orch.evaluator,
             ScopedCanary(
                 apply=_restore_active,
-                apply_canary=lambda d, pct, *, base_document=None: orch.actuator.apply(
-                    d,
-                    mode="canary",
-                    traffic_percent=pct,
-                    base_document=base_document,
-                ),
+                apply_canary=_apply_canary,
                 restore=_restore_active,
                 base_recipe=RECIPE_NAME,
                 canary_recipe=CANARY_RECIPE,
