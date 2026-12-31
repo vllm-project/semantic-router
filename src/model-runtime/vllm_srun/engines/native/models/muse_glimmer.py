@@ -445,9 +445,12 @@ class SDPAHeadTiles:
     """Limit simultaneous score elements for queries sharing one KV head."""
 
     max_scores: int
+    # A short rectangular GQA call can change kernels with half the heads.
+    # Only enabled by a TP worker, never by the native reference.
+    block_copies: int = 1
 
     def __post_init__(self) -> None:
-        if self.max_scores <= 0:
+        if self.max_scores <= 0 or self.block_copies not in (1, 2):
             raise ValueError("expected a positive SDPA score budget")
 
     def width(self, heads: int, area: int) -> int:
@@ -552,6 +555,24 @@ class Attention(nn.Module):
     ) -> torch.Tensor:
         """SDPA of ``q [n, heads, d]`` over ``k`` / ``v [m, kv heads, d]`` -> ``[n, heads, d]``."""
         if self.head_tiles is not None:
+            copies = self.head_tiles.block_copies
+            if (
+                copies > 1
+                and mask is None
+                and not causal
+                and q.shape[0] < k.shape[0]
+                and copies * self.heads * q.shape[0] * k.shape[0]
+                <= self.head_tiles.max_scores
+            ):
+                # Independent copies retain the unsharded launch geometry.
+                # Each query sees exactly one copy of its own KV head.
+                return self._sdpa(
+                    q.repeat(1, copies, 1),
+                    k.repeat(1, copies, 1),
+                    v.repeat(1, copies, 1),
+                    mask,
+                    causal,
+                )[:, : self.heads]
             width = self.head_tiles.width(self.heads, q.shape[0] * k.shape[0])
             if width < self.heads:
                 # Each head sees exactly the same keys, positions and mask as

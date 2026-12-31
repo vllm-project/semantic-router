@@ -113,6 +113,10 @@ class _Memory:
 class NPUBackend:
     placement: NPUDevices
 
+    def preserve_inner_product(self, size: int) -> bool:
+        """The checked two-rank exchange supports output-sharded contractions."""
+        return size == 2
+
     def bind(
         self, replica: Replica, rank: int, group: Any, weights: int, limit: int
     ) -> RankDevice:

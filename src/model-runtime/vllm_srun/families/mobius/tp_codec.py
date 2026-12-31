@@ -256,3 +256,71 @@ def unpack(step: RankStep, package: TextPackage) -> TextStep:
             package, len(sizes), count if any(r.pointer for r in reads) else 0
         ),
     )
+
+
+# A fresh forward embeds independent MBT1 frames. Hits, saves and retries
+# always use a single MBT1 frame and its own state identity.
+_FRESH = 3
+_PART = struct.Struct("!IIII")
+
+
+def is_fresh_group(step: RankStep) -> bool:
+    return step.operation == _FRESH
+
+
+def group(parts: list[RankStep]) -> RankStep:
+    """Retain the native planner's state and block order in one bounded frame."""
+    body = bytearray()
+    for part in parts:
+        if part.operation != _OPERATION or part.access != Access.NONE:
+            raise ProtocolError("expected an independent MOBIUS state")
+        body.extend(
+            _PART.pack(len(part.inputs), part.units, part.width, len(part.payload))
+        )
+        body.extend(part.payload)
+    return RankStep(
+        _FRESH,
+        tuple(row for part in parts for row in part.inputs),
+        sum(p.units for p in parts),
+        payload=bytes(body),
+        width=max(p.width for p in parts),
+    )
+
+
+def unpack_group(step: RankStep, package: TextPackage) -> tuple[TextStep, ...]:
+    if (
+        not is_fresh_group(step)
+        or step.access != Access.NONE
+        or step.key
+        or step.version
+        or not step.fits_frame(step.rows)
+    ):
+        raise ProtocolError("invalid fresh MOBIUS group")
+    out = []
+    pos = at = total = 0
+    while pos < len(step.payload):
+        if len(step.payload) - pos < _PART.size:
+            raise ProtocolError("truncated MOBIUS group")
+        rows, units, width, size = _PART.unpack_from(step.payload, pos)
+        pos += _PART.size
+        if not rows or at + rows > len(step.inputs) or pos + size > len(step.payload):
+            raise ProtocolError("invalid MOBIUS group lengths")
+        part = RankStep(
+            _OPERATION,
+            step.inputs[at : at + rows],
+            units,
+            payload=step.payload[pos : pos + size],
+            width=width,
+        )
+        out.append(unpack(part, package))
+        total += units
+        at += rows
+        pos += size
+    if (
+        len(out) < 2
+        or at != len(step.inputs)
+        or total != step.units
+        or max(part_data.width for part_data in out) != step.width
+    ):
+        raise ProtocolError("inconsistent MOBIUS group")
+    return tuple(out)

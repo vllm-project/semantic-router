@@ -1,20 +1,27 @@
-"""One rank of a mixed-precision, single-state Muse branch forward."""
+"""One rank of a mixed-precision, Muse branch forward."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from itertools import chain
 
 import torch
 
+from ....distributed.channel_gather import ChannelProjection
 from ....execution.bootstrap import RankMemory
 from ....execution.protocol import FP32_BYTES, Refusal
 from ....plugins.base import BranchBatch, BranchReads
 from ..models.branch import Branches, Context
-from ..models.muse_glimmer import Attention, SDPAHeadTiles
+from ..models.muse_glimmer import Attention, Layer, SDPAHeadTiles
 from .budget import StepMemory, kv_bytes
-from .linear import RowParallelLinear, supports_wide_mm
+from .linear import (
+    GatheredColumnLinear,
+    ChannelGroup,
+    RowParallelLinear,
+    supports_wide_mm,
+)
 from .muse_checkpoint import load_budget
 from .muse_memory import MuseWorkspace
 from .muse_staging import MuseShard
@@ -67,6 +74,8 @@ class MuseForward:
         self._admitted_live = 0
         model = shard.model
         self.workspace = MuseWorkspace.from_plan(model.config, shard.plan)
+        if self.workspace.gather_width and shard.device.device.type == "npu":
+            self.workspace = replace(self.workspace, channel_exchange=True)
         self.dtype = model.embed_tokens.weight.dtype
         if (
             shard.device.device.type == "npu"
@@ -75,7 +84,9 @@ class MuseForward:
         ):
             # Keep a single score tensor within a signed 32-bit element
             # count where possible. Bind the same policy to PREPARE and RUN.
-            tiles = SDPAHeadTiles((1 << 31) - 1)
+            tiles = SDPAHeadTiles(
+                (1 << 31) - 1, block_copies=2 if self.workspace.gather_width else 1
+            )
             for layer in model.layers:
                 attn = layer.self_attn
                 if (
@@ -102,6 +113,23 @@ class MuseForward:
             element_bytes=self.dtype.itemsize,
         )
 
+    def _channels(self, tokens: int) -> Iterator[ChannelProjection]:
+        for layer in self.shard.model.layers:
+            if not isinstance(layer, Layer):
+                raise RuntimeError("unexpected Muse layer")
+            for projection in (layer.self_attn.o_proj, layer.mlp.down_proj):
+                if not isinstance(projection, GatheredColumnLinear):
+                    raise RuntimeError("unexpected Muse channel projection")
+                yield projection.operation(tokens)
+
+    def _exchange(self, tokens: int) -> AbstractContextManager[None]:
+        if not self.workspace.channel_exchange:
+            return nullcontext()
+        group = self.shard.device.tp
+        if not isinstance(group, ChannelGroup):
+            raise RuntimeError("missing channel exchange backend")
+        return group.planned_channels(self._channels(tokens))
+
     def _pack(self, batch: BranchBatch, kept: int, save: bool) -> _Packed:
         count = len(batch.blocks)
         if (
@@ -115,7 +143,7 @@ class MuseForward:
             or (batch.readouts is not None and len(batch.readouts) != count)
             or (kept and save)
         ):
-            raise ValueError("invalid single-state Muse branch batch")
+            raise ValueError("invalid Muse branch batch")
         positions = (batch.state_reads[0] if batch.state_reads else None) or ()
         fork = batch.forks[0] if batch.forks else None
         adapters = batch.adapters or [None] * count
@@ -224,18 +252,51 @@ class MuseForward:
         # Final index_select, RMS norm, FP32 temporaries and compact readout
         # clone. A saved clone is also charged as persistent state below.
         estimate += rows * self.workspace.hidden * 4 * FP32_BYTES
+        return self._fits(
+            states, estimate, needed if save else 0, needed if kept else 0
+        )
+
+    def admits_fresh(
+        self,
+        batches: tuple[BranchBatch, ...],
+        states: Mapping[tuple[int, int], object],
+        readout_bytes: int,
+    ) -> bool | Refusal:
+        parts = [self._pack(batch, 0, False) for batch in batches]
+        estimate = self.workspace.bytes_for(
+            parts[0].data, *(part.data for part in parts[1:])
+        )
+        rows = sum(sum(map(len, part.offsets)) for part in parts)
+        if self.output:
+            rows += sum(len(part.positions) for part in parts)
+            estimate += readout_bytes
+        if self.cast_rows:
+            estimate += self.workspace.row_cast_bytes(
+                sum(part.data.token_count for part in parts)
+            )
+        return self._fits(
+            states, estimate + rows * self.workspace.hidden * 4 * FP32_BYTES, 0, 0
+        )
+
+    def _fits(
+        self,
+        states: Mapping[tuple[int, int], object],
+        estimate: int,
+        new: int,
+        kept_bytes: int,
+    ) -> bool | Refusal:
         device = self.shard.device
         monitor = device.monitor
         if monitor is not None:
             estimate = monitor.workspace_bytes(estimate)
         memory = StepMemory(
             live_bytes=self._live(states),
-            new_bytes=needed if save else 0,
+            new_bytes=new,
             workspace_bytes=max(self.floor, estimate),
         )
         required = self.budget.growth_bytes(memory)
         fixed = device.initialized + self.budget.resident_bytes
-        if fixed + (needed if kept else 0) + required > self.limit:
+        if fixed + kept_bytes + required > self.limit:
             return Refusal.LIMIT
         room = monitor.available(required) if monitor else device.free()
         fits = self.budget.fits_step(
@@ -322,7 +383,10 @@ class MuseForward:
         ids = list(chain(data.prefix, *data.blocks))
         embeds = model.embed(torch.tensor([ids], device=device))
         context = model.new_context(n, n, embeds.dtype) if save else None
-        with self.shard.route.on(rows, layout.total, forks):
+        with (
+            self.shard.route.on(rows, layout.total, forks),
+            self._exchange(layout.total),
+        ):
             hidden = model.forward_branches(
                 embeds,
                 torch.tensor([positions], device=device),
@@ -341,3 +405,71 @@ class MuseForward:
                 context.reads = reads.clone()
             pending = MuseState(context, n, packed.positions, packed.fork)
         return BranchReads(hidden[:block_reads], [reads]), pending
+
+    @torch.inference_mode()
+    def forward_fresh(self, batches: tuple[BranchBatch, ...]) -> BranchReads:
+        """Project independent states together, keeping each owner's attention private."""
+        parts = [self._pack(batch, 0, False) for batch in batches]
+        model = self.shard.model
+        device = self.shard.device.device
+        lengths = [len(part.data.prefix) for part in parts]
+        blocks = tuple(block for part in parts for block in part.data.blocks)
+        owners = [i for i, part in enumerate(parts) for _ in part.data.blocks]
+        routes = tuple(
+            route
+            for part in parts
+            for route in (part.data.routes or (0,) * len(part.data.blocks))
+        )
+        combined = MuseInput(
+            tuple(chain.from_iterable(part.data.prefix for part in parts)),
+            blocks,
+            routes=routes,
+        )
+        layout = Branches(lengths, list(map(len, blocks)), owners, model.layout, device)
+        positions = [j for length in lengths for j in range(length)]
+        for owner, block in zip(owners, blocks, strict=True):
+            positions.extend(range(lengths[owner], lengths[owner] + len(block)))
+        rows = combined.adapter_rows(self.names, device)
+        forks: dict[str, tuple[torch.Tensor, int]] = {}
+        indices = [
+            layout.state_tokens + end - 1 - offset
+            for end, reads in zip(
+                layout.cu_blocks_host[1:],
+                chain.from_iterable(part.offsets for part in parts),
+                strict=True,
+            )
+            for offset in reads
+        ]
+        at = len(indices)
+        for i, part in enumerate(parts):
+            start = layout.cu_states_host[i]
+            if self.output:
+                indices.extend(start + j for j in part.positions)
+            if part.fork:
+                name, first = part.fork
+                old, layer = forks.get(name, (rows[name], first))
+                if first != layer:
+                    raise ValueError("inconsistent layer for Muse fork")
+                forks[name] = (
+                    torch.cat(
+                        (old, torch.arange(start, start + lengths[i], device=device))
+                    ),
+                    first,
+                )
+        ids = list(chain(combined.prefix, *blocks))
+        with (
+            self.shard.route.on(rows, layout.total, forks),
+            self._exchange(layout.total),
+        ):
+            hidden = model.forward_branches(
+                model.embed(torch.tensor([ids], device=device)),
+                torch.tensor([positions], device=device),
+                layout,
+                rows=torch.tensor(indices, dtype=torch.long, device="cpu"),
+            )[0]
+        result = BranchReads(hidden[:at], [])
+        for part in parts:
+            n = len(part.positions) if self.output else 0
+            result.states.append(hidden[at : at + n] if n else None)
+            at += n
+        return result

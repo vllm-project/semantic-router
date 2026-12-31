@@ -1660,11 +1660,27 @@ adapter contributions, then copies only the KV heads owned by each rank.
 For this release each rank computes 256 channels and retains 128 per
 projection. The load plan counts the extra weights and the step budget
 includes the wider temporary output. Cached states retain the local width.
-Attention output and MLP down projections still reduce FP32 partials on
-Ascend and CUDA. The internal CPU verifier instead partitions those two projections
-by output channel, gathering disjoint inputs and outputs to preserve the
-native BF16 dot-product length. CPU parity alone cannot establish HCCL
-parity.
+
+CUDA TP2 and Ascend TP4 reduce FP32 partial sums for attention output
+and MLP down projections. On Ascend TP2, even an FP32 sum of partial
+products can round differently from a single full dot product. As in the
+CPU verifier, these two projections own disjoint output channels. Each
+rank gathers the BF16 inputs, computes complete dot products for its own
+outputs and gathers the BF16 results in rank order. It loads only its own
+weight shard. Small calls can repeat that shard temporarily to keep the
+native matrix width, discarding the duplicate outputs before applying LoRA.
+Large projections can overlap transfers and computation on successive tiles.
+
+Before exchanging activations, HCCL ranks compare the ordered projection
+descriptors for the forward, including shapes and tile boundaries. A local
+mismatch, incomplete plan or failed transfer invalidates the group. When
+one native forward has several independent fresh states, Ascend TP2 keeps
+their projections together if the step fits. Attention and readouts stay
+separate for each state. Reused states retain the versioned cache protocol.
+The admission check accounts for the transient wider projections, gathered
+activations and any repeated heads for rectangular attention blocks.
+See [Ascend TP2 measurements](records/mobius-ascend-tp2-projection-parity.md)
+for the latency and memory trade-off.
 
 At startup, workers check device identities and the collective backend. The
 runtime runs each golden request twice through the group. Missing, malformed
@@ -1699,10 +1715,12 @@ but TP4 still crossed a confidence threshold of 0.30.
 | Single device | 0.491959 | 0.262061 | No |
 | TP2, sharded K/V (earlier) | 0.458263 | 0.312606 | Yes |
 | TP4, sharded K/V (earlier) | 0.461561 | 0.307659 | Yes |
-| TP2, full K/V | 0.478994 | 0.281509 | No |
+| TP2, full K/V, partial sums (earlier) | 0.478994 | 0.281509 | No |
+| TP2, full K/V, output channels | 0.491959 | 0.262061 | No |
 | TP4, full K/V | 0.466241 | 0.300638 | Yes |
 
-The TP2 confidence difference is 0.019448. On TP4, both the score
+The TP2 confidence difference fell from 0.019448 to zero on this input.
+On TP4, both the score
 difference (0.025718) and confidence difference (0.038577) exceed 0.02.
 Both widths matched the independent startup record. The startup
 tolerance applies to the checked golden requests and their available

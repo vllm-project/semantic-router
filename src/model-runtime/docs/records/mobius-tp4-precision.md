@@ -2,9 +2,11 @@
 
 Changing TP size can change a routing decision even when all startup
 checks match. Keep the native single-device response as the reference.
-The runtime still uses full-width K/V with FP32 reductions for attention
-output and MLP down projections. The experiments below did not justify
-changing those projections. No reference answers or tolerances changed.
+The measurements below predate the [Ascend TP2 output-channel
+change](mobius-ascend-tp2-projection-parity.md). They document the earlier
+TP2 baseline and the current TP4 layout. TP4 keeps full-width K/V with
+FP32 reductions for attention output and MLP down projections.
+No reference answers or tolerances changed.
 
 ## Reproduce a comparison
 

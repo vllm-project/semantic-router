@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import torch
 import torch.distributed as dist
 
+from .channel_gather import (
+    ChannelPlan,
+    ChannelProjection,
+    agree_channels,
+    project_channels,
+)
 from .collectives import DeviceTPGroup
 from .topology import Replica
 
@@ -50,6 +58,55 @@ class HCCLTPGroup(DeviceTPGroup):
     @property
     def scratch_bytes(self) -> int:
         return _SCRATCH_BYTES if self.size > PAIR_SIZE else 0
+
+    _channels: ChannelPlan | None = None
+    _failed = False
+
+    @contextmanager
+    def planned_channels(
+        self, operations: Iterable[ChannelProjection]
+    ) -> Iterator[None]:
+        """Only this TP2 group participates in the schedule and the transfers."""
+        if self._failed or self._channels is not None or self.size != PAIR_SIZE:
+            raise RuntimeError("invalid HCCL channel scope")
+        try:
+            with torch.inference_mode(False), torch.no_grad():
+                plan = agree_channels(self._sequence, tuple(operations), self._agree)
+            self._channels = plan
+            yield
+            if self._failed or plan.position != len(plan.entries):
+                raise RuntimeError("incomplete HCCL channel plan")
+        except BaseException:
+            # A peer may have submitted the next gather. Never retry in place.
+            self._failed = True
+            raise
+        finally:
+            self._channels = None
+
+    def all_reduce_sum(self, value: torch.Tensor, *, tag: str) -> torch.Tensor:
+        if self._failed or self._channels is not None:
+            self._failed = True
+            raise RuntimeError("unexpected SUM during HCCL channel exchange")
+        return super().all_reduce_sum(value, tag=tag)
+
+    def gather_projection(
+        self,
+        operation: ChannelProjection,
+        value: torch.Tensor,
+        project: Callable[[torch.Tensor], torch.Tensor],
+    ) -> torch.Tensor:
+        if self._failed or self._channels is None:
+            raise RuntimeError("channel projection requires an agreed HCCL plan")
+        try:
+            self._channels.consume(operation)
+            self._sequence += 1
+            with torch.inference_mode(False), torch.no_grad():
+                return project_channels(
+                    operation, value, project, self._device, self._group
+                )
+        except BaseException:
+            self._failed = True
+            raise
 
     def _use_pairwise(self, value: torch.Tensor) -> bool:
         return (

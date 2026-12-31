@@ -1,4 +1,4 @@
-"""Host-only MOBIUS text planning. A physical step has one state and many blocks."""
+"""Host-only MOBIUS text planning. Keep fresh forwards intact when the transport allows."""
 
 from __future__ import annotations
 
@@ -10,13 +10,14 @@ from functools import partial
 
 from ...errors import PackageError
 from ...execution.coordinator import ReservationError, Work
-from ...execution.payload import RowValue
+from ...execution.payload import Rows, RowValue
 from ...execution.protocol import (
     FP32_BYTES,
     MAX_PAYLOAD,
     MAX_ROWS,
     Access,
     ProtocolError,
+    RankStep,
     Words,
 )
 from ...execution.steps import Step
@@ -34,7 +35,7 @@ from .family import (
 )
 from .prompt import PromptEncoder
 from .runner import Read
-from .tp_codec import encode, payload_bytes, resume, validate_retry
+from .tp_codec import encode, group, payload_bytes, resume, validate_retry
 from .tp_readout import restore, validate_rows
 from .tp_weights import TextPackage, validate_metadata
 
@@ -119,6 +120,7 @@ def decode(
 class _Part:
     slots: Words
     width: int
+    forward: int = 0
 
 
 def _split(items: list[MobiusItem], slots: Words, limit: int) -> Iterator[_Part]:
@@ -167,7 +169,7 @@ def _parts(model: TextFrontend, items: list[MobiusItem]) -> Iterator[_Part]:
         segmented=False,
         supports_segments=False,
     )
-    for forward in forwards:
+    for index, forward in enumerate(forwards):
         if not isinstance(forward, planning.Branches):
             raise ValueError("MOBIUS text TP requires branches")
         slots = forward.slots()
@@ -176,16 +178,72 @@ def _parts(model: TextFrontend, items: list[MobiusItem]) -> Iterator[_Part]:
         for _, members in itertools.groupby(
             zip(forward.batch.owners, slots, strict=True), key=lambda pair: pair[0]
         ):
-            yield from _split(items, tuple(i for _, i in members), model.limit)
+            for part in _split(items, tuple(i for _, i in members), model.limit):
+                yield replace(part, forward=index)
+
+
+def _encode(
+    model: TextFrontend, items: list[MobiusItem], part: _Part
+) -> tuple[RankStep, tuple[planning.Readout, ...]]:
+    slots = part.slots
+    state = items[slots[0]].state
+    reads = tuple(planning.readout(i, items[i]) for i in slots)
+    data = BranchBatch(
+        [list(state.ids)],
+        [items[i].block for i in slots],
+        [0] * len(slots),
+        adapters=[items[i].adapter for i in slots],
+        forks=[state.fork],
+        state_reads=[state.reads or None],
+    )
+    full = encode(model.package, data, reads, part.width)
+    return full, reads
+
+
+def _fresh(
+    model: TextFrontend, size: int, items: list[MobiusItem], parts: list[_Part]
+) -> Step[Work] | None:
+    encoded = [_encode(model, items, part) for part in parts]
+    frame = group([step for step, _ in encoded])
+    if frame.units > model.limit or not frame.fits_frame(frame.rows):
+        return None
+
+    def validate(rows: Rows) -> None:
+        at = 0
+        for _, reads in encoded:
+            count = len(items[reads[0].slot].state.reads)
+            validate_rows(reads, count, frame.width, rows[at : at + len(reads)])
+            at += len(reads)
+        if at != len(rows):
+            raise ProtocolError("unexpected extra MOBIUS rows")
+
+    return Step(Work((frame,) * size, validate=validate), frame.rows)
 
 
 def plan(
-    model: TextFrontend, size: int, batch: BatchInput[MobiusItem]
+    model: TextFrontend,
+    size: int,
+    batch: BatchInput[MobiusItem],
+    *,
+    pack_fresh: bool = False,
 ) -> Generator[Step[Work], int | None, None]:
     """Scope every key, version and last use to one executor.run call."""
     items = batch.items
     parts = list(_parts(model, items))
     remaining = Counter(items[p.slots[0]].state.key for p in parts)
+    # Preserve GEMM geometry only for an original independent forward.
+    # A state spanning steps still uses the normal versioned protocol.
+    if (
+        pack_fresh
+        and len(parts) > 1
+        and len(remaining) == len(parts)
+        and parts[0].forward == parts[-1].forward
+    ):
+        fresh = _fresh(model, size, items, parts)
+        if fresh is not None:
+            if (yield fresh) is not None:
+                raise ProtocolError("unexpected MOBIUS group feedback")
+            return
     keys = {key: i for i, key in enumerate(remaining, 1)}
     versions: dict[Hashable, int] = {}
     for part in parts:
@@ -196,16 +254,7 @@ def plan(
         remaining[identity] -= 1
         more = bool(remaining[identity])
         version = versions.get(identity, 0)
-        reads = tuple(planning.readout(i, items[i]) for i in slots)
-        data = BranchBatch(
-            [list(state.ids)],
-            [items[i].block for i in slots],
-            [0] * len(slots),
-            adapters=[items[i].adapter for i in slots],
-            forks=[state.fork],
-            state_reads=[state.reads or None],
-        )
-        full = encode(model.package, data, reads, part.width)
+        full, reads = _encode(model, items, part)
         fallback = None
         probe: Words = ()
         if version:

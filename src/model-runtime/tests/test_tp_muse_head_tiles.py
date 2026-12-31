@@ -142,3 +142,19 @@ def test_worker_binds_the_budget_to_each_layer_and_respects_limits(tmp_path):
     assert engine.admits(batch, 0, False, {}) is True
     engine.limit -= 1
     assert engine.admits(batch, 0, False, {}) is Refusal.LIMIT
+
+
+def test_repeated_local_heads_keep_every_query_and_one_copy_of_each_key():
+    attn = Attention(
+        dict(CONFIG, num_attention_heads=4, num_key_value_heads=1, head_dim=16), 0
+    )
+    q, k, v = (torch.randn(n, h, 16) for n, h in ((3, 4), (11, 1), (11, 1)))
+    expected = attn.attend(q, k, v)
+    for limit, heads in [(300, 8), (140, 4)]:
+        attn.head_tiles = SDPAHeadTiles(limit, block_copies=2)
+        with patch.object(attn, "_sdpa", wraps=attn._sdpa) as call:
+            result = attn.attend(q, k, v)
+        torch.testing.assert_close(result, expected)
+        queries, keys = call.call_args.args[:2]
+        assert queries.shape == (3, heads, 16)
+        assert keys.shape == (11, heads // 4, 16)

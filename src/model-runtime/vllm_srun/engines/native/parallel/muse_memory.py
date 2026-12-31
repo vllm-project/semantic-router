@@ -29,6 +29,7 @@ class MuseWorkspace:
     kv_projection_width: int = 0
     gather_width: int = 0
     head_tiles: SDPAHeadTiles | None = None
+    channel_exchange: bool = False
 
     @classmethod
     def from_plan(cls, config: Mapping[str, Any], plan: RankPlan) -> MuseWorkspace:
@@ -97,10 +98,11 @@ class MuseWorkspace:
         width = max(self.inner, self.heads * self.dim)
         return (self.hidden + tokens) * width * FP32_BYTES
 
-    def bytes_for(self, data: MuseInput) -> int:
+    def bytes_for(self, data: MuseInput, *others: MuseInput) -> int:
         """Conservative simultaneous storage, independent of kernel fast paths."""
-        n = data.token_count
-        keys = n + data.context_length
+        parts = (data, *others)
+        n = sum(part.token_count for part in parts)
+        keys = n + sum(part.context_length for part in parts)
         q, kv = self.heads * self.dim, self.kv_heads * self.dim
         # Layer.forward retains inputs, residuals, norms, projections and gated
         # attention while forming the MLP. Include RoPE, copies and reduction
@@ -113,9 +115,24 @@ class MuseWorkspace:
         # A gathered input or output can coexist with the checked SUM copy
         # and the conversion back to model precision.
         common += 3 * n * self.gather_width
+        if self.channel_exchange:
+            # Transient native-width projection for short contractions.
+            common += self.hidden * (self.gather_width + 1)
         # SDPA math can keep scores, probabilities and an isneginf bitmap
         # together. Also allow for mask conversion and GQA expansion of K/V.
-        cells = self.score_area(data)
+        # Branches share projections but never attend to other states.
+        cells = max(map(self.score_area, parts))
+        copies = self.head_tiles.block_copies if self.head_tiles else 1
+        if copies > 1 and self.full:
+            # State attention stays local. Each independent rectangular
+            # block may use the original head count, bounded by max_scores.
+            block_area = max(
+                len(b) * (len(part.prefix) + part.context_length + len(b))
+                for part in parts
+                for b in part.blocks
+            )
+            cells = max(cells, copies * block_area)
+            common += copies * (2 * n * q + 2 * keys * kv)
         scores = cells * self.heads
         if self.head_tiles is not None and scores > self.head_tiles.max_scores:
             scores = self.head_tiles.peak_scores(self.heads, cells)
@@ -123,11 +140,11 @@ class MuseWorkspace:
             # assembled output. Mask and GQA bounds below stay full size.
             common += 2 * n * q
         attention = scores * (2 * FP32_BYTES + 1) + cells * 2 * FP32_BYTES
-        attention += FP32_BYTES * (2 * keys * q + 2 * n * q)
+        attention += copies * FP32_BYTES * (2 * keys * q + 2 * n * q)
         # Gate, up projection, activation and product. The row-parallel output
         # and its reduction are included in the common hidden-width buffers.
         mlp = 4 * n * self.inner * FP32_BYTES
-        if data.routes and self.adapter_rank:
+        if self.adapter_rank and any(part.routes for part in parts):
             # Routed projections can retain selected rows, partial and reduced
             # low-rank rows, deltas and an out-of-place index_add result.
             width = max(

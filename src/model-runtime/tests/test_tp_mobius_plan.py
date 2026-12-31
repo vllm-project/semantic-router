@@ -202,3 +202,56 @@ def test_precommit_checks_padding_probabilities_and_pointer_positions(release):
     ):
         with pytest.raises(ProtocolError):
             work.validate(invalid)
+
+
+def test_group_preserves_state_order_and_checks_the_entire_frame(release):
+    _, package = release
+    plain = MobiusState((1, 2, 3), (0, 1), blocks=2)
+    forked = replace(plain, fork=("span", 2), blocks=1)
+    items = [item(plain, 4), item(forked, 5, "span", pointer=True), item(plain, 6)]
+    frontend = tp_steps.frontend(*release, 64)
+    batch = BatchInput(items, False, 0, "text", False)
+    (step,) = tp_steps.plan(frontend, 2, batch, pack_fresh=True)
+    frame = step.payload.ranks[0]
+    assert frame.rows == step.slots == (0, 2, 1)
+    assert frame.access == Access.NONE and frame.units == 9 and frame.width == 4
+    a, b = tp_codec.unpack_group(frame, package)
+    assert a.blocks == ((4,), (6,)) and b.fork == ("span", 2)
+    assert (a.width, b.width) == (2, 4)
+    rows = (
+        (0, (0.5, 0.5, 0.0, 0.0)),
+        (2, (0.5, 0.5, 0.0, 0.0)),
+        (1, (0.5, 0.5, 0.2, 0.6)),
+    )
+    step.payload.validate(rows)
+    for bad in [
+        rows[:-1],
+        rows[::-1],
+        rows + rows,
+        ((0, (0.5, 0.5, 0.0, 0.1)), *rows[1:]),
+    ]:
+        with pytest.raises(ProtocolError):
+            step.payload.validate(bad)
+    for bad_frame in [
+        replace(frame, payload=frame.payload[:-1]),
+        replace(frame, payload=frame.payload + b"x"),
+        replace(frame, access=Access.SAVE, key=2, version=1),
+        replace(frame, units=frame.units + 1),
+        replace(frame, width=3),
+        replace(frame, inputs=frame.inputs[:-1]),
+    ]:
+        with pytest.raises(ProtocolError):
+            tp_codec.unpack_group(bad_frame, package)
+
+
+def test_fresh_group_never_absorbs_a_cache_hit(release):
+    state = MobiusState((1, 2, 3), (0, 2), blocks=2)
+    items = [item(state, 4), item(state, 5)]
+    frontend = tp_steps.frontend(*release, 4)
+    gen = tp_steps.plan(
+        frontend, 2, BatchInput(items, False, 0, "text", False), pack_fresh=True
+    )
+    first = next(gen).payload.ranks[0]
+    assert first.access == Access.SAVE
+    second = gen.send(1).payload.ranks[0]
+    assert second.access == Access.RELEASE and second.key == first.key

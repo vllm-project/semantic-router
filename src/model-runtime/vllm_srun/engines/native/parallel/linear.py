@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager
+from typing import Any, Protocol, runtime_checkable
 
 import torch
 import torch.nn.functional as F
 from torch import nn
 
-from ..models.branch_lora import BranchLinear, Route
+from ....distributed.channel_gather import ChannelProjection
+from ..models.branch_lora import BranchLinear, Route, adapted
 
 
 class TPGroup(Protocol):
@@ -37,6 +40,23 @@ class ColumnParallelLinear(nn.Module):
         return F.linear(x, self.weight, self.bias)
 
 
+_CHANNEL_TILE = 2048
+
+
+@runtime_checkable
+class ChannelGroup(Protocol):
+    def planned_channels(
+        self, operations: Iterable[ChannelProjection]
+    ) -> AbstractContextManager[None]: ...
+
+    def gather_projection(
+        self,
+        operation: ChannelProjection,
+        value: torch.Tensor,
+        project: Callable[[torch.Tensor], torch.Tensor],
+    ) -> torch.Tensor: ...
+
+
 class GatheredColumnLinear(nn.Module):
     """Shard outputs when a split inner product changes native BF16 rounding.
 
@@ -50,6 +70,56 @@ class GatheredColumnLinear(nn.Module):
         self.projection = projection
         self.group = group
         self.tag = tag
+        self.channels = group if isinstance(group, ChannelGroup) else None
+
+    def _column(self) -> ColumnParallelLinear:
+        layer = self.projection
+        if isinstance(layer, BranchLinear):
+            layer = layer.base
+        if not isinstance(layer, ColumnParallelLinear):
+            raise RuntimeError("unexpected channel projection")
+        return layer
+
+    def _short_contraction(self, x: torch.Tensor) -> torch.Tensor:
+        # On a single tile, output width can also select the accumulation
+        # order. Restore the native width without fetching peer weights.
+        # The kernel may also split K differently near the right edge.
+        # Keep this rank's original column positions before applying LoRA.
+        layer = self._column()
+        weight = torch.cat((layer.weight, layer.weight))
+        bias = torch.cat((layer.bias, layer.bias)) if layer.bias is not None else None
+        start = self.group.rank * layer.out_features
+        full = F.linear(x, weight, bias)
+        y = full.narrow(-1, start, layer.out_features).contiguous()
+        if isinstance(self.projection, BranchLinear):
+            return adapted(x, [self.projection], [y])[0]
+        return y
+
+    def operation(self, tokens: int) -> ChannelProjection:
+        layer = self._column()
+        # Adapter offsets refer to the complete batch, including forks.
+        routed = isinstance(self.projection, BranchLinear) and bool(
+            self.projection.route.rows or self.projection.route.forks
+        )
+        contraction = layer.in_features > self.group.size * layer.out_features
+        # A small split of an expanding projection can change rounding. A
+        # wider contraction also needs identical row counts across tiles.
+        # The other path can merge the short tail into the preceding tile.
+        minimum = 2 if contraction else 4
+        tile = (
+            _CHANNEL_TILE
+            if not routed
+            and (not contraction or tokens % _CHANNEL_TILE == 0)
+            and minimum * _CHANNEL_TILE <= tokens <= 32 * _CHANNEL_TILE
+            else 0
+        )
+        return ChannelProjection(
+            self.tag,
+            (tokens, layer.in_features // self.group.size),
+            torch.bfloat16,
+            tile_rows=tile,
+            output_channels=layer.out_features,
+        )
 
     def _gather(self, x: torch.Tensor, phase: str) -> torch.Tensor:
         # The checked SUM protocol also implements a gather when channel
@@ -62,6 +132,14 @@ class GatheredColumnLinear(nn.Module):
         return full.to(x.dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.channels is not None:
+            op = self.operation(x.shape[0])
+            # Decide on the original logical shape. A tile from a longer
+            # request must keep the local width for the whole pipeline.
+            short = op.shape[0] <= _CHANNEL_TILE and op.shape[1] > op.output_channels
+            return self.channels.gather_projection(
+                op, x, self._short_contraction if short else self.projection
+            )
         local = self.projection(self._gather(x, "input"))
         return self._gather(local, "output")
 

@@ -16,6 +16,7 @@ from ..engines.native.parallel.devices import NativeBackend
 from ..engines.native.parallel.muse_checkpoint import plan_muse
 from ..engines.native.parallel.muse_forward import MuseForward, MuseState
 from ..engines.native.parallel.muse_staging import MuseShard, stage_muse
+from ..engines.native.parallel.npu import NPUBackend
 from ..execution.bootstrap import DeviceBudgetError, Loaded
 from ..execution.multiproc import WorkerGroup
 from ..execution.payload import Rows, RowValue
@@ -53,6 +54,15 @@ class _Runner:
     def admits(
         self, step: RankStep, states: Mapping[tuple[int, int], object]
     ) -> bool | Refusal:
+        if tp_codec.is_fresh_group(step):
+            parts = tp_codec.unpack_group(step, self.package)
+            if step.units > self.capacity:
+                return Refusal.LIMIT
+            return self.engine.admits_fresh(
+                tuple(part.batch() for part in parts),
+                states,
+                sum(part.readout_bytes for part in parts),
+            )
         data = tp_codec.unpack(step, self.package)
         if data.context_length + step.units > self.capacity:
             return Refusal.LIMIT
@@ -78,9 +88,13 @@ class _Runner:
     def _execute(
         self, step: RankStep, slots: Words, state: object | None
     ) -> Completion:
-        data = tp_codec.unpack(step, self.package)
         if step.rows != slots:
             raise ProtocolError("unexpected text readout slots")
+        if tp_codec.is_fresh_group(step):
+            if state is not None:
+                raise ProtocolError("unexpected cached state for fresh MOBIUS group")
+            return self._fresh(step)
+        data = tp_codec.unpack(step, self.package)
         if state is not None and (
             not isinstance(state, MuseState) or state.digest != data.state_digest
         ):
@@ -102,6 +116,27 @@ class _Runner:
         # before any worker may acknowledge RUN.
         self.engine.completed(pending)
         return Completion(rows, feedback=feedback, state=pending)
+
+    def _fresh(self, step: RankStep) -> Completion:
+        parts = tp_codec.unpack_group(step, self.package)
+        reads = self.engine.forward_fresh(tuple(part.batch() for part in parts))
+        rows: list[tuple[int, RowValue]] = []
+        if self.heads is not None:
+            at = 0
+            for part, hidden in zip(parts, reads.states, strict=True):
+                end = at + len(part.blocks)
+                rows.extend(
+                    tp_readout.read_rows(
+                        replace(part, width=step.width),
+                        self.package,
+                        self.heads,
+                        reads.blocks[at:end],
+                        hidden,
+                    )
+                )
+                at = end
+        self.engine.completed(None)
+        return Completion(tuple(rows))
 
 
 @dataclass(frozen=True)
@@ -142,14 +177,17 @@ class TextExecutor(WorkerGroup[MobiusItem, Read]):
         self.frontend = frontend
         size = len(limits)
         # Preserve native BF16 projection width before selecting local KV heads.
-        # CPU BF16 kernels can also change extraction spans when the inner
-        # dot is split. Keep their dot width and distribute the outputs.
+        # Even FP32 partials can round differently from one full dot. Keep
+        # the inner dimension intact on CPU and two-device Ascend replicas.
+        channels = isinstance(backend, NPUBackend) and backend.preserve_inner_product(
+            size
+        )
         checkpoint = plan_muse(
             package,
             size,
             output_rank,
             full_kv=True,
-            gather_rows=backend.placement is None,
+            gather_rows=backend.placement is None or channels,
         )
         load = stage_muse(
             checkpoint,
@@ -160,7 +198,7 @@ class TextExecutor(WorkerGroup[MobiusItem, Read]):
             max_batch_rows=MAX_ROWS,
         )
         super().__init__(
-            partial(tp_steps.plan, frontend, size),
+            partial(tp_steps.plan, frontend, size, pack_fresh=channels),
             load,
             replica_id=replica_id,
             size=size,

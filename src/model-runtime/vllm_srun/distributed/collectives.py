@@ -20,6 +20,7 @@ _DTYPES = (
 )
 _MAX_DIMS = 8
 MAX_TAG = 256
+HEADER_WORDS = 4 + _MAX_DIMS + MAX_TAG
 
 
 def _descriptor(
@@ -34,7 +35,7 @@ def _descriptor(
     Even an invalid input participates, so its peers see the refusal instead
     of entering an unmatched collective. The tag is exact, not a process hash.
     """
-    words = torch.zeros(4 + _MAX_DIMS + MAX_TAG, dtype=torch.int64, device="cpu")
+    words = torch.zeros(HEADER_WORDS, dtype=torch.int64, device="cpu")
     if (
         value.device != device
         or value.layout != torch.strided
