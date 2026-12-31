@@ -41,17 +41,38 @@ from .router_accounting import (
     value_summary,
 )
 
-# Robust answer extraction patterns for structured response parsing
-ANSWER_PATTERN_PRIMARY = re.compile(
-    r"(?:answer\s*:?\s+)([A-Z])(?:\s|[.!?)]|$)", re.IGNORECASE
+# An option letter is read only where the reply states it as the answer. Keywords
+# match in any case; the letter must be uppercase unless it ends the clause, so
+# that words ("answer is a ...") are not taken as options.
+_LETTER = r"[*(\[]*(?:([A-Z])(?![\w'])|([a-z])(?=[*)\]]*(?:[.!?,;]|$)))"
+_STATED_ANSWER_PATTERNS = tuple(
+    re.compile(pattern, re.MULTILINE)
+    for pattern in (
+        # "Answer: B", "the final answer is (B)", "the best option is B".
+        # "option A" without "is" only mentions an option.
+        r"(?i:\banswer\b(?:\s+is\b)?|\b(?:choice|option)\s+is\b|\bcorrect\s*:)[\s:*-]*"
+        + _LETTER,
+        # "I choose (C)", "I would go with B", "I pick option B"
+        r"(?i:\b(?:choose|select|pick|go\s+with)\b(?:\s+(?:option|choice)\b)?)\s+"
+        + _LETTER,
+        # "therefore it is B"
+        r"(?i:\b(?:therefore|thus|so)\b.*?\bis\b)\s+" + _LETTER,
+        # "It is B.", "the answer would be clearly B": the letter ends the clause
+        r"(?i:\b(?:is|be)\b(?:\s+(?:clearly|definitely|probably)\b)?)[\s:*(\[]*"
+        r"([A-Z])(?=[*)\]]*(?:[.!?,;]|$))",
+        # "B is right", "Option B is correct"
+        r"\b([A-Z])\s+(?i:is\s+(?:the\s+)?(?:correct|right)\b)",
+    )
 )
-ANSWER_PATTERN_FINAL = re.compile(
-    r"(?:final\s*answer\s*:?\s+)([A-Z])(?:\s|[.!?)]|$)", re.IGNORECASE
-)
-ANSWER_PATTERN_CONCLUSION = re.compile(
-    r"(?:therefore|thus|so).*?(?:answer\s+is\s+|is\s+)([A-Z])(?:\s|[.!?)]|$)",
-    re.IGNORECASE,
-)
+# A line holding only the letter: "B", "(B)", "**B**", "Option B"
+_BARE_LETTER_LINE = re.compile(r"^\W*(?i:(?:option|choice)\s+)?([A-Za-z])\W*$")
+# "... I think it is (B)" as the last words of the reply
+_PARENTHESIZED = re.compile(r"\(([A-Z])\)")
+_CLOSING_PARENTHESIZED = re.compile(r"\([A-Z]\)[*.!]*$")
+# "B) Paris": the reply restates one option, not a list of them
+_OPTION_LABEL = re.compile(r"^[\s*]*\(?([A-Z])\)\s", re.MULTILINE)
+# "B. Paris" or "B: Paris", only as the opening of the reply
+_LEADING_LABEL = re.compile(r"\A[\s*]*([A-Z])[.:]\s")
 
 
 def parse_args():
@@ -380,55 +401,32 @@ def extract_structured_answer(response: str) -> str | None:
 
 
 def extract_multiple_choice_answer(response: str) -> str | None:
-    """Extract multiple choice answer (A, B, C, D, etc.)."""
-    # Try multiple extraction patterns in order of preference
-    patterns = [ANSWER_PATTERN_PRIMARY, ANSWER_PATTERN_FINAL, ANSWER_PATTERN_CONCLUSION]
+    """Extract multiple choice answer (A, B, C, D, etc.).
 
-    for pattern in patterns:
+    Returns None when the reply does not state an option: guessing a letter
+    would score an unanswered question at random.
+    """
+    for pattern in _STATED_ANSWER_PATTERNS:
         match = pattern.search(response)
         if match:
-            return match.group(1).upper()
+            return match.group(match.lastindex).upper()
 
-    # Additional patterns for common answer formats
-    additional_patterns = [
-        r"(?:correct\s+answer\s+is\s+)([A-Z])",  # "correct answer is E"
-        r"(?:option\s+)([A-Z])",  # "option E"
-        r"(?:choice\s+)([A-Z])",  # "choice E"
-        r"([A-Z])\)",  # "E)" format
-        r"([A-Z])\s*[.!]?\s*$",  # Letter at end of line
-    ]
-
-    for pattern in additional_patterns:
-        match = re.search(pattern, response, re.IGNORECASE)
+    for line in reversed(response.strip().split("\n")[-3:]):
+        match = _BARE_LETTER_LINE.match(line)
         if match:
             return match.group(1).upper()
 
-    # Fallback 1: Look for standalone letters at end of response
-    lines = response.strip().split("\n")
-    for raw_line in reversed(lines[-3:]):  # Check last 3 lines
-        line = raw_line.strip()
-        if len(line) == 1 and line.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-            return line.upper()
+    last_line = response.strip().split("\n")[-1]
+    letters = _PARENTHESIZED.findall(last_line)
+    if len(letters) == 1 and _CLOSING_PARENTHESIZED.search(last_line):
+        return letters[0]
 
-    # Fallback 2: Look for letters in specific contexts (more targeted)
-    # Check for patterns like "is E" or "answer E" in last few lines
-    for raw_line in reversed(lines[-3:]):
-        line = raw_line.strip()
-        # Look for letter after common words
-        context_match = re.search(
-            r"(?:is|answer|option|choice)\s+([A-Z])(?:\s|[.!?]|$)", line, re.IGNORECASE
-        )
-        if context_match:
-            return context_match.group(1).upper()
+    labels = _OPTION_LABEL.findall(response)
+    if len(labels) == 1:
+        return labels[0]
 
-    # Final fallback: Find last letter that appears to be an answer (not in middle of words)
-    # Only consider letters that are standalone or followed by punctuation
-    for match in re.finditer(r"\b([A-Z])(?:\s|[.!?)]|$)", response):
-        letter = match.group(1).upper()
-        if letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-            return letter  # Return the last match found
-
-    return None
+    match = _LEADING_LABEL.match(response)
+    return match.group(1) if match else None
 
 
 def extract_binary_answer(response: str) -> str | None:
