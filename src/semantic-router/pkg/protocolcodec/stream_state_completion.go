@@ -591,7 +591,7 @@ func (state *streamState) finalize(reason error) ([]llmprotocol.Event, error) {
 	if reason == nil {
 		reason = errors.New("upstream stream ended without a terminal event")
 	}
-	protocolError := streamFinalizationError(reason, "upstream stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	event, err := state.next(llmprotocol.Event{Type: llmprotocol.EventResponseFailed, Error: protocolError, StopReason: llmprotocol.StopError})
 	if err != nil {
 		return nil, err
@@ -599,12 +599,17 @@ func (state *streamState) finalize(reason error) ([]llmprotocol.Event, error) {
 	return []llmprotocol.Event{event}, nil
 }
 
-func streamFinalizationError(reason error, incompleteMessage string) *llmprotocol.ProtocolError {
+// streamIncomplete is what a client reads of a stream that ended before its answer did.
+// The second sentence is OpenAI's: some clients go by an error's words whether they ask
+// again, such as the coding agent Pi.
+const streamIncomplete = "The upstream stream ended before completion. You can retry your request."
+
+func streamFinalizationError(reason error) *llmprotocol.ProtocolError {
 	var protocolError *llmprotocol.ProtocolError
 	if errors.As(reason, &protocolError) {
 		return protocolError
 	}
-	protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete", incompleteMessage, reason)
+	protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete", streamIncomplete, reason)
 	switch {
 	case errors.Is(reason, context.Canceled):
 		protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_canceled", "stream was canceled", reason)

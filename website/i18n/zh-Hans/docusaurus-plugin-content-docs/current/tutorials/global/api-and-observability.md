@@ -240,13 +240,13 @@ global:
 | RAG | `rag_retrieval_attempts_total`, `rag_retrieval_latency_seconds`, `rag_cache_hits_total`, `rag_cache_misses_total` |
 | Router Memory | `llm_memory_retrieval_total` （`backend`、`status`）, `llm_memory_retrieval_latency_seconds`, `llm_memory_retrieval_results`, `llm_memory_store_operations_total`, `llm_memory_cache_hits_total`, `llm_memory_cache_misses_total`, `llm_memory_extraction_total` |
 | 会话 | `llm_session_model_transitions_total`, `llm_session_turn_prompt_tokens`, `llm_session_turn_completion_tokens`, `llm_session_turn_cost` |
-| 翻译与请求参数策略 | `llm_translation_lossy_total`（按 `reason`，其中的数量写作 `N`）, `llm_thinking_left_out_total`（按 `model` 和 `changed`），见[前文发生变化的 thinking](../../installation/protocol-compatibility#thinking-whose-prefix-changed), `sr_request_params_blocked_total` |
+| 翻译与请求参数策略 | `llm_translation_lossy_total`（按 `reason`，其中的数量写作 `N`）, `llm_thinking_left_out_total`（按 `model` 和 `changed`），见[前文发生变化的 thinking](../../installation/protocol-compatibility#thinking-whose-prefix-changed)和[后端无法读取的加密推理](../../installation/protocol-compatibility#encrypted-reasoning-a-backend-cant-read), `sr_request_params_blocked_total` |
 | 信号 | `llm_signal_extraction_total`, `llm_signal_match_total`, `llm_signal_extraction_latency_seconds` |
 | 配置生命周期 | `llm_config_updates_total` （`source`、`result`、`stage`）, `llm_config_update_duration_seconds`, `llm_config_active_version`, `llm_config_active_info` （`version`、`hash`）, `llm_config_last_rejection_timestamp_seconds` |
 | 远程模型调用 | `llm_remote_connector_requests_total` （按 `operation`、`outcome`）, `llm_remote_connector_request_duration_seconds`, `llm_remote_connector_retries_total` |
 | Recipe 路由 | `llm_entrypoint_requests_total`, `llm_recipe_selections_total`, `llm_routing_stage_duration_seconds` （阶段 `signals`、`decision`、`algorithm`、`prompt_compression`）, `llm_prompt_compression_total` （按 `recipe` 和 `outcome`：`compressed`、`skipped_disabled`、`skipped_min_length`、`skipped_max_tokens`） |
 | 上下文窗口 | `llm_context_window_checks_total` （按 `count`：`exact` 或 `proxy`，以及 `verdict`：`fits`、`in_band` 或 `exceeds`）, `llm_context_window_refusals_total` （按 `count`）, `llm_context_window_margin` （按 `count`）, `llm_context_window_wait_seconds`, `llm_context_window_tokenizer_loaded` （按 `tokenizer`），来自[上下文窗口检查](../../installation/model-configuration#check-prompts-against-the-context-window) |
-| 路由输入 | `llm_routing_input_removed_total` （按 `kind`：`skipped_message`、`stripped_block`），来自 [`global.router.routing_input`](../signal/overview#choose-the-user-text-signals-read) |
+| 路由输入 | `llm_routing_input_removed_total` （按 `kind`：`skipped_message`、`stripped_block`），即[路由文本](../signal/overview#choose-the-user-text-signals-read)略去的内容：智能体 harness 自己的消息，以及 `global.router.routing_input` 指定的内容 |
 | 流式请求体 | `llm_streamed_body_arrival_seconds`, `llm_streamed_body_bytes`, `llm_streamed_body_chunks` （按 `recipe`；仅 STREAMED 和 FULL_DUPLEX_STREAMED 模式） |
 | 投影 | `llm_projection_score` （按配置中的 Recipe 和投影名称） |
 | Trace 导出 | `llm_trace_export_spans_total` （按导出批次结果） |

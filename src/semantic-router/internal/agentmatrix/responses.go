@@ -3,6 +3,7 @@ package agentmatrix
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,7 +12,15 @@ import (
 // Responses is OpenAI's Responses API in front of a reasoning model of the
 // GPT-6 generation, for a client that keeps the conversation itself
 // (store: false).
-type Responses struct{}
+type Responses struct {
+	// Pins is a gateway in front of the models that takes a conversation to the
+	// deployment which the ids of its items come from, and has one model there. It
+	// asks for the encrypted reasoning by itself, so everybody gets that.
+	Pins bool
+	// Older is GPT-5 or a GPT-5 Codex model. It takes an additional_tools item, but
+	// wants a call of such a tool back with the namespace it gave it.
+	Older bool
+}
 
 func (Responses) cache() promptCache {
 	return &endingCache{held: map[[32]byte]bool{}, minimum: 1024}
@@ -30,7 +39,13 @@ var (
 		"reasoning":            {"type", "id", "summary", "content", "encrypted_content", "status"},
 		"function_call":        {"type", "id", "call_id", "name", "namespace", "arguments", "status"},
 		"function_call_output": {"type", "id", "call_id", "output", "status"},
+		"additional_tools":     {"type", "id", "role", "tools"},
+		"configuration_update": {"type", "id", "reasoning"},
 	}
+	// "GPT-6.2 Astra and GPT-6.2 Sol reject requests that set reasoning.effort
+	// (Responses) or reasoning_effort (Chat Completions) to none."
+	// https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort
+	responsesEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 	// responsesPrefixes are what the ids of a model's own items begin with. The
 	// API refuses another: "Invalid 'input[2].id': 'call_1'. Expected an ID that
 	// begins with 'fc'."
@@ -50,6 +65,9 @@ type responsesRequest struct {
 	*exchange
 	prompt Prompt
 	items  []responsesItem
+	older  bool
+	pins   bool
+	joined map[string]bool // the tools of additional_tools items
 	calls  map[string]bool // the call ids the input has a call for
 	open   []string        // calls without their output
 	// reasoning are the ids of the reasoning items since the last input of the
@@ -62,8 +80,8 @@ type responsesItem struct {
 	members      map[string]json.RawMessage
 }
 
-func (Responses) read(x *exchange) Prompt {
-	c := &responsesRequest{exchange: x, calls: map[string]bool{}, reasoning: map[string]bool{}}
+func (gpt Responses) read(x *exchange) Prompt {
+	c := &responsesRequest{exchange: x, older: gpt.Older, pins: gpt.Pins, joined: map[string]bool{}, calls: map[string]bool{}, reasoning: map[string]bool{}}
 	c.only("", x.members, "model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls", "max_output_tokens",
 		"max_tool_calls", "metadata", "previous_response_id", "prompt_cache_key", "prompt_cache_options", "prompt_cache_retention",
 		"reasoning", "safety_identifier", "service_tier", "store", "stream", "stream_options", "temperature", "text", "top_logprobs",
@@ -76,10 +94,14 @@ func (Responses) read(x *exchange) Prompt {
 		}
 	}
 	reasoning, words := object(x.members["reasoning"]), object(x.members["text"])
+	c.Effort = text(reasoning["effort"])
+	x.asks("reasoning.effort", reasoning["effort"], responsesEfforts)
 	c.only("reasoning", reasoning, "effort", "summary", "context")
 	// https://developers.openai.com/api/docs/guides/prompt-caching#which-settings-affect-the-cached-prefix
 	c.prompt = append(c.prompt, Piece{
-		Kind: PieceSettings, At: "reasoning, text, parallel_tool_calls",
+		// "Common reason to change prefix": "Changing reasoning effort".
+		// https://developers.openai.com/api/docs/guides/keep-prefix-unchanged
+		Kind: PieceSettings, At: "reasoning, text, parallel_tool_calls", binds: true,
 		Text: fmt.Sprintf("[effort %s, text %s, parallel %s]", text(reasoning["effort"]), Sorted(x.members["text"]), string(x.members["parallel_tool_calls"])),
 	})
 	c.only("text", words, "format", "verbosity")
@@ -160,6 +182,18 @@ func (c *responsesRequest) input() {
 			c.call(item)
 		case "function_call_output":
 			c.output(item, index)
+		case "additional_tools":
+			// The tools join from here on:
+			// https://developers.openai.com/api/docs/guides/keep-prefix-unchanged
+			if role := text(item.members["role"]); role != "" && role != "developer" {
+				c.refuse("Invalid value: '%s'. Supported values are: 'developer'.", role)
+			}
+			for index, raw := range list(item.members["tools"]) {
+				c.tool(fmt.Sprintf("%s.tools[%d]", item.at, index), "", object(raw))
+				c.joined[text(object(raw)["name"])] = true
+			}
+		case "configuration_update":
+			c.updated(item, index)
 		}
 	}
 	for _, id := range c.open {
@@ -184,17 +218,21 @@ func (c *responsesRequest) opening() {
 	}
 }
 
-// identity checks an item's id: its length, what it begins with, and that the
-// reasoning which produced the item comes with it. The last is #9028: "Item
-// 'msg_…' of type 'message' was provided without its required 'reasoning'
-// item: 'rs_…'."
+// identity checks an item's id: its length, what it begins with, which counts
+// for a user's message as well, and that the reasoning which produced the item
+// comes with it. The last is #9028: "Item 'msg_…' of type 'message' was
+// provided without its required 'reasoning' item: 'rs_…'."
 func (c *responsesRequest) identity(item responsesItem) {
 	if len(item.id) > 64 {
 		c.refuse("Invalid '%s.id': string too long. Expected a string with maximum length 64, but got a string with length %d instead.", item.at, len(item.id))
 	}
 	made := item.kind != "message" || text(item.members["role"]) == "assistant"
-	if prefix := responsesPrefixes[item.kind]; made && item.id != "" && !strings.HasPrefix(item.id, prefix) {
+	if prefix := responsesPrefixes[item.kind]; item.id != "" && !strings.HasPrefix(item.id, prefix) {
 		c.refuse("Invalid '%s.id': '%s'. Expected an ID that begins with '%s'.", item.at, item.id, prefix)
+	}
+	if giver := c.session.sealed[item.id].model; c.pins && item.id != "" && giver != "" && giver != c.Model {
+		c.status = http.StatusServiceUnavailable
+		c.refuse("The conversation's pinned deployment is temporarily unavailable. Retry the request.")
 	}
 	if source := c.session.sealed[item.id].id; item.kind != "reasoning" && item.id != "" && source != "" && !c.reasoning[source] {
 		c.refuse("Item '%s' of type '%s' was provided without its required 'reasoning' item: '%s'.", item.id, item.kind, source)
@@ -228,7 +266,7 @@ func (c *responsesRequest) message(item responsesItem) {
 			c.refuse("Invalid value: '%s'. Supported values are: '%s' and others.", text(part["type"]), direction)
 		}
 		c.only(at, part, known...)
-		said := text(part["text"])
+		said := text(part["text"]) + picture(part)
 		if said == "" {
 			said = Ordered(raw)
 		}
@@ -290,6 +328,22 @@ func (c *responsesRequest) sealed(item responsesItem, index int) {
 	c.prompt = append(c.prompt, Piece{Kind: PieceThinking, At: item.at, ID: state, Text: "\n[reasoning] " + state})
 }
 
+// updated reads a change of the effort, which counts from its place on:
+// https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation
+func (c *responsesRequest) updated(item responsesItem, index int) {
+	if c.session.steady {
+		c.refuse("The 'configuration_update' item type is not supported with this model.")
+	}
+	reasoning := object(item.members["reasoning"])
+	c.only(item.at+".reasoning", reasoning, "effort")
+	c.asks(item.at+".reasoning.effort", reasoning["effort"], responsesEfforts)
+	if index > 0 && c.items[index-1].kind == item.kind {
+		c.refuse("Invalid '%s': a 'configuration_update' item cannot directly follow another one.", item.at)
+	}
+	c.Effort = text(reasoning["effort"])
+	c.prompt = append(c.prompt, Piece{Kind: PieceSettings, At: item.at, Text: "\n[effort " + c.Effort + "]", binds: true})
+}
+
 func (c *responsesRequest) call(item responsesItem) {
 	id := text(item.members["call_id"])
 	if len(id) > 64 {
@@ -298,6 +352,9 @@ func (c *responsesRequest) call(item responsesItem) {
 	c.calls[id] = true
 	c.open = append(c.open, id)
 	arguments, name := text(item.members["arguments"]), text(item.members["name"])
+	if c.older && c.joined[name] && text(item.members["namespace"]) == "" {
+		c.refuse("Missing namespace for function_call '%s'", name)
+	}
 	c.prompt.turn("assistant", item.at)
 	c.prompt = append(c.prompt, Piece{
 		Kind: PieceCall, At: item.at, ID: id, Name: name, Said: arguments,
@@ -313,7 +370,7 @@ func (c *responsesRequest) output(item responsesItem, index int) {
 	c.open = slices.DeleteFunc(c.open, func(open string) bool { return open == id })
 	said := text(item.members["output"])
 	for _, raw := range list(item.members["output"]) {
-		said += text(object(raw)["text"])
+		said += text(object(raw)["text"]) + picture(object(raw))
 	}
 	c.prompt.turn("tool", item.at)
 	c.prompt = append(c.prompt, Piece{
@@ -324,10 +381,10 @@ func (c *responsesRequest) output(item responsesItem, index int) {
 
 // write answers as the API does: reasoning whose text stays with OpenAI, a
 // message with its phase, the calls.
-// shows gives a summary of the reasoning when the request asks for one.
+// shows gives a summary of the reasoning, a quiet one when the request asks for it.
 // https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries
 func (Responses) shows(x *exchange) string {
-	if given(object(x.members["reasoning"])["summary"]) {
+	if !x.session.quiet || given(object(x.members["reasoning"])["summary"]) {
 		return x.Step.Thinking
 	}
 	return ""
@@ -336,26 +393,27 @@ func (Responses) shows(x *exchange) string {
 func (Responses) remembers() bool { return true }
 func (Responses) oneSystem() bool { return false }
 
-func (Responses) write(x *exchange) {
+func (gpt Responses) write(x *exchange) {
 	var output []map[string]any
 	reasoning := ""
 	if x.Step.Thinking != "" {
 		reasoning = "rs_0" + x.name("rs", 0, 48)
+		x.session.sealed[reasoning] = seal{model: x.Model}
 		state := x.opaque("gAAAAA", 300)
 		x.seal(state, "")
 		summary := []any{}
 		if x.Shown != "" {
 			summary = []any{map[string]any{"type": "summary_text", "text": x.Shown}}
 		}
-		item := map[string]any{"type": "reasoning", "id": reasoning, "summary": summary}
+		item := map[string]any{"type": "reasoning", "id": reasoning, "summary": summary, "content": []any{}}
 		// https://developers.openai.com/api/docs/guides/reasoning#encrypted-reasoning-items
-		if strings.Contains(string(x.members["include"]), `"reasoning.encrypted_content"`) {
+		if gpt.Pins || strings.Contains(string(x.members["include"]), `"reasoning.encrypted_content"`) {
 			item["encrypted_content"] = state
 		}
 		output = append(output, item)
 	}
 	own := func(id string) string {
-		x.session.sealed[id] = seal{id: reasoning}
+		x.session.sealed[id] = seal{model: x.Model, id: reasoning}
 		return id
 	}
 	if x.Step.Text != "" {
@@ -422,6 +480,9 @@ func responsesStream(response map[string]any, output []map[string]any) []map[str
 		switch item["type"] {
 		case "reasoning":
 			opened["summary"] = []any{}
+			if state, sent := item["encrypted_content"].(string); sent {
+				opened["encrypted_content"] = state[:len(state)/2] // another one than at its end
+			}
 			for part, summary := range item["summary"].([]any) {
 				said := summary.(map[string]any)["text"].(string)
 				deltas = append(deltas, about("response.reasoning_summary_part.added", map[string]any{"summary_index": part, "part": map[string]any{"type": "summary_text", "text": ""}}))

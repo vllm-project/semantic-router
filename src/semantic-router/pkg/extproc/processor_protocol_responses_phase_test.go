@@ -164,14 +164,14 @@ func TestResponsesPhaseReachesAStreamingClient(t *testing.T) {
 	require.Equal(t, []string{"final_answer"}, itemPhases(t, sent.Input), "the stored stream lost its label: %s", next.Upstream.Body)
 }
 
-// A Chat backend has no field for the label: the Router serves the history
-// without it and reports the loss.
-func TestResponsesPhaseIsDroppedForAChatBackend(t *testing.T) {
+// A Chat backend has no field for the label, and its model misses nothing: the Router
+// serves the history without it and without a warning.
+func TestResponsesPhaseIsLeftOutForAChatBackend(t *testing.T) {
 	record := runPhaseCase(t, newPhaseRecorder(t), `{"model":"chat-model","store":false,"input":`+phasedResponsesClientHistory+`}`,
 		jsonUpstream(string(extProcResponseFixture(llmprotocol.OpenAIChatV1))), false)
 	require.NotContains(t, string(record.Upstream.Body), "phase")
 	require.Contains(t, string(record.Upstream.Body), "Four.")
-	require.Contains(t, record.Response.Header.Get(headers.VSRWarnings), `field="input.phase"`)
+	require.NotContains(t, record.Response.Header.Get(headers.VSRWarnings), "phase")
 }
 
 // A backend may label a message only on output_item.done, or change the label

@@ -154,7 +154,11 @@ func (r *OpenAIRouter) holdOnSnapshot(ctx *RequestContext, decisionKey string, c
 		return toolTurnHold{}, false
 	}
 	held, rung, ok := r.holdOn(listed, candidate)
-	if !ok || !r.heldCandidateServes(ctx, held, candidate) {
+	// An image is no reason to decide anew: where the model reads none and another
+	// of the decision's does, that one serves the turn (selectHeldCandidate).
+	view := *ctx
+	view.VSRSelectedCandidate = &candidate
+	if !ok || !r.heldCandidateServes(&view, held, candidate) {
 		return toolTurnHold{}, false
 	}
 	return toolTurnHold{decision: held, candidate: candidate, rung: rung}, true

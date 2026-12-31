@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,14 +114,20 @@ type rule struct {
 	says string
 }
 
+// changed is the good request with a change.
+func (talk *talk) changed(t *testing.T, edit func(request map[string]any)) map[string]any {
+	t.Helper()
+	var request map[string]any
+	require.NoError(t, json.Unmarshal([]byte(Encode(talk.good)), &request))
+	edit(request)
+	return request
+}
+
 func (talk *talk) check(t *testing.T, rules []rule) {
 	t.Helper()
 	for _, rule := range rules {
 		t.Run(rule.name, func(t *testing.T) {
-			var request map[string]any
-			require.NoError(t, json.Unmarshal([]byte(Encode(talk.good)), &request))
-			rule.edit(request)
-			got := talk.send(t, request, Step{Text: "Done."})
+			got := talk.send(t, talk.changed(t, rule.edit), Step{Text: "Done."})
 			said := strings.Join(append(got.Refusals, got.Lost...), "\n")
 			require.Contains(t, said, rule.says)
 			require.Equal(t, rule.says == "", said == "", said)
@@ -185,6 +192,12 @@ func TestClaudeTakesARequestByItsRules(t *testing.T) {
 		{"a member it does not know", func(r map[string]any) { r["reasoning_effort"] = "high" }, "reasoning_effort: Extra inputs are not permitted"},
 		{"no limit", func(r map[string]any) { delete(r, "max_tokens") }, "max_tokens: Field required"},
 		{"an old thinking mode", func(r map[string]any) { member(r, "thinking")["type"] = "enabled" }, "not supported for this model"},
+		{"no thinking, at a high effort", func(r map[string]any) {
+			r["thinking"], r["output_config"] = map[string]any{"type": "disabled"}, map[string]any{"effort": "high"}
+		}, ""},
+		{"no thinking, at a higher one", func(r map[string]any) {
+			r["thinking"], r["output_config"] = map[string]any{"type": "disabled"}, map[string]any{"effort": "max"}
+		}, "output_config.effort 'max' is not supported when thinking is disabled"},
 		{"a conversation the assistant ends", func(r map[string]any) { cut(r, "messages", 6) }, "must end with a user message"},
 		{"a system message after the assistant", func(r map[string]any) {
 			messages := at(r, "messages").([]any)
@@ -194,6 +207,12 @@ func TestClaudeTakesARequestByItsRules(t *testing.T) {
 	talk := startClaudeTalk(t)
 	talk.header = http.Header{}
 	require.Len(t, talk.send(t, talk.good, thinks(4)).Refusals, 2, "two members need a beta header")
+}
+
+func TestAClaudeThatAlwaysThinksRefusesAnOff(t *testing.T) {
+	talk := startClaudeTalk(t)
+	talk.providers.Models["m"] = Claude{Thinks: true}
+	talk.check(t, []rule{{"no thinking", func(r map[string]any) { r["thinking"] = map[string]any{"type": "disabled"} }, `"thinking.type.disabled" is not supported for this model`}})
 }
 
 // A deferred tool that nothing names is no part of the prompt, so it can come
@@ -245,6 +264,63 @@ func TestClaudeKeepsItsThinkingWhenAToolArrives(t *testing.T) {
 	talk.check(t, []rule{{"a definition with its header", change("tool_addition", defined), ""}})
 }
 
+// insert puts an entry into a list of the request, at its end for -1.
+func insert(r map[string]any, list string, index int, entry map[string]any) {
+	entries := at(r, list).([]any)
+	if index < 0 {
+		index = len(entries)
+	}
+	r[list] = slices.Insert(slices.Clone(entries), index, any(entry))
+}
+
+// Both providers take another effort in the conversation. OpenAI binds reasoning
+// to the request's own effort too, Anthropic only to those in the conversation.
+func TestAnotherEffortByEachProvidersRules(t *testing.T) {
+	t.Run("OpenAI", func(t *testing.T) {
+		const lost = "reasoning removed, prefix_mismatch"
+		update := map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": "high"}}
+		talk := startResponsesTalk(t)
+		talk.check(t, []rule{
+			{"another setting", func(r map[string]any) { r["reasoning"] = map[string]any{"effort": "high"} }, lost},
+			{"an item behind everything", func(r map[string]any) { insert(r, "input", -1, update) }, ""},
+			{"an item before older reasoning", func(r map[string]any) { insert(r, "input", 2, update) }, lost},
+			{"two in a row", func(r map[string]any) { insert(r, "input", -1, update); insert(r, "input", -1, update) }, "cannot directly follow another one"},
+			{"an effort it doesn't take", func(r map[string]any) {
+				insert(r, "input", -1, map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": "none"}})
+			}, "reasoning.effort has an invalid value: none"},
+		})
+		require.Equal(t, "high", talk.send(t, talk.changed(t, func(r map[string]any) { insert(r, "input", -1, update) }), thinks(5)).Effort)
+		talk.session.Steady()
+		talk.check(t, []rule{{"one effort for all turns", func(r map[string]any) { insert(r, "input", -1, update) }, "not supported with this model"}})
+	})
+	t.Run("Anthropic", func(t *testing.T) {
+		change := map[string]any{"role": "system", "content": []any{}, "output_config": map[string]any{"effort": "high"}}
+		talk := startClaudeTalk(t)
+		talk.check(t, []rule{{"without its header", func(r map[string]any) { insert(r, "messages", -1, change) }, "output_config: Extra inputs are not permitted"}})
+		talk.header.Add("anthropic-beta", "mid-conversation-output-config-2026-07-01")
+		talk.check(t, []rule{
+			{"another setting", func(r map[string]any) { r["output_config"] = map[string]any{"effort": "high"} }, ""},
+			{"a message behind everything", func(r map[string]any) { insert(r, "messages", -1, change) }, ""},
+			{"a message before older thinking", func(r map[string]any) { insert(r, "messages", 1, change) }, "The block is bound to a different conversation"},
+			{"with thinking off", func(r map[string]any) {
+				member(r, "thinking")["type"] = "disabled"
+				insert(r, "messages", -1, change)
+			}, "effort cannot change when thinking is disabled"},
+		})
+		// It starts with the user's next words, which results are not.
+		for says, effort := range map[string]string{"": "", "And now?": "high"} {
+			require.Equal(t, effort, talk.send(t, talk.changed(t, func(r map[string]any) {
+				insert(r, "messages", -1, change)
+				if says != "" {
+					insert(r, "messages", -1, map[string]any{"role": "user", "content": says})
+				}
+			}), thinks(5)).Effort)
+		}
+		talk.session.Steady()
+		talk.check(t, []rule{{"one effort for all turns", func(r map[string]any) { insert(r, "messages", -1, change) }, "output_config: Extra inputs are not permitted"}})
+	})
+}
+
 func startResponsesTalk(t *testing.T) *talk {
 	t.Helper()
 	return startTalk(t, Responses{}, `{"model":"m","store":false,"include":["reasoning.encrypted_content"],
@@ -263,6 +339,10 @@ func startResponsesTalk(t *testing.T) *talk {
 }
 
 func TestResponsesTakesARequestByItsRules(t *testing.T) {
+	clock := map[string]any{"type": "function", "name": "clock", "parameters": map[string]any{"type": "object"}}
+	joins := func(role string) map[string]any {
+		return map[string]any{"type": "additional_tools", "role": role, "tools": []any{clock}}
+	}
 	// The input is: developer, user, reasoning, message, call, call, output,
 	// output, and the second reply.
 	startResponsesTalk(t).check(t, []rule{
@@ -282,11 +362,42 @@ func TestResponsesTakesARequestByItsRules(t *testing.T) {
 			member(r, "input", 0, "content", 0)["cache_control"] = map[string]any{"type": "ephemeral"}
 		}, "Unknown parameter: 'input[0].content[0].cache_control'"},
 		{"a sampling control", func(r map[string]any) { r["temperature"] = 0.5 }, "'temperature' is not supported with this model"},
+		{"a tool more", func(r map[string]any) { r["tools"] = append(at(r, "tools").([]any), clock) }, "reasoning removed, prefix_mismatch"},
+		{"a tool that joins at the end", func(r map[string]any) { r["input"] = append(at(r, "input").([]any), joins("developer")) }, ""},
+		{"a tool that joins for the user", func(r map[string]any) { r["input"] = append(at(r, "input").([]any), joins("user")) }, "Supported values are: 'developer'"},
+		{"no effort at all", func(r map[string]any) { r["reasoning"] = map[string]any{"effort": "none"} }, "Property reasoning.effort has an invalid value: none"},
 	})
+}
+
+// A GPT-5 takes a tool that joins later. The call of one comes back without its
+// namespace from every client of another API, and that it refuses.
+func TestAnOlderGPTWantsTheNamespaceOfAToolThatJoined(t *testing.T) {
+	clock := map[string]any{"type": "function", "name": "clock", "parameters": map[string]any{"type": "object"}}
+	for _, older := range []bool{false, true} {
+		for _, namespace := range []string{"", "tools"} {
+			providers := &Providers{Models: map[string]Family{"m": Responses{Older: older}}}
+			session, mark := providers.Session("s")
+			talk := &talk{providers: providers, session: session, header: http.Header{}}
+			got := talk.send(t, map[string]any{"model": "m", "store": false, "input": []any{
+				map[string]any{"type": "message", "role": "user", "content": "What time is it? " + mark},
+				map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{clock}},
+				map[string]any{"type": "function_call", "call_id": "call_1", "name": "clock", "namespace": namespace, "arguments": "{}"},
+				map[string]any{"type": "function_call_output", "call_id": "call_1", "output": "Noon."},
+			}}, Step{Text: "Noon."})
+			require.Equal(t, older && namespace == "", strings.Contains(strings.Join(got.Refusals, "\n"), "Missing namespace for function_call 'clock'"), got.Refusals)
+		}
+	}
 }
 
 const chatOpening = `{"model":"m","tools":[{"type":"function","function":{"name":"run","description":"Runs.","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}}],
 	"messages":[{"role":"system","content":"FILLER"},{"role":"user","content":"Go on. MARK"}]}`
+
+var chatPicture = map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,iVBORw0KGgo="}}
+
+// illustrate puts a picture behind the words of a message.
+func illustrate(message map[string]any) {
+	message["content"] = []any{map[string]any{"type": "text", "text": message["content"]}, chatPicture}
+}
 
 func keepChat(request map[string]any, reply *Reply) {
 	messages := append(at(request, "messages").([]any), reply.Native[0])
@@ -306,6 +417,8 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 		startTalk(t, OpenAIChat(), chatOpening, ReadChat, keepChat).check(t, append(results,
 			rule{"a member it does not know", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "Hm." }, "Unknown parameter: 'messages[2].reasoning_content'"},
 			rule{"a long call id", func(r map[string]any) { member(r, "messages", 2, "tool_calls", 0)["id"] = strings.Repeat("c", 65) }, "is no id this provider takes"},
+			rule{"a picture of the user's", func(r map[string]any) { illustrate(member(r, "messages", 1)) }, ""},
+			rule{"a picture in a result", func(r map[string]any) { illustrate(member(r, "messages", 3)) }, "but this message with role 'tool' contains an image URL"},
 		))
 	})
 	t.Run("Mistral", func(t *testing.T) {
@@ -314,9 +427,10 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"OpenAI's output limit", func(r map[string]any) { r["max_completion_tokens"] = 9 }, "body.max_completion_tokens"},
 			rule{"a cache mark", func(r map[string]any) { member(r, "tools", 0)["cache_control"] = map[string]any{} }, "body.tools[0].cache_control"},
 			rule{"a developer", func(r map[string]any) { member(r, "messages", 0)["role"] = "developer" }, "Input tag 'developer'"},
+			rule{"a name", func(r map[string]any) { member(r, "messages", 1)["name"] = "ana" }, "body.messages[1].name: Extra inputs are not permitted"},
 			rule{"an instruction behind a result", func(r map[string]any) {
 				r["messages"] = append(at(r, "messages").([]any), map[string]any{"role": "system", "content": "Be brief."})
-			}, "Unexpected role 'system' after role 'tool'"},
+			}, ""},
 			rule{"another model's reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "Hm." }, ""},
 		))
 	})
@@ -349,6 +463,8 @@ func TestChatTakesARequestByItsRules(t *testing.T) {
 			rule{"empty reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = "" }, "must be passed back"},
 			rule{"a space for reasoning", func(r map[string]any) { member(r, "messages", 2)["reasoning_content"] = " " }, ""},
 			rule{"a second system message", func(r map[string]any) { member(r, "messages", 1)["role"] = "system" }, "System message must be at the beginning"},
+			rule{"an effort between its own", func(r map[string]any) { r["reasoning_effort"] = "medium" }, "invalid value: medium. Allowed values are: none, low, high, max."},
+			rule{"a picture", func(r map[string]any) { illustrate(member(r, "messages", 1)) }, "unknown variant `image_url`, expected `text`"},
 		))
 	})
 }
@@ -414,6 +530,18 @@ func TestDifferencesNameWhatATranslationLosesOrMakesUp(t *testing.T) {
 
 // An instruction may lose its place and be joined to another. It stays one as
 // long as the model reads it as one.
+// A picture is the same to its model in every API.
+func TestAPictureIsTheSameInEveryAPI(t *testing.T) {
+	for name, part := range map[string]string{
+		"Messages":  `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}`,
+		"Responses": `{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo=","detail":"high"}`,
+		"Chat":      Encode(chatPicture),
+	} {
+		require.Equal(t, "[picture iVBORw0KGgo=]", picture(object([]byte(part))), name)
+	}
+	require.Empty(t, picture(object([]byte(`{"type":"text","text":"image_url"}`))))
+}
+
 func TestDemotedNamesInstructionsThatBecameTheUsersWords(t *testing.T) {
 	client := Prompt{{Kind: PieceSystem, At: "system", Said: "Be brief."}, {Kind: PieceUser, Said: "Go."}, {Kind: PieceSystem, At: "messages.1", Said: "Run no command."}}
 	require.Empty(t, Demoted(client, client))

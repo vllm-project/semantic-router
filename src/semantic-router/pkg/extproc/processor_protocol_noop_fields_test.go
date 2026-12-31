@@ -87,11 +87,9 @@ func droppedFieldWarning(reason, field string) string {
 // safety_identifier ask a backend for nothing it would not do anyway. A Chat
 // or Responses request that carries them is served, its backend receives none
 // of them, even from a backend of the client's own format, which would
-// otherwise receive the client's bytes, and the answer's x-vsr-warnings
-// reports each as dropped.
-func TestNoOpRequestFieldsAreDroppedWithAWarning(t *testing.T) {
-	tier := droppedFieldWarning("the auto and default service tiers ask for the backend's standard processing", "service_tier")
-	modalities := droppedFieldWarning("text is the only output a backend returns without modalities", "modalities")
+// otherwise receive the client's bytes. The answer's x-vsr-warnings reports the
+// identifier, which the provider would have used, and not the other two.
+func TestNoOpRequestFieldsAreDropped(t *testing.T) {
 	identifier := droppedFieldWarning("an end-user identifier for the provider's abuse monitoring is not model input", "safety_identifier")
 	for _, test := range []struct {
 		name, path, body string
@@ -102,19 +100,19 @@ func TestNoOpRequestFieldsAreDroppedWithAWarning(t *testing.T) {
 			"chat to a Chat backend", "/v1/chat/completions",
 			`{"model":"chat-model","service_tier":"auto","modalities":["text"],"safety_identifier":"user-1234","messages":[{"role":"user","content":"hi"}]}`,
 			llmprotocol.OpenAIChatV1,
-			[]string{modalities, identifier, tier},
+			[]string{identifier},
 		},
 		{
 			"responses to a Responses backend", "/v1/responses",
 			`{"model":"responses-model","store":false,"service_tier":"default","safety_identifier":"user-1234","input":"hi"}`,
 			llmprotocol.OpenAIResponsesV1,
-			[]string{identifier, tier},
+			[]string{identifier},
 		},
 		{
 			"responses to a Chat backend", "/v1/responses",
 			`{"model":"chat-model","store":false,"service_tier":"auto","input":"hi"}`,
 			llmprotocol.OpenAIChatV1,
-			[]string{tier},
+			nil,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -141,35 +139,30 @@ func TestNoOpRequestFieldsAreDroppedWithAWarning(t *testing.T) {
 
 // background:false and top_logprobs:0 ask for what a backend does without
 // the field: the request is served, the backend receives neither field, and
-// x-vsr-warnings reports each as dropped.
-func TestDefaultRequestValuesAreDroppedWithAWarning(t *testing.T) {
-	background := droppedFieldWarning("background false asks for the synchronous response a backend returns without the field", "background")
-	topLogprobs := droppedFieldWarning("zero top_logprobs asks for no log probabilities, which a backend returns without the field", "top_logprobs")
+// nobody lost anything.
+func TestDefaultRequestValuesAreDropped(t *testing.T) {
 	for _, test := range []struct {
 		name, path, body string
 		backend          llmprotocol.WireFormat
-		fields, warnings []string
+		fields           []string
 	}{
 		{
 			"chat zero top logprobs to a Chat backend", "/v1/chat/completions",
 			`{"model":"chat-model","top_logprobs":0,"messages":[{"role":"user","content":"hi"}]}`,
 			llmprotocol.OpenAIChatV1,
 			[]string{"top_logprobs"},
-			[]string{topLogprobs},
 		},
 		{
 			"responses defaults to a Responses backend", "/v1/responses",
 			`{"model":"responses-model","store":false,"background":false,"top_logprobs":0,"input":"hi"}`,
 			llmprotocol.OpenAIResponsesV1,
 			[]string{"background", "top_logprobs"},
-			[]string{background, topLogprobs},
 		},
 		{
 			"responses defaults to a Chat backend", "/v1/responses",
 			`{"model":"chat-model","store":false,"background":false,"top_logprobs":0,"input":"hi"}`,
 			llmprotocol.OpenAIChatV1,
 			[]string{"background", "top_logprobs"},
-			[]string{background, topLogprobs},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -180,8 +173,8 @@ func TestDefaultRequestValuesAreDroppedWithAWarning(t *testing.T) {
 				require.False(t, bytes.Contains(record.Upstream.Body, []byte(`"`+field+`"`)), "the backend received %s: %s", field, record.Upstream.Body)
 			}
 			warnings := record.Response.Header.Get(headers.VSRWarnings)
-			for _, warning := range test.warnings {
-				require.Contains(t, warnings, warning)
+			for _, field := range test.fields {
+				require.NotContains(t, warnings, `field="`+field+`"`)
 			}
 		})
 	}
