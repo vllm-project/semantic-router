@@ -186,17 +186,17 @@ func TestChatUsageStreamFilterIgnoresRepeatedTerminalSentinel(t *testing.T) {
 			pubFilter := NewChatPublicStreamFilter(llmprotocol.DefaultPolicy().Limits.SSEFrameBytes, true)
 			var pubOut []byte
 			for _, read := range reads {
-				out, err := pubFilter.Push(read)
+				pubChunk, err := pubFilter.Push(read)
 				if err != nil {
 					t.Fatalf("public push failed: %v", err)
 				}
-				pubOut = append(pubOut, out...)
+				pubOut = append(pubOut, pubChunk...)
 			}
-			out, err = pubFilter.Finalize()
+			pubChunk, err := pubFilter.Finalize()
 			if err != nil {
 				t.Fatalf("public finalize failed: %v", err)
 			}
-			pubOut = append(pubOut, out...)
+			pubOut = append(pubOut, pubChunk...)
 			wantPub := bytes.Join([][]byte{withNullUsage(content), withNullUsage(finish), terminal}, nil)
 			if !bytes.Equal(pubOut, wantPub) {
 				t.Fatalf("public got %q, want %q", pubOut, wantPub)
