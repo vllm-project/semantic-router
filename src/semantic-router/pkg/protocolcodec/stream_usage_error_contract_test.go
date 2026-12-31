@@ -558,7 +558,7 @@ func TestAnthropicStreamFinalizeUsesCanonicalErrorType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden := "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"stream ended before completion\"}}\n\n"
+	golden := "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"" + streamIncomplete + "\"}}\n\n"
 	if len(frames) != 1 || string(frames[0]) != golden {
 		t.Fatalf("Anthropic final error = %q, want %q", frames, golden)
 	}

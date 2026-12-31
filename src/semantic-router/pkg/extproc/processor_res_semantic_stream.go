@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -762,6 +763,17 @@ func (state *semanticResponseStreamState) delivered() bool {
 	return state != nil && state.failed == nil && state.terminal
 }
 
+// serverFailure is a failure in the stream that the model's server is to blame for: its
+// own word that it failed, which before the stream is a server error's status, or an
+// event that can't be read. Nil for any other end, such as an error of the request's own.
+func (state *semanticResponseStreamState) serverFailure() *llmprotocol.ProtocolError {
+	if state == nil || state.failed == nil ||
+		state.failed.Category != llmprotocol.ErrorUpstreamUnavailable && state.failed.Category != llmprotocol.ErrorUpstreamTimeout {
+		return nil
+	}
+	return state.failed
+}
+
 // streamFailureSummary names a protocol failure by its normalized category and,
 // for an error the Router authored, its code. A decoder copies a provider
 // frame's code, message and parameter verbatim, and those can echo request
@@ -993,8 +1005,8 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		r.finalizeRouterReplay(ctx, routerreplay.LifecycleFailed, "upstream_stream_incomplete")
 	}
 
-	if ctx.streamCut != nil {
-		_, status := brokenStream(ctx.streamCut)
+	if failure := cmp.Or(ctx.streamCut, ctx.SemanticStreamState.serverFailure()); failure != nil {
+		_, status := brokenStream(failure)
 		r.noteBrokenAnswer(ctx, status)
 	} else if !ctx.StreamingAborted {
 		r.recordPrimarySuccess(ctx)

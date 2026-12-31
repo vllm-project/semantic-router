@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Braces, FileUp, Rocket, ShieldCheck, X } from 'lucide-react'
 
 import { selectHasUnsavedChanges, useDSLStore } from '@/stores/dslStore'
+import type { DslMutationOutcome } from '@/stores/dslStoreTypes'
 import type { Diagnostic, DSLFieldObject, QuickFix } from '@/types/dsl'
 import { useReadonly } from '@/contexts/ReadonlyContext'
 import { useAuth } from '@/contexts/AuthContext'
@@ -363,42 +364,60 @@ const BuilderPage: React.FC = () => {
     setSelection,
   })
 
-  const saved = (name: string) =>
+  // Runs a mutation and reports one that did not reach the source. Neither error changes the
+  // working copy, so an open form keeps what was typed.
+  const reachesSource = (
+    name: string,
+    mutate: () => DslMutationOutcome,
+    target = name,
+  ): boolean => {
+    try {
+      if (mutate() !== 'not-found') return true
+      toast.error(`Could not find ${target} in the source`, {
+        description: 'Edit it in the DSL view instead.',
+      })
+    } catch (error) {
+      toast.error(`Could not write ${name}`, { description: errorMessage(error) })
+    }
+    return false
+  }
+  const save = (name: string, mutate: () => DslMutationOutcome) => {
+    if (!reachesSource(name, mutate)) return
     toast.success(`Saved ${name}`, {
       description: 'Written to the working copy. Review and deploy to apply it.',
     })
+  }
+  // A new entity has no block to find, but the recipe it goes into does.
+  const add = (name: string, mutate: () => DslMutationOutcome) => {
+    reachesSource(name, mutate, `recipe ${activeScope?.recipeName}`)
+  }
   const handlers: EntityHandlers = {
-    onUpdateModel: (name, fields) => {
-      mutations.handleUpdateModelFields(name, fields)
-      saved(name)
-    },
-    onUpdateSignal: (signalType, name, fields) => {
-      mutations.handleUpdateSignalFields(signalType, name, fields)
-      saved(name)
-    },
-    onUpdatePlugin: (name, pluginType, fields) => {
-      mutations.handleUpdatePluginFields(name, pluginType, fields)
-      saved(name)
-    },
-    onUpdateProjection: (kind, name, fields) => {
-      if (kind === 'partition') mutations.handleUpdateProjectionPartitionFields(name, fields)
-      else if (kind === 'score') mutations.handleUpdateProjectionScoreFields(name, fields)
-      else mutations.handleUpdateProjectionMappingFields(name, fields)
-      saved(name)
-    },
-    onUpdateRoute: (name, input) => {
-      mutations.handleUpdateRoute(name, input)
-      saved(name)
-    },
+    onUpdateModel: (name, fields) =>
+      save(name, () => mutations.handleUpdateModelFields(name, fields)),
+    onUpdateSignal: (signalType, name, fields) =>
+      save(name, () => mutations.handleUpdateSignalFields(signalType, name, fields)),
+    onUpdatePlugin: (name, pluginType, fields) =>
+      save(name, () => mutations.handleUpdatePluginFields(name, pluginType, fields)),
+    onUpdateProjection: (kind, name, fields) =>
+      save(name, () => {
+        if (kind === 'partition')
+          return mutations.handleUpdateProjectionPartitionFields(name, fields)
+        if (kind === 'score') return mutations.handleUpdateProjectionScoreFields(name, fields)
+        return mutations.handleUpdateProjectionMappingFields(name, fields)
+      }),
+    onUpdateRoute: (name, input) => save(name, () => mutations.handleUpdateRoute(name, input)),
     onAddModel: mutations.handleAddModel,
-    onAddSignal: mutations.handleAddSignal,
-    onAddPlugin: mutations.handleAddPlugin,
-    onAddProjection: (kind, name, fields: DSLFieldObject) => {
-      if (kind === 'partition') mutations.handleAddProjectionPartition(name, fields)
-      else if (kind === 'score') mutations.handleAddProjectionScore(name, fields)
-      else mutations.handleAddProjectionMapping(name, fields)
-    },
-    onAddRoute: mutations.handleAddRoute,
+    onAddSignal: (signalType, name, fields) =>
+      add(name, () => mutations.handleAddSignal(signalType, name, fields)),
+    onAddPlugin: (name, pluginType, fields) =>
+      add(name, () => mutations.handleAddPlugin(name, pluginType, fields)),
+    onAddProjection: (kind, name, fields: DSLFieldObject) =>
+      add(name, () => {
+        if (kind === 'partition') return mutations.handleAddProjectionPartition(name, fields)
+        if (kind === 'score') return mutations.handleAddProjectionScore(name, fields)
+        return mutations.handleAddProjectionMapping(name, fields)
+      }),
+    onAddRoute: (name, input) => add(name, () => mutations.handleAddRoute(name, input)),
   }
 
   const restoreSource = (source: string) => {
@@ -409,13 +428,7 @@ const BuilderPage: React.FC = () => {
 
   const deleteEntity = (kind: EntityKind, name: string, subType?: string) => {
     const before = useDSLStore.getState().dslSource
-    mutations.handleDeleteEntity(kind, name, subType)
-    if (useDSLStore.getState().dslSource === before) {
-      toast.error(`Could not find ${name} in the source`, {
-        description: 'Edit it in the DSL view instead.',
-      })
-      return
-    }
+    if (!reachesSource(name, () => mutations.handleDeleteEntity(kind, name, subType))) return
     toast(`${groupMeta[groupOf(kind)].one} ${name} deleted`, {
       description: 'Removed from the working copy.',
       action: { label: 'Undo', onClick: () => restoreSource(before) },
