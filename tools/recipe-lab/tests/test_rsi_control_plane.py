@@ -321,3 +321,25 @@ def test_a_failed_reload_puts_the_previous_file_back(tmp_path):
     out = a.apply({"recipes": [{"name": "two"}]})
     assert out["status"] == "applied_reload_failed"
     assert yaml.safe_load(path.read_text())["recipes"][0]["name"] == "one"
+
+
+def test_a_canary_that_failed_to_reload_puts_the_live_config_back(tmp_path):
+    """The canary is written over the live file, whose .prev is one version older."""
+    from recipe_lab.rsi.live.actuator import FileActuator
+    from recipe_lab.rsi.live.renderer import RECIPE_NAME
+
+    def recipe(model):
+        decision = {"name": "d", "modelRefs": [{"model": model}]}
+        return {"recipes": [{"name": RECIPE_NAME, "decisions": [decision]}]}
+
+    path = tmp_path / "active.yaml"
+    a = FileActuator(path)
+    a.apply(recipe("old"))
+    a.apply(recipe("live"))
+    live = path.read_text()
+    a.reload_command = "exit 1"
+    out = a.apply(
+        recipe("new"), mode="canary", traffic_percent=5, base_document=recipe("live")
+    )
+    assert out["status"] == "applied_reload_failed"
+    assert path.read_text() == live

@@ -39,6 +39,10 @@ from recipe_lab.rsi.validate import CandidateValidator
 DEPLOYED = frozenset({"applied", "rolled_back"})
 
 
+class NotDeployed(RuntimeError):
+    """The Router did not take the recipe RSI starts from."""
+
+
 @dataclass
 class CircuitBreaker:
     """Freezes auto promotion after a rollback storm; half-opens after a cooldown."""

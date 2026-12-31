@@ -57,6 +57,8 @@ class FileActuator:
         live_canary = mode == "canary" and (
             self.render is not None or base_document is not None
         )
+        target = self.path if live_canary else self._target(mode)
+        before = target.read_bytes() if target.exists() else None
         if live_canary:
             baseline = (
                 copy.deepcopy(base_document)
@@ -87,15 +89,11 @@ class FileActuator:
                     canary_document=copy.deepcopy(document),
                     canary_percent=pct,
                 )
-            target = self.path
             traffic_percent = pct
             self._dump(target, rendered)
         else:
-            target = self._target(mode)
-            if mode == "full":
-                self._baseline = copy.deepcopy(document)
-                if target.exists():
-                    shutil.copyfile(target, target.with_name(target.name + ".prev"))
+            if mode == "full" and before is not None:
+                shutil.copyfile(target, target.with_name(target.name + ".prev"))
             self._dump(
                 target,
                 (
@@ -122,11 +120,13 @@ class FileActuator:
             if r.returncode != 0:
                 out["status"] = "applied_reload_failed"
                 out["reload_stderr"] = r.stderr[-300:]
-                # the Router still runs the previous file, so put it back
-                prev = target.with_name(target.name + ".prev")
-                if prev.exists():
-                    shutil.copyfile(prev, target)
-                    out["restored"] = str(prev)
+                # the Router still runs what the file held, so put that back
+                if before is not None:
+                    target.write_bytes(before)
+                    out["restored"] = True
+                return out
+        if mode == "full":
+            self._baseline = copy.deepcopy(document)
         return out
 
     def rollback(self, version_id: str) -> dict:

@@ -37,7 +37,7 @@ from recipe_lab.rsi.live.backend import LiveReplayBackend
 from recipe_lab.rsi.live.outcomes import join_outcomes
 from recipe_lab.rsi.live.renderer import load_base, render_router_config
 from recipe_lab.rsi.models import IntentSpec, InventorySnapshot
-from recipe_lab.rsi.orchestrator import RSIOrchestrator
+from recipe_lab.rsi.orchestrator import NotDeployed, RSIOrchestrator
 from recipe_lab.rsi.registry import build_registry
 from recipe_lab.rsi.replay_evidence import ReplayEvidence
 from recipe_lab.rsi.validate import CandidateValidator, real_schema_errors
@@ -574,8 +574,11 @@ def _adopt_existing_config(
             capture=settings.capture_answers,
         )
     v.document, v.config_digest = covered, _stable_digest(covered)
-    if covered != current and orch._deploy(covered, mode="full", percent=100):
-        return
+    if covered != current and (
+        failed := orch._deploy(covered, mode="full", percent=100)
+    ):
+        # going on without a version would bootstrap over the operator's recipe
+        raise NotDeployed(f"the Router did not take its own recipe: {failed}")
     orch.versions.put(v, activate=True)
     orch.ledger.append(
         "version.adopted" if current.get("recipes") else "version.bootstrap",

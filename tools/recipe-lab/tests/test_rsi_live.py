@@ -589,6 +589,33 @@ def test_read_only_commands_never_deploy(tmp_path, capsys):
     assert status["active_version"] is None and status["ledger_tail"] == []
 
 
+def test_a_refused_adoption_leaves_the_operators_recipe(tmp_path, capsys):
+    """The Router refuses the first deploy only. Going on would then bootstrap
+    RSI's own recipe over the operator's."""
+    from recipe_lab.rsi.cli import main
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=200)
+    decision = {
+        "name": "default",
+        "priority": 0,
+        "modelRefs": [{"model": "strong"}],
+        "algorithm": {"type": "static"},
+    }
+    before = yaml.safe_dump({"recipes": [{"name": "ops", "decisions": [decision]}]})
+    config.write_text(before)
+    intent = _intent(replay, config).to_dict()
+    flag = tmp_path / "refused"
+    reload_once_refused = f"test -e {flag} || {{ touch {flag}; exit 1; }}"
+    intent["spec"]["runtime_bindings"]["reload_command"] = reload_once_refused
+    path = tmp_path / "intent.yaml"
+    path.write_text(yaml.safe_dump(intent))
+    argv = ["run", "--intent", str(path), "--workdir", str(tmp_path / "w")]
+    assert main(argv) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "error" and "its own recipe" in out["detail"]
+    assert config.read_text() == before
+
 
 def test_a_refused_apply_makes_the_next_one_read_the_etag_again():
     """A 503 persists the config the Router could not activate, which changes
@@ -597,7 +624,7 @@ def test_a_refused_apply_makes_the_next_one_read_the_etag_again():
 
     from recipe_lab.rsi.live.mgmt_actuator import ManagementActuator
 
-    class NoPlan(RuntimeError):
+    class NoPlanError(RuntimeError):
         status = 404
 
     class Client:
@@ -608,7 +635,7 @@ def test_a_refused_apply_makes_the_next_one_read_the_etag_again():
             return SimpleNamespace(etag=self.etag, payload={"recipes": []})
 
         def plan_config(self, yaml_text, mode):
-            raise NoPlan("no plan")
+            raise NoPlanError("no plan")
 
         def apply_config(self, yaml_text, mode, etag):
             self.used.append(etag)

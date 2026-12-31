@@ -122,7 +122,6 @@ class ManagementActuator:
                 )
             traffic_percent = pct
         elif mode == "full":
-            self._baseline = copy.deepcopy(document)
             full = (
                 self.render(copy.deepcopy(document))
                 if self.render is not None
@@ -154,6 +153,8 @@ class ManagementActuator:
             raise
         self._etag = result.etag or etag
         self._last_full = full
+        if mode == "full":
+            self._baseline = copy.deepcopy(document)
         return {
             "status": "applied",
             "mode": mode,

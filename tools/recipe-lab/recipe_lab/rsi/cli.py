@@ -11,7 +11,7 @@ import yaml
 
 from recipe_lab.rsi.adapters_builtin import MemoryEvidence, StaticInventory
 from recipe_lab.rsi.models import IntentSpec
-from recipe_lab.rsi.orchestrator import RSIOrchestrator
+from recipe_lab.rsi.orchestrator import NotDeployed, RSIOrchestrator
 
 
 def _load_intent(path: Path) -> IntentSpec:
@@ -394,7 +394,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         return 0
 
-    orch = _orch(args)
+    try:
+        orch = _orch(args)
+    except NotDeployed as e:
+        _print({"status": "error", "detail": str(e)})
+        return 1
     if args.cmd == "plan":
         _print(orch.plan())
         return 0
