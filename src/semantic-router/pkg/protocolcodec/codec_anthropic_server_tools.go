@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // Anthropic server tools, such as web_search_20250305, run on Anthropic's side
@@ -28,7 +29,7 @@ func decodeAnthropicServerTool(body json.RawMessage, typeName string) (llmprotoc
 		Name         string                     `json:"name"`
 		CacheControl *anthropicCacheControlWire `json:"cache_control"`
 	}
-	if err := json.Unmarshal(body, &definition); err != nil || definition.Name == "" {
+	if err := wirejson.Unmarshal(body, &definition); err != nil || definition.Name == "" {
 		return llmprotocol.Tool{}, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool",
 			"Anthropic tool "+typeName+" requires a name", err)
 	}
@@ -67,7 +68,7 @@ func encodeAnthropicServerTool(tool llmprotocol.Tool) (json.RawMessage, error) {
 // when cache is nil, leaving every other field as it was.
 func setAnthropicServerToolCache(raw json.RawMessage, cache *anthropicCacheControlWire) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	if err := wirejson.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
 	delete(fields, "cache_control")
@@ -81,14 +82,9 @@ func setAnthropicServerToolCache(raw json.RawMessage, cache *anthropicCacheContr
 	return json.Marshal(fields)
 }
 
-// decodeAnthropicServerToolBlock reads a server tool block, reporting false
-// for any other block.
-func decodeAnthropicServerToolBlock(body json.RawMessage) (llmprotocol.Content, bool) {
-	typeName, err := anthropicContentDiscriminator(body)
-	if err != nil || !isAnthropicServerToolBlock(typeName) {
-		return llmprotocol.Content{}, false
-	}
-	return llmprotocol.Content{Kind: llmprotocol.ContentServerTool, Raw: append(json.RawMessage(nil), body...)}, true
+// anthropicServerToolContent is a server tool block, kept as it was sent.
+func anthropicServerToolContent(body json.RawMessage) llmprotocol.Content {
+	return llmprotocol.Content{Kind: llmprotocol.ContentServerTool, Raw: append(json.RawMessage(nil), body...)}
 }
 
 // anthropicTextCitations keeps the citations of a text block, which only a

@@ -784,7 +784,7 @@ func TestLooperStreamingTokenCalibration_UsesPhysicalTargetModelNeverAlias(t *te
 			VSRSelectedModel:         "judge",
 			LooperStreamingActive:    true,
 			LooperTargetModel:        "judge",
-			LooperSynthesisTextBytes: synthesisBytes,
+			responseGroundingRequest: testNeutralRequest("judge", strings.Repeat("a", synthesisBytes)),
 			// Large intermediate panel tokens must NOT poison judge's ratio
 			LooperIntermediateUsage: looper.TokenUsage{
 				PromptTokens:     20000,
@@ -962,12 +962,12 @@ func TestBuildLooperStreamingDispatchResponse_PreservesClientSemanticRequestCont
 			decision := &config.Decision{Name: "test-decision"}
 
 			synthesisBody := []byte(`{"model":"judge","messages":[{"role":"system","content":"synthesis prompt"}]}`)
-			resp, textBytes, err := router.buildLooperStreamingDispatchResponse(synthesisBody, "judge", decision, reqCtx)
+			resp, err := router.buildLooperStreamingDispatchResponse(synthesisBody, "judge", decision, reqCtx)
 			require.NoError(t, err)
 			require.NotNil(t, resp)
 			require.Nil(t, resp.GetImmediateResponse())
 			require.Equal(t, ext_proc.CommonResponse_CONTINUE, resp.GetRequestBody().GetResponse().GetStatus())
-			require.Positive(t, textBytes)
+			require.Equal(t, len("synthesis prompt"), llmprotocol.EstimateInput(reqCtx.responseGroundingRequest).TextBytes, "the synthesis teaches the token rate, not the client's request")
 
 			require.Same(t, originalSemanticReq, reqCtx.SemanticRequest, "reqCtx.SemanticRequest must be restored to client's original request")
 			require.Equal(t, "original-user-model", reqCtx.SemanticRequest.Model)
@@ -1729,7 +1729,7 @@ func TestLooperStreaming_CacheWriteAndLatencyIsolation(t *testing.T) {
 		ExpectStreamingResponse:  true,
 		LooperStreamingActive:    true,
 		LooperTargetModel:        isolatedModel,
-		LooperSynthesisTextBytes: len("do not cache or update latency"),
+		responseGroundingRequest: req,
 		StartTime:                time.Now().Add(-60 * time.Millisecond),
 		ProcessingStartTime:      time.Now().Add(-50 * time.Millisecond),
 		LooperIntermediateUsage: looper.TokenUsage{

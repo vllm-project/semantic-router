@@ -42,7 +42,14 @@ from .errors import (
     with_reason,
 )
 from .heads.task import answers_alike
-from .placement import Placement, check_device, device_kind, lm_head_parameters, place
+from .placement import (
+    Placement,
+    check_device,
+    device_kind,
+    lands_on_cpu,
+    lm_head_parameters,
+    place,
+)
 from .plugins import registry
 from .plugins.base import (
     DEADLINE,
@@ -107,6 +114,26 @@ def _bf16_parameters(spec: ModelSpec, config: ModelConfig, dtype: str) -> int:
     from .engines.native.engine import bf16_resident_parameters
 
     return bf16_resident_parameters(spec.backbone)
+
+
+def _stored_bf16_parameters(spec: ModelSpec, config: ModelConfig, dtype: str) -> int:
+    """The Linear weights the native engine can keep in BF16 on a CPU that computes ``spec`` in FP32: a decoder's.
+
+    An encoder's layers are laid out for oneDNN and copied, and a quantized package keeps its own weights.
+    """
+    backbone = spec.backbone
+    if (
+        spec.encoder
+        or backbone.quantized is not None
+        or backbone.branches
+        or backbone.adapters
+        or config.engine not in (AUTO_ENGINE, "native")
+        or dtypes.published(dtypes.apply(spec, dtype, False).dtype, False) != "float32"
+    ):
+        return 0
+    from .engines.native.engine import bf16_resident_parameters
+
+    return bf16_resident_parameters(backbone)
 
 
 def _auto_rank(engine: str, preferred: str | None) -> tuple[int, int, str]:
@@ -511,6 +538,7 @@ class ServedModel:
             _bf16_parameters(spec, config, dtype),
             dtype,
             cpu_bf16,
+            partial(_stored_bf16_parameters, spec, config, dtype),
         )
         device = placement.device
         if (
@@ -564,7 +592,7 @@ class ServedModel:
         neighbors = frozenset(
             planned_engine(served)
             for served in process.served_models()
-            if served is not config and device_kind(served.device) == "cpu"
+            if served is not config and lands_on_cpu(served.device)
         )
         if (
             self.engine == "onnxruntime"
@@ -587,6 +615,7 @@ class ServedModel:
             threads=process.threads,
             cpu_neighbors=neighbors,
             batch_invariant=invariant,
+            keep_stored=placement.keeps_stored,
         )
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
         free = device.free_memory
@@ -1255,15 +1284,18 @@ class Runtime:
         """Load every model in order, then reload the ones that failed with back-off.
 
         A model whose package or golden answers are wrong, whose package
-        cannot honour its arguments (``UnsupportedArgumentError``), or that no
-        device it may use can serve (``UnsupportedDeviceError``), stays failed
-        at once. Any other failure (no device with enough free memory, a
-        download, a busy device) is retried ``load_attempts`` times in all,
-        waiting ``load_retry_seconds`` and doubling up to 300 s, while the
-        model reports ``loading``. The other models of its device keep serving
-        while an attempt reads the weights (``Engine.read``) and wait for its
-        device work: the copy to the device, the family's load and the golden
-        check. Every pass ends with ``freeze_heap``.
+        cannot honour its arguments (``UnsupportedArgumentError``), whose
+        ``--device`` is a wrong name, an index its accelerator does not have or
+        CUDA where it is not available, or that no device it may use can serve
+        (all ``UnsupportedDeviceError``), stays failed at once. Any other
+        failure (another accelerator that is not available, no device with
+        enough free memory, a download, a busy device) is retried
+        ``load_attempts`` times in all, waiting ``load_retry_seconds`` and
+        doubling up to 300 s, while the model reports ``loading``. The other
+        models of its device keep serving while an attempt reads the weights
+        (``Engine.read``) and wait for its device work: the copy to the device,
+        the family's load and the golden check. Every pass ends with
+        ``freeze_heap``.
         """
         if self.config.autotune_cache:
             freeze_autotune(self.config.autotune_cache)
@@ -1701,13 +1733,17 @@ class Runtime:
             ]
             timing.tokenize = time.monotonic() - received
         elif len(requests) == 1:
-            from starlette.concurrency import run_in_threadpool
+            from anyio import to_thread
 
             # The thread runs on when this task is cancelled (the client left); it stops between batches.
+            # Starlette's run_in_threadpool would wait for it to end first, with anyio 4.17 or newer.
             left = threading.Event()
             try:
-                prepared, lookups[0] = await run_in_threadpool(
-                    self._prepare_and_run, *requests[0], received, timing, left
+                prepared, lookups[0] = await to_thread.run_sync(
+                    partial(
+                        self._prepare_and_run, *requests[0], received, timing, left
+                    ),
+                    abandon_on_cancel=True,
                 )
             except asyncio.CancelledError:
                 left.set()

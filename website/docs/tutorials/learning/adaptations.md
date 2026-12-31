@@ -68,7 +68,7 @@ a previous session model that is outside it, and candidates with a known
 insufficient context window are removed before adaptation. This keeps learned
 continuity from overriding the matched decision or a model capability contract.
 A turn of a tool loop cannot change its model once it is chosen, so there a
-candidate's window has to hold the request's output limit beside its input too.
+candidate's window has to hold the client's output limit beside its input too.
 A session that protection binds keeps its decision's model and its own as
 candidates either way.
 
