@@ -126,48 +126,58 @@ def validate_recipes(manifest, provenance):
         if target["kind"] != "mom":
             continue
         snapshot = snapshots.get(target["id"], {})
-        matches = [
-            row.get("recipe")
-            for row in snapshot.get("entrypoints", [])
-            if target["model"] in row.get("model_names", [])
-        ]
+        matches: list[str | None] = []
+        for row in snapshot.get("entrypoints", []):
+            if target["model"] not in row.get("model_names", []):
+                continue
+            targets = row.get("targets")
+            if isinstance(targets, list) and targets:
+                matches.extend(
+                    t.get("recipe")
+                    for t in targets
+                    if isinstance(t, dict) and t.get("recipe")
+                )
+            else:
+                matches.append(row.get("recipe"))
         recipes = [
             row for row in snapshot.get("recipes", []) if row.get("name") in matches
         ]
         if (
-            len(matches) != 1
-            or len(recipes) != 1
+            not matches
+            or any(m is None for m in matches)
+            or len(recipes) != len(set(matches))
             or snapshot.get("config_hash") != target["config_hash"]
         ):
             raise NativeOutputError(
                 "Native MoM requires its captured entrypoint and active recipe"
             )
-        decisions = recipes[0].get("decisions", [])
-        if not decisions:
-            raise NativeOutputError(
-                "Native MoM recipe has no automatic-output decisions"
-            )
-        for decision in decisions:
-            refs = decision.get("modelRefs", [])
-            if not refs or any(
-                ref.get("model") not in target["native_limits"] for ref in refs
-            ):
+        for recipe_row in recipes:
+            decisions = recipe_row.get("decisions", [])
+            if not decisions:
                 raise NativeOutputError(
-                    "Native MoM limits must cover every configured physical candidate; alias mapping is unsupported"
+                    "Native MoM recipe has no automatic-output decisions"
                 )
-            params = [
-                plugin.get("configuration", {})
-                for plugin in decision.get("plugins", [])
-                if plugin.get("type") == "request_params"
-            ]
-            if (
-                len(params) != 1
-                or params[0].get("default_max_tokens") != "auto"
-                or params[0].get("max_tokens_limit") is not None
-            ):
-                raise NativeOutputError(
-                    "Native MoM requires auto output without a configured output clip on every decision"
-                )
+            for decision in decisions:
+                refs = decision.get("modelRefs", [])
+                if not refs or any(
+                    ref.get("model") not in target["native_limits"] for ref in refs
+                ):
+                    raise NativeOutputError(
+                        "Native MoM limits must cover every configured physical candidate; alias mapping is unsupported"
+                    )
+                params = [
+                    plugin.get("configuration", {})
+                    for plugin in decision.get("plugins", [])
+                    if plugin.get("type") == "request_params"
+                ]
+                if (
+                    len(params) != 1
+                    or params[0].get("default_max_tokens") != "auto"
+                    or params[0].get("max_tokens_limit") is not None
+                ):
+                    raise NativeOutputError(
+                        "Native MoM requires auto output without a configured output clip on every decision"
+                    )
 
 
 def _evidence(target, model, input_tokens, max_tokens, source):

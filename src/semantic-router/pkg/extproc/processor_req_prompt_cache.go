@@ -126,7 +126,7 @@ func injectPromptCacheMarkers(
 				inserted++
 			}
 		case config.PromptCacheTargetTools:
-			if injectToolPromptCacheMarker(request, ttl) {
+			if llmprotocol.MarkLastCacheableTool(request, *promptCacheDirective(ttl)) {
 				inserted++
 			}
 		}
@@ -153,6 +153,13 @@ func (r *OpenAIRouter) automaticPromptCache(model string, format llmprotocol.Wir
 		return nil
 	}
 	return &settings
+}
+
+// keepPromptCached is the last step before a request the Router sends model is
+// encoded in format: what has the provider read most of it from its cache.
+func (r *OpenAIRouter) keepPromptCached(request *llmprotocol.Request, ctx *RequestContext, format llmprotocol.WireFormat, model string) {
+	r.placeEffort(request, ctx, format, model)
+	r.applyAutomaticPromptCache(request, ctx, format, model)
 }
 
 // applyAutomaticPromptCache places prompt-cache breakpoints in a request the
@@ -202,19 +209,6 @@ func injectInstructionPromptCacheMarker(
 			request.Instructions = instructions
 			return true
 		}
-	}
-	return false
-}
-
-func injectToolPromptCacheMarker(request *llmprotocol.Request, ttl string) bool {
-	for index := len(request.Tools) - 1; index >= 0; index-- {
-		if request.Tools[index].Cache != nil {
-			continue
-		}
-		tools := append([]llmprotocol.Tool(nil), request.Tools...)
-		tools[index].Cache = promptCacheDirective(ttl)
-		request.Tools = tools
-		return true
 	}
 	return false
 }

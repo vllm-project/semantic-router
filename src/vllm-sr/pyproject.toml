@@ -33,6 +33,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+workloads = ["psycopg[binary]>=3.2,<4"]
 bench = ["pyarrow>=18.0.0", "tomli>=2.0.1; python_version < '3.11'"]
 estimate = ["numpy>=1.26.0", "scikit-learn>=1.4.0"]
 dev = [
@@ -65,6 +66,7 @@ sdist = "build_support.SDist"
 "cli.proposal_assets" = ["**/*.yaml"]
 "cli.rsi" = ["*.md"]
 "cli.rsi.model" = ["reference/*.md", "reference/*.py"]
+"cli.sr_bench" = ["legacy-reasoning-requirements.txt"]
 
 
 [tool.pytest.ini_options]
