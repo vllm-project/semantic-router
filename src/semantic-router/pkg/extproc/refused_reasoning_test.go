@@ -165,15 +165,19 @@ func TestACandidateIsAskedWithoutUnreadableReasoningToo(t *testing.T) {
 		refusal int
 		says    string
 		second  int // what gpt-a answers to its second try
+		stored  bool
 		called  []string
 	}{
-		"answered":            {http.StatusBadRequest, unverifiedReasoning, http.StatusOK, []string{"gpt-a", "gpt-a"}},
-		"failed":              {http.StatusBadRequest, unverifiedReasoning, http.StatusInternalServerError, []string{"gpt-a", "gpt-a", "gpt-b", "gpt-b"}},
-		"no deployment there": {http.StatusServiceUnavailable, unpinnedReasoning, http.StatusOK, []string{"gpt-a", "gpt-a"}},
+		"answered":            {http.StatusBadRequest, unverifiedReasoning, http.StatusOK, false, []string{"gpt-a", "gpt-a"}},
+		"failed":              {http.StatusBadRequest, unverifiedReasoning, http.StatusInternalServerError, false, []string{"gpt-a", "gpt-a", "gpt-b", "gpt-b"}},
+		"no deployment there": {http.StatusServiceUnavailable, unpinnedReasoning, http.StatusOK, false, []string{"gpt-a", "gpt-a"}},
+		// The ids of the items go first.
+		"nor for a stored one": {http.StatusServiceUnavailable, unpinnedReasoning, http.StatusOK, true, []string{"gpt-a", "gpt-a", "gpt-a"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agent := newLoopAgent(t, llmprotocol.OpenAIResponsesV1, withLoopModels("gpt-a", "gpt-b"),
 				replacing(t, "  - name: agent\n", "  - name: agent\n    fallback: {enabled: true, max_attempts: 2, retryable_status_codes: [400, 500, 503]}\n"))
+			agent.stores = tc.stored
 			agent.instruct(t, "WORK through the files")
 			answers := agent.h.backend.answer
 			agent.h.backend.answer = func(w http.ResponseWriter, r *http.Request, body map[string]any) bool {

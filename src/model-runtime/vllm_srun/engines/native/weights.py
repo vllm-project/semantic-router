@@ -18,6 +18,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
+from ...accel.widened_linear import WidenedLinear
 from .models.lora import adapter_key
 
 
@@ -105,7 +106,10 @@ def load_backbone(
     dtype: torch.dtype = torch.float32,
     private: bool = True,
 ) -> None:
-    """Load every parameter (in ``dtype``, ``set_parameter``) and persistent buffer of ``module``; ``renames`` maps checkpoint name prefixes to module ones."""
+    """Load every parameter (in ``dtype``, ``set_parameter``) and persistent buffer of ``module``; ``renames`` maps checkpoint name prefixes to module ones.
+
+    A ``WidenedLinear`` keeps a weight stored in BF16 as it is.
+    """
     parameters = dict(module.named_parameters())
     buffers = persistent_buffers(module)
     expected = set(parameters) | set(buffers)
@@ -124,7 +128,15 @@ def load_backbone(
                 f"{name}: checkpoint shape {tuple(tensor.shape)} != {tuple(target.shape)}"
             )
         if name in parameters:
-            set_parameter(module, name, tensor, dtype, private)
+            owner, _, leaf = name.rpartition(".")
+            stored = (
+                leaf == "weight"
+                and tensor.dtype == torch.bfloat16
+                and isinstance(module.get_submodule(owner), WidenedLinear)
+            )
+            set_parameter(
+                module, name, tensor, tensor.dtype if stored else dtype, private
+            )
         else:
             set_buffer(module, name, tensor, private)
         seen.add(name)

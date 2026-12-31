@@ -24,6 +24,7 @@ dependencies = [
   "tokenizers>=0.20,<1",
   "huggingface_hub>=0.25",
   "starlette>=0.37",
+  "anyio>=4.1",
   "uvicorn>=0.30",
   "uvloop>=0.19; sys_platform != 'win32'",
   "httptools>=0.6",

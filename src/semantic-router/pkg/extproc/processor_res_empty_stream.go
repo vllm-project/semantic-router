@@ -68,7 +68,8 @@ func (hold *contentHold) pass(ctx *RequestContext, response *ext_proc.Processing
 		return response
 	}
 	hold.frames = append(hold.frames, clientStreamBytes(response, part)...)
-	if !endOfStream && !ctx.StreamingAborted && (ctx.SemanticStreamState == nil || !ctx.SemanticStreamState.sawAnswer) {
+	state := ctx.SemanticStreamState
+	if !endOfStream && !ctx.StreamingAborted && (state == nil || !state.sawAnswer && state.failed == nil) {
 		return heldStreamPart(hold.keepalive(ctx, time.Now()))
 	}
 	frames := hold.frames
@@ -175,7 +176,8 @@ func (r *OpenAIRouter) unstreamedAnswer(ctx *RequestContext) (*llmprotocol.Respo
 	if err != nil {
 		return nil, err
 	}
-	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return model }))
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat,
+		r.toolCallIDShortener(ctx, func() string { return model }), r.reasoningSealer(ctx, dispatch.targetFormat, model))
 	translated, err := engine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, body, mutation)
 	if err != nil {
 		return nil, err

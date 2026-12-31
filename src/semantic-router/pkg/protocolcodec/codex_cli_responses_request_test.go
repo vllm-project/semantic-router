@@ -98,7 +98,7 @@ func TestCodexToolLoopDispatchDropsPromptCacheKeyOnlyForMessages(t *testing.T) {
 		if _, forwarded := dispatch["prompt_cache_key"]; forwarded {
 			t.Fatalf("turn %d leaked prompt_cache_key to Messages: %s", turn+1, encoded.Body)
 		}
-		assertDroppedFields(t, encoded.Diagnostics, "prompt_cache_key")
+		assertNotReported(t, encoded.Diagnostics, "prompt_cache_key")
 	}
 }
 

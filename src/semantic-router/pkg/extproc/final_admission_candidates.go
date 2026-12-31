@@ -96,15 +96,7 @@ func (r *OpenAIRouter) prepareAlternateDispatch(
 		view.ProtocolDiagnostics = slices.Clone(base.ProtocolDiagnostics)
 		view.maskingScans = ctx.maskingScans
 		view.VSRSelectedCandidate = &ref
-		useReasoning := r.decisionReasoningChoice(&view, model)
-		if ref.UseReasoning != nil {
-			useReasoning = *ref.UseReasoning
-		}
-		view.VSRReasoningReason = ""
-		if useReasoning {
-			view.VSRReasoningReason = r.unstatedReasoningOffReason(&view, view.backendModelForCandidate(model))
-			useReasoning = view.VSRReasoningReason == ""
-		}
+		useReasoning := r.noteReasoningChoice(&view, ref)
 		alternate, resolveErr := r.resolveProviderDispatchForCandidate(model, dispatch.decisionName, useReasoning, &view)
 		if resolveErr != nil {
 			return dispatchCandidate{}, admission, resolveErr
@@ -117,17 +109,11 @@ func (r *OpenAIRouter) prepareAlternateDispatch(
 		request.Generation++
 		bindProviderRequest(&view, alternate, request)
 		view.structuredOutputPass = nil
-		request.ReasoningMode, request.ReasoningEffort = dispatch.callerMode, dispatch.callerEffort
-		request.ReasoningDisplay, request.ReasoningBudgetTokens = dispatch.callerDisplay, dispatch.callerBudget
-		request.ReasoningPrefixMismatch = dispatch.callerPrefixMismatch
-		request.Sampling.MaxOutputTokens = dispatch.callerOutputLimit
+		dispatch.restoreCaller(request)
+		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
 		r.applyDispatchReasoning(request, alternate, &view)
 		if _, policyErr := pluginruntime.ApplyRequestParams(request, r.dispatchRequestParams(&view)); policyErr != nil {
 			return dispatchCandidate{}, admission, policyErr
-		}
-		r.trackVSRDecision(&view, ctx.VSRSelectedCategory, dispatch.decisionName, model, useReasoning)
-		if explicitAnthropicReasoningDisabled(&view, alternate) {
-			view.VSRReasoningMode = "off"
 		}
 		alternate.compressionPending = dispatch.compressionPending
 		candidateRequest, candidateAdmission, candidateErr := r.prepareFinalCandidate(alternate, &view)
@@ -165,6 +151,15 @@ func (r *OpenAIRouter) prepareAlternateDispatch(
 	return dispatchCandidate{}, admission, err
 }
 
+// restoreCaller gives a request to another model the reasoning and the output limit
+// that it came with: what was written for this one is no wish of the client's.
+func (d *providerDispatch) restoreCaller(request *llmprotocol.Request) {
+	request.ReasoningMode, request.ReasoningEffort = d.callerMode, d.callerEffort
+	request.ReasoningDisplay, request.ReasoningBudgetTokens = d.callerDisplay, d.callerBudget
+	request.ReasoningPrefixMismatch = d.callerPrefixMismatch
+	request.Sampling.MaxOutputTokens = d.callerOutputLimit
+}
+
 // finalModelLocked reports whether no other candidate may take the request
 // once its model is selected. A tool loop is locked to its model, but not to
 // one just selected for it in place of the model it had.
@@ -185,6 +180,7 @@ func commitDispatchCandidate(ctx *RequestContext, dispatch *providerDispatch, ca
 	model := alternate.logicalModel
 	ctx.VSRSelectedCandidate = view.VSRSelectedCandidate
 	bindProviderRequest(ctx, alternate, view.SemanticRequest)
+	ctx.responseGroundingRequest = view.responseGroundingRequest
 	ctx.Masking = view.Masking
 	ctx.projectionObservations = view.projectionObservations
 	ctx.structuredOutputPass, ctx.ProtocolDiagnostics = view.structuredOutputPass, view.ProtocolDiagnostics

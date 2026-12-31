@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 type OpenAIChatCodec struct{}
@@ -251,7 +252,7 @@ func (OpenAIChatCodec) DecodeRequest(body []byte, policy llmprotocol.Policy) (ll
 
 func chatMessagesDropReasoningAlias(messages []chatMessageWire) bool {
 	for _, message := range messages {
-		if len(message.ReasoningDetails) > 0 && (message.Reasoning != nil || message.AlternateReasoning != nil) {
+		if hasProviderReasoning(message.ReasoningDetails) && (message.Reasoning != nil || message.AlternateReasoning != nil) {
 			return true
 		}
 	}
@@ -443,8 +444,9 @@ func decodeChatRequestMessage(wire chatMessageWire, index int, policy llmprotoco
 		return llmprotocol.Message{}, err
 	}
 	// Returned history carries the same text in both forms. The typed blocks
-	// are what the provider needs back, so the alias is not forwarded twice.
-	return assembleChatMessage(wire, index, role, details, len(details) == 0, contents, policy)
+	// are what the provider needs back, so the alias is not forwarded twice. What
+	// the Router sealed is no form of the text.
+	return assembleChatMessage(wire, index, role, details, !hasProviderReasoning(wire.ReasoningDetails), contents, policy)
 }
 
 func decodeChatResponseMessage(wire chatMessageWire, index int, policy llmprotocol.Policy) (llmprotocol.Message, error) {
@@ -550,7 +552,7 @@ func decodeChatMessageName(raw json.RawMessage) (string, error) {
 		return "", nil
 	}
 	var name string
-	if err := json.Unmarshal(trimmed, &name); err != nil {
+	if err := wirejson.Unmarshal(trimmed, &name); err != nil {
 		return "", llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_messages_name", "messages.name must be a string", nil)
 	}
 	return name, nil
@@ -578,8 +580,7 @@ func decodeChatRequestMessageContent(
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
 	}
 	var partBodies []json.RawMessage
@@ -753,7 +754,7 @@ func validateChatContentVariant(body json.RawMessage, typeName string) error {
 		return nil
 	}
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
+	if err := wirejson.Unmarshal(body, &object); err != nil {
 		return err
 	}
 	allowedSet := make(map[string]struct{}, len(allowed))

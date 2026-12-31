@@ -457,7 +457,9 @@ class EngineOptions:
     can tell): threads an engine leaves spinning after a run slow another
     engine's next forward on those cores. ``batch_invariant`` runs each kernel
     slot's ``invariant`` variant where the device registers one
-    (``KernelSet.use_invariant``).
+    (``KernelSet.use_invariant``). ``keep_stored`` keeps a decoder's Linear
+    weights in the BF16 they are stored in on a CPU that computes FP32
+    (``accel.widened_linear``).
     """
 
     graphs: bool = True
@@ -469,6 +471,7 @@ class EngineOptions:
     cpu_neighbors: frozenset[str] = frozenset()
     split: Split | None = None
     batch_invariant: bool = False
+    keep_stored: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 

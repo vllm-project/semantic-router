@@ -43,6 +43,15 @@ providers:
     - name: openai-model
       backend_refs:
         - provider: openai
+    - name: gemini-model
+      backend_refs:
+        - provider: gemini
+    - name: groq-model
+      backend_refs:
+        - provider: groq
+    - name: nvidia-model
+      backend_refs:
+        - provider: nvidia-nim
     - name: explicit-model
       unsupported_capabilities: [sampling_min_p]
       backend_refs:
@@ -66,6 +75,9 @@ recipes:
 			"request_storage", "sampling_logit_bias", "sampling_min_p", "text_verbosity",
 		}},
 		{model: "openai-model"},
+		{model: "gemini-model", want: []string{"prompt_cache_key"}},
+		{model: "groq-model", want: []string{"prompt_cache_key"}},
+		{model: "nvidia-model", want: []string{"prompt_cache_key"}},
 		{model: "explicit-model", want: []string{"sampling_min_p"}},
 		{model: "mistral-explicit-model", want: []string{
 			"sampling_min_p", "cache_isolation", "chat_template_kwargs", "developer_role", "end_user_id", "participant_names",
@@ -294,6 +306,36 @@ recipes:
 			if got := CanonicalConfigFromRouterConfig(cfg).Providers.Models[0].ReasoningEfforts; !reflect.DeepEqual(got, want) {
 				t.Errorf("the export says %v, want %v (authored: %t)", got, want, authored)
 			}
+		}
+	}
+}
+
+// Who carries a model's encrypted reasoning is the operator's word, by the client's
+// API.
+func TestWhoCarriesAModelsReasoning(t *testing.T) {
+	const document = `
+version: v0.5
+providers:
+  models:
+    - {name: model, sealed_reasoning: [CLIENT], backend_refs: [{provider: openai}]}
+recipes:
+  - name: default
+`
+	if _, err := ParseYAMLBytes([]byte(strings.Replace(document, "CLIENT", "fax", 1))); err == nil || !strings.Contains(err.Error(), `providers.models[model].sealed_reasoning: "fax" is none of messages, chat, responses`) {
+		t.Errorf("an unknown client: %v", err)
+	}
+	cfg, err := ParseYAMLBytes([]byte(strings.Replace(document, "CLIENT", "messages", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, authored := range []bool{true, false} {
+		if params := cfg.ModelConfig["model"]; !authored {
+			params.AuthoredModel = nil
+			cfg.ModelConfig["model"] = params
+		}
+		want := []string{"messages"}
+		if got := CanonicalConfigFromRouterConfig(cfg).Providers.Models[0].SealedReasoning; !reflect.DeepEqual(got, want) || !reflect.DeepEqual(cfg.ModelConfig["model"].SealedReasoning, want) {
+			t.Errorf("the export says %v, want %v (authored: %t)", got, want, authored)
 		}
 	}
 }

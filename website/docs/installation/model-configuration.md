@@ -90,7 +90,9 @@ recognized capability declarations beside them.
 A model without any recognized capability declaration retains protocol-only
 compatibility. For an annotated model, a protocol that can encode a request
 does not override missing task capabilities. When no eligible decision model
-can serve the requested task, the Router returns `unsupported_capability`.
+can serve the requested task, the Router returns `unsupported_capability`. An
+image that an agent's tool brought is
+[no reason for that](protocol-compatibility#images-a-model-cant-read).
 
 ## Configure Models in the Dashboard
 
@@ -211,7 +213,7 @@ providers:
 | `total_timeout` | the listener's `timeout` | Time for the whole call: every attempt and the streamed response. `0s` turns it off. |
 | `idle_timeout` | the listener's `timeout` | Longest wait for more of a streamed response. `0s` turns it off. |
 | `per_try_timeout` | none | Time for each attempt until its response starts. |
-| `first_byte_timeout` | none | Time until the response starts, so a stream that stalls before it starts can still be retried or fall back. A stream the Router reads starts with its first text, reasoning or tool call, not with a role or an empty chunk; any other response starts with its first byte. Standalone mode only. |
+| `first_byte_timeout` | none | Time until the response starts, so a model that stalls before it starts can still be retried or fall back. A stream the Router reads starts with its first text, reasoning or tool call, not with a role or an empty chunk; any other response starts with its first byte. For a client that doesn't stream, the Router asks a model with this timeout for a stream and returns the whole response, since a server sends the first byte of a whole one with its last. Standalone mode only. |
 | `retry_count` | `2` when `retry_on` is unset too, else `0` | Retries after the first attempt, up to 5. `0` turns retries off. |
 | `retry_on` | `connect-failure,refused-stream` | When to retry, with Envoy's condition names. Both gateways act on `5xx`, `gateway-error`, `reset`, `connect-failure`, `refused-stream`, `retriable-status-codes`, `retriable-4xx`, `reset-before-request`, and `envoy-ratelimited`. Envoy's other names (`retriable-headers`, `http3-post-connect-failure`, and the gRPC `cancelled`, `deadline-exceeded`, `internal`, `resource-exhausted`, `unavailable`) load, and the standalone gateway ignores them. A name Envoy does not know fails the configuration load. |
 | `retriable_status_codes` | none | Statuses retried under `retriable-status-codes`, such as `429`. |
@@ -264,7 +266,8 @@ traffic:
   timeout) as Envoy's plain-text local reply, such as `upstream connect error
   or disconnect/reset before headers. reset reason: remote connection
   failure`. The response phases do not run on it, so it is not in the error
-  format of the client's API.
+  format of the client's API. In standalone mode its header names the model
+  (`x-vsr-selected-model`), as on any other response.
 
 The Envoy data plane has no first-byte timeout, so a configuration that sets
 `first_byte_timeout` fails when the Router renders its Envoy configuration.
@@ -461,7 +464,10 @@ global:
   [Routing errors](../api/router#routing-errors). A count in between goes on
   to the backend, which decides; its refusal reaches the client as
   `context_length_exceeded`, and a fallback goes on only to candidates with
-  wider windows. When a decision of the recipe compresses context, the
+  wider windows. So does a prompt that fits by its count, but not with the
+  reasoning that its client sends back encrypted or signed. No tokenizer reads
+  that, so the Router estimates it, and refuses nothing over it. When a
+  decision of the recipe compresses context, the
   refusal waits for the check after the decision. When one replaces the
   client's system prompt or drops its tools (a tool policy of `none`), the
   request is refused only if it is still beyond the band without them.
@@ -590,7 +596,9 @@ The default timeouts suit calls that answer in seconds. A candidate that runs
 for minutes, such as an agent's, needs both as long as its call, or fallback
 ends a slower answer with `504`; `vllm-sr connect` asks for `1200s`. In
 standalone mode `per_attempt_timeout` bounds only the wait for a candidate's
-response to start. Behind Envoy the Router makes the fallback call itself and
+response to start. For a client that doesn't stream, the Router asks the
+candidate for a stream and returns the whole response, as with a
+`first_byte_timeout`. Behind Envoy the Router makes the fallback call itself and
 holds the response until that call ends, so Envoy also ends it at the
 listener's `timeout`, which is Envoy's stream idle timeout (300 seconds by
 default), and at the ext_proc filter's `message_timeout` of 1200 seconds.
@@ -614,9 +622,12 @@ layer first:
   its retries, ejection and health checks instead.
 - **Reasoning.** A candidate is sent with its own `modelRefs` reasoning
   settings (`use_reasoning`, `reasoning_effort`, `reasoning_mode`), written for
-  its backend the way the first attempt's are. A candidate whose model has no
+  its backend the way the first attempt's are. What was set for the model that
+  failed ends with it. A candidate whose model has no
   reasoning family keeps the request's reasoning fields as they are, such as
-  Claude Code's `thinking` block, as a first attempt to that model does. A
+  Claude Code's `thinking` block, as a first attempt to that model does. The
+  effort in the reply's headers, `x-vsr-trace` and Router Replay is that of
+  the candidate, and so are the translation losses in `x-vsr-warnings`. A
   candidate the Router cannot
   prepare, such as one its rate limit refuses, is passed over for the next one
   and logged as `fallback_candidate_skipped` with the reason.
@@ -696,7 +707,8 @@ recipes:
   that refused, and the client gets that answer: a buffered reply, and in
   standalone mode a stream that ends refused before its answer starts. The
   request's history goes to that model as to any other, so thinking another
-  vendor's model signed is projected as for a fallback.
+  vendor's model signed is projected as for a fallback. It has its own
+  reasoning settings too, whether or not a fallback is enabled.
 - **An answer starts with its reasoning.** Until then the client receives
   nothing, so the Router waits no longer than the model's first thinking block
   or reasoning item, even one whose text the provider leaves out.

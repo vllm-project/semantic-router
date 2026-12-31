@@ -81,6 +81,10 @@ func (s *fakeSession) ResponseBody(b []byte, _ bool) (*routing.Effect, error) {
 
 func (s *fakeSession) Evidence() routing.Evidence { return routing.Evidence{} }
 
+func (s *fakeSession) LocalReplyHeader() routing.Header {
+	return routing.Header{{Name: "x-vsr-selected-model", Value: "the-model"}}
+}
+
 func (s *fakeSession) EarlyHints() routing.Header {
 	s.p.mu.Lock()
 	defer s.p.mu.Unlock()
@@ -412,8 +416,8 @@ func TestHandlerStreamsChunkByChunk(t *testing.T) {
 }
 
 // Envoy's ext_proc ends processing on Envoy's own local replies, so the
-// response phases never see one: the client gets it as it is, and the session
-// ends with the local reply, so it knows what the client got.
+// response phases never see one: the client gets it as it is, with the session's
+// header, and the session ends with the local reply, so it knows what the client got.
 func TestHandlerWritesLocalRepliesAsEnvoyDoes(t *testing.T) {
 	const connectFailure = "upstream connect error or disconnect/reset before headers. reset reason: remote connection failure"
 	closes := map[string]routing.LocalReply{
@@ -440,6 +444,9 @@ func TestHandlerWritesLocalRepliesAsEnvoyDoes(t *testing.T) {
 			want := map[string]string{"a walker error": "Gateway Timeout", "an upstream local reply": connectFailure}[name]
 			if rec.Body.String() != want || rec.Header().Get("Content-Type") != "text/plain" {
 				t.Fatalf("response = %d %q %v, want the local reply as it is", rec.Code, rec.Body.String(), rec.Header())
+			}
+			if model := rec.Header().Values("X-Vsr-Selected-Model"); len(model) != 1 || model[0] != "the-model" {
+				t.Fatalf("the local reply names the model %q", model)
 			}
 			if len(p.headers) != 1 || len(p.bodies) != 1 {
 				t.Fatalf("phases saw %d header sets and %d bodies, want the request's only", len(p.headers), len(p.bodies))

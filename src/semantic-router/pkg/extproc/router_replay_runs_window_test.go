@@ -275,3 +275,38 @@ func TestReplayWindowScansStayBounded(t *testing.T) {
 	require.LessOrEqual(t, len(scans.entries), replayWindowScanEntries)
 	require.Contains(t, scans.entries, strings.Repeat("k", replayWindowScanEntries+8), "the latest window keeps its scan")
 }
+
+// More scans than the router keeps can run at once. As they finish, the least
+// recently read are dropped, and their waiting readers still get the answer.
+func TestReplayWindowScansStayBoundedAfterRunningAtOnce(t *testing.T) {
+	var scans replayWindowScans[int]
+	running := replayWindowScanEntries + 3
+	key := func(index int) string { return strings.Repeat("k", index+1) }
+	started, release, read := make(chan struct{}), make([]chan struct{}, running), make([]chan int, running)
+	for index := range running {
+		release[index], read[index] = make(chan struct{}), make(chan int, 1)
+		go func() {
+			value, _, err := scans.get(context.Background(), key(index), func(context.Context) (int, error) {
+				started <- struct{}{}
+				<-release[index]
+				return index, nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+			read[index] <- value
+		}()
+		<-started
+	}
+	for index := range running {
+		close(release[index])
+		require.Equal(t, index, <-read[index])
+	}
+	scans.mu.Lock()
+	defer scans.mu.Unlock()
+	require.Len(t, scans.entries, replayWindowScanEntries)
+	for index := range running {
+		_, kept := scans.entries[key(index)]
+		require.Equal(t, index >= running-replayWindowScanEntries, kept, "window %d", index)
+	}
+}

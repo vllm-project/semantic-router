@@ -253,7 +253,7 @@ curl -sS 'http://localhost:8899/openai/v1/chat/completions' \
   -d '{"model":"vllm-sr/auto","messages":[{"role":"user","content":"Explain semantic routing in one paragraph."}]}'
 ```
 
-对于 GitHub Copilot CLI，设置 `COPILOT_PROVIDER_TYPE=azure`，把 `COPILOT_PROVIDER_BASE_URL` 指向监听器，并把 `COPILOT_PROVIDER_WIRE_MODEL` 设为 Router 的模型名称。设置 `COPILOT_PROVIDER_WIRE_API=responses` 时，CLI 使用 `/openai/v1/responses`；设置了 `COPILOT_PROVIDER_AZURE_API_VERSION` 时使用 `/openai/responses`。受支持的 Chat 路径是 `/openai/v1/chat/completions` 和 deployment 路由。Router 接受 Copilot 在 Responses 轮次上的 `reasoning.summary`，并把该设置转发给 Responses 后端。使用 Chat Completions 或 Messages 后端时，轮次仍会运行，但摘要请求会被丢弃，并在 `x-vsr-warnings` 中报告。
+对于 GitHub Copilot CLI，设置 `COPILOT_PROVIDER_TYPE=azure`，把 `COPILOT_PROVIDER_BASE_URL` 指向监听器，并把 `COPILOT_PROVIDER_WIRE_MODEL` 设为 Router 的模型名称。设置 `COPILOT_PROVIDER_WIRE_API=responses` 时，CLI 使用 `/openai/v1/responses`；设置了 `COPILOT_PROVIDER_AZURE_API_VERSION` 时使用 `/openai/responses`。受支持的 Chat 路径是 `/openai/v1/chat/completions` 和 deployment 路由。Router 会把 Copilot 在 Responses 轮次上的 `reasoning.summary` 换成[后端 API 的说法](../installation/protocol-compatibility#what-a-client-sees-of-the-reasoning)。
 
 协议翻译仅限于路由器支持的字段。请求跨协议时，请检查 `x-vsr-trace` 的 `client_protocol` 和 `upstream_protocol` 成员，以及 `x-vsr-warnings` 响应头。
 
