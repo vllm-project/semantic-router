@@ -3,16 +3,25 @@
 ## Where routing happens
 
 - `__init__.py` registers a [delegation provider](https://hermesagent.com/docs/developer-guide/delegation-provider-plugin),
-  five read-only event handlers and the `/vsr` command.
+  seven read-only event handlers and the `/vsr` command.
+- `vsr_commands.py` reads saved settings through the SDK's backend service.
+  Status validates them locally. Doctor probes an active configuration with a
+  fixed goal. It reports model responses and HTTP status codes from public
+  SDK events for the command session. The last 32 sessions are kept separately
+  from child receipts. Ignore stale request times and hide ambiguous outcomes.
+  Preview calls the same `decide` function
+  as `route_task` without creating a child or writing to the activity view.
 - `vsr_routing.py` sends one choice question per new task. A valid answer
   has complete input coverage, a known choice and a finite confidence in
   [0, 1]. The label carries the intended model and any reason for using
   the default. Only local settings supply provider and model IDs.
 - `vsr_activity.py` keeps at most 128 child records and the last batch for
-  each of 32 parent sessions. A skill or model event must match an active
-  child by both session ID and task ID. The receipt must independently
-  identify that child by parent session and subagent ID. Duplicate matches
-  stay unknown. Control actions such as `delegate_task(action="list")`
+  each of 32 parent sessions. Match skill, model and turn events by child
+  session ID and task ID. Count skills only while the child is active.
+  A model response arriving after stop also needs a turn ID and a request
+  start time. The receipt must independently identify that child by parent
+  session and subagent ID. Duplicate matches stay unknown.
+  Control actions such as `delegate_task(action="list")`
   leave the last batch intact.
 
 ## Fast checks
@@ -28,8 +37,10 @@ python3 -m unittest discover -s src/agent-harness/hermes/tests -v
 
 Use [Hermes v1.1.2](https://github.com/NousResearch/hermes-agent/tree/d8778557d325ba4ad5c7da02ec9717c7e7b72e66)
 on Linux. Put its `hermes` executable on `PATH` and run the SDK test with
-that release's Python environment. The SDK test injects hook events through
-`TestHost`. The CLI script launches real `hermes chat --cli -Q -q` processes.
+that release's Python environment. The SDK tests inject hook events and run
+slash commands through `TestHost`. A loopback fixture checks the goal sent
+by preview, both choices, fallback reasons and the previous report. The
+CLI script launches real `hermes chat --cli -Q -q` processes.
 
 ```sh
 plugin=src/agent-harness/hermes
@@ -88,6 +99,25 @@ following tool turn. Only the decision model was real. The recorder checks
 dispatch and tool continuity. It does not read recipes, generate answers
 or measure cost or parent rework.
 
+### Check the slash commands
+
+In a fresh profile, follow the [chat walkthrough](README.md#try-it-in-a-chat).
+Count requests after Hermes finishes startup. `/vsr status` should add none.
+With valid settings and vSR selected, each doctor or preview invocation
+should add just one `POST /v1/decisions` and no generation requests. Compare
+`/vsr` and `/vsr details` before and after. Both reports should be unchanged.
+An HTTP 401 from the decision service must stay on the decision line, even
+when no generation request has been observed yet.
+Repeat after a real delegation, including a preview with the runtime offline.
+
+With the Pico revision above and `min_confidence: 0.5`, the port lookup
+selected `light` (0.9727) and the retry investigation selected `strong`
+(0.9119) in one CPU run. A local recording provider then requested both
+goals verbatim in one `delegate_task` call. The two decision payloads
+matched the previews and the children used the corresponding models.
+These scores are observations. The deterministic SDK tests cover the
+threshold boundary independently of the model.
+
 ## Skill experiment and background limits
 
 In a disposable profile, let both children read the same synthetic skill with
@@ -109,16 +139,34 @@ describe that skill's use across the profile. They arrived after both route
 choices. In particular, `reused=true` does not establish that this child
 previously used the skill, or that the skill helped.
 
-In the interactive CLI the same tool can return a background dispatch
-handle, even when the caller asked for foreground execution. Try `/vsr`
-after the children run. A separate run produced the following view with
-shortened handles. The sibling that loads first can vary.
+## Verify child completion
+
+Hermes can return `status=completed` for a child that exhausted its turn
+budget and still produced a summary. For foreground results, check
+`exit_reason` and `truncated` alongside `status`. Only a normal exit with
+a completed status and no truncation counts as `completed`.
+
+In the interactive CLI, Hermes can return background handles even for a
+foreground request. Have one child use its full budget without delivering
+a final answer and let the other answer normally. Run `/vsr details` after both
+stop. A loopback run produced this view with shortened handles.
 
 ```text
 Background delegation | intent and fallback unknown
-A [stopped] observed fixture-light | skills loads=2 reused=1 after_edit=1
-B [stopped] observed fixture-strong | skills loads=1 reused=1 after_edit=0
+A [stopped] observed fixture-light | skills unknown | incomplete
+B [stopped] observed fixture-strong | skills unknown | completed
 ```
+
+The stop event can establish failure, but a normal stop alone leaves
+completion unknown. Match `turn.end` to the child's session and task IDs.
+When model responses are available, use the turn ID of the most recently
+started request so a delayed callback cannot select a previous answer.
+If two turns end but their requests cannot be ordered, leave completion
+unknown. A turn end can arrive before or after the stop. Continuing a
+child clears the previous outcome and requires fresh evidence for the
+new turn. Hermes 1.1.2 can omit `turn.end` when persistence is disabled.
+In that case a normal stop still shows `completion unknown`. The plugin
+never reads the child's answer to infer completion.
 
 A dispatch handle has no per-child route receipt. The provider gets a goal,
 context and batch index before Hermes assigns the child IDs. The command

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from vsr_routing import route
+from vsr_routing import decide, route
 
 
 def answer(choice, confidence=0.9, **extra):
@@ -46,7 +46,7 @@ class Decisions(BaseHTTPRequestHandler):
         self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
 
 
-class RoutingTest(unittest.TestCase):
+class DecisionCase(unittest.TestCase):
     def setUp(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Decisions)
         self.calls = server.calls = []
@@ -66,6 +66,8 @@ class RoutingTest(unittest.TestCase):
             "strong": {"model": "large", "reasoning_effort": "high"},
         }
 
+
+class RoutingTest(DecisionCase):
     def test_siblings_use_their_own_goals_only(self):
         self.replies.update(
             lookup=(200, answer("light")), debug=(200, answer("strong"))
@@ -104,6 +106,22 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(result["model"], "small")
         self.assertIn("low confidence", result["label"])
         self.assertIn("default", result["label"])
+
+    def test_decision_keeps_raw_choice_for_preview_without_changing_child_fields(self):
+        self.replies["task"] = 200, answer("light", 0.79)
+        decision = decide("task", self.config)
+        self.assertEqual((decision.choice, decision.confidence), ("light", 0.79))
+        self.assertEqual(decision.tier, "strong")
+        self.assertEqual(decision.reason, "low confidence")
+        self.assertEqual(
+            route({"goal": "task"}, self.config),
+            {
+                "model": "large",
+                "reasoning_effort": "high",
+                "label": "strong -> large (default, low confidence)",
+            },
+        )
+        self.assertEqual(self.calls[0], self.calls[1])
 
     def test_unknown_or_incomplete_decisions_use_default(self):
         cases = [
@@ -168,7 +186,7 @@ class RoutingTest(unittest.TestCase):
             self.assertIn("missing goal", result["label"])
         self.assertFalse(self.calls)
 
-    @patch("vsr_routing._ask", return_value=("strong", ""))
+    @patch("vsr_routing._ask", side_effect=AssertionError("unexpected decision"))
     def test_bad_configuration_refused_before_dispatch(self, ask):
         for change in (
             {"default": "other"},

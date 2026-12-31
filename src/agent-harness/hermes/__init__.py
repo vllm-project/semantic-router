@@ -1,9 +1,10 @@
 """Public Hermes SDK entry point for vSR delegation."""
 
-from hermes_sdk import Plugin, model, skill, subagent, tool
+from hermes_sdk import Plugin, model, skill, subagent, tool, turn
 from hermes_sdk.providers import DelegationProvider, DelegationRouteError
 
 from .vsr_activity import Activity, read_receipt
+from .vsr_commands import run_command
 from .vsr_routing import route
 
 plugin = Plugin()
@@ -50,12 +51,41 @@ def skill_changed(ctx, event):
 
 @plugin.on(subagent.stopped)
 def child_stopped(ctx, event):
-    activity.stop(event.parent_session_id, event.child_session_id)
+    activity.stop(event.parent_session_id, event.child_session_id, event.child_status)
+
+
+@plugin.on(turn.end)
+def turn_ended(ctx, event):
+    activity.turn_ended(
+        event.session_id,
+        event.task_id,
+        event.turn_id,
+        completed=event.completed,
+        failed=event.failed,
+        interrupted=event.interrupted,
+    )
 
 
 @plugin.on(model.request.finished)
 def model_seen(ctx, event):
-    activity.model(event.session_id, event.task_id, event.response_model or event.model)
+    activity.attempt(event.session_id, event.started_at, "response observed")
+    activity.model(
+        event.session_id,
+        event.task_id,
+        event.response_model or event.model,
+        event.turn_id,
+        started_at=event.started_at,
+    )
+
+
+@plugin.on(model.request.failed)
+def model_failed(ctx, event):
+    # Never read error text or request previews. Either can contain user data.
+    code = event.status_code
+    outcome = (
+        f"HTTP {code}" if type(code) is int and 100 <= code <= 599 else "request failed"
+    )
+    activity.attempt(event.session_id, event.started_at, outcome)
 
 
 @plugin.on(tool.finished)
@@ -75,7 +105,10 @@ def delegation_finished(ctx, event):
 
 
 @plugin.command(
-    "vsr", description="Show this session's latest delegation routes and skill reuse"
+    "vsr",
+    description="Show the latest delegation, check settings or preview a goal",
+    args_hint="[status | doctor | preview <goal> | details]",
+    argument_mode="mixed",
 )
 def show_routes(ctx, raw_args):
-    return activity.report(ctx.session_id)
+    return run_command(ctx, raw_args, activity)

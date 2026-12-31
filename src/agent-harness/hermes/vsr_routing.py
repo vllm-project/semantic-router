@@ -4,9 +4,12 @@ import http.client
 import ipaddress
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from http import HTTPStatus
 from urllib.parse import urlsplit
 
+DEFAULT_TIER = "strong"
+DEFAULT_CONFIDENCE = 0.5
 _ENDPOINT = "http://127.0.0.1:8100/v1/decisions"
 _MAX_REPLY = 64 * 1024
 _MAX_TIMEOUT = 30
@@ -34,7 +37,10 @@ def _name(value):
     )
 
 
-def _validate(settings):
+def validate(settings):
+    """Check the saved routes locally and return the parsed decision endpoint."""
+    if not isinstance(settings, Mapping):
+        raise ValueError("Expected a mapping in delegation.backends.vsr")
     if settings.keys() - {
         "endpoint",
         "decision_model",
@@ -56,9 +62,9 @@ def _validate(settings):
             raise ValueError(
                 f"vsr.{tier} needs a model and accepts only provider and reasoning_effort alongside it"
             )
-    if settings.get("default", "strong") not in ("light", "strong"):
+    if settings.get("default", DEFAULT_TIER) not in ("light", "strong"):
         raise ValueError("vsr.default must be light or strong")
-    if not _probability(settings.get("min_confidence", 0.5)):
+    if not _probability(settings.get("min_confidence", DEFAULT_CONFIDENCE)):
         raise ValueError("vsr.min_confidence must be between 0 and 1")
     timeout = settings.get("timeout_seconds", 2)
     if type(timeout) not in (int, float) or not 0 < timeout <= _MAX_TIMEOUT:
@@ -68,6 +74,7 @@ def _validate(settings):
     model = settings.get("decision_model")
     if model is not None and not _name(model):
         raise ValueError("vsr.decision_model must be a model name")
+    return _endpoint(settings.get("endpoint", _ENDPOINT))
 
 
 def _endpoint(url):
@@ -127,12 +134,12 @@ def _ask(endpoint, goal, settings):
         )
         with conn.getresponse() as response:
             if response.status != HTTPStatus.OK:
-                return None, f"HTTP {response.status}"
+                return None, None, f"HTTP {response.status}"
             raw = response.read(_MAX_REPLY + 1)
     except TimeoutError:
-        return None, "timeout"
+        return None, None, "timeout"
     except (OSError, http.client.HTTPException, ValueError, OverflowError):
-        return None, "unavailable"
+        return None, None, "unavailable"
     finally:
         conn.close()
 
@@ -140,7 +147,7 @@ def _ask(endpoint, goal, settings):
         if len(raw) <= _MAX_REPLY:
             answer = json.loads(raw)["answers"]["difficulty"]
             if isinstance(answer, dict) and answer.get("error") == "deadline_exceeded":
-                return None, "decision deadline"
+                return None, None, "decision deadline"
             choice, confidence = answer["choice"], answer["confidence"]
             if (
                 answer.get("type") == "choice"
@@ -149,26 +156,43 @@ def _ask(endpoint, goal, settings):
                 and choice in ("light", "strong")
                 and _probability(confidence)
             ):
-                if confidence < settings.get("min_confidence", 0.5):
-                    return None, "low confidence"
-                return choice, ""
+                return choice, confidence, ""
     except (ValueError, TypeError, KeyError, RecursionError):
         pass
-    return None, "invalid answer"
+    return None, None, "invalid answer"
+
+
+@dataclass(frozen=True)
+class Decision:
+    """A valid answer can still fall below the configured threshold."""
+
+    tier: str
+    choice: str | None
+    confidence: float | None
+    reason: str
+
+
+def decide(goal, settings):
+    """Use one policy for previews and actual child routes."""
+    endpoint = validate(settings)
+    if not isinstance(goal, str) or not goal.strip():
+        return Decision(
+            settings.get("default", DEFAULT_TIER), None, None, "missing goal"
+        )
+    choice, confidence, reason = _ask(endpoint, goal, settings)
+    if confidence is not None and confidence < settings.get(
+        "min_confidence", DEFAULT_CONFIDENCE
+    ):
+        reason = "low confidence"
+    tier = settings.get("default", DEFAULT_TIER) if reason else choice
+    return Decision(tier, choice, confidence, reason)
 
 
 def route(task, settings):
     """Produce a fresh route. Only local config determines the child model."""
-    _validate(settings)
-    endpoint = _endpoint(settings.get("endpoint", _ENDPOINT))
-    goal = task.get("goal")
-    if isinstance(goal, str) and goal.strip():
-        choice, reason = _ask(endpoint, goal, settings)
-    else:
-        choice, reason = None, "missing goal"
-    tier = choice or settings.get("default", "strong")
-    spec = settings[tier]
-    label = f"{tier} -> {spec['model']}"
-    if reason:
-        label += f" (default, {reason})"
+    decision = decide(task.get("goal"), settings)
+    spec = settings[decision.tier]
+    label = f"{decision.tier} -> {spec['model']}"
+    if decision.reason:
+        label += f" (default, {decision.reason})"
     return {**spec, "label": label}

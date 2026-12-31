@@ -301,6 +301,8 @@ def exercise(name, goals, expected, *, backend="vsr", cpu_port=None):
             assert server.followups[goal]["success"] is True, (name, index)
             if routed:
                 receipt = entry["route"]
+                assert entry["exit_reason"] == "completed", (name, index)
+                assert entry["truncated"] is False, (name, index)
                 assert receipt["backend"] == "vsr" and receipt["model"] == model
                 assert receipt.get("fallback_activated", False) is (model == BACKUP)
                 if model != BACKUP:

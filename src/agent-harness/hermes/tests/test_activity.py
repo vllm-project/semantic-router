@@ -3,7 +3,10 @@
 import json
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from itertools import permutations
 from pathlib import Path
+from threading import Barrier
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -35,6 +38,269 @@ class ActivityTest(unittest.TestCase):
     def report(self, *entries):
         self.activity.finish("parent", read_receipt(json.dumps({"results": entries})))
         return self.activity.report("parent")
+
+    def dispatch(self, *handles):
+        self.activity.finish(
+            "parent", {"status": "dispatched", "subagent_ids": list(handles)}
+        )
+
+    def test_compact_background_keeps_handles_and_explicit_outcome(self):
+        self.dispatch("b", "a")
+        self.activity.model("session-a", "a", "small", "turn", started_at=1)
+        self.activity.turn_ended("session-a", "a", "turn", completed=True)
+        self.activity.stop("parent", "session-a")
+        self.activity.stop("parent", "session-b")
+        view = self.activity.report("parent", details=False)
+        self.assertIn("b [stopped] completion unknown | observed unknown", view)
+        self.assertIn("a [stopped] completed | observed small", view)
+        self.assertNotIn("skills unknown", view)
+        self.assertIn("skills unknown", self.activity.report("parent", details=True))
+        self.assertNotIn("#0", view)
+
+    def test_generation_evidence_is_bounded_and_ambiguous_calls_stay_unknown(self):
+        record = self.activity.attempt
+        record("", 2, "response observed")
+        self.assertIsNone(self.activity.generation(""))
+        record("chat", 2, "response observed")
+        record("chat", 2, "HTTP 401")
+        record("chat", 1, "response observed")
+        self.assertIsNone(self.activity.generation("chat"))
+        record("chat", 4, "HTTP 403")
+        self.assertEqual(self.activity.generation("chat"), "HTTP 403")
+        for i in range(32):
+            record(f"other-{i}", 3, "response observed")
+        self.assertIsNone(self.activity.generation("chat"))
+        self.assertEqual(self.activity.generation("other-31"), "response observed")
+
+    def test_compact_foreground_preserves_fallback_and_effort(self):
+        self.report(
+            result(0, "a", model="smaller"),
+            result(
+                1,
+                "b",
+                label="strong -> big (default, timeout)",
+                model="backup",
+                fallback_activated=True,
+            ),
+        )
+        view = self.activity.report("parent", details=False)
+        self.assertIn("light -> small | Hermes smaller (low)", view)
+        self.assertIn("strong -> big (default, timeout)", view)
+        self.assertIn("Hermes backup (low) [Hermes fallback]", view)
+
+    def test_foreground_completion_uses_the_result_not_the_summary_or_stop(self):
+        self.activity.stop("parent", "session-a", "completed")
+        for fields, expected in (
+            ({"status": "completed", "exit_reason": "completed"}, "completed"),
+            (
+                {"status": "completed", "exit_reason": "completed", "truncated": True},
+                "incomplete",
+            ),
+            ({"status": "completed", "exit_reason": "max_iterations"}, "incomplete"),
+            ({"status": "completed", "truncated": True}, "incomplete"),
+            ({"status": "interrupted"}, "incomplete"),
+            ({"status": "timeout", "exit_reason": "timeout"}, "incomplete"),
+            ({"status": "error", "exit_reason": "error"}, "incomplete"),
+            ({"status": "failed", "error": "private"}, "incomplete"),
+            ({"status": "completed"}, "completion unknown"),
+            ({}, "completion unknown"),
+        ):
+            with self.subTest(fields=fields):
+                row = self.report({**result(0, "a"), **fields})
+                self.assertTrue(row.endswith("| " + expected), row)
+                self.assertNotRegex(row, "sensitive|private")
+
+    def test_concurrent_siblings_keep_their_own_completion_in_either_order(self):
+        self.dispatch("b", "a")
+        barrier = Barrier(2, timeout=5)
+
+        def finish(task):
+            session = "session-" + task
+            self.activity.model(session, task, "same-model", "turn-" + task)
+            if task == "a":
+                self.activity.stop("parent", session, "completed")
+            barrier.wait()
+            self.activity.turn_ended(
+                session, task, "turn-" + task, completed=task == "b"
+            )
+            if task == "b":
+                self.activity.stop("parent", session, "completed")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(finish, ("a", "b")))
+        lines = self.activity.report("parent").splitlines()
+        self.assertRegex(
+            lines[1], r"^b \[stopped\] observed same-model .* \| completed$"
+        )
+        self.assertRegex(
+            lines[2], r"^a \[stopped\] observed same-model .* \| incomplete$"
+        )
+
+    def test_missing_or_unmatched_events_do_not_imply_success(self):
+        self.dispatch("a", "b", "missing")
+        self.activity.model("session-a", "a", "small", "turn-a")
+        self.activity.stop("parent", "session-a", "completed")
+        for session, task, turn in (
+            ("session-a", "b", "turn-a"),
+            ("session-b", "a", "turn-a"),
+            ("session-a", "a", ""),
+            ("session-a", "a", "other-turn"),
+        ):
+            self.activity.turn_ended(session, task, turn, completed=True)
+        self.activity.turn_ended("session-b", "b", "turn-b", completed=True)
+        self.assertEqual(self.activity.report("parent").count("completion unknown"), 3)
+        self.activity.stop("parent", "session-b", "completed")
+        self.assertIn(
+            "b [stopped] observed unknown | skills unknown | completed",
+            self.activity.report("parent"),
+        )
+
+    def test_late_end_cannot_complete_a_continuation(self):
+        self.dispatch("a")
+        self.activity.model("session-a", "a", "small", "first")
+        self.activity.turn_ended("session-a", "a", "first", completed=True)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertTrue(self.activity.report("parent").endswith("| completed"))
+        self.activity.start("parent", "session-a", "a")
+        self.activity.turn_ended("session-a", "a", "first", completed=True)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertTrue(self.activity.report("parent").endswith("| completion unknown"))
+        self.activity.start("parent", "session-a", "a")
+        self.activity.model("session-a", "a", "large", "third")
+        self.activity.turn_ended("session-a", "a", "third", completed=False)
+        self.activity.turn_ended("session-a", "a", "first", completed=True)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertTrue(self.activity.report("parent").endswith("| incomplete"))
+
+    def test_failed_or_interrupted_child_without_a_final_answer(self):
+        self.dispatch("a", "b")
+        self.activity.stop("parent", "session-a", "failed")
+        self.activity.turn_ended(
+            "session-b", "b", "t", completed=None, interrupted=True
+        )
+        self.activity.stop("parent", "session-b")
+        self.assertEqual(self.activity.report("parent").count("| incomplete"), 2)
+
+    def test_ambiguous_child_ids_do_not_cross_parents(self):
+        self.dispatch("a")
+        self.activity.start("other", "session-a", "a")
+        self.activity.finish("other", {"status": "dispatched", "subagent_ids": ["a"]})
+        self.activity.turn_ended("session-a", "a", "t", completed=True)
+        for parent in ("parent", "other"):
+            self.activity.stop(parent, "session-a", "completed")
+            self.assertTrue(
+                self.activity.report(parent).endswith("| completion unknown")
+            )
+
+    def test_conflicting_turn_facts_are_not_last_writer_wins(self):
+        self.dispatch("a")
+        self.activity.stop("parent", "session-a", "completed")
+        for flag in (True, False, True):
+            self.activity.turn_ended("session-a", "a", "same", completed=flag)
+        self.assertTrue(self.activity.report("parent").endswith("| completion unknown"))
+
+    def test_indistinguishable_model_times_do_not_pick_a_winner(self):
+        self.dispatch("a")
+        for turn, completed in (("one", True), ("two", False), ("one", True)):
+            self.activity.model("session-a", "a", turn, turn, started_at=1)
+            self.activity.turn_ended("session-a", "a", turn, completed=completed)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertIn(
+            "observed unknown | skills unknown | completion unknown",
+            self.activity.report("parent"),
+        )
+
+    def test_replayed_model_and_end_cannot_complete_a_continuation(self):
+        self.dispatch("a")
+        for attempt in range(2):
+            self.activity.model("session-a", "a", "small", "old", started_at=1)
+            self.activity.turn_ended("session-a", "a", "old", completed=True)
+            self.activity.stop("parent", "session-a", "completed")
+            if attempt == 0:
+                self.assertTrue(self.activity.report("parent").endswith("| completed"))
+                self.activity.start("parent", "session-a", "a")
+        self.assertTrue(self.activity.report("parent").endswith("| completion unknown"))
+
+    def test_missing_or_invalid_outcome_flags_do_not_imply_success(self):
+        self.dispatch("a", "b")
+        self.activity.turn_ended("session-a", "a", "t", completed=1)
+        self.activity.turn_ended("session-b", "b", "t", completed=True, failed=True)
+        for child in ("a", "b"):
+            self.activity.stop("parent", "session-" + child, "completed")
+        lines = self.activity.report("parent").splitlines()
+        self.assertTrue(lines[1].endswith("| completion unknown"))
+        self.assertTrue(lines[2].endswith("| incomplete"))
+
+    def test_end_only_then_delayed_response_from_previous_activation(self):
+        self.dispatch("a")
+        self.activity.turn_ended("session-a", "a", "old", completed=True)
+        self.activity.stop("parent", "session-a", "completed")
+        self.activity.start("parent", "session-a", "a")
+        self.activity.model("session-a", "a", "previous", "old", started_at=1)
+        self.activity.turn_ended("session-a", "a", "old", completed=True)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertIn(
+            "observed unknown | skills unknown | completion unknown",
+            self.activity.report("parent"),
+        )
+
+    def test_missing_turn_id_on_retry_cannot_reuse_an_earlier_end(self):
+        self.dispatch("a")
+        self.activity.model("session-a", "a", "original", "old", started_at=1)
+        self.activity.turn_ended("session-a", "a", "old", completed=True)
+        self.activity.model("session-a", "a", "backup", None, started_at=3)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertIn(
+            "observed backup | skills unknown | completion unknown",
+            self.activity.report("parent"),
+        )
+
+    def test_late_previous_turn_before_the_next_model_cannot_mask_its_result(self):
+        self.dispatch("a")
+        self.activity.model("session-a", "a", "small", "old")
+        self.activity.stop("parent", "session-a", "completed")
+        self.activity.start("parent", "session-a", "a")
+        self.activity.turn_ended("session-a", "a", "old", completed=True)
+        self.activity.model("session-a", "a", "large", "new")
+        self.activity.turn_ended("session-a", "a", "new", completed=False)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertTrue(self.activity.report("parent").endswith("| incomplete"))
+
+    def test_repeat_turn_in_one_child_does_not_keep_the_first_answer(self):
+        self.dispatch("a")
+        self.activity.model("session-a", "a", "large", "first", started_at=1)
+        self.activity.turn_ended("session-a", "a", "first", completed=True)
+        self.activity.model("session-a", "a", "large", "schema-retry", started_at=3)
+        self.activity.turn_ended("session-a", "a", "schema-retry", completed=False)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertTrue(self.activity.report("parent").endswith("| incomplete"))
+
+    def test_retry_end_without_matching_response_cannot_confirm_the_old_turn(self):
+        self.dispatch("a")
+        self.activity.model("session-a", "a", "small", "first", started_at=1)
+        self.activity.turn_ended("session-a", "a", "first", completed=True)
+        self.activity.turn_ended("session-a", "a", "retry", completed=False)
+        self.activity.stop("parent", "session-a", "completed")
+        self.assertTrue(self.activity.report("parent").endswith("| completion unknown"))
+
+    def test_retry_events_can_arrive_on_either_side_of_stop(self):
+        events = ("first-model", "first-end", "retry-model", "retry-end", "stop")
+        for order in permutations(events):
+            log = Activity()
+            log.start("p", "s", "a")
+            log.finish("p", {"status": "dispatched", "subagent_ids": ["a"]})
+            for event in order:
+                turn, _, kind = event.partition("-")
+                if kind == "model":
+                    started = 1 if turn == "first" else 3
+                    log.model("s", "a", turn, turn, started_at=started)
+                elif kind == "end":
+                    log.turn_ended("s", "a", turn, completed=turn == "first")
+                else:
+                    log.stop("p", "s", "completed")
+            self.assertIn(
+                "observed retry | skills unknown | incomplete", log.report("p"), order
+            )
 
     def test_out_of_order_loads_and_reported_fallback(self):
         self.activity.load("session-b", "b", False, False)

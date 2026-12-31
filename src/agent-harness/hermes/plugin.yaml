@@ -3,6 +3,8 @@ version: 0.1.0
 description: Route each Hermes subagent through a local vSR decision model.
 author: vLLM Semantic Router
 provides_hooks:
+  - api_request_error
+  - on_session_end
   - on_skill_lifecycle
   - post_api_request
   - post_tool_call
