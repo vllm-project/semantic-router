@@ -17,7 +17,7 @@ from vllm_srun.errors import PlacementError, RuntimeServiceError
 from vllm_srun.execution.local import ManagedLocalExecutor
 from vllm_srun.families.decision2.family import Decision2Family, Decision2Model
 from vllm_srun.families.decision2.package import MANIFEST_NAME
-from vllm_srun.placement import ACTIVATION_RESERVE, GIB
+from vllm_srun.placement import ACTIVATION_RESERVE, GIB, RESIDENT_HEADROOM
 from vllm_srun.scheduler import calibration
 from vllm_srun.scheduler.scheduler import Scheduler
 from vllm_srun.supervision.readiness import GoldenResult
@@ -125,8 +125,10 @@ def enable_cpu_bf16(monkeypatch):
 def test_bf16_fallback_must_fit_the_original_budget(qwen3_package, monkeypatch):
     enable_cpu_bf16(monkeypatch)
     manifest = json.loads((qwen3_package / MANIFEST_NAME).read_text(encoding="utf-8"))
-    # Three bytes per parameter fits BF16 with headroom, but not FP32.
-    budget = (ACTIVATION_RESERVE + 3 * manifest["parameters"]["loaded"]) / GIB
+    # Fit exactly the BF16 placement. FP32 can keep stored BF16 linears,
+    # but needs more memory for the remaining parameters of this model.
+    weights = 2 * manifest["parameters"]["loaded"]
+    budget = (ACTIVATION_RESERVE + weights + int(weights * RESIDENT_HEADROOM)) / GIB
     runtime = local_runtime(qwen3_package, memory_budget_gib=budget)
     served = runtime.lookup(None)
     mismatch = GoldenResult(status="failed", detail="injected mismatch")
