@@ -71,7 +71,10 @@ type semanticStreamItem struct {
 	// thinks marks an item of reasoning, which can end with nothing that the
 	// client gets: a GPT's without a summary, whose encrypted part has no place in
 	// the client's API.
-	thinks           bool
+	thinks bool
+	// completedKind is the kind of content the item ended with. A Chat backend's
+	// item starts without a kind, so thinks is not set for it.
+	completedKind    llmprotocol.ContentKind
 	toolCall         *llmprotocol.ToolCall
 	image            *llmprotocol.GeneratedImage
 	completed        bool
@@ -678,6 +681,9 @@ func (state *semanticResponseStreamState) observe(events []llmprotocol.Event) {
 				call := *event.ToolCall
 				item.toolCall = &call
 			}
+			if event.Content != nil {
+				item.completedKind = event.Content.Kind
+			}
 			if event.Content != nil && event.Content.GeneratedImage != nil {
 				image := *event.Content.GeneratedImage
 				item.image = &image
@@ -828,6 +834,8 @@ func (failure streamFailure) Error() string {
 
 func (failure streamFailure) Unwrap() error { return failure.failed }
 
+var errSemanticStreamItemEmpty = errors.New("semantic stream output item is empty")
+
 //nolint:cyclop // Response assembly validates every terminal stream invariant in one place.
 func (state *semanticResponseStreamState) response() (*llmprotocol.Response, error) {
 	if state != nil && state.failed != nil {
@@ -839,6 +847,7 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 	indices := append([]int(nil), state.order...)
 	sort.SliceStable(indices, func(left, right int) bool { return indices[left] < indices[right] })
 	output := make([]llmprotocol.OutputItem, 0, len(indices))
+	omitted := false
 	for _, index := range indices {
 		item := state.items[index]
 		if item == nil || !item.completed {
@@ -885,13 +894,23 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 			continue
 		}
 		if len(contents) == 0 {
-			return nil, fmt.Errorf("semantic stream output item is empty")
+			if item.completedKind == llmprotocol.ContentReasoning || item.completedKind == llmprotocol.ContentText {
+				// Nothing of the item is left to record: thinking of a Chat backend that
+				// the client asked not to see, the blank line behind it, or a Responses
+				// backend's message without a word.
+				omitted = true
+				continue
+			}
+			return nil, errSemanticStreamItemEmpty
 		}
 		itemID := item.id
 		if itemID == "" {
 			itemID = fmt.Sprintf("item_%d", index)
 		}
 		output = append(output, llmprotocol.OutputItem{ID: itemID, Role: item.role, Content: contents, Phase: item.phase})
+	}
+	if omitted && len(output) == 0 {
+		return nil, errSemanticStreamItemEmpty
 	}
 	if state.stop == "" {
 		state.stop = llmprotocol.StopUnknown
