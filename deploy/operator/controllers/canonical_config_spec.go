@@ -212,7 +212,9 @@ func (r *SemanticRouterReconciler) applyOperatorServices(canonical *routerconfig
 		canonical.Global.Services.API = api
 	}
 	if spec.Observability != nil {
-		observability, err := convertToTypedConfig[routerconfig.ObservabilityConfig](spec.Observability)
+		// The API server defaults the fields of a tracing block only when the CR
+		// wrote the block, so a block it leaves out keeps the Router's defaults.
+		observability, err := convertOntoTypedConfig(spec.Observability, canonical.Global.Services.Observability)
 		if err != nil {
 			return fmt.Errorf("config.observability: %w", err)
 		}
@@ -270,7 +272,13 @@ func (r *SemanticRouterReconciler) convertComplexityRules(spec []vllmv1alpha1.Co
 // password read from a Secret and in an untyped plugin payload, the text
 // stays as written.
 func convertToTypedConfig[T any](value interface{}) (T, error) {
-	var result T
+	var zero T
+	return convertOntoTypedConfig(value, zero)
+}
+
+// convertOntoTypedConfig is convertToTypedConfig starting from result: a field
+// that value leaves out keeps what result already has.
+func convertOntoTypedConfig[T any](value interface{}, result T) (T, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return result, err

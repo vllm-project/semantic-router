@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -577,5 +578,51 @@ recipes: [{name: default, signals: {domains: [{name: general, description: Gener
 	// collector nor the Redis their defaults name.
 	if got.Observability.Tracing.Enabled || got.ResponseAPI.Enabled {
 		t.Errorf("tracing enabled = %v, response_api enabled = %v, want both off", got.Observability.Tracing.Enabled, got.ResponseAPI.Enabled)
+	}
+}
+
+// The API server defaults the fields of a tracing block only when the CR wrote
+// the block. A block the CR leaves out keeps the Router's defaults: written as
+// empty values, it has an exporter type the Router refuses to load.
+func TestOmittedTracingBlocksKeepTheRouterDefaults(t *testing.T) {
+	structural := loadSemanticRouterStructural(t, filepath.Join("..", "config", "crd", "bases", "vllm.ai_semanticrouters.yaml"))
+	for _, tc := range []struct {
+		name, tracing string
+		want          func(*routerconfig.TracingConfig)
+	}{
+		{"enabled alone", `{enabled: true}`, func(*routerconfig.TracingConfig) {}},
+		{"exporter alone", `{enabled: true, exporter: {endpoint: "otel-collector:4317", insecure: false}}`, func(want *routerconfig.TracingConfig) {
+			want.Exporter = routerconfig.TracingExporterConfig{Type: "otlp", Endpoint: "otel-collector:4317", Insecure: false}
+		}},
+		{"sampling alone", `{enabled: true, sampling: {type: probabilistic, rate: "0"}}`, func(want *routerconfig.TracingConfig) {
+			want.Sampling = routerconfig.TracingSamplingConfig{Type: "probabilistic", Rate: 0}
+		}},
+		{"empty exporter", `{enabled: true, exporter: {}}`, func(want *routerconfig.TracingConfig) {
+			want.Exporter = routerconfig.TracingExporterConfig{Type: "otlp", Endpoint: "jaeger:4317", Insecure: true}
+		}},
+		{"resource alone", `{enabled: true, resource: {service_name: my-router}}`, func(want *routerconfig.TracingConfig) {
+			want.Resource = routerconfig.TracingResourceConfig{ServiceName: "my-router", ServiceVersion: "v0.1.0", DeploymentEnvironment: "development"}
+		}},
+		{"off", `{enabled: false}`, func(want *routerconfig.TracingConfig) { want.Enabled = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var spec map[string]interface{}
+			if err := yaml.Unmarshal([]byte("config: {observability: {tracing: "+tc.tracing+"}}"), &spec); err != nil {
+				t.Fatal(err)
+			}
+			data, err := (&SemanticRouterReconciler{}).generateConfigYAML(context.Background(), admitSemanticRouter(t, structural, spec))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := routerconfig.ParseYAMLBytes([]byte(data))
+			if err != nil {
+				t.Fatalf("the Router refuses the generated configuration: %v", err)
+			}
+			want := routerconfig.DefaultCanonicalGlobal().Services.Observability.Tracing
+			tc.want(&want)
+			if got := cfg.Observability.Tracing; got != want {
+				t.Errorf("tracing = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
