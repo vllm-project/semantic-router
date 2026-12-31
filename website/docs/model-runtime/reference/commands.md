@@ -28,7 +28,7 @@ vllm-sr serve vllm-sr/d3-edge -e
 | `--platform` | `auto` | Execution backend: `auto`, `cpu`, `cuda` or `rocm`. Automatic detection inspects the container host or the selected Kubernetes cluster. |
 | `--data-parallel-size`, `-dp` | existing placement, or one worker | Number of independent managed replicas of the default deployment. Writes the canonical `replicas` list. |
 | `--device-ids` | existing placement, or available GPUs | Docker host GPU indices. With `-dp N`, supply one ID to share that GPU or N IDs to use one per replica. This does not change GPU visibility. |
-| `--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`, `--enable-shared-context` | configured value, or the runtime default | The default deployment's [engine arguments](../deploy/engine-args.md), independent of replica count and placement. |
+| `--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`, `--enable-shared-context`, `--batch-invariant` | configured value, or the runtime default | The default deployment's [engine arguments](../deploy/engine-args.md), independent of replica count and placement. |
 | `--revision` | configured pin, built-in release pin, or repository default | Optional advanced branch, tag or full commit. Resolved once before startup into the immutable commit stored in the active deployment and shared by all replicas. |
 | `--image` | platform image | Use a specific local or published frontend image. |
 | `--image-pull-policy` | `always` | `always`, `ifnotpresent` or `never`. |

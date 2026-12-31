@@ -1,6 +1,25 @@
 package llmprotocol
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// The levels that agents make their budgets of, and what stands between them.
+func TestEffortOfBudget(t *testing.T) {
+	for effort, budgets := range map[string][]int64{
+		"minimal": {1, 1024, 1536},
+		"low":     {1537, 2048, 4000, 4096, 5120},
+		"medium":  {5121, 7168, 8192, 10000}, // high with 8192 output tokens in all, of which OpenClaw leaves 1024 to the answer
+		"high":    {16000, 16384, 20000, 24576},
+		"max":     {31999, 32768, 1 << 62},
+	} {
+		for _, budget := range budgets {
+			require.Equal(t, effort, EffortOfBudget(budget), budget)
+		}
+	}
+}
 
 func TestProjectUnsupportedReasoningBudgetDropsOnlyTheBudget(t *testing.T) {
 	budget := int64(1024)
@@ -19,7 +38,7 @@ func TestProjectUnsupportedReasoningBudgetDropsOnlyTheBudget(t *testing.T) {
 	if len(diagnostics) != 1 || diagnostics[0] != (Diagnostic{
 		Source: AnthropicMessagesV1, Target: OpenAIChatV1,
 		Field: LossyFieldReasoningBudget, Action: DiagnosticDropped,
-		Reason: "the selected Chat provider cannot honor the budget, so its default reasoning behavior applies",
+		Reason: "the model is not known to take a thinking budget or an effort, so it thinks by its default",
 	}) {
 		t.Fatalf("diagnostics = %+v", diagnostics)
 	}
