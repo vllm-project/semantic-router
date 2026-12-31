@@ -88,8 +88,7 @@ export function fitNote(dm, hw) {
 // Unverified builds are selectable. Missing builds and models too large for one GPU aren't.
 export function eligibleDecisionModels(data, hwId) {
   const hw = data.hardware[hwId];
-  return Object.values(data.decisionModels).filter((m) =>
-    hw && runsOn(m, hw) && memoryFit(m, hw).ok);
+  return Object.values(data.decisionModels).filter((m) => hw && runsOn(m, hw));
 }
 
 // Prefer the platform default, then the recipe default, then a verified model.
