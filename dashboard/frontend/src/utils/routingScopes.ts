@@ -15,6 +15,11 @@ export interface RoutingRecipeLike {
   routing: RoutingProfileLike
 }
 
+export interface RoutingEntrypointTargetLike {
+  recipe: string
+  weight: number
+}
+
 export interface RoutingEntrypointLike {
   review_model?: string
   memory_model?: string
@@ -25,7 +30,23 @@ export interface RoutingEntrypointLike {
   }
   api?: 'chat' | 'systemone'
   model_names: string[]
-  recipe: string
+  recipe?: string
+  targets?: RoutingEntrypointTargetLike[]
+}
+
+export function entrypointTargetRecipes(
+  entrypoint: Pick<RoutingEntrypointLike, 'recipe' | 'targets'>,
+): string[] {
+  if (entrypoint.targets?.length) {
+    return entrypoint.targets.map((target) => target.recipe).filter(Boolean)
+  }
+  return entrypoint.recipe ? [entrypoint.recipe] : []
+}
+
+export function entrypointPrimaryRecipe(
+  entrypoint: Pick<RoutingEntrypointLike, 'recipe' | 'targets'>,
+): string {
+  return entrypointTargetRecipes(entrypoint)[0] ?? ''
 }
 
 export interface RoutingScopedConfigLike {
@@ -100,11 +121,15 @@ function defaultRoutingProfile(config: RoutingScopedConfigLike): RoutingProfileL
 
 // Read-only projection of the canonical Chat entrypoint default. Never save
 // this derived row into authored configuration unless the user edits it.
-export function effectiveChatEntrypoints(config: Pick<RoutingScopedConfigLike, 'entrypoints'>): RoutingEntrypointLike[] {
+export function effectiveChatEntrypoints(
+  config: Pick<RoutingScopedConfigLike, 'entrypoints'>,
+): RoutingEntrypointLike[] {
   const authored = (config.entrypoints ?? []).filter(
     (entrypoint) => !entrypoint.api || entrypoint.api === 'chat',
   )
-  return authored.some((entrypoint) => entrypoint.recipe === DEFAULT_ROUTING_SCOPE_ID)
+  return authored.some((entrypoint) =>
+    entrypointTargetRecipes(entrypoint).includes(DEFAULT_ROUTING_SCOPE_ID),
+  )
     ? authored
     : [...authored, { model_names: ['vllm-sr/auto'], recipe: DEFAULT_ROUTING_SCOPE_ID }]
 }
@@ -113,12 +138,14 @@ export function effectiveChatEntrypoints(config: Pick<RoutingScopedConfigLike, '
 function entrypointNamesByRecipe(config: RoutingScopedConfigLike): Map<string, string[]> {
   const names = new Map<string, Set<string>>()
   for (const entrypoint of effectiveChatEntrypoints(config)) {
-    const set = names.get(entrypoint.recipe) ?? new Set<string>()
+    const recipe = entrypointPrimaryRecipe(entrypoint)
+    if (!recipe) continue
+    const set = names.get(recipe) ?? new Set<string>()
     for (const name of entrypoint.model_names) {
       const trimmed = name.trim()
       if (trimmed) set.add(trimmed)
     }
-    names.set(entrypoint.recipe, set)
+    names.set(recipe, set)
   }
   return new Map([...names].map(([recipe, set]) => [recipe, [...set]]))
 }
@@ -163,7 +190,12 @@ export function resolveRoutingScope(
   scopeId?: string | null,
 ): RoutingScope | null {
   const scopes = listRoutingScopes(config)
-  return scopes.find((scope) => scope.id === scopeId) ?? scopes.find((scope) => hasRoutingProfileContent(scope.routing)) ?? scopes[0] ?? null
+  return (
+    scopes.find((scope) => scope.id === scopeId) ??
+    scopes.find((scope) => hasRoutingProfileContent(scope.routing)) ??
+    scopes[0] ??
+    null
+  )
 }
 
 export function projectConfigForRoutingScope<T extends RoutingScopedConfigLike>(

@@ -308,19 +308,7 @@ func TestSessionAwareSelectorDecisionDriftClearsContinuityPenalty(t *testing.T) 
 
 func TestSessionAwareSelectorDriftReleasesToolLoopExactOwnerExclusion(t *testing.T) {
 	runSelect := func(session *AgenticSessionContext) (*SelectionResult, error) {
-		selector := NewSessionAwareSelector(&SessionAwareConfig{
-			DecisionDriftReset:     true,
-			IdleTimeoutSeconds:     300,
-			SwitchMargin:           0.05,
-			StayBias:               0.10,
-			ToolLoopHardLock:       true,
-			PrefixCacheWeight:      0.20,
-			HandoffPenaltyWeight:   1,
-			DefaultHandoffPenalty:  0.05,
-			QualityGapMultiplier:   1,
-			MaxCacheCostMultiplier: 2.5,
-			SwitchHistoryWeight:    0.04,
-		})
+		selector := NewSessionAwareSelector(nil)
 		selector.SetBaseSelector(stubSessionBase{
 			result: &SelectionResult{
 				SelectedModel: "flash-lite",
@@ -356,18 +344,67 @@ func TestSessionAwareSelectorDriftReleasesToolLoopExactOwnerExclusion(t *testing
 		t.Fatalf("expected a decision-drift trace, got %#v", drifted.SessionPolicy)
 	}
 
-	// Within the same decision state the lock still rejects the excluded
-	// owner: drift, not the lock, is the continuity boundary.
-	lockedSession := &AgenticSessionContext{
-		ID:             "sess-drift-lock",
-		TurnIndex:      7,
-		PreviousModel:  "strong",
-		ActiveToolLoop: true,
+	// Within the same decision state a loop goes on without its model as well,
+	// and the trace says whether the decision still lists it. Opaque provider
+	// state stays bound to it.
+	for _, tc := range []struct {
+		listed, opaque bool
+		want           string
+	}{
+		{want: LoopReleaseNotListed},
+		{listed: true, want: LoopReleaseNotAdmitted},
+		{opaque: true},
+	} {
+		result, err := runSelect(&AgenticSessionContext{
+			ID: "sess-drift-lock", TurnIndex: 7, PreviousModel: "strong", ActiveToolLoop: true,
+			PreviousListed: tc.listed, HasNonPortableContext: tc.opaque,
+			LastDecisionName: (&SelectionContext{}).ScopedRoutingName("domain_code_complex"),
+		})
+		if tc.opaque {
+			if result != nil || !errors.Is(err, ErrNoEligibleCandidates) {
+				t.Fatalf("provider state left its model: result=%+v err=%v", result, err)
+			}
+			continue
+		}
+		if err != nil || result.SelectedModel != "flash-lite" || result.SessionPolicy.LoopRelease != tc.want || result.SessionPolicy.HardLocked {
+			t.Fatalf("a loop without its model: result=%+v err=%v, want release %q", result, err, tc.want)
+		}
 	}
-	lockedSession.LastDecisionName = (&SelectionContext{DecisionName: "domain_code_complex"}).ScopedRoutingName("domain_code_complex")
-	locked, err := runSelect(lockedSession)
-	if locked != nil || !errors.Is(err, ErrNoEligibleCandidates) {
-		t.Fatalf("same-decision lock must still reject the excluded owner: result=%+v err=%v", locked, err)
+}
+
+// A loop whose exact candidate is gone stays on its model at another reasoning
+// setting, whatever the base selection prefers. The model with an adapter is
+// another model. A session that recorded only the model has lost no candidate.
+func TestSessionAwareSelectorKeepsALoopOnItsModelAtAnotherEffort(t *testing.T) {
+	step := func(model, adapter, effort string) config.ModelRef {
+		return config.ModelRef{Model: model, LoRAName: adapter, ModelReasoningControl: config.ModelReasoningControl{ReasoningEffort: effort}}
+	}
+	held := step("current", "", "high")
+	refs := []config.ModelRef{step("frontier", "", "high"), step("current", "adapter", "high"), step("current", "", "low"), step("current", "", "medium")}
+	scores := make(CandidateScores, len(refs))
+	for i, score := range []float64{4, 3, 1, 2} {
+		scores[i] = CandidateScore{Candidate: refs[i], Score: score}
+	}
+	selector := NewSessionAwareSelector(nil)
+	selector.SetBaseSelector(stubSessionBase{result: (&SelectionResult{Score: 4, Method: MethodStatic}).WithCandidate(refs[0]).WithScores(scores)})
+	for _, tc := range []struct {
+		candidate *config.ModelRef
+		want      string
+	}{{&held, LoopReleaseNotListed}, {nil, ""}} {
+		result, err := selector.Select(context.Background(), &SelectionContext{
+			CandidateModels: refs,
+			AgenticSession:  &AgenticSessionContext{PreviousModel: "current", PreviousCandidate: tc.candidate, ActiveToolLoop: true},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := result.SelectedCandidate; got == nil || CandidateIdentity(*got) != CandidateIdentity(refs[3]) {
+			t.Fatalf("selected %+v, want the model's best remaining effort", got)
+		}
+		released, _ := result.SessionPolicy.ToMap()["loop_release"].(string)
+		if !result.SessionPolicy.HardLocked || released != tc.want {
+			t.Fatalf("release %q, want %q; trace = %+v", released, tc.want, result.SessionPolicy)
+		}
 	}
 }
 
@@ -506,14 +543,14 @@ func TestSessionAwareCacheCostPressureUsesInputCheckoutDelta(t *testing.T) {
 			Pricing: config.ModelPricing{
 				PromptPer1M:      0.20,
 				CompletionPer1M:  40.0,
-				CachedInputPer1M: 0.18,
+				CachedInputPer1M: cacheTestRate(0.18),
 			},
 		},
 		"cache-expensive": {
 			Pricing: config.ModelPricing{
 				PromptPer1M:      8.0,
 				CompletionPer1M:  1.0,
-				CachedInputPer1M: 0.50,
+				CachedInputPer1M: cacheTestRate(0.50),
 			},
 		},
 	})
@@ -534,7 +571,7 @@ func TestCacheCheckoutCostUsesConfiguredCacheWriteRate(t *testing.T) {
 	got := cacheCheckoutCost(config.ModelParams{
 		Pricing: config.ModelPricing{
 			PromptPer1M:      5,
-			CachedInputPer1M: 0.5,
+			CachedInputPer1M: cacheTestRate(0.5),
 			CacheWritePer1M:  &cacheWriteRate,
 		},
 	})

@@ -144,7 +144,8 @@ def effective_entrypoints(config: UserConfig):
     entries = list(config.entrypoints)
     default = config.default_recipe.name
     if not any(
-        entry.recipe == default and entry.api != "systemone" for entry in entries
+        default in entry.target_recipes and entry.api != "systemone"
+        for entry in entries
     ):
         entries.insert(
             0, Entrypoint(model_names=["vllm-sr/auto"], recipe=default, default=True)
@@ -185,7 +186,19 @@ def _validate_entrypoints(
     errors: list[ValidationError] = []
     claimed_models: set[tuple[str, str]] = set()
     for index, entrypoint in enumerate(effective_entrypoints(config)):
-        if entrypoint.recipe not in recipe_names:
+        if entrypoint.targets:
+            for target_idx, target in enumerate(entrypoint.targets):
+                if target.recipe not in recipe_names:
+                    errors.append(
+                        ValidationError(
+                            f"Entrypoint target references unknown recipe '{target.recipe}'",
+                            field=f"entrypoints.{index}.targets.{target_idx}.recipe",
+                            hint=(
+                                "Change this to the name of a recipe defined under recipes."
+                            ),
+                        )
+                    )
+        elif entrypoint.recipe not in recipe_names:
             errors.append(
                 ValidationError(
                     f"Entrypoint references unknown recipe '{entrypoint.recipe}'",

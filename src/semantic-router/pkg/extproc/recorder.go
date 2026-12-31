@@ -230,7 +230,8 @@ func (r *OpenAIRouter) resolveReplayRecorder(ctx *RequestContext, decisionName s
 // started them. Protocol normalization represents tool results as RoleTool,
 // including Anthropic tool_result blocks and retained Responses history. Text
 // a client sent in the same message as tool results, such as a system reminder
-// next to an Anthropic tool_result, continues the loop as well.
+// next to an Anthropic tool_result, continues the loop as well, but a message
+// of the user's own there opens a turn (ownUserMessages).
 // Prefer the original snapshot so context trimming or Memory cannot renumber
 // turns. This history contains only messages actually available to the router.
 // Keep the invocation index as a fallback when no user history is visible.
@@ -241,8 +242,12 @@ func replayUserTurnIndex(ctx *RequestContext) int {
 	} else if ctx.SemanticRequest != nil {
 		messages = ctx.SemanticRequest.Messages
 	}
+	return userTurnIndex(ctx, messages)
+}
+
+func userTurnIndex(ctx *RequestContext, messages []llmprotocol.Message) int {
 	userMessages := 0
-	for _, message := range messages {
+	for _, message := range ownUserMessages(messages) {
 		if message.Role == llmprotocol.RoleUser && !message.WithToolResults {
 			userMessages++
 		}
@@ -344,10 +349,7 @@ func buildReplayRoutingRecord(
 		// Tool definitions are operator-authored, not user content, so they
 		// are kept even when the prompt is suppressed.
 		record.ToolDefinitions = toolDefinitions
-		record.ReasoningEffort = replayReasoningEffort(ctx)
-		if record.ReasoningEffort != "" {
-			record.ReasoningEffortSource = reasoningEffortSource(ctx)
-		}
+		record.ReasoningEffort, record.ReasoningEffortSource = replayReasoningEffort(ctx), reasoningEffortSource(ctx)
 		if !suppressBody {
 			policy := ctx.RouterReplayPluginConfig
 			if policy.CapturesRawContent() && policy.CapturesRequestText() {
@@ -467,7 +469,7 @@ func persistReplayRecord(
 	recorder *routerreplay.Recorder,
 	record routerreplay.RoutingRecord,
 ) bool {
-	replayID, err := recorder.AddRecord(record)
+	kept, err := recorder.KeepRecord(record)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "router_replay_persist_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -476,16 +478,11 @@ func persistReplayRecord(
 		})
 		return false
 	}
-	ctx.RouterReplayID = replayID
+	ctx.RouterReplayID = kept.ID
 	ctx.RouterReplayRecorder = recorder
 
-	if stored, ok := recorder.GetRecord(replayID); ok {
-		logging.ComponentEvent(
-			"extproc",
-			"router_replay_start",
-			routerreplay.LogFields(stored, "router_replay_start"),
-		)
-	}
+	// From the record in hand: a request waits for every trip to the store.
+	logging.ComponentEvent("extproc", "router_replay_start", routerreplay.LogFields(kept, "router_replay_start"))
 	return true
 }
 

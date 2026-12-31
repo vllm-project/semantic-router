@@ -30,6 +30,7 @@ func TestAnthropicCacheWarningFromFailedFallbackDoesNotLeak(t *testing.T) {
 			cfg.ModelConfig["model-fallback-1"] = responses
 			chat := cfg.ModelConfig["model-fallback-2"]
 			chat.APIFormat = config.APIFormatOpenAI
+			chat.CacheDirectives = true
 			cfg.ModelConfig["model-fallback-2"] = chat
 			if failure == "rate_limit" {
 				cfg.RateLimit.Providers = []config.RateLimitProviderConfig{{

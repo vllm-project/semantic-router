@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import random
 import zlib
+from pathlib import Path
 
 from recipe_lab.rsi.d3.dataset import ItemStore
 from recipe_lab.rsi.d3.local import to_package_question
@@ -34,7 +35,8 @@ class FakeTrainer:
 
     def evaluate(self, pkg, items):
         n = self.sizes.get(pkg, 0)
-        r = random.Random(zlib.crc32(pkg.encode()))
+        # By name: the path holds pytest's run number, which would reseed every run.
+        r = random.Random(zlib.crc32(Path(pkg).name.encode()))
         out = {}
         for i in items:
             l = max(0.0, self.loss(n) + r.gauss(0, self.noise))
@@ -161,11 +163,14 @@ def test_rejection_backs_off(tmp_path):
     store, reg, t, c, clock = make(tmp_path)
     add(store, 400)
     c.cycle()
-    # next version is not better: same size means same loss, the gate must reject
+    # Both versions must have identical losses. Package-specific noise would
+    # give one a random advantage that depends on the temporary directory.
+    t.noise = 0.0
     t.loss = lambda n: 1.0
     clock["t"] += 10_000
     add(store, 2000, start=1000)
     r = c.cycle(force=True)
+    assert r["gain_lcb"] == 0.0
     assert r["trained"] and not r["promoted"]
     assert reg.state["rejects"] == 1 and reg.active == "v1"
     clock["t"] += 10_000

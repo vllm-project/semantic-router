@@ -162,16 +162,19 @@ providers:
           auth: {api_key_env: PROVIDER_API_KEY}
 ```
 
-内置卡片不需要 `providers.models`。有意覆盖时，用规范目录身份作为卡片名：
+内置卡片不需要 `providers.models`。有意覆盖时，把事实写在带有 `catalog` 的条目上：
 
 ```yaml
 recipes:
   - name: default
 providers:
   models:
-    - name: organization/model
+    - name: production
+      catalog: organization/model
       tags: [production, approved]
 ```
+
+其余事实仍来自内置卡片。该卡片的所有别名共用这次覆盖，因此只能由其中一个别名声明事实。
 
 `api_format` 只选择上游线契约；绝不要用它从当前注册表内容推断 Provider。Router 自有 listener 后面的物理模型必须有显式 `backend_refs[].provider`，这样将来新增 Provider 不会改变已有 YAML 的含义。
 

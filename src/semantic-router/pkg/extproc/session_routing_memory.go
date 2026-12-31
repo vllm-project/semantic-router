@@ -35,6 +35,9 @@ type routingMemoryRequest struct {
 	harness  string
 	trace    *sessionpolicy.Trace
 	resolved map[int]string
+	// side marks a call of the harness's own beside its agent's work, such as
+	// one for a title.
+	side bool
 	// gate is the fresh gate's reading of an instruction that starts a task,
 	// which the matched decision's gate decides on.
 	gate *sessionpolicy.GateTrace
@@ -75,7 +78,9 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	if !ok || identity.memoryKey == "" || ctx.SessionProvenance == SessionProvenanceRequestID {
 		return
 	}
-	request := &routingMemoryRequest{key: sessionMemoKey{id: identity.memoryKey}, policy: policy, memory: &sessionpolicy.Memory{}}
+	request := &routingMemoryRequest{
+		key: sessionMemoKey{id: identity.memoryKey}, policy: policy, memory: &sessionpolicy.Memory{}, side: identity.sideClass != "",
+	}
 	started := time.Now()
 	loaded := routerreplay.MemoryLoadMiss
 	if entry, found := routerRoutingMemories.getLatest(request.key, policy.TTL, started, laterRoutingMemory); found {
@@ -107,6 +112,15 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	}
 }
 
+// sessionIdleSeconds is how long ago the session's last answer ended, or 0
+// for a request whose session has no memory.
+func sessionIdleSeconds(request *routingMemoryRequest, now time.Time) int {
+	if request == nil || request.memory == nil || request.memory.LastAt == 0 {
+		return 0
+	}
+	return int(max(0, now.Unix()-request.memory.LastAt))
+}
+
 // recordRoutingMemoryInstruction records the instruction the request starts,
 // with the decision it matched, the decision model's answers and the session
 // policy's decision, and writes the memory back.
@@ -126,7 +140,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 		trace := request.memory.Unscored(sessionpolicy.Situation{
 			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
 			Complexity: answer(request.policy.Complexity).Label, Pace: answers.pace, TaskType: answers.taskType,
-			Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, FallbackCause: answers.fallbackCause,
+			Interrupted: facts.InterruptedTurn, Repeated: facts.InstructionRepeats > 0 || answers.reasked, FallbackCause: answers.fallbackCause,
 		})
 		trace.UnscoredReason = request.unscored
 		request.trace = &trace
@@ -138,7 +152,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 		At: time.Now(), Hash: request.hasher.Hash(request.instruction), Decision: decision,
 		Role: answer(request.policy.Role).Label, Pace: answers.pace,
 		Continuity: sessionpolicy.Best(answers.continuity), Feedback: sessionpolicy.Best(answers.feedback),
-		Interrupted: facts.InterruptedTurn, Repeated: facts.RepeatedInstruction || answers.reasked, Fallback: answers.fallback,
+		Interrupted: facts.InterruptedTurn, Repeated: facts.InstructionRepeats > 0 || answers.reasked, Fallback: answers.fallback,
 	})
 	if request.trace.Chosen != "" {
 		request.memory.Chose(request.trace.Chosen)
@@ -158,7 +172,8 @@ func recordRoutingMemoryUsage(ctx *RequestContext, usage responseUsageMetrics, c
 	started := time.Now()
 	request.memory.Served(sessionpolicy.Usage{
 		At: started, Model: ctx.RequestModel, Effort: ctx.dispatchReasoningEffort,
-		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, OutputTokens: usage.completionTokens,
+		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, CacheWriteTokens: usage.cacheWriteTokens,
+		OutputTokens: usage.completionTokens,
 		CostMicroUSD: int64(cost * 1e6), FailedOver: request.failedOver,
 	})
 	ctx.timeStage(stageMemoryUpdate, started, request.store())

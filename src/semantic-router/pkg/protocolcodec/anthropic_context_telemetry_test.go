@@ -54,8 +54,8 @@ func TestAnthropicTelemetryDecodesWithoutWeakeningUnknownFieldChecks(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(result.Body, body) || !hasDiagnostic(result.Diagnostics, "context_management", llmprotocol.DiagnosticDropped) ||
-		!hasDiagnostic(result.Diagnostics, "usage.iterations", llmprotocol.DiagnosticDropped) {
+	assertNotReported(t, result.Diagnostics, "usage.iterations")
+	if !bytes.Equal(result.Body, body) || !hasDiagnostic(result.Diagnostics, "context_management", llmprotocol.DiagnosticDropped) {
 		t.Fatalf("same-format response lost telemetry or omission evidence: body=%s diagnostics=%+v", result.Body, result.Diagnostics)
 	}
 	unknown := bytes.Replace(body, []byte(`"iterations":`), []byte(`"unmodeled_usage":0,"iterations":`), 1)
@@ -70,7 +70,7 @@ func TestAnthropicStreamAcceptsContextAndThinkingTelemetry(t *testing.T) {
 		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
 		`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"thought","estimated_tokens":8}}`,
 		`{"type":"content_block_stop","index":0}`,
-		`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":2,"output_tokens":1,"iterations":[{"type":"message","input_tokens":2,"output_tokens":1}]},"context_management":{"applied_edits":[]}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":2,"output_tokens":1,"iterations":[{"type":"message","input_tokens":2,"output_tokens":1}]},"context_management":{"applied_edits":[{"type":"clear_thinking_20251015","cleared_thinking_turns":1}]}}`,
 		`{"type":"message_stop"}`,
 	}
 	var diagnostics llmprotocol.Diagnostics
@@ -90,9 +90,8 @@ func TestAnthropicStreamAcceptsContextAndThinkingTelemetry(t *testing.T) {
 	if _, _, err := decoder.Finalize(nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"stream.message.usage.iterations", "stream.usage.iterations", "stream.context_management"} {
-		if !hasDiagnostic(diagnostics, field, llmprotocol.DiagnosticDropped) {
-			t.Fatalf("missing %s diagnostic: %+v", field, diagnostics)
-		}
+	assertNotReported(t, diagnostics, "stream.message.usage.iterations", "stream.usage.iterations")
+	if !hasDiagnostic(diagnostics, "stream.context_management", llmprotocol.DiagnosticDropped) {
+		t.Fatalf("which edits were applied is what the client asked: %+v", diagnostics)
 	}
 }

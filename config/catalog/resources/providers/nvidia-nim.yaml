@@ -7,6 +7,9 @@ default_base_url: https://integrate.api.nvidia.com/v1
 protocols:
 - openai/chat-completions@1
 default_protocol: openai/chat-completions@1
+# It answers a 400 to it: https://github.com/tinyhumansai/tinyinference/issues/147
+unsupported_capabilities:
+- prompt_cache_key
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models

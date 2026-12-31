@@ -291,7 +291,7 @@ it.each(delegates)(
       validateEntrypointForm(
         {
           modelNames: config.entrypoints![index].model_names.join(','),
-          recipe: config.entrypoints![index].recipe,
+          recipe: config.entrypoints![index].recipe!,
           [field]: target,
         },
         config,

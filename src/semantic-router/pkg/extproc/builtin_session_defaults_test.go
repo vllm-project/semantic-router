@@ -1,7 +1,6 @@
 package extproc
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,7 +29,7 @@ func TestBuiltinSessionDefaultsProtectPortableBoundaries(t *testing.T) {
 		{name: "missing conversation leaves base choice", tool: true, want: "cheap"},
 		{name: "master false disables hold", conversation: "task-a", tool: true, masterOff: true, want: "cheap"},
 		{name: "protection false disables hold", conversation: "task-a", tool: true, protectionOff: true, want: "cheap"},
-		{name: "hard owner outside eligible pool rejects", conversation: "task-a", tool: true, excludeOwner: true},
+		{name: "tool loop whose owner left the pool goes on", conversation: "task-a", tool: true, excludeOwner: true, want: "cheap"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sessiontelemetry.ResetRouterSessionMemoryForTesting()
@@ -82,12 +81,6 @@ func TestBuiltinSessionDefaultsProtectPortableBoundaries(t *testing.T) {
 			selected, _, selectErr := router.selectModelFromCandidates(&selection.SelectionContext{
 				SessionID: "session-a", RecipeName: "speed", DecisionName: decision.Name, CandidateModels: candidates,
 			}, nil, ctx)
-			if test.want == "" {
-				if selected != nil || !errors.Is(selectErr, selection.ErrNoEligibleCandidates) {
-					t.Fatalf("ownership must not bypass eligibility: selected=%+v err=%v", selected, selectErr)
-				}
-				return
-			}
 			if selectErr != nil || selected == nil || selected.Model != test.want {
 				t.Fatalf("selected=%+v err=%v, want %s", selected, selectErr, test.want)
 			}

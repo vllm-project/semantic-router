@@ -29,7 +29,7 @@ session header. Use your configured header names if customized.
 Under `scope: conversation`, a request with the session header but no
 conversation header is still held per conversation. The Router names the
 conversation by how it starts, with the fingerprint described under
-[Chat and Messages API priority](#chat-and-messages-api-priority). An agent's
+[The session of a request](#chat-and-messages-api-priority). An agent's
 main thread and its side calls, such as a title request, keep separate models.
 Send `x-conversation-id` when your harness tracks its conversations: it
 replaces the fingerprint and survives a change to the conversation's opening,
@@ -181,18 +181,18 @@ Router keeps no Conversations objects and refuses a request that names a
 `conversation` with `unsupported_conversation`; see
 [Responses state](../installation/protocol-compatibility#responses-state-custom-tools-and-verbosity).
 `previous_response_id` retrieves retained history and provides an internal
-lineage tracking key, without joining or creating a conversation. Without it,
-the router generates an internal tracking identity. These telemetry identities
-do not replace the session header Router Learning protection requires; under
+lineage tracking key, without joining or creating a conversation. That key
+doesn't replace the session header Router Learning protection requires; under
 `scope: conversation` protection names the chain's conversation by its root,
 as above.
 
 ## Model selection by Responses thread
 
-For stateless `/v1/responses` calls, set `identity.headers.agent` to let the
-selector read each thread's previous model and idle time. If a Codex root
-thread uses model A and a child uses B, the root still sees A when it
-resumes. Replay keeps both threads in one run.
+The selector reads the previous model and idle time of the request's own
+session and agent. If a Codex root thread uses model A and a child uses B, the
+root still sees A when it resumes. Replay keeps both threads in one run. Codex
+needs no setting for this. For stateless `/v1/responses` calls of a client that
+names its threads in a header of its own, set `identity.headers.agent`:
 
 ```yaml
 global:
@@ -213,22 +213,36 @@ no `previous_response_id`). Without a resolved session or a value in the
 explicitly configured agent header, selection uses its usual session history.
 A shared `prompt_cache_key` can still give a new thread cache affinity.
 
-## Chat and Messages API priority
+## The session of a request {#chat-and-messages-api-priority}
 
-When the request is not a Responses API request, the first available source in
-this order becomes the router session id:
+A request belongs to one session, whichever API it comes over. Everything the
+Router keeps from one request to the next is kept under it: the session's
+model and usage, the providers' own tool-call ids and reasoning signatures,
+sticky tools, masking, the circuit breaker's count, memory and Replay. The first
+of these that a request has is its session id:
 
-1. An explicit `x-vsr-session-id` pin.
-2. The first present header in `session_id_headers`. The default order is
+1. The header `identity.headers.session` names.
+2. An explicit `x-vsr-session-id` pin.
+3. The first present header in `session_id_headers`. The default order is
    `x-session-id`, `x-claude-code-session-id`, then `x-litellm-session-id`.
-   An explicit list replaces these client header defaults.
-3. Anthropic `metadata.user_id`, stored with an `ant-md-` prefix.
-4. A fingerprint of the first user message and the authenticated user identity.
-5. Without an authenticated user, a fingerprint of how the conversation
+   An explicit list replaces these client header defaults. An OpenCode
+   subagent's request belongs to the session in `x-parent-session-id`.
+4. The session a harness names in another way, such as Codex in `session-id`:
+   see [the table](#choose-the-identity-you-need).
+5. For a Responses request with `store: true` or a `previous_response_id`, the
+   first response of its chain.
+6. Anthropic `metadata.user_id`, stored with an `ant-md-` prefix.
+7. A fingerprint of the first user message and the authenticated user identity.
+8. Without an authenticated user, a fingerprint of how the conversation
    starts, stored with a `cc-start-` prefix: the first 512 characters of the
    system and developer instructions and of the first user message, with the
    authenticated tenant (`x-authz-tenant-id`) when the gateway sets one.
-6. A hash derived from `x-request-id` as the final fallback.
+9. A hash derived from `x-request-id` as the final fallback.
+
+Protection reads the same session from the first four, and only from the first
+when it is set. A Responses client that names no session and leaves `store`
+unset can go on in two ways, with its whole conversation or with the
+response's id. The Router keeps the providers' ids and signatures for both.
 
 This order keeps explicit conversation keys stable while still giving clients
 that send only message history a usable fallback. Every request of a
@@ -247,7 +261,10 @@ previous-model lookups then merge; protection, sticky tool state and KV
 placement do not, because a derived fingerprint never enables them. Derived
 fingerprints are not durable application identifiers either: a client that
 rewrites the start of its history, for example by compacting it, starts a new
-one.
+one. Protection recognizes the conversation behind the new start when the client
+shows that it compacted, or when the request
+[goes on with a tool loop](../tutorials/learning/protection#hold-the-decision-on-tool-turns)
+of the session.
 
 ## Privacy and stability
 

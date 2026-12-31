@@ -170,7 +170,7 @@ type Warm struct {
 	Model        string  `json:"m"`
 	LastUsedAt   int64   `json:"at"`
 	PrefixTokens int     `json:"prefix,omitempty"`
-	ReadShare    float64 `json:"read,omitempty"` // cached / prompt tokens of its last answer
+	ReadShare    float64 `json:"read,omitempty"` // the share of its last prompt the next request can read
 }
 
 // Encode returns the memory as JSON of at most maxBytes (DefaultMaxBytes when

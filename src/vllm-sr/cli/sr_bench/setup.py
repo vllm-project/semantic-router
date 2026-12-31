@@ -9,12 +9,21 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .legacy_reasoning import CONFIGURATIONS, ENVIRONMENT, REQUIREMENTS, SOURCE_REVISION
 from .router_flow_gpqa import BENCHMARK, EVALSCOPE_REVISION, EVALSCOPE_VERSION
 
 GRADER_BASE_IMAGE = "docker.io/library/python:3.12-slim-bookworm"
 
 # Harness and task versions are part of sr-bench 1.0, never a moving branch.
 PACKAGES = {
+    ENVIRONMENT: {
+        "env": "LEGACY_REASONING",
+        "module": "reasoning",
+        "repo": "https://github.com/vllm-project/semantic-router.git",
+        "revision": SOURCE_REVISION,
+        "python": "3.12",
+        "sparse": ["bench/reasoning"],
+    },
     BENCHMARK: {
         "env": "GPQA_EVALSCOPE",
         "module": "evalscope",
@@ -104,7 +113,17 @@ def home():
     )
 
 
+def harness_environment(benchmark: str) -> str:
+    if (
+        benchmark.startswith("legacy-")
+        and benchmark.removeprefix("legacy-") in CONFIGURATIONS
+    ):
+        return ENVIRONMENT
+    return benchmark
+
+
 def harness_paths(benchmark):
+    benchmark = harness_environment(benchmark)
     spec = PACKAGES[benchmark]
     root = Path(
         os.environ.get(
@@ -283,7 +302,24 @@ def setup(benchmark="all", install=False, build_sandbox=False):
                 _checkout(spec, root)
                 if name == "tau3":
                     validate_tau3_text_assets(root)
-                if (root / "uv.lock").is_file() and name != "livecodebench":
+                if name == ENVIRONMENT:
+                    if not python.is_file():
+                        _run([uv, "venv", "--python", spec["python"], root / ".venv"])
+                    _run([uv, "pip", "sync", "--python", python, REQUIREMENTS])
+                    _run(
+                        [
+                            uv,
+                            "pip",
+                            "install",
+                            "--python",
+                            python,
+                            "--no-deps",
+                            "--no-build-isolation",
+                            "-e",
+                            root / "bench",
+                        ]
+                    )
+                elif (root / "uv.lock").is_file() and name != "livecodebench":
                     uv_command = [uv]
                     if spec.get("uv_version"):
                         uv_command += [

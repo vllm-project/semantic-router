@@ -63,7 +63,7 @@ data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"a
 
 func TestResponsesProviderDecorationsDecodeAcrossClientFormats(t *testing.T) {
 	engine := NewBuiltinEngine()
-	body := []byte(`{"id":"resp_1","object":"response","created_at":1,"model":"gpt-5-nano","status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done","annotations":[]}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3},"access_programs":null,"billing":{"payer":"openai"},"frequency_penalty":0.0,"presence_penalty":0.0,"tool_usage":{"web_search":{"num_requests":0}}}`)
+	body := []byte(`{"id":"resp_1","object":"response","created_at":1,"model":"gpt-5-nano","status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done","annotations":[]}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3},"access_programs":null,"billing":{"payer":"openai"},"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"presence_penalty":0.0,"tool_usage":{"web_search":{"num_requests":0}}}`)
 	for _, target := range []llmprotocol.WireFormat{
 		llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1,
 	} {
@@ -72,48 +72,33 @@ func TestResponsesProviderDecorationsDecodeAcrossClientFormats(t *testing.T) {
 			if err != nil || !strings.Contains(string(translated.Body), "done") {
 				t.Fatalf("decorated Responses reply failed translation: body=%s err=%v", translated.Body, err)
 			}
-			for _, field := range []string{"billing", "frequency_penalty", "presence_penalty", "tool_usage"} {
-				if !hasDiagnostic(translated.Diagnostics, field, llmprotocol.DiagnosticDropped) {
-					t.Errorf("missing %s omission: %+v", field, translated.Diagnostics)
-				}
-			}
-			if hasDiagnostic(translated.Diagnostics, "access_programs", llmprotocol.DiagnosticDropped) {
-				t.Fatalf("null access_programs reported a loss: %+v", translated.Diagnostics)
+			for _, field := range []string{"billing", "frequency_penalty", "image", "presence_penalty", "tool_usage"} {
+				assertNotReported(t, translated.Diagnostics, field)
 			}
 		})
 	}
 	access := bytes.Replace(body, []byte(`"access_programs":null`), []byte(`"access_programs":{"cyber":"standard"}`), 1)
 	_, _, diagnostics, err := engine.DecodeResponse(llmprotocol.OpenAIResponsesV1, access)
-	if err != nil || !hasDiagnostic(diagnostics, "access_programs", llmprotocol.DiagnosticDropped) {
-		t.Fatalf("non-null access_programs omitted silently: diagnostics=%+v err=%v", diagnostics, err)
+	if err != nil || len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want none: who pays and what the account may use is no part of the answer (%v)", diagnostics, err)
 	}
 }
 
 func TestResponsesStreamResourceAcceptsProviderDecorations(t *testing.T) {
 	decoder := OpenAIResponsesCodec{}.NewDecoder(llmprotocol.StreamContext{Context: context.Background()}, llmprotocol.DefaultPolicy())
 	frame := []byte("event: response.created\ndata: " +
-		`{"type":"response.created","sequence_number":0,"response":{"id":"resp_1","object":"response","created_at":1,"model":"gpt-5-nano","status":"in_progress","output":[],"access_programs":null,"billing":{"payer":"openai"},"frequency_penalty":0.0,"presence_penalty":0.0,"tool_usage":{"web_search":{"num_requests":0}}}}` + "\n\n")
+		`{"type":"response.created","sequence_number":0,"response":{"id":"resp_1","object":"response","created_at":1,"model":"gpt-5-nano","status":"in_progress","output":[],"access_programs":null,"billing":{"payer":"openai"},"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"presence_penalty":0.0,"tool_usage":{"web_search":{"num_requests":0}}}}` + "\n\n")
 	events, diagnostics, err := decoder.Push(frame)
 	if err != nil || len(events) != 1 || events[0].Type != llmprotocol.EventResponseStarted {
 		t.Fatalf("decorated Responses stream start failed: events=%+v diagnostics=%+v err=%v", events, diagnostics, err)
 	}
-	for _, field := range []string{"billing", "frequency_penalty", "presence_penalty", "tool_usage"} {
-		if !hasDiagnostic(diagnostics, "stream.response."+field, llmprotocol.DiagnosticDropped) {
-			t.Errorf("missing streamed %s omission: %+v", field, diagnostics)
-		}
-	}
-	if hasDiagnostic(diagnostics, "stream.response.access_programs", llmprotocol.DiagnosticDropped) {
-		t.Fatalf("null access_programs reported a loss: %+v", diagnostics)
-	}
 	repeat := []byte("event: response.in_progress\ndata: " +
-		`{"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_1","object":"response","created_at":1,"model":"gpt-5-nano","status":"in_progress","output":[],"billing":{"payer":"openai"},"frequency_penalty":0.0,"presence_penalty":0.0,"tool_usage":{"web_search":{"num_requests":0}}}}` + "\n\n")
+		`{"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_1","object":"response","created_at":1,"model":"gpt-5-nano","status":"in_progress","output":[],"billing":{"payer":"openai"},"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"presence_penalty":0.0,"tool_usage":{"web_search":{"num_requests":0}}}}` + "\n\n")
 	_, repeatedDiagnostics, err := decoder.Push(repeat)
 	if err != nil {
 		t.Fatalf("repeated response resource failed: %v", err)
 	}
-	for _, field := range []string{"billing", "frequency_penalty", "presence_penalty", "tool_usage"} {
-		if hasDiagnostic(repeatedDiagnostics, "stream.response."+field, llmprotocol.DiagnosticDropped) {
-			t.Errorf("repeated streamed %s omission consumed a second diagnostic: %+v", field, repeatedDiagnostics)
-		}
+	if len(diagnostics)+len(repeatedDiagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v %+v, want none: the decorations are no part of the answer", diagnostics, repeatedDiagnostics)
 	}
 }

@@ -153,7 +153,7 @@ func (r *OpenAIRouter) sessionHeldStep(ctx *RequestContext, candidates []config.
 	if !ok {
 		return toolTurnHold{}, false
 	}
-	snapshot, ok := routerSessionSnapshotForKey(ctx, config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey))
+	snapshot, ok := routerSessionSnapshotForKey(ctx, sessionStateKey(ctx, identity.memoryKey))
 	if !ok || strings.TrimSpace(snapshot.CurrentModel) == "" || snapshot.UserID != extractUserID(ctx) {
 		return toolTurnHold{}, false
 	}
