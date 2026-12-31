@@ -71,3 +71,29 @@ func TestStaticFileServerFailsProbePathsLoudly(t *testing.T) {
 		t.Fatalf("SPA route: status=%d body=%q", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestStaticFileServerReservedRouteAnswersAsJSON(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	StaticFileServer(dir).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/unknown", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", ct)
+	}
+}
+
+func TestStatusHandlerMethodNotAllowedAnswersAsJSON(t *testing.T) {
+	rec := httptest.NewRecorder()
+	StatusHandler("", "", t.TempDir(), StackState{}).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/status", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", ct)
+	}
+}

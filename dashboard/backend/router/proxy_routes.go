@@ -305,8 +305,7 @@ func registerStaticProxyRoute(
 			return
 		}
 		if staticProxy == nil {
-			w.Header().Set("Content-Type", "application/json")
-			http.Error(w, `{"error":"Service not available","message":"`+message+`"}`, http.StatusBadGateway)
+			writeJSONErrorBody(w, `{"error":"Service not available","message":"`+message+`"}`, http.StatusBadGateway)
 			return
 		}
 		staticProxy.ServeHTTP(w, r)

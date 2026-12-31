@@ -70,3 +70,28 @@ func TestWrapWithAuthFailsClosedWhenAuthUnavailable(t *testing.T) {
 		}
 	})
 }
+
+func TestUnavailableAnswersCarryJSONContentType(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	registerAuthUnavailableRoutes(mux)
+	registerStaticProxyRoute(mux, "/public/", nil, "Grafana is not configured")
+
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/api/auth/me", http.StatusServiceUnavailable},
+		{"/public/x.js", http.StatusBadGateway},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != tc.want {
+			t.Fatalf("%s: status = %d, want %d", tc.path, rec.Code, tc.want)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Fatalf("%s: Content-Type = %q, want application/json", tc.path, ct)
+		}
+	}
+}
