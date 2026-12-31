@@ -1,6 +1,10 @@
 """Selection contracts use fake go list output; never compile Router packages."""
 
+import errno
 import json
+import os
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -487,6 +491,94 @@ class CoreTestSelectionTest(unittest.TestCase):
             runner.unit_groups(
                 {"pkg/x": {"TestA"}}, {}, {}, {}, {"pkg/x": {"TestGone"}}
             )
+
+    def test_a_filtered_package_names_the_tests_it_runs(self):
+        # The names of the others would be too long for one argument.
+        extproc = f"{PREFIX}/pkg/extproc"
+        names = {"TestScan"} | {f"TestSlow{n:0100d}" for n in range(2000)}
+
+        def run_go(args, *_):
+            if "-list" in args:
+                return [{"Package": extproc, "Output": f"{n}\n"} for n in names]
+            return [{"Package": extproc, "Test": "TestScan", "Action": "pass"}]
+
+        with (
+            mock.patch.object(
+                runner,
+                "unit_exclusions",
+                return_value=({}, {"ginkgo_excluded_labels": []}),
+            ),
+            mock.patch.object(runner, "ginkgo_suites", return_value={}),
+            mock.patch.object(runner, "race_inventory", return_value={}),
+            mock.patch.object(runner, "execute_tool_units", return_value=([], [])),
+            mock.patch.object(runner, "run_go", side_effect=run_go) as go,
+        ):
+            result = runner.execute_selected_unit(
+                self.tmp_path,
+                {},
+                {
+                    "mode": "enforced",
+                    "selected_packages": [extproc],
+                    "test_filters": {extproc: ["TestScan"]},
+                },
+            )
+        assert go.call_args.args[0] == ["-run", "^(TestScan)$", extproc]
+        assert result["expected_cases"] == [f"{extproc}/TestScan"]
+
+    def test_a_filtered_package_is_batched_only_while_the_names_fit(self):
+        def names(prefix, count):
+            return {f"Test{prefix}{n:01000d}" for n in range(count)}
+
+        def batches(others):
+            inventory = {
+                "pkg/extproc": {"TestScan"} | names("Slow", 200),
+                "pkg/plain": names("Plain", others),
+                # Its own exclusion keeps it out of pkg/plain's group.
+                "pkg/storage": {"TestStorage"} | names("Unit", others),
+            }
+            groups, expected = runner.unit_groups(
+                inventory,
+                {"pkg/storage": {"TestStorage"}},
+                {},
+                {},
+                {"pkg/extproc": {"TestScan"}},
+            )
+            groups = runner.batch_ordinary_unit_groups(groups, inventory)
+            ran = []
+            for (skipped, _), packages in groups.items():
+                collected = set().union(*(inventory[p] for p in packages))
+                flags = runner.name_flags(skipped, collected)
+                for flag in flags:
+                    assert len(flag.encode()) <= runner.MAX_ARGUMENT_BYTES
+                for name, package in ((n, p) for p in packages for n in inventory[p]):
+                    # What go test does with the flags.
+                    matched = bool(flags) and bool(re.search(flags[1], name))
+                    if not flags or matched == (flags[0] == "-run"):
+                        ran.append(f"{package}/{name}")
+            assert sorted(ran) == sorted(expected)
+            return list(groups.values())
+
+        # Short lists share one invocation. When both the tests to skip and the
+        # tests to run are too long for an argument, pkg/extproc runs apart.
+        assert batches(10) == [["pkg/extproc", "pkg/plain", "pkg/storage"]]
+        assert batches(200) == [["pkg/extproc"], ["pkg/plain", "pkg/storage"]]
+
+    def test_the_limit_counts_the_flag_the_test_binary_receives(self):
+        room = runner.MAX_ARGUMENT_BYTES - len("-test.skip=^()$")
+        assert runner.fits_one_argument({"T" * room}, {"TestA"})
+        assert not runner.fits_one_argument({"T" * (room + 1)}, {"TestA"})
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and os.sysconf("SC_PAGE_SIZE") * 32 == 128 * 1024,
+        "Linux limits an argument to 32 pages",
+    )
+    def test_linux_starts_a_command_up_to_the_limit(self):
+        command = [sys.executable, "-c", "", "x" * runner.MAX_ARGUMENT_BYTES]
+        subprocess.run(command, check=True)
+        command[-1] += "x"
+        with self.assertRaises(OSError) as raised:
+            subprocess.run(command, check=True)
+        assert raised.exception.errno == errno.E2BIG
 
     def test_a_failure_the_filter_left_out_is_reported(self):
         log = self.tmp_path / "unit.jsonl"
