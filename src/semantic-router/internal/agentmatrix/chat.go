@@ -24,6 +24,13 @@ type Chat struct {
 	Systems Systems
 	// CallIDs is what the provider takes for the id of a tool call.
 	CallIDs *regexp.Regexp
+	// Efforts are the values of reasoning_effort that the provider takes, any if
+	// there are none here. Behind a gateway a model often takes fewer than the
+	// API has.
+	Efforts []string
+	// Blind refuses pictures, as DeepSeek V4 Pro does:
+	// https://github.com/vercel/ai/issues/9179
+	Blind bool
 	// Together streams the calls of a reply whole and in one chunk, with the
 	// finish reason and the usage, as Mistral does.
 	Together bool
@@ -33,12 +40,14 @@ type Chat struct {
 
 // Strict is how a provider refuses what its API does not define.
 type Strict struct {
-	// Members are those of a request, none if the provider takes any.
-	Members []string
+	// Members are those of a request, none if the provider takes any. Refused are
+	// those a provider is known to refuse whose API doesn't list what it takes.
+	Members, Refused []string
 	// Says is the refusal, with the place of the member.
 	Says string
-	// Messages says that a message is held to its members too.
-	Messages bool
+	// Messages says that a message is held to its members too, and Unnamed that
+	// it can't say who speaks.
+	Messages, Unnamed bool
 	// Follows says which roles a message can have behind one of another, nil for
 	// any. Its keys are the roles the API knows.
 	Follows map[string][]string
@@ -84,8 +93,9 @@ func OpenAIChat() Chat {
 	}
 }
 
-// Mistral is Mistral's own API. Its messages took another model's
-// reasoning_content when they were asked, although the API doesn't define it.
+// Mistral is Mistral's own API, with Mistral Large 4. When it was asked, it took
+// another model's reasoning_content, although the API doesn't define it, and
+// refused the name of who speaks.
 func Mistral() Chat {
 	return Chat{
 		Strict: Strict{
@@ -98,15 +108,19 @@ func Mistral() Chat {
 				"reasoning_effort", "repetition_penalty", "response_format", "safe_prompt", "service_tier", "stop", "stream", "stream_options",
 				"temperature", "tool_choice", "tools", "top_k", "top_logprobs", "top_p", "top_prompt_logprobs", "watermarking",
 			},
+			Unnamed: true,
 			// _validate_message_order in
 			// https://github.com/mistralai/mistral-common/blob/v1.13.1/src/mistral_common/protocol/instruct/validator.py
+			// has no system message behind a reply or a result. Large 4 took both, and
+			// followed them.
 			Follows: map[string][]string{
 				"system":    {"user", "assistant", "system"},
 				"user":      {"assistant", "system", "user"},
-				"assistant": {"assistant", "user", "tool"},
-				"tool":      {"assistant", "tool", "user"},
+				"assistant": {"assistant", "user", "tool", "system"},
+				"tool":      {"assistant", "tool", "user", "system"},
 			},
 		},
+		Efforts:  []string{"low", "medium", "high"},
 		Together: true,
 		// https://docs.mistral.ai/inference/conversations/advanced/prompt-caching
 		Cache: func() promptCache { return &prefixCache{minimum: 64, unit: 64} },
@@ -118,13 +132,23 @@ func Gemini(signs Signature) Chat {
 	// 4,096 tokens for Gemini 3 and 4:
 	// https://ai.google.dev/gemini-api/docs/caching#implicit-caching
 	systems := map[Signature]Systems{SignedCall: ReadsLast, SignedID: RefusesSecond}
-	return Chat{Signs: signs, Systems: systems[signs], Cache: func() promptCache { return &prefixCache{minimum: 4096, unit: 1} }}
+	// https://github.com/sipeed/picoclaw/pull/790
+	strict := map[Signature]Strict{SignedCall: {
+		Says: `Invalid JSON payload received. Unknown name "%s": Cannot find field.`, Refused: []string{"prompt_cache_key"},
+	}}
+	return Chat{
+		Strict: strict[signs], Signs: signs, Systems: systems[signs],
+		Cache: func() promptCache { return &prefixCache{minimum: 4096, unit: 1} },
+	}
 }
 
-// OpenModel is an open model that thinks, on a server that keeps blocks of 16
-// tokens, as vLLM does.
+// OpenModel is an open model that thinks and reads no pictures, with the efforts of
+// DeepSeek V4, on a server that keeps blocks of 16 tokens, as vLLM does.
 func OpenModel() Chat {
-	return Chat{Reasons: true, Systems: RefusesSecond, Cache: func() promptCache { return &prefixCache{minimum: 16, unit: 16} }}
+	return Chat{
+		Reasons: true, Blind: true, Systems: RefusesSecond, Efforts: []string{"none", "low", "high", "max"},
+		Cache: func() promptCache { return &prefixCache{minimum: 16, unit: 16} },
+	}
 }
 
 func (chat Chat) cache() promptCache { return chat.Cache() }
@@ -141,6 +165,12 @@ type chatRequest struct {
 func (chat Chat) read(x *exchange) Prompt {
 	c := &chatRequest{exchange: x, Chat: chat}
 	c.only("", x.members, c.Strict.Members...)
+	for _, name := range c.Strict.Refused {
+		if given(x.members[name]) {
+			c.refuse(c.Strict.Says, name)
+		}
+	}
+	x.asks("reasoning_effort", x.members["reasoning_effort"], chat.Efforts)
 	c.prompt = append(c.prompt, Piece{
 		Kind: PieceSettings, At: "reasoning_effort, verbosity, parallel_tool_calls",
 		Text: fmt.Sprintf("[effort %s, verbosity %s, parallel %s]", text(x.members["reasoning_effort"]), text(x.members["verbosity"]), string(x.members["parallel_tool_calls"])),
@@ -201,6 +231,9 @@ func (c *chatRequest) message(index int, message map[string]json.RawMessage) {
 			c.refuse("Unexpected role '%s' after role '%s' (%s)", role, text(c.messages[index-1]["role"]), at)
 		}
 	}
+	if c.Strict.Unnamed && given(message["name"]) {
+		c.refuse(c.Strict.Says, at+".name")
+	}
 	switch role {
 	case "system", "developer":
 		c.only(at, message, "role", "content", "name")
@@ -253,9 +286,15 @@ func (c *chatRequest) said(at string, message map[string]json.RawMessage, kind P
 	for index, raw := range parts {
 		part := object(raw)
 		c.only(fmt.Sprintf("%s.content[%d]", at, index), part, "type", "text", "image_url", "input_audio", "file", "refusal")
-		said := text(part["text"])
-		if text(part["type"]) != "text" {
+		said := text(part["text"]) + picture(part)
+		switch {
+		case text(part["type"]) == "text":
+		case text(part["type"]) != "image_url":
 			said = Ordered(raw)
+		case c.Blind:
+			c.refuse("Failed to deserialize the JSON body into the target type: %s: unknown variant `image_url`, expected `text`", at)
+		case kind != PieceUser: // https://github.com/strands-agents/sdk-python/issues/320
+			c.refuse("Invalid '%s'. Image URLs are only allowed for messages with role 'user', but this message with role '%s' contains an image URL.", at, text(message["role"]))
 		}
 		c.prompt = append(c.prompt, Piece{Kind: kind, At: fmt.Sprintf("%s.content[%d]", at, index), Said: said, Text: said})
 	}
@@ -374,7 +413,7 @@ func (c *chatRequest) result(at string, index int, message map[string]json.RawMe
 	}
 }
 
-func (chat Chat) oneSystem() bool { return chat.Systems != FollowsEach || chat.Strict.Follows != nil }
+func (chat Chat) oneSystem() bool { return chat.Systems != FollowsEach }
 
 func (chat Chat) shows(x *exchange) string {
 	if chat.Reasons {

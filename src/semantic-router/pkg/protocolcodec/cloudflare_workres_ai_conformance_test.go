@@ -50,18 +50,8 @@ func cloudflarePolicy(vendor llmprotocol.ResponseVendor) llmprotocol.Policy {
 	return policy
 }
 
-func assertCloudflareDropped(t *testing.T, diagnostics llmprotocol.Diagnostics, field string) {
-	t.Helper()
-	for _, diagnostic := range diagnostics {
-		if diagnostic.Action == llmprotocol.DiagnosticDropped && diagnostic.Field == field {
-			return
-		}
-	}
-	t.Errorf("no dropped diagnostic for %q; diagnostics = %+v", field, diagnostics)
-}
-
 // A decorated Workers AI reply needs no vendor: its decorations are members the
-// Chat contract does not declare, which every backend drops and reports.
+// Chat contract does not declare, which every backend drops.
 func TestCloudflareWorkersAiAcceptedEnvelopeDecodesForEveryBackend(t *testing.T) {
 	body := cloudflareFixture(t, cloudflareAcceptedFixture, cloudflareAcceptedBytes)
 
@@ -72,7 +62,7 @@ func TestCloudflareWorkersAiAcceptedEnvelopeDecodesForEveryBackend(t *testing.T)
 		t.Fatalf("DecodeResponse() without the vendor error = %v", err)
 	}
 
-	response, _, diagnostics, err := (OpenAIChatCodec{}).DecodeResponse(
+	response, envelope, diagnostics, err := (OpenAIChatCodec{}).DecodeResponse(
 		body, cloudflarePolicy(llmprotocol.ResponseVendorCloudflare),
 	)
 	if err != nil {
@@ -93,7 +83,10 @@ func TestCloudflareWorkersAiAcceptedEnvelopeDecodesForEveryBackend(t *testing.T)
 	if response.Usage.State != llmprotocol.UsageAvailable {
 		t.Fatalf("usage state = %q, want available", response.Usage.State)
 	}
-	assertCloudflareDropped(t, diagnostics, "usage.neurons")
+	assertNotReported(t, diagnostics, "usage.neurons")
+	if !envelope.UndeclaredMembers {
+		t.Fatal("the reply's bytes carry members of Cloudflare's own")
+	}
 }
 
 func TestCloudflareWorkersAiFailureEnvelopeSurvivesTheCloudflareVendor(t *testing.T) {

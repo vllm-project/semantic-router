@@ -77,7 +77,7 @@ class LiveSettings:
         None  # the router's domain labels; default: the standard set
     )
     evidence: str = "replay_file"
-    actuator: str = "file"
+    actuator: str = ""  # default: "management" when router_mgmt_url is set, else "file"
     decision_backend: str = (
         "auto"  # auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
     )
@@ -138,6 +138,10 @@ class LiveSettings:
     meta_seeds: int = 4
     meta_proposals: int = 4
 
+    def __post_init__(self) -> None:
+        if not self.actuator:
+            self.actuator = "management" if self.router_mgmt_url else "file"
+
     @classmethod
     def from_intent(cls, intent: IntentSpec) -> LiveSettings:
         rb = dict(intent.runtime_bindings or {})
@@ -151,9 +155,7 @@ def _replay_api(s: LiveSettings) -> ReplayEvidence:
 
     url = s.router_mgmt_url or "http://127.0.0.1:8080"
     token = os.environ.get(s.mgmt_token_env) or os.environ.get("VLLM_SR_API_KEY")
-    if token:
-        os.environ.setdefault("VSR_MGMT_TOKEN", token)
-    return ReplayEvidence(lambda: fetch_records(url))
+    return ReplayEvidence(lambda: fetch_records(url, token=token))
 
 
 def _file_actuator(s: LiveSettings) -> FileActuator:
@@ -171,11 +173,13 @@ def _file_actuator(s: LiveSettings) -> FileActuator:
 
     render = (
         (
-            lambda doc: render_router_config(
+            lambda doc, *, canary_document=None, canary_percent=0.0: render_router_config(
                 base,
                 doc,
                 internal_order if s.internal_llm else None,
                 explore=s.explore_rate,
+                canary_document=canary_document,
+                canary_percent=canary_percent,
             )
         )
         if base is not None
@@ -201,11 +205,13 @@ def _mgmt_actuator(s: LiveSettings):
 
     render = (
         (
-            lambda doc: render_router_config(
+            lambda doc, *, canary_document=None, canary_percent=0.0: render_router_config(
                 base,
                 doc,
                 internal_order if s.internal_llm else None,
                 explore=s.explore_rate,
+                canary_document=canary_document,
+                canary_percent=canary_percent,
             )
         )
         if base is not None
@@ -436,6 +442,8 @@ def build_orchestrator(
         enabled=s.domains,
         capabilities=tuple(backend.capabilities) or ("single_turn",),
     )
+    if s.live_canary and not (s.domains and "protection" in s.domains):
+        space.domains = [d for d in space.domains if d.name != "protection"]
     dec_client = (
         client
         if client is not None
@@ -488,14 +496,37 @@ def build_orchestrator(
     _attach_plugins(orch, extra, counted, space, workdir, s)
     if s.live_canary:
         from recipe_lab.rsi.live.canary import LiveCanaryEvaluator, ScopedCanary
+        from recipe_lab.rsi.live.renderer import CANARY_RECIPE, RECIPE_NAME
+
+        def _restore_active(doc: dict[str, Any]) -> Any:
+            active = orch.versions.get_active()
+            if active is not None and active.traffic_mode == "canary":
+                parent = (
+                    orch.versions.get(active.parent_id) if active.parent_id else None
+                )
+                base_doc = parent.document if parent is not None else None
+                return orch.actuator.apply(
+                    doc,
+                    mode="canary",
+                    traffic_percent=active.traffic_percent,
+                    base_document=base_doc,
+                )
+            return orch.actuator.apply(doc, mode="full", traffic_percent=100)
 
         tick = getattr(s, "_canary_tick", None) or (lambda: None)
         orch.evaluator = LiveCanaryEvaluator(
             orch.evaluator,
             ScopedCanary(
-                apply=lambda d: orch.actuator.apply(
-                    d, mode="full", traffic_percent=100
+                apply=_restore_active,
+                apply_canary=lambda d, pct, *, base_document=None: orch.actuator.apply(
+                    d,
+                    mode="canary",
+                    traffic_percent=pct,
+                    base_document=base_document,
                 ),
+                restore=_restore_active,
+                base_recipe=RECIPE_NAME,
+                canary_recipe=CANARY_RECIPE,
                 records=evidence.records,
                 tick=tick,
                 min_n=s.canary_min_n,

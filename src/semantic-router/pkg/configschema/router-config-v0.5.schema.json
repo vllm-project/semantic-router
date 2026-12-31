@@ -611,6 +611,12 @@
         "recipe": {
           "type": "string"
         },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/CanonicalEntrypointTarget"
+          },
+          "type": "array"
+        },
         "default": {
           "type": "boolean"
         },
@@ -644,6 +650,18 @@
             "when_client_unset",
             "never"
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CanonicalEntrypointTarget": {
+      "properties": {
+        "recipe": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -945,6 +963,7 @@
               "sampling_min_p",
               "sampling_logit_bias",
               "end_user_id",
+              "participant_names",
               "request_metadata",
               "request_storage",
               "prompt_cache_key",
@@ -971,6 +990,32 @@
             "anywhere",
             "first"
           ]
+        },
+        "reasoning_efforts": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "type": "array"
+        },
+        "sealed_reasoning": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "chat",
+              "responses"
+            ]
+          },
+          "type": "array"
         },
         "max_tools": {
           "type": "integer",
@@ -4583,6 +4628,9 @@
         },
         "max_model_len": {
           "type": "integer"
+        },
+        "batch_invariant": {
+          "type": "boolean"
         },
         "endpoint": {
           "type": "string"

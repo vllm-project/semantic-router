@@ -49,12 +49,16 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	if err != nil {
 		return nil, err
 	}
-	if explicitAnthropicReasoningDisabled(ctx, dispatch) &&
+	if explicitAnthropicReasoningDisabled(ctx, dispatch) && !r.turnsThinkingOffByEffort(*ctx.SemanticRequest, dispatch.effectiveBackendModel()) &&
 		(mutation == nil || !mutation.reasoningApplied) {
 		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
 			"the selected backend has no effective reasoning-off control", nil)
 	}
-	enabled := dispatch != nil && dispatch.useReasoning && !explicitAnthropicReasoningDisabled(ctx, dispatch)
+	turned := ""
+	if ctx != nil && dispatch != nil {
+		turned = r.offOrOn(ctx, ctx.SemanticRequest, dispatch)
+	}
+	enabled := dispatch != nil && dispatch.useReasoning && turned != "off"
 	if mutation != nil {
 		ctx.observeProjection(func() { r.observeReasoningMutation(mutation, enabled) })
 	}
@@ -63,14 +67,23 @@ func (r *OpenAIRouter) adaptProviderRequest(
 		if mutation == nil && r.passesReasoningThrough(ctx) {
 			dispatch.reasoningMode = ""
 		}
+		if turned == "on" {
+			dispatch.reasoningMode = turned
+		}
 		dispatch.reasoningEffort = sentReasoningEffort(body, mutation, enabled)
+		if ctx != nil && ctx.placedEffort != nil {
+			dispatch.placedEffort, dispatch.reasoningEffort = ctx.placedEffort, ctx.placedEffort.effort
+		}
 		body, err = adaptChatMemberNames(body, dispatch.targetFormat, dispatch.profile)
+		if err != nil {
+			return body, err
+		}
+		body, err = r.namePromptCache(body, dispatch, ctx)
 		if err != nil {
 			return body, err
 		}
 	}
 	reportDroppedReasoningSummary(ctx, dispatch, encoded, body)
-	r.reportApproximatedReasoningDisplay(ctx, dispatch)
 	return body, nil
 }
 
@@ -106,27 +119,6 @@ func sentReasoningEffort(body []byte, mutation *reasoningRequestMutation, enable
 		}
 	}
 	return ""
-}
-
-// reportApproximatedReasoningDisplay records an Anthropic summarized or updates
-// display sent to a Chat or Responses backend whose reasoning is on: a model
-// with a reasoning family the decision does not turn reasoning off for. The
-// Router knows nothing of the reasoning of a model without a family.
-func (r *OpenAIRouter) reportApproximatedReasoningDisplay(ctx *RequestContext, dispatch *providerDispatch) {
-	if ctx == nil || ctx.SemanticRequest == nil || dispatch == nil ||
-		ctx.SourceFormat != llmprotocol.AnthropicMessagesV1 || dispatch.targetFormat == llmprotocol.AnthropicMessagesV1 ||
-		(ctx.SemanticRequest.ReasoningDisplay != "summarized" && ctx.SemanticRequest.ReasoningDisplay != "updates") ||
-		r.getModelReasoningFamily(dispatch.effectiveBackendModel()) == nil ||
-		(dispatch.decisionName != "" && !dispatch.useReasoning) {
-		return
-	}
-	diagnostic := llmprotocol.Diagnostic{
-		Source: llmprotocol.AnthropicMessagesV1, Target: dispatch.targetFormat, Field: "thinking.display",
-		Action: llmprotocol.DiagnosticApproximated, Reason: "the backend's reasoning is returned as it is, not summarized",
-	}
-	if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
-	}
 }
 
 // adaptChatReasoningBudget projects the Router-neutral Chat budget to vLLM's
@@ -240,11 +232,14 @@ func (r *OpenAIRouter) projectProviderRequest(
 	if dispatch == nil || ctx == nil {
 		return body, nil, nil
 	}
-	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch)
-	if (dispatch.decisionName == "" || r.keepsClientEffort(ctx) || r.passesReasoningThrough(ctx)) && !explicitDisable {
+	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch) || r.noneIsASwitch(ctx, dispatch)
+	if r.keepsClientReasoning(ctx, dispatch) && !explicitDisable {
 		return body, nil, nil
 	}
 	model := dispatch.effectiveBackendModel()
+	if explicitDisable && r.turnsThinkingOffByEffort(*ctx.SemanticRequest, model) {
+		return body, nil, nil // The request has the effort for it.
+	}
 	if dispatch.targetFormat == llmprotocol.OpenAIChatV1 && !explicitDisable && model != "" {
 		if _, hasFamily := r.Config.GetModelReasoningFamilyName(model); !hasFamily {
 			return body, nil, nil
@@ -258,11 +253,18 @@ func (r *OpenAIRouter) projectProviderRequest(
 			return body, nil, nil
 		}
 	}
-	return r.projectReasoningRequest(
+	body, mutation, err := r.projectReasoningRequest(
 		body,
 		model,
 		dispatch.useReasoning && !explicitDisable,
 		ctx.decisionForBackend(dispatch.logicalModel),
 		dispatch.profile,
 	)
+	if effort := gjson.GetBytes(body, "reasoning_effort"); err == nil && effort.Exists() && dispatch.targetFormat == llmprotocol.OpenAIResponsesV1 {
+		// The Responses API has it in an object, and refuses the member of Chat Completions.
+		if body, err = sjson.DeleteBytes(body, "reasoning_effort"); err == nil {
+			body, err = sjson.SetRawBytes(body, "reasoning.effort", []byte(effort.Raw))
+		}
+	}
+	return body, mutation, err
 }

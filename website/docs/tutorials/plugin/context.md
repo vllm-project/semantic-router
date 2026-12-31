@@ -225,6 +225,13 @@ about the latest user message, and the `match` block judges which matter:
   `[... context omitted by route compression ...]`. The middle is omitted, not
   summarized.
 
+- **The provider's prompt cache** holds as long as a message goes out the same in
+  every later request, as a compressed tool output does. With `history` a user's
+  message goes out whole in its own turn and compressed from the next one on.
+  `recoverable` lists what it can bring back in the schema of its tool, in front
+  of the conversation. Either has the provider read the prompt anew from there,
+  and current Claude models refuse the thinking behind the change.
+
 JSON strings compress only through their string leaves, OpenAI array content
 compresses text blocks and keeps images, and Anthropic `tool_result` content
 keeps `tool_use_id`, `is_error`, images and cache-control metadata.
