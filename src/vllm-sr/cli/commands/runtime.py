@@ -205,9 +205,12 @@ def _deploy_serve_backend(
     startup_timeout: int | None,
     gateway: str,
     platform: str,
-    observability: bool,
+    observability: bool | None,
 ) -> None:
-    """Deploy one prepared runtime; *minimal* leaves the Dashboard out."""
+    """Deploy one prepared runtime; *minimal* leaves the Dashboard out.
+
+    *observability* ``None`` lets a Helm profile decide the observability stack.
+    """
 
     backend = _build_backend(
         resolved_target,
@@ -262,6 +265,7 @@ def _execute_serve(
     engine: bool = False,
     model_options: dict | None = None,
     observability: bool | None = None,
+    observability_from_profile: bool = False,
     cli_workspace: bool = False,
     on_prepared: Callable[[Path], None] | None = None,
 ) -> Path | None:
@@ -269,13 +273,24 @@ def _execute_serve(
 
     *minimal* leaves the Dashboard (and sr-bench) out; *observability*
     (default: not *minimal*) starts Jaeger, Prometheus and Grafana.
+    *observability_from_profile*: the command line did not choose, so a
+    Kubernetes Helm profile may.
     *cli_workspace*: *config* is Engine mode's own workspace, not the user's.
     *on_prepared* receives the local runtime config before the stack starts.
     Returns that runtime config on the docker target.
     """
+    resolved_target = resolve_target(target)
     if observability is None:
         observability = not minimal
-    resolved_target = resolve_target(target)
+    # Without --minimal/--no-minimal/--observability, a Kubernetes profile
+    # decides the observability stack; the CLI only overrides what it was told.
+    deploy_observability = (
+        None
+        if observability_from_profile
+        and observability
+        and resolved_target == TARGET_KUBERNETES
+        else observability
+    )
     resolved_gateway = resolve_gateway(gateway)
     if startup_timeout is not None:
         validate_startup_timeout(startup_timeout)
@@ -386,7 +401,7 @@ def _execute_serve(
             startup_timeout=startup_timeout,
             gateway=resolved_gateway,
             platform=_platform_hint(platform),
-            observability=observability,
+            observability=deploy_observability,
         )
     finally:
         if runtime_lock is not None:
@@ -654,6 +669,14 @@ def _execute_serve(
     ),
 )
 @click.option(
+    "--batch-invariant/--no-batch-invariant",
+    default=None,
+    help=(
+        "Answer every row the same alone or in any batch; needs --dtype auto and "
+        "no shared context (runtime default: off)."
+    ),
+)
+@click.option(
     "--runtime-profile",
     hidden=True,
     expose_value=False,
@@ -699,6 +722,7 @@ def serve(
     batch_window_ms: float | None,
     dtype: str | None,
     enable_shared_context: bool | None,
+    batch_invariant: bool | None,
 ) -> None:
     ctx = click.get_current_context()
     recipe = None
@@ -721,6 +745,7 @@ def serve(
             "batch_window_ms": batch_window_ms,
             "dtype": dtype,
             "enable_shared_context": enable_shared_context,
+            "batch_invariant": batch_invariant,
         },
     )
     resolved_target = resolve_target(target)
@@ -768,6 +793,9 @@ def serve(
             engine=engine,
             model_options=model_options,
             observability=not minimal or with_observability,
+            observability_from_profile=not (
+                with_observability or explicit(ctx, "minimal")
+            ),
             cli_workspace=workspace,
             on_prepared=recipe_marker_hook(recipe) if recipe else None,
         )

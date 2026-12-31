@@ -1,4 +1,6 @@
 ---
+title: 拒答信号
+description: refusal 询问决策模型，模型的答案是否拒绝了请求。
 is_mtpe: false
 translation:
   source_commit: "118fb72eb67a0e7193697e350d7b494dc016631e"

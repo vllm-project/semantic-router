@@ -51,7 +51,7 @@ translation:
 
 | 部分 | 内容 | 被谁询问 |
 | --- | --- | --- |
-| `request` | 当前用户轮次：路由文本，已按 `global.router.routing_input` 的要求去掉相应内容 | 每个请求阶段的问题 |
+| `request` | 当前用户轮次：[路由文本](../../tutorials/signal/overview#choose-the-user-text-signals-read)，越过智能体的 harness 自己写的内容，并去掉 `global.router.routing_input` 指定的内容 | 每个请求阶段的问题 |
 | `history` | 之前的用户轮次 | 设置了 `input.history` 的规则 |
 | `previous_turns` | 最近 N 个轮次（用户和助手），以对话记录形式呈现 | 设置了 `input.previous_turns` 的规则；`turn_relation` 默认读取 4 个 |
 | `previous_answer` | 当前轮次所回复的那条助手回答 | `user_feedbacks`（`feedback` 预设） |

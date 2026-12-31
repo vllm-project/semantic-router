@@ -63,7 +63,7 @@ type toolsSelection struct {
 // refuses the request.
 func (r *OpenAIRouter) selectTools(request *llmprotocol.Request, plugin *config.ToolsPluginConfig, ctx *RequestContext) *routingFailure {
 	spec := plugin.Select
-	snapshot := extractSemanticRequestSignalsWith(request, r.routingInputSelector())
+	snapshot := r.requestSignals(ctx, request)
 	input := match.Input{Request: snapshot.UserContent}
 	if spec.Input.History {
 		input.History = strings.Join(snapshot.PriorUserMessages, "\n\n")

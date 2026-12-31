@@ -335,6 +335,58 @@ Apply least-privilege RBAC and restrict who can read the generated ConfigMaps,
 Secrets, logs, and custom resources. See
 [Security Hardening](../security-hardening).
 
+## Model download without direct hub access
+
+The Router downloads its models inside the Router pod at startup and reads the
+endpoint from `HF_ENDPOINT`. A cluster that cannot reach the model hub directly
+must point that endpoint at an approved mirror.
+
+A chart release sets it from one value, which renders the single `HF_ENDPOINT`
+entry on the Router pod. The value is empty by default: the Router then keeps
+its own `https://huggingface.co` default and the chart renders no variable, so
+an existing release that sets `HF_ENDPOINT` through `env` or `extraEnv` keeps
+working:
+
+```yaml
+modelDownload:
+  hfEndpoint: https://your-approved-hugging-face-mirror.example
+```
+
+For an existing release, edit its complete override values file (the same file
+used to manage the release), keeping settings such as the image registry and
+gateway. Remove any legacy `HF_ENDPOINT` entry from `env` and `extraEnv` before
+adding the value above. If the original overrides are unavailable, retrieve
+the current user-supplied values with `helm get values my-router -n <namespace> -o yaml`
+and keep them in a private local file. Use the complete, migrated file for the
+upgrade, not just a new `--set` or `--reuse-values`:
+
+```bash
+helm upgrade --install my-router deploy/helm/semantic-router \
+  --namespace vllm-semantic-router-system \
+  -f router-values.yaml
+```
+
+Use the release's actual namespace and render the chart with the same values
+file before upgrading. Once `modelDownload.hfEndpoint` is set, do not also add
+`HF_ENDPOINT` to `env` or `extraEnv`: the chart rejects the release so a pod
+never carries two entries for the same name. When using `vllm-sr serve --target
+kubernetes`, a nonempty value in the Helm profile takes precedence over an
+automatically inherited host `HF_ENDPOINT`.
+
+An Operator-managed Router takes the same setting through the custom resource,
+where `spec.env` is the Router container environment and no chart value applies:
+
+```yaml
+spec:
+  env:
+    - name: HF_ENDPOINT
+      value: https://your-approved-hugging-face-mirror.example
+```
+
+Without a reachable endpoint the model step fails at startup
+(`ensure models are downloaded: failed to download 1 out of 1 models`) and the
+release stays `not ready`.
+
 ## Verify the deployment
 
 ```bash

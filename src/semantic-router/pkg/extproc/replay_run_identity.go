@@ -65,10 +65,10 @@ func applyReplayRunParent(record *store.Record, parent *replayRunParent) {
 // provider compat `vllm-sr connect` writes, is filed under the conversation
 // id the Router derives too.
 func harnessRunSession(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) string {
-	if sessionID, _ := protectionSessionID(ctx, cfg); sessionID != "" {
+	if sessionID, _ := namedSession(ctx, cfg); sessionID != "" {
 		return sessionID
 	}
-	if sessionID, _ := protectionSessionID(ctx, config.RouterLearningProtectionConfig{}); sessionID != "" {
+	if sessionID, _ := namedSession(ctx, config.RouterLearningProtectionConfig{}); sessionID != "" {
 		return sessionID
 	}
 	switch harness := requestHarness(ctx); harness {
@@ -158,6 +158,8 @@ func requestHarness(ctx *RequestContext) string {
 		return store.HarnessOpenCode
 	case isAntigravity(ctx):
 		return store.HarnessAntigravity
+	case isCopilotCLI(ctx):
+		return store.HarnessCopilotCLI
 	case isDeepSeekHarness(ctx):
 		return store.HarnessDeepSeekHarness
 	case isCursor(ctx):

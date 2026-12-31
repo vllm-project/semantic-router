@@ -119,6 +119,7 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 		return r.endUnreadStream(ctx, responseGuardIncomplete, heldStreamFailure(ctx, buffers.streamErr), heldStreamFailureReason(ctx, clean))
 	}
 	if passErr == nil && ctx.structuredOutputPass != nil && ctx.structuredOutputPass.answered {
+		appendReplyLosses(ctx, ctx.replyLosses)
 		hold.frames, passErr = r.encodeClientStream(ctx, *semanticResponse)
 	}
 	if passErr != nil {
@@ -323,7 +324,7 @@ func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmproto
 		Context: ctx.TraceContext, Source: format, Target: format,
 		Options: clientStreamOptions(ctx), ResponseRender: responseObjectRender(ctx),
 	})
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
+	appendReplyLosses(ctx, diagnostics)
 	return body, err
 }
 
@@ -350,7 +351,7 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 		return protocolError
 	}
 	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete",
-		"the model's stream ended before the answer was complete", streamErr)
+		"The model's stream ended before the answer was complete. You can retry your request.", streamErr)
 }
 
 // heldStreamFailureReason is why the record of a held stream that ended
@@ -360,6 +361,9 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 func heldStreamFailureReason(ctx *RequestContext, clean bool) string {
 	state := ctx.SemanticStreamState
 	switch {
+	case ctx.streamCut != nil:
+		reason, _ := brokenStream(ctx.streamCut)
+		return reason
 	case state != nil && state.failed != nil:
 		return "upstream_error_response"
 	case clean && state.delivered():

@@ -15,7 +15,6 @@
               "role": "user"
             },
             {
-              "id": "fc_1",
               "role": "assistant",
               "tool_calls": [
                 {

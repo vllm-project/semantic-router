@@ -1,4 +1,6 @@
 ---
+title: 流式 ExtProc 与立即响应
+description: 在以流式方式把请求体送给 ExtProc 的 Envoy 兼容网关后面运行 vLLM Semantic Router，包括向流式客户端返回立即响应。
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"

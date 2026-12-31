@@ -1,4 +1,6 @@
 ---
+title: 路由器接口
+description: Router 的推理 API：它在 listener 上提供的 OpenAI 与 Anthropic 端点、各自接受和返回的内容，以及错误。
 is_mtpe: false
 translation:
   source_commit: "6b78274bb542be21ea909726e72689d8fc6f86ab"
@@ -99,7 +101,7 @@ Auto 执行按配置的算法、阶段和模型导出 `sr_systemone_stage_total`
 - 在一个发布线内，它只通过新增来变化：新的可选请求字段、新的响应字段和新的错误码，每一项都会连同其 HTTP 状态一起记录在文档中。
 - 删除或改变含义会在生效前至少提前一个版本在发布说明中公布。
 
-Router 在模型读取请求的 `options` 之前，会按这个 API 检查它们。选项包括 `deadline_ms`（大于 0 的数字）、`long_context`（`true` 或 `false`）、`max_tokens`（至少为 1 的整数）和 `return_meta`（`true` 或 `false`）；`null` 表示不设置。其他任何选项，或其他类型的值，都会返回 `400` 和 `invalid_request`，消息中会指出它。Router 直接发给其模型的请求会等待回答 30 秒，或者在其 `deadline_ms` 更长时等待 `deadline_ms`，最长为监听器的 `apis.systemone.max_deadline_ms`（默认 600000，即 10 分钟）；不带 `deadline_ms` 的 `long_context` 请求会等待整个上限。`options.profile` 已在 [#5071](https://github.com/vllm-project/semantic-router/pull/5071) 中移除：请求按其部署的[引擎参数](../model-runtime/deploy/engine-args.md)运行，`meta` 报告 `dtype` 和 `numerics`，而不是 `profile`。
+Router 在模型读取请求的 `options` 之前，会按这个 API 检查它们。选项包括 `deadline_ms`（大于 0 的数字）、`long_context`（`true` 或 `false`）、`max_tokens`（至少为 1 的整数）和 `return_meta`（`true` 或 `false`）；`null` 表示不设置。其他任何选项，或其他类型的值，都会返回 `400` 和 `invalid_request`，消息中会指出它。Router 直接发给其模型的请求会等待回答 30 秒，或者在其 `deadline_ms` 更长时等待 `deadline_ms`，最长为监听器的 `apis.systemone.max_deadline_ms`（默认 600000，即 10 分钟）；不带 `deadline_ms` 的 `long_context` 请求会等待整个上限。Router 不再接受 `options.profile`：请求按其部署的[引擎参数](../model-runtime/deploy/engine-args.md)运行，`meta` 报告 `dtype` 和 `numerics`，而不是 `profile`。
 
 Router 调用的模型运行时 HTTP API 只属于一个版本，不做这样的承诺。Router 只接受恰好提供其契约版本的运行时；参见[连接你自己运行的运行时](../model-runtime/deploy/connect-the-router.md#attach-to-a-runtime-you-run)。
 
@@ -251,11 +253,13 @@ curl -sS 'http://localhost:8899/openai/v1/chat/completions' \
   -d '{"model":"vllm-sr/auto","messages":[{"role":"user","content":"Explain semantic routing in one paragraph."}]}'
 ```
 
-对于 GitHub Copilot CLI，设置 `COPILOT_PROVIDER_TYPE=azure`，把 `COPILOT_PROVIDER_BASE_URL` 指向监听器，并把 `COPILOT_PROVIDER_WIRE_MODEL` 设为 Router 的模型名称。设置 `COPILOT_PROVIDER_WIRE_API=responses` 时，CLI 使用 `/openai/v1/responses`；设置了 `COPILOT_PROVIDER_AZURE_API_VERSION` 时使用 `/openai/responses`。受支持的 Chat 路径是 `/openai/v1/chat/completions` 和 deployment 路由。Router 接受 Copilot 在 Responses 轮次上的 `reasoning.summary`，并把该设置转发给 Responses 后端。使用 Chat Completions 或 Messages 后端时，轮次仍会运行，但摘要请求会被丢弃，并在 `x-vsr-warnings` 中报告。
+对于 GitHub Copilot CLI，设置 `COPILOT_PROVIDER_TYPE=azure`，把 `COPILOT_PROVIDER_BASE_URL` 指向监听器，并把 `COPILOT_PROVIDER_WIRE_MODEL` 设为 Router 的模型名称。设置 `COPILOT_PROVIDER_WIRE_API=responses` 时，CLI 使用 `/openai/v1/responses`；设置了 `COPILOT_PROVIDER_AZURE_API_VERSION` 时使用 `/openai/responses`。受支持的 Chat 路径是 `/openai/v1/chat/completions` 和 deployment 路由。Router 会把 Copilot 在 Responses 轮次上的 `reasoning.summary` 换成[后端 API 的说法](../installation/protocol-compatibility#what-a-client-sees-of-the-reasoning)。
 
 协议翻译仅限于路由器支持的字段。请求跨协议时，请检查 `x-vsr-trace` 的 `client_protocol` 和 `upstream_protocol` 成员，以及 `x-vsr-warnings` 响应头。
 
 Chat Completions 接受助手消息和流式增量上的 OpenRouter `reasoning_details`。在返回响应、或在后续 Chat 请求中重放时，文本、摘要、加密和服务端工具调用块会保留其顺序、ID、格式、索引和签名。请把原始的块与工具结果一起发回；不要对它们做摘要或重新排序。非流式回复以 `reasoning_content` 携带纯推理文本。同格式的 Chat 流会透传提供方的增量并保留其字段名，对 OpenRouter 通常是 `reasoning`；由 Router 自己渲染的 Chat 流（例如缓存重放）使用 `reasoning_content`。在后续请求中，这些块优先，Router 不会再次转发 `reasoning` 或 `reasoning_content` 文本。类型相同且共享索引或 ID 的流片段会按顺序累积。同一索引下另一种类型的片段会开始一个新块，Gemini 模型为工具调用的加密签名就是这样做的。两种标识符都没有的块保持独立；Router 不会推断它们的身份。
+
+Chat Completions 还接受助手消息的工具调用上的 `extra_content`，并在非流式和流式回复中返回它。Gemini 把思考签名放在其中，即 `extra_content.google.thought_signature`；如果签名没有随调用一起返回，Gemini 3 会拒绝该工具结果。请原样发回这个对象。如果客户端丢弃了它，或者使用没有该字段的 Responses 或 Messages，Router 会从会话中恢复它。该对象会发给 Gemini 模型以及发出该调用的模型。Gemini 模型是指 `gemini` 或 `vertex-ai` 提供方的模型、后端 id 中包含 `gemini` 的模型（例如经由网关），或在 `capabilities` 中列出 `thought_signatures` 的模型。其他模型收到的调用不含该对象；如果客户端发送了它，Router 会在 `x-vsr-warnings` 中报告这个被丢弃的字段。带有此类工具调用的 Responses 或 Messages 回复不会写入响应缓存，因为缓存命中会让另一个会话得到没有签名的调用。Router 会把会话的记录（其中也包括调用由哪个模型发出）在最后一次使用之后至少保留一天。此后，只有 Gemini 模型会收到客户端发回的对象。
 
 Responses 以推理条目上的 `encrypted_content` 单独携带它自己的加密推理状态，包括没有文本的条目。发送 `include: ["reasoning.encrypted_content"]` 来请求它。非流式回复和流都会原样保留该数据块；流会在终止输出中复用条目完成事件中的密文。Router 的 Responses 存储会为 `previous_response_id` 重放保留它。
 
@@ -280,7 +284,7 @@ Chat Completions 还接受非流式助手回复和流式增量上的 Mistral 结
 | `model_not_found` | 404 | `invalid_request_error` | 请求指定的模型在本 Router 的任何监听器上都不提供：既不是入口名称、提供方模型，也不是 LoRA 适配器。消息与 OpenAI 的相同，即 ``The model `x` does not exist or you do not have access to it.``，OpenAI SDK 会把它读作未知模型。Anthropic Messages 客户端收到 `not_found_error`。 |
 | `model_not_allowed` | 403 | `permission_error` | 监听器的[模型允许列表](../installation/gateway-modes#model-allow-list)不包含 Router 在其他监听器上提供的某个模型。消息会指出该模型。 |
 | `no_route` | 400 | `invalid_request_error` | 没有匹配的决策，也没有适用的默认模型。配置了 `providers.defaults.model` 时，配方入口会回退到它。Looper 入口遵循同样的配方规则；它们的名称不会选择算法。 |
-| `context_length_exceeded` | 400 | `invalid_request_error` | Router 的计数表明请求超出了每个可能为其提供服务的模型的 `context_window_size` 附近的容差带（使用模型自身的分词器时为 3%，使用代理分词器时为 30%）：要么在信号旁、针对请求能到达的每个模型（这会取消仍在运行的信号），要么在决策之后、针对其候选。`param` 为 `messages`，消息与 OpenAI 的一样给出最宽的窗口和请求的估算计数：`This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages 客户端收到 `prompt is too long: 1100000 tokens > 1048576 maximum`。参见[上下文窗口检查](../installation/model-configuration#check-prompts-against-the-context-window)。[请求预算检查](#request-budget-errors)也会回答同一错误码。 |
+| `context_length_exceeded` | 400 | `invalid_request_error` | Router 的计数表明请求超出了每个可能为其提供服务的模型的 `context_window_size` 附近的容差带（使用模型自身的分词器时为 3%，使用代理分词器时为 30%）：要么在信号旁、针对请求能到达的每个模型（这会取消仍在运行的信号），要么在决策之后、针对其候选。`param` 为 `messages`，消息与 OpenAI 的一样给出最宽的窗口和请求的估算计数：`This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages 客户端收到 `prompt is too long: 1100000 tokens > 1048576 maximum`。工具循环超出[它所保持的模型](../tutorials/learning/protection#guards)的窗口时，也会收到该错误，其中给出该模型的窗口，即使决策还列出了窗口更大的模型。参见[上下文窗口检查](../installation/model-configuration#check-prompts-against-the-context-window)。[请求预算检查](#request-budget-errors)也会回答同一错误码。 |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | 请求的输出超过配置的模型上限。参见[请求预算错误](#request-budget-errors)。 |
 | `overloaded` | 429 | `rate_limit_error` | 由于决策模型过载，无法读取请求的防护规则，且 `global.model_catalog.on_signal_overload` 为 `retry`。要么只有在过载时失败关闭的规则拒绝该请求，要么一条无法读取的规则会拒绝它，即使这条规则是失败开放的。Anthropic Messages 客户端收到 `529` 和 `overloaded_error`。响应带有 `Retry-After` 和 `x-vsr-warnings: guard_overloaded`。参见[决策模型过载时](../system-one/deploy/performance#when-the-decision-model-is-overloaded)。 |
 | `decision_unresolved` | 503 | `server_error` | 由于决策所需的某个信号不可用，且其 `rules.on_unknown` 为 `fail_request`，该决策无法被评估。`x-vsr-trace` 的 `on_unknown` 成员会指出该决策。 |
@@ -306,7 +310,9 @@ Router 生成的即时响应保留 Envoy 支持的 HTTP 状态码。不受支持
 | `context_length_exceeded` | 准备好的输入和请求的输出放不下。 |
 | `max_output_tokens_exceeded` | 请求的输出超过配置的模型上限。 |
 
-在派发之前，路由器会把准备好的输入及其输出预留与所选模型的窗口进行比较。自动输出使用脱敏之后的最终 vLLM 渲染结果。确认的溢出可以按选择器的排序，在同一决策中选择另一个合格的模型。固定的模型保持固定。处于本地分词器不确定性容差带附近时，由后端决定请求是否放得下。
+Anthropic 的错误信封没有错误码字段，因此 `context_length_exceeded` 在那里的消息以 `prompt is too long:` 开头，智能体见到这几个词就会压缩对话。
+
+在派发之前，路由器会检查准备好的输入是否在所选模型的窗口中给回答留出空间，并[降低](../installation/model-configuration#check-prompts-against-the-context-window)窗口在输入之外容纳不下的输出上限。自动输出使用脱敏之后的最终 vLLM 渲染结果。确认的溢出可以按选择器的排序，在同一决策中选择另一个合格的模型。固定的模型保持固定。处于本地分词器不确定性容差带附近时，由后端决定请求是否放得下。
 
 缺少能力、上限未知、选择证据不可用以及混合失败，都保留其选择错误行为，即 `no_eligible_model`。预算检查本身不会截断请求；在合适时，请选择启用[上下文压缩](../tutorials/plugin/context.md#compression-and-budget)。
 
@@ -500,7 +506,8 @@ Replay 生命周期取值描述记录器观察到的情况：
 | `request_processing_failed` | Router 在路由之后失败。它以自己的 `5xx` 作答，例如 RAG 检索失败、失败关闭的上下文压缩、无法提供的缓存回答、无法编码的快速响应或失败的上下文恢复后续调用；或者请求因内部错误而失败。在独立模式下，此类错误的记录保留网关的 `500`。在 Envoy 之后，由 ext_proc 过滤器的 `failure_mode_allow` 决定客户端收到什么，因此记录没有状态。 |
 | `upstream_invalid_response` | Router 无法读取或传递上游的回答，例如被截断的响应体，或者没有输出、而其停止原因也无法解释这一点的回答（以无话可说结束其轮次的回答是空补全；参见[空回答](../installation/protocol-compatibility#empty-answers)），于是以 `502` 代替上游的 `200` 作答，对于后端以单个响应体而不是流作答的流式客户端也是如此。在独立模式下，这包括后端在其声明的长度之前就关闭的响应体；在 Envoy 之后，Envoy 会在 Router 读取之前以自己的 `502` 回答这样的响应体，因此该记录以 `aborted` 结束。读到结尾、但无法从中重建回答的被保持流，也以这种方式结束，并保留其 `200`。 |
 | `upstream_error_response` | 上游以错误状态作答，或者其流携带了错误事件，此时保留流开始时的 `200`。在两种模式下，没有成功就结束的回退链都保留其最后一次尝试的回答。 |
-| `upstream_<failure>` | 没有后端作答：在独立模式下，是回退链尝试过其候选之后网关的 `503` 或 `504` 本地回复，例如 `upstream_connect_failure` 或 `upstream_reset`；在两种模式下，是最后一个候选（由 Router 自己调用）没有作答的回退链。在独立模式下，被超时中途打断的非流式回答以 `upstream_timeout` 和 Router 的 `504` 结束。在 Envoy 之后，没有得到回答的第一次尝试之后不会再有候选：客户端收到 Router 永远看不到的 Envoy 本地回复，记录以 `aborted` 结束，带有 `stream_ended_before_terminal_response` 且没有状态，与在回答开始之前离开的客户端相同。 |
+| `upstream_stream_incomplete` | 上游中途断开了流式回答：它关闭了连接，或者在协议的结束事件之前结束了响应体。客户端收到错误事件，状态保留流开始时的 `200`。在 Envoy 之后，连接关闭会重置客户端的流，Router 看不到这一点，因此该记录以 `aborted` 结束。 |
+| `upstream_<failure>` | 没有后端作答：在独立模式下，是回退链尝试过其候选之后网关的 `503` 或 `504` 本地回复，例如 `upstream_connect_failure` 或 `upstream_reset`；在两种模式下，是最后一个候选（由 Router 自己调用）没有作答的回退链。在独立模式下，被超时中途打断的回答以 `upstream_timeout` 结束：非流式回答带有 Router 的 `504`，流式回答以错误事件结束并保留其 `200`。在 Envoy 之后，没有得到回答的第一次尝试之后不会再有候选：客户端收到 Router 永远看不到的 Envoy 本地回复，记录以 `aborted` 结束，带有 `stream_ended_before_terminal_response` 且没有状态，与在回答开始之前离开的客户端相同。 |
 
 ## 应使用哪个端口？ {#which-port-should-i-use}
 

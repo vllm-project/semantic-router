@@ -47,6 +47,7 @@ def antigravity(
         base._undo(path.parent, dry_run)
         return
     gateway, doc = base._gateway(router_config, base_url)
+    base._caller_login("antigravity", doc, model)
     base._start_router(gateway, router_config, base_url, serve, dry_run)
     token, from_env = hc.token_from(env, api_key_env)
     base._require_key(doc, base_url, from_env, api_key_env, False)
