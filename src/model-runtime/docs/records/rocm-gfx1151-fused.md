@@ -124,51 +124,87 @@ this GPU, before or after this change.
 
 ## d3-edge serve
 
-`vllm-srun serve vllm-sr/d3-edge --device rocm:0`, arms in the order main, FLA,
-fused, fused, FLA, main. main is FLA with the default convolution and no fused
-kernels, as main's ROCm accelerator registers neither them nor `fp64_naive` on
-gfx1151; FLA lists gfx1151 and turns the fused kernels off
-(`EngineOptions.fused_kernels`). Sequential times are medians of 30 requests
-averaged over an arm's two runs; throughput is 96 requests from 16 clients, the
-longest text with each request's number in front of it. The state texts have
-82, 906 and 4,530 characters; with its three questions a request has 328, 841
-and 3,073 input tokens.
+`vllm-srun serve vllm-sr/d3-edge --device rocm:0`. main is FLA with the default
+convolution and no fused kernels, as main's ROCm accelerator registers neither
+them nor `fp64_naive` on gfx1151; FLA lists gfx1151 and turns the fused kernels
+off (`EngineOptions.fused_kernels`). Every number is the mean of two servers.
+Single requests are medians of 30, one at a time; their state texts have 82,
+906 and 4,530 characters, which with the three questions is 328, 841 and 3,073
+input tokens. Throughput is from 16 clients, with each request's number in
+front of its text: 96 of the longest request, and 48 to 640 requests for each
+length in the tables by length.
 
-Other processes used less than one CPU thread during each measurement; an arm
-with more was measured again as a whole. The two medians of an arm differ by up
-to 1.7 ms on the short request, about as much as the arms do.
+Other processes used less than one CPU thread during each measurement; one with
+more was made again.
 
 ### Each server chooses its token limit (the default)
 
-A server times forwards at start-up and chooses `max_num_batched_tokens`. The
-six arms ran twice:
+A server times forwards at start-up and chooses `max_num_batched_tokens`. In
+these starts main chose 2,048 and FLA + fused 1,024. Arms in the order main,
+fused, fused, main:
 
-| Run | Arm | Limits chosen | Short request | ~200 tokens | ~1k tokens | ~1k tokens, 16 clients |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | main | 2,048 | 22.4 ms | 38.3 ms | 159.4 ms | 7.1 requests/s |
-| 1 | FLA | 6,400 | 23.6 ms | 40.9 ms | 173.5 ms | 6.0 requests/s |
-| 1 | FLA + fused | 2,048 | 20.7 ms | 36.0 ms | 145.9 ms | 7.5 requests/s |
-| 2 | main | 2,048 | 22.6 ms | 39.0 ms | 159.4 ms | 7.0 requests/s |
-| 2 | FLA | 6,144 and 4,096 | 24.7 ms | 41.5 ms | 173.6 ms | 6.0 requests/s |
-| 2 | FLA + fused | 4,096 | 21.3 ms | 35.9 ms | 154.1 ms | 6.7 requests/s |
+| Arm | Limit | Short request | ~200 tokens | ~1k tokens | ~1k tokens, 16 clients |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| main | 2,048 | 23.6 ms | 39.4 ms | 160.2 ms | 7.1 requests/s |
+| FLA + fused | 1,024 | 21.1 ms | 35.9 ms | 135.8 ms | 7.5 requests/s |
+| Change | | −11% | −9% | −15% | +5% |
 
-From main to FLA + fused the times change by −8%, −6% and −8% and the
-throughput by +6% in the first run, and by −6%, −8%, −3% and −5% in the second,
-where FLA + fused chose 4,096. FLA's autotuner added three choices to its cache
-during the first two arms of the first run and none after them.
+Requests per second from 16 clients for more lengths, with new servers in the
+same order. The mix has equal parts of the first five lengths:
 
-In ten more starts per arm, without requests, main chose 2,048 each time and
-FLA + fused chose 2,048 twice, 4,096 seven times and 6,912 once. The server
-takes the largest limit whose cost per token is within 2% of the cheapest,
-measured on rows of 256 tokens. In these starts 4,096 cost −0.1% to +2.9% per
-token against 2,048 with FLA + fused, on both sides of that 2%, and +3.3% to
-+6.1% on main.
+| Tokens per request | main | FLA + fused | Change |
+| ---: | ---: | ---: | ---: |
+| 352 | 56.2 | 64.7 | +15% |
+| 865 | 22.4 | 27.1 | +21% |
+| 1,825 | 10.8 | 12.8 | +19% |
+| 2,869 | 6.9 | 8.4 | +21% |
+| 3,097 | 7.0 | 7.4 | +7% |
+| 6,028 | 2.8 | 3.1 | +9% |
+| mix, 1,802 on average | 11.0 | 12.9 | +17% |
+
+Between these two defaults the answers to the three requests of the first table
+differ by up to 0.0122.
+
+### Why the calibration starts at 1,024 tokens on this GPU
+
+A server takes the largest limit whose cost per token is within 2% of the
+cheapest, measured on rows of 256 tokens. Before this change it timed from an
+eighth of its memory class's limit on. This GPU shares the 128 GB of its host
+and falls into the class of 64 to 160 GB, so the smallest limit timed was 2,048.
+In ten starts each, main chose 2,048 every time and FLA + fused chose 2,048
+twice, 4,096 seven times and 6,912 once. Requests per second from 16 clients
+with set limits, two servers per column:
+
+| Tokens per request | main, 1,024 | main, 2,048 | FLA + fused, 1,024 | FLA + fused, 2,048 | FLA + fused, 4,096 | FLA + fused, 6,912 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 352 | 58.5 | 54.0 | 66.7 | 62.1 | 49.3 | 50.7 |
+| 865 | 25.3 | 22.5 | 27.7 | 23.9 | 25.4 | 25.3 |
+| 1,825 | 11.2 | 11.0 | 12.6 | 12.3 | 11.4 | 11.7 |
+| 2,869 | 7.9 | 7.1 | 8.4 | 7.7 | 7.1 | 6.8 |
+| 3,097 | 7.2 | 7.0 | 7.6 | 7.5 | 6.7 | 6.5 |
+| 6,028 | 2.8 | 2.8 | 3.1 | 3.1 | 3.0 | 3.0 |
+| mix, 1,802 on average | 12.0 | 11.1 | 13.0 | 12.2 | 10.6 | 10.1 |
+
+The two servers of a column differ by up to 11%. The shortest requests at 4,096
+(36.2 and 62.4) and at 6,912 (55.4 and 46.1) differ more: batch shapes that a
+server had not run before came up during the measurement.
+
+At 1,024 and at 2,048 FLA + fused serves more than main at every length. At
+4,096 and 6,912 it serves less than main at 2,048 for the mix. The smallest
+forwards timed cost the least per token: in 8 starts with FLA + fused, 2,048
+tokens cost 8 to 14% more per token than 1,024, and 4,096 cost 12 to 18% more.
+
+The calibration of a GPU that shares the host's memory (`DeviceInfo.integrated`)
+therefore starts at 1,024 tokens. The 2% rule is the same, and other GPUs keep
+their range. FLA + fused then chose 1,024 in each of 12 starts, the four of the
+tables above included. No other integrated GPU was measured.
 
 ### One token limit for all arms
 
-With a set limit the arms differ only in their kernels. At 4,096 each request
-fits in one forward. At 2,048 the longest runs in two, and each request of the
-16 clients in three, one per row:
+With a set limit the arms differ only in their kernels. Arms in the order main,
+FLA, fused, fused, FLA, main. At 4,096 each request fits in one forward. At
+2,048 the longest runs in two, and each request of the 16 clients in three, one
+per row:
 
 | Limit | Arm | Short request | ~200 tokens | ~1k tokens | ~1k tokens, 16 clients |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -187,9 +223,9 @@ fits in one forward. At 2,048 the longest runs in two, and each request of the
 | 4,096 | FLA to FLA + fused | −7% | −14% | −11% | +12% |
 
 Each arm serves the longest request faster at 2,048 than at 4,096; FLA + fused
-takes 147.0 instead of 154.5 ms and serves 7.4 instead of 6.7 requests/s. A
-server that chooses 4,096 therefore gives away what the fused kernels gain in
-throughput: main serves 6.8 at 2,048.
+takes 147.0 instead of 154.5 ms and serves 7.4 instead of 6.7 requests/s. The
+two medians of an arm differ by up to 1.7 ms on the short request, about as much
+as the arms do.
 
 The limit also moves the longest request's answers: between 2,048 and 4,096 by
 up to 0.0062 on main and 0.0027 with gfx1151 listed.
@@ -263,7 +299,7 @@ run() {
 run python -m pytest -p no:cacheprovider tests/test_rocm_kernels.py
 run python -m pytest -p no:cacheprovider -m gpu tests
 SERVE="serve vllm-sr/d3-edge --device rocm:0 --offline --cache-dir /hf --autotune-cache /out/autotune --result-cache-entries 0"
-# FLA + fused, on 127.0.0.1:8100. Add --max-num-batched-tokens 2048 or 4096 for the runs with one limit.
+# FLA + fused, on 127.0.0.1:8100. Add --max-num-batched-tokens 1024, 2048, 4096 or 6912 for the runs with a set limit.
 NET=host run vllm-srun $SERVE
 # FLA: the same with the fused kernels off, for which serve has no flag. main: the first command on the parent commit.
 NET=host run python -c 'import functools, sys
@@ -273,6 +309,7 @@ sys.exit(cli.main(sys.argv[1:]))' $SERVE
 ```
 
 The short request is d3-edge's golden text request (`GOLDEN_STATE` and
-`GOLDEN_QUESTIONS` in `families/decision3/family.py`); the longer two replace
-its state with a 453-character English paragraph repeated 2 and 10 times. The
-arm with the default convolution empties `CONV_VARIANT` in the same file.
+`GOLDEN_QUESTIONS` in `families/decision3/family.py`); the longer ones replace
+its state with a 453-character English paragraph, repeated and cut to 906,
+2,465, 4,170, 4,530 and 9,290 characters. The arm with the default convolution
+empties `CONV_VARIANT` in the same file.

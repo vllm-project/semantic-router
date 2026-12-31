@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from vllm_srun.accel import gpu
+from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.accel.kernels import Kernel, causal_conv1d_ref
 from vllm_srun.config import EngineArgs
 from vllm_srun.engines.native import engine
@@ -1153,6 +1154,33 @@ def test_default_engine_arguments_calibrate_the_token_budget(
         assert all("error" not in body["answers"][key] for key in QUESTIONS)
     finally:
         runtime.stop()
+
+
+@pytest.mark.parametrize("integrated, smallest", [(True, 1024), (False, 2048)])
+def test_the_runtime_calibrates_an_integrated_gpu_from_the_smallest_budget(
+    packages, integrated, smallest, monkeypatch
+):
+    """The CPU, which never calibrates, poses here as a GPU of the 64 to 160 GB class."""
+    devices, calibrate = CPUAccelerator.devices, calibration.calibrate
+    monkeypatch.setattr(
+        CPUAccelerator,
+        "devices",
+        lambda self: [
+            replace(device, integrated=integrated) for device in devices(self)
+        ],
+    )
+    entry = calibration.DeviceClass("large", 0, 16_384, 128)
+    monkeypatch.setattr(calibration, "device_class", lambda device: entry)
+    results = []
+
+    def record(*args, **kwargs):
+        results.append(calibrate(*args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(calibration, "calibrate", record)
+    start_runtime(packages[LAYOUTS[0]]).stop()
+    (chosen,) = results
+    assert chosen.forwards[0].tokens == smallest
 
 
 def _branch_inputs(model, questions):

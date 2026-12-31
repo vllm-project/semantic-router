@@ -795,6 +795,7 @@ class ServedModel:
                 execute,
                 batcher.max_num_batched_tokens,
                 calibration.gpu_memory(torch_device),
+                integrated=placement.device.integrated,
             )
             if chosen is not None:
                 self.args = replace(

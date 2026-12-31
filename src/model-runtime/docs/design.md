@@ -415,7 +415,10 @@ per token is within 2% of the cheapest timed (on a flat curve the smallest
 would follow timing noise), but never more than one forward does in 0.3 s
 (interpolated between the timed forwards) nor than 85% of the free device
 memory holds. It logs the chosen values and their source, and `engine_args`
-reports them.
+reports them. The timing starts at an eighth of the class's budget (at least
+1,024 tokens). On a GPU that shares the host's memory (`DeviceInfo.integrated`)
+it always starts at 1,024 tokens, because that memory says nothing about the
+GPU's speed.
 
 Decision 3.0 vision models with per-question states can preserve the released
 image batches for online requests. For example, use this entry in the file
