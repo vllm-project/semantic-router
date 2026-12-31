@@ -596,6 +596,22 @@ def stop_vllm_sr():
     stack_layout = resolve_runtime_stack()
     container_statuses = _managed_container_statuses(stack_layout)
     containers_absent = _all_containers_absent(container_statuses)
+    unknown = [
+        name
+        for name, status in container_statuses.items()
+        if status
+        not in {
+            "running",
+            "paused",
+            "restarting",
+            "created",
+            "exited",
+            "dead",
+            "not found",
+        }
+    ]
+    if unknown:
+        raise RuntimeError("Cannot determine container state: " + ", ".join(unknown))
 
     network_name = stack_layout.network_name
     stack_network_names = (network_name, stack_layout.data_network_name)
@@ -691,7 +707,11 @@ def _stop_managed_container(
         return True
     if stop_message and container_status == "running":
         log.info(stop_message)
-    if container_status == "running" and not container_stop_container(container_name):
+    if container_status in {
+        "running",
+        "paused",
+        "restarting",
+    } and not container_stop_container(container_name):
         return False
     if preserve_unadopted_data and not storage_data_volume_is_recorded(container_name):
         log.info(

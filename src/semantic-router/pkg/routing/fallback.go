@@ -23,6 +23,8 @@ type PrimaryStatusFallback interface {
 
 // Outcome describes the attempt that failed.
 type Outcome struct {
+	// Call is the attempt as it was sent.
+	Call *Call
 	// Route is the route key the attempt used.
 	Route string
 	// Status is the response status, or the status of the local reply the
@@ -37,6 +39,10 @@ type Outcome struct {
 	// Header and Body are the response's, bounded by the executor.
 	Header Header
 	Body   []byte
+	// BodySkipped reports that the executor skipped reading a response body
+	// that was not already proven empty by its headers, so an empty Body must
+	// not be treated as an empty reply.
+	BodySkipped bool
 	// Duration is how long the attempt took.
 	Duration time.Duration
 }
@@ -50,6 +56,9 @@ const FailureRefusal = "refusal"
 type FallbackStep struct {
 	Call      *Call
 	Immediate *Response
+	// Again says that Call is the failed call once more, not a candidate: what
+	// comes back takes the place of the failed response.
+	Again bool
 }
 
 // FallbackSession is a Session that can prepare fallback candidates for its

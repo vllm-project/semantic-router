@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 
 import { configCollectionItemYaml } from '../lib/configYaml'
+import { entrypointPrimaryRecipe } from '../utils/routingScopes'
 import {
   Alert,
   Badge,
@@ -151,7 +152,9 @@ export default function ConfigPageEntrypointSheet({
   const { copy } = useCopy()
   if (!card) return null
   const name = card.key
-  const recipeName = recipeDisplayName(config, card.entrypoint.recipe)
+  const primaryRecipe = entrypointPrimaryRecipe(card.entrypoint)
+  const weighted = Boolean(card.entrypoint.targets?.length)
+  const recipeName = recipeDisplayName(config, primaryRecipe)
   const resolution = publicModelResolution(card)
   const targetModels = card.targets.map((target) => ({
     name: target,
@@ -169,10 +172,18 @@ export default function ConfigPageEntrypointSheet({
     ),
   ]
   const strategy = String(card.recipe?.routing.strategy ?? 'priority')
-  const editable = !isReadonly && card.api === 'chat'
-  const deletable = editable && !card.derived
+  const editable = !isReadonly && card.api === 'chat' && !weighted
+  const deletable = !isReadonly && card.api === 'chat' && !card.derived
   const origin = window.location.origin.replace(/\/$/, '')
-  const yamlEntry = { ...card.entrypoint, recipe: recipeName }
+  const yamlEntry = weighted
+    ? {
+        ...card.entrypoint,
+        targets: card.entrypoint.targets!.map((target) => ({
+          ...target,
+          recipe: recipeDisplayName(config, target.recipe),
+        })),
+      }
+    : { ...card.entrypoint, recipe: recipeName }
   const openModel = (model: string) => navigate(`/models/backends?m=${encodeURIComponent(model)}`)
 
   return (
@@ -195,7 +206,7 @@ export default function ConfigPageEntrypointSheet({
                 Configured
               </Badge>
             )}
-            {card.entrypoint.recipe === 'default' && card.api === 'chat' ? (
+            {primaryRecipe === 'default' && card.api === 'chat' ? (
               <Badge tone="brand">default</Badge>
             ) : null}
             {card.api === 'systemone' ? <Badge tone="violet">System One</Badge> : null}
@@ -315,7 +326,7 @@ export default function ConfigPageEntrypointSheet({
                     value: <span className="font-mono">{recipeName}</span>,
                     hint: <span className="capitalize">{strategy}</span>,
                     grow: recipeName.length > 10 ? 1.3 : 1,
-                    onClick: card.recipe ? () => onOpenRecipe(card.entrypoint.recipe) : undefined,
+                    onClick: card.recipe ? () => onOpenRecipe(primaryRecipe) : undefined,
                   },
                   {
                     key: 'signals',
@@ -325,9 +336,7 @@ export default function ConfigPageEntrypointSheet({
                     hint: `${card.signalFamilies} ${card.signalFamilies === 1 ? 'family' : 'families'}`,
                     onClick: card.recipe
                       ? () =>
-                          navigate(
-                            `/routing/signals?recipe=${encodeURIComponent(card.entrypoint.recipe)}`,
-                          )
+                          navigate(`/routing/signals?recipe=${encodeURIComponent(primaryRecipe)}`)
                       : undefined,
                   },
                   {
@@ -338,9 +347,7 @@ export default function ConfigPageEntrypointSheet({
                     hint: `by ${strategy}`,
                     onClick: card.recipe
                       ? () =>
-                          navigate(
-                            `/routing/decisions?recipe=${encodeURIComponent(card.entrypoint.recipe)}`,
-                          )
+                          navigate(`/routing/decisions?recipe=${encodeURIComponent(primaryRecipe)}`)
                       : undefined,
                   },
                   {
@@ -511,17 +518,17 @@ export default function ConfigPageEntrypointSheet({
         <span className="min-w-0 truncate text-xs text-muted-foreground">
           {card.api === 'systemone'
             ? 'Edit System One public models in the config editor.'
-            : isReadonly
-              ? 'View only'
-              : 'The Router validates every change when you save.'}
+            : weighted
+              ? 'Edit weighted target splits in the config editor.'
+              : isReadonly
+                ? 'View only'
+                : 'The Router validates every change when you save.'}
         </span>
         <div className="ml-auto flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              navigate(`/routing/topology?scope=${encodeURIComponent(card.entrypoint.recipe)}`)
-            }
+            onClick={() => navigate(`/routing/topology?scope=${encodeURIComponent(primaryRecipe)}`)}
           >
             <Network />
             Open topology
@@ -531,7 +538,7 @@ export default function ConfigPageEntrypointSheet({
               <Pencil />
               Edit
             </Button>
-          ) : card.api === 'systemone' && !isReadonly ? (
+          ) : (card.api === 'systemone' || weighted) && !isReadonly ? (
             <Button size="sm" onClick={() => navigate('/routing/editor')}>
               <Pencil />
               Open config editor
