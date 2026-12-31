@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/tidwall/sjson"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 )
@@ -68,4 +70,18 @@ func encodeLooperEvidence(body []byte, format llmprotocol.WireFormat, ctx *Reque
 	fields["logprobs"], _ = json.Marshal(ctx.LooperLogprobs.Logprobs)
 	fields["top_logprobs"], _ = json.Marshal(ctx.LooperLogprobs.TopLogprobs)
 	return json.Marshal(fields)
+}
+
+// withoutLooperEvidence returns body as the Chat codec reads it, without the
+// fields encodeLooperEvidence added. body itself, which the backend gets, is
+// left as it is.
+func withoutLooperEvidence(body []byte, ctx *RequestContext) ([]byte, error) {
+	if ctx == nil || ctx.LooperLogprobs == nil {
+		return body, nil
+	}
+	body, err := sjson.DeleteBytes(body, "logprobs")
+	if err != nil {
+		return nil, err
+	}
+	return sjson.DeleteBytes(body, "top_logprobs")
 }

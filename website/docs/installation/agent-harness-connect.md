@@ -50,7 +50,7 @@ keeps each file's mode, and changes only the keys it owns.
 | OpenCode | A `vllm-sr` provider in `~/.config/opencode/opencode.json` | `env: [VLLM_SR_API_KEY]` | `limit.context`, `limit.output` |
 | OpenClaw | `models.providers` in `~/.openclaw/openclaw.json` | `${VLLM_SR_API_KEY}` | `contextWindow`, `maxTokens` |
 | DeepSeek Harness | The profile's `~/.dsh/profiles/<profile>/cordis.patch.yml` | `apiKeyEnv: VLLM_SR_API_KEY` | `contextWindow`, `maxTokens` |
-| Antigravity | `gateway` and `models` in `~/.gemini/config/config.json`, and a hook in `hooks.json` | In the file, readable by you only | `maxTokens`, `maxOutputTokens` |
+| Antigravity | `gateway` and `models` in `~/.gemini/config/config.json`, and a hook in `hooks.json` | In the file, readable by you only | `maxOutputTokens`, `maxInputTokens` |
 
 - **Context window:** the smallest `context_window_size` of the models the
   entrypoint can reach; a catalog model without one takes its card's limit.
@@ -58,6 +58,11 @@ keeps each file's mode, and changes only the keys it owns.
   sets it either way.
 - **Output limit:** 32000, or the smallest `max_output_tokens` of those models
   when that is lower.
+- **Antigravity's limits:** the output limit as `maxOutputTokens`, at most a
+  quarter of the context window, and the rest of the window as
+  `maxInputTokens`. Given the whole window as `maxTokens`, or most of a small
+  window for output, agy fails every turn with
+  `maxMessageTokens must be positive, got 0`.
 - **Claude Code's WebSearch:** when no model the entrypoint reaches can run a
   web search, connect adds `WebSearch` to `permissions.deny`, and takes the
   rule out again once one can.
