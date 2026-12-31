@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -324,6 +325,77 @@ func TestPlanCarriesTheDeadline(t *testing.T) {
 	}
 	if deadline, _ := ctx.Deadline(); !plan.Budget.Deadline.Equal(deadline) {
 		t.Fatalf("budget deadline = %v, want %v", plan.Budget.Deadline, deadline)
+	}
+}
+
+// cutSession answers for bodies that break off.
+type cutSession struct {
+	*scriptedSession
+	last *Effect
+	cuts []error
+}
+
+func (s *cutSession) ResponseBodyCut(err error) (*Effect, error) {
+	s.cuts = append(s.cuts, err)
+	return s.last, nil
+}
+
+func (s *cutSession) ResponseStreamCut(err error) (*Effect, error) { return s.ResponseBodyCut(err) }
+
+type cutProcessor struct{ session Session }
+
+func (p *cutProcessor) Open(context.Context) (Session, error) { return p.session, nil }
+
+// A streamed body that breaks off ends with what the session has to say of it,
+// after what had arrived. Without a word from the session, or once the client
+// has left, the stream ends with the error, on which the gateway breaks the
+// client's connection.
+func TestAStreamThatBreaksOffEndsWithTheSessionsLastWord(t *testing.T) {
+	broken := errors.New("connection reset")
+	word := &Effect{Body: &BodyMutation{Body: []byte("broken")}}
+	for name, tc := range map[string]struct {
+		session func(*scriptedSession) Session
+		left    bool
+		want    string
+		err     error
+	}{
+		"a last word":      {func(s *scriptedSession) Session { return &cutSession{scriptedSession: s, last: word} }, false, "half|broken", io.EOF},
+		"no word":          {func(s *scriptedSession) Session { return &cutSession{scriptedSession: s} }, false, "half", broken},
+		"a client gone":    {func(s *scriptedSession) Session { return &cutSession{scriptedSession: s, last: word} }, true, "half", broken},
+		"a session of old": {func(s *scriptedSession) Session { return s }, false, "half", broken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scripted := &scriptedSession{effects: map[Phase][]*Effect{PhaseResponseHeaders: {{ResponseBodyMode: BodyModeStreamed}}}, errs: map[Phase]error{}}
+			engine := NewEngine(&cutProcessor{session: tc.session(scripted)}, DefaultOptions)
+			plan, err := engine.Plan(context.Background(), chatRequest("ping"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			// The last read brings bytes and the error at once.
+			body := iotest.DataErrReader(io.MultiReader(strings.NewReader("half"), iotest.ErrReader(broken)))
+			resp, err := engine.Respond(ctx, plan, &UpstreamResponse{Status: 200, Body: body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.left {
+				leave()
+			}
+			var got []string
+			for {
+				chunk, err := resp.Stream.Next()
+				if len(chunk) > 0 {
+					got = append(got, string(chunk))
+				}
+				if err != nil {
+					if joined := strings.Join(got, "|"); joined != tc.want || !errors.Is(err, tc.err) {
+						t.Fatalf("stream = %q, %v, want %q, %v", joined, err, tc.want, tc.err)
+					}
+					return
+				}
+			}
+		})
 	}
 }
 

@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -150,11 +151,27 @@ func TestTheRoutingMemoryReusesARecentScan(t *testing.T) {
 	routingMemoryJSON(t, router, "/api/v1/observability/routing-memory/fleet")
 	require.Len(t, reader.scanFilters(), 1)
 
-	previous := routingMemoryScanTTL
-	routingMemoryScanTTL = 0
-	t.Cleanup(func() { routingMemoryScanTTL = previous })
+	previous := replayWindowScanTTL
+	replayWindowScanTTL = 0
+	t.Cleanup(func() { replayWindowScanTTL = previous })
 	routingMemoryJSON(t, router, "/api/v1/observability/routing-memory/sessions")
 	require.Eventually(t, func() bool { return len(reader.scanFilters()) == 2 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// Every instant since names is a window of its own, so a router keeps the scans
+// of a bounded number of windows and drops the least recently read one.
+func TestTheRoutingMemoryKeepsABoundedNumberOfScans(t *testing.T) {
+	router, reader := readerRoutingMemoryRouter(t)
+	read := func(second int) {
+		routingMemoryJSON(t, router, fmt.Sprintf("/api/v1/observability/routing-memory/sessions?since=2026-12-01T00:00:%02dZ", second))
+	}
+	for second := range replayWindowScanEntries + 1 {
+		read(second)
+	}
+	read(replayWindowScanEntries)
+	require.Len(t, reader.scanFilters(), replayWindowScanEntries+1, "the latest window lost its scan")
+	read(0)
+	require.Len(t, reader.scanFilters(), replayWindowScanEntries+2, "the least recently read window still has its scan")
 }
 
 // While a window's refresh runs, however long, reads answer at once from its
@@ -166,9 +183,9 @@ func TestTheRoutingMemoryServesTheLastScanWhileARefreshRuns(t *testing.T) {
 	require.Equal(t, 200, replayAPIJSON(t, router, sessions, &first))
 	require.NotEmpty(t, first.RefreshedAt)
 
-	previous, previousCold := routingMemoryScanTTL, routingMemoryColdWait
-	routingMemoryScanTTL, routingMemoryColdWait = 0, 50*time.Millisecond
-	t.Cleanup(func() { routingMemoryScanTTL, routingMemoryColdWait = previous, previousCold })
+	previous, previousCold := replayWindowScanTTL, routingMemoryColdWait
+	replayWindowScanTTL, routingMemoryColdWait = 0, 50*time.Millisecond
+	t.Cleanup(func() { replayWindowScanTTL, routingMemoryColdWait = previous, previousCold })
 	release := make(chan struct{})
 	reader.mu.Lock()
 	reader.block = release

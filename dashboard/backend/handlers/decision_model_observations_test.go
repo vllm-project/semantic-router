@@ -6,6 +6,8 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -464,5 +466,139 @@ func TestDecisionObservationsHonorSkippedNoInputInMixedRuleRequest(t *testing.T)
 	}
 	if answers["domain=math"] != 1 {
 		t.Fatalf("expected domain=math answer preserved, got %v", answers)
+	}
+}
+
+// When one deployment answers and another times out on the same request,
+// SignalErrorDeployments is always counted alongside cost_accounting and only
+// the timed-out deployment gets the failure/timeout attribution.
+func TestMixedAnsweredAndTimedOutDeploymentsInSingleRecord(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{"timestamp":"2026-11-30T10:02:00Z",
+		 "signals":{"domain":["sciences"]},
+		 "cost_accounting":{"router_calls":[{"model":"decider-ok","kind":"decision_model","calls":1}]},
+		 "route_diagnostics":{
+			"signal_deployments":{"domain:sciences":"decider-ok"},
+			"signal_errors":{"systemone:tone":"systemone_timeout"},
+			"signal_error_deployments":{"systemone:tone":"decider-slow"}
+		 }}]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCalls(records)
+	if observed.Records != 1 || observed.Requests != 1 || observed.Failed != 1 || observed.TimedOut != 1 {
+		t.Fatalf("counts %+v", observed)
+	}
+	byModel := map[string]decisionModelCalls{}
+	for _, entry := range observed.Models {
+		byModel[entry.Model] = entry
+	}
+	if okModel := byModel["decider-ok"]; okModel != (decisionModelCalls{
+		Model: "decider-ok", Calls: 1, Requests: 1, Failed: 0, TimedOut: 0,
+	}) {
+		t.Fatalf("decider-ok %+v", okModel)
+	}
+	if slowModel := byModel["decider-slow"]; slowModel != (decisionModelCalls{
+		Model: "decider-slow", Calls: 0, Requests: 1, Failed: 1, TimedOut: 1,
+	}) {
+		t.Fatalf("decider-slow %+v", slowModel)
+	}
+}
+
+// A remote System One deployment that returns an HTTP error or an invalid
+// answer records both a RouterCalls entry (with the served model) and
+// SignalErrorDeployments (with the deployment alias). Correlating deployment
+// and served model avoids double-counting the single physical call.
+func TestFailedRemoteSystemOneCallCorrelatesDeploymentAndServedModel(t *testing.T) {
+	var records []observedReplayRecord
+	if err := json.Unmarshal([]byte(`[
+		{"timestamp":"2026-11-30T10:03:00Z",
+		 "cost_accounting":{"router_calls":[{"deployment":"remote-decider","model":"synthetic-decider","kind":"systemone","calls":1,"unpriced_calls":1}]},
+		 "route_diagnostics":{
+			"signal_errors":{"systemone:tone":"systemone_unavailable"},
+			"signal_error_deployments":{"systemone:tone":"remote-decider"}
+		 }},
+		{"timestamp":"2026-11-30T10:04:00Z",
+		 "cost_accounting":{"router_calls":[{"model":"synthetic-decider","kind":"systemone","calls":1,"unpriced_calls":1}]},
+		 "route_diagnostics":{
+			"signal_errors":{"systemone:tone":"systemone_invalid_answer"},
+			"signal_error_deployments":{"systemone:tone":"remote-decider"}
+		 }},
+		{"timestamp":"2026-11-30T10:05:00Z",
+		 "cost_accounting":{"router_calls":[{"model":"synthetic-decider","kind":"systemone","calls":2,"unpriced_calls":1}]}}]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	observed := summarizeDecisionCallsWithModels(records, map[string]string{"remote-decider": "synthetic-decider"})
+	if observed.Records != 3 || observed.Requests != 3 || observed.Failed != 2 || observed.TimedOut != 0 {
+		t.Fatalf("counts %+v", observed)
+	}
+	if len(observed.Models) != 1 || observed.Models[0] != (decisionModelCalls{
+		Model: "synthetic-decider", Calls: 4, Requests: 3, Failed: 2, TimedOut: 0,
+	}) {
+		t.Fatalf("models %+v", observed.Models)
+	}
+}
+
+// DecisionModelObservationsHandlerWithConfig resolves configured System One
+// and attached model_runtime deployment aliases to their served models so
+// timeouts and HTTP failures share one row with answered calls.
+func TestDecisionObservationsHandlerResolvesConfiguredDeploymentModels(t *testing.T) {
+	catalogSystemOnes = &catalogSystemOne{}
+	config := "version: v0.5\nglobal:\n  model_catalog:\n    deployments:\n" +
+		"      remote-decider:\n        provider: systemone\n        endpoint: https://decisions.example.test/v1/systemone\n        model: synthetic-decider\n" +
+		"      attached-runtime:\n        provider: model_runtime\n        endpoint: http://127.0.0.1:8085\n        model: vela3-1-pico-380m\n"
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"has_more":false,"data":[
+			{"timestamp":"2026-11-30T10:05:00Z",
+			 "cost_accounting":{"router_calls":[{"model":"synthetic-decider","kind":"systemone","calls":1,"unpriced_calls":1}]},
+			 "route_diagnostics":{
+				"signal_errors":{"systemone:tone":"systemone_unavailable"},
+				"signal_error_deployments":{"systemone:tone":"remote-decider"}
+			 }},
+			{"timestamp":"2026-11-30T10:06:00Z",
+			 "route_diagnostics":{
+				"signal_errors":{"systemone:tone":"systemone_timeout"},
+				"signal_error_deployments":{"systemone:tone":"remote-decider"}
+			 }},
+			{"timestamp":"2026-11-30T10:07:00Z",
+			 "cost_accounting":{"router_calls":[{"model":"vela3-1-pico-380m","kind":"decision_model","calls":1,"unpriced_calls":1}]},
+			 "route_diagnostics":{
+				"signal_deployments":{"domain:math":"attached-runtime"}
+			 }},
+			{"timestamp":"2026-11-30T10:08:00Z",
+			 "route_diagnostics":{
+				"signal_errors":{"domain:math":"systemone_timeout"},
+				"signal_error_deployments":{"domain:math":"attached-runtime"}
+			 }}]}`))
+	}))
+	t.Cleanup(router.Close)
+
+	response := httptest.NewRecorder()
+	DecisionModelObservationsHandlerWithConfig(router.URL, "", configPath)(response, httptest.NewRequest(http.MethodGet, "/api/decision-model/observations", nil))
+	var observed decisionObservations
+	if err := json.Unmarshal(response.Body.Bytes(), &observed); err != nil || response.Code != http.StatusOK {
+		t.Fatalf("observations %d: %s", response.Code, response.Body.String())
+	}
+	if len(observed.Models) != 2 {
+		t.Fatalf("models %+v", observed.Models)
+	}
+	byModel := map[string]decisionModelCalls{}
+	for _, entry := range observed.Models {
+		byModel[entry.Model] = entry
+	}
+	if got := byModel["synthetic-decider"]; got != (decisionModelCalls{
+		Model: "synthetic-decider", Calls: 1, Requests: 2, Failed: 2, TimedOut: 1,
+	}) {
+		t.Fatalf("synthetic-decider %+v", got)
+	}
+	if got := byModel["vela3-1-pico-380m"]; got != (decisionModelCalls{
+		Model: "vela3-1-pico-380m", Calls: 1, Requests: 2, Failed: 1, TimedOut: 1,
+	}) {
+		t.Fatalf("vela3-1-pico-380m %+v", got)
 	}
 }
