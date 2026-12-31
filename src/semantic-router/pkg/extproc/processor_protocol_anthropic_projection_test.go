@@ -560,11 +560,10 @@ func TestAnthropicOmittedDisplaySurvivesReasoningOnForAnotherFormat(t *testing.T
 }
 
 // TestAnthropicThinkingDisplayOnChatAndResponsesBackends sends the summarized
-// and updates displays Claude Code asks for to backends that cannot shape
-// thinking. The backend's reasoning comes back as it does without a display,
-// reported as approximated only when the backend reasons.
+// and updates displays Claude Code asks for to backends that are told to think in
+// chat_template_kwargs. They can't be asked for a summary and show all they think,
+// so nothing is asked and nothing is lost.
 func TestAnthropicThinkingDisplayOnChatAndResponsesBackends(t *testing.T) {
-	const approximated = `protocol;action=approximated;reason="the backend's reasoning is returned as it is, not summarized";field="thinking.display"`
 	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1} {
 		for _, display := range []string{"summarized", "updates"} {
 			for _, test := range []struct {
@@ -610,15 +609,11 @@ func TestAnthropicThinkingDisplayOnChatAndResponsesBackends(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if bytes.Contains(adapted, []byte("display")) {
+					if bytes.Contains(adapted, []byte("display")) || bytes.Contains(adapted, []byte("summary")) {
 						t.Fatalf("the display reached the backend: %s", adapted)
 					}
-					want := ""
-					if test.family && test.reasoning {
-						want = approximated
-					}
-					if got := responseWarnings(ctx); got != want {
-						t.Fatalf("x-vsr-warnings = %q, want %q", got, want)
+					if got := responseWarnings(ctx); got != "" {
+						t.Fatalf("x-vsr-warnings = %q, want none", got)
 					}
 				})
 			}

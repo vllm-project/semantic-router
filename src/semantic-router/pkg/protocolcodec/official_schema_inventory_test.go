@@ -170,7 +170,7 @@ func TestOfficialResponseFieldInventoriesAreClosed(t *testing.T) {
 			wire: responsesResponseWire{},
 			official: fields(
 				"access_programs", "background", "completed_at", "conversation", "created_at", "error", "id",
-				"incomplete_details", "instructions", "max_output_tokens", "max_tool_calls", "metadata",
+				"image", "incomplete_details", "instructions", "max_output_tokens", "max_tool_calls", "metadata",
 				"model", "moderation", "object", "output", "output_text", "parallel_tool_calls", "previous_response_id",
 				"prompt", "prompt_cache_key", "prompt_cache_options", "prompt_cache_retention", "reasoning",
 				"safety_identifier", "service_tier", "status", "temperature", "text", "tool_choice",

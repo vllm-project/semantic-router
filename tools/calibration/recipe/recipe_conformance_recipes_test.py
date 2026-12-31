@@ -7,9 +7,14 @@ import json
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.response import addinfourl
 
 import yaml
 
@@ -240,6 +245,242 @@ class RoutingRecipeConformanceTest(unittest.TestCase):
                     )
                 summary = conformance.build_consolidated_report(root)["summary"]
                 self.assertEqual(summary["cpu_compatible_passed"], count == total)
+
+
+class PreviewRecoveryTest(unittest.TestCase):
+    """Drive the live evaluator with a virtual clock and a lagging Router."""
+
+    def setUp(self):
+        self.now = 0.0
+        self.ready_at = 340.0
+        self.first_seconds = 339
+        self.inventory_status = 200
+        self.wrong_route = None
+        self.parallel = None
+        self.posts = []
+        self.reads = []
+        self.deployment = {"provider": "model_runtime", "device": "cpu"}
+        self.config = {
+            "global": {
+                "model_catalog": {
+                    "system": {"decision_model": {"deployment": "reader"}},
+                    "deployments": {"reader": self.deployment},
+                }
+            },
+            "recipes": [{"name": "default", "decisions": [{"name": "direct"}]}],
+        }
+        self.manifest = {
+            "evaluation": {"request_timeout_seconds": 1200, "concurrency": 1},
+            "acceptance": {"min_probe_pass_rate": 100, "min_decision_pass_rate": 100},
+        }
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def request(self, req, timeout):
+        self.assertEqual(req.get_header("Authorization"), "Bearer preview-token")
+        if req.get_method() == "GET":
+            self.assertEqual(
+                req.full_url, "http://router/api/v1/inventory/model-runtime"
+            )
+            self.reads.append((self.now, timeout))
+            if self.inventory_status != HTTPStatus.OK:
+                raise HTTPError(
+                    req.full_url, self.inventory_status, "", {}, io.BytesIO(b"private")
+                )
+            body = {
+                "deployments": [
+                    {"name": "primary", "ready": True},
+                    {
+                        "name": "reader",
+                        "ready": self.now >= self.ready_at,
+                        "state": "degraded",
+                    },
+                    {"name": "other", "ready": False},
+                ]
+            }
+        else:
+            self.assertEqual(
+                req.full_url, "http://router/api/v1/routing/preview?trace=true"
+            )
+            self.assertEqual(timeout, 1200)
+            text = json.loads(req.data)["text"]
+            self.posts.append(text)
+            if self.parallel:
+                self.parallel.wait(timeout=2)
+            available = text == "0" or self.now >= self.ready_at
+            self.advance(self.first_seconds if text == "0" else 0.01)
+            body = {
+                "recipe": "default",
+                "requested_model": "vllm-sr/auto",
+                "routing_decision": "wrong" if text == self.wrong_route else "direct",
+                "eval_trace": [{"decision_name": "direct", "matched": True}],
+                "selection_status": "selected",
+                "selection_method": "static",
+                "recommended_models": ["worker"],
+                "selected_model": "worker",
+            }
+            if not available:
+                body["signal_errors"] = {"route": "systemone_unavailable"}
+        return addinfourl(io.BytesIO(json.dumps(body).encode()), {}, req.full_url, 200)
+
+    def evaluate(self, count=3, *, live=True, raw=False):
+        @dataclass
+        class Inventory:
+            name: str = "test"
+
+        probes = [
+            conformance.Probe("direct", str(i), f"direct:{i}", "direct", query=str(i))
+            for i in range(count)
+        ]
+        errors = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(
+                conformance, "build_recipe_inventory", return_value=Inventory()
+            ),
+            patch.object(conformance, "load_yaml_mapping", return_value=self.config),
+            patch.object(
+                conformance, "load_probe_manifest", return_value=(self.manifest, probes)
+            ),
+            patch.dict("os.environ", {"VSR_MGMT_TOKEN": "preview-token"}),
+            patch("urllib.request.urlopen", self.request),
+            patch("time.perf_counter", lambda: self.now),
+            patch("time.monotonic", lambda: self.now),
+            patch("time.sleep", self.advance),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(errors),
+        ):
+            args = argparse.Namespace(
+                recipes_root=Path(directory),
+                recipe="test",
+                output_dir=Path(directory),
+                runtime_config=Path("runtime.yaml") if live else None,
+                router_url="http://router/api/v1/routing/preview",
+            )
+            if raw:
+                return conformance.evaluate_probes(
+                    args.router_url,
+                    probes,
+                    self.manifest,
+                    before_next_probe=runtime.preview_recovery_check(
+                        args.router_url, self.config
+                    ),
+                )
+            self.exit_code = conformance.command_eval(args)
+            self.stderr = errors.getvalue()
+            self.summary = (Path(directory) / "test" / "summary.md").read_text()
+            report = Path(directory) / "test" / "eval-report.json"
+            return json.loads(report.read_text())["evaluation"]
+
+    def test_slow_preview_waits_for_bound_deployment_without_replaying(self):
+        result = self.evaluate(23)
+        self.assertEqual(result["matched"], 23)
+        self.assertEqual(self.exit_code, 0)
+        self.assertEqual(self.posts, [str(i) for i in range(23)])
+        self.assertGreaterEqual(len(self.reads), 2)
+        self.assertEqual(result["results"][0]["latency_ms"], 339000)
+        self.assertEqual(result["results"][1]["latency_ms"], 10)
+        check = result["results"][0]["runtime_recovery"]
+        self.assertEqual(check["deployment"], "reader")
+        self.assertEqual(check["status"], "ready")
+        self.assertEqual(check["wait_ms"], 1000)
+        self.assertGreaterEqual(result["performance"]["wall_time_seconds"], 340)
+
+    def test_persistent_unavailability_preserves_an_incomplete_failed_report(self):
+        self.ready_at = float("inf")
+        result = self.evaluate()
+        self.assertEqual(self.posts, ["0"])
+        self.assertEqual(self.exit_code, 1)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["execution"]["complete"])
+        self.assertEqual(result["execution"]["expected_probes"], 3)
+        self.assertEqual(result["execution"]["executed_probes"], 1)
+        self.assertTrue(result["results"][0]["matched"])
+        self.assertFalse(any(item["passed"] for item in result["scopes"].values()))
+        self.assertEqual(result["results"][0]["runtime_recovery"]["status"], "timeout")
+        self.assertIn("unavailable", self.summary)
+        self.assertIn("reader", self.stderr)
+        self.assertIn("unavailable", self.stderr)
+        self.assertGreater(self.now, 339)
+        self.assertLessEqual(self.now, 344)
+        for start, timeout in self.reads:
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(start + timeout, 344)
+
+    def test_interrupted_batch_fails_even_before_report_finalization(self):
+        self.ready_at = float("inf")
+        result = self.evaluate(raw=True)
+        self.assertEqual(result["matched"], 1)
+        self.assertFalse(result["passed"])
+        self.assertFalse(any(item["passed"] for item in result["scopes"].values()))
+
+    def test_recovery_does_not_hide_or_retry_a_wrong_decision(self):
+        self.wrong_route = "1"
+        result = self.evaluate()
+        self.assertEqual(self.posts, ["0", "1", "2"])
+        self.assertEqual(result["matched"], 2)
+        self.assertEqual(self.exit_code, 1)
+        self.assertEqual(result["results"][1]["actual_decision"], "wrong")
+
+    def test_preview_does_not_require_inventory_permission(self):
+        self.ready_at = 0
+        for status in (401, 403, 404):
+            with self.subTest(status=status):
+                self.inventory_status = status
+                self.reads.clear()
+                result = self.evaluate()
+                self.assertTrue(result["passed"])
+                self.assertEqual(len(self.reads), 1)
+                self.assertEqual(
+                    result["results"][0]["runtime_recovery"]["status"], "unverified"
+                )
+                self.assertNotIn("private", json.dumps(result) + self.stderr)
+                self.assertNotIn("preview-token", json.dumps(result) + self.stderr)
+
+    def test_forbidden_inventory_never_excuses_real_signal_errors(self):
+        self.inventory_status = 403
+        result = self.evaluate()
+        self.assertEqual(self.exit_code, 1)
+        self.assertEqual(self.posts, ["0", "1", "2"])
+        self.assertEqual(result["matched"], 1)
+        self.assertTrue(result["execution"]["complete"])
+        self.assertEqual(
+            result["results"][1]["signal_errors"], {"route": "systemone_unavailable"}
+        )
+
+    def test_concurrent_batch_still_overlaps_and_keeps_manifest_order(self):
+        self.ready_at = 0
+        self.parallel = Barrier(2)
+        self.manifest["evaluation"]["concurrency"] = 2
+        result = self.evaluate(2)
+        self.assertTrue(result["passed"])
+        self.assertEqual([r["id"] for r in result["results"]], ["direct:0", "direct:1"])
+        self.assertEqual(self.reads, [])
+
+    def test_only_between_slow_live_cpu_previews(self):
+        self.ready_at = 0
+        self.evaluate(count=1)
+        self.evaluate(live=False)
+        self.deployment["device"] = "cuda:0"
+        self.evaluate()
+        self.deployment["device"] = "cpu"
+        self.first_seconds = 299
+        self.evaluate()
+        self.assertEqual(self.reads, [])
+
+    def test_late_inventory_response_cannot_extend_the_recovery_deadline(self):
+        request = self.request
+
+        def slow_read(req, timeout):
+            if req.get_method() == "GET" and self.reads:
+                self.advance(5)
+            return request(req, timeout)
+
+        self.request = slow_read
+        result = self.evaluate()
+        self.assertFalse(result["passed"])
+        self.assertEqual(self.posts, ["0"])
 
 
 if __name__ == "__main__":

@@ -19,6 +19,13 @@ import (
 // harness recently holds warm for any of its sessions.
 var staticPrefixTokens = map[string]int{"claude_code": 21800, "openclaw": 10000}
 
+// openAICacheTTL is how long a model reached over an OpenAI API is taken to
+// keep a prompt it last read. OpenAI keeps one for 5 to 10 idle minutes and up
+// to an hour; in recorded sessions, 24 of 26 requests that came 5 to 30
+// minutes after the last still read their prompt. A self-hosted engine keeps
+// one until it needs the memory.
+const openAICacheTTL = 30 * time.Minute
+
 // sessionPriors caches each priors file by its path and calibration.
 var sessionPriors sync.Map
 
@@ -151,7 +158,20 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	return &trace
 }
 
-// policyStep is a ladder step with the model's vendor and prices.
+// providerCacheTTL is how long the provider of a model keeps a prompt it last
+// read.
+func (r *OpenAIRouter) providerCacheTTL(model string) time.Duration {
+	if r.Config.GetModelAPIFormat(model) != config.APIFormatMessages {
+		return openAICacheTTL
+	}
+	if r.Config.ModelConfig[model].PromptCache.EffectiveTTL() == "1h" {
+		return time.Hour
+	}
+	return 5 * time.Minute
+}
+
+// policyStep is a ladder step with the model's vendor, prices and cache
+// lifetime.
 func (r *OpenAIRouter) policyStep(ref config.ModelRef) sessionpolicy.Step {
 	pricing := r.sessionTurnPricing(ref.Model)
 	// Without a cache write price, a cache write costs the prompt price.
@@ -161,8 +181,9 @@ func (r *OpenAIRouter) policyStep(ref config.ModelRef) sessionpolicy.Step {
 	}
 	return sessionpolicy.Step{
 		Model: ref.Model, Effort: ref.ReasoningEffort, Rung: ref.Rung, Vendor: r.Config.GetModelAPIFormat(ref.Model),
+		CacheTTL: r.providerCacheTTL(ref.Model),
 		Prices: sessionpolicy.Prices{
-			Input: pricing.PromptPer1M / 1e6, CacheRead: pricing.CachedInputPer1M / 1e6,
+			Input: pricing.PromptPer1M / 1e6, CacheRead: pricing.EffectiveCachedInputPer1M() / 1e6,
 			CacheWrite: write / 1e6, Output: pricing.CompletionPer1M / 1e6,
 		},
 	}
@@ -196,8 +217,11 @@ func sessionAnswersOf(ctx *RequestContext, policy config.SessionPolicy, signals 
 	feedback := systemOneDistribution(ctx, signals, policy.Feedback)
 	pace := systemOneChoice(ctx, signals, policy.Pace).Label
 	answers.taskType = systemOneDistribution(ctx, signals, policy.TaskType)
-	// A question the recipe does not ask has no answer to leave out.
-	asked := func(rule string) bool { return rule != "" && len(systemOneChoiceKeys(ctx, rule)) > 0 }
+	// A question the recipe does not ask has no answer to leave out, nor has one
+	// that this request did not depend on.
+	asked := func(rule string) bool {
+		return rule != "" && len(systemOneChoiceKeys(ctx, rule)) > 0 && (signals == nil || signals.SkippedQuestions[rule] != classification.QuestionSettled)
+	}
 	var missing []string
 	for _, question := range []struct {
 		rule     string
