@@ -126,6 +126,26 @@ def _bf16_parameters(spec: ModelSpec, config: ModelConfig, dtype: str) -> int:
     return bf16_resident_parameters(spec.backbone)
 
 
+def _stored_bf16_parameters(spec: ModelSpec, config: ModelConfig, dtype: str) -> int:
+    """The Linear weights the native engine can keep in BF16 on a CPU that computes ``spec`` in FP32: a decoder's.
+
+    An encoder's layers are laid out for oneDNN and copied, and a quantized package keeps its own weights.
+    """
+    backbone = spec.backbone
+    if (
+        spec.encoder
+        or backbone.quantized is not None
+        or backbone.branches
+        or backbone.adapters
+        or config.engine not in (AUTO_ENGINE, "native")
+        or dtypes.published(dtypes.apply(spec, dtype, False).dtype, False) != "float32"
+    ):
+        return 0
+    from .engines.native.engine import bf16_resident_parameters
+
+    return bf16_resident_parameters(backbone)
+
+
 def _auto_rank(engine: str, preferred: str | None) -> tuple[int, int, str]:
     """Where ``auto`` tries an engine: ``preferred``, then by ``Engine.auto_priority``, then by name.
 
@@ -678,6 +698,7 @@ class ServedModel:
             _bf16_parameters(spec, config, dtype),
             dtype,
             cpu_bf16,
+            partial(_stored_bf16_parameters, spec, config, dtype),
         )
         device = placement.device
         if (
@@ -754,6 +775,7 @@ class ServedModel:
             threads=process.threads,
             cpu_neighbors=neighbors,
             batch_invariant=invariant,
+            keep_stored=placement.keeps_stored,
         )
         return _LocalPlan(placement, spec, engine, engine_options)
 
