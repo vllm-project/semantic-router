@@ -13,9 +13,10 @@
    "fla": "0.5.2",
    "causal_conv1d": "1.7.0",
    "gpu_tests": {
+    "merged_main": "8b0ff81f9",
     "passed": 120,
-    "failed": 1,
-    "skipped": 138
+    "failed": 0,
+    "skipped": 139
    },
    "add_rmsnorm_mismatching_rows": [
     1,

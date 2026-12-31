@@ -17,7 +17,8 @@ build of the released ROCm image. Machine readable summary:
 - **Model:** `vllm-sr/d3-edge` at revision
   `18d61df78684675463af9ae732872478845c5a79`; other packages below.
 - **Code:** main as of `ef83993fe` with the change of #10849. The comparisons
-  on a gfx1201 under Known limits ran on the same commit unchanged.
+  on a gfx1201 under Known limits ran on the same commit unchanged. The GPU
+  tests ran after merging main as of `8b0ff81f9`.
 
 ## Results
 
@@ -26,17 +27,13 @@ build of the released ROCm image. Machine readable summary:
 | `add_rmsnorm` vs the eager Qwen3.5 norm, 200 random inputs per row count, H 1024 and 2560, up to 128 rows | equal at 8 rows and at every count tried from 16 up; fewer rows: see Known limits |
 | the same with the gfx942 (wave64) reduction order (control) | differs at every count |
 | Qwen3 and Qwen3.5 norms, with and without the residual add, 3 inputs per row count, up to 512 rows | equal at 8 rows and at every count tried from 16 up; fewer rows: see Known limits |
-| `-m gpu tests` | 120 passed, 138 skipped, 1 failed |
+| `-m gpu tests` | 120 passed, 139 skipped |
 | `tests/test_rocm_kernels.py` (needs no GPU) | 12 passed (8 on main) |
 | d3-edge golden answers | 5/5 matched (`rocm`) in each run and at every server start |
 | d3-edge answers, fused kernels on vs off, golden and three more requests, one autotune cache | equal bit for bit |
 | the same three requests through `vllm-srun serve`, one token limit | equal bit for bit |
 
-The failure is `test_a_full_graph_cache_admits_only_its_captured_shapes` in
-`tests/test_gpu_fast_path.py`. It needs the default convolution's prep, which
-is registered only on gfx942, and lacks the skip; #10473 adds it.
-
-The skips are the gated-delta prep with the default convolution (15, gfx942
+The skips are the gated-delta prep with the default convolution (16, gfx942
 only, see below), other tests that run on gfx942 only (35), FP8 matrix units
 (12), NVFP4 (30), CUDA only (35), two GPUs (1) and packages the image does not
 have (10). One of the gfx942-only tests checks kernels that gfx1151 now runs:
