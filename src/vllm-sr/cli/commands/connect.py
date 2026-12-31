@@ -31,7 +31,11 @@ from cli.chat_client import _listener_host_port, resolve_chat_base_url
 from cli.commands import runtime
 from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
 from cli.router_management_client import RouterManagementClient, RouterManagementError
-from cli.runtime_env_names import requires_client_key
+from cli.runtime_env_names import (
+    matches_entrypoint,
+    reject_listener_keys,
+    requires_client_key,
+)
 from cli.runtime_management_config import _configured_management_port
 from cli.runtime_stack import resolve_runtime_stack
 from cli.terminal import echo, fields, heading, output_width, success, warning
@@ -555,9 +559,7 @@ def codex(
         (
             entry
             for entry in (doc or {}).get("entrypoints") or []
-            if isinstance(entry, dict)
-            and entry.get("api") in (None, "", "chat")
-            and model in (entry.get("model_names") or [])
+            if matches_entrypoint(entry, model)
         ),
         {},
     )
@@ -1676,6 +1678,8 @@ def _gateway(router_config: Path, base_url: str | None) -> tuple[str, dict | Non
         except (OSError, yaml.YAMLError) as exc:
             raise click.ClickException(f"cannot read {router_config}: {exc}") from exc
     try:
+        for index, listener in enumerate((doc or {}).get("listeners") or []):
+            reject_listener_keys(listener, f"listeners[{index}]")
         gateway = resolve_chat_base_url(
             config_path=str(router_config), target=None, base_url=base_url
         )

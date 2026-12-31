@@ -2407,6 +2407,101 @@ def test_a_protected_entrypoint_without_its_key_is_refused_before_writing(
     assert not home.exists()
 
 
+def _assert_claude_key_preserved(tmp_path, monkeypatch, config, model, error):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setattr(rc, "probe_gateway", lambda *_: pytest.fail("unexpected probe"))
+    (tmp_path / "config.yaml").write_text(config)
+    settings = tmp_path / "settings.json"
+    before = '{"env": {"ANTHROPIC_AUTH_TOKEN": "existing"}}\n'
+    settings.write_text(before)
+
+    args = ["connect", "claude-code", "--model", model, "--no-serve", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert settings.read_text() == before
+    assert not (tmp_path / hc.MANIFEST).exists()
+    assert result.exit_code == 1, result.output
+    assert error in result.output
+
+
+@pytest.mark.parametrize("field", ["api_keys", "api_key_files"])
+def test_connect_rejects_removed_listener_keys_before_writing(
+    tmp_path, monkeypatch, field
+):
+    config = f"""listeners:
+  - port: 8899
+  - port: 8900
+    {field}: [legacy]
+"""
+    _assert_claude_key_preserved(
+        tmp_path,
+        monkeypatch,
+        config,
+        "vllm-sr/auto",
+        f"listeners[1].{field} is removed",
+    )
+
+
+@pytest.mark.parametrize(
+    "alias, model",
+    [(None, "chat/ok"), ("", " chat/ok "), (" chat/custom ", "chat/custom")],
+)
+def test_connect_checks_the_expanded_entrypoint_before_writing(
+    tmp_path, monkeypatch, alias, model
+):
+    if alias is None:
+        monkeypatch.delenv("CHAT_ALIAS", raising=False)
+    else:
+        monkeypatch.setenv("CHAT_ALIAS", alias)
+    config = """listeners:
+  - port: 8899
+entrypoints:
+  - model_names: ["${CHAT_ALIAS:-chat/ok}"]
+    recipe: default
+    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
+"""
+    _assert_claude_key_preserved(
+        tmp_path,
+        monkeypatch,
+        config,
+        model,
+        "takes an API key and $VLLM_SR_API_KEY is not set",
+    )
+
+
+def test_codex_checks_the_memory_model_of_an_expanded_alias(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("CHAT_ALIAS", "chat/session")
+    (tmp_path / "config.yaml").write_text(
+        """listeners:
+  - port: 8899
+entrypoints:
+  - model_names: ["$CHAT_ALIAS"]
+    recipe: default
+    memory_model: chat/memory
+  - model_names: [chat/memory]
+    recipe: memory
+    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
+"""
+    )
+    args = [
+        "connect",
+        "codex",
+        "--model",
+        "chat/session",
+        "--no-serve",
+        "--no-vsr",
+        "--dry-run",
+    ]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1, result.output
+    assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
+
+
 def test_a_second_run_with_nothing_to_change_writes_nothing(
     tmp_path, gateway, monkeypatch
 ):

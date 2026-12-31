@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterable
 
@@ -25,15 +26,26 @@ def reject_listener_keys(listener: object, path: str = "listeners[]") -> None:
             )
 
 
+def matches_entrypoint(entry: object, model: str | None, api: str = "chat") -> bool:
+    """Match the request against the Router's expanded, trimmed aliases."""
+    if not isinstance(entry, dict) or (entry.get("api") or "chat") != api:
+        return False
+    requested = (model or "").strip()
+    if not requested:
+        return False
+    return any(
+        expand_router_references(name, os.environ.get).strip() == requested
+        for name in entry.get("model_names") or []
+        if isinstance(name, str)
+    )
+
+
 def requires_client_key(
     document: dict | None, model: str | None, api: str = "chat"
 ) -> bool:
     """Whether a request-facing alias in this API requires a Bearer key."""
     return any(
-        isinstance(entry, dict)
-        and (entry.get("api") or "chat") == api
-        and model in (entry.get("model_names") or [])
-        and entry.get("client_auth") is not None
+        matches_entrypoint(entry, model, api) and entry.get("client_auth") is not None
         for entry in (document or {}).get("entrypoints") or []
     )
 
