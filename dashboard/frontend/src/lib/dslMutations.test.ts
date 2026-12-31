@@ -127,6 +127,73 @@ describe('DSL numbers written by Builder mutations', () => {
   })
 })
 
+describe('DSL map keys written by Builder mutations', () => {
+  it('keeps the quotes of candidate names when a route is saved', () => {
+    const route = (priority: number) =>
+      [
+        'ROUTE pick_local {',
+        `  PRIORITY ${priority}`,
+        '',
+        '  MODEL "llama-8b",',
+        '        "qwen3:32b"',
+        '',
+        '  ALGORITHM systemone {',
+        '    systemone: {',
+        '      candidates: { llama-8b: "fast", "qwen3:32b": "deep" }',
+        '      instructions: "Which model should answer?"',
+        '    }',
+        '  }',
+        '',
+        '}',
+        '',
+      ].join('\n')
+
+    expect(
+      updateRoute(route(1), 'pick_local', {
+        priority: 2,
+        models: [{ model: 'llama-8b' }, { model: 'qwen3:32b' }],
+        algorithm: {
+          algoType: 'systemone',
+          fields: {
+            systemone: {
+              candidates: { 'llama-8b': 'fast', 'qwen3:32b': 'deep' },
+              instructions: 'Which model should answer?',
+            },
+          },
+        },
+        plugins: [],
+      }),
+    ).toBe(route(2))
+  })
+
+  it('quotes only the keys that are not identifiers, on one line and on several', () => {
+    expect(
+      serializeFields({
+        short: { 'org/model-v1.5': 1, 'employee id': 2, 'a"b': 3 },
+        long: { _a: 1, 'qwen3:latest': 2, '7b': 3, 模型: 4, '': 5, 'a\\b': { 'c:d': ['e'] } },
+        list: [{ 'qwen3:32b': true }],
+      }),
+    ).toBe(
+      [
+        String.raw`  short: { org/model-v1.5: 1, "employee id": 2, "a\"b": 3 }`,
+        '  long: {',
+        '    _a: 1',
+        '    "qwen3:latest": 2',
+        '    "7b": 3',
+        '    "模型": 4',
+        '    "": 5',
+        String.raw`    "a\\b": {`,
+        '      "c:d": ["e"]',
+        '    }',
+        '  }',
+        '  list: [',
+        '    { "qwen3:32b": true }',
+        '  ]',
+      ].join('\n'),
+    )
+  })
+})
+
 describe('Builder mutations of blocks whose headers contain DSL strings', () => {
   it('updates and deletes a signal whose name needs quotes', () => {
     const source =
