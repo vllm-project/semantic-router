@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
+from recipe_lab.rsi.docpath import parse_path
+
 API_VERSION = "rsi/v1alpha1"
 
 
@@ -39,6 +41,24 @@ def _stable_digest(payload: Mapping[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _check_lock(rule: Any) -> None:
+    """Raise ValueError for a ``never_change`` entry that could protect nothing."""
+    if not isinstance(rule, str) or not rule or rule != rule.strip():
+        raise ValueError(f"never_change path {rule!r} is not a valid path")
+    try:
+        segments = parse_path(rule[:-2] if rule.endswith(".*") else rule)
+    except ValueError as exc:
+        raise ValueError(f"never_change path {rule!r} is not valid: {exc}") from exc
+    for key, sel in segments:
+        value = sel[1] if isinstance(sel, tuple) else sel
+        if "*" in key or value == "*":
+            raise ValueError(
+                f"never_change path {rule!r}: only a trailing .* is supported"
+            )
+        if not key or "[" in key or "]" in key or value == "":
+            raise ValueError(f"never_change path {rule!r} is not valid")
+
+
 @dataclass
 class Redlines:
     never_route: list[str] = field(default_factory=list)
@@ -46,13 +66,20 @@ class Redlines:
     require_human: list[str] = field(default_factory=list)
     persist_raw_request_text: bool = False
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.never_change, (list, tuple)):
+            raise ValueError("never_change must be a list of paths")
+        self.never_change = list(self.never_change)
+        for rule in self.never_change:
+            _check_lock(rule)
+
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any] | None) -> Redlines:
         data = data or {}
         policy = data.get("data_policy") or {}
         return cls(
             never_route=list(data.get("never_route") or []),
-            never_change=list(data.get("never_change") or []),
+            never_change=data.get("never_change") or [],
             require_human=list(data.get("require_human") or []),
             persist_raw_request_text=bool(
                 policy.get("persist_raw_request_text", False)

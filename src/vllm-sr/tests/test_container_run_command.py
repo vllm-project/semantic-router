@@ -1,6 +1,7 @@
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -8,7 +9,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from cli import container_run_command  # noqa: E402
+from cli import container_run_command, container_start  # noqa: E402
 
 _DEFAULT_BRIDGE_PROBE = container_run_command._docker_default_bridge_available
 
@@ -173,24 +174,87 @@ def test_docker_default_bridge_probe(monkeypatch, result, expected):
         _DEFAULT_BRIDGE_PROBE.cache_clear()
 
 
-def test_append_nvidia_gpu_passthrough_uses_gpus_flag_for_docker(monkeypatch):
+@pytest.mark.parametrize("start_immediately", [True, False])
+@pytest.mark.parametrize(
+    ("runtimes", "expected"),
+    [
+        ('{"runc": {}, "nvidia": {}}', ["--gpus", "all", "--runtime", "nvidia"]),
+        ('{"runc": {}, "nvidia-legacy": {}}', ["--gpus", "all"]),
+        ("{}", ["--gpus", "all"]),
+    ],
+)
+def test_docker_gpu_service_command(monkeypatch, start_immediately, runtimes, expected):
     monkeypatch.delenv("VLLM_SR_NVIDIA_GPU_PASSTHROUGH", raising=False)
+    probe = Mock(return_value=subprocess.CompletedProcess([], 0, runtimes, ""))
+    monkeypatch.setattr(container_run_command.subprocess, "run", probe)
+
+    cmd = container_start._build_service_run_command(
+        runtime="docker",
+        image="router:cuda",
+        container_name="router",
+        nofile_limit=1024,
+        network_name="",
+        env_vars={},
+        mount_specs=[],
+        port_mappings=[],
+        entrypoint="/app/start-router.sh",
+        command_args=[],
+        enable_nvidia_gpu=True,
+        start_immediately=start_immediately,
+    )
+
+    assert cmd[1] == ("run" if start_immediately else "create")
+    start = cmd.index("--gpus")
+    assert cmd[start : start + len(expected)] == expected
+    assert ("--runtime" in cmd) == ("--runtime" in expected)
+    assert probe.call_args.args[0] == [
+        "docker",
+        "info",
+        "--format",
+        "{{json .Runtimes}}",
+    ]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        subprocess.CompletedProcess([], 1, "null", "permission denied"),
+        subprocess.CompletedProcess([], 0, "not JSON", ""),
+        subprocess.CompletedProcess([], 0, "null", ""),
+        OSError("docker: not found"),
+        subprocess.TimeoutExpired(["docker"], 10),
+    ],
+)
+def test_docker_runtime_probe_failure_preserves_flags_and_warns(monkeypatch, result):
+    monkeypatch.delenv("VLLM_SR_NVIDIA_GPU_PASSTHROUGH", raising=False)
+    probe = Mock(side_effect=[result])
+    warn = Mock()
+    monkeypatch.setattr(container_run_command.subprocess, "run", probe)
+    monkeypatch.setattr(container_run_command.log, "warning", warn)
     cmd = []
     container_run_command.append_nvidia_gpu_passthrough(cmd, "docker")
     assert cmd == ["--gpus", "all", "--runtime", "nvidia"]
+    warn.assert_called_once()
 
 
 def test_append_nvidia_gpu_passthrough_uses_cdi_for_podman(monkeypatch):
     monkeypatch.delenv("VLLM_SR_NVIDIA_GPU_PASSTHROUGH", raising=False)
+    probe = Mock()
+    monkeypatch.setattr(container_run_command.subprocess, "run", probe)
     cmd = []
     container_run_command.append_nvidia_gpu_passthrough(cmd, "podman")
+    probe.assert_not_called()
     assert cmd == ["--device", "nvidia.com/gpu=all"]
 
 
-def test_append_nvidia_gpu_passthrough_disabled_via_env(monkeypatch):
+@pytest.mark.parametrize("runtime", ["docker", "podman"])
+def test_append_nvidia_gpu_passthrough_disabled_via_env(monkeypatch, runtime):
     monkeypatch.setenv("VLLM_SR_NVIDIA_GPU_PASSTHROUGH", "0")
+    probe = Mock()
+    monkeypatch.setattr(container_run_command.subprocess, "run", probe)
     cmd = []
-    container_run_command.append_nvidia_gpu_passthrough(cmd, "podman")
+    container_run_command.append_nvidia_gpu_passthrough(cmd, runtime)
+    probe.assert_not_called()
     assert cmd == []
 
 

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import yaml from "js-yaml";
 import { parseChangelog, summaryOf } from "./markdown-meta.js";
+import { withFormat } from "./formats.js";
 import { contractOf, harnessOrder, supportOf } from "./support.js";
 
 export function recipesRoot() {
@@ -14,7 +15,8 @@ export function recipesRoot() {
 const GENERATED = path.resolve(process.env.RECIPES_GENERATED || path.join(process.cwd(), "src/generated"));
 
 // What recipes/tools/build.py index derives, written by scripts/prepare.mjs: the decision models'
-// runtime facts and each harness's level under the support contract.
+// runtime facts, the question types each routing recipe asks, and each harness's level under the
+// support contract.
 export const INDEX_FILE = path.resolve(process.env.RECIPES_INDEX || path.join(GENERATED, "index.json"));
 // compose.py's setup() for every recipe and style: each decision's binding and steps with the
 // style's recommended models, as the Dashboard binds them.
@@ -29,6 +31,7 @@ function generatedIndex() {
   return {
     facts: Object.fromEntries((index.decision_models || []).map((dm) => [dm.meta?.slug, dm.facts])),
     levels: Object.fromEntries((index.harnesses || []).map((h) => [h.id, h.level])),
+    asks: Object.fromEntries((index.routing || []).map((r) => [r.id, r.asks])),
   };
 }
 
@@ -100,8 +103,7 @@ function taxonomyOf(t) {
     deployments: (t.deployments || []).map((d) => ({ id: d.id, title: d.title || d.id })),
     platforms,
     hardware,
-    questionTypes: t.question_types || [],
-    modalities: t.modalities || [],
+    newModels: t.new_models || [],
     routerHarnesses: t.router_harnesses || [],
     // decision-3 -> "Decision 3.x": the taxonomy's titles, else the id in words.
     families: Object.fromEntries((t.decision_model_families || []).map((f) => [f.id, f.title || f.id])),
@@ -113,33 +115,41 @@ function wordsOf(id) {
   return String(id || "").split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
+// What a user asked last in an example, in words; a picture is left out.
+function lastTurn(messages) {
+  const content = messages.filter((m) => m.role === "user").at(-1)?.content;
+  return (Array.isArray(content) ? content.map((part) => part?.text || "").join(" ") : String(content || "")).trim();
+}
+
 // The recipe's example prompts per decision (each probe's variants, on the decision it expects),
-// and one short single-turn prompt to show in a request, a planning one first.
+// the first one's words, and one short single-turn prompt to show in a request, a planning one first.
 function examples(dir) {
   const counts = {};
+  const turns = {};
   const short = [];
   for (const probe of readYaml(path.join(dir, "probes.yaml")).decisions || []) {
     const name = probe.expected_decision || probe.id;
     counts[name] = (counts[name] || 0) + Math.max(list(probe.variants).length, 1);
     for (const v of list(probe.variants)) {
       const msgs = list(v.messages);
+      turns[name] ||= lastTurn(msgs);
       if (msgs.length === 1 && msgs[0].role === "user" && typeof msgs[0].content === "string" && msgs[0].content.length <= 140 && !v.agent) {
         short.push({ name, text: msgs[0].content });
       }
     }
   }
   const pick = short.find((s) => /^plan/.test(s.name)) || short[0];
-  return { counts, prompt: pick?.text || null };
+  return { counts, turns, prompt: pick?.text || null };
 }
 
-function routingRecipe(dir, root) {
+function routingRecipe(dir, root, asks) {
   const r = readYaml(path.join(dir, "recipe.yaml"));
   const readme = readText(path.join(dir, "README.md"));
   const packs = r.packs || {};
   const supported = packs.supported || [];
   const dm = r.decision_model || {};
   const policy = r.recipe || {};
-  const { counts: prompts, prompt } = examples(dir);
+  const { counts: prompts, turns, prompt } = examples(dir);
   return {
     id: r.id || path.basename(dir),
     // The ids this recipe had before; their pages and links redirect here.
@@ -156,11 +166,11 @@ function routingRecipe(dir, root) {
     levels: r.levels || [],
     packs: { default: packs.default || supported[0] || null, supported },
     // default: one model id, or one per platform (cpu, gpu); the CPU one is where a page opens, as
-    // `serve --recipe` starts. Every model that answers the judgment set can run the recipe.
+    // `serve --recipe` starts. Every model that answers what the recipe asks can run it.
     decisionModel: {
       default: typeof dm.default === "object" && dm.default ? dm.default.cpu || dm.default.gpu || Object.values(dm.default)[0] : dm.default || null,
       defaults: typeof dm.default === "object" && dm.default ? dm.default : null,
-      judgment: dm.judgment || null,
+      asks: asks[r.id] || [],
     },
     category: r.category || null,
     ladder: (r.ladder || []).map((s) => ({ model: s.model, effort: s.effort || null, failover: s.failover || [] })),
@@ -175,6 +185,7 @@ function routingRecipe(dir, root) {
     signals: policy.signals || {},
     prompts: Object.values(prompts).reduce((n, c) => n + c, 0),
     examplePrompt: prompt,
+    turns,
     readme,
     changelog: parseChangelog(readText(path.join(dir, "CHANGELOG.md"))),
     source: rel(root, dir),
@@ -220,22 +231,51 @@ function providerOf(r, file) {
   return { id, name, logo, logoUrl, homepage: p.homepage || null };
 }
 
-function decisionModel(file, root, generated, families) {
+// Where scripts and pages find a new model's picture; without one its card is plain.
+const COVERS = path.join(process.cwd(), "public/covers");
+
+// A model's formats, its own first: each with the id that serves it, the memory it needs and its own
+// revision, both from the runtime catalog. A platform counts as verified for a format when the runtime
+// has reference answers for it there, and a piece of hardware when a record of a run on it names the format.
+function formatsOf(r, facts, taxonomy) {
+  const classes = Object.fromEntries(taxonomy.platforms.map((p) => [p.id, p.servePlatform]));
+  return Object.entries(r.variants || {}).map(([name, v]) => {
+    const own = facts.variants?.[name] || {};
+    const answered = own.reference_device_classes || [];
+    return {
+      id: v.precision,
+      label: v.precision.toUpperCase(),
+      modelId: v.model_id || r.model?.model_id,
+      memoryGib: own.device_memory_gib || null,
+      revision: own.revision ? String(own.revision).slice(0, 12) : null,
+      platforms: Object.fromEntries(Object.entries(r.meta?.hardware || {}).map(([p, state]) => [p, state === "verified" && !answered.includes(classes[p]) ? "unverified" : state])),
+      testedOn: own.tested_on || [],
+    };
+  });
+}
+
+function decisionModel(file, root, generated, taxonomy) {
   const r = readYaml(file);
   const meta = r.meta || {};
   const model = r.model || {};
   const facts = generated[meta.slug] || {};
   const family = model.family || r.family || path.basename(path.dirname(file));
+  const slug = meta.slug || path.basename(file).replace(/\.ya?ml$/, "");
+  const formats = formatsOf(r, facts, taxonomy);
   return {
-    id: model.model_id || `vllm-sr/${meta.slug}`,
-    slug: meta.slug || path.basename(file).replace(/\.ya?ml$/, ""),
+    ...withFormat({ formats }),
+    formats,
+    slug,
+    isNew: taxonomy.newModels.includes(slug),
+    tagline: meta.tagline || null,
+    size: meta.size || null,
+    cover: fs.existsSync(path.join(COVERS, `${slug}.webp`)) ? `/covers/${slug}.webp` : null,
     provider: providerOf(r, file),
     family,
-    familyTitle: families[family] || wordsOf(family),
+    familyTitle: taxonomy.families[family] || wordsOf(family),
     title: meta.title || meta.slug,
     description: meta.description || "",
     dateUpdated: meta.date_updated ? String(meta.date_updated) : null,
-    platforms: meta.hardware || {},
     install: model.install || {},
     serving: Object.fromEntries(Object.entries(r.serving || {}).map(([platform, s]) => [platform, {
       args: s.args || [],
@@ -243,35 +283,14 @@ function decisionModel(file, root, generated, families) {
       validatedOn: s.validated_on || [],
       replicasFlag: s.replicas ? s.replicas.flag || "-dp" : null,
     }])),
-    precision: r.variants?.default?.precision || null,
     parameters: formatParameters(facts.parameters),
     parameterCount: typeof facts.parameters === "number" ? facts.parameters : null,
-    memoryGib: facts.device_memory_gib || r.variants?.default?.vram_minimum_gb || null,
     questionTypes: facts.question_types || [],
+    // What it answers on the System One API besides: no routing rule asks these.
+    apiQuestionTypes: facts.api_question_types || [],
     modalities: facts.modalities || [],
     spans: Array.isArray(facts.spans) ? facts.spans.length > 0 : typeof facts.spans === "boolean" ? facts.spans : null,
-    revision: facts.revision ? String(facts.revision).slice(0, 12) : null,
-    // The hardware the model's records name, which a verified claim needs; the records themselves
-    // aren't shown.
-    testedOn: [...new Set((r.records || []).filter((x) => x.source).flatMap((x) => list(x.hardware).map(String)))],
     source: rel(root, file),
-  };
-}
-
-function judgment(dir, root) {
-  const j = readYaml(path.join(dir, "judgment.yaml"));
-  return {
-    id: j.id || path.basename(dir),
-    title: j.title || j.id,
-    summary: j.summary || "",
-    requires: {
-      questionTypes: j.requires?.question_types || [],
-      modalities: j.requires?.modalities || [],
-      spans: !!j.requires?.spans,
-    },
-    request: j.request || {},
-    readme: readText(path.join(dir, "README.md")),
-    source: rel(root, dir),
   };
 }
 
@@ -303,6 +322,13 @@ function listedHarnesses(root, taxonomy, levels) {
     .sort(harnessOrder(taxonomy.routerHarnesses));
 }
 
+// The new models first, in the taxonomy's order, then the others by name: the order of every list of
+// models on the site, and so of their families.
+function newFirst(decisionModels, newModels) {
+  const place = (dm) => (dm.isNew ? newModels.indexOf(dm.slug) : newModels.length);
+  return [...decisionModels].sort((a, b) => place(a) - place(b));
+}
+
 // The providers of the decision models, each with how many it publishes, largest first.
 function providersOf(decisionModels) {
   const byId = new Map();
@@ -321,15 +347,14 @@ export function loadContent(root = recipesRoot()) {
   if (cached && cached.root === root) return cached;
   const generated = generatedIndex();
   const taxonomy = taxonomyOf(readYaml(path.join(root, "taxonomy.yaml")));
-  const decisionModels = yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, generated.facts, taxonomy.families));
+  const decisionModels = newFirst(yamlFiles(path.join(root, "decision-models")).map((f) => decisionModel(f, root, generated.facts, taxonomy)), taxonomy.newModels);
   cached = {
     root,
     taxonomy,
-    recipes: subdirs(path.join(root, "routing"), "recipe.yaml").map((d) => routingRecipe(d, root)),
+    recipes: subdirs(path.join(root, "routing"), "recipe.yaml").map((d) => routingRecipe(d, root, generated.asks)),
     packs: yamlFiles(path.join(root, "packs")).map((f) => pack(f, root)),
     decisionModels,
     providers: providersOf(decisionModels),
-    judgments: subdirs(path.join(root, "judgments"), "judgment.yaml").map((d) => judgment(d, root)),
     harnesses: listedHarnesses(root, taxonomy, generated.levels),
     connect: connectMatrix(),
     setups: readJson(SETUPS_FILE, {}),
@@ -341,12 +366,7 @@ export function byId(list, id) {
   return list.find((x) => x.id === id) || null;
 }
 
-// Whether a decision model answers what a judgment set asks: its question types, its
-// modalities and, when the set needs them, spans.
-export function answers(dm, judgmentSet) {
-  if (!judgmentSet) return true;
-  const req = judgmentSet.requires;
-  return req.questionTypes.every((t) => dm.questionTypes.includes(t))
-    && req.modalities.every((m) => dm.modalities.includes(m))
-    && (!req.spans || dm.spans);
+// Whether a decision model answers every question type a routing recipe asks.
+export function answers(dm, questionTypes) {
+  return questionTypes.every((t) => dm.questionTypes.includes(t));
 }

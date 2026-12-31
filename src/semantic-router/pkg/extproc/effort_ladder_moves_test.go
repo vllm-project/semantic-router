@@ -631,14 +631,15 @@ func (c *cueReader) Decide(_ context.Context, _ string, request modelservice.Req
 // quote, as the Router sends them.
 func TestThePaceRuleCountsOnlyAnExplicitAskForSpeedOrDepth(t *testing.T) {
 	router, _ := agentSessionRouter(t, paceMovesConfig(t))
-	decider := &cueReader{t: t}
+	// A first instruction holds no step to move from, so nobody asks its pace.
+	decider := &cueReader{t: t, paces: []string{""}, claims: []string{""}}
 	router.Classifier.SetDecisionDecider(decider)
 	session := &ladderSession{t: t, router: router}
 	for index, step := range []struct {
 		instruction, pace, claimedBy string
 		want                         effortStep
 	}{
-		{"Plan the cache migration.", "normal", "", effortStep{"sonnet", "medium", headers.LadderMoveFresh, 0}},
+		{"Plan the cache migration.", "", "", effortStep{"sonnet", "medium", headers.LadderMoveFresh, 0}},
 		{"Good. Now give me the Slack version: at most 120 words, keeping every fact.", "normal", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
 		{"Make it shorter, as bullet points.", "normal", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},
 		{"Now the same summary as three bullet points for the release notes.", "normal", "normal", effortStep{"sonnet", "medium", headers.LadderMoveKeep, 0}},

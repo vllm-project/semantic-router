@@ -281,7 +281,8 @@ func TestConvertProviderMetadataPreservesCachePricing(t *testing.T) {
 	pricing := converted[0].Pricing
 	assert.Equal(t, "USD", pricing.Currency)
 	assert.InDelta(t, 1.0, pricing.PromptPer1M, 1e-12)
-	assert.InDelta(t, 0.1, pricing.CachedInputPer1M, 1e-12)
+	require.NotNil(t, pricing.CachedInputPer1M)
+	assert.InDelta(t, 0.1, *pricing.CachedInputPer1M, 1e-12)
 	require.NotNil(t, pricing.CacheWritePer1M)
 	assert.InDelta(t, 1.25, *pricing.CacheWritePer1M, 1e-12)
 	assert.InDelta(t, 6.0, pricing.CompletionPer1M, 1e-12)

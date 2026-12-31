@@ -567,7 +567,7 @@ func TestShadowGroupSpendBudget(t *testing.T) {
 			}
 			router, primary := newShadowTestRouter(t, backend)
 			model := router.Config.ModelConfig[shadowTestModel]
-			model.Pricing = config.ModelPricing{Currency: "USD", PromptPer1M: 1e6, CachedInputPer1M: 5e5, CompletionPer1M: 1e6}
+			model.Pricing = config.ModelPricing{Currency: "USD", PromptPer1M: 1e6, CachedInputPer1M: extprocFloat64Ptr(5e5), CompletionPer1M: 1e6}
 			if tc.boundaryRates {
 				model.MaxOutputTokens = 80
 				model.Pricing = config.ModelPricing{Currency: "USD", CompletionPer1M: 1000}

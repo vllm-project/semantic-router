@@ -35,6 +35,9 @@ type routingMemoryRequest struct {
 	harness  string
 	trace    *sessionpolicy.Trace
 	resolved map[int]string
+	// side marks a call of the harness's own beside its agent's work, such as
+	// one for a title.
+	side bool
 	// gate is the fresh gate's reading of an instruction that starts a task,
 	// which the matched decision's gate decides on.
 	gate *sessionpolicy.GateTrace
@@ -75,7 +78,9 @@ func (r *OpenAIRouter) openRoutingMemory(ctx *RequestContext, history signalConv
 	if !ok || identity.memoryKey == "" || ctx.SessionProvenance == SessionProvenanceRequestID {
 		return
 	}
-	request := &routingMemoryRequest{key: sessionMemoKey{id: identity.memoryKey}, policy: policy, memory: &sessionpolicy.Memory{}}
+	request := &routingMemoryRequest{
+		key: sessionMemoKey{id: identity.memoryKey}, policy: policy, memory: &sessionpolicy.Memory{}, side: identity.sideClass != "",
+	}
 	started := time.Now()
 	loaded := routerreplay.MemoryLoadMiss
 	if entry, found := routerRoutingMemories.getLatest(request.key, policy.TTL, started, laterRoutingMemory); found {
@@ -167,7 +172,8 @@ func recordRoutingMemoryUsage(ctx *RequestContext, usage responseUsageMetrics, c
 	started := time.Now()
 	request.memory.Served(sessionpolicy.Usage{
 		At: started, Model: ctx.RequestModel, Effort: ctx.dispatchReasoningEffort,
-		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, OutputTokens: usage.completionTokens,
+		PromptTokens: usage.promptTokens, CachedTokens: usage.cachedPromptTokens, CacheWriteTokens: usage.cacheWriteTokens,
+		OutputTokens: usage.completionTokens,
 		CostMicroUSD: int64(cost * 1e6), FailedOver: request.failedOver,
 	})
 	ctx.timeStage(stageMemoryUpdate, started, request.store())
