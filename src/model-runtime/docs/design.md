@@ -1553,7 +1553,13 @@ for the BF16-stored Linear weights of a `bf16_resident` family) plus a 2 GiB
 activation reserve, matched to the peaks in
 [the Decision 3.0 device memory record](records/decision3-device-memory.md) and
 [the BF16-resident one](records/bf16-resident-device-memory.md);
-`--memory-budget` caps it per model. A refusal names, per device, what the
+`--memory-budget` caps it per model. A decoder that a CPU computes in FP32, but
+whose FP32 weights exceed the memory the host (or its container) has available
+or the budget, keeps its BF16-stored Linear weights in BF16 and widens each for
+its product (`accel/widened_linear.py`,
+[record](records/cpu-bf16-held-fp32.md)): the same answers bit for bit in about
+two thirds of the memory, and a little slower. Its receipt says so
+(`linear_weights`). A refusal names, per device, what the
 model needs and how much is free; on a host with a GPU the GPU's reasons come
 first and the CPU's last. A model names the device capabilities it requires per
 accelerator (`ModelSpec.requires`; a backbone architecture declares its own

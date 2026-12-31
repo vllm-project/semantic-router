@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -259,5 +261,38 @@ func BenchmarkLongConversation(b *testing.B) {
 				b.ReportMetric(milliseconds/float64(len(step.body))*1e6, "ms/MB")
 			})
 		}
+	}
+}
+
+// A test can't hold the Router to a time, but to the memory it makes for each
+// byte of a conversation: that is the same on a busy machine, and it grows by
+// some bytes whenever the conversation is read, copied or written once more. It
+// is 25 to 32, and was 130 when each level of a request was read anew and each reader
+// took the conversation out of a JSON copy of its own. The garbage collector takes
+// what is kept between requests now and then, and it is made anew, so the least of
+// some steps counts.
+func TestALongConversationIsReadAFewTimes(t *testing.T) {
+	if raceDetector {
+		t.Skip("the race detector makes its own garbage")
+	}
+	const most, steps = 40, 8
+	send := longConversationGateway(t)
+	for client := range longConversations {
+		t.Run(client, func(t *testing.T) {
+			step := growConversation(t, client, 1_000_000)
+			send(step) // fills what is kept between requests
+			made := math.Inf(1)
+			for range steps {
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				send(step)
+				runtime.ReadMemStats(&after)
+				made = min(made, float64(after.TotalAlloc-before.TotalAlloc)/float64(len(step.body)))
+			}
+			t.Logf("%.1f bytes for each byte of the conversation", made)
+			if made > most {
+				t.Fatalf("a conversation of %d bytes makes %.0f bytes of garbage for each of its own, more than %d", len(step.body), made, most)
+			}
+		})
 	}
 }

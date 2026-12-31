@@ -1001,7 +1001,7 @@ func (encoder *anthropicStreamEncoder) Finalize(reason error) ([][]byte, llmprot
 		return nil, nil, nil
 	}
 	encoder.terminal = true
-	protocolError := streamFinalizationError(reason, "stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	wire := anthropicEventWire{Type: "error", Error: &anthropicErrorWire{
 		Type: canonicalAnthropicErrorType(protocolError), Message: protocolError.Message,
 	}}

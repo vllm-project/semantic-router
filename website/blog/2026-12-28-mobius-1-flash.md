@@ -20,7 +20,8 @@ launch_actions:
 ---
 
 import { ArticleFigure, ArticleVideo } from '@site/src/components/ArticleMedia';
-import { FeatureGrid, Gallery, LaunchNumbers, LinkCards } from '@site/src/components/LaunchMedia';
+import { FeatureGrid, Gallery, LaunchNumbers, LinkCards, TrainedOnAmd } from '@site/src/components/LaunchMedia';
+import { TRAINING_LOOP } from '@site/src/data/mobiusLaunch';
 
 <ArticleFigure src="/img/blog/mobius-1-flash/social.webp" darkSrc="/img/blog/mobius-1-flash/social.webp" width={2400} height={1350} alt="MOBIUS-1 Flash, the Looped Decision Model. Thinks twice. Decides in 70 ms. Rodin's Thinker in white plaster, chin on his fist; a band of light with half a twist runs round him twice." />
 
@@ -155,6 +156,14 @@ Wherever software has to decide. Which model gets this request? May the agent ta
 
 [MOBIUS-1](https://huggingface.co/vllm-sr/mobius-1) (30B) stays the largest and strongest of the family. Flash is the one you put in front of everything.
 
+## How we trained it
+
+MOBIUS-1 Flash was trained and served on **AMD Instinct™ GPUs**, with multi-agent autoresearch.
+
+Built by the AMD SR Team, led by Andy Luo and Xunzhuo Liu.
+
+<TrainedOnAmd loop={TRAINING_LOOP} />
+
 ## Get started
 
 ```bash
@@ -187,7 +196,7 @@ Pictures, PDF, video and all six extensions go through the same call: see the [m
 ```bibtex
 @misc{mobius1flash_2026,
   title        = {{MOBIUS-1 Flash}: A Loop Transformer for Decisions},
-  author       = {{The MOBIUS Team}},
+  author       = {{The AMD SR Team}},
   year         = {2026},
   howpublished = {\url{https://huggingface.co/vllm-sr/mobius-1-flash}}
 }

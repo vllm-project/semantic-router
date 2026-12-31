@@ -15,6 +15,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
@@ -203,6 +204,18 @@ func (v *viewer) says(t *testing.T, call servedCall) string {
 		record.ReasoningMode, record.ReasoningEffort, record.ReasoningEffortSource, regexp.MustCompile(`fallback;[^,]*(, )?`).ReplaceAllString(call.header.Get("x-vsr-warnings"), ""))
 }
 
+// asIfWhole is what a model was asked, without the stream that a model that takes over or
+// is tried again is asked for where its client wants a whole answer.
+func asIfWhole(t *testing.T, body []byte) string {
+	t.Helper()
+	for _, member := range []string{"stream", "stream_options"} {
+		var err error
+		body, err = sjson.DeleteBytes(body, member)
+		require.NoError(t, err)
+	}
+	return string(body)
+}
+
 // A model gets the request that it would get as the first: what a decision wrote for
 // the one that failed is no wish of the client's. And it is reported as the first, not
 // as the one that failed.
@@ -221,9 +234,11 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 		{responsesAPI, `"reasoning":{"effort":"none"}`},
 		{chatAPI, `"safety_identifier":"someone"`}, // which no model gets, so the client reads of it whoever answers
 		{chatAPI, `"reasoning_effort":"none"`},
+		{chatAPI, `"reasoning_budget_tokens":3000`},
+		{messagesAPI, `"thinking":{"type":"enabled","budget_tokens":2048}`},
 	}
 	off := []wish{{messagesAPI, thinkingOff}, {messagesAPI, thinkingOffAndEffort}}
-	claudes := []wish{off[0], off[1], {messagesAPI, `"thinking":{"type":"enabled","budget_tokens":2048}`}, {messagesAPI, `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`}}
+	claudes := []wish{off[0], off[1], {messagesAPI, `"thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}}`}}
 	inABudget := []func(string) string{replacing(t, "{name: other, api_format: messages, reasoning: {family: claude-effort-adaptive}",
 		"{name: other, api_format: messages, reasoning: {type: reasoning_effort, parameter: effort, levels: [medium], modes: [enabled, disabled], default_mode: enabled}")}
 	aSwitch := []func(string) string{replacing(t, "{name: open,", "{name: open, reasoning: {family: qwen3.8},"), replacing(t, "provider: deepseek", "provider: vllm")}
@@ -254,14 +269,14 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 		} {
 			edits := append(slices.Clone(next.edits), replacing(t, "reasoning_effort_policy: always", "reasoning_effort_policy: "+route.policy),
 				replacing(t, "modelRefs: [", route.plugins+"modelRefs: ["), replacing(t, "{name: other,", "{name: other, capabilities: [chat, thinking_block_binding],"),
-				replacing(t, "router: {", "router: {headers: {debug: any}, "))
+				replacing(t, "router: {allow_lossy_translation: [", "router: {headers: {debug: any}, allow_lossy_translation: [reasoning_budget_tokens, "))
 			traced := []routing.HeaderField{{Name: headers.VSRDebug, Value: "true"}}
 			type answer struct{ asked, says string }
 			want, first := map[wish]answer{}, newViewer(t, "{model: "+next.ref+"}", edits...)
 			first.headers = traced
 			for _, wish := range slices.Concat(anyone, next.more) {
 				asked, _, call := first.ask(t, wish.client, wish.asks, false)
-				want[wish] = answer{string(asked.Body), first.says(t, call)}
+				want[wish] = answer{asIfWhole(t, asked.Body), first.says(t, call)}
 				require.NotRegexp(t, `"" by "\w`, want[wish].says) // an effort that isn't there comes from nobody
 			}
 			for _, failed := range []string{"claude" + thinksNot, "claude" + thinksMuch, "gpt" + thinksNot, "gpt" + thinksMuch, "plain"} {
@@ -284,12 +299,9 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 						v.tooLong(name)
 					}
 					for _, wish := range slices.Concat(anyone, next.more) {
-						if name == "gpt" && strings.Contains(wish.asks, "budget") {
-							continue // The first model can't take it, so the request goes nowhere.
-						}
 						t.Run(fmt.Sprintf("%s %s, %s {%s}, %s, %s %s", route.policy, route.plugins, wish.client, wish.asks, next.ref, failed, way), func(t *testing.T) {
 							asked, _, call := v.ask(t, wish.client, wish.asks, false)
-							require.JSONEq(t, want[wish].asked, string(asked.Body))
+							require.JSONEq(t, want[wish].asked, asIfWhole(t, asked.Body))
 							require.Equal(t, want[wish].says, v.says(t, call))
 						})
 					}
@@ -381,7 +393,7 @@ func TestAModelIsAskedAgainLikeTheFirst(t *testing.T) {
 						require.Equal(t, 1, routerRoutingMemories.order.Len())
 						memory, err := sessionpolicy.Decode([]byte(routerRoutingMemories.order.Front().Value.(*sessionMemoEntry).value))
 						require.NoError(t, err)
-						return string(got.Body), fmt.Sprintf("%s, remembered %q %q", v.says(t, call), memory.Current.Model, memory.Current.Effort)
+						return asIfWhole(t, got.Body), fmt.Sprintf("%s, remembered %q %q", v.says(t, call), memory.Current.Model, memory.Current.Effort)
 					}
 					want, wantSays := ask(first)
 					got, says := ask(v)
