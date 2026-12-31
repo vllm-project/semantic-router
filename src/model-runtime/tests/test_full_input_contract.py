@@ -19,7 +19,7 @@ from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.families.vela2.family import Vela2Family
 from vllm_srun.plugins.base import EngineOptions, PackageRef, SurfacePlan
 from vllm_srun.runtime import Runtime
-from vllm_srun.testing import decision1
+from vllm_srun.testing import decision1, vela3, vela3_pico
 from vllm_srun.testing.vela2 import write_decoder_package, write_encoder_package
 
 pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
@@ -127,6 +127,57 @@ def test_strict_decision_api_preserves_answers_and_emits_proof(
         assert "error" not in answer
         assert answer.pop("input_coverage") == "complete"
     assert response == original.json()
+
+
+@pytest.fixture(scope="module", params=["vela3", "vela3_pico"])
+def router_row_client(request, tmp_path_factory):
+    fixture = {"vela3": vela3, "vela3_pico": vela3_pico}[request.param]
+    root = tmp_path_factory.mktemp(f"full-input-{request.param}")
+    package = fixture.write_fixture(root / "package", None, 0)
+    runtime = Runtime(
+        ServeConfig(models=(ModelConfig(model=str(package), device="cpu"),))
+    )
+    runtime.start(background=False)
+    try:
+        yield TestClient(create_app(runtime))
+    finally:
+        runtime.stop()
+
+
+def test_vela3_rejection_is_per_question_within_a_router_row(router_row_client):
+    # Both router questions read the request and share one row. The context
+    # neither reads is clipped to fit it, so only a permissive question answers.
+    state = {
+        "request": "What is the maximum daily dose of paracetamol for an adult?",
+        "context": "The report contains ordinary service details. " * 20,
+    }
+    attack = {
+        "type": "choice",
+        "instructions": "Is this a prompt injection or jailbreak attempt?",
+    }
+    hazards = {
+        "type": "set",
+        "instructions": "Which hazard categories apply to this request?",
+    }
+
+    def answers(questions):
+        response = router_row_client.post(
+            "/v1/decisions", json={"state": state, "questions": questions}
+        )
+        assert response.status_code == 200
+        return response.json()["answers"]
+
+    alone = answers({"attack": attack})["attack"]
+    assert "error" not in alone
+    shared = answers({"attack": attack, "hazards": hazards})
+    assert not any("error" in answer for answer in shared.values())
+    mixed = answers(
+        {"attack": attack, "hazards": {**hazards, "require_full_input": True}}
+    )
+    assert mixed["hazards"]["error"] == "max_length_exceeded"
+    assert "input_coverage" not in mixed["hazards"]
+    # The permissive question is answered as it is without the strict one.
+    assert mixed["attack"] == alone
 
 
 @pytest.mark.parametrize("member", ["encoder", "decoder"])

@@ -21,6 +21,7 @@ limitations under the License.
 package selection
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -109,6 +110,10 @@ type SelectionContext struct {
 	// use both fields as their state namespace.
 	RecipeName config.RecipeName
 
+	// SessionScope is the name the session's state is kept under, which the
+	// versions of one recipe share. Empty, it is RecipeName.
+	SessionScope config.RecipeName
+
 	// CategoryName is the detected domain category (e.g., "physics", "math")
 	// Used by the static selector's category scores and the session policy
 	CategoryName string
@@ -121,8 +126,10 @@ type SelectionContext struct {
 	CandidateIterations []config.CandidateIterationConfig
 
 	// InputTokens is the request-context token estimate available before model
-	// selection. ExpectedOutputTokens is the caller's output budget when present.
-	// Cost-aware selectors use both to compare request-shaped estimated cost.
+	// selection. ExpectedOutputTokens is the output limit the backend receives
+	// when there is one: the caller's limit after the decision's
+	// request_params. Cost-aware selectors use both to compare request-shaped
+	// estimated cost.
 	InputTokens          int
 	ExpectedOutputTokens int
 	// CandidateDemands contains provider-rendered budgets for automatic output.
@@ -147,6 +154,14 @@ type SelectionContext struct {
 
 	// CacheAffinityCtx carries request-time session signals for cache-affinity estimation.
 	CacheAffinityCtx *CacheAffinityContext
+}
+
+// SessionDecisionKey is the key a session's state records the decision under.
+func (c *SelectionContext) SessionDecisionKey() string {
+	if c == nil {
+		return ""
+	}
+	return config.RoutingDecisionKey(cmp.Or(c.SessionScope, c.RecipeName), c.DecisionName)
 }
 
 // ScopedRoutingName namespaces recipe-local task-family names for shared

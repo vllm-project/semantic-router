@@ -79,3 +79,43 @@ func TestRequestsKeepTheVersionTheyStartedOn(t *testing.T) {
 		t.Fatalf("session version = %d, want %d", got, first.Version())
 	}
 }
+
+func TestResponsesNameTheServingConfigTag(t *testing.T) {
+	mutation := buildResponseHeaderMutation(&RequestContext{ConfigVersion: 7, ConfigTag: "cfg-7"})
+	if got, ok := headerValue(mutation.GetSetHeaders(), headers.VSRConfigTag); !ok || got != "cfg-7" {
+		t.Fatalf("%s = %q, %v", headers.VSRConfigTag, got, ok)
+	}
+	unset := buildResponseHeaderMutation(&RequestContext{ConfigVersion: 7})
+	if _, ok := headerValue(unset.GetSetHeaders(), headers.VSRConfigTag); ok {
+		t.Fatal("a document without a tag named one")
+	}
+	response := &ext_proc.ProcessingResponse{Response: &ext_proc.ProcessingResponse_ImmediateResponse{
+		ImmediateResponse: &ext_proc.ImmediateResponse{Status: &typev3.HttpStatus{Code: typev3.StatusCode_Forbidden}},
+	}}
+	appendConfigVersionToImmediateResponse(response, &RequestContext{ConfigVersion: 3, ConfigTag: "cfg-3"})
+	if got, ok := headerValue(response.GetImmediateResponse().GetHeaders().GetSetHeaders(), headers.VSRConfigTag); !ok || got != "cfg-3" {
+		t.Fatalf("%s = %q, %v", headers.VSRConfigTag, got, ok)
+	}
+}
+
+// A session reads the tag of the generation that opened it.
+func TestSessionsCarryTheServingTag(t *testing.T) {
+	cfg := &config.RouterConfig{Tag: "cfg-9"}
+	manager := configsnapshot.NewManager(configsnapshot.Options{})
+	snapshot, err := manager.Install(context.Background(), configsnapshot.Update{
+		Origin: configsnapshot.Origin{Source: configsnapshot.SourceStartup}, Config: cfg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewRouterServiceForSnapshot(&OpenAIRouter{Config: cfg, resources: newResourceScope()}, snapshot)
+	t.Cleanup(func() { _ = service.Close() })
+	session, err := service.Open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(nil)
+	if got := session.(*routingSession).ctx.ConfigTag; got != "cfg-9" {
+		t.Fatalf("session tag = %q, want cfg-9", got)
+	}
+}

@@ -63,10 +63,12 @@ can increase the elapsed time of an individual worker.
   images under the commit SHA, `latest`, the development CLI, and the
   `0.0.0-latest` chart when the push changed it. A push does not run the full
   CPU inventory; the reviewed PR qualified the change and the nightly run
-  qualifies main. A newer push cancels an older push's run while it is queued
-  or qualifying (group `main-push`), so a burst of merges publishes only the
-  newest; its plan compares with the last commit whose CI Gate finished
-  (`main_push_base.py`), so the cancelled commits' changes are still checked.
+  qualifies main. A push's run that started qualifying finishes and publishes
+  (group `main-push`): a newer push waits behind it, and the newest waiting push
+  replaces an older waiting one, so a burst of merges publishes the run in
+  progress and the newest; its plan compares with the last commit whose CI Gate
+  finished (`main_push_base.py`), so the replaced commits' changes are still
+  checked.
   Publication jobs queue in groups of their own and are never cancelled once
   started. The `latest` job moves the tag once the complete set exists, one run at
   a time, and skips an image whose `latest` already holds a newer main
@@ -174,7 +176,7 @@ teardown failure stops the remaining profiles in that worker instead of reusing
 an untrusted cluster. Ordinary independent failures still preserve successful
 sibling evidence. This shares setup, not a live cluster across profiles.
 
-Recipe grouping uses three balanced standalone shards and 16 built-in
+Recipe grouping uses three balanced standalone shards and 8 built-in
 `mom-v1` probe shards. Current standalone variant weights are 129, 91, and 103;
 the built-in recipe has 366 probes, split by estimated read cost. Inventory and result aggregation remain separate jobs.
 The report adapter reconstructs the same source-aware matrix and rejects a
@@ -226,7 +228,7 @@ or complete nightly/explicit publication qualification.
 
 | Workflow | Jobs | Actual value | Decision and execution time |
 | --- | --- | --- | --- |
-| [build-artifacts.yml](../../../.github/workflows/build-artifacts.yml) | `image` matrix, `published` | Builds/seals OCI candidates once, or acquires the qualified provider fixture by digest. Artifacts carry source and build identity. | Retain the producer boundary. Gate expensive affected PR images on approval and stop routine Main image publication. Keep per-image build caches and exact artifact handoff; cache hits are not qualification evidence. |
+| [build-artifacts.yml](../../../.github/workflows/build-artifacts.yml) | `image` matrix, `published` | Builds/seals OCI candidates once, or acquires the qualified provider fixture by digest. Artifacts carry source and build identity. | Retain the producer boundary. Gate expensive affected PR images on approval and stop routine Main image publication. Keep the exact artifact handoff. Build without a layer cache: in 58 sampled Main and Nightly builds (2026-11-13) the Actions cache never made a build faster, while its export took 20 to 74 minutes of each ROCm build and up to 37 minutes of each CUDA build. |
 | [docker-publish.yml](../../../.github/workflows/docker-publish.yml) | `publish` matrix | Promotes the already-built OCI candidate with `skopeo`; checks published Dashboard images outside release mode. | Retain only as a gated publisher for Main publication, nightly, and release. This is already promotion without rebuilding, so deleting it would not remove a second compilation. |
 | [helm-publish.yml](../../../.github/workflows/helm-publish.yml) | `package`, `publish` | Versions/packages/renders a chart and promotes an existing package when supplied. | Retain publication/build-only modes. A validated Helm package and deployed Kubernetes behavior answer different questions. |
 | [pypi-publish.yml](../../../.github/workflows/pypi-publish.yml) | `build`, `testpypi`, `pypi` | Builds when needed, verifies promoted distribution identity, and publishes to the selected package channel. | Retain explicit TestPyPI dispatch, gated development publication, and tag release publication. Reuse the qualified wheel/sdist; do not create a second unchecked development build. |
@@ -251,6 +253,7 @@ untrusted PR test execution, even when they are small.
 | [community.yml](../../../.github/workflows/community.yml) | `title-format`, `linked-issue`, `issue-lifecycle`, `issue-kind`, `issue-acceptance`, `issue-manager` | Admission/title checks, linked accepted issue validation, and issue lifecycle/commands with different write needs. | Retain event-driven operations. Combining every branch into one privileged job would obscure permission and event boundaries for little measured runtime benefit. |
 | [community-labels.yml](../../../.github/workflows/community-labels.yml) | `pull-request-state`, `pull-request-sweep`, `issue-sweep` | Trusted post-check PR reconciliation and hourly repair of labels missed by events. | Retain current event/hourly behavior in this change. Measure API/runtime cost before reducing the repair frequency; these jobs are not redundant product tests. |
 | [netlify-preview.yml](../../../.github/workflows/netlify-preview.yml) | `authorize`, `build`, `publish` | Authorizes `/netlify`, builds the requested commit, then publishes a preview under a separate permission boundary. | Retain explicit requested previews. A deployed preview has different value from the automatic website build; do not make it an unconditional PR job. |
+| [netlify-publish.yml](../../../.github/workflows/netlify-publish.yml) | `publish` | Builds `main` for vllm-sr.ai and recipes.vllm-sr.ai through each site's Netlify build hook, twice a day or by hand, and fails when a build fails. | Retain the schedule: Netlify bills each production deploy, and publishing on every merge made 760 of them in 25 days. |
 
 ## Operator: one reconciliation and request-path contract
 
@@ -303,3 +306,40 @@ inventory. Keep representative failed runs in that comparison. Use those
 results to decide the next reductions, especially remaining Operator behavior
 assertions, repeated tool installation, and maintenance polling; do not infer savings from fewer
 green check names alone.
+
+A pull request's core Router lane runs only the packages its change can affect.
+The merge queue's draft and a push to main stay in **shadow** mode:
+`run_core_tests.py` runs every eligible package there and records any failure the
+selection would have missed, so an unmapped input is caught before it merges.
+Both modes write `.agent-harness/core/unit/selection.json` alongside the framework
+logs, including on failure, with the mode, the selected import paths, fallback
+reasons, completion, and failing packages outside the selection, and print one
+summary line to the job log and the step summary. The lane stops at its first
+failing group, so a failed shadow run compares only the failures it reached.
+
+Enforcement followed 352 shadow runs from 2026-12-19 to 2026-12-27. The selection
+held a median of 12.5 % of the packages. 45 runs failed: 33 inside the selection,
+and 12 outside it, all on `TestMigrateEndToEnd` while main itself failed it.
+On four CPUs the lane took 351 s in full, and 173 s, 188 s, 206 s and 254 s with 9,
+13, 22 and 65 packages selected.
+
+The stdlib selector uses `go list -json ./...` production, test and external-test
+imports to close changed packages over reverse dependencies. Explicit input
+mappings cover config, website docs/catalog, agent skill examples, deployment
+manifests and runtime schemas; `testdata` selects its owner plus explicitly
+mapped cross-package readers (protocolcodec/parity/config fixtures).
+Source-scanning contracts in headers/extproc also run for production Go changes.
+Unmapped paths, deleted packages, shared test helpers, any go.mod/go.sum change,
+and unavailable/incomplete graphs or change history select everything.
+
+Supply `CORE_TEST_CHANGED_FILES` as a JSON array of repository-relative paths,
+or `CORE_TEST_BASE` as a Git comparison base (both rename sides are included).
+Otherwise a pull request compares its merge commit with the first parent, which
+the Router Contracts checkout fetches at depth 2, and a push compares `before`
+with HEAD; missing history safely falls back to all packages. A change to
+`core_test_profiles.json` also selects everything, since it moves tests in or
+out of the lane. `CORE_TEST_SELECTION_ENFORCE=1`, which `test-and-build.yml` sets
+on pull requests, filters module discovery, ordinary units, race contracts and
+Ginkgo suites. External repository Go tool tests still run in full. If a shadow
+run of the queue or of main names a failure outside the selection that main did
+not already have, map the input it read before relying on the selection again.

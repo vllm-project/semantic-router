@@ -4,6 +4,11 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findUnresolvedIdentities } from './lib/identity-audit.mjs'
 import { assertGeneratedSource, generatedSourceDigest, withGeneratedSource } from './lib/generated-source.mjs'
+import {
+  buildReleaseRangeDefinitions,
+  selectNewContributorWindow,
+  selectRangeReleases,
+} from './lib/release-ranges.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..', '..')
@@ -12,6 +17,7 @@ const sourceDigest = generatedSourceDigest(repoRoot, [
   'website/scripts/generate-contributor-rank.mjs',
   'website/scripts/lib/generated-source.mjs',
   'website/scripts/lib/identity-audit.mjs',
+  'website/scripts/lib/release-ranges.mjs',
 ])
 const regenerateCommand = 'npm run contributors:rank'
 const args = process.argv.slice(2)
@@ -26,11 +32,6 @@ if (args.includes('--check-source')) {
 }
 
 const githubRepo = 'vllm-project/semantic-router'
-const releaseTags = {
-  v01: 'v0.1.0',
-  v02: 'v0.2.0',
-  v03: 'v0.3.0',
-}
 const reviewStates = new Set(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED'])
 const GH_MAX_ATTEMPTS = Number(process.env.GH_API_MAX_ATTEMPTS || 6)
 const GH_RETRY_BASE_MS = Number(process.env.GH_API_RETRY_BASE_MS || 2000)
@@ -387,17 +388,14 @@ try {
   ensureGitHubAuth()
   const generatedAt = formatLocalDate(new Date())
   const allRows = readContributorRows(null)
-  const releaseTimeline = readReleaseTimeline()
+  const releases = readRangeReleases()
 
-  if (!releaseTimeline) {
+  if (releases.length === 0) {
     throw new Error('Release metadata is unavailable for contributor rank release windows.')
   }
 
-  const releaseWindow = {
-    baseRelease: releaseTimeline.v02,
-    targetRelease: releaseTimeline.v03,
-  }
-  const rangeDefinitions = buildReleaseRangeDefinitions(releaseTimeline, generatedAt)
+  const releaseWindow = selectNewContributorWindow(releases)
+  const rangeDefinitions = buildReleaseRangeDefinitions(releases, generatedAt)
   const pullRequests = fetchMergedPullRequests()
 
   const newContributorsSinceRelease = buildNewContributorsSinceRelease(releaseWindow, allRows, pullRequests)
@@ -407,7 +405,7 @@ try {
 
   mkdirSync(dirname(outputPath), { recursive: true })
   writeFileSync(outputPath, withGeneratedSource(
-    renderTypeScript(generatedAt, snapshots, newContributorsSinceRelease),
+    renderTypeScript(generatedAt, rangeDefinitions, snapshots, newContributorsSinceRelease),
     sourceDigest,
   ))
 }
@@ -419,56 +417,6 @@ catch (error) {
   }
 
   throw error
-}
-
-function buildReleaseRangeDefinitions(releaseTimeline, generatedAt) {
-  return [
-    {
-      id: 'v03ToNow',
-      label: 'v0.3 → Now',
-      startTagName: releaseTimeline.v03.tagName,
-      endTagName: null,
-      startDate: releaseTimeline.v03.publishedAt.slice(0, 10),
-      endDate: generatedAt,
-      description: 'Current non-merge commit activity after v0.3.0.',
-    },
-    {
-      id: 'v02ToV03',
-      label: 'v0.2 → v0.3',
-      startTagName: releaseTimeline.v02.tagName,
-      endTagName: releaseTimeline.v03.tagName,
-      startDate: releaseTimeline.v02.publishedAt.slice(0, 10),
-      endDate: releaseTimeline.v03.publishedAt.slice(0, 10),
-      description: 'Non-merge commit activity between v0.2.0 and v0.3.0.',
-    },
-    {
-      id: 'v01ToV02',
-      label: 'v0.1 → v0.2',
-      startTagName: releaseTimeline.v01.tagName,
-      endTagName: releaseTimeline.v02.tagName,
-      startDate: releaseTimeline.v01.publishedAt.slice(0, 10),
-      endDate: releaseTimeline.v02.publishedAt.slice(0, 10),
-      description: 'Non-merge commit activity between v0.1.0 and v0.2.0.',
-    },
-    {
-      id: 'v0ToV01',
-      label: 'v0 → v0.1',
-      startTagName: null,
-      endTagName: releaseTimeline.v01.tagName,
-      startDate: null,
-      endDate: releaseTimeline.v01.publishedAt.slice(0, 10),
-      description: 'Initial non-merge commit activity through v0.1.0.',
-    },
-    {
-      id: 'all',
-      label: 'All time',
-      startTagName: null,
-      endTagName: null,
-      startDate: null,
-      endDate: generatedAt,
-      description: 'Full repository non-merge commit history.',
-    },
-  ]
 }
 
 function buildSnapshot(range, generatedAt, allRows, pullRequests) {
@@ -493,7 +441,10 @@ function buildSnapshot(range, generatedAt, allRows, pullRequests) {
 
   return {
     id: range.id,
+    kind: range.kind,
     label: range.label,
+    startRelease: range.startRelease,
+    endRelease: range.endRelease,
     generatedAt,
     startDate: range.startDate,
     endDate: range.endDate,
@@ -894,83 +845,36 @@ function readContributorRows(startDate) {
   }
 }
 
-function readReleaseTimeline() {
-  const releaseByTag = readGitHubReleaseMap()
-  const v01 = releaseByTag.get(releaseTags.v01) ?? readLocalReleaseTagIfAvailable(releaseTags.v01)
-  const v02 = releaseByTag.get(releaseTags.v02) ?? readLocalReleaseTagIfAvailable(releaseTags.v02)
-  const v03 = releaseByTag.get(releaseTags.v03) ?? readLocalReleaseTagIfAvailable(releaseTags.v03)
-
-  if (!v01 || !v02 || !v03) {
-    return null
-  }
-
-  return { v01, v02, v03 }
+function readRangeReleases() {
+  return selectRangeReleases(readGitHubReleases())
 }
 
-function readGitHubReleaseMap() {
+function readGitHubReleases() {
   try {
-    const output = runGh(['api', `repos/${githubRepo}/releases`], {
-      maxBuffer: 1024 * 1024 * 4,
-    })
+    const output = runGh([
+      'api',
+      '--paginate',
+      `repos/${githubRepo}/releases?per_page=100`,
+      '--jq',
+      '.[] | {tag_name, name, published_at, draft, prerelease}',
+    ])
 
-    const releases = uniqueReleasesByTag(JSON.parse(output)
-      .filter(candidate => !candidate.draft)
-      .sort((left, right) => String(right.published_at).localeCompare(String(left.published_at))))
-
-    return new Map(releases
-      .filter(release => release?.tag_name && release?.published_at)
-      .map(release => [release.tag_name, {
+    return output
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line))
+      .map(release => ({
         tagName: release.tag_name,
-        name: release.name ?? release.tag_name,
+        name: release.name,
         publishedAt: release.published_at,
-      }]))
+        draft: release.draft,
+        prerelease: release.prerelease,
+      }))
   }
   catch (error) {
-    console.warn(`Falling back to local git release tag data: ${error.message}`)
+    console.warn(`Unable to read GitHub releases: ${error.message}`)
 
-    return new Map()
-  }
-}
-
-function readLocalReleaseTagIfAvailable(tagName) {
-  try {
-    return readLocalReleaseTag(tagName)
-  }
-  catch (error) {
-    console.warn(`Unable to read local release tag ${tagName}: ${error.message}`)
-
-    return null
-  }
-}
-
-function uniqueReleasesByTag(releases) {
-  const seen = new Set()
-  const unique = []
-
-  for (const release of releases) {
-    const tagName = release?.tag_name
-    if (!tagName || seen.has(tagName)) {
-      continue
-    }
-
-    seen.add(tagName)
-    unique.push(release)
-  }
-
-  return unique
-}
-
-function readLocalReleaseTag(tagName) {
-  const publishedAt = execFileSync('git', ['log', '-1', '--format=%aI', tagName], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim()
-
-  return {
-    tagName,
-    name: tagName,
-    publishedAt,
+    return []
   }
 }
 
@@ -1371,12 +1275,16 @@ function formatLocalDate(date) {
   return `${year}-${month}-${day}`
 }
 
-function renderTypeScript(generatedAt, snapshots, newContributorsSinceRelease) {
+function renderTypeScript(generatedAt, rangeDefinitions, snapshots, newContributorsSinceRelease) {
+  const rangeIds = rangeDefinitions.map(range => range.id)
+
   return `/* eslint-disable */
 // This file is generated by \`npm run contributors:rank\`.
 // Source: GitHub commits API with local git fallback, plus merged PR reviews.
 
-export type ContributorRankRange = 'v03ToNow' | 'v02ToV03' | 'v01ToV02' | 'v0ToV01' | 'all'
+export type ContributorRankRange = ${rangeIds.map(id => `'${id}'`).join(' | ')}
+
+export type ContributorRankRangeKind = 'sinceRelease' | 'betweenReleases' | 'projectStart' | 'all'
 
 export interface ContributorRankEntry {
   rank: number
@@ -1396,7 +1304,10 @@ export interface ContributorRankEntry {
 
 export interface ContributorRankSnapshot {
   id: ContributorRankRange
+  kind: ContributorRankRangeKind
   label: string
+  startRelease: string | null
+  endRelease: string | null
   generatedAt: string
   startDate: string | null
   endDate: string
@@ -1422,6 +1333,8 @@ export interface NewContributorsSinceReleaseSnapshot {
 }
 
 export const contributorRankGeneratedAt = '${generatedAt}'
+
+export const contributorRankRanges = ${JSON.stringify(rangeIds)} as const satisfies readonly ContributorRankRange[]
 
 export const newContributorsSinceRelease = ${JSON.stringify(newContributorsSinceRelease, null, 2)} satisfies NewContributorsSinceReleaseSnapshot
 

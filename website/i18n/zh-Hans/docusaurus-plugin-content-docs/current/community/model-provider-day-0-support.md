@@ -10,7 +10,7 @@ translation:
 
 # 模型与提供商 Day-0 支持
 
-内置支持是一份经过校验的资源图，而不是把名字加进几份互不相干的清单。`config/catalog/` 下的仓库目录会生成运行时注册表、内置发行、控制面板模型库和添加模型卡片，以及公开的[模型页](/models)。
+内置支持是一份经过校验的资源图，而不是把名字加进几份互不相干的清单。`config/catalog/` 下的仓库目录会生成运行时注册表、内置发行、控制面板模型库和 Connect model 中的提供商卡片，以及公开的[模型页](/models)。
 
 ## 选择最小改动
 
@@ -27,7 +27,7 @@ translation:
 
 内置物理目录按主流模型创建方精选，而不是按全球模型数量排名。对已有创建方，Day-0 贡献通常把目录补到或轮换到大约最近三代或有代表性的产品线。加入新创建方会改变 `manifest.yaml.inventory.physical` 中的已审基线；应说明该公司为何属于主流集合，以及哪些当前产品线构成有用的运维面。生成器强制创建方成员资格和最低深度，人工评审决定时效和相关性。
 
-提供商支持是独立的。新的 Provider ID 可以没有任何内置模型映射，但对添加模型里的手写自定义模型仍然有价值。不要为了让提供商卡片看起来“有货”而加一张冷门 Model Card。
+提供商支持是独立的。新的 Provider ID 可以没有任何内置模型映射，但对 Connect model 里的手写自定义模型仍然有价值。不要为了让提供商卡片看起来“有货”而加一张冷门 Model Card。
 
 ## 添加模型
 
@@ -162,16 +162,19 @@ providers:
           auth: {api_key_env: PROVIDER_API_KEY}
 ```
 
-内置卡片不需要 `providers.models`。有意覆盖时，用规范目录身份作为卡片名：
+内置卡片不需要 `providers.models`。有意覆盖时，把事实写在带有 `catalog` 的条目上：
 
 ```yaml
 recipes:
   - name: default
 providers:
   models:
-    - name: organization/model
+    - name: production
+      catalog: organization/model
       tags: [production, approved]
 ```
+
+其余事实仍来自内置卡片。该卡片的所有别名共用这次覆盖，因此只能由其中一个别名声明事实。
 
 `api_format` 只选择上游线契约；绝不要用它从当前注册表内容推断 Provider。Router 自有 listener 后面的物理模型必须有显式 `backend_refs[].provider`，这样将来新增 Provider 不会改变已有 YAML 的含义。
 

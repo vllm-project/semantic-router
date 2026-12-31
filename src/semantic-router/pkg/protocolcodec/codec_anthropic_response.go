@@ -1,7 +1,6 @@
 package protocolcodec
 
 import (
-	"bytes"
 	"encoding/json"
 	"reflect"
 
@@ -36,6 +35,8 @@ type anthropicUsageWire struct {
 	ServiceTier              string                           `json:"service_tier"`
 	Speed                    string                           `json:"speed,omitempty"`
 	Iterations               []json.RawMessage                `json:"iterations,omitempty"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type anthropicCacheCreationUsageWire struct {
@@ -75,18 +76,17 @@ func (AnthropicMessagesCodec) DecodeResponse(body []byte, policy llmprotocol.Pol
 	unknownFields = append(unknownFields, anthropicContentUnknownFields(wire.Content, policy)...)
 	var diagnostics llmprotocol.Diagnostics
 	appendUnknownFieldDiagnostics(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, unknownFields)
-	stopSequenceDiagnostics, err := anthropicStopSequenceDiagnostics(body, "", policy)
-	if err != nil {
-		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
-	}
-	diagnostics = appendDiagnostics(diagnostics, stopSequenceDiagnostics, policy.Limits.Diagnostics)
 	diagnostics = appendDiagnostics(diagnostics, anthropicResponseMetadataDiagnostics(wire, policy), policy.Limits.Diagnostics)
 	response, err := decodeAnthropicResponseResource(wire, policy)
 	if err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
 	}
-	appendAnthropicResponseUsage(&response, wire.Usage, policy, &diagnostics)
-	return response, responseEnvelope(llmprotocol.AnthropicMessagesV1, body, response.Generation, response.SourceStopReason, policy), diagnostics, nil
+	if wire.Usage != nil {
+		response.Usage = decodeAnthropicUsage(*wire.Usage)
+	}
+	envelope := responseEnvelope(llmprotocol.AnthropicMessagesV1, body, response.Generation, response.SourceStopReason, policy)
+	envelope.UndeclaredMembers = len(unknownFields) > 0
+	return response, envelope, diagnostics, nil
 }
 
 // anthropicContentUnknownFields reports the members of reply content blocks
@@ -102,6 +102,9 @@ func anthropicContentUnknownFields(raw json.RawMessage, policy llmprotocol.Polic
 	}
 	dropped := make(map[string]struct{})
 	for _, block := range blocks {
+		if typeName, _ := anthropicContentDiscriminator(block); isAnthropicServerToolBlock(typeName) {
+			continue // A server tool block reaches its client as written.
+		}
 		_, fields := stripUnknownUpstreamFields(block, reflect.TypeOf(anthropicContentWire{}))
 		addUnknownFieldPaths(dropped, "content[]", fields)
 	}
@@ -110,25 +113,23 @@ func anthropicContentUnknownFields(raw json.RawMessage, policy llmprotocol.Polic
 
 func anthropicResponseMetadataDiagnostics(wire anthropicResponseWire, policy llmprotocol.Policy) llmprotocol.Diagnostics {
 	var diagnostics llmprotocol.Diagnostics
-	if len(wire.Container) > 0 && !bytes.Equal(bytes.TrimSpace(wire.Container), []byte("null")) {
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, "container", "container execution metadata is not model output")
-	}
-	if len(wire.StopDetails) > 0 && !bytes.Equal(bytes.TrimSpace(wire.StopDetails), []byte("null")) {
+	if carriesValue(wire.StopDetails) {
 		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, "stop_details", "structured refusal detail has no neutral representation")
 	}
-	if len(wire.Diagnostics) > 0 && !bytes.Equal(bytes.TrimSpace(wire.Diagnostics), []byte("null")) {
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, "diagnostics", "prompt-cache miss diagnostics have no neutral representation")
-	}
-	if len(wire.ContextManagement) > 0 && !bytes.Equal(bytes.TrimSpace(wire.ContextManagement), []byte("null")) {
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, "context_management", "applied context edits have no protocol-neutral representation")
-	}
+	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
+		"container": carriesValue(wire.Container), "diagnostics": carriesValue(wire.Diagnostics),
+		"context_management": carriesValue(wire.ContextManagement),
+	}, anthropicReplyMetadataReason)
 	return diagnostics
 }
 
 func decodeAnthropicResponseResource(wire anthropicResponseWire, policy llmprotocol.Policy) (llmprotocol.Response, error) {
-	response := llmprotocol.Response{Generation: 1, ID: wire.ID, Model: wire.Model, Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable}}
+	response := llmprotocol.Response{
+		Generation: 1, ID: wire.ID, Model: wire.Model, Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Reported: llmprotocol.ReportedIdentity{Model: wire.Model},
+	}
 	if wire.Error != nil {
-		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Type), Code: wire.Error.Type, Message: wire.Error.Message}
+		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Type), Code: wire.Error.Type, Message: wire.Error.Message, ProviderFramed: true}
 		response.StopReason = llmprotocol.StopError
 	}
 	contents, err := decodeAnthropicResponseContent(wire.Content, policy)
@@ -148,31 +149,14 @@ func decodeAnthropicResponseResource(wire anthropicResponseWire, policy llmproto
 	return response, nil
 }
 
-func appendAnthropicResponseUsage(
-	response *llmprotocol.Response,
-	usage *anthropicUsageWire,
-	policy llmprotocol.Policy,
-	diagnostics *llmprotocol.Diagnostics,
-) {
-	if usage == nil {
-		return
-	}
-	response.Usage = decodeAnthropicUsage(*usage, policy, diagnostics)
-	appendProviderFieldOmissions(diagnostics, policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
-		"usage.inference_geo": usage.InferenceGeo != "",
-		"usage.server_tool_use": usage.ServerToolUse.WebFetchRequests != 0 ||
-			usage.ServerToolUse.WebSearchRequests != 0,
-		"usage.service_tier": usage.ServiceTier != "",
-		"usage.speed":        usage.Speed != "",
-		"usage.iterations":   len(usage.Iterations) > 0,
-	}, anthropicUsageMetadataReason)
-}
+// anthropicReplyMetadataReason names what a Messages client can ask for: the
+// container its tools ran in, why its cache missed, which context edits were
+// applied.
+const anthropicReplyMetadataReason = "execution, cache and context-edit metadata have no protocol-neutral representation"
 
-const anthropicUsageMetadataReason = "provider usage metadata has no neutral accounting bucket"
-
-func decodeAnthropicUsage(wire anthropicUsageWire, policy llmprotocol.Policy, diagnostics *llmprotocol.Diagnostics) llmprotocol.Usage {
+func decodeAnthropicUsage(wire anthropicUsageWire) llmprotocol.Usage {
 	cacheWrite := wire.CacheCreationInputTokens
-	cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(wire.CacheCreation, cacheWrite, policy, diagnostics)
+	cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(wire.CacheCreation, cacheWrite)
 	if derivedAggregate != nil {
 		cacheWrite = *derivedAggregate
 	}
@@ -195,10 +179,12 @@ func decodeAnthropicUsage(wire anthropicUsageWire, policy llmprotocol.Policy, di
 		InputTotal:        authoritative(inputTotal),
 		OutputTotal:       authoritative(wire.OutputTokens),
 		Total:             llmprotocol.TokenCount{Value: llmprotocol.Int64(inputTotal + wire.OutputTokens), Provenance: llmprotocol.UsageDerived},
+		BilledCost:        llmprotocol.ProviderBilledCost(wire.TotalCost),
 	}
 }
 
 func (AnthropicMessagesCodec) EncodeResponse(response llmprotocol.Response, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
+	response, _ = translateSearches(response, llmprotocol.AnthropicMessagesV1)
 	if err := rejectReasoningContinuity(llmprotocol.AnthropicMessagesV1, llmprotocol.RequiredResponseCapabilities(response)); err != nil {
 		return nil, nil, err
 	}
@@ -225,9 +211,7 @@ func (AnthropicMessagesCodec) EncodeResponse(response llmprotocol.Response, enve
 			"usage", "backend response omitted usage; emitted an explicit zero-valued usage object",
 		)
 	}
-	appendAnthropicPartialCacheOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	appendAnthropicPartialOutputOmission(&diagnostics, policy, envelope.Format, response.Usage)
-	appendAnthropicTierSplitOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	if len(response.Alternatives) > 0 {
 		if err := appendLossy(&diagnostics, policy, envelope.Format, llmprotocol.AnthropicMessagesV1, "response.alternatives", "Messages has one output sequence"); err != nil {
 			return nil, diagnostics, err
@@ -237,22 +221,59 @@ func (AnthropicMessagesCodec) EncodeResponse(response llmprotocol.Response, enve
 	for _, item := range response.Output {
 		contents = append(contents, item.Content...)
 	}
+	if truncated := llmprotocol.TruncatedToolCall(response, policy.Limits.JSONDepth); truncated != nil {
+		// tool_use.input is an object, so a call the output limit cut carries
+		// the members the model completed before the cut.
+		call := *truncated
+		call.Arguments, _ = llmprotocol.TruncatedJSONObject(truncated.Arguments, policy.Limits.JSONDepth)
+		contents[len(contents)-1].ToolCall = &call
+		diagnostics = appendDiagnostics(diagnostics, llmprotocol.Diagnostics{{
+			Source: envelope.Format, Target: llmprotocol.AnthropicMessagesV1,
+			Field: "content.tool_use.input", Action: llmprotocol.DiagnosticApproximated,
+			Reason: "a tool call cut by the output limit carries the members completed before the cut",
+		}}, policy.Limits.Diagnostics)
+	}
 	contentDiagnostics, err := anthropicContentDiagnostics(contents, envelope.Format, policy)
 	diagnostics = appendDiagnostics(diagnostics, contentDiagnostics, policy.Limits.Diagnostics)
 	if err != nil {
 		return nil, diagnostics, err
 	}
-	content, err := encodeAnthropicContent(contents)
+	content, err := encodeAnthropicReplyContent(contents, envelope.Format)
 	if err != nil {
 		return nil, diagnostics, err
 	}
 	stop := encodeAnthropicStop(response.StopReason, responsesOutputHasToolCall(response.Output))
-	wire := anthropicResponseWire{ID: response.ID, Type: "message", Role: "assistant", Model: response.Model, Content: content, StopReason: &stop, Usage: encodeAnthropicUsage(response.Usage)}
+	wire := anthropicResponseWire{
+		ID:   anthropicReplyID(envelope.Format, anthropicMessageIDPrefix, response.ID),
+		Type: "message", Role: "assistant", Model: response.Model, Content: content, StopReason: &stop, Usage: encodeAnthropicUsage(response.Usage),
+	}
 	if response.StopReason == llmprotocol.StopSequence {
 		wire.StopSequence = &response.MatchedStopSequence
 	}
 	body, err := marshalWire(wire)
 	return body, diagnostics, err
+}
+
+// encodeAnthropicReplyContent renders the content of a reply from a source
+// backend as a Messages client reads it: a thinking block carries a
+// signature, empty when the backend gave none, and a tool call the identifier
+// anthropicReplyID gives it.
+func encodeAnthropicReplyContent(contents []llmprotocol.Content, source llmprotocol.WireFormat) (json.RawMessage, error) {
+	blocks := make([]anthropicContentWire, 0, len(contents))
+	for _, content := range contents {
+		block, err := encodeAnthropicContentBlock(content)
+		if err != nil {
+			return nil, err
+		}
+		switch block.Type {
+		case "thinking":
+			block.signed = true
+		case "tool_use":
+			block.ID = anthropicReplyID(source, anthropicToolUseIDPrefix, block.ID)
+		}
+		blocks = append(blocks, block)
+	}
+	return json.Marshal(blocks)
 }
 
 func encodeAnthropicUsage(usage llmprotocol.Usage) *anthropicUsageWire {
@@ -301,6 +322,7 @@ func encodeAnthropicUsage(usage llmprotocol.Usage) *anthropicUsageWire {
 		OutputTokensDetails:      anthropicOutputUsageDetailsWire{ThinkingTokens: tokenValue(usage.OutputReasoning)},
 		ServerToolUse:            anthropicServerToolUsageWire{},
 		ServiceTier:              "standard",
+		TotalCost:                llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	return wire
 }
@@ -412,6 +434,7 @@ func (AnthropicMessagesCodec) DecodeTransportError(
 		Error: &llmprotocol.ProtocolError{
 			Category: decodeProviderErrorCategory(wire.Error.Type),
 			Code:     wire.Error.Type, Message: wire.Error.Message,
+			ProviderFramed: true,
 		},
 		ProviderRequestID: wire.RequestID,
 	}, diagnostics, nil
@@ -457,21 +480,24 @@ func canonicalAnthropicErrorType(protocolError *llmprotocol.ProtocolError) strin
 	}
 }
 
+// anthropicErrorTypes are the error types Anthropic documents, each with the
+// categories it can stand for.
+var anthropicErrorTypes = map[string][]llmprotocol.ErrorCategory{
+	"invalid_request_error": {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
+	"request_too_large":     {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
+	"authentication_error":  {llmprotocol.ErrorAuthentication},
+	"billing_error":         {llmprotocol.ErrorUpstreamUnavailable},
+	"permission_error":      {llmprotocol.ErrorPermission},
+	"not_found_error":       {llmprotocol.ErrorNotFound},
+	"conflict_error":        {llmprotocol.ErrorConflict},
+	"rate_limit_error":      {llmprotocol.ErrorRateLimited},
+	"timeout_error":         {llmprotocol.ErrorUpstreamTimeout},
+	"api_error":             {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
+	"overloaded_error":      {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
+}
+
 func canonicalAnthropicErrorTypeMatchesCategory(code string, category llmprotocol.ErrorCategory) bool {
-	categories := map[string][]llmprotocol.ErrorCategory{
-		"invalid_request_error": {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
-		"request_too_large":     {llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorUnsupportedFeature},
-		"authentication_error":  {llmprotocol.ErrorAuthentication},
-		"billing_error":         {llmprotocol.ErrorUpstreamUnavailable},
-		"permission_error":      {llmprotocol.ErrorPermission},
-		"not_found_error":       {llmprotocol.ErrorNotFound},
-		"conflict_error":        {llmprotocol.ErrorConflict},
-		"rate_limit_error":      {llmprotocol.ErrorRateLimited},
-		"timeout_error":         {llmprotocol.ErrorUpstreamTimeout},
-		"api_error":             {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
-		"overloaded_error":      {llmprotocol.ErrorUpstreamUnavailable, llmprotocol.ErrorInternal},
-	}
-	for _, allowed := range categories[code] {
+	for _, allowed := range anthropicErrorTypes[code] {
 		if allowed == category {
 			return true
 		}

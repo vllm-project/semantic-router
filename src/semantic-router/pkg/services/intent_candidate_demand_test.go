@@ -39,9 +39,10 @@ func TestPreviewCandidateDemandUsesEffectiveNeutralRequest(t *testing.T) {
 	if !got.Known || got.InputTokens != demand.InputTokens || got.MaxOutputTokens == nil || *got.MaxOutputTokens != 128 || !got.ModelCapabilities.Supports(llmprotocol.CapabilityImageInput) || !got.ModelCapabilities.Supports(llmprotocol.CapabilityTools) {
 		t.Fatalf("selection demand=%+v expected=%+v", got, demand)
 	}
-	// Legacy context contains the caller's output reserve. The new demand never does.
-	if stub.input.ContextTokenCount <= got.InputTokens {
-		t.Fatalf("legacy and neutral accounting lost distinction: legacy=%d input=%d", stub.input.ContextTokenCount, got.InputTokens)
+	// Selection counts the decoded request's input as live routing does,
+	// without the caller's output reserve.
+	if want := llmprotocol.EstimateInput(&actual).Tokens; stub.input.ContextTokenCount != want {
+		t.Fatalf("selection context count=%d, live input estimate=%d", stub.input.ContextTokenCount, want)
 	}
 }
 

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"reflect"
 	"sort"
 	"strings"
 
+	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/recipe"
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
@@ -165,7 +167,7 @@ func newActivationPlan(recipeDigest string, inputs activationPlanInputs, credent
 		ManagementBefore: inputs.currentManagement,
 		ManagementAfter:  inputs.targetManagement,
 		ManagementAuth:   activationPlanManagementAuth(inputs.targetManagementConfig.Auth.Mode),
-		Effects:          []string{"publish the selected Recipe runtime config", "verify Router config identity and Envoy readiness"},
+		Effects:          []string{"publish the selected Recipe runtime config", activationVerifyEffect()},
 	}
 	configureActivationRecreation(&plan, recreate, managementBoundaryChanged)
 	return plan
@@ -205,6 +207,15 @@ func activationPlanManagementAuth(mode string) recipe.ActivationManagementAuth {
 
 // configureActivationRecreation turns a plan the running containers can't take
 // into a pending activation: the Dashboard publishes the config, and the next
+// activationVerifyEffect is the check after publishing; Envoy's readiness only
+// counts where Envoy serves the listeners.
+func activationVerifyEffect() string {
+	if managedStackRunsEnvoy() {
+		return "verify Router config identity and Envoy readiness"
+	}
+	return "verify Router config identity and listener readiness"
+}
+
 // `vllm-sr serve` creates the containers anew from it.
 func configureActivationRecreation(plan *recipe.ActivationPlan, recreate, managementBoundaryChanged bool) {
 	if !recreate {
@@ -348,4 +359,27 @@ func requireDeactivationConfirmation(request recipe.DeactivateRequest, plan reci
 
 func environmentStorageInventory() ([]string, error) {
 	return managedStorageInventory(os.Getenv(managedStorageBackends))
+}
+
+// refuseEnvironmentBindingWithoutSecrets refuses, for an authenticated caller
+// who may not read configuration secrets, the activation of a Recipe whose
+// config binds an environment reference. The Router expands the reference and
+// sends its value where the Recipe chose, so a Write-role caller could
+// otherwise exfiltrate a value they never saw, as rejectKeyReferenceRedirect
+// forbids on a Dashboard config save. A context with no authenticated caller,
+// such as an internal or test caller, is not restricted.
+func refuseEnvironmentBindingWithoutSecrets(ctx context.Context, rawConfig []byte) error {
+	ac, ok := auth.AuthFromContextValue(ctx)
+	if !ok || ac.Perms[auth.PermConfigSecretsRead] {
+		return nil
+	}
+	bound, err := recipe.HasEnvironmentBindings(rawConfig)
+	if err != nil {
+		return activationFailed("Recipe environment bindings could not be read.", err)
+	}
+	if !bound {
+		return nil
+	}
+	return recipe.NewPackageError("config_secrets_required", http.StatusForbidden,
+		"Activating a Recipe that binds an environment reference needs the config.secrets.read permission; its value is one the caller cannot see.", nil)
 }

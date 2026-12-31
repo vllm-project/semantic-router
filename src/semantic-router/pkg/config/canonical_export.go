@@ -19,11 +19,14 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 		Version:    CanonicalConfigVersion,
 		Listeners:  append([]Listener(nil), cfg.Listeners...),
 		Evaluation: cloneCanonicalEvaluation(cfg.Evaluation),
+		Tag:        cfg.Tag,
 		Providers: CanonicalProviders{
 			Defaults: CanonicalProviderDefaults{
-				DefaultModel:           cfg.DefaultModel,
-				DefaultReasoningEffort: cfg.DefaultReasoningEffort,
-				TLS:                    cloneProviderDefaultsTLS(cfg.DefaultBackendTLS),
+				DefaultModel:             cfg.DefaultModel,
+				DefaultReasoningEffort:   cfg.DefaultReasoningEffort,
+				ReasoningMinOutputTokens: cfg.ReasoningMinOutputTokens,
+				ReasoningEffortPolicy:    cfg.ReasoningEffortPolicy,
+				TLS:                      cloneProviderDefaultsTLS(cfg.DefaultBackendTLS),
 			},
 			Models: canonicalProviderModelsFromRouterConfig(cfg),
 		},
@@ -35,12 +38,33 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 
 // CanonicalStaticConfigFromRouterConfig exports the static canonical base used
 // by K8s CRD reconciliation. Dynamic routing state is expected to come from the
-// CRDs, so recipes and entrypoints are left empty.
+// CRDs, so recipes and entrypoints are left empty. The reconciler parses this
+// base again, so providers.models keeps its authored order: the data plane's
+// default route serves the first authored model that has a backend and is not a
+// System One backend.
 func CanonicalStaticConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 	canonical := CanonicalConfigFromRouterConfig(cfg)
 	canonical.Entrypoints = nil
 	canonical.Recipes = nil
+	if cfg != nil {
+		orderProviderModels(canonical.Providers.Models, cfg.ProviderModelOrder)
+	}
 	return canonical
+}
+
+// orderProviderModels sorts models into the given order. A name that stands
+// twice counts at its first place. Models the order does not name follow, as
+// they stood.
+func orderProviderModels(models []CanonicalProviderModel, order []string) {
+	rank := make(map[string]int, len(order))
+	for i, name := range order {
+		if _, ranked := rank[name]; !ranked {
+			rank[name] = i - len(order) // negative: a model the order does not name has rank 0
+		}
+	}
+	sort.SliceStable(models, func(i, j int) bool {
+		return rank[models[i].Name] < rank[models[j].Name]
+	})
 }
 
 // ModelCardsFromRouterConfig exports the facts the providers.models[] entries
@@ -77,6 +101,7 @@ func canonicalSignalsFromSignals(signals Signals) CanonicalSignals {
 		Conversation:  append([]ConversationRule(nil), signals.ConversationRules...),
 		Metadata:      append([]MetadataRule(nil), signals.MetadataRules...),
 		InputModality: append([]InputModalityRule(nil), signals.InputModalityRules...),
+		Agent:         append([]AgentRule(nil), signals.AgentRules...),
 		SystemOne:     append([]SystemOneRule(nil), signals.SystemOneRules...),
 	}
 }
@@ -113,6 +138,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			ConfigSource:      normalizedConfigSource(cfg.ConfigSource),
 			Strategy:          cfg.RoutingDefaults.Strategy,
 			ListBackendModels: cfg.ListBackendModels,
+			EntrypointsOnly:   cfg.EntrypointsOnly,
 			ClearRouteCache:   cfg.ClearRouteCache,
 			StreamedBody: CanonicalStreamedBody{
 				Enabled:    cfg.StreamedBodyMode,
@@ -124,25 +150,34 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			Learning:       cfg.RouterLearning,
 			Fallback:       cfg.RoutingDefaults.Fallback.Clone(),
 
-			AllowLossyTranslation: cfg.AllowLossyTranslation,
-			RoutingInput:          cfg.RoutingInput,
-			Headers:               cfg.Headers,
+			AllowLossyTranslation:       cfg.AllowLossyTranslation,
+			AllowRequestExtensionFields: cfg.AllowRequestExtensionFields,
+			HostedToolExecutors:         cfg.HostedToolExecutors,
+			MaxToolsPerRequest:          cfg.MaxToolsPerRequest,
+			RoutingInput:                cfg.RoutingInput,
+			Headers:                     cfg.Headers,
+			ContextWindow:               cfg.ContextWindow,
+			DrainTimeoutSeconds:         cfg.DrainTimeoutSeconds,
 		},
 		Services: CanonicalServiceGlobal{
-			API:           cfg.API,
-			ResponseAPI:   cfg.ResponseAPI,
-			Observability: cfg.Observability,
-			Authz:         cfg.Authz,
-			RateLimit:     cfg.RateLimit,
-			ManagementAPI: cfg.ManagementAPI,
-			RouterReplay:  cfg.RouterReplay,
-			StartupStatus: cfg.StartupStatus,
+			API:             cfg.API,
+			ResponseAPI:     cfg.ResponseAPI,
+			Observability:   cfg.Observability,
+			MaskingIdentity: cfg.MaskingIdentity,
+			Authz:           cfg.Authz,
+			RateLimit:       cfg.RateLimit,
+			Budgets:         cfg.Budgets,
+			ManagementAPI:   cfg.ManagementAPI,
+			RouterReplay:    cfg.RouterReplay,
+			StartupStatus:   cfg.StartupStatus,
 		},
 		Stores: CanonicalStoreGlobal{
 			ResponseCache: cfg.SemanticCache,
 			Memory:        cfg.Memory,
 			VectorStore:   cloneVectorStoreConfig(cfg.VectorStore),
 			ToolSessions:  cloneToolSessionStoreConfig(cfg.ToolSessions),
+			GuardVerdicts: cloneGuardVerdictStoreConfig(cfg.GuardVerdicts),
+			Redis:         cloneRedisConnectionConfig(cfg.SharedRedis),
 		},
 		Integrations: CanonicalIntegrationGlobal{
 			KVTransfer: cfg.KVTransfer,
@@ -157,12 +192,13 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 
 func canonicalModelCatalogFromRouterConfig(cfg *RouterConfig) CanonicalModelCatalog {
 	return CanonicalModelCatalog{
-		Deployments:     cloneModelMap(cfg.ModelDeployments),
-		Bindings:        cloneModelMap(cfg.GlobalModelBindings),
-		Embeddings:      CanonicalEmbeddingModels{Default: EmbeddingModelBinding{Deployment: cfg.EmbeddingDeployment}},
-		System:          canonicalSystemModelsFromRouterConfig(cfg),
-		Admission:       cloneAdmissionMap(cfg.ModelAdmission),
-		SignalTimeoutMs: cfg.ModelSignalTimeoutMs,
+		Deployments:      cloneModelMap(cfg.ModelDeployments),
+		Bindings:         cloneModelMap(cfg.GlobalModelBindings),
+		Embeddings:       CanonicalEmbeddingModels{Default: EmbeddingModelBinding{Deployment: cfg.EmbeddingDeployment}},
+		System:           canonicalSystemModelsFromRouterConfig(cfg),
+		Admission:        cloneAdmissionMap(cfg.ModelAdmission),
+		SignalTimeoutMs:  cfg.ModelSignalTimeoutMs,
+		OnSignalOverload: cloneSignalOverloadPolicy(cfg.ModelSignalOverload),
 	}
 }
 
@@ -253,6 +289,7 @@ func canonicalProviderModelFromRuntime(
 		Pricing:          params.Pricing,
 		Reliability:      params.Reliability,
 		ExternalModelIDs: copyStringMap(params.ExternalModelIDs),
+		Tokenizer:        params.Tokenizer,
 		BackendRefs: canonicalProviderBackendRefs(
 			name,
 			params,
@@ -264,6 +301,13 @@ func canonicalProviderModelFromRuntime(
 	if providerModelID := canonicalProviderModelID(params.ExternalModelIDs); providerModelID != "" {
 		providerModel.ProviderModelID = providerModelID
 	}
+	providerModel.UnsupportedCapabilities = append([]string(nil), params.UnsupportedCapabilities...)
+	providerModel.ReasoningHistory = params.ReasoningHistory
+	providerModel.SystemMessages = params.SystemMessages
+	providerModel.ReasoningEfforts = append([]string(nil), params.ReasoningEfforts...)
+	providerModel.SealedReasoning = append([]string(nil), params.SealedReasoning...)
+	providerModel.MaxTools = params.MaxTools
+	providerModel.PromptCache = params.PromptCache
 	if params.Catalog == "" {
 		providerModel.ModelFacts = ModelFacts{
 			ParamSize:         params.ParamSize,
@@ -307,6 +351,7 @@ func cloneCanonicalProviderModel(model *CanonicalProviderModel) *CanonicalProvid
 	clone := *model
 	clone.Reasoning = cloneCanonicalReasoning(model.Reasoning)
 	clone.ExternalModelIDs = copyStringMap(model.ExternalModelIDs)
+	clone.UnsupportedCapabilities = append([]string(nil), model.UnsupportedCapabilities...)
 	clone.BackendRefs = make([]CanonicalBackendRef, len(model.BackendRefs))
 	for index, backend := range model.BackendRefs {
 		clone.BackendRefs[index] = backend
@@ -376,8 +421,8 @@ func canonicalBackendRefFromRuntime(modelName string, endpoint VLLMEndpoint, fal
 		ChatPath:   profile.ChatPath,
 		APIKey:     endpoint.APIKey,
 	}
-	if profile.AuthHeader != "" || profile.AuthPrefixSet || profile.AuthPrefix != "" || profile.Delegated() {
-		// A delegated backend has no static key to export; the request supplies it.
+	if profile.AuthHeader != "" || profile.AuthPrefixSet || profile.AuthPrefix != "" || profile.Delegated() || profile.Caller() {
+		// A delegated or caller backend has no static key to export; the request supplies it.
 		ref.Auth = &DeploymentAuth{Credential: profile.AuthCredential, Header: profile.AuthHeader}
 		if profile.AuthPrefixSet || profile.AuthPrefix != "" {
 			prefix := profile.AuthPrefix

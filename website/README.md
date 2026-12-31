@@ -62,11 +62,19 @@ cd website && npm run serve
 
 ## Netlify deployments
 
-Production builds automatically after changes reach `main`, using Netlify's Git
-integration and the existing build command and publish directory. PR pushes do
-not request previews. A collaborator with current **write**, **maintain**, or
-**admin** access can post a new comment containing exactly `/netlify` on an open
-PR targeting `main` to build its current head commit, including fork PRs.
+The **Netlify Publish** workflow builds `main` for vllm-sr.ai and
+recipes.vllm-sr.ai twice a day, at 10:17 and 22:17 in UTC+8, and fails if a build
+fails. A merge alone publishes nothing: Netlify bills each production deploy. To
+publish at once, for a launch or an urgent fix, run the workflow by hand:
+
+```bash
+gh workflow run netlify-publish.yml -R vllm-project/semantic-router
+```
+
+PR pushes do not request previews. A collaborator with current **write**,
+**maintain**, or **admin** access can post a new comment containing exactly
+`/netlify` on an open PR targeting `main` to build its current head commit,
+including fork PRs.
 
 The **Netlify Preview** workflow builds that exact commit and uploads the static
 site as a draft. It comments the preview link on the PR, updating its one comment
@@ -86,21 +94,32 @@ does not publish the old build. Editing a comment does not trigger a build.
    this Netlify project, and the repository variable `NETLIFY_SITE_ID` with the
    project ID from Netlify. Do not put the token in the repository or PR comments.
 3. Keep the Netlify production build command and publish directory configured
-   for this website. The root `netlify.toml` adds only an ignore rule: Git-triggered
-   builds proceed only for the `production` context on `main`.
-4. Remove any required native `netlify/.../deploy-preview` check from branch
+   for this website. The ignore rule in the root `netlify.toml` skips every
+   Git-triggered build.
+4. In both Netlify projects, add a **build hook** named `scheduled-publish` for
+   `main`. The Netlify Publish workflow finds it with `NETLIFY_AUTH_TOKEN`; its
+   address stays in Netlify.
+5. Remove any required native `netlify/.../deploy-preview` check from branch
    protection. Previews are optional; do not require the comment-triggered check
    for every PR.
 
 The Netlify UI settings are necessary: they also stop automatic builds for PRs
-that do not yet contain `netlify.toml`. The ignore rule is a fallback, evaluated
-after Netlify starts build setup. The workflow must reach the default branch
-before GitHub will process `/netlify` comments.
+that do not yet contain `netlify.toml`. The ignore rule is evaluated after
+Netlify starts build setup, and does not stop a build that a hook asks for. The
+preview workflow must reach the default branch before GitHub will process
+`/netlify` comments.
 
 PR build code runs on a separate runner with a read-only GitHub token and no
 Netlify credentials. Only the trusted default-branch publisher receives the
 deploy token; it uploads static files without running PR scripts or configuration.
 These draft uploads do not trigger another Netlify build or replace production.
+
+### Edge functions
+
+Production builds bundle `website/netlify/edge-functions/`; previews upload only
+static files, so they run none. `link-previews.mjs` serves pages to HatchFeed, the
+link-card fetcher of Meta's Muse, without their `<img>` and `<source>` tags. It
+downloads every one of them for each card otherwise. The card's `og:image` stays.
 
 See Netlify's [Deploy Preview controls](https://docs.netlify.com/deploy/deploy-types/deploy-previews/#configure-deploy-previews-for-pull--merge-requests),
 [ignore command](https://docs.netlify.com/build/configure-builds/ignore-builds/),
@@ -134,6 +153,14 @@ Treat the current website redesign as the default design contract for all public
 - **Custom landing, publications, community, and white-paper routes**
 - **Theme overrides** for docs and blog shells
 - **Local docs search** in the navbar, with no external search service (see below)
+
+### Recipe discovery
+
+The navbar's **Recipes** links to [recipes.vllm-sr.ai](https://recipes.vllm-sr.ai),
+built from the routing recipes in [`recipes/`](../recipes/README.md). Update a
+recipe there rather than maintaining a second website copy.
+The website test suite checks that the page receives the original YAML and
+derives its entrypoints and model requirements from that configuration.
 
 ### Search
 

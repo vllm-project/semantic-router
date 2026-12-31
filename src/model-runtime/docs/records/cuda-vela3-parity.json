@@ -1,0 +1,201 @@
+{
+  "date": "2026-12-11",
+  "hardware": "NVIDIA H200 sm_90 143771 MiB",
+  "driver": "580.196.11",
+  "head": "71f256b25940b647a2044d4b9f7b74eb8134fa3f",
+  "device": "cuda:0",
+  "command": "python3 tools/vela3_parity.py --package DIR --device cuda:0 ARGS --output OUT.json",
+  "stack": {
+    "python": "3.12.16",
+    "torch": "2.10.0+cu128",
+    "triton": "3.6.0",
+    "fla": "0.5.2",
+    "transformers_for_package": "5.17.0"
+  },
+  "models": [
+    {
+      "id": "vela3-fast",
+      "repo": "vllm-sr/vela3-fast",
+      "revision": "7cbefd4b92b57234bd0ffb9872451e81abcdac79",
+      "kernels": {
+        "causal_conv1d": "torch-reference",
+        "chunk_gated_delta_rule": "fla",
+        "chunk_gated_delta_rule_static": "fla",
+        "geglu": "torch-reference",
+        "linear": "torch-reference",
+        "rotary_half": "torch-reference",
+        "sdpa": "torch-reference",
+        "varlen_attention": "torch-reference"
+      },
+      "runs": [
+        {
+          "run": "seed1",
+          "args": "--generate 8 --seed 1",
+          "requests": 8,
+          "questions": 35,
+          "identical": 8,
+          "differing": [],
+          "max_dp": 0.005034,
+          "bar": 0.02,
+          "runtime_s": 4.4,
+          "package_s": 3.9
+        },
+        {
+          "run": "seed2",
+          "args": "--generate 60 --seed 2",
+          "requests": 60,
+          "questions": 268,
+          "identical": 57,
+          "differing": [
+            "g2-0017",
+            "g2-0029",
+            "g2-0035"
+          ],
+          "max_dp": 0.01282,
+          "bar": 0.02,
+          "runtime_s": 36.9,
+          "package_s": 34.7
+        },
+        {
+          "run": "profile",
+          "args": "--requests docs/records/vela3-parity-profile.jsonl",
+          "requests": 5,
+          "questions": 20,
+          "identical": 5,
+          "differing": [],
+          "max_dp": 0.001012,
+          "bar": 0.02,
+          "runtime_s": 0.6,
+          "package_s": 0.5
+        }
+      ]
+    },
+    {
+      "id": "vela3.1-fast",
+      "repo": "vllm-sr/vela3.1-fast",
+      "revision": "0ed6ed301fbbf0c312f11a13ad17e3a6f8887262",
+      "kernels": {
+        "causal_conv1d": "torch-reference",
+        "chunk_gated_delta_rule": "fla",
+        "chunk_gated_delta_rule_static": "fla",
+        "geglu": "torch-reference",
+        "linear": "torch-reference",
+        "rotary_half": "torch-reference",
+        "sdpa": "torch-reference",
+        "varlen_attention": "torch-reference"
+      },
+      "runs": [
+        {
+          "run": "seed1",
+          "args": "--generate 8 --seed 1",
+          "requests": 8,
+          "questions": 35,
+          "identical": 8,
+          "differing": [],
+          "max_dp": 0.008554,
+          "bar": 0.02,
+          "runtime_s": 4.6,
+          "package_s": 4.0
+        },
+        {
+          "run": "seed2",
+          "args": "--generate 60 --seed 2",
+          "requests": 60,
+          "questions": 268,
+          "identical": 57,
+          "differing": [
+            "g2-0017",
+            "g2-0029",
+            "g2-0035"
+          ],
+          "max_dp": 0.005797,
+          "bar": 0.02,
+          "runtime_s": 38.6,
+          "package_s": 36.4
+        },
+        {
+          "run": "profile",
+          "args": "--requests docs/records/vela3-parity-profile.jsonl",
+          "requests": 5,
+          "questions": 20,
+          "identical": 5,
+          "differing": [],
+          "max_dp": 0.000862,
+          "bar": 0.02,
+          "runtime_s": 0.6,
+          "package_s": 0.5
+        }
+      ]
+    }
+  ],
+  "goldens": {
+    "vllm-sr/vela3-fast": {
+      "revision": "7cbefd4b92b57234bd0ffb9872451e81abcdac79",
+      "torch": "2.10.0+cu128",
+      "matched_before": {
+        "cpu": {
+          "checked": 8,
+          "matched": 8
+        },
+        "cpu:x86_64:avx2:bf16_emulated": {
+          "checked": 8,
+          "matched": 8
+        }
+      },
+      "matched_after": {
+        "cpu": {
+          "checked": 8,
+          "matched": 8
+        },
+        "cpu:x86_64:avx2:bf16_emulated": {
+          "checked": 8,
+          "matched": 8
+        },
+        "cuda:sm_90": {
+          "checked": 8,
+          "matched": 8
+        }
+      }
+    },
+    "vllm-sr/vela3.1-fast": {
+      "revision": "0ed6ed301fbbf0c312f11a13ad17e3a6f8887262",
+      "torch": "2.10.0+cu128",
+      "matched_before": {
+        "cpu": {
+          "checked": 8,
+          "matched": 8
+        }
+      },
+      "matched_after": {
+        "cpu": {
+          "checked": 8,
+          "matched": 8
+        },
+        "cuda:sm_90": {
+          "checked": 8,
+          "matched": 8
+        }
+      }
+    },
+    "vllm-sr/vela3-fast-vision": {
+      "revision": "1e13154c1c2137654c79c4a08b912f0085bf9fe8",
+      "torch": "2.14.1+cu130",
+      "matched_before": {
+        "cpu": {
+          "checked": 4,
+          "matched": 4
+        }
+      },
+      "matched_after": {
+        "cpu": {
+          "checked": 4,
+          "matched": 4
+        },
+        "cuda:sm_90": {
+          "checked": 4,
+          "matched": 4
+        }
+      }
+    }
+  }
+}

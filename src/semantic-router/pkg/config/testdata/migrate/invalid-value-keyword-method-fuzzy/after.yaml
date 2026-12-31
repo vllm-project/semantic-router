@@ -1,0 +1,26 @@
+# Fuzzy keyword matching is enabled by omitting method and setting fuzzy_match: true.
+version: v0.5
+providers:
+  defaults: {model: general}
+  models:
+    - name: general
+      backend_refs: [{name: local, endpoint: "127.0.0.1:8000", protocol: http, weight: 1}]
+recipes:
+  - name: default
+    signals:
+      keywords:
+        - name: fuzzy_sensitive_keywords
+          operator: OR
+          keywords: ["social security", "password"]
+          case_sensitive: false
+          fuzzy_match: true
+          fuzzy_threshold: 82
+        - name: implicit_fuzzy
+          operator: OR
+          keywords: ["secret"]
+          fuzzy_match: true
+    decisions:
+      - name: sensitive
+        priority: 100
+        rules: {type: keyword, name: fuzzy_sensitive_keywords}
+        modelRefs: [{model: general}]

@@ -16,6 +16,8 @@ RELEASE = "gw"
 ROUTER = f"{RELEASE}-semantic-router"
 LISTENER_PORT = 8899
 API_PORT = 8080
+CUSTOM_GRPC_PORT = 50061
+CUSTOM_METRICS_PORT = 9191
 CLI_LISTENER = {"name": "http-8899", "address": "0.0.0.0", "port": 8899}
 
 
@@ -121,9 +123,12 @@ def check_standalone_default(chart: str) -> None:
 def check_extproc(chart: str) -> None:
     documents = render(chart, None, "gateway.mode=extproc")
     container = router_container(documents)
-    assert container["args"] == ["-gateway=extproc", "--secure=false"], container[
-        "args"
-    ]
+    assert container["args"] == [
+        "-gateway=extproc",
+        "-port=50051",
+        "-metrics-port=9190",
+        "--secure=false",
+    ], container["args"]
     ports = {p["name"]: p["containerPort"] for p in container["ports"]}
     assert ports == {"grpc": 50051, "metrics": 9190, "classify-api": 8080}, ports
     assert probe_targets(container) == {
@@ -136,6 +141,208 @@ def check_extproc(chart: str) -> None:
         "classify-api": (8080, 8080),
     }
     assert service_ports(documents, f"{ROUTER}-headless") == {"grpc": (50051, 50051)}
+
+
+def check_extproc_target_port(chart: str) -> None:
+    # The Router binds ext_proc on -port, so a new target port must reach its
+    # command line along with the Services, container port and probes.
+    documents = render(
+        chart,
+        {"service": {"grpc": {"targetPort": CUSTOM_GRPC_PORT}}},
+        "gateway.mode=extproc",
+    )
+    container = router_container(documents)
+    assert container["args"] == [
+        "-gateway=extproc",
+        f"-port={CUSTOM_GRPC_PORT}",
+        "-metrics-port=9190",
+        "--secure=false",
+    ], container["args"]
+    ports = {p["name"]: p["containerPort"] for p in container["ports"]}
+    assert ports["grpc"] == CUSTOM_GRPC_PORT, ports
+    assert probe_targets(container) == {
+        "startupProbe": {"grpc": {"port": CUSTOM_GRPC_PORT}},
+        "livenessProbe": {"tcpSocket": {"port": CUSTOM_GRPC_PORT}},
+        "readinessProbe": {"grpc": {"port": CUSTOM_GRPC_PORT}},
+    }, probe_targets(container)
+    assert service_ports(documents)["grpc"] == (50051, CUSTOM_GRPC_PORT)
+    assert service_ports(documents, f"{ROUTER}-headless") == {
+        "grpc": (50051, CUSTOM_GRPC_PORT)
+    }
+
+    # Remapping only the Service port leaves the Router and probes on 50051.
+    documents = render(
+        chart, {"service": {"grpc": {"port": CUSTOM_GRPC_PORT}}}, "gateway.mode=extproc"
+    )
+    container = router_container(documents)
+    assert "-port=50051" in container["args"], container["args"]
+    assert probe_targets(container)["readinessProbe"] == {"grpc": {"port": 50051}}
+    assert service_ports(documents)["grpc"] == (CUSTOM_GRPC_PORT, 50051)
+
+    # A Router -port in args that disagrees with the target port fails the
+    # render, in either of the Router's forms (-port=N and -port N).
+    for args in (
+        [f"-port={CUSTOM_GRPC_PORT}"],
+        [f"--port={CUSTOM_GRPC_PORT}"],
+        ["-port", str(CUSTOM_GRPC_PORT)],
+        ["--port", str(CUSTOM_GRPC_PORT)],
+    ):
+        render_fails(
+            chart,
+            {"args": ["--secure=false", *args]},
+            "must match service.grpc.targetPort (50051)",
+            "gateway.mode=extproc",
+        )
+    render_fails(
+        chart,
+        {"args": ["--secure=false", "-port"]},
+        "args set -port without a value",
+        "gateway.mode=extproc",
+    )
+
+    # Releases that worked around the bug with a matching -port in args keep
+    # upgrading, whichever form they used.
+    for args in (
+        [f"-port={CUSTOM_GRPC_PORT}"],
+        [f"--port={CUSTOM_GRPC_PORT}"],
+        ["-port", str(CUSTOM_GRPC_PORT)],
+        ["--port", str(CUSTOM_GRPC_PORT)],
+    ):
+        container = router_container(
+            render(
+                chart,
+                {
+                    "args": ["--secure=false", *args],
+                    "service": {"grpc": {"targetPort": CUSTOM_GRPC_PORT}},
+                },
+                "gateway.mode=extproc",
+            )
+        )
+        assert container["args"][:2] == [
+            "-gateway=extproc",
+            f"-port={CUSTOM_GRPC_PORT}",
+        ], container["args"]
+        assert probe_targets(container)["readinessProbe"] == {
+            "grpc": {"port": CUSTOM_GRPC_PORT}
+        }, probe_targets(container)
+
+    # A TLS ext_proc listener is probed over TCP on the same target port.
+    container = router_container(
+        render(
+            chart,
+            {
+                "args": ["--secure=true"],
+                "service": {"grpc": {"targetPort": CUSTOM_GRPC_PORT}},
+            },
+            "gateway.mode=extproc",
+        )
+    )
+    assert probe_targets(container) == {
+        "startupProbe": {"tcpSocket": {"port": CUSTOM_GRPC_PORT}},
+        "livenessProbe": {"tcpSocket": {"port": CUSTOM_GRPC_PORT}},
+        "readinessProbe": {"tcpSocket": {"port": CUSTOM_GRPC_PORT}},
+    }, probe_targets(container)
+
+    # A standalone Router serves its listeners: it gets no ext_proc port, and
+    # args are not checked against service.grpc.targetPort.
+    container = router_container(render(chart))
+    assert not any(
+        re.match(r"^--?port(=|$)", arg) for arg in container["args"]
+    ), container["args"]
+    render(chart, {"args": ["--secure=false", "-port=1"]})
+
+
+def check_metrics_target_port(chart: str) -> None:
+    # The Router binds metrics on -metrics-port, so a new target port must
+    # reach its command line along with the metrics Service and container port.
+    for mode in ("standalone", "extproc"):
+        documents = render(
+            chart,
+            {"service": {"metrics": {"targetPort": CUSTOM_METRICS_PORT}}},
+            f"gateway.mode={mode}",
+        )
+        container = router_container(documents)
+        assert f"-metrics-port={CUSTOM_METRICS_PORT}" in container["args"], (
+            mode,
+            container["args"],
+        )
+        ports = {p["name"]: p["containerPort"] for p in container["ports"]}
+        assert ports["metrics"] == CUSTOM_METRICS_PORT, (mode, ports)
+        metrics = service_ports(documents, f"{ROUTER}-metrics")
+        assert metrics == {"metrics": (9190, CUSTOM_METRICS_PORT)}, (mode, metrics)
+
+        # A -metrics-port in args that disagrees with the target port fails
+        # the render, in either of the Router's forms.
+        for args in (["-metrics-port=1"], ["--metrics-port", "1"]):
+            render_fails(
+                chart,
+                {"args": ["--secure=false", *args]},
+                "must match service.metrics.targetPort (9190)",
+                f"gateway.mode={mode}",
+            )
+        render_fails(
+            chart,
+            {"args": ["--secure=false", "-metrics-port"]},
+            "args set -metrics-port without a value",
+            f"gateway.mode={mode}",
+        )
+
+        # The Router turns metrics off for a port of 0 or less, so that stays
+        # allowed in args.
+        for args in (["-metrics-port=0"], ["--metrics-port", "-1"]):
+            render(chart, {"args": ["--secure=false", *args]}, f"gateway.mode={mode}")
+
+        # Releases that worked around the bug with a matching -metrics-port
+        # in args keep upgrading.
+        render(
+            chart,
+            {
+                "args": ["--secure=false", f"-metrics-port={CUSTOM_METRICS_PORT}"],
+                "service": {"metrics": {"targetPort": CUSTOM_METRICS_PORT}},
+            },
+            f"gateway.mode={mode}",
+        )
+
+
+def check_extproc_grpc_tls(chart: str) -> None:
+    # kubelet's native gRPC probe speaks plaintext, so a TLS ext_proc listener
+    # refuses it: the startup check fails until the container is killed, and a
+    # readiness check keeps the Pod out of Service traffic. The Operator
+    # answers the same listener with a TCP probe.
+    container = router_container(
+        render(chart, {"args": ["--secure=true"]}, "gateway.mode=extproc")
+    )
+    assert probe_targets(container) == {
+        "startupProbe": {"tcpSocket": {"port": 50051}},
+        "livenessProbe": {"tcpSocket": {"port": 50051}},
+        "readinessProbe": {"tcpSocket": {"port": 50051}},
+    }, probe_targets(container)
+
+    # The Router's own flag syntax and last-value-wins behavior apply, and a
+    # bare "--" ends its arguments.
+    for args, expected in (
+        (["--secure=false"], "grpc"),
+        (["--secure=true"], "tcpSocket"),
+        (["--secure=true", "--secure=false"], "grpc"),
+        (["--secure=false", "--secure=true"], "tcpSocket"),
+        (["--secure"], "tcpSocket"),
+        (["-secure=true"], "tcpSocket"),
+        (["--secure=1"], "tcpSocket"),
+        (["--secure=0"], "grpc"),
+        (["--", "--secure=true"], "grpc"),
+        (["--secure=true", "--"], "tcpSocket"),
+    ):
+        container = router_container(
+            render(chart, {"args": args}, "gateway.mode=extproc")
+        )
+        got = next(iter(probe_targets(container)["startupProbe"]))
+        assert got == expected, (args, got, expected)
+
+    # A standalone Router answers HTTP, so ext_proc TLS changes nothing there.
+    container = router_container(render(chart, {"args": ["--secure=true"]}))
+    assert probe_targets(container)["startupProbe"] == {
+        "httpGet": {"path": "/ready", "port": "http-8899", "scheme": "HTTP"}
+    }, probe_targets(container)
 
 
 def check_listener_ports_fail_closed(chart: str) -> None:
@@ -230,11 +437,11 @@ def check_cli_kubernetes_values(chart: str) -> None:
             "nvidia.com/gpu",
         ),
     ):
-        for mode in ("standalone", "extproc"):
+        for mode, gpus in (("standalone", 1), ("extproc", 1), ("standalone", 2)):
             values = {
                 "gateway": {"mode": mode},
                 "image": {"repository": repository},
-                "resources": {"limits": {resource: 1}},
+                "resources": {"limits": {resource: gpus}, "requests": {resource: gpus}},
                 "configOverride": {"version": "v0.3", "listeners": [CLI_LISTENER]},
             }
             container = router_container(render(chart, values))
@@ -247,9 +454,15 @@ def check_cli_kubernetes_values(chart: str) -> None:
                 container["args"],
             )
             limits = container["resources"]["limits"]
-            assert limits[resource] == 1 and "memory" in limits and "cpu" in limits, (
+            assert (
+                limits[resource] == gpus and "memory" in limits and "cpu" in limits
+            ), (
                 platform,
                 limits,
+            )
+            assert container["resources"]["requests"][resource] == gpus, (
+                platform,
+                container["resources"],
             )
 
 
@@ -296,6 +509,9 @@ def check_config_override_version(chart: str) -> None:
 CHECKS = (
     check_standalone_default,
     check_extproc,
+    check_extproc_target_port,
+    check_metrics_target_port,
+    check_extproc_grpc_tls,
     check_listener_ports_fail_closed,
     check_listener_tls,
     check_cli_kubernetes_values,

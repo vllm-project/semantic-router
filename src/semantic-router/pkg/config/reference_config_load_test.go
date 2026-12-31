@@ -15,4 +15,18 @@ func TestReferenceConfigLoadsAndValidates(t *testing.T) {
 	if len(cfg.ResponseJailbreakRules()) == 0 {
 		t.Error("the response-direction jailbreak rule declared in the reference config did not survive the load")
 	}
+	var foundFuzzy bool
+	for _, rule := range cfg.KeywordRules {
+		if rule.Name != "fuzzy_sensitive_keywords" {
+			continue
+		}
+		foundFuzzy = true
+		if rule.Method != "" || !rule.FuzzyMatch || rule.FuzzyThreshold != 82 {
+			t.Errorf("fuzzy_sensitive_keywords = {Method:%q FuzzyMatch:%v FuzzyThreshold:%d}, want empty method with fuzzy_match=true and fuzzy_threshold=82",
+				rule.Method, rule.FuzzyMatch, rule.FuzzyThreshold)
+		}
+	}
+	if !foundFuzzy {
+		t.Error("fuzzy_sensitive_keywords rule declared in the reference config did not survive the load")
+	}
 }

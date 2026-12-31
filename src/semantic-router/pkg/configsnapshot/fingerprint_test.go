@@ -83,6 +83,7 @@ func TestSettingsFingerprintKeepsGlobalDefaultsSeparateFromRecipePolicy(t *testi
 	before := settingsFingerprint(cfg)
 	cfg.Strategy = config.RoutingStrategyConfidence
 	cfg.Fallback = &fallback.FallbackPolicy{Enabled: true, MaxAttempts: 7}
+	cfg.SessionNamespace = "coding"
 	if settingsFingerprint(cfg) != before {
 		t.Fatal("default recipe policy changed the shared settings fingerprint")
 	}
@@ -103,7 +104,7 @@ func TestSettingsFingerprintTracksGlobalPlugins(t *testing.T) {
 	}
 	cfg := &config.RouterConfig{GlobalPlugins: replay(map[string]interface{}{"enabled": true})}
 	before := settingsFingerprint(cfg)
-	cfg.GlobalPlugins = replay(map[string]interface{}{"enabled": true, "capture_personal_data": false})
+	cfg.GlobalPlugins = replay(map[string]interface{}{"enabled": true, "prompt_capture": config.PromptCaptureVerified})
 	if settingsFingerprint(cfg) == before {
 		t.Fatal("global.plugins was omitted from the settings fingerprint")
 	}

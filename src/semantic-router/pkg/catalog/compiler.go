@@ -464,6 +464,9 @@ func compileCardOverlay(
 		builtin = *overlay.BuiltIn
 		if builtin {
 			if _, exists := cards[overlay.Name]; !exists {
+				if RetiredBuiltInModel(overlay.Name) {
+					return EffectiveModelCard{}, fmt.Errorf("%s.name: %s", path, RetiredBuiltInModelMessage(overlay.Name))
+				}
 				return EffectiveModelCard{}, fmt.Errorf("%s.name %q does not reference a built-in model card", path, overlay.Name)
 			}
 		}

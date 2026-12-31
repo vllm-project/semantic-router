@@ -1,11 +1,14 @@
 package extproc
 
 import (
+	"context"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/retention"
 )
 
 // retentionDropReason is the canonical skip-reason value used in metrics, log
@@ -25,9 +28,10 @@ const retentionDropReason = "retention.drop"
 //   - `ttl_turns` is consumed separately as a per-entry TTL bound
 //     (applyRetentionTTLOverride), not as a skip; `drop` and `ttl_turns` are
 //     mutually exclusive by validation.
-//   - `keep_current_model` is only observed and reported in x-vsr-trace; no
-//     runtime path reads it. `prefer_prefix_retention` is emitted to the pool
-//     as a response header.
+//   - `keep_current_model` makes protection keep the model its key holds
+//     (heldModelProtectedResult), and `move` routes from it along the
+//     decision's ladder (applicableDecisions). `prefer_prefix_retention` is
+//     emitted to the pool as a response header.
 //   - This gate does NOT affect cache reads; read-side gating lives in
 //     req_filter_cache.go.
 func ShouldSkipCacheWrite(ctx *RequestContext) (bool, string) {
@@ -122,6 +126,22 @@ func observeDecisionRetention(ctx *RequestContext) {
 			span.SetAttributes(attribute.Bool("vsr.retention.prefer_prefix_retention", *r.PreferPrefixRetention))
 		}
 	}
+	if r.Move != "" {
+		fields["vsr.retention.move"] = r.Move
+		if span.IsRecording() {
+			span.SetAttributes(attribute.String("vsr.retention.move", r.Move))
+		}
+	}
+	if ctx.RetentionOutcome != nil {
+		fields["vsr.retention.status"] = string(ctx.RetentionOutcome.Status)
+		fields["vsr.retention.reason"] = ctx.RetentionOutcome.Reason
+		if span.IsRecording() {
+			span.SetAttributes(
+				attribute.String("vsr.retention.status", string(ctx.RetentionOutcome.Status)),
+				attribute.String("vsr.retention.reason", ctx.RetentionOutcome.Reason),
+			)
+		}
+	}
 	logging.ComponentDebugEvent("extproc", "retention_directive_observed", fields)
 }
 
@@ -152,14 +172,24 @@ func applyDecisionRetention(decision *config.Decision, ctx *RequestContext) *con
 	if decision == nil || ctx == nil || decision.Retention == nil {
 		return nil
 	}
-	retention := decision.Retention
+	source := decision.Retention
 	ctx.Retention = &config.DecisionRetention{
-		Drop:                  cloneBoolPtr(retention.Drop),
-		TTLTurns:              cloneIntPtr(retention.TTLTurns),
-		KeepCurrentModel:      cloneBoolPtr(retention.KeepCurrentModel),
-		PreferPrefixRetention: cloneBoolPtr(retention.PreferPrefixRetention),
+		Drop:                  cloneBoolPtr(source.Drop),
+		TTLTurns:              cloneIntPtr(source.TTLTurns),
+		KeepCurrentModel:      cloneBoolPtr(source.KeepCurrentModel),
+		PreferPrefixRetention: cloneBoolPtr(source.PreferPrefixRetention),
+		Move:                  source.Move,
 	}
+	outcome := retention.Resolve(contextForRetention(ctx), ctx.Retention, nil)
+	ctx.RetentionOutcome = &outcome
 	return ctx.Retention
+}
+
+func contextForRetention(ctx *RequestContext) context.Context {
+	if ctx == nil || ctx.TraceContext == nil {
+		return context.Background()
+	}
+	return ctx.TraceContext
 }
 
 func cloneBoolPtr(p *bool) *bool {

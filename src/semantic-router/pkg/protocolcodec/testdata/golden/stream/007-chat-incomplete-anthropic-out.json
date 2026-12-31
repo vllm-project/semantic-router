@@ -6,7 +6,7 @@
         "message": {
           "container": null,
           "content": [],
-          "id": "incomplete_1",
+          "id": "msg_52784824a513854968662957",
           "model": "public-model",
           "role": "assistant",
           "stop_details": null,
@@ -62,7 +62,7 @@
       "event": "error",
       "data": {
         "error": {
-          "message": "upstream stream ended before completion",
+          "message": "The upstream stream ended before completion. You can retry your request.",
           "type": "api_error"
         },
         "type": "error"

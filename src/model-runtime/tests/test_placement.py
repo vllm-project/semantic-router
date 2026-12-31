@@ -1,3 +1,4 @@
+import re
 from dataclasses import replace
 
 import pytest
@@ -6,7 +7,7 @@ from vllm_srun.accel import gpu
 from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.accel.cuda import CUDAAccelerator
 from vllm_srun.accel.rocm import ROCmAccelerator
-from vllm_srun.errors import PlacementError, UnsupportedDeviceError
+from vllm_srun.errors import PackageError, PlacementError, UnsupportedDeviceError
 from vllm_srun.placement import (
     auto_order,
     device_kind,
@@ -22,12 +23,34 @@ GPU = torch.cuda.is_available()
 GIB = 1 << 30
 
 
+def test_a_grafted_lm_head_counts_toward_placement(tmp_path):
+    from safetensors.torch import save_file
+    from vllm_srun.placement import lm_head_parameters
+    from vllm_srun.plugins.base import LMHeadSpec
+
+    assert lm_head_parameters(SPEC) == 0
+    tied = replace(SPEC, backbone=replace(SPEC.backbone, lm_head=LMHeadSpec()))
+    assert lm_head_parameters(tied) == 0
+    path = tmp_path / "labeldef_lm_head.safetensors"
+    save_file({"lm_head.weight": torch.zeros(48, 16)}, str(path))
+    grafted = replace(
+        SPEC,
+        backbone=replace(
+            SPEC.backbone, lm_head=LMHeadSpec(tied=False, weight_file=path)
+        ),
+    )
+    assert lm_head_parameters(grafted) == 48 * 16
+    save_file({"other.weight": torch.zeros(2)}, str(path))
+    with pytest.raises(PackageError, match=r"has no lm_head\.weight"):
+        lm_head_parameters(grafted)
+
+
 def test_parse_device():
     assert parse_device("auto") == ("auto", None)
     assert parse_device("rocm:3") == ("rocm", 3)
     assert parse_device("CPU") == ("cpu", None)
     for bad in ("gpu", "cuda:x", "rocm:-1", ""):
-        with pytest.raises(PlacementError):
+        with pytest.raises(UnsupportedDeviceError, match="--device must be"):
             parse_device(bad)
 
 
@@ -48,6 +71,42 @@ def test_cpu_placement_and_budget():
     assert placement.device.accelerator == "cpu" and placement.accelerator.validated
     with pytest.raises(PlacementError, match="memory-budget"):
         place(SPEC, "cpu", 10_000_000_000, memory_budget_gib=1)
+
+
+def test_models_file_memory_budgets_reach_placement(
+    tmp_path, qwen3_package, monkeypatch
+):
+    import vllm_srun.runtime as runtime_module
+    from vllm_srun.config import ServeConfig, load_models_file
+    from vllm_srun.runtime import Runtime
+
+    path = tmp_path / "models.yaml"
+    package = str(qwen3_package)
+    path.write_text(
+        "models:\n"
+        f"  - {{model: {package!r}, name: omitted, device: cpu}}\n"
+        f"  - {{model: {package!r}, name: null-budget, device: cpu, memory_budget_gib: null}}\n"
+        f"  - {{model: {package!r}, name: fractional, device: cpu, memory_budget_gib: 1.25}}\n",
+        encoding="utf-8",
+    )
+    models = load_models_file(path)
+    budgets: list[float | None] = []
+
+    def placing(spec, device, parameters, memory_budget_gib=None, *args):
+        budgets.append(memory_budget_gib)
+        raise PlacementError("placed")
+
+    monkeypatch.setattr(runtime_module, "place", placing)
+    for process_budget, expected in (
+        (8.0, [8.0, 8.0, 1.25]),
+        (None, [None, None, 1.25]),
+    ):
+        budgets.clear()
+        runtime = Runtime(ServeConfig(models=models, memory_budget_gib=process_budget))
+        for served in runtime.served:
+            with pytest.raises(PlacementError, match=r"^placed$"):
+                served.load()
+        assert budgets == expected
 
 
 @pytest.mark.skipif(GPU, reason="checks the CPU-only fallback")
@@ -82,6 +141,83 @@ def test_an_unusable_device_fails_before_the_model_is_resolved(
     model = ModelConfig(model="vllm-sr/Decision-2.0-Kai-0.6B", device=device)
     with pytest.raises(PlacementError, match=reason):
         Runtime(ServeConfig(models=(model,))).load()
+
+
+@pytest.mark.parametrize(
+    ("device", "listed", "attempts", "reason"),
+    [
+        ("gpu", None, 1, "UnsupportedDeviceError: --device must be auto or one of"),
+        ("cpu:7", None, 1, "UnsupportedDeviceError: .*cpu: no device 7"),
+        ("cuda:5", [0], 1, "UnsupportedDeviceError: .*cuda: no device 5"),
+        # PyTorch keeps CUDA's first device count until the process exits.
+        ("cuda", None, 1, "UnsupportedDeviceError: .*cuda: not available on this"),
+        ("cuda:5", None, 1, "UnsupportedDeviceError: .*cuda: not available on this"),
+        ("cuda:5", [], 1, "UnsupportedDeviceError: .*cuda: no device 5"),
+        # Another driver may still be starting, and memory may be freed.
+        ("rocm", None, 3, "PlacementError: .*rocm: not available on this host"),
+        ("rocm:5", None, 3, "PlacementError: .*rocm: not available on this host"),
+        ("rocm:5", [], 3, "PlacementError: .*rocm: no device 5"),
+        ("rocm:5", [0], 1, "UnsupportedDeviceError: .*rocm: no device 5"),
+        ("cuda:0", [0], 3, "PlacementError: .*0.0 GiB free"),
+    ],
+)
+def test_only_a_device_that_can_never_serve_is_not_retried(
+    tmp_path, monkeypatch, device, listed, attempts, reason
+):
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.runtime import Runtime, ServedModel
+    from vllm_srun.testing.fixtures import write_fixture
+
+    def devices(self):
+        return [
+            DeviceInfo(self.name, index, "fake", free_memory=0, bf16=True)
+            for index in listed or []
+        ]
+
+    for accelerator in (CUDAAccelerator, ROCmAccelerator):
+        monkeypatch.setattr(accelerator, "available", lambda self: listed is not None)
+        monkeypatch.setattr(accelerator, "devices", devices)
+    loads = []
+    load = ServedModel.load
+
+    def counted(self):
+        loads.append(self.label)
+        load(self)
+
+    monkeypatch.setattr(ServedModel, "load", counted)
+    package = write_fixture(tmp_path / "package", family="decision2")
+    model = ModelConfig(model=str(package), device=device)
+    runtime = Runtime(
+        ServeConfig(models=(model,), load_attempts=3, load_retry_seconds=0.01)
+    )
+    runtime.start(background=True)
+    try:
+        assert not runtime.wait(30)
+        assert runtime.health.state == "failed"
+        assert len(loads) == attempts
+        assert re.match(reason, runtime.served[0].health.reason)
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize("bad_first", [False, True])
+def test_a_wrong_device_name_fails_only_its_own_model(tmp_path, bad_first):
+    from vllm_srun.config import ModelConfig, ServeConfig
+    from vllm_srun.runtime import Runtime
+    from vllm_srun.testing.fixtures import write_fixture
+
+    package = str(write_fixture(tmp_path / "package", family="decision2"))
+    good = ModelConfig(model=package, name="good", device="cpu")
+    bad = ModelConfig(model=package, name="bad", device="gpu")
+    models = (bad, good) if bad_first else (good, bad)
+    runtime = Runtime(ServeConfig(models=models, load_retry_seconds=0.01))
+    runtime.start(background=True)
+    try:
+        assert not runtime.wait(30)
+        assert runtime.lookup("good").health.state == "ready"
+        assert runtime.lookup("bad").health.state == "failed"
+    finally:
+        runtime.stop()
 
 
 def test_cuda_and_rocm_are_validated():
@@ -276,6 +412,74 @@ def test_d3_on_a_cpu_needs_its_fp32_size_unless_it_runs_bfloat16(monkeypatch):
     assert placement.estimated_bytes / GIB == pytest.approx(55.45, abs=0.01)
 
 
+AMD_BF16 = "cpu:x86_64:avx512:bf16_native:amd"
+D3_RECORDED = replace(
+    D3, dtype=replace(D3.dtype, cpu_bf16_references=frozenset({AMD_BF16}))
+)
+
+
+def cpu_host(monkeypatch, key, bf16=True):
+    monkeypatch.setattr(ROCmAccelerator, "available", lambda self: False)
+    monkeypatch.setattr(CUDAAccelerator, "available", lambda self: False)
+    monkeypatch.setattr(torch._C, "has_lapack", True)
+    monkeypatch.setattr("vllm_srun.accel.cpu.native_bf16", lambda: bf16)
+    monkeypatch.setattr(CPUAccelerator, "golden_reference", lambda self, device: key)
+    accelerator = CPUAccelerator()
+    (device,) = accelerator.devices()
+    return accelerator, device
+
+
+def test_auto_holds_bf16_only_on_a_native_cpu_class_with_its_own_references(
+    monkeypatch,
+):
+    from vllm_srun import dtypes
+
+    accelerator, device = cpu_host(monkeypatch, AMD_BF16)
+    consenting = replace(
+        D3_RECORDED,
+        dtype=replace(
+            D3_RECORDED.dtype, reduced_cpu="int8", approximate_cpu_kernels=True
+        ),
+    )
+    held = dtypes.on_host(consenting, "auto", accelerator, device).dtype
+    assert held.cpu_weights == "bfloat16"
+    # The consents rest on records at the policy's own precision, FP32.
+    assert held.reduced_cpu is None and held.approximate_cpu_kernels is False
+    assert dtypes.published(held, False) == "bfloat16"
+    # Explicit dtypes keep their meaning.
+    for explicit in ("bfloat16", "float32"):
+        assert dtypes.on_host(D3_RECORDED, explicit, accelerator, device) is D3_RECORDED
+    # No references for the class (another vendor, or none recorded).
+    assert dtypes.on_host(D3, "auto", accelerator, device) is D3
+    _, intel = cpu_host(monkeypatch, "cpu:x86_64:avx512:bf16_native:intel")
+    assert dtypes.on_host(D3_RECORDED, "auto", CPUAccelerator(), intel) is D3_RECORDED
+    # A class whose BF16 is emulated stays FP32, references or not.
+    emulated_key = "cpu:x86_64:avx2:bf16_emulated:amd"
+    emulated_spec = replace(
+        D3, dtype=replace(D3.dtype, cpu_bf16_references=frozenset({emulated_key}))
+    )
+    accelerator, emulated = cpu_host(monkeypatch, emulated_key, bf16=False)
+    assert dtypes.on_host(emulated_spec, "auto", accelerator, emulated) is emulated_spec
+    # A package already in BF16 on CPUs (quantized) is unchanged.
+    accelerator, device = cpu_host(monkeypatch, AMD_BF16)
+    quantized = replace(
+        D3_RECORDED, dtype=replace(D3_RECORDED.dtype, cpu_weights="bfloat16")
+    )
+    assert dtypes.on_host(quantized, "auto", accelerator, device) is quantized
+
+
+def test_d3_is_placed_at_its_bf16_size_where_auto_holds_bf16(monkeypatch):
+    cpu_host(monkeypatch, AMD_BF16)
+    placement = place(D3_RECORDED, "cpu", D3_PARAMETERS, 64)
+    assert placement.estimated_bytes / GIB == pytest.approx(55.45, abs=0.01)
+    # Loading again in FP32 after a BF16 golden mismatch needs the FP32 size.
+    with pytest.raises(PlacementError, match=r"needs about 99\.2 GiB"):
+        place(D3_RECORDED, "cpu", D3_PARAMETERS, 64, cpu_bf16=False)
+    cpu_host(monkeypatch, "cpu:x86_64:avx512:bf16_native:intel")
+    with pytest.raises(PlacementError, match=r"needs about 99\.2 GiB"):
+        place(D3_RECORDED, "cpu", D3_PARAMETERS, 64)
+
+
 def test_a_bf16_resident_family_counts_its_bf16_linear_weights_on_gpus():
     billion, linear = 1_000_000_000, 750_000_000
     held = 1_500_000_000 + 150_000_000 + 4 * 250_000_000
@@ -423,3 +627,248 @@ def test_a_host_without_gpus_still_names_the_accelerators_it_lacks(monkeypatch):
         "no device can serve d3: rocm: not available on this host; "
         "cuda: not available on this host; cpu: this PyTorch is built without LAPACK"
     )
+
+
+def _fake_cuda_host(monkeypatch, *, integrated, cuda_free_gib, total_gib=120.0):
+    """A one-GPU CUDA host; ``integrated=None`` leaves off the ``is_integrated`` flag."""
+    from types import SimpleNamespace
+
+    if integrated is None:
+        properties = SimpleNamespace(
+            name="Discrete GPU", total_memory=int(total_gib * GIB)
+        )
+    else:
+        properties = SimpleNamespace(
+            name="Shared GPU",
+            total_memory=int(total_gib * GIB),
+            is_integrated=integrated,
+        )
+    monkeypatch.setattr(CUDAAccelerator, "available", lambda self: True)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda index: properties)
+    monkeypatch.setattr(
+        torch.cuda,
+        "mem_get_info",
+        lambda *args: (int(cuda_free_gib * GIB), int(total_gib * GIB)),
+    )
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: True)
+
+
+def _fake_host_memory(monkeypatch, available_gib, limit_gib=None):
+    monkeypatch.setattr(
+        gpu, "_host_mem_available_bytes", lambda: int(available_gib * GIB)
+    )
+    monkeypatch.setattr(
+        gpu,
+        "_cgroup_limit_bytes",
+        lambda: None if limit_gib is None else int(limit_gib * GIB),
+    )
+
+
+def test_an_integrated_gpu_reports_host_mem_available(monkeypatch):
+    _fake_cuda_host(monkeypatch, integrated=True, cuda_free_gib=0.5)
+    _fake_host_memory(monkeypatch, 60.0)
+    (device,) = CUDAAccelerator().devices()
+    assert device.free_memory == int(60.0 * GIB)
+
+
+def test_an_integrated_gpu_admits_a_model_that_fits_host_memory(monkeypatch):
+    _fake_cuda_host(monkeypatch, integrated=True, cuda_free_gib=0.5)
+    _fake_host_memory(monkeypatch, 1.0)
+    with pytest.raises(PlacementError, match=r"1\.0 GiB free"):
+        place(SPEC, "cuda:0", 1_000_000_000)
+    _fake_host_memory(monkeypatch, 60.0)
+    assert place(SPEC, "cuda:0", 1_000_000_000).device.label == "cuda:0"
+
+
+def test_a_discrete_gpu_keeps_mem_get_info(monkeypatch):
+    _fake_cuda_host(monkeypatch, integrated=False, cuda_free_gib=3.0)
+    _fake_host_memory(monkeypatch, 60.0)
+    (device,) = CUDAAccelerator().devices()
+    assert device.free_memory == int(3.0 * GIB)
+
+
+def test_a_gpu_without_the_integrated_flag_keeps_mem_get_info(monkeypatch):
+    _fake_cuda_host(monkeypatch, integrated=None, cuda_free_gib=3.0)
+    _fake_host_memory(monkeypatch, 60.0)
+    (device,) = CUDAAccelerator().devices()
+    assert device.free_memory == int(3.0 * GIB)
+
+
+def test_integrated_free_memory_clamps_to_the_device_size(monkeypatch):
+    _fake_cuda_host(monkeypatch, integrated=True, cuda_free_gib=0.5, total_gib=120.0)
+    _fake_host_memory(monkeypatch, 200.0)
+    (device,) = CUDAAccelerator().devices()
+    assert device.free_memory == int(120.0 * GIB)
+
+
+def test_integrated_free_memory_respects_the_container_limit(monkeypatch):
+    _fake_cuda_host(monkeypatch, integrated=True, cuda_free_gib=0.5)
+    _fake_host_memory(monkeypatch, 60.0, limit_gib=10.0)
+    (device,) = CUDAAccelerator().devices()
+    assert device.free_memory == int(10.0 * GIB)
+
+
+def test_an_integrated_gpu_falls_back_to_mem_get_info_without_host_memory(
+    monkeypatch,
+):
+    _fake_cuda_host(monkeypatch, integrated=True, cuda_free_gib=2.2, total_gib=121.0)
+    monkeypatch.setattr(gpu, "_host_mem_available_bytes", lambda: None)
+    monkeypatch.setattr(gpu, "_cgroup_limit_bytes", lambda: None)
+    (device,) = CUDAAccelerator().devices()
+    assert device.free_memory == int(2.2 * GIB)
+
+
+def test_gb10_integrated_gpu_admits_a_model_from_host_memory(monkeypatch):
+    _fake_cuda_host(monkeypatch, integrated=True, cuda_free_gib=2.2, total_gib=121.0)
+    _fake_host_memory(monkeypatch, 104.0)
+    (device,) = CUDAAccelerator().devices()
+    assert device.free_memory == int(104 * GIB)
+    assert place(SPEC, "cuda:0", 1_000_000_000).device.label == "cuda:0"
+    _fake_cuda_host(monkeypatch, integrated=False, cuda_free_gib=2.2, total_gib=121.0)
+    with pytest.raises(PlacementError, match=r"2\.2 GiB free"):
+        place(SPEC, "cuda:0", 1_000_000_000)
+
+
+def _write_cgroup(root, *parts, content):
+    target = root.joinpath(*parts)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    return target
+
+
+def test_cgroup_limit_subtracts_current_usage(tmp_path, monkeypatch):
+    limit, used = int(8.0 * GIB), (617 * 1024 * 1024)
+    _write_cgroup(tmp_path, "memory.max", content=str(limit))
+    _write_cgroup(tmp_path, "memory.current", content=str(used))
+    proc = _write_cgroup(tmp_path, "cgroup", content="0::/\n")
+    assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - used
+    monkeypatch.setattr(gpu, "_host_mem_available_bytes", lambda: int(60.0 * GIB))
+    assert (
+        gpu.host_free_bytes(
+            int(120.0 * GIB), cgroup_root=str(tmp_path), proc_path=str(proc)
+        )
+        == limit - used
+    )
+
+
+def test_nested_service_cgroup_reads_the_service_limit(tmp_path, monkeypatch):
+    limit, used = int(1.0 * GIB), (100 * 1024 * 1024)
+    _write_cgroup(tmp_path, "memory.max", content="max\n")
+    _write_cgroup(
+        tmp_path,
+        "system.slice/myservice.service/memory.max",
+        content=str(limit),
+    )
+    _write_cgroup(
+        tmp_path,
+        "system.slice/myservice.service/memory.current",
+        content=str(used),
+    )
+    proc = _write_cgroup(
+        tmp_path, "cgroup", content="0::/system.slice/myservice.service\n"
+    )
+    assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - used
+    _fake_cuda_host(monkeypatch, integrated=True, cuda_free_gib=0.5)
+    monkeypatch.setattr(gpu, "_CGROUP_ROOT", str(tmp_path))
+    monkeypatch.setattr(gpu, "_PROC_SELF_CGROUP", str(proc))
+    monkeypatch.setattr(gpu, "_host_mem_available_bytes", lambda: int(98.74 * GIB))
+    (device,) = CUDAAccelerator().devices()
+    assert device.free_memory == limit - used
+
+
+def test_host_cgroupns_container_reads_its_nested_limit(tmp_path, monkeypatch):
+    limit, used = int(8.0 * GIB), (300 * 1024 * 1024)
+    _write_cgroup(tmp_path, "memory.max", content="max\n")
+    _write_cgroup(tmp_path, "docker/abc123/memory.max", content=str(limit))
+    _write_cgroup(tmp_path, "docker/abc123/memory.current", content=str(used))
+    proc = _write_cgroup(tmp_path, "cgroup", content="0::/docker/abc123\n")
+    assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - used
+
+
+def test_v1_nested_limit_subtracts_usage(tmp_path):
+    limit, used = int(8.0 * GIB), (617 * 1024 * 1024)
+    _write_cgroup(
+        tmp_path, "memory/memory.limit_in_bytes", content="9223372036854771712\n"
+    )
+    _write_cgroup(
+        tmp_path,
+        "memory/kubepods/pod123/memory.limit_in_bytes",
+        content=str(limit),
+    )
+    _write_cgroup(
+        tmp_path,
+        "memory/kubepods/pod123/memory.usage_in_bytes",
+        content=str(used),
+    )
+    proc = _write_cgroup(
+        tmp_path,
+        "cgroup",
+        content="2:memory:/kubepods/pod123\n1:name=systemd:/kubepods/pod123\n",
+    )
+    assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - used
+
+
+def test_nested_limits_take_the_minimum_ancestor(tmp_path):
+    parent, child = int(4.0 * GIB), int(8.0 * GIB)
+    _write_cgroup(tmp_path, "memory.max", content="max\n")
+    _write_cgroup(tmp_path, "parent/memory.max", content=str(parent))
+    _write_cgroup(tmp_path, "parent/memory.current", content="0\n")
+    _write_cgroup(tmp_path, "parent/child/memory.max", content=str(child))
+    _write_cgroup(tmp_path, "parent/child/memory.current", content="0\n")
+    proc = _write_cgroup(tmp_path, "cgroup", content="0::/parent/child\n")
+    assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == parent
+
+
+def test_unresolvable_cgroup_falls_back_to_the_root_files(tmp_path):
+    limit, used = int(8.0 * GIB), (617 * 1024 * 1024)
+    _write_cgroup(tmp_path, "memory.max", content=str(limit))
+    _write_cgroup(tmp_path, "memory.current", content=str(used))
+    missing = tmp_path / "no-cgroup"
+    assert gpu._cgroup_limit_bytes(str(tmp_path), str(missing)) == limit - used
+
+
+def test_v2_remaining_excludes_inactive_file_cache(tmp_path):
+    limit = int(24.0 * GIB)
+    anon = int(1.0 * GIB)
+    inactive = int(11.2 * GIB)
+    _write_cgroup(tmp_path, "memory.max", content=str(limit))
+    _write_cgroup(tmp_path, "memory.current", content=str(anon + inactive))
+    _write_cgroup(
+        tmp_path,
+        "memory.stat",
+        content=f"anon {anon}\nactive_file 0\ninactive_file {inactive}\n",
+    )
+    proc = _write_cgroup(tmp_path, "cgroup", content="0::/\n")
+    assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - anon
+
+
+def test_v1_remaining_excludes_inactive_file_cache(tmp_path):
+    limit = int(8.0 * GIB)
+    anon = int(1.0 * GIB)
+    inactive = int(6.0 * GIB)
+    _write_cgroup(
+        tmp_path, "memory/memory.limit_in_bytes", content="9223372036854771712\n"
+    )
+    _write_cgroup(
+        tmp_path,
+        "memory/kubepods/pod123/memory.limit_in_bytes",
+        content=str(limit),
+    )
+    _write_cgroup(
+        tmp_path,
+        "memory/kubepods/pod123/memory.usage_in_bytes",
+        content=str(anon + inactive),
+    )
+    _write_cgroup(
+        tmp_path,
+        "memory/kubepods/pod123/memory.stat",
+        content=f"total_anon {anon}\ntotal_active_file 0\ntotal_inactive_file {inactive}\n",
+    )
+    proc = _write_cgroup(
+        tmp_path,
+        "cgroup",
+        content="2:memory:/kubepods/pod123\n1:name=systemd:/kubepods/pod123\n",
+    )
+    assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - anon

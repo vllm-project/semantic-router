@@ -1,6 +1,9 @@
 package llmprotocol
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
 
 type UnknownFieldPolicy string
 
@@ -20,9 +23,9 @@ const (
 // OpenAI request formats cannot carry.
 const LossyFieldToolResultError = "tool_result.is_error"
 
-// LossyFieldSystemMessageRole names the role of Anthropic system messages
-// inside the conversation, which ProjectAnthropicSystemMessages sends to Chat
-// and Responses backends as user text.
+// LossyFieldSystemMessageRole names the role of system and developer
+// messages, which ProjectSystemMessages sends a Chat backend as one leading
+// system message and, inside the conversation, as user text.
 const LossyFieldSystemMessageRole = "messages[].role"
 
 // LossyFieldUnreadableFile names files in the conversation when the selected
@@ -30,9 +33,18 @@ const LossyFieldSystemMessageRole = "messages[].role"
 // short note, which ProjectUnreadableFiles writes.
 const LossyFieldUnreadableFile = "content.file"
 
+// LossyFieldToolDeferLoading names a tool's request to be loaded on demand
+// through the provider's tool search. Accepting the loss sends the tool with its
+// full definition, as a backend without tool search would see it.
+const LossyFieldToolDeferLoading = "tools.defer_loading"
+
 // LossyFieldReasoningSignature names the signature an Anthropic backend puts
 // on its thinking, which Chat Completions and Responses clients cannot carry.
 const LossyFieldReasoningSignature = "reasoning.signature"
+
+// LossyFieldReasoningBudget names a neutral Chat reasoning budget sent to a
+// provider that cannot honor it.
+const LossyFieldReasoningBudget = "reasoning_budget_tokens"
 
 // LossyFieldStore names a request's store: true, which asks the provider to
 // keep the completion. Accepting the loss sends the request without it to a
@@ -40,19 +52,34 @@ const LossyFieldReasoningSignature = "reasoning.signature"
 // writes.
 const LossyFieldStore = "store"
 
+// LossyFieldWebSearchTool names a request's web search tool: OpenAI's hosted
+// one, which Codex declares on every call unless web search is off, or
+// Anthropic's. A backend that runs either vendor's search receives it as its
+// own; accepting the loss sends any other backend the request without it, so
+// the model answers without searching.
+const LossyFieldWebSearchTool = "tools.web_search"
+
+// LossyFieldCustomToolFormat names the grammar of a free-form custom tool,
+// such as Codex's apply_patch and code mode's exec. A Messages backend takes a
+// custom tool as a function with one string input and cannot hold that input
+// to the grammar. Accepting the loss sends the grammar in the input's
+// description instead.
+const LossyFieldCustomToolFormat = "tools.custom.format"
+
 // OptInLossyFields lists the losses an operator may accept while every other
 // lossy translation keeps failing closed.
 func OptInLossyFields() []string {
-	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldReasoningSignature, LossyFieldStore}
+	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore, LossyFieldWebSearchTool, LossyFieldCustomToolFormat}
 }
 
 // OptInHint is what a refusal of field adds when an operator may accept that
-// loss: the setting that lists it. It is empty for every other field.
+// loss: the settings that list it. It is empty for every other field.
 func OptInHint(field string) string {
 	if !slices.Contains(OptInLossyFields(), field) {
 		return ""
 	}
-	return "; an operator can accept this loss by listing " + field + " in global.router.allow_lossy_translation"
+	return "; an operator can accept this loss by listing " + field + " in global.router.allow_lossy_translation" +
+		" or, for an entrypoint that sets its own list, in that entrypoint's allow_lossy_translation"
 }
 
 type MissingIDPolicy string
@@ -111,9 +138,23 @@ type Policy struct {
 	// terminal. TranslateResponse and NewStreamWithMutation set it only when
 	// the target wire format can carry a matched stop sequence.
 	ProviderStopSequences bool
+	// RequestOutputLimit is the output token limit the backend received with
+	// the request whose reply this policy decodes, 0 when the request set
+	// none. A reply that stopped for its tool calls once its output reached
+	// the limit decodes as stopped at the limit (ToolCallStopAtOutputLimit).
+	RequestOutputLimit int64
+	// SummarizedThinking says that the request whose reply this policy decodes
+	// asked a Messages backend for a summary, so that is what a thinking block
+	// holds, and not the model's own words.
+	SummarizedThinking bool
 	// AllowedLossyFields are translated with a diagnostic even under
 	// LossyReject. Entries come from OptInLossyFields.
 	AllowedLossyFields []string
+	// AllowedRequestExtensions names top-level request members the wire
+	// format does not declare that the Router nevertheless captures at
+	// ingress and merges back on same-format dispatch. Entries come from
+	// operator configuration; every member not listed keeps failing closed.
+	AllowedRequestExtensions []string
 }
 
 type Limits struct {
@@ -138,6 +179,10 @@ type Limits struct {
 	ToolNameBytes        int
 	ToolDescriptionBytes int
 	IdentifierBytes      int
+	// ToolCallIDBytes bounds a tool call's ID and the call ID of its result.
+	// A gateway can carry provider state in the ID, such as Gemini's thought
+	// signature, which outgrows IdentifierBytes.
+	ToolCallIDBytes      int
 	SchemaBytes          int
 	MetadataBytes        int
 	MetadataEntries      int
@@ -147,6 +192,7 @@ type Limits struct {
 	ReasoningEffortBytes int
 	StopSequences        int
 	StopBytes            int
+	LogitBiasEntries     int
 	TextBytes            int
 	MediaReferenceBytes  int
 	MediaDataBytes       int
@@ -154,7 +200,16 @@ type Limits struct {
 	UnfinishedArguments  int
 	Events               int
 	Diagnostics          int
+	// RequestExtensionBytes bounds the total captured extension member
+	// value bytes; RequestExtensionMembers bounds their count.
+	RequestExtensionBytes   int
+	RequestExtensionMembers int
 }
+
+// MaxRequestTools is the most tools a request may declare for the codecs to
+// decode it at all. The Router admits fewer, as many as its configuration
+// allows (config.DefaultMaxToolsPerRequest unless set).
+const MaxRequestTools = 4096
 
 func DefaultPolicy() Policy {
 	return Policy{
@@ -167,14 +222,15 @@ func DefaultPolicy() Policy {
 			Alternatives: 32, OutputItems: 4096, ContentBlocks: 16_384,
 			Citations: 256, CitationURLBytes: 16 << 10, CitationTitleBytes: 16 << 10,
 			JSONDepth: 128, ToolResultDepth: 8,
-			Tools: 256, ToolNameBytes: 256, ToolDescriptionBytes: 16 << 10,
-			IdentifierBytes: 1024, SchemaBytes: 4 << 20, MetadataBytes: 64 << 10,
+			Tools: MaxRequestTools, ToolNameBytes: 256, ToolDescriptionBytes: 256 << 10,
+			IdentifierBytes: 1024, ToolCallIDBytes: 256 << 10, SchemaBytes: 4 << 20, MetadataBytes: 64 << 10,
 			MetadataEntries: 256, MetadataKeyBytes: 256, MetadataValueBytes: 8 << 10,
 			ToolArgumentsBytes: 4 << 20, ReasoningEffortBytes: 32,
-			StopSequences: 16, StopBytes: 64 << 10, TextBytes: 16 << 20,
+			StopSequences: 16, StopBytes: 64 << 10, LogitBiasEntries: 16_384, TextBytes: 16 << 20,
 			MediaReferenceBytes: 16 << 10, MediaDataBytes: 48 << 20,
 			SSEFrameBytes: 1 << 20, UnfinishedArguments: 4 << 20,
 			Events: 1_000_000, Diagnostics: 64,
+			RequestExtensionBytes: 256 << 10, RequestExtensionMembers: 16,
 		},
 	}
 }
@@ -196,6 +252,10 @@ type Diagnostic struct {
 	Reason string
 }
 
+// Diagnostics say what a client or a provider does not get of what the other
+// sent, or gets changed. A member that is null or empty was not there, and one
+// that only describes a reply is not missed: who served it and how fast, what
+// the request had set, how its usage splits.
 type Diagnostics []Diagnostic
 
 // ResponseRenderContext is bounded request context that a response wire
@@ -203,6 +263,10 @@ type Diagnostics []Diagnostic
 // provider state.
 type ResponseRenderContext struct {
 	PreviousResponseID string
+	// RequestEcho is a JSON object of the request members, as the client sent
+	// them, that the request format's response object repeats. The request
+	// codec writes it, and only the same format's response encoder reads it.
+	RequestEcho json.RawMessage
 }
 
 // Envelope is bounded, ephemeral wire fidelity and rendering state. It must
@@ -213,8 +277,16 @@ type Envelope struct {
 	Request                  []byte
 	Response                 []byte
 	ResponseReencodeRequired bool // Provider decorations must not be replayed to a same-format client.
-	SourceStop               string
-	ResponseRender           ResponseRenderContext
+	// UndeclaredMembers says that the reply carries values in members its wire
+	// contract does not declare. Its bytes are then not canonical: a caller that
+	// keeps the reply for other clients stores the canonical encoding instead.
+	UndeclaredMembers bool
+	SourceStop        string
+	ResponseRender    ResponseRenderContext
+	// OutputLimitField is the member a Chat request set its output limit with,
+	// max_tokens or max_completion_tokens, so an error about the limit names
+	// the one the client sent.
+	OutputLimitField string
 }
 
 func (envelope Envelope) CanReplay(format WireFormat, generation uint64, policy Policy, response bool) bool {
@@ -226,7 +298,7 @@ func (envelope Envelope) CanReplay(format WireFormat, generation uint64, policy 
 		if envelope.ResponseReencodeRequired {
 			return false
 		}
-		if envelope.ResponseRender.PreviousResponseID != "" {
+		if envelope.ResponseRender.PreviousResponseID != "" || len(envelope.ResponseRender.RequestEcho) > 0 {
 			return false
 		}
 		return len(envelope.Response) > 0

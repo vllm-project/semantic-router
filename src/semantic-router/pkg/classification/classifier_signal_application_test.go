@@ -2,6 +2,7 @@ package classification
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -123,7 +124,7 @@ func TestReportedMatchesListRulesAndTheChoicesOfRulesWithoutLabels(t *testing.T)
 		cfg.JailbreakRules = []config.JailbreakRule{{Name: "attack", Deployment: "kai"}}
 		other := map[string]string{"benign": "jailbreak", "jailbreak": "benign"}[test.choice]
 		decider := newFakeDecider(map[string]modelservice.Answer{
-			presetQuestionID(presets.Jailbreak): {Type: "choice", Choice: test.choice, Probabilities: map[string]float64{test.choice: 0.97, other: 0.03}},
+			presetQuestionID(presets.Jailbreak): {Type: "choice", Choice: test.choice, Probabilities: map[string]float64{test.choice: 0.97, other: 0.03}, InputCoverage: "complete"},
 		})
 		results := evaluateApplicationType(t, cfg, decider, config.SignalTypeJailbreak, "hello")
 		if reported := results.ReportedMatches(config.SignalTypeJailbreak); !slices.Equal(reported, test.want) {
@@ -279,6 +280,24 @@ func TestAskPresetAsksThePresetOnce(t *testing.T) {
 	decider.answers[presetQuestionID(presets.Domain)] = modelservice.Answer{Type: "choice", Error: "max_length_exceeded"}
 	if _, err := classifier.AskPreset(context.Background(), config.SignalTypeDomain, presets.Domain, "text"); err == nil {
 		t.Fatal("an answer error is the caller's error")
+	}
+}
+
+// A model response that answers none of a preset's question is not a clean
+// scan: the preset is unavailable, and a unified batch that asked it fails
+// instead of reporting scores_available:true with no findings.
+func TestAPresetWithoutAnAnswerIsUnavailable(t *testing.T) {
+	decider := newFakeDecider(map[string]modelservice.Answer{
+		presetQuestionID(presets.Domain):    {Type: "choice", Choice: "other", Probabilities: map[string]float64{"other": 0.99}},
+		presetQuestionID(presets.Jailbreak): {Type: "choice", Choice: "benign", Probabilities: map[string]float64{"benign": 0.99, "jailbreak": 0.01}},
+	})
+	classifier := newApplicationTestClassifier(t, &config.RouterConfig{}, decider)
+	if _, err := classifier.AskPreset(context.Background(), config.SignalTypePII, presets.PII, "hello"); !errors.Is(err, modelservice.ErrUnavailable) {
+		t.Fatalf("a pii preset the model answered nothing about must be unavailable, got %v", err)
+	}
+	results, err := NewUnifiedClassifierFromRecipe(classifier).ClassifyBatchContext(context.Background(), []string{"hello"})
+	if !errors.Is(err, modelservice.ErrUnavailable) || results != nil {
+		t.Fatalf("an unanswered pii preset must fail the batch, got %+v, %v", results, err)
 	}
 }
 

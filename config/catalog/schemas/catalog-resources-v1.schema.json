@@ -147,6 +147,21 @@
         }
       }
     },
+    "priceListEntry": {
+      "description": "The list price of a provider model ID that has no Model Card. It prices the model ID a backend calls and is never a model: not selectable, not listed, and without evaluations.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "pricing", "verification"],
+      "properties": {
+        "id": {"$ref": "#/$defs/nonEmptyString"},
+        "pricing": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"type": ["number", "string", "boolean"]}
+        },
+        "verification": {"$ref": "#/$defs/modelBinding/properties/verification"}
+      }
+    },
     "distribution": {
       "type": "object",
       "additionalProperties": false,
@@ -257,6 +272,22 @@
             "propertyNames": {"pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"},
             "additionalProperties": {"$ref": "#/$defs/nonEmptyString"}
           },
+          "capabilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"enum": ["additional_tools", "cache_directives", "deferred_tools", "mid_conversation_changes", "mid_conversation_effort", "thinking_block_binding", "thought_signatures"]}
+          },
+          "unsupported_capabilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"enum": ["sampling_seed", "sampling_top_k", "sampling_penalties", "repetition_penalty", "sampling_min_p", "sampling_logit_bias", "end_user_id", "participant_names", "request_metadata", "request_storage", "prompt_cache_key", "prompt_cache_retention", "cache_isolation", "text_verbosity", "chat_template_kwargs", "developer_role"]}
+          },
+          "reasoning_history": {
+            "enum": ["refused", "required"]
+          },
+          "system_messages": {
+            "enum": ["anywhere", "first"]
+          },
           "reasoning_transport": {
             "enum": ["chat_template_kwargs", "top_level_effort", "top_level_boolean", "top_level_effort_template_switch", "top_level_effort_boolean_switch", "reasoning_object", "thinking_object", "thinking_object_effort", "output_config_effort", "deepseek_thinking"]
           },
@@ -286,6 +317,11 @@
             "type": "array",
             "uniqueItems": true,
             "items": {"$ref": "#/$defs/modelBinding"}
+          },
+          "price_list": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"$ref": "#/$defs/priceListEntry"}
           }
         }
       }

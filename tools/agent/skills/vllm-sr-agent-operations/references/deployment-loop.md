@@ -1,5 +1,9 @@
 # Deploy vLLM Semantic Router
 
+For the focused local-image Router or Engine first start, use the
+[Serve skill](https://vllm-sr.ai/install/agent/vllm-sr-serve/SKILL.md).
+This reference also covers the broader Docker and Kubernetes paths.
+
 Steps 1 to 5 take a host with Docker to a checked stack; run them in order after
 the [main skill](https://vllm-sr.ai/install/agent/vllm-sr/SKILL.md)'s preflight. The later sections cover GPU platforms,
 engine mode, Envoy, Kubernetes, Dashboard access, a second stack, a pinned
@@ -333,8 +337,8 @@ runtime speak runtime contract 4.0.0 and must come from one release.
 
 MODEL replaces only the default decision deployment's artifact; without it,
 `serve` keeps the configured one, and a new configuration uses vela3-fast.
-`--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`
-and `--enable-shared-context` set the deployment's engine arguments, and
+`--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`,
+`--enable-shared-context` and `--batch-invariant` set the deployment's engine arguments, and
 `--revision` pins a branch, tag or commit once at startup.
 
 `-dp N` (`--data-parallel-size N`) writes N replicas. A new placement uses the

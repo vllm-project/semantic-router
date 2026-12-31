@@ -20,6 +20,7 @@ func (c *Classifier) signalReadiness() map[string]bool {
 		config.SignalTypeConversation:  len(c.Config.ConversationRules) > 0,
 		config.SignalTypeMetadata:      len(c.Config.MetadataRules) > 0,
 		config.SignalTypeInputModality: len(c.Config.InputModalityRules) > 0,
+		config.SignalTypeAgent:         len(c.Config.AgentRules) > 0,
 		config.SignalTypeSystemOne:     len(c.Config.SystemOneRules) > 0,
 	}
 	for _, rule := range c.applicationRules {
@@ -118,18 +119,20 @@ func (c *Classifier) EvaluateAllSignalsWithRequestFactsForDecisions(
 }
 
 func (c *Classifier) evaluateAllSignalsWithContext(input SignalEvaluationInput, signalScope []config.Decision, signalScopeSet bool) *SignalResults {
-	return c.applyProjections(c.applySignalGroups(c.evaluateBaseSignals(input, signalScope, signalScopeSet)))
+	return c.applyProjections(c.applySignalGroups(c.evaluateBaseSignals(newSignalResults(), input, signalScope, signalScopeSet)))
 }
 
-// evaluateBaseSignals evaluates the request's signals, without the partitions
-// and projections derived from them.
-func (c *Classifier) evaluateBaseSignals(input SignalEvaluationInput, signalScope []config.Decision, signalScopeSet bool) *SignalResults {
+// evaluateBaseSignals evaluates the request's signals into results, without
+// the partitions and projections derived from them.
+func (c *Classifier) evaluateBaseSignals(results *SignalResults, input SignalEvaluationInput, signalScope []config.Decision, signalScopeSet bool) *SignalResults {
 	// Determine which signals (type:name) should be evaluated
 	var usedSignals map[string]bool
 	switch {
 	case input.ForceEvaluateAll:
 		usedSignals = c.getAllSignalTypes()
 		logging.Debugf("[Signal Computation] Force evaluate all signals mode enabled")
+	case input.rules != nil:
+		usedSignals = input.rules
 	case signalScopeSet:
 		usedSignals = c.getUsedSignalsForDecisions(signalScope)
 	default:
@@ -150,13 +153,6 @@ func (c *Classifier) evaluateBaseSignals(input SignalEvaluationInput, signalScop
 	}
 	ready := c.signalReadiness()
 
-	results := &SignalResults{
-		Metrics:            &SignalMetricsCollection{},
-		SignalConfidences:  make(map[string]float64),
-		SignalValues:       make(map[string]float64),
-		SignalErrors:       make(map[string]string),
-		SignalErrorMatches: make(map[string]bool),
-	}
 	if input.RequestFacts.Context == nil {
 		// The legacy, context-free classifier APIs do not have a caller context.
 		// Keep those APIs working while ensuring every request-aware path passes
@@ -170,14 +166,29 @@ func (c *Classifier) evaluateBaseSignals(input SignalEvaluationInput, signalScop
 	stage, bundle := modelservice.WithBundle(input.RequestFacts.Context, 0)
 	stage, cancel := withSignalDeadline(stage, c.Config.SignalTimeout(), time.Now())
 	defer cancel()
+	stage = withOverloadWait(stage, c.Config.SignalOverloadWait())
+	stage, endScans := withScanStop(stage)
+	defer endScans()
 	input.RequestFacts.Context = stage
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	dispatchers := c.buildSignalDispatchers(input, results, &mu, textForSignal, usedSignals)
 
 	asks := func(signalType string) []string { return c.signalQuestionDeployments(signalType, usedSignals) }
+	if input.Choice != nil && asksAModel(usedSignals) {
+		facts, rest := c.factsFirst(dispatchers, input)
+		runSignalDispatchers(stage, facts, usedSignals, ready, bundle, asks, &wg)
+		wg.Wait()
+		c.leaveOutSettled(input.Choice, results, usedSignals, rest)
+		dispatchers = rest
+	}
 	runSignalDispatchers(stage, dispatchers, usedSignals, ready, bundle, asks, &wg)
 
+	// Image evidence is CPU-only and independent of the model bundle. Start
+	// other signals first, and finish collecting evidence before projections.
+	if input.rules == nil {
+		c.recordImageFeatureEvidence(stage, input.RequestFacts.CurrentUserImages, results, &mu)
+	}
 	wg.Wait()
 	request := textForSignal(systemOneQuestionText)
 	for _, evidence := range results.PIIEvidence {

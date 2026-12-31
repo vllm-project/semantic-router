@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ConfigData } from './configPageSupport'
+import { validateEntrypointForm } from './configPageEntrypointsRecipesSupport'
 import {
   canonicalizeConfigForManagerSave,
   projectCanonicalConfigForManager,
@@ -103,6 +104,65 @@ describe('manager load and save', () => {
     expect(canonicalizeConfigForManagerSave(view)).toEqual(v05Config())
   })
 
+  it.each(['review_model', 'memory_model'] as const)(
+    'retains the default entrypoint when it sets %s',
+    (key) => {
+      const original = v05Config()
+      original.entrypoints![0][key] = 'vllm-sr/private'
+      const view = projectCanonicalConfigForManager(original)
+      expect(view.entrypoints?.[0][key]).toBe('vllm-sr/private')
+      expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+    },
+  )
+
+  it.each([[['tools.defer_loading']], [[]]])(
+    'retains the default entrypoint when it sets allow_lossy_translation %j',
+    (losses) => {
+      const original = v05Config()
+      original.entrypoints![0].allow_lossy_translation = losses
+      const view = projectCanonicalConfigForManager(original)
+      expect(view.entrypoints?.[0].allow_lossy_translation).toEqual(losses)
+      expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+    },
+  )
+
+  it('retains the default entrypoint when it sets reasoning_effort_policy', () => {
+    const original = v05Config()
+    original.entrypoints![0].reasoning_effort_policy = 'when_client_unset'
+    const view = projectCanonicalConfigForManager(original)
+    expect(view.entrypoints?.[0].reasoning_effort_policy).toBe('when_client_unset')
+    expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+  })
+
+  it('keeps a protected default alias and its key references when editing entrypoints', () => {
+    const original = v05Config()
+    const [protectedEntry, privateEntry] = original.entrypoints!
+    protectedEntry.client_auth = {
+      type: 'bearer_api_key',
+      api_key_envs: ['FAST_CURRENT', 'FAST_NEXT'],
+    }
+    original.entrypoints = [
+      { model_names: ['public'], recipe: 'default' },
+      protectedEntry,
+      privateEntry,
+    ]
+
+    const view = projectCanonicalConfigForManager(original)
+    expect(canonicalizeConfigForManagerSave(view)).toEqual(original)
+    view.entrypoints![1] = validateEntrypointForm(
+      { modelNames: 'vllm-sr/auto, fast-v2', recipe: 'default' },
+      view,
+      [],
+      1,
+    )
+    const saved = canonicalizeConfigForManagerSave(view)
+    expect(saved.entrypoints?.[0]).toEqual(original.entrypoints[0])
+    expect(saved.entrypoints?.[1]).toEqual({
+      ...protectedEntry,
+      model_names: ['vllm-sr/auto', 'fast-v2'],
+    })
+  })
+
   it('saves the edited signals and decisions of the default recipe', () => {
     const view = projectCanonicalConfigForManager(v05Config())
     view.decisions![0].priority = 300
@@ -115,5 +175,43 @@ describe('manager load and save', () => {
 
     expect(defaultRecipe.decisions[0].priority).toBe(300)
     expect(defaultRecipe.signals.keywords[0].keywords).toEqual(['price', 'cost'])
+  })
+
+  it('round-trips a weighted default entrypoint without injecting a phantom default recipe', () => {
+    const rsiCanary = {
+      version: 'v0.5',
+      providers: { models: [{ name: 'model-a' }] },
+      recipes: [
+        { name: 'rsi', decisions: [route('base-route', 'model-a')] },
+        { name: 'rsi~canary', decisions: [route('canary-route', 'model-a')] },
+      ],
+      entrypoints: [
+        {
+          model_names: ['vllm-sr/auto'],
+          default: true,
+          targets: [
+            { recipe: 'rsi', weight: 90 },
+            { recipe: 'rsi~canary', weight: 10 },
+          ],
+        },
+      ],
+    } as unknown as ConfigData
+
+    const view = projectCanonicalConfigForManager(rsiCanary)
+    expect(view.default_recipe?.name).toBe('rsi')
+    expect(view.recipes?.map((recipe) => recipe.name)).toEqual(['rsi~canary'])
+    expect(view.entrypoints?.[0]).toEqual({
+      model_names: ['vllm-sr/auto'],
+      default: true,
+      targets: [
+        { recipe: 'default', weight: 90 },
+        { recipe: 'rsi~canary', weight: 10 },
+      ],
+    })
+    expect('recipe' in (view.entrypoints?.[0] ?? {})).toBe(false)
+
+    const saved = canonicalizeConfigForManagerSave(view)
+    expect(saved).toEqual(rsiCanary)
+    expect('recipe' in (saved.entrypoints?.[0] ?? {})).toBe(false)
   })
 })

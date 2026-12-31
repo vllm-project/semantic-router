@@ -25,12 +25,17 @@ PROVIDER_FIELDS = {
     "path_overrides",
     "operation_overrides",
     "default_headers",
+    "capabilities",
+    "unsupported_capabilities",
+    "reasoning_history",
+    "system_messages",
     "reasoning_transport",
     "api_version_query",
     "auth",
     "presentation",
     "conformance",
     "models",
+    "price_list",
 }
 
 

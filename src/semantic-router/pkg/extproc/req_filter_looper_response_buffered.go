@@ -18,7 +18,7 @@ func prepareBufferedLooperResponse(
 	target llmprotocol.WireFormat,
 ) (*llmprotocol.Response, []byte, error) {
 	response, envelope, diagnostics, err := engine.DecodeResponse(llmprotocol.OpenAIChatV1, resp.ProtocolBody())
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
+	appendReplyLosses(ctx, diagnostics)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -26,10 +26,11 @@ func prepareBufferedLooperResponse(
 	if responseID := responseObjectPublicID(ctx); responseID != "" {
 		response.ID = responseID
 	}
+	requestToolNamespaces(ctx).RestoreResponse(&response)
 	response.Generation++
-	envelope.ResponseRender.PreviousResponseID = responseObjectPreviousID(ctx)
+	envelope.ResponseRender = responseObjectRender(ctx)
 	encoded, err := engine.EncodeResponse(target, response, envelope)
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
+	appendReplyLosses(ctx, encoded.Diagnostics)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -38,14 +39,14 @@ func prepareBufferedLooperResponse(
 		return &response, encoded.Body, nil
 	}
 	projected, _, diagnostics, err := engine.DecodeResponse(target, encoded.Body)
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
+	appendReplyLosses(ctx, diagnostics)
 	if err != nil {
 		return nil, nil, err
 	}
 	body, diagnostics, err := engine.EncodeResponseStream(target, projected, llmprotocol.StreamContext{
 		Context: ctx.TraceContext, Source: target, Target: target,
-		Options: clientStreamOptions(ctx), PreviousResponseID: responseObjectPreviousID(ctx),
+		Options: clientStreamOptions(ctx), ResponseRender: responseObjectRender(ctx),
 	})
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
+	appendReplyLosses(ctx, diagnostics)
 	return &response, body, err
 }

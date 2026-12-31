@@ -119,6 +119,33 @@ func TestProviderDispatchEncodesEveryClientBackendProtocolPair(t *testing.T) {
 	}
 }
 
+func TestProviderDispatchAcceptsAnthropicNullCitations(t *testing.T) {
+	router := routingTestRouter("chat")
+	ctx := routingTestContext(llmprotocol.AnthropicMessagesV1, nil)
+	body := []byte(`{"model":"chat","max_tokens":64,"messages":[
+		{"role":"user","content":"hi"},
+		{"role":"assistant","content":[{"type":"text","text":"hello","citations":null}]},
+		{"role":"user","content":"more"}]}`)
+	request, immediate := router.prepareProtocolRequest(body, ctx)
+	if immediate != nil || request == nil {
+		t.Fatalf("Anthropic history was rejected: %v", ctx.ImmediateProtocolError)
+	}
+	if _, err := router.prepareProviderDispatch(request, "chat", "", false, ctx); err != nil {
+		t.Fatal(err)
+	}
+	body, err := router.encodeDispatchRequest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Messages) != 3 || len(decoded.Messages[1].Content) != 1 || decoded.Messages[1].Content[0].Text != "hello" {
+		t.Fatalf("assistant history changed: %+v", decoded.Messages)
+	}
+}
+
 func TestAzureProviderDispatchAcceptsDecoratedResponse(t *testing.T) {
 	router, logicalModel := routingTestRouterForFormat(llmprotocol.OpenAIChatV1)
 	profile := router.Config.ProviderProfiles["provider"]
@@ -134,7 +161,7 @@ func TestAzureProviderDispatchAcceptsDecoratedResponse(t *testing.T) {
 		t.Fatalf("response vendor = %q, want none: Azure decorations need no vendor", ctx.ResponseVendor)
 	}
 
-	body := []byte(`{"id":"response_1","model":"provider-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop","content_filter_results":{}}]}`)
+	body := []byte(`{"id":"response_1","model":"provider-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop","content_filter_results":{"hate":{"filtered":false,"severity":"safe"}}}]}`)
 	response, err := router.decodeClientResponse(body, ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -142,10 +169,10 @@ func TestAzureProviderDispatchAcceptsDecoratedResponse(t *testing.T) {
 	if len(response.Output) != 1 || len(response.Output[0].Content) != 1 || response.Output[0].Content[0].Text != "hello" {
 		t.Fatalf("response = %+v, want decoded assistant output", response)
 	}
-	if len(ctx.ProtocolDiagnostics) != 1 ||
-		ctx.ProtocolDiagnostics[0].Field != "choices[].content_filter_results" ||
-		ctx.ProtocolDiagnostics[0].Action != llmprotocol.DiagnosticDropped {
-		t.Fatalf("diagnostics = %+v, want the dropped Azure field", ctx.ProtocolDiagnostics)
+	if len(ctx.replyLosses) != 1 ||
+		ctx.replyLosses[0].Field != "choices[].content_filter_results" ||
+		ctx.replyLosses[0].Action != llmprotocol.DiagnosticDropped {
+		t.Fatalf("diagnostics = %+v, want the dropped Azure field", ctx.replyLosses)
 	}
 }
 
@@ -486,6 +513,10 @@ func routingTestRouterForFormat(format llmprotocol.WireFormat) (*OpenAIRouter, s
 		apiFormat = config.APIFormatAnthropic
 		providerType = "anthropic"
 		baseURL = "http://127.0.0.1:8000"
+	case llmprotocol.OpenAISpeechV1:
+		apiFormat = config.APIFormatSpeech
+	case llmprotocol.OpenAIImagesV1:
+		apiFormat = config.APIFormatImages
 	}
 	cfg := &config.RouterConfig{
 		BackendModels: config.BackendModels{

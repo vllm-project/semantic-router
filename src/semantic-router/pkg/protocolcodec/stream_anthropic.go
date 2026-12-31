@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -11,13 +12,19 @@ type anthropicStreamDecoder struct {
 	streamState
 	framer       sseFramer
 	stopSequence string
+	serverTool   *anthropicServerToolStream
 }
 type anthropicStreamEncoder struct {
 	streamState
-	blocks         map[streamContentKey]llmprotocol.ContentKind
-	blockIndexes   map[streamContentKey]int
-	blockStarted   map[streamContentKey]bool
-	blockStopped   map[streamContentKey]bool
+	blocks       map[streamContentKey]llmprotocol.ContentKind
+	blockIndexes map[streamContentKey]int
+	blockStarted map[streamContentKey]bool
+	blockStopped map[streamContentKey]bool
+	// blockSigned are the thinking blocks whose signature went out, and
+	// blockSignature the one that each began or was completed with.
+	blockSigned    map[streamContentKey]bool
+	blockSignature map[streamContentKey]string
+	blockRedacted  map[streamContentKey]bool
 	itemBlockKeys  map[int][]streamContentKey
 	activeBlock    streamContentKey
 	hasActiveBlock bool
@@ -29,14 +36,17 @@ func (AnthropicMessagesCodec) NewDecoder(context llmprotocol.StreamContext, poli
 }
 
 func (AnthropicMessagesCodec) NewEncoder(context llmprotocol.StreamContext, policy llmprotocol.Policy) llmprotocol.StreamEncoder {
-	return &anthropicStreamEncoder{
-		streamState:   streamState{context: context, policy: policy},
-		blocks:        make(map[streamContentKey]llmprotocol.ContentKind),
-		blockIndexes:  make(map[streamContentKey]int),
-		blockStarted:  make(map[streamContentKey]bool),
-		blockStopped:  make(map[streamContentKey]bool),
-		itemBlockKeys: make(map[int][]streamContentKey),
-	}
+	return newSearchTranslatingEncoder(&anthropicStreamEncoder{
+		streamState:    streamState{context: context, policy: policy},
+		blocks:         make(map[streamContentKey]llmprotocol.ContentKind),
+		blockIndexes:   make(map[streamContentKey]int),
+		blockStarted:   make(map[streamContentKey]bool),
+		blockStopped:   make(map[streamContentKey]bool),
+		blockSigned:    make(map[streamContentKey]bool),
+		blockSignature: make(map[streamContentKey]string),
+		blockRedacted:  make(map[streamContentKey]bool),
+		itemBlockKeys:  make(map[int][]streamContentKey),
+	}, llmprotocol.AnthropicMessagesV1)
 }
 
 type anthropicEventWire struct {
@@ -63,6 +73,8 @@ type anthropicMessageDeltaUsageWire struct {
 	OutputTokensDetails      anthropicOutputUsageDetailsWire  `json:"output_tokens_details"`
 	ServerToolUse            anthropicServerToolUsageWire     `json:"server_tool_use"`
 	Iterations               []json.RawMessage                `json:"iterations,omitempty"`
+	// A gateway that bills per call reports its charge once the call is done.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type anthropicDeltaWire struct {
@@ -80,6 +92,12 @@ type anthropicDeltaWire struct {
 }
 
 func (wire anthropicDeltaWire) MarshalJSON() ([]byte, error) {
+	if wire.Type == "signature_delta" {
+		return json.Marshal(struct {
+			Type      string `json:"type"`
+			Signature string `json:"signature"`
+		}{Type: wire.Type, Signature: wire.Signature})
+	}
 	if wire.Type == "message_delta" {
 		return json.Marshal(struct {
 			Container    json.RawMessage `json:"container,omitempty"`
@@ -100,11 +118,11 @@ func (decoder *anthropicStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		return nil, nil, err
 	}
 	frames, err := decoder.framer.Push(chunk)
-	if err != nil {
-		return nil, nil, err
-	}
 	var events []llmprotocol.Event
 	var diagnostics llmprotocol.Diagnostics
+	// The framer hands back the frames it accepted before the read hit the
+	// frame limit; decode them and deliver them with the error, like a split
+	// read would.
 	for _, frame := range frames {
 		decoded, frameDiagnostics, decodeErr := decoder.pushFrame(frame)
 		events = append(events, decoded...)
@@ -112,6 +130,9 @@ func (decoder *anthropicStreamDecoder) Push(chunk []byte) ([]llmprotocol.Event, 
 		if decodeErr != nil {
 			return events, diagnostics, decodeErr
 		}
+	}
+	if err != nil {
+		return events, diagnostics, err
 	}
 	return events, diagnostics, nil
 }
@@ -153,25 +174,26 @@ func (decoder *anthropicStreamDecoder) decodeAnthropicWireFrame(
 	if wire.Type == "" {
 		wire.Type = eventType
 	}
-	if err := validateAnthropicStreamEvent(wire, data); err != nil {
+	if err = validateAnthropicStreamEvent(wire, data); err != nil {
 		return nil, nil, err
 	}
 	if wire.Type == "content_block_start" && anthropicEventIndex(wire) != len(decoder.items) {
 		return nil, nil, invalidProviderResponse("stream_output_index_order", "Anthropic content block indexes must be contiguous from zero")
 	}
 	if wire.Message != nil {
-		if err := decoder.observeProviderIdentity(wire.Message.ID, wire.Message.Model); err != nil {
+		if err = decoder.observeProviderIdentity(wire.Message.ID, wire.Message.Model); err != nil {
 			return nil, nil, err
 		}
+	}
+	if events, held, serverErr := decoder.decodeAnthropicServerToolEvent(wire, data); held {
+		return events, unknownFieldDiagnostics, serverErr
 	}
 	events, diagnostics, err := decoder.decodeEvent(wire, frame)
 	diagnostics = appendDiagnostics(unknownFieldDiagnostics, diagnostics, decoder.policy.Limits.Diagnostics)
 	if err != nil {
 		return events, diagnostics, err
 	}
-	presenceDiagnostics, err := anthropicStreamStopSequenceDiagnostics(data, wire.Type, decoder.policy)
-	diagnostics = appendDiagnostics(diagnostics, presenceDiagnostics, decoder.policy.Limits.Diagnostics)
-	return events, diagnostics, err
+	return events, diagnostics, nil
 }
 
 func isSupportedAnthropicEvent(eventType string) bool {
@@ -191,31 +213,20 @@ func (decoder *anthropicStreamDecoder) decodeEvent(
 ) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
 	switch wire.Type {
 	case "message_start":
-		var startDiagnostics llmprotocol.Diagnostics
-		event := decoder.decodeAnthropicMessageStart(wire, &startDiagnostics)
-		events, diagnostics, err := decoder.emitAnthropicEvent(event)
-		diagnostics = appendDiagnostics(startDiagnostics, diagnostics, decoder.policy.Limits.Diagnostics)
-		if wire.Message != nil && len(wire.Message.Diagnostics) > 0 && !bytes.Equal(bytes.TrimSpace(wire.Message.Diagnostics), []byte("null")) {
-			appendProviderFieldOmission(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-				"stream.message.diagnostics", "prompt-cache miss diagnostics have no neutral representation")
-		}
-		if wire.Message != nil && wire.Message.Usage != nil && len(wire.Message.Usage.Iterations) > 0 {
-			appendProviderFieldOmission(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-				"stream.message.usage.iterations", "per-iteration usage has no neutral accounting bucket")
-		}
-		if wire.Message != nil && wire.Message.Usage != nil {
-			usage := wire.Message.Usage
+		events, diagnostics, err := decoder.emitAnthropicEvent(decodeAnthropicMessageStart(wire))
+		if wire.Message != nil {
 			appendProviderFieldOmissions(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
-				"stream.message.usage.inference_geo": usage.InferenceGeo != "",
-				"stream.message.usage.service_tier":  usage.ServiceTier != "",
-				"stream.message.usage.speed":         usage.Speed != "",
-			}, anthropicUsageMetadataReason)
+				"stream.message.diagnostics": carriesValue(wire.Message.Diagnostics),
+			}, anthropicReplyMetadataReason)
 		}
 		return events, diagnostics, err
 	case "content_block_start":
-		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentStart(wire))
+		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentStart(wire, thinkingScope(decoder.policy)))
 	case "content_block_delta":
-		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentDelta(wire))
+		if decoder.estimatesRedacted(wire) {
+			return nil, nil, nil
+		}
+		return decoder.emitDecodedAnthropicEvent(decodeAnthropicContentDelta(wire, thinkingScope(decoder.policy)))
 	case "content_block_stop":
 		return decoder.emitAnthropicEvent(llmprotocol.Event{Type: llmprotocol.EventOutputItemCompleted, ItemIndex: anthropicEventIndex(wire)})
 	case "message_delta":
@@ -251,14 +262,14 @@ func (decoder *anthropicStreamDecoder) decodeAnthropicMessageStop() ([]llmprotoc
 	})
 }
 
-func (decoder *anthropicStreamDecoder) decodeAnthropicMessageStart(wire anthropicEventWire, diagnostics *llmprotocol.Diagnostics) llmprotocol.Event {
+func decodeAnthropicMessageStart(wire anthropicEventWire) llmprotocol.Event {
 	event := llmprotocol.Event{Type: llmprotocol.EventResponseStarted}
 	if wire.Message == nil {
 		return event
 	}
 	event.ResponseID, event.Model = wire.Message.ID, wire.Message.Model
 	if wire.Message.Usage != nil {
-		usage := decodeAnthropicMessageStartUsage(*wire.Message.Usage, decoder.policy, diagnostics)
+		usage := decodeAnthropicMessageStartUsage(*wire.Message.Usage)
 		event.Usage = &usage
 	}
 	return event
@@ -271,16 +282,11 @@ func (decoder *anthropicStreamDecoder) decodeAnthropicMessageDelta(
 		return nil, nil, err
 	}
 	diagnostics := decoder.anthropicMessageDeltaDiagnostics(wire.Delta)
-	if len(wire.ContextManagement) > 0 && !bytes.Equal(bytes.TrimSpace(wire.ContextManagement), []byte("null")) {
-		appendProviderFieldOmission(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-			"stream.context_management", "applied context edits have no protocol-neutral representation")
-	}
+	appendProviderFieldOmissions(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
+		"stream.context_management": carriesValue(wire.ContextManagement),
+	}, anthropicReplyMetadataReason)
 	if wire.Usage == nil {
 		return nil, diagnostics, nil
-	}
-	if len(wire.Usage.Iterations) > 0 {
-		appendProviderFieldOmission(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-			"stream.usage.iterations", "per-iteration usage has no neutral accounting bucket")
 	}
 	usage := decodeAnthropicMessageDeltaUsage(*wire.Usage)
 	events, eventDiagnostics, err := decoder.emitAnthropicEvent(llmprotocol.Event{Type: llmprotocol.EventUsageUpdated, Usage: &usage})
@@ -311,13 +317,10 @@ func (decoder *anthropicStreamDecoder) anthropicMessageDeltaDiagnostics(delta *a
 	if delta == nil {
 		return diagnostics
 	}
-	if len(delta.Container) > 0 && !bytes.Equal(bytes.TrimSpace(delta.Container), []byte("null")) {
-		appendProviderFieldOmission(
-			&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
-			"stream.delta.container", "container metadata has no protocol-neutral representation",
-		)
-	}
-	if len(delta.StopDetails) > 0 && !bytes.Equal(bytes.TrimSpace(delta.StopDetails), []byte("null")) {
+	appendProviderFieldOmissions(&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1, map[string]bool{
+		"stream.delta.container": carriesValue(delta.Container),
+	}, anthropicReplyMetadataReason)
+	if carriesValue(delta.StopDetails) {
 		appendProviderFieldOmission(
 			&diagnostics, decoder.policy, llmprotocol.AnthropicMessagesV1,
 			"stream.delta.stop_details", "refusal details have no protocol-neutral representation",
@@ -331,6 +334,7 @@ func decodeAnthropicStreamError(wire anthropicEventWire) llmprotocol.Event {
 	if wire.Error != nil {
 		protocolError.Category = decodeProviderErrorCategory(wire.Error.Type)
 		protocolError.Code, protocolError.Message = wire.Error.Type, wire.Error.Message
+		protocolError.ProviderFramed = true
 	}
 	return llmprotocol.Event{
 		Type: llmprotocol.EventResponseFailed, Error: protocolError,
@@ -357,7 +361,7 @@ func (decoder *anthropicStreamDecoder) emitAnthropicEvent(
 	return []llmprotocol.Event{normalized}, nil, nil
 }
 
-func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, error) {
+func decodeAnthropicContentStart(wire anthropicEventWire, thinking llmprotocol.ReasoningScope) (llmprotocol.Event, error) {
 	event := llmprotocol.Event{Type: llmprotocol.EventOutputItemStarted, ItemIndex: anthropicEventIndex(wire), Role: llmprotocol.RoleAssistant}
 	if wire.ContentBlock == nil {
 		return event, nil
@@ -372,17 +376,37 @@ func decodeAnthropicContentStart(wire anthropicEventWire) (llmprotocol.Event, er
 	case "thinking":
 		event.Content = &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Signature: wire.ContentBlock.Signature,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
+		}
+	case "redacted_thinking":
+		// The block carries only opaque data. Signature is the field the
+		// capability gate already treats as untranslatable.
+		event.Content = &llmprotocol.Content{
+			Kind: llmprotocol.ContentReasoning, Signature: wire.ContentBlock.Data,
+			Reasoning: llmprotocol.ReasoningScopeRedacted,
 		}
 	case "text":
-		event.Content = &llmprotocol.Content{Kind: llmprotocol.ContentText}
+		citations, err := anthropicTextCitations("text", wire.ContentBlock.Citations)
+		if bytes.Equal(bytes.TrimSpace(wire.ContentBlock.Citations), []byte("[]")) {
+			citations = json.RawMessage(`[]`)
+		}
+		event.Content = &llmprotocol.Content{Kind: llmprotocol.ContentText, Raw: citations}
+		return event, err
 	default:
-		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic stream content block is unsupported", nil)
+		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "Anthropic stream content block "+strconv.Quote(wire.ContentBlock.Type)+" is unsupported", nil)
 	}
 	return event, nil
 }
 
-func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, error) {
+// estimatesRedacted reports Anthropic's estimate of the tokens behind a redacted block,
+// a thinking_delta without text. It says nothing of the block.
+// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks#showing-progress
+func (decoder *anthropicStreamDecoder) estimatesRedacted(wire anthropicEventWire) bool {
+	return wire.Delta != nil && wire.Delta.Type == "thinking_delta" && wire.Delta.Thinking == "" &&
+		decoder.reasoningScopes[streamContentKey{item: anthropicEventIndex(wire)}] == llmprotocol.ReasoningScopeRedacted
+}
+
+func decodeAnthropicContentDelta(wire anthropicEventWire, thinking llmprotocol.ReasoningScope) (llmprotocol.Event, error) {
 	if wire.Delta == nil {
 		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_stream_delta", "Anthropic stream delta is missing", nil)
 	}
@@ -396,26 +420,27 @@ func decodeAnthropicContentDelta(wire anthropicEventWire) (llmprotocol.Event, er
 		}
 		event.Type, event.Delta, event.Content = llmprotocol.EventReasoningDelta, wire.Delta.Thinking, &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Text: wire.Delta.Thinking,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
 		}
 	case "input_json_delta":
 		event.Type, event.ToolCall = llmprotocol.EventToolCallDelta, &llmprotocol.ToolCall{Arguments: wire.Delta.PartialJSON}
 	case "signature_delta":
 		event.Type, event.Content = llmprotocol.EventReasoningDelta, &llmprotocol.Content{
 			Kind: llmprotocol.ContentReasoning, Signature: wire.Delta.Signature,
-			Reasoning: llmprotocol.ReasoningScopeText,
+			Reasoning: thinking,
 		}
+	case "citations_delta":
+		citations := append(append([]byte("["), wire.Delta.Citation...), ']')
+		event.Type, event.Content = llmprotocol.EventOutputTextDelta, &llmprotocol.Content{Kind: llmprotocol.ContentText, Raw: citations}
 	default:
-		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unknown_stream_delta", "Anthropic stream delta is unsupported", nil)
+		return llmprotocol.Event{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unknown_stream_delta", "Anthropic stream delta "+strconv.Quote(wire.Delta.Type)+" is unsupported", nil)
 	}
 	return event, nil
 }
 
-func decodeAnthropicMessageStartUsage(wire anthropicUsageWire, policy llmprotocol.Policy, diagnostics *llmprotocol.Diagnostics) llmprotocol.Usage {
+func decodeAnthropicMessageStartUsage(wire anthropicUsageWire) llmprotocol.Usage {
 	cacheWrite := wire.CacheCreationInputTokens
-	cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(
-		wire.CacheCreation, cacheWrite, policy, diagnostics,
-	)
+	cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(wire.CacheCreation, cacheWrite)
 	if derivedAggregate != nil {
 		cacheWrite = *derivedAggregate
 	}
@@ -427,6 +452,7 @@ func decodeAnthropicMessageStartUsage(wire anthropicUsageWire, policy llmprotoco
 		InputCacheWrite5m: cacheWrite5m,
 		InputCacheWrite1h: cacheWrite1h,
 		InputTotal:        authoritative(wire.InputTokens + wire.CacheReadInputTokens + cacheWrite),
+		BilledCost:        llmprotocol.ProviderBilledCost(wire.TotalCost),
 	}
 	// message_start's output count is provisional. A reasoning/other split
 	// taken from it can shrink once message_delta reports the thinking count,
@@ -449,9 +475,7 @@ func decodeAnthropicMessageDeltaUsage(wire anthropicMessageDeltaUsageWire) llmpr
 		if cacheWrite != nil {
 			aggregate = *cacheWrite
 		}
-		cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(
-			wire.CacheCreation, aggregate, llmprotocol.Policy{}, nil,
-		)
+		cacheWrite5m, cacheWrite1h, derivedAggregate := decodeAnthropicCacheCreationTiers(wire.CacheCreation, aggregate)
 		usage.InputCacheWrite5m, usage.InputCacheWrite1h = cacheWrite5m, cacheWrite1h
 		if derivedAggregate != nil {
 			cacheWrite = derivedAggregate
@@ -477,6 +501,7 @@ func decodeAnthropicMessageDeltaUsage(wire anthropicMessageDeltaUsageWire) llmpr
 	usage.OutputReasoning = authoritative(reasoning)
 	usage.OutputOther = authoritative(other)
 	usage.OutputTotal = authoritative(wire.OutputTokens)
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage
 }
 
@@ -494,6 +519,7 @@ func encodeAnthropicMessageDeltaUsage(usage llmprotocol.Usage) *anthropicMessage
 		CacheCreation:            creation,
 		OutputTokensDetails:      full.OutputTokensDetails,
 		ServerToolUse:            full.ServerToolUse,
+		TotalCost:                full.TotalCost,
 	}
 }
 
@@ -508,6 +534,11 @@ func (decoder *anthropicStreamDecoder) Finalize(reason error) ([]llmprotocol.Eve
 }
 
 func (encoder *anthropicStreamEncoder) Push(event llmprotocol.Event) ([][]byte, llmprotocol.Diagnostics, error) {
+	if event.Content != nil {
+		if err := requireReasoningRepresentation(llmprotocol.AnthropicMessagesV1, []llmprotocol.Content{*event.Content}); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := rejectReasoningContinuity(llmprotocol.AnthropicMessagesV1, llmprotocol.RequiredEventCapabilities(event)); err != nil {
 		return nil, nil, err
 	}
@@ -568,7 +599,18 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicItemStartEvent(
 	if event.Content.Kind != "" {
 		kind = event.Content.Kind
 	}
-	frames, _, err := encoder.ensureAnthropicBlockStarted(event, kind)
+	// Reasoning starts with its words or its signature. An item that has neither,
+	// such as a GPT's without a summary, gets no block (completeAnthropicItem).
+	if kind == llmprotocol.ContentReasoning && event.Content.Text == "" && event.Content.Signature == "" {
+		return nil, nil, nil
+	}
+	frames, key, err := encoder.ensureAnthropicBlockStarted(event, kind)
+	if err == nil {
+		frames, err = encodeAnthropicServerToolStart(frames, encoder.blockIndexes[key], event.Content)
+	}
+	if err == nil && kind == llmprotocol.ContentText {
+		frames, err = encodeAnthropicCitationDeltas(frames, encoder.blockIndexes[key], event.Content)
+	}
 	return frames, nil, err
 }
 
@@ -579,10 +621,21 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicReasoningDelta(
 	if err != nil {
 		return nil, nil, err
 	}
+	if encoder.blockRedacted[key] {
+		// Redacted blocks carry their opaque data only in the start frame. An
+		// attempt to stream text or a signature into one has no safe rendering.
+		if event.Delta != "" || event.Content != nil && event.Content.Signature != "" {
+			return nil, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_content", "redacted reasoning cannot carry a delta", nil)
+		}
+		return frames, nil, nil
+	}
 	blockIndex := encoder.blockIndexes[key]
 	frames, err = appendAnthropicReasoningText(frames, blockIndex, event.Delta)
 	if err != nil {
 		return nil, nil, err
+	}
+	if event.Content != nil && event.Content.Signature != "" {
+		encoder.blockSigned[key] = true
 	}
 	frames, err = appendAnthropicReasoningSignature(frames, blockIndex, event.Content)
 	return frames, nil, err
@@ -636,7 +689,7 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicLifecycleEvent(
 	var diagnostics llmprotocol.Diagnostics
 	switch event.Type {
 	case llmprotocol.EventResponseStarted:
-		wire = encodeAnthropicMessageStart(event)
+		wire = encodeAnthropicMessageStart(event, encoder.context)
 	case llmprotocol.EventUsageUpdated:
 		if event.Usage == nil {
 			return nil, nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "usage_event_invalid", "usage event is invalid", nil)
@@ -666,15 +719,22 @@ func encodeAnthropicWireFrame(wire anthropicEventWire) ([][]byte, llmprotocol.Di
 	return [][]byte{frame}, nil, err
 }
 
-func encodeAnthropicMessageStart(event llmprotocol.Event) anthropicEventWire {
+// encodeAnthropicMessageStart reports the provider's input usage when the
+// provider reported it by now, and the Router's own estimate otherwise: a
+// Chat or Responses provider reports usage only at the end, and the final
+// message_delta carries it.
+func encodeAnthropicMessageStart(event llmprotocol.Event, context llmprotocol.StreamContext) anthropicEventWire {
 	usage := newAnthropicUsageWire()
 	if event.Usage != nil && event.Usage.State == llmprotocol.UsageAvailable {
 		usage = encodeAnthropicUsage(*event.Usage)
+	} else {
+		usage.InputTokens = context.EstimatedInputTokens
 	}
 	return anthropicEventWire{
 		Type: "message_start",
 		Message: &anthropicResponseWire{
-			ID: event.ResponseID, Type: "message", Role: "assistant", Model: event.Model,
+			ID:   anthropicReplyID(context.Source, anthropicMessageIDPrefix, event.ResponseID),
+			Type: "message", Role: "assistant", Model: event.Model,
 			Content: json.RawMessage(`[]`), Usage: usage,
 		},
 	}
@@ -733,14 +793,30 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicItemStart(
 	kind llmprotocol.ContentKind,
 ) anthropicEventWire {
 	block := &anthropicContentWire{Type: "text", Text: ""}
-	if kind == llmprotocol.ContentToolCall {
-		block.Type, block.ID, block.Name, block.Input = "tool_use", event.ToolCall.ID, event.ToolCall.Name, json.RawMessage(`{}`)
-	} else if kind == llmprotocol.ContentReasoning {
-		signature := ""
-		if event.Content != nil {
-			signature = event.Content.Signature
+	switch kind {
+	case llmprotocol.ContentText:
+		if event.Content != nil && len(event.Content.Raw) > 0 {
+			block.Citations = json.RawMessage(`[]`)
 		}
-		block.Type, block.Text, block.Thinking, block.Signature = "thinking", "", "", signature
+	case llmprotocol.ContentServerTool:
+		block.raw, _ = splitAnthropicServerToolInput(event.Content.Raw)
+	case llmprotocol.ContentToolCall:
+		block.Type, block.Name, block.Input = "tool_use", event.ToolCall.Name, json.RawMessage(`{}`)
+		block.ID = anthropicReplyID(encoder.context.Source, anthropicToolUseIDPrefix, event.ToolCall.ID)
+	case llmprotocol.ContentReasoning:
+		if event.Content != nil && event.Content.Reasoning == llmprotocol.ReasoningScopeRedacted {
+			// Opaque redacted state is carried whole in the start frame; there
+			// is no text or signature delta to follow it.
+			block.Type, block.Data = "redacted_thinking", event.Content.Signature
+			encoder.blockRedacted[key] = true
+			break
+		}
+		// As with Anthropic, a block begins empty and has its signature in a delta
+		// alone: a client may join what the start and the deltas say.
+		block.Type, block.Text, block.Thinking, block.Signature, block.signed = "thinking", "", "", "", true
+		if event.Content != nil {
+			encoder.blockSignature[key] = event.Content.Signature
+		}
 	}
 	return anthropicEventWire{Type: "content_block_start", Index: anthropicIndex(encoder.blockIndexes[key]), ContentBlock: block}
 }
@@ -756,15 +832,19 @@ func (encoder *anthropicStreamEncoder) completeAnthropicItem(
 			return nil, nil, err
 		}
 		frames = append(frames, started...)
-		delta := anthropicEventWire{
-			Type: "content_block_delta", Index: anthropicIndex(encoder.blockIndexes[key]),
-			Delta: &anthropicDeltaWire{Type: "input_json_delta", PartialJSON: event.ToolCall.Arguments},
+		// A call cut right after its name has no arguments, and Messages has
+		// no empty input_json_delta, so the block stops after it starts.
+		if event.ToolCall.Arguments != "" {
+			delta := anthropicEventWire{
+				Type: "content_block_delta", Index: anthropicIndex(encoder.blockIndexes[key]),
+				Delta: &anthropicDeltaWire{Type: "input_json_delta", PartialJSON: event.ToolCall.Arguments},
+			}
+			deltaFrames, _, err := encodeAnthropicWireFrame(delta)
+			if err != nil {
+				return nil, nil, err
+			}
+			frames = append(frames, deltaFrames...)
 		}
-		deltaFrames, _, err := encodeAnthropicWireFrame(delta)
-		if err != nil {
-			return nil, nil, err
-		}
-		frames = append(frames, deltaFrames...)
 		keys = append(keys, key)
 	}
 	if len(keys) == 0 {
@@ -773,6 +853,12 @@ func (encoder *anthropicStreamEncoder) completeAnthropicItem(
 			kind = llmprotocol.ContentToolCall
 		} else if event.Content != nil && event.Content.Kind != "" {
 			kind = event.Content.Kind
+		}
+		// Reasoning that streamed nothing, all of it omitted or dropped, has no
+		// block: an unsigned empty thinking block carries nothing, and the
+		// buffered reply leaves such an item out.
+		if kind == llmprotocol.ContentReasoning && event.Content.Signature == "" {
+			return frames, nil, nil
 		}
 		started, key, err := encoder.ensureAnthropicBlockStarted(event, kind)
 		if err != nil {
@@ -795,6 +881,22 @@ func (encoder *anthropicStreamEncoder) stopAnthropicBlock(key streamContentKey) 
 	if !encoder.blockStarted[key] || encoder.blockStopped[key] {
 		return nil, nil
 	}
+	var frames [][]byte
+	// A thinking block ends with its signature, if no delta had it: the one that
+	// came with its start or its end, or an empty one when the backend gave
+	// none. A redacted block already carried its data in the start frame, so
+	// there is no signature delta to append.
+	if encoder.blocks[key] == llmprotocol.ContentReasoning && !encoder.blockSigned[key] && !encoder.blockRedacted[key] {
+		delta := anthropicEventWire{
+			Type: "content_block_delta", Index: anthropicIndex(encoder.blockIndexes[key]),
+			Delta: &anthropicDeltaWire{Type: "signature_delta", Signature: encoder.blockSignature[key]},
+		}
+		frame, err := encodeSSE(delta.Type, delta)
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, frame)
+	}
 	wire := anthropicEventWire{Type: "content_block_stop", Index: anthropicIndex(encoder.blockIndexes[key])}
 	frame, err := encodeSSE(wire.Type, wire)
 	if err != nil {
@@ -804,7 +906,7 @@ func (encoder *anthropicStreamEncoder) stopAnthropicBlock(key streamContentKey) 
 	if encoder.hasActiveBlock && encoder.activeBlock == key {
 		encoder.hasActiveBlock = false
 	}
-	return [][]byte{frame}, nil
+	return append(frames, frame), nil
 }
 
 func (encoder *anthropicStreamEncoder) encodeAnthropicCompletion(
@@ -831,7 +933,6 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicCompletion(
 	stopEvent := anthropicEventWire{Type: "message_stop"}
 	second, err := encodeSSE(stopEvent.Type, stopEvent)
 	var diagnostics llmprotocol.Diagnostics
-	appendAnthropicPartialCacheOmission(&diagnostics, encoder.policy, encoder.context.Source, *event.Usage)
 	appendAnthropicPartialOutputOmission(&diagnostics, encoder.policy, encoder.context.Source, *event.Usage)
 	return [][]byte{first, second}, diagnostics, err
 }
@@ -880,8 +981,8 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicTextDelta(
 	if err != nil {
 		return nil, diagnostics, err
 	}
-	if event.Delta == "" {
-		return frames, diagnostics, nil
+	if frames, err = encodeAnthropicCitationDeltas(frames, encoder.blockIndexes[key], event.Content); err != nil || event.Delta == "" {
+		return frames, diagnostics, err
 	}
 	wire := anthropicEventWire{
 		Type: "content_block_delta", Index: anthropicIndex(encoder.blockIndexes[key]),
@@ -899,7 +1000,7 @@ func (encoder *anthropicStreamEncoder) Finalize(reason error) ([][]byte, llmprot
 		return nil, nil, nil
 	}
 	encoder.terminal = true
-	protocolError := streamFinalizationError(reason, "stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	wire := anthropicEventWire{Type: "error", Error: &anthropicErrorWire{
 		Type: canonicalAnthropicErrorType(protocolError), Message: protocolError.Message,
 	}}

@@ -12,6 +12,8 @@ translation:
 
 ## 概览
 
+如果想从使用场景出发，可以[浏览路由配方](https://recipes.vllm-sr.ai)，查看它们的模型、推荐风格和支持的 harness。`vllm-sr serve --recipe <id>` 启动一个配方，并由 Dashboard 设置它的模型；`vllm-sr recipe export <id>` 写出它的配置。
+
 配方是完整的路由策略边界。它拥有一个目标所用的证据和控制流：信号、投影、决策、路由策略、选择或 looper 算法，以及路由局部插件。
 
 ## 解决什么问题？
@@ -82,9 +84,24 @@ providers:
 | 决策、优先级和路由策略 | Router 的决策模型和嵌入模型 |
 | 选择与 looper 策略 | API、身份、可观测性和传输设置 |
 | 路由局部插件 | 外部存储和集成服务 |
-| 缓存、回放、学习、会话和指标命名空间 | 模型文件和服务连接 |
+| 缓存、回放、学习、会话和指标命名空间；同一配方的各个版本可以[共享会话](#keep-sessions-across-versions) | 模型文件和服务连接 |
 
 共享基础设施不会让策略变成全局。例如，共享的 PII 模型可以为多个配方服务，而每个配方定义自己的 PII 信号、阈值和决策行为。
+
+## 跨版本保持会话 {#keep-sessions-across-versions}
+
+[路由学习防护](../learning/protection)让智能体的会话保持在它的模型上，并以配方的名称保存这些状态。如果配方的新版本有自己的名称，例如 `coding-v7` 之后的 `coding-v8`，转到新版本的会话就会从头开始：它的工具循环会在中途重新决策，可能更换模型。为各个版本设置同一个 `session_namespace`，会话就会从原处继续：
+
+```yaml
+recipes:
+  - name: coding-v8
+    session_namespace: coding
+```
+
+- **各版本共享什么：** 会话所保持的决策和模型、故障转移和交接记录，以及最近为它服务的模型。决策按名称延续：保持在 `implement` 上的循环，会继续使用下一版本的 `implement`；只要该决策仍列出循环的模型，模型也不变。如果不再列出，[循环会改用另一个模型继续](../learning/protection#guards)。
+- **什么仍然分开：** Replay、指标、响应缓存以及 Router 对模型的学习结果仍按配方自己的名称记录，因此可以比较不同版本。
+- **未设置时**，配方以自己的名称保存会话，其他配方也可以填写这个名称：在 `coding-v8` 上设置 `session_namespace: coding-v7`，就会延续没有命名空间的 `coding-v7` 的会话。
+- **只用于同一配方的各个版本。** 互不相关的配方也可以共享命名空间，但客户端把对话从一个配方转到另一个时，该对话会被当作在延续：两个配方有同名决策时，它会保持在另一个配方做出的决策上，防护也会偏向它原来的模型。
 
 ## 安全地更新配方 {#update-recipes-safely}
 
@@ -109,4 +126,4 @@ providers:
 - 配方隔离不会隔离 Router 进程、网络、提供商凭据或后台服务。当这些必须成为租户边界时，请使用单独部署。
 - 路由插件和共享服务可能持久化提示词、响应和路由元数据。对每个已启用的存储应用保留、访问和加密策略。
 
-浏览[完整配方示例及其 Model Cards](https://github.com/vllm-project/semantic-router/tree/main/config/recipes)。目录、CLI、后端绑定和服务工作流请从[模型、入口与服务](models-entrypoints-serving)开始。
+浏览[路由配方及其 Model Cards](https://github.com/vllm-project/semantic-router/tree/main/recipes/routing)。目录、CLI、后端绑定和服务工作流请从[模型、入口与服务](models-entrypoints-serving)开始。

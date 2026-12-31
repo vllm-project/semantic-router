@@ -2,9 +2,11 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 const (
@@ -139,6 +141,13 @@ func validateProviderReasoningControl(
 		return nil
 	}
 	effectiveMode, effectiveEffort := effectiveProviderReasoningValues(family, useReasoning, mode, effort)
+	sent := effectiveEffort
+	if !useReasoning && slices.Contains(llmprotocol.ReasoningEfforts(), family.Disabled) {
+		sent = family.Disabled
+	}
+	if sent != "" && len(params.ReasoningEfforts) > 0 && !reasoningValueAllowed(params.ReasoningEfforts, sent) {
+		return fmt.Errorf("%s: reasoning_effort %q is none of the model's reasoning_efforts, %s", path, sent, strings.Join(params.ReasoningEfforts, ", "))
+	}
 	for _, endpoint := range params.PreferredEndpoints {
 		profile, exists := cfg.ProviderProfiles[endpoint]
 		if !exists {
@@ -219,6 +228,15 @@ func reasoningValueAllowed(values []string, candidate string) bool {
 		}
 	}
 	return false
+}
+
+// CanProjectReasoningOff reports whether every Provider binding of model can
+// send its reasoning family's off control, as a decision's use_reasoning:
+// false requires.
+func (c *RouterConfig) CanProjectReasoningOff(model string) bool {
+	family := c.GetModelReasoningFamily(model)
+	return reasoningFamilyCanDisableConfig(family) &&
+		validateProviderReasoningControl(c, "", model, family, false, "", "") == nil
 }
 
 func reasoningFamilyCanDisableConfig(family *ReasoningFamilyConfig) bool {

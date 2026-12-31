@@ -1639,7 +1639,7 @@ func TestCompileAllPluginTypes(t *testing.T) {
 		{
 			name:       "router_replay_shadow",
 			pluginType: "router_replay",
-			body:       `enabled: true shadow: { model: "candidate" sample_rate: 0.1 max_concurrency: 2 timeout_seconds: 20 forward_headers: ["x-tenant"] }`,
+			body:       `enabled: true shadow: { models: ["candidate", "other"] sample_rate: 0.1 execution: { max_concurrency: 2 timeout: "20s" } budget: { max_response_bytes: 4096 } capture: { enabled: true max_bytes: 1024 } }`,
 			verifyType: "router_replay",
 		},
 		{
@@ -1759,7 +1759,7 @@ ROUTE math_route {
 			},
 		}
 		modelParams := cfgP.ModelConfig["qwen2.5:3b"]
-		modelParams.Catalog = "vllm-sr/mom-v1-lite"
+		modelParams.Catalog = "vllm-sr/private-assistant"
 		modelParams.ReasoningFamily = "qwen3"
 		cfgP.ModelConfig["qwen2.5:3b"] = modelParams
 		crdBytes, err := EmitCRD(cfgP, "test", "ns")
@@ -1777,7 +1777,7 @@ ROUTE math_route {
 		if !strings.Contains(crdStr, "name: vllm-qwen-svc") {
 			t.Error("CRD vllmEndpoints should have service name from address")
 		}
-		if !strings.Contains(crdStr, "catalog: vllm-sr/mom-v1-lite") ||
+		if !strings.Contains(crdStr, "catalog: vllm-sr/private-assistant") ||
 			!strings.Contains(crdStr, "family: qwen3") {
 			t.Error("CRD vllmEndpoints should preserve catalog and reasoning")
 		}
@@ -2001,6 +2001,105 @@ func TestParseNestedObjects(t *testing.T) {
 	if !ok || sv.V != "deep" {
 		t.Errorf("expected deep, got %v", inner.Fields["value"])
 	}
+}
+
+func TestParseMapLiteralQuotedKeys(t *testing.T) {
+	t.Run("duplicate bare and quoted keys", func(t *testing.T) {
+		for _, tc := range []struct{ name, entries string }{
+			{"quoted last", `method: "first", "method": "last"`},
+			{"bare last", `"method": "first", method: "last"`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				prog, errs := Parse(`MODEL m { nested: { ` + tc.entries + ` } }`)
+				if len(errs) > 0 {
+					t.Fatalf("parse errors: %v", errs)
+				}
+				nested, ok := prog.Models[0].Fields["nested"].(ObjectValue)
+				if !ok {
+					t.Fatalf("expected nested ObjectValue, got %T", prog.Models[0].Fields["nested"])
+				}
+				if len(nested.Fields) != 1 || nested.Fields["method"] != (StringValue{V: "last"}) {
+					t.Errorf("expected one method entry with the last value, got %#v", nested.Fields)
+				}
+			})
+		}
+	})
+
+	t.Run("special and escaped map keys", func(t *testing.T) {
+		input := `MODEL m {
+  nested: {
+    "qwen3:32b": "tagged"
+    "01-ai/yi-34b": "digit-leading"
+    "model\"one": "quote"
+    "model\\two": "backslash"
+    "": "empty"
+  }
+}`
+		prog, errs := Parse(input)
+		if len(errs) > 0 {
+			t.Fatalf("parse errors: %v", errs)
+		}
+		nested, ok := prog.Models[0].Fields["nested"].(ObjectValue)
+		if !ok {
+			t.Fatalf("expected nested ObjectValue, got %T", prog.Models[0].Fields["nested"])
+		}
+		want := map[string]string{
+			"qwen3:32b":    "tagged",
+			"01-ai/yi-34b": "digit-leading",
+			`model"one`:    "quote",
+			`model\two`:    "backslash",
+			"":             "empty",
+		}
+		if len(nested.Fields) != len(want) {
+			t.Fatalf("got %d entries (%#v), want %d", len(nested.Fields), nested.Fields, len(want))
+		}
+		for k, v := range want {
+			if got := nested.Fields[k]; got != (StringValue{V: v}) {
+				t.Errorf("nested[%q] = %#v, want %q", k, got, v)
+			}
+		}
+	})
+
+	t.Run("block fields still reject quoted keys", func(t *testing.T) {
+		for _, tc := range []struct{ name, src string }{
+			{"signal block", `SIGNAL keyword test { "method": "regex" }`},
+			{"routing block", `ROUTING { "strategy": "priority" }`},
+			{"model block", `MODEL m { "param_size": "7b" }`},
+			{"output block", "ROUTE r {\n  PRIORITY 1\n  MODEL \"m\"\n  OUTPUT { \"kind\": \"image\" }\n}"},
+			{"retention block", "ROUTE r {\n  PRIORITY 1\n  MODEL \"m\"\n  RETENTION { \"drop\": true }\n}"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, errs := Parse(tc.src); len(errs) == 0 {
+					t.Errorf("expected parse error for quoted block field in %s", tc.src)
+				}
+			})
+		}
+	})
+
+	t.Run("entrypoint client_auth reads quoted keys like bare ones", func(t *testing.T) {
+		compile := func(policy string) (*config.RouterConfig, []error) {
+			return Compile(`ENTRYPOINT { model_names: ["fast"] recipe: "default" client_auth: ` + policy + ` }`)
+		}
+		bare, errs := compile(`{ type: "bearer_api_key", api_key_envs: ["FAST"] }`)
+		if len(errs) > 0 {
+			t.Fatalf("compile errors with bare keys: %v", errs)
+		}
+		quoted, errs := compile(`{ "type": "bearer_api_key", "api_key_envs": ["FAST"] }`)
+		if len(errs) > 0 {
+			t.Fatalf("compile errors with quoted keys: %v", errs)
+		}
+		if len(bare.Entrypoints) != 1 || bare.Entrypoints[0].ClientAuth == nil || !reflect.DeepEqual(quoted.Entrypoints, bare.Entrypoints) {
+			t.Errorf("quoted keys gave %+v, bare keys gave %+v", quoted.Entrypoints, bare.Entrypoints)
+		}
+		for _, policy := range []string{
+			`{ type: "bearer_api_key", "type": "bearer_api_key" }`,
+			`{ type: "bearer_api_key", "type": "bearer_api_key", api_key_envs: ["FAST"] }`,
+		} {
+			if _, errs := compile(policy); !containsError(errs, "client_auth") {
+				t.Errorf("expected a client_auth error for a key given bare and quoted in %s, got %v", policy, errs)
+			}
+		}
+	})
 }
 
 func TestParseBareIdentAsValue(t *testing.T) {
@@ -2405,7 +2504,7 @@ func TestLargeScaleInput(t *testing.T) {
 
 func TestAllSignalTypesRoundTrip(t *testing.T) {
 	input := `
-SIGNAL keyword kw { operator: "any" keywords: ["test"] case_sensitive: true method: "exact" }
+SIGNAL keyword kw { operator: "any" keywords: ["test"] case_sensitive: true method: "regex" }
 SIGNAL jailbreak emb { predicate: { gte: 0.75 } }
 SIGNAL domain dom { description: "test" labels: ["math"] }
 SIGNAL fact_check fc { description: "fact check" }
@@ -3378,6 +3477,10 @@ SIGNAL conversation conv {
   feature: { type: "count", source: { type: "message", role: "user" } }
   predicate: { gte: 2 }
 }
+SIGNAL conversation failing_tools {
+  feature: { type: "count", source: { type: "failed_tool_result" } }
+  predicate: { gte: 2 }
+}
 SIGNAL complexity comp { labels: ["hard"] }
 SIGNAL modality mod { description: "image" labels: ["image"] }
 SIGNAL authz auth { role: "admin" subjects: [{ kind: "User", name: "admin" }] }
@@ -3406,6 +3509,7 @@ ROUTE test_route { PRIORITY 1 WHEN domain("dom") MODEL "m:1b" }
 		"SIGNAL jailbreak jb", "SIGNAL safety unsafe", "SIGNAL pii pii_rule", "SIGNAL hallucination halu",
 		"SIGNAL refusal declined", "SIGNAL input_modality pictures",
 		`threshold: 0.6`, `previous_turns: 2`, `model_scores:`, `count: { gte: 1 }`, `modality: "image"`,
+		`type: "failed_tool_result"`,
 	} {
 		if !strings.Contains(dslText, want) {
 			t.Errorf("decompiled DSL missing %q:\n%s", want, dslText)
@@ -3490,6 +3594,46 @@ ROUTE r{PRIORITY 100 WHEN domain("math") MODEL "m:1b"(reasoning=true)}`
 	}
 	if _, ok := cfg.ModelConfig["m:1b"]; !ok {
 		t.Fatalf("formatted routing DSL should preserve model catalog, got %#v", cfg.ModelConfig)
+	}
+}
+
+func TestFormatDeclarationNames(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		quoted bool
+	}{
+		{"128k_context", true},
+		{"-local", true},
+		{".local", true},
+		{"/local", true},
+		{"two words", true},
+		{"模型", true},
+		{"", true},
+		{"_128k", false},
+		{"Model-2.0/local", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(`SIGNAL context %[1]q { min_tokens: "100K" }
+ROUTE %[1]q { PRIORITY 100 WHEN context(%[1]q) MODEL "m:1b" }`, tc.name)
+			formatted, err := Format(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, errs := Compile(formatted)
+			if len(errs) > 0 {
+				t.Fatalf("compile errors: %v\n%s", errs, formatted)
+			}
+			if cfg.ContextRules[0].Name != tc.name || cfg.Decisions[0].Name != tc.name {
+				t.Fatalf("formatted signal = %q, route = %q, want %q", cfg.ContextRules[0].Name, cfg.Decisions[0].Name, tc.name)
+			}
+			want := tc.name
+			if tc.quoted {
+				want = fmt.Sprintf("%q", want)
+			}
+			if !strings.Contains(formatted, "SIGNAL context "+want+" {") || !strings.Contains(formatted, "ROUTE "+want+" {") {
+				t.Fatalf("expected declarations with name %s:\n%s", want, formatted)
+			}
+		})
 	}
 }
 

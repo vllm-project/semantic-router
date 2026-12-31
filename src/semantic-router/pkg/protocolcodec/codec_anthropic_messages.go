@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 const defaultAnthropicMaxOutputTokens int64 = 4096
@@ -26,7 +27,7 @@ func (AnthropicMessagesCodec) Capabilities() llmprotocol.CapabilitySet {
 		llmprotocol.CapabilityStrictJSONSchema, llmprotocol.CapabilitySamplingTopK,
 		llmprotocol.CapabilityStopSequences, llmprotocol.CapabilityReasoningAdaptive,
 		llmprotocol.CapabilityReasoningSignature, llmprotocol.CapabilityReasoningDisplay,
-		llmprotocol.CapabilityMatchedStopSequence,
+		llmprotocol.CapabilityMatchedStopSequence, llmprotocol.CapabilityServerTools,
 	)
 }
 
@@ -50,12 +51,14 @@ type anthropicRequestWire struct {
 	OutputConfig      *anthropicOutputConfigWire `json:"output_config,omitempty"`
 	ServiceTier       json.RawMessage            `json:"service_tier,omitempty"`
 	ContextManagement json.RawMessage            `json:"context_management,omitempty"`
+	Safeguards        json.RawMessage            `json:"safeguards,omitempty"`
 }
 
 type anthropicMessageWire struct {
 	Role         string                     `json:"role"`
 	Content      json.RawMessage            `json:"content"`
 	OutputConfig *anthropicOutputConfigWire `json:"output_config,omitempty"`
+	ClearAt      string                     `json:"clear_at,omitempty"`
 }
 
 type anthropicContentWire struct {
@@ -79,25 +82,35 @@ type anthropicContentWire struct {
 	ToolsetName     json.RawMessage            `json:"toolset_name,omitempty"`
 	Transformations json.RawMessage            `json:"transformations,omitempty"`
 	FileID          string                     `json:"file_id,omitempty"`
+	// raw is a server tool block, sent as it was written.
+	raw json.RawMessage
+	// signed renders a thinking block's signature even when it is empty, as
+	// Messages replies carry it. It is not a wire field.
+	signed bool
 }
 
-func (wire anthropicContentWire) MarshalJSON() ([]byte, error) {
-	type wireAlias anthropicContentWire
-	body, err := json.Marshal(wireAlias(wire))
-	if err != nil {
-		return nil, err
+func (wire anthropicContentWire) MarshalJSON() ([]byte, error) { return wire.AppendJSON(nil) }
+
+func (wire anthropicContentWire) AppendJSON(out []byte) ([]byte, error) {
+	if wire.raw != nil {
+		return appendRawJSON(out, wire.raw)
 	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
-		return nil, err
-	}
+	var always []string
 	switch wire.Type {
 	case "text":
-		object["text"], _ = json.Marshal(wire.Text)
+		always = []string{"text"}
 	case "thinking":
-		object["thinking"], _ = json.Marshal(wire.Thinking)
+		always = []string{"thinking"}
+		if wire.signed {
+			always = append(always, "signature")
+		}
+	case "redacted_thinking":
+		// data is required by Messages; omitempty alone would drop an empty
+		// payload and emit a block the API would reject.
+		always = []string{"data"}
 	}
-	return json.Marshal(object)
+	type wireAlias anthropicContentWire
+	return wirejson.AppendSorted(out, wireAlias(wire), always...)
 }
 
 type anthropicMediaSourceWire struct {
@@ -138,9 +151,18 @@ type anthropicToolChoiceWire struct {
 }
 
 type anthropicThinkingWire struct {
-	Type         string `json:"type"`
-	BudgetTokens *int64 `json:"budget_tokens,omitempty"`
-	Display      string `json:"display,omitempty"`
+	Type         string                     `json:"type"`
+	BudgetTokens *int64                     `json:"budget_tokens,omitempty"`
+	Display      string                     `json:"display,omitempty"`
+	BlockBinding *anthropicBlockBindingWire `json:"block_binding,omitempty"`
+}
+
+// anthropicBlockBindingWire says what Anthropic does with a thinking block
+// whose system prompt, tools or earlier messages are not what they were when
+// the block was written. The client's anthropic-beta header turns it on.
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
+type anthropicBlockBindingWire struct {
+	PrefixMismatchBehavior string `json:"prefix_mismatch_behavior,omitempty"`
 }
 
 type anthropicOutputConfigWire struct {
@@ -162,10 +184,11 @@ func (AnthropicMessagesCodec) DecodeRequest(body []byte, policy llmprotocol.Poli
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
 	request := decodeAnthropicBaseRequest(wire)
-	if err := decodeAnthropicRequestFields(wire, &request, policy); err != nil {
+	var diagnostics llmprotocol.Diagnostics
+	if err := decodeAnthropicRequestFields(wire, &request, policy, &diagnostics); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, err
 	}
-	return request, requestEnvelope(llmprotocol.AnthropicMessagesV1, body, request.Generation, policy), nil, nil
+	return request, requestEnvelope(llmprotocol.AnthropicMessagesV1, body, request.Generation, policy), diagnostics, nil
 }
 
 func validateAnthropicRequestWire(wire anthropicRequestWire) error {
@@ -206,7 +229,12 @@ func validateAnthropicRequestWire(wire anthropicRequestWire) error {
 	return nil
 }
 
-func decodeAnthropicRequestFields(wire anthropicRequestWire, request *llmprotocol.Request, policy llmprotocol.Policy) error {
+func decodeAnthropicRequestFields(
+	wire anthropicRequestWire,
+	request *llmprotocol.Request,
+	policy llmprotocol.Policy,
+	diagnostics *llmprotocol.Diagnostics,
+) error {
 	if err := decodeAnthropicOutputConfig(wire.OutputConfig, request); err != nil {
 		return err
 	}
@@ -219,10 +247,14 @@ func decodeAnthropicRequestFields(wire anthropicRequestWire, request *llmprotoco
 	if err := decodeAnthropicSystem(wire.System, request, policy); err != nil {
 		return err
 	}
-	if err := decodeAnthropicMessages(wire.Messages, request, policy); err != nil {
+	changes, inPlace, err := decodeAnthropicMessages(wire.Messages, request, policy, diagnostics)
+	if err != nil {
 		return err
 	}
-	if err := decodeAnthropicTools(wire.Tools, request, policy); err != nil {
+	if err := decodeAnthropicTools(wire.Tools, request, policy, diagnostics); err != nil {
+		return err
+	}
+	if err := applyAnthropicToolChanges(request, changes, inPlace); err != nil {
 		return err
 	}
 	return decodeAnthropicToolChoice(wire.ToolChoice, request)
@@ -276,6 +308,7 @@ func decodeAnthropicBaseRequest(wire anthropicRequestWire) llmprotocol.Request {
 		},
 		Trusted:           llmprotocol.TrustedMetadata{SourceFormat: llmprotocol.AnthropicMessagesV1},
 		ContextManagement: append(json.RawMessage(nil), wire.ContextManagement...),
+		Safeguards:        append(json.RawMessage(nil), wire.Safeguards...),
 	}
 	if wire.Metadata != nil && wire.Metadata.UserID != "" {
 		request.EndUserID = wire.Metadata.UserID
@@ -300,16 +333,16 @@ func decodeAnthropicThinking(thinking *anthropicThinkingWire, request *llmprotoc
 		request.ReasoningMode = llmprotocol.ReasoningModeEnabled
 		request.ReasoningBudgetTokens = llmprotocol.Int64(*thinking.BudgetTokens)
 		request.ReasoningDisplay = thinking.Display
-	case "disabled":
-		if thinking.BudgetTokens != nil || thinking.Display != "" {
+	case "disabled", "between_tools":
+		if thinking.BudgetTokens != nil || thinking.Display != "" || thinking.BlockBinding != nil {
 			return llmprotocol.NewError(
 				llmprotocol.ErrorInvalidRequest,
-				"invalid_disabled_thinking",
-				"disabled Anthropic thinking cannot include budget_tokens or display",
+				"invalid_"+thinking.Type+"_thinking",
+				thinking.Type+" Anthropic thinking cannot include budget_tokens, display or block_binding",
 				nil,
 			)
 		}
-		request.ReasoningMode = llmprotocol.ReasoningModeDisabled
+		request.ReasoningMode = llmprotocol.ReasoningMode(thinking.Type)
 	case "adaptive":
 		if thinking.BudgetTokens != nil {
 			return llmprotocol.NewError(
@@ -334,6 +367,9 @@ func decodeAnthropicThinking(thinking *anthropicThinkingWire, request *llmprotoc
 			"Anthropic thinking mode is unsupported", nil,
 		)
 	}
+	if thinking.BlockBinding != nil {
+		request.ReasoningPrefixMismatch = thinking.BlockBinding.PrefixMismatchBehavior
+	}
 	return nil
 }
 
@@ -349,18 +385,47 @@ func decodeAnthropicSystem(raw json.RawMessage, request *llmprotocol.Request, po
 	return nil
 }
 
-func decodeAnthropicMessages(messages []anthropicMessageWire, request *llmprotocol.Request, policy llmprotocol.Policy) error {
-	for _, messageWire := range messages {
-		message, err := decodeAnthropicMessage(messageWire, policy)
-		if err != nil {
-			return err
+// decodeAnthropicMessages decodes messages and returns what the system messages
+// among them change about the tools, and whether each of those blocks is kept
+// where it stood.
+func decodeAnthropicMessages(
+	messages []anthropicMessageWire,
+	request *llmprotocol.Request,
+	policy llmprotocol.Policy,
+	diagnostics *llmprotocol.Diagnostics,
+) ([]anthropicToolChange, bool, error) {
+	var changes []anthropicToolChange
+	inPlace := true
+	for position, messageWire := range messages {
+		if err := decodeAnthropicClearAt(messageWire); err != nil {
+			return nil, false, err
 		}
+		rest, taken, err := takeAnthropicToolChanges(messageWire, policy, diagnostics)
+		if err != nil {
+			return nil, false, err
+		}
+		changes = append(changes, taken...)
+		var message []llmprotocol.Message
+		if rest != nil {
+			if message, err = decodeAnthropicMessage(*rest, policy); err != nil {
+				return nil, false, err
+			}
+		}
+		for part := range message {
+			message[part].SourcePosition, message[part].ClearAt = position+1, messageWire.ClearAt
+		}
+		inPlace = keepAnthropicToolChanges(request.Messages, message, taken) && inPlace
 		request.Messages = append(request.Messages, message...)
 	}
-	return nil
+	return changes, inPlace, nil
 }
 
-func decodeAnthropicTools(raw json.RawMessage, request *llmprotocol.Request, policy llmprotocol.Policy) error {
+func decodeAnthropicTools(
+	raw json.RawMessage,
+	request *llmprotocol.Request,
+	policy llmprotocol.Policy,
+	diagnostics *llmprotocol.Diagnostics,
+) error {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
 	}
@@ -369,35 +434,48 @@ func decodeAnthropicTools(raw json.RawMessage, request *llmprotocol.Request, pol
 		return err
 	}
 	for _, toolBody := range toolBodies {
-		var discriminator struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(toolBody, &discriminator); err != nil {
-			return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Anthropic tool is invalid", err)
-		}
-		if discriminator.Type != "" && discriminator.Type != "custom" {
-			return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_tool", "only custom tools enter the model protocol", nil)
-		}
-		var toolWire anthropicToolWire
-		if err := decodeWireValue(toolBody, &toolWire, policy); err != nil {
+		tool, err := decodeAnthropicTool(toolBody, policy, diagnostics)
+		if err != nil {
 			return err
 		}
-		if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
-			"tools.allowed_callers":       toolWire.AllowedCallers,
-			"tools.defer_loading":         toolWire.DeferLoading,
-			"tools.eager_input_streaming": toolWire.EagerInputStreaming,
-			"tools.input_examples":        toolWire.InputExamples,
-		}); err != nil {
-			return err
-		}
-		schema := toolWire.InputSchema
-		if len(schema) == 0 {
-			schema = json.RawMessage(`{"type":"object"}`)
-		}
-		request.Tools = append(request.Tools, llmprotocol.Tool{Name: toolWire.Name, Description: toolWire.Description, InputSchema: schema, Strict: toolWire.Strict})
-		request.Tools[len(request.Tools)-1].Cache = decodeAnthropicCacheControl(toolWire.CacheControl)
+		request.Tools = append(request.Tools, tool)
 	}
 	return nil
+}
+
+func decodeAnthropicTool(toolBody json.RawMessage, policy llmprotocol.Policy, diagnostics *llmprotocol.Diagnostics) (llmprotocol.Tool, error) {
+	var discriminator struct {
+		Type string `json:"type"`
+	}
+	if err := wirejson.Unmarshal(toolBody, &discriminator); err != nil {
+		return llmprotocol.Tool{}, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Anthropic tool is invalid", err)
+	}
+	if discriminator.Type != "" && discriminator.Type != "custom" {
+		return decodeAnthropicServerTool(toolBody, discriminator.Type)
+	}
+	var toolWire anthropicToolWire
+	if err := decodeWireValue(toolBody, &toolWire, policy); err != nil {
+		return llmprotocol.Tool{}, err
+	}
+	deferred, err := decodeAnthropicDeferLoading(toolWire.DeferLoading)
+	if err != nil {
+		return llmprotocol.Tool{}, err
+	}
+	if err := rejectUnsupportedRequestFields(map[string]json.RawMessage{
+		"tools.allowed_callers":       toolWire.AllowedCallers,
+		"tools.eager_input_streaming": toolWire.EagerInputStreaming,
+		"tools.input_examples":        toolWire.InputExamples,
+	}); err != nil {
+		return llmprotocol.Tool{}, err
+	}
+	schema := toolWire.InputSchema
+	if len(schema) == 0 {
+		schema = json.RawMessage(`{"type":"object"}`)
+	}
+	return llmprotocol.Tool{
+		Name: toolWire.Name, Description: toolWire.Description, InputSchema: schema, Strict: toolWire.Strict,
+		Cache: decodeAnthropicCacheControl(toolWire.CacheControl), DeferLoading: deferred,
+	}, nil
 }
 
 func decodeAnthropicToolChoice(choice *anthropicToolChoiceWire, request *llmprotocol.Request) error {
@@ -508,8 +586,7 @@ func decodeAnthropicRequestContent(raw json.RawMessage, policy llmprotocol.Polic
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
 	}
 	return decodeAnthropicContentArray(raw, policy, false, decodeAnthropicRequestContentBlock)

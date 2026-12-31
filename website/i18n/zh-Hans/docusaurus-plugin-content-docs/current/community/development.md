@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: 开发指南
+description: 用本地镜像工作流从源码构建并运行 Router 和 CLI，并运行你的改动需要的检查。
 translation:
   source_commit: "9156d5bc1ed9edff626b95a2b8260a77cb1712c5"
   source_file: "docs/community/development.md"
@@ -16,7 +17,7 @@ translation:
 - Git
 - GNU Make
 - Docker 或 Podman
-- Python 3.10 或更高版本，用于 CLI、测试、训练和模拟器工具
+- Python 3.10 或更高版本，用于 CLI、测试和模拟器工具；`src/training/` 下的训练项目需要 Python 3.11 或更高版本
 
 仓库引导目标会创建 Python 环境，并安装校验工具链：
 

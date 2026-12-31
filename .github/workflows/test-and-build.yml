@@ -26,11 +26,15 @@ jobs:
         run: echo "CI_RUNNER_ENVIRONMENT=$OBSERVED_RUNNER_ENVIRONMENT" >> "$GITHUB_ENV"
       - name: Check out the repo
         uses: actions/checkout@v4
+        with:
+          # The merge commit and its parents, so the core test selection can
+          # read which files the pull request changes.
+          fetch-depth: 2
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go-ci
         with:
-          go-version: "1.25"
+          cache-scope: router-contracts
 
       - name: Install system dependencies
         run: |
@@ -62,15 +66,6 @@ jobs:
           HELM_DEPENDENCIES_CACHED: ${{ steps.helm-dependencies.outputs.cache-hit }}
         run: make helm-ci-validate HELM_NAMESPACE=test-namespace
 
-      - name: Cache Go dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
-
       - name: Check Go modules and vet source
         run: make check-go-mod-tidy vet
 
@@ -86,6 +81,10 @@ jobs:
         run: make test-core-unit
         env:
           SR_TEST_MODE: "true"
+          # A pull request runs the packages its change can affect. The merge
+          # queue's draft and a push to main run every package and record any
+          # failure the selection would have missed.
+          CORE_TEST_SELECTION_ENFORCE: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'mergify/merge-queue/') && '1' || '0' }}
           ROUTER_PROTECTION_REPORT: ${{ github.workspace }}/.agent-harness/agent-routing-protection/report.json
 
       - name: Record actual core evidence

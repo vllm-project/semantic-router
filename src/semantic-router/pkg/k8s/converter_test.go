@@ -281,10 +281,20 @@ func TestConvertProviderMetadataPreservesCachePricing(t *testing.T) {
 	pricing := converted[0].Pricing
 	assert.Equal(t, "USD", pricing.Currency)
 	assert.InDelta(t, 1.0, pricing.PromptPer1M, 1e-12)
-	assert.InDelta(t, 0.1, pricing.CachedInputPer1M, 1e-12)
+	require.NotNil(t, pricing.CachedInputPer1M)
+	assert.InDelta(t, 0.1, *pricing.CachedInputPer1M, 1e-12)
 	require.NotNil(t, pricing.CacheWritePer1M)
 	assert.InDelta(t, 1.25, *pricing.CacheWritePer1M, 1e-12)
 	assert.InDelta(t, 6.0, pricing.CompletionPer1M, 1e-12)
+}
+
+// A pricing block without a currency is USD, so zero prices make a model free
+// instead of leaving it for the catalog's list price.
+func TestConvertProviderMetadataKeepsAWrittenZeroPrice(t *testing.T) {
+	converted := convertProviderMetadata([]v1alpha1.ModelConfig{{Name: "free", Pricing: &v1alpha1.ModelPricing{}}})
+
+	require.Len(t, converted, 1)
+	assert.Equal(t, config.ModelPricing{Currency: "USD"}, converted[0].Pricing)
 }
 
 func TestConvertProviderMetadataUsesCatalogAndNestedReasoning(t *testing.T) {

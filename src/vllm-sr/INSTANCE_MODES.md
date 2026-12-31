@@ -66,7 +66,8 @@ vllm-sr serve --engine --platform rocm -dp 2 --device-ids 0
 ## Ask about images and videos
 
 Decision 3.0 models (`vllm-sr/d3`, `d3-turbo`, `d3-ultra`, `d3-flash`,
-`d3-mini`, `d3-nano`, `d3-lite`, `d3-edge`) read images and videos as well as text.
+`d3-mini`, `d3-nano`, `d3.1-nano`, `d3-lite`, `d3-edge`) read images and videos
+as well as text.
 Serve one on an AMD Instinct MI325X:
 
 ```bash
@@ -74,11 +75,11 @@ vllm-sr serve vllm-sr/d3-lite --engine --platform rocm
 ```
 
 A request may carry any number of `images` as base64 PNG, JPEG or WebP data
-URLs and `videos` as base64 MP4, WebM, QuickTime or Matroska data URLs; every
-question sees them, images first, then videos, in front of the text. Each
-image may have up to 8,000,000 bytes and 16,000,000 pixels, and the model
-reads it at up to 1.6 megapixels. Send the body on standard input, as below:
-a command-line argument holds at most 128 KiB.
+URLs and `videos` as base64 MP4, WebM, QuickTime, Matroska or MPEG-TS data
+URLs; every question sees them, images first, then videos, in front of the
+text. Each image may have up to 8,000,000 bytes and 16,000,000 pixels, and the
+model reads it at up to 1.6 megapixels. Send the body on standard input, as
+below: a command-line argument holds at most 128 KiB.
 
 ```bash
 curl -s localhost:8899/v1/systemone -H 'content-type: application/json' --data-binary @- <<EOF
@@ -119,6 +120,37 @@ message, such as `video longer than 300 s`, `image exceeds 8 MB` or
 `model does not read videos`; a body over 48 MiB is answered 413
 `request_too_large`. The runtime's model card lists the `modalities` a model
 reads and its image and video `limits`.
+
+`vllm-sr/vela3-fast-vision` answers choice and noul questions about a state and
+up to three images on a CPU. It needs PyTorch 2.12 or newer:
+
+```bash
+vllm-sr serve vllm-sr/vela3-fast-vision --engine --platform cpu
+```
+
+Place each image in the state as an asset; every question reads the images in
+front of the state's text:
+
+```bash
+curl -s localhost:8899/v1/systemone -H 'content-type: application/json' --data-binary @- <<EOF
+{
+  "model": "vllm-sr/vela3-fast-vision",
+  "state": "<scan> Scanned page from the finance team.",
+  "assets": {"<scan>": {"type": "image", "data_base64": "$(base64 < scan.png | tr -d '\n')"}},
+  "questions": {
+    "document": {"type": "choice", "instructions": "Which document type does this show?",
+                 "criteria": {"invoice": "A bill to pay", "contract": "An agreement", "other": "Anything else"}},
+    "table": {"type": "noul", "instructions": "Does the image contain a table?"}
+  }
+}
+EOF
+```
+
+Each image may have up to 16 MiB and 16,000,000 pixels. A request with more
+than three images, its assets included, is answered 400 `invalid_request`
+(`more than 3 images`), and one with a video `model does not read videos`. An
+image in a question's instructions or criteria fails that question
+(`question_images_unsupported`), and the model answers no other question type.
 
 ## Find things in images and videos
 

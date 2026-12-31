@@ -14,8 +14,13 @@ import (
 // RequestFacts carries untrusted request-envelope facts used by signal
 // extraction. Trusted identity remains owned by the authz header path.
 type RequestFacts struct {
-	Metadata map[string]string
-	Context  context.Context
+	CurrentUserImages []string // Bounded list of current-turn inline image candidates.
+	Metadata          map[string]string
+	Context           context.Context
+
+	// Agent is the agent the request belongs to, read from its harness's
+	// headers for the agent signal.
+	Agent AgentFacts
 
 	// JailbreakInput, when present, supplies role-scoped Guard content separately
 	// from the general routing text. Nil preserves flat-text classifier callers.
@@ -29,12 +34,9 @@ type RequestFacts struct {
 	// request-envelope estimate used by the context signal. They account for
 	// prompt-bearing request components that are intentionally absent from the
 	// semantic signal text, such as prior user turns, tool schemas/results, and
-	// image reserves. ContextTextBytes remains separate so non-text equivalent
-	// bytes can never train the prose token calibrator.
+	// image reserves.
 	ContextTokenFloor      int
-	ContextTextBytes       int
 	ContextEquivalentBytes int
-	ContextHasNonText      bool
 	ContextReserveTokens   int
 
 	// InputModality carries structural input-modality presence counts for the
@@ -42,12 +44,20 @@ type RequestFacts struct {
 	InputModality InputModalityFacts
 
 	// Turns are the user and assistant turns before the current user turn,
-	// and Images and Videos the inline (base64 data URL) media parts of the
-	// current user turn; systemone rules read them as their input asks.
-	// Remote media are never fetched.
+	// Images every image the request carries, earlier turns and tool results
+	// included, and Videos the current user turn's, all as inline (base64
+	// data URL) media; systemone rules read them as their input asks. Remote
+	// media are never fetched: an image that is not inline is an empty entry,
+	// which a rule that reads images leaves out, and a coverage: full one
+	// resolves as its on_unscanned says.
 	Turns  []ConversationTurn
 	Images []string
 	Videos []string
+
+	// SessionMemory is the summary of the session's tasks the Router
+	// remembers, rendered for this request only; systemone rules that read
+	// input.session_memory read it.
+	SessionMemory string
 }
 
 // InputModalityFacts counts content parts per input modality across the
@@ -58,6 +68,7 @@ type InputModalityFacts struct {
 	ImageContentCount int
 	AudioContentCount int
 	VideoContentCount int
+	FileContentCount  int
 }
 
 func (c *Classifier) evaluateMetadataSignal(

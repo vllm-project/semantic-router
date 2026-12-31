@@ -12,7 +12,7 @@ translation:
 
 Semantic Router 可以在 CPU 上运行，同时由 vLLM 在 AMD Instinct GPU 上服务所选模型。本指南先启动一个 ROCm 后端，直接验证它，然后再将其连接到本地 Router 栈。若还需要在 AMD 上运行 Vela 路由模型，使用下文的 [Vela AMD 配方](#run-vela-routing-models-on-amd)。
 
-该示例用一个 checkpoint 对应多个已服务模型别名，以便维护中的 `balance` 配方可以演练其路由通道。这对功能评估有用，但并不会把一个 checkpoint 变成多个模型。在生产环境中，将每个逻辑 provider 绑定到具备配方所声明能力、容量和运行成本的后端。
+该示例用一个 checkpoint 对应多个已服务模型别名，以便路由配方可以演练它的各个等级。这对功能评估有用，但并不会把一个 checkpoint 变成多个模型。在生产环境中，将每个逻辑 provider 绑定到具备配方所声明能力、容量和运行成本的后端。
 
 ## 前置条件
 
@@ -105,7 +105,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
   -d '{
     "model": "qwen/qwen3.5-rocm",
     "messages": [{"role": "user", "content": "Reply with: ready"}],
-    "max_tokens": 16
+    "max_tokens": 256
   }'
 ```
 
@@ -117,7 +117,7 @@ curl --fail http://127.0.0.1:8000/v1/chat/completions \
 
 ```bash
 curl -fsSL https://vllm-sr.ai/install.sh | \
-  bash -s -- --mode cli --runtime skip --no-launch
+  bash -s -- --channel dev --mode cli --runtime skip --no-launch
 ```
 
 对于简单的单模型部署，以下命令让 Router 使用 CPU，为聊天后端保留 GPU。`vllm-sr serve` 自动检测执行后端；`--platform rocm` 显式选择 ROCm 镜像与设备访问，显式配置的模型放置保持不变（见[在 AMD 上运行 Vela 路由模型](#run-vela-routing-models-on-amd)）：
@@ -128,18 +128,15 @@ vllm-sr serve --platform cpu
 
 然后打开 `http://localhost:8700` 的控制面板，以 vLLM 为提供方、填入 served model name 和地址 `vllm:8000` 接入模型，并激活生成的配置。
 
-若要评估维护中的 balance 配方，请将其下载到当前工作区，而不是依赖仓库相对路径：
+若要在 AMD 上评估路由配方，请写出它在 ROCm 上使用 GPU 决策模型的配置，把它的模型绑定到你的后端，然后运行：
 
 ```bash
-curl --fail --location \
-  --output balance.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/balance/config.yaml
-
-vllm-sr config validate --config balance.yaml
-vllm-sr serve --config balance.yaml
+vllm-sr recipe export software-engineering --platform rocm --output config.yaml
+vllm-sr config validate --config config.yaml
+vllm-sr serve --platform rocm --config config.yaml
 ```
 
-balance 配方期望示例后端暴露的五个别名。阅读其 [Model Card](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/README.md)，了解预期用途、路由行为、数据处理和限制。在替换别名、阈值、价格或 provider 角色之前，先分叉配置。
+导出的文件指名的是推荐风格中的模型；运行之前，请把它绑定的模型改成你的后端所服务的名字。也可以用 `vllm-sr serve --recipe software-engineering --platform rocm` 启动配方，在 Dashboard 的配方设置中接入你的后端。阅读它的 [Model Card](https://github.com/vllm-project/semantic-router/blob/main/recipes/routing/software-engineering/README.md)，了解预期用途、路由行为和限制。
 
 ## 验证已路由路径
 
@@ -161,13 +158,12 @@ curl --fail --include http://127.0.0.1:8899/v1/chat/completions \
 
 Router 自身的模型（决策模型和嵌入模型）运行在[模型运行时](model-runtime/get-started/overview.md)中。在 AMD Instinct MI300X 和 MI325X GPU 上，运行时通过 ROCm 版 PyTorch 执行这些模型，该路径已经验证。`--platform rocm` 选择 AMD 镜像，其中包含运行时和经过验证的软件栈（ROCm 7.2 版 PyTorch 2.12、FLA 0.5.2，以及为 ROCm 构建的 `causal-conv1d` 1.7.0），并把 GPU 传给 Router。每个模型加载时都会用在该栈上核验过的参考答案自检；见[选择模型](model-runtime/get-started/choose-a-model.md#hardware)。
 
-[Vela AMD 模型卡片](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)及完整配置把决策模型和 embedding 模型放在 `rocm:0` 上。连接已有的 OpenAI 兼容后端，使用 `--served-model-name vela-default`。配置预期地址是 `http://vllm:8000`：将后端接入 `vllm-sr-network` 并设置网络别名 `vllm`，或修改 endpoint。先用这个名称验证直连请求。为 Router 和生成后端保留足够内存与算力；选择 Router GPU 时使用 `VLLM_SR_AMD_ROUTER_VISIBLE_DEVICES`，deployment 中索引 `0` 指向可见 GPU。
+以 `--platform rocm` 导出或运行的路由配方会把决策模型放在 `rocm:0` 上，即配方的 GPU 默认决策模型。把它的模型绑定到已有的 OpenAI 兼容后端，例如接入 `vllm-sr-network`、网络别名为 `vllm`、地址为 `http://vllm:8000` 的后端；路由之前先逐个验证直连请求。为 Router 和生成后端保留足够内存与算力；选择 Router GPU 时使用 `VLLM_SR_AMD_ROUTER_VISIBLE_DEVICES`，deployment 中索引 `0` 指向可见 GPU。v0.5 的 [Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/vela-amd/README.md)也以同样方式把 Vela 决策模型和 embedding 模型放在 GPU 上。
 
 ```bash
-curl --fail --location --output vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
-vllm-sr config validate --config vela-amd.yaml
-vllm-sr serve --platform rocm --config vela-amd.yaml
+vllm-sr recipe export software-engineering --platform rocm --output config.yaml
+vllm-sr config validate --config config.yaml
+vllm-sr serve --platform rocm --config config.yaml
 ```
 
 平台标志选择镜像和设备访问；每个 deployment 的 `device` 决定其模型在哪里运行，显式的 CPU 选择仍然保留。首次启动会下载模型；CLI 默认等待 1,800 秒，可用 `--startup-timeout SECONDS` 设置更长的有界等待。超时后所属容器仍保留，可继续查看日志与就绪状态。
@@ -178,11 +174,11 @@ vllm-sr serve --platform rocm --config vela-amd.yaml
 curl --fail http://localhost:8080/ready
 curl --fail 'http://localhost:8080/api/v1/routing/preview?trace=true' \
   -H 'Content-Type: application/json' \
-  -d '{"model":"vela-auto","text":"Debug this Python program and fix its error."}' \
+  -d '{"model":"vllm-sr/software-engineering","text":"Debug this Python program and fix its error."}' \
   | jq '{decision_result, signal_confidences, signal_values, signal_errors, metrics, eval_trace}'
 ```
 
-Preview 不执行检索或生成。按配方和 [RAG 源](../tutorials/plugin/context.md#rag-sources)指南将文档入库，再使用 `vela-auto` 发送真实聊天请求验证 RAG。
+Preview 不执行检索或生成。按 [RAG 源](../tutorials/plugin/context.md#rag-sources)指南将文档入库，再使用配方的模型名发送真实聊天请求验证 RAG。
 
 ### 更长的输入 {#longer-inputs}
 
@@ -201,6 +197,30 @@ global:
 越狱、安全、PII 和幻觉问题分窗口读取完整输入；其他问题读取能放进模型输入的部分。这个上限只作用于决策模型，不会缩短聊天请求，也不改变生成模型的上下文窗口。见[长输入](../system-one/deploy/performance#long-inputs)。
 
 早期版本在这里选择固定的 ONNX Runtime 计算图（`head: onnx/model_rocm_32k.onnx`）和 MIGraphX 编译缓存。`vllm-sr config migrate` 会移除这些设置，见[从原生绑定迁移](../model-runtime/deploy/migrate.md)。
+
+### 减少 Decision 3.0 长输入的显存碎片 {#reduce-allocator-fragmentation-for-long-decision-30-inputs}
+
+在 PyTorch 2.12 和 ROCm 7.2 上独立运行 d3-ultra 时，可以在启动模型运行时前启用扩展分段：
+
+```bash
+PYTORCH_HIP_ALLOC_CONF=expandable_segments:True \
+  vllm-srun serve vllm-sr/d3-ultra --device rocm:0 --port 8100
+```
+
+使用容器时，请将该变量传入运行 `vllm-srun` 的容器。扩展分段让 PyTorch 缓存分配器按需映射
+GPU 物理显存来扩展分段，从而减少存活分配之间的显存碎片。参见
+[PyTorch 2.12 的 ROCm 说明](https://pytorch.org/blog/pytorch-2-12-release-blog/)。
+
+以下是在单张 AMD Instinct MI300X 上运行 BF16 d3-ultra 的结果。每个请求有 130,962 个输入
+token，每组预热一次后顺序发送三个请求。表中为三次测量的中位数。
+
+| 分配器设置 | PyTorch 已分配显存峰值 | PyTorch 保留显存峰值 | 设备显存采样峰值 |
+| --- | ---: | ---: | ---: |
+| 默认 | 73.89 GiB | 86.65 GiB | 88.37 GiB |
+| 扩展分段 | 73.88 GiB | 75.25 GiB | 77.17 GiB |
+
+设备显存约每 20 毫秒采样一次，PyTorch 分配器峰值另行记录。三个输入的 Choice 标签和分数一致。
+请按实际部署的模型精度、输入长度和并发数测量显存峰值。
 
 ## 生产检查清单
 

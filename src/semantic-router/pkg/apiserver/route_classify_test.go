@@ -555,6 +555,38 @@ func TestHandleBatchClassificationMapsClassifierErrorsLikeSingleText(t *testing.
 	}
 }
 
+// TestHandleBatchClassificationRejectsBlankTextElements checks that a blank or
+// whitespace-only texts element is rejected as a client error naming the
+// offending index, like the single-text endpoints, instead of reaching the
+// classifier and surfacing as a 500.
+func TestHandleBatchClassificationRejectsBlankTextElements(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"blank element", `{"texts":["hello","   "],"task_type":"intent"}`, "texts[1] cannot be empty"},
+		{"empty element", `{"texts":[""]}`, "texts[0] cannot be empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			apiServer := &ClassificationAPIServer{classificationSvc: &batchFixtureService{
+				err: errors.New("classifier must not be reached"),
+			}}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/diagnostics/classify/batch", bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			apiServer.handleBatchClassification(rr, req)
+			var body managementErrorResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if rr.Code != http.StatusBadRequest || body.Error.Code != "INVALID_INPUT" || body.Error.Message != tc.want {
+				t.Fatalf("batch answered %d %s %q, want 400 INVALID_INPUT %q: %s", rr.Code, body.Error.Code, body.Error.Message, tc.want, rr.Body.String())
+			}
+		})
+	}
+}
+
 func TestHandleBatchClassificationReturnsResultsPerTaskType(t *testing.T) {
 	apiServer := &ClassificationAPIServer{
 		classificationSvc: &batchFixtureService{response: batchAllUnifiedResponse()},

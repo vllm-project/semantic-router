@@ -2,6 +2,7 @@ package systemonecodec
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemoneprotocol"
 )
@@ -281,8 +283,8 @@ func TestARequestWithNoValidQuestionIsRefusedAsTheRuntimeRefusesIt(t *testing.T)
 	}
 }
 
-// A medium a codec cannot carry is refused before any call, as the runtime
-// refuses it: invalid_request with the medium's format reason.
+// A medium a codec cannot carry is refused before any call, as the runtime's
+// refusal reads: unsupported_media_type with the medium's format reason.
 func TestMediaACodecCannotCarryAreRefusedByFormat(t *testing.T) {
 	called := false
 	exchange := Exchange{Codec: VLLMSR50Codec{}, Send: func(context.Context, WireCall, []byte) (WireReply, error) {
@@ -296,11 +298,41 @@ func TestMediaACodecCannotCarryAreRefusedByFormat(t *testing.T) {
 	}
 	results := exchange.Ask(context.Background(), systemoneprotocol.Batch{Items: []systemoneprotocol.NamedRequest{{Request: request}}}, nil)
 	var problem *systemoneprotocol.Problem
-	if called || !errors.As(results[0].Err, &problem) || problem.Code != "invalid_request" || problem.Reason != "image_format" {
+	if called || !errors.As(results[0].Err, &problem) || problem.Code != "unsupported_media_type" || problem.Reason != "image_format" {
 		t.Fatalf("an image that is no data URL: called %v, %v", called, results[0].Err)
 	}
-	if status, body := NativeErrorBody(problem, ""); status != http.StatusBadRequest || !strings.Contains(string(body), `"reason":"image_format"`) {
+	if status, body := NativeErrorBody(problem, ""); status != http.StatusBadRequest || !strings.Contains(string(body), `"reason":"image_format"`) ||
+		!strings.Contains(string(body), `"code":"unsupported_media_type"`) {
 		t.Fatalf("answers %d %s", status, body)
+	}
+}
+
+// A runtime's or a vllm-sr/5.0 server's media refusal takes the code the public
+// API names it by, with its status and reason; other refusals keep theirs.
+func TestMediaRefusalsTakeTheirPublicCodes(t *testing.T) {
+	for reason, want := range map[string]string{
+		"image_format":    "unsupported_media_type",
+		"video_format":    "unsupported_media_type",
+		"image_malformed": "invalid_media",
+		"video_malformed": "invalid_media",
+		"image_pixels":    "invalid_request",
+		"request_tokens":  "invalid_request",
+	} {
+		native := NativeProblem(http.StatusBadRequest, []byte(`{"error":{"code":"invalid_request","reason":"`+reason+`","message":"x"}}`))
+		five := FiveProblem(WireReply{Status: http.StatusBadRequest, Body: []byte(`{"detail":"x","code":"invalid_request","reason":"` + reason + `"}`)}, time.Now())
+		for _, problem := range []*systemoneprotocol.Problem{native, five} {
+			if problem.Code != want || problem.Reason != reason || problem.Status != http.StatusBadRequest {
+				t.Fatalf("%s => %+v", reason, problem)
+			}
+		}
+		status, body := NativeErrorBody(native, "")
+		if status != http.StatusBadRequest || !strings.Contains(string(body), `"code":"`+want+`"`) || !strings.Contains(string(body), `"reason":"`+reason+`"`) {
+			t.Fatalf("%s answers %d %s", reason, status, body)
+		}
+	}
+	if PublicCode("unsupported_media_type", "encoding_unsupported") != "unsupported_media_type" ||
+		PublicCode("question_failed", "image_format") != "question_failed" {
+		t.Fatal("PublicCode changed a code that is not an invalid_request media refusal")
 	}
 }
 
@@ -485,6 +517,131 @@ func TestMediaLeadingTheStateRoundTrips(t *testing.T) {
 	}
 }
 
+// Each video container the model runtime decodes is an asset of its own
+// format, and reads back as the data URL it was sent as. An MPEG transport
+// stream segment is one of them.
+func TestEveryVideoContainerRoundTripsAsAnAsset(t *testing.T) {
+	for mime, format := range map[string]string{
+		"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv", "video/mp2t": "ts",
+	} {
+		url := "data:" + mime + ";base64,AAAA"
+		if !DecodesVideo(url) {
+			t.Fatalf("%s is not read as a video", url)
+		}
+		state, assets, err := placeMedia(systemoneprotocol.String("Describe it."), nil, []string{url}, nil)
+		if err != nil || len(assets) != 1 {
+			t.Fatalf("%s: placed %v %v", mime, assets, err)
+		}
+		if got := textOf(mustGet(assets[0].Value, "format")); got != format {
+			t.Fatalf("%s: format %q, want %q", mime, got, format)
+		}
+		_, _, videos, _, ok, err := UnplaceMedia(state, assets)
+		if err != nil || !ok || len(videos) != 1 || videos[0] != url {
+			t.Fatalf("%s: unplaced %v %v %v", mime, videos, ok, err)
+		}
+	}
+	if DecodesVideo("data:video/avi;base64,AAAA") {
+		t.Fatal("AVI is not a container the model runtime decodes")
+	}
+	avi := systemoneprotocol.Object(
+		systemoneprotocol.Member{Key: "type", Value: systemoneprotocol.String("video")},
+		systemoneprotocol.Member{Key: "format", Value: systemoneprotocol.String("avi")},
+		systemoneprotocol.Member{Key: "data_base64", Value: systemoneprotocol.String("AAAA")},
+	)
+	if _, err := assetDataURL("video", avi); err == nil || !strings.Contains(err.Error(), "mp4, webm, mov, mkv or ts") {
+		t.Fatalf("an unknown format answered %v", err)
+	}
+}
+
+// The internal form carries every member a question or an asset of the
+// runtime's types may hold, extract, verify and relation questions and PDF
+// assets among them, and leaves judging them to the model runtime: a listener
+// passes such a request on as its client sent it.
+func TestTheInternalFormCarriesEveryQuestionAndAssetMember(t *testing.T) {
+	assets := `"assets":{"doc":{"type":"pdf","format":"pdf","data_base64":"JVBERi0xLjQK","pages":[1,3],"read":"text"},"pic":{"type":"image","format":"webp","data_base64":"UklGRgAAAABXRUJQVlA4IA=="},"clip":{"type":"video","data_base64":"AAAAGGZ0eXBpc29tAAACAGlzb21pc28y"}}`
+	for kind, question := range map[string]string{
+		"extract":  `{"type":"extract","instructions":"the invoice total","value":"number","locale":"de-DE","over":"invoice","require_full_input":true}`,
+		"verify":   `{"type":"verify","threshold":0.4}`,
+		"relation": `{"type":"relation","head":"Marie Curie","tail":{"text":"Warsaw","start":24,"end":30,"key":"bio"},"over":["bio"]}`,
+		"span":     `{"type":"span","instructions":"People","criteria":{"person":null},"over":"bio","threshold":0.6}`,
+		"set":      `{"type":"set","criteria":{"a":null,"b":"B"},"threshold":0.3}`,
+		"box":      `{"type":"box","instructions":"the boat","at":3.5}`,
+		"track":    `{"type":"track","instructions":"the boat","rate":2}`,
+	} {
+		body := `{"model":"vllm-sr/mobius-1","state":{"bio":"Marie Curie was born in Warsaw.","invoice":"Total: 1.234,50 EUR","files":"doc pic clip"},"questions":{"q":` + question + `},` + assets + `,"roles":{"bio":"context","invoice":"answer"},"options":{"max_image_pixels":200704}}`
+		batch, err := InternalCodec{}.DecodeRequest([]byte(body))
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if encoded, err := (InternalCodec{}).EncodeRequest(batch); err != nil || string(encoded) != string(canonicalBytes(t, []byte(body))) {
+			t.Fatalf("%s: the request writes back as\n%s (%v)", kind, encoded, err)
+		}
+		for _, path := range []string{PathSystemOne, PathDecisions} {
+			read, err := Listener40{}.Read(path, []byte(body), http.Header{})
+			if err != nil || read.Plan != PlanPassThrough || string(read.Internal) != body {
+				t.Fatalf("%s %s: %s (%v)", kind, path, read.Plan, err)
+			}
+		}
+	}
+	// a batch of named states reads the same way, its assets shared
+	batch := `{"model":"vllm-sr/mobius-1","states":{"a":{"state":"doc Total: 1.234,50 EUR","questions":{"q":{"type":"extract","instructions":"the total","value":"number","locale":"de-DE"}}},"b":{"state":"Marie Curie was born in Warsaw.","questions":{"r":{"type":"relation","head":"Marie Curie","tail":"Warsaw"}}}},` + assets + `}`
+	for _, path := range []string{PathSystemOne, PathDecisions} {
+		read, err := Listener40{}.Read(path, []byte(batch), http.Header{})
+		if err != nil || read.Plan != PlanPassThrough || len(read.Batch.Items) != 2 || string(read.Internal) != batch {
+			t.Fatalf("a batch on %s: %s (%v)", path, read.Plan, err)
+		}
+	}
+	for at, body := range map[string]string{
+		"a question": `{"state":"x","questions":{"q":{"type":"extract","instructions":"the total","unit":"EUR"}}}`,
+		"an asset":   `{"state":"doc","questions":{"q":{"type":"verify"}},"assets":{"doc":{"type":"pdf","data_base64":"JVBERi0xLjQK","password":"x"}}}`,
+	} {
+		if _, err := (InternalCodec{}).DecodeRequest([]byte(body)); err == nil || !strings.Contains(err.Error(), "is not a member of "+at) {
+			t.Errorf("%s with an unknown member: %v", at, err)
+		}
+	}
+}
+
+// Media in front of a state may be a WebP image, or a video whose format its
+// bytes give; a PDF in front of the state is not media placed there and stays
+// an asset.
+func TestPlacedMediaReadTheirFormatsAndLeaveAPDFInPlace(t *testing.T) {
+	asset := func(kind, format string, data []byte) systemoneprotocol.Value {
+		value := systemoneprotocol.Object(systemoneprotocol.Member{Key: "type", Value: systemoneprotocol.String(kind)})
+		if format != "" {
+			value = value.With("format", systemoneprotocol.String(format))
+		}
+		return value.With("data_base64", systemoneprotocol.String(base64.StdEncoding.EncodeToString(data)))
+	}
+	for _, format := range []string{"webp", ""} {
+		url, err := assetDataURL("image", asset("image", format, []byte("RIFF\x00\x00\x00\x00WEBPVP8 ")))
+		if err != nil || !strings.HasPrefix(url, "data:image/webp;base64,") {
+			t.Fatalf("a WebP image with format %q reads as %.30s (%v)", format, url, err)
+		}
+	}
+	ts := make([]byte, 189)
+	ts[0], ts[188] = 0x47, 0x47
+	for want, data := range map[string][]byte{
+		"video/mp4":        []byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2"),
+		"video/quicktime":  []byte("\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00qt  "),
+		"video/webm":       []byte("\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm\x42\x87\x81\x04"),
+		"video/x-matroska": []byte("\x1a\x45\xdf\xa3\xa3\x42\x86\x81\x01\x42\x82\x88matroska\x42\x87\x81\x04"),
+		"video/mp2t":       ts,
+	} {
+		url, err := assetDataURL("video", asset("video", "", data))
+		if err != nil || !strings.HasPrefix(url, "data:"+want+";base64,") {
+			t.Fatalf("a video without a format reads as %.30s, want %s (%v)", url, want, err)
+		}
+	}
+	if _, err := assetDataURL("video", asset("video", "", []byte("no container at all"))); err == nil {
+		t.Fatal("bytes of no known container need their format")
+	}
+	pdf := []systemoneprotocol.Member{{Key: "doc", Value: asset("pdf", "pdf", []byte("%PDF-1.4\n"))}}
+	placed := systemoneprotocol.Array(systemoneprotocol.String("doc"), systemoneprotocol.String("Summarise it."))
+	if _, _, _, rest, ok, err := UnplaceMedia(placed, pdf); err != nil || ok || len(rest) != 1 {
+		t.Fatalf("a PDF in front of the state: placed %v, %d assets left (%v)", ok, len(rest), err)
+	}
+}
+
 func TestQuestionErrorsFollowTheirReasons(t *testing.T) {
 	for reason, want := range map[string]string{
 		"scan_budget": "scan_budget_exceeded", "question_tokens": "max_length_exceeded", "input_malformed": "invalid_input",
@@ -509,5 +666,43 @@ func TestTheLegacyCodecRefusesRolesItCannotCarry(t *testing.T) {
 	request.Roles = systemoneprotocol.Roles{Mode: systemoneprotocol.RolesNone}
 	if _, _, err := (VLLMSR40Codec{}).Plan(systemoneprotocol.Batch{Items: []systemoneprotocol.NamedRequest{{Request: request}}}, Target{Model: "m"}, DefaultPolicy); err == nil {
 		t.Fatal("no roles cannot go to vllm-sr/4.0")
+	}
+}
+
+// A state no question can read is refused by both listeners, naming it: a
+// state that gives no text ("", white space, an object without a part) where
+// the request has no image, video or asset to read instead, and a state of
+// another JSON type than a text, an object or an array of media in front of
+// it. Such a request was answered (and billed) as if it had text.
+func TestAStateWithNothingToReadIsRefused(t *testing.T) {
+	q := `"questions":{"q":{"type":"noul","instructions":"Is it urgent?"}}`
+	for _, listener := range []ListenerCodec{Listener40{}, Listener50{}} {
+		for body, want := range map[string]string{
+			`{"model":"d3","state":"",` + q + `}`:          "the state is empty",
+			`{"model":"d3","state":"  \n",` + q + `}`:      "the state is empty",
+			`{"model":"d3","state":{},` + q + `}`:          "the state is empty",
+			`{"model":"d3","state":5,` + q + `}`:           "state must be a text or an object of text parts",
+			`{"model":"d3","state":true,` + q + `}`:        "state must be a text or an object of text parts",
+			`{"model":"d3","state":"Hi there",` + q + `}`:  "",
+			`{"model":"d3","state":{"user":""},` + q + `}`: "",
+			`{"model":"d3","state":["img",""],` + q + `,"assets":{"img":{"type":"image","format":"png","data_base64":"iVBORw0KGgo="}}}`: "",
+		} {
+			_, err := listener.Read(PathSystemOne, []byte(body), http.Header{})
+			switch {
+			case want == "" && err != nil:
+				t.Errorf("%s %s: refused: %v", listener.ID(), body, err)
+			case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
+				t.Errorf("%s %s: %v, want %q", listener.ID(), body, err, want)
+			}
+		}
+	}
+	// a vllm-sr/4.0 request's images are the input of an empty text
+	if _, err := (Listener40{}).Read(PathSystemOne, []byte(`{"model":"d3","state":"","images":["data:image/png;base64,iVBORw0KGgo="],`+q+`}`), http.Header{}); err != nil {
+		t.Errorf("an empty text with an image: %v", err)
+	}
+	// a batch names the entry
+	_, err := Listener50{}.Read(PathBatch, []byte(`{"model":"d3","requests":{"a":{"state":"one",`+q+`},"b":{"state":"",`+q+`}}}`), http.Header{})
+	if err == nil || !strings.Contains(err.Error(), "the state is empty") || !strings.Contains(err.Error(), "b") {
+		t.Errorf("a batch entry with an empty state: %v", err)
 	}
 }

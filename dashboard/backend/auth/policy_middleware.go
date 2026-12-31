@@ -15,7 +15,7 @@ const (
 	revalidatorKey contextKey = "dashboardPermissionRevalidator"
 )
 
-type permissionRevalidator func(context.Context) error
+type permissionRevalidator func(ctx context.Context, adminPermission string) error
 
 // ErrPermissionDenied distinguishes a revoked permission from an invalid
 // session when a handler rechecks authorization before a side effect.
@@ -116,8 +116,11 @@ func authenticateWithRoutePolicy(service *Service, resolver RoutePolicyResolver)
 				UserID: user.ID, SessionID: claims.ID, Email: user.Email, Role: user.Role, Perms: perms,
 			})
 			ctx = context.WithValue(ctx, routePolicyKey, policy)
-			ctx = context.WithValue(ctx, revalidatorKey, permissionRevalidator(func(checkCtx context.Context) error {
-				_, _, checkErr := authorizeRouteClaims(checkCtx, service, claims, policy)
+			ctx = context.WithValue(ctx, revalidatorKey, permissionRevalidator(func(checkCtx context.Context, adminPermission string) error {
+				user, perms, checkErr := authorizeRouteClaims(checkCtx, service, claims, policy)
+				if checkErr == nil && adminPermission != "" && (user.Role != RoleAdmin || !perms[adminPermission]) {
+					return ErrPermissionDenied
+				}
 				return checkErr
 			}))
 			request := r.WithContext(ctx)
@@ -192,11 +195,21 @@ func RoutePolicyFromContext(r *http.Request) (RoutePolicy, bool) {
 }
 
 func RevalidateRequest(r *http.Request) error {
-	revalidate, ok := r.Context().Value(revalidatorKey).(permissionRevalidator)
+	return revalidatePermission(r.Context(), "")
+}
+
+// RevalidateAdminPermission checks the route policy and an additional permission
+// that must still be held by an admin at the point of use.
+func RevalidateAdminPermission(ctx context.Context, permission string) error {
+	return revalidatePermission(ctx, permission)
+}
+
+func revalidatePermission(ctx context.Context, adminPermission string) error {
+	revalidate, ok := ctx.Value(revalidatorKey).(permissionRevalidator)
 	if !ok {
 		return errors.New("live permission revalidation is unavailable")
 	}
-	return revalidate(r.Context())
+	return revalidate(ctx, adminPermission)
 }
 
 // RevalidateContextIfPresent checks live permission at a service-side write
@@ -206,11 +219,16 @@ func RevalidateContextIfPresent(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	return revalidate(ctx)
+	return revalidate(ctx, "")
 }
 
 func WithPermissionRevalidator(ctx context.Context, check func(context.Context) error) context.Context {
-	return context.WithValue(ctx, revalidatorKey, permissionRevalidator(check))
+	return context.WithValue(ctx, revalidatorKey, permissionRevalidator(func(ctx context.Context, adminPermission string) error {
+		if adminPermission != "" {
+			return ErrPermissionDenied
+		}
+		return check(ctx)
+	}))
 }
 
 func RejectRevokedMutation(w http.ResponseWriter, r *http.Request) bool {

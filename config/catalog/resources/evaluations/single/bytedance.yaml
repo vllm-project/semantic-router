@@ -463,3 +463,40 @@
     verification: claimed
     source: https://huggingface.co/ByteDance-Seed/Seed-OSS-36B-Instruct
     redistributable: true
+
+- id: independent/seed-2.0-lite-daily-omni@1.0.0
+  model: bytedance/seed-2.0-lite
+  benchmark: llair/daily-omni@1.0.0
+  benchmark_profile: published-av
+  reasoning_effort: unspecified
+  subject:
+    source_model: Doubao Seed 2.0 Lite
+    source_model_slug: doubao-seed-2-0-lite
+    run_kind: independent
+  metrics:
+    accuracy: 0.8212
+  status: available
+  observed_at: 2026-03-11
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://lliar-liar.github.io/Daily-Omni/
+    redistributable: true
+- id: independent/seed-2.0-lite-worldsense@1.0.0
+  model: bytedance/seed-2.0-lite
+  benchmark: worldsense/worldsense@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: unspecified
+  subject:
+    source_model: Seed2.0 Lite (0428)
+    source_model_slug: seed-2-0-lite
+    run_kind: independent
+  metrics:
+    accuracy: 0.673
+  status: available
+  observed_at: 2026-04-28
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://www.benchmarkalmanac.com/benchmarks/worldsense-omnimodal/
+    redistributable: true

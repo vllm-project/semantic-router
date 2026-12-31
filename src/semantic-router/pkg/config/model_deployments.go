@@ -13,6 +13,8 @@ import (
 // inference service. Artifact aliases and module policy remain in the catalog;
 // recipe bindings select the adapter and head separately from execution.
 type ModelDeployment struct {
+	// Pricing describes the cost of calls made by the Router, per million tokens.
+	Pricing  *ModelPricing    `yaml:"pricing,omitempty" json:"pricing,omitempty"`
 	Artifact string           `yaml:"artifact,omitempty" json:"artifact,omitempty"`
 	Revision string           `yaml:"revision,omitempty" json:"revision,omitempty"`
 	Provider string           `yaml:"provider" json:"provider"`
@@ -40,6 +42,9 @@ type ModelDeployment struct {
 	// deployment may have: it lowers the package's limit and never raises it.
 	// Unset keeps the package's limit; attached endpoints and replicas refuse it.
 	MaxModelLen *int `yaml:"max_model_len,omitempty" json:"max_model_len,omitempty"`
+	// BatchInvariant answers every row the same alone or in any batch (runtime
+	// default off); it needs dtype auto and no shared context.
+	BatchInvariant *bool `yaml:"batch_invariant,omitempty" json:"batch_invariant,omitempty"`
 	// Endpoint attaches a model_runtime deployment to an engine the Router does
 	// not manage (unix:///path, http://host:port or https://host:port). For a
 	// systemone deployment it is the URL its System One API answers POST
@@ -61,11 +66,16 @@ type ModelDeployment struct {
 	// listing or a probe, carries none. Remote providers only.
 	ForwardRequestHeaders []string `yaml:"forward_request_headers,omitempty" json:"forward_request_headers,omitempty"`
 	// TimeoutMs bounds one attempt of a call to an attached or remote
-	// deployment; a decision question or selector's own timeout_ms wins.
+	// deployment, and each decision failover attempt on a worker the Router
+	// starts; a decision question or selector's own timeout_ms wins.
 	TimeoutMs int `yaml:"timeout_ms,omitempty" json:"timeout_ms,omitempty"`
 	// MaxRetries is the number of transport retries after a first attempt,
 	// within the caller's deadline.
 	MaxRetries *int `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
+	// Fallbacks names decision deployments to try in order when the call of a
+	// System One signal, or of an application signal that fails over
+	// (ApplicationRule.FailsOver), fails with a retryable error.
+	Fallbacks []string `yaml:"fallbacks,omitempty" json:"fallbacks,omitempty" jsonschema:"uniqueItems=true"`
 	// TLS verifies an https endpoint and presents a client certificate.
 	TLS *DeploymentTLS `yaml:"tls,omitempty" json:"tls,omitempty"`
 	// Limits bounds the request and response bodies of one exchange.
@@ -86,6 +96,22 @@ type ModelDeployment struct {
 	// MaxConcurrency bounds the calls a systemone deployment has in flight
 	// for one stage whose schema has no batches (default 8).
 	MaxConcurrency *int `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty" jsonschema:"minimum=1"`
+	// HedgeAfterMs, when set, sends a systemone deployment a second attempt of
+	// a call that has not answered after it; the first answer wins. Size it
+	// near the deployment's p95 latency.
+	HedgeAfterMs int `yaml:"hedge_after_ms,omitempty" json:"hedge_after_ms,omitempty" jsonschema:"minimum=0"`
+	// MaxInFlight bounds a systemone deployment's calls in flight from one
+	// Router process, hedges included; a call beyond it fails at once with
+	// reason overloaded and its request falls back.
+	MaxInFlight int `yaml:"max_in_flight,omitempty" json:"max_in_flight,omitempty" jsonschema:"minimum=0"`
+	// MaxInFlightPerKey bounds a systemone deployment's calls in flight from
+	// one Router process for one credential, hedges included: each caller's
+	// own for a delegated deployment. A call beyond it fails at once with
+	// reason overloaded and its request falls back.
+	MaxInFlightPerKey int `yaml:"max_in_flight_per_key,omitempty" json:"max_in_flight_per_key,omitempty" jsonschema:"minimum=0"`
+	// Breaker stops calling a systemone deployment that keeps failing, and
+	// tries it again shortly after.
+	Breaker *DeploymentBreaker `yaml:"breaker,omitempty" json:"breaker,omitempty"`
 	// Generation sets the completion length and sampling temperature of an
 	// openai_chat deployment's calls.
 	Generation *DeploymentGeneration `yaml:"generation,omitempty" json:"generation,omitempty"`
@@ -173,9 +199,11 @@ func (d ModelDeployment) SchemaCapabilities() (systemonecodec.CapabilitySet, boo
 }
 
 func (d ModelDeployment) WithDefaults() ModelDeployment {
+	d.Pricing = cloneDeploymentPricing(d.Pricing)
 	d.Replicas = append([]ModelReplica(nil), d.Replicas...)
 	d.Deviations = append([]string(nil), d.Deviations...)
 	d.ForwardRequestHeaders = append([]string(nil), d.ForwardRequestHeaders...)
+	d.Fallbacks = append([]string(nil), d.Fallbacks...)
 	if d.Provider == ModelRuntimeProvider {
 		if d.Device == "" && len(d.Replicas) == 0 && d.Endpoint == "" {
 			d.Device = "auto"
@@ -209,11 +237,19 @@ func (d ModelDeployment) ValidateDecisionInput(name string) error {
 }
 
 func (d ModelDeployment) validate() error {
+	if d.Pricing != nil {
+		if err := validateModelPricing("deployment", *d.Pricing); err != nil {
+			return err
+		}
+	}
 	if d.PublicName != "" && (strings.TrimSpace(d.PublicName) != d.PublicName || strings.ContainsAny(d.PublicName, "\x00\r\n\t ") || strings.HasPrefix(d.PublicName, "/") || strings.Contains(d.PublicName, "://")) {
 		return fmt.Errorf("public_name must be a trimmed public model ID, not a path or endpoint")
 	}
 	if !d.IsSystemOne() && (d.Schema != "" || len(d.Deviations) > 0 || d.MaxConcurrency != nil) {
 		return fmt.Errorf("schema, deviations and max_concurrency describe a remote System One API; they apply to systemone deployments")
+	}
+	if err := d.validateCallResilience(); err != nil {
+		return err
 	}
 	if !d.IsRemote() && len(d.ForwardRequestHeaders) > 0 {
 		return fmt.Errorf("forward_request_headers applies to systemone, openai_chat and openai_embeddings deployments, whose APIs the Router calls for a request")
@@ -274,9 +310,15 @@ func cloneModelMap[T any](values map[string]T) map[string]T {
 	cloned := make(map[string]T, len(values))
 	for key, value := range values {
 		if deployment, ok := any(value).(ModelDeployment); ok {
+			deployment.Pricing = cloneDeploymentPricing(deployment.Pricing)
 			deployment.Replicas = append([]ModelReplica(nil), deployment.Replicas...)
 			deployment.Deviations = append([]string(nil), deployment.Deviations...)
 			deployment.ForwardRequestHeaders = append([]string(nil), deployment.ForwardRequestHeaders...)
+			deployment.Fallbacks = append([]string(nil), deployment.Fallbacks...)
+			if deployment.Breaker != nil {
+				breaker := *deployment.Breaker
+				deployment.Breaker = &breaker
+			}
 			cloned[key] = any(deployment).(T)
 		} else {
 			cloned[key] = value
@@ -300,7 +342,7 @@ func validateModelDeploymentContracts(cfg *RouterConfig) error {
 			return fmt.Errorf("global.model_catalog.deployments.%s: %w", name, err)
 		}
 	}
-	return nil
+	return validateDecisionDeploymentFallbacks(cfg)
 }
 
 // ValidateModelBindings checks the deployments of a configuration built in

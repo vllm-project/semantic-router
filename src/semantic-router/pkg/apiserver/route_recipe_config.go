@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -166,6 +167,7 @@ func (s *ClassificationAPIServer) handlePutRecipe(w http.ResponseWriter, r *http
 		paths,
 		existingData,
 		yamlBytes,
+		parsedRouterConfig{},
 		statusCode,
 		action,
 		fmt.Sprintf("Recipe %q %s successfully.", name, verb),
@@ -219,6 +221,7 @@ func (s *ClassificationAPIServer) handleDeleteRecipe(w http.ResponseWriter, r *h
 		paths,
 		existingData,
 		yamlBytes,
+		parsedRouterConfig{},
 		http.StatusOK,
 		"recipe.delete",
 		fmt.Sprintf("Recipe %q deleted successfully.", name),
@@ -265,6 +268,31 @@ func collectManagedRecipes(doc map[string]any) []managedRecipeRecord {
 	return recipes
 }
 
+// entrypointTargetRecipes returns all recipe names referenced by an entrypoint
+// mapping, whether via singular "recipe" or weighted "targets".
+func entrypointTargetRecipes(entrypoint map[string]any) []string {
+	if r := strings.TrimSpace(stringValue(entrypoint["recipe"])); r != "" {
+		return []string{r}
+	}
+	var recipes []string
+	for _, item := range sequenceValue(entrypoint["targets"]) {
+		target := mappingValue(item)
+		if r := strings.TrimSpace(stringValue(target["recipe"])); r != "" && !slices.Contains(recipes, r) {
+			recipes = append(recipes, r)
+		}
+	}
+	return recipes
+}
+
+// entrypointPrimaryRecipe returns the entrypoint's singular recipe or its first
+// weighted target recipe, matching canonicalDefaultRecipe.
+func entrypointPrimaryRecipe(entrypoint map[string]any) string {
+	if targets := entrypointTargetRecipes(entrypoint); len(targets) > 0 {
+		return targets[0]
+	}
+	return ""
+}
+
 // documentDefaultRecipe names a document's default recipe: the only recipe,
 // or the recipe of the entrypoint marked default.
 func documentDefaultRecipe(doc map[string]any) string {
@@ -274,7 +302,7 @@ func documentDefaultRecipe(doc map[string]any) string {
 	}
 	for _, item := range sequenceValue(doc["entrypoints"]) {
 		if entrypoint := mappingValue(item); entrypoint["default"] == true {
-			return strings.TrimSpace(stringValue(entrypoint["recipe"]))
+			return entrypointPrimaryRecipe(entrypoint)
 		}
 	}
 	return ""
@@ -337,12 +365,14 @@ func applyRecipeMutation(doc map[string]any, name string, req recipeMutationRequ
 	}
 	doc["recipes"] = recipes
 	if req.Entrypoints != nil {
-		replaceRecipeEntrypoints(doc, name, *req.Entrypoints)
+		if err := replaceRecipeEntrypoints(doc, name, *req.Entrypoints); err != nil {
+			return false, err
+		}
 	}
 	return created, nil
 }
 
-func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames []string) {
+func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames []string) error {
 	normalized := make([]string, 0, len(modelNames))
 	for _, modelName := range modelNames {
 		modelName = strings.TrimSpace(modelName)
@@ -353,33 +383,123 @@ func replaceRecipeEntrypoints(doc map[string]any, recipeName string, modelNames 
 
 	entrypoints := sequenceValue(doc["entrypoints"])
 	isDefault := documentDefaultRecipe(doc) == recipeName && len(sequenceValue(doc["recipes"])) > 1
-	mapping := func() map[string]any {
-		entrypoint := map[string]any{
-			"model_names": append([]string(nil), normalized...),
-			"recipe":      recipeName,
+	var existing []map[string]any
+	existingNames := []string{}
+	hasWeighted := false
+	for _, item := range entrypoints {
+		entrypoint := mappingValue(item)
+		if !slices.Contains(entrypointTargetRecipes(entrypoint), recipeName) {
+			continue
 		}
-		if isDefault {
+		if len(sequenceValue(entrypoint["targets"])) > 0 {
+			hasWeighted = true
+		} else {
+			existing = append(existing, entrypoint)
+		}
+		for _, modelName := range sequenceValue(entrypoint["model_names"]) {
+			name := strings.TrimSpace(stringValue(modelName))
+			if name != "" && !slices.Contains(existingNames, name) {
+				existingNames = append(existingNames, name)
+			}
+		}
+	}
+
+	// Saving the same public names keeps the operator's entrypoint mappings as
+	// they are, including distinct APIs, delegation and client-auth options.
+	if len(normalized) > 0 && len(normalized) == len(existingNames) && sameStringSet(normalized, existingNames) {
+		return nil
+	}
+	if len(normalized) > 0 && hasWeighted {
+		return fmt.Errorf("recipe %q is referenced by a weighted entrypoint; update weighted mappings through /api/v1/config", recipeName)
+	}
+
+	mapping := func(template map[string]any) map[string]any {
+		entrypoint := make(map[string]any, len(template)+3)
+		for key, value := range template {
+			if key != "model_names" && key != "recipe" && key != "targets" && key != "default" {
+				entrypoint[key] = value
+			}
+		}
+		entrypoint["model_names"] = append([]string(nil), normalized...)
+		entrypoint["recipe"] = recipeName
+		if isDefault || template["default"] == true {
 			entrypoint["default"] = true
 		}
 		return entrypoint
 	}
+	if len(normalized) > 0 && len(existing) > 1 {
+		for _, other := range existing[1:] {
+			if !reflect.DeepEqual(entrypointOptions(existing[0]), entrypointOptions(other)) {
+				return fmt.Errorf("recipe %q has multiple entrypoints with different options; update them through /api/v1/config", recipeName)
+			}
+		}
+	}
+
 	filtered := make([]any, 0, len(entrypoints)+1)
 	inserted := false
 	for _, item := range entrypoints {
 		entrypoint := mappingValue(item)
-		if strings.TrimSpace(stringValue(entrypoint["recipe"])) != recipeName {
-			filtered = append(filtered, item)
+		if strings.TrimSpace(stringValue(entrypoint["recipe"])) == recipeName {
+			if !inserted && len(normalized) > 0 {
+				template := map[string]any{}
+				if len(existing) > 0 {
+					template = existing[0]
+				}
+				filtered = append(filtered, mapping(template))
+				inserted = true
+			}
 			continue
 		}
-		if !inserted && len(normalized) > 0 {
-			filtered = append(filtered, mapping())
-			inserted = true
+		rawTargets := sequenceValue(entrypoint["targets"])
+		if len(rawTargets) > 0 && slices.Contains(entrypointTargetRecipes(entrypoint), recipeName) {
+			remaining := make([]any, 0, len(rawTargets))
+			for _, targetItem := range rawTargets {
+				if strings.TrimSpace(stringValue(mappingValue(targetItem)["recipe"])) != recipeName {
+					remaining = append(remaining, targetItem)
+				}
+			}
+			if len(remaining) == 0 {
+				continue
+			}
+			updated, _ := cloneYAMLValue(entrypoint).(map[string]any)
+			if len(remaining) == 1 {
+				delete(updated, "targets")
+				updated["recipe"] = strings.TrimSpace(stringValue(mappingValue(remaining[0])["recipe"]))
+			} else {
+				updated["targets"] = remaining
+			}
+			filtered = append(filtered, updated)
+			continue
 		}
+		filtered = append(filtered, item)
 	}
 	if !inserted && len(normalized) > 0 {
-		filtered = append(filtered, mapping())
+		filtered = append(filtered, mapping(map[string]any{}))
 	}
 	doc["entrypoints"] = filtered
+	return nil
+}
+
+func entrypointOptions(entrypoint map[string]any) map[string]any {
+	options := make(map[string]any, len(entrypoint))
+	for key, value := range entrypoint {
+		if key != "model_names" && key != "default" {
+			options[key] = value
+		}
+	}
+	return options
+}
+
+func sameStringSet(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for _, value := range left {
+		if !slices.Contains(right, value) {
+			return false
+		}
+	}
+	return true
 }
 
 // keepDefaultEntrypoint marks the default entrypoint of a document's only
@@ -395,7 +515,7 @@ func keepDefaultEntrypoint(doc map[string]any, recipeName string) {
 	for _, item := range entrypoints {
 		entrypoint, ok := item.(map[string]any)
 		api := stringValue(entrypoint["api"])
-		if ok && strings.TrimSpace(stringValue(entrypoint["recipe"])) == recipeName && (api == "" || api == string(routerconfig.ChatAPI)) {
+		if ok && slices.Contains(entrypointTargetRecipes(entrypoint), recipeName) && (api == "" || api == string(routerconfig.ChatAPI)) {
 			entrypoint["default"] = true
 			return
 		}
@@ -412,7 +532,7 @@ func recipeEntrypointNames(doc map[string]any, recipeName string) []string {
 	var names []string
 	for _, item := range sequenceValue(doc["entrypoints"]) {
 		entrypoint := mappingValue(item)
-		if strings.TrimSpace(stringValue(entrypoint["recipe"])) != recipeName {
+		if !slices.Contains(entrypointTargetRecipes(entrypoint), recipeName) {
 			continue
 		}
 		for _, modelName := range sequenceValue(entrypoint["model_names"]) {

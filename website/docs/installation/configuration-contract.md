@@ -69,14 +69,14 @@ Where each view of the schema comes from:
 | View | Schema |
 | --- | --- |
 | Dashboard, `GET /api/router/config/schema` | The deployed Router's contract, proxied. If that Router endpoint is unavailable, the schema embedded in the Dashboard build, marked `X-Vllm-Sr-Schema-Source: bundled`. |
-| Dashboard, **Operate → Platform & Access → Schema Reference** | Shows which of the two it uses, and warns when the deployed and bundled contracts differ. |
+| Dashboard, **Settings → Schema reference** | Shows which of the two it uses, and warns when the deployed and bundled contracts differ. |
 | Website, [Configuration Schema Reference](../api/configuration-schema) | The current documentation release, not any deployment. |
 
 An Agent does not need the Dashboard. Query `GET /api/v1` on the Router for the
 compact endpoint inventory, then request one operation with
 `GET /openapi.json?path=...&method=...`; use `GET /openapi.json` only when the
-complete API document is needed. The Dashboard's **Router API Docs** link is a
-human-facing proxy to that same runtime document.
+complete API document is needed. The **Router API reference** link in the
+Dashboard's help menu is a human-facing proxy to that same runtime document.
 
 Every representation has its own `ETag`; use `If-None-Match` when an agent or
 editor caches it.
@@ -171,8 +171,9 @@ An automation or deployment agent should:
    listener's new `address`, `port`, `timeout` or `tls` paths (its `api_keys`,
    `apis` and `identity` reload in place); with
    `--gateway extproc`, a listener or provider topology change. On local Docker,
-   `vllm-sr config apply` saves such a change and the next `vllm-sr serve`
-   applies it (or, after approval, run the explicit
+   include the change in the full source configuration, even if you started
+   with a merge patch. Run `vllm-sr config apply --mode replace --config <file>`
+   to stage it for the next `vllm-sr serve` (or, after approval, run the explicit
    `vllm-sr serve --config <candidate> --replace-active-config`); elsewhere,
    use the deployment workflow;
 7. poll `activation_status` and probe the data plane before keeping the

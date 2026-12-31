@@ -1,4 +1,6 @@
 ---
+title: 分区
+description: recipes[].projections.partitions 协调竞争的 domain 信号，并只保留一个胜者。
 is_mtpe: false
 sidebar_position: 2
 translation:

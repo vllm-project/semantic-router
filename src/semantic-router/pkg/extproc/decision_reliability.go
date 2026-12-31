@@ -112,10 +112,10 @@ func envoyReliabilityHeaders(r *routing.Reliability, routeRetries bool) []*core.
 		})
 	}
 	if r.TotalTimeout != nil {
-		set(headers.EnvoyUpstreamRqTimeoutMs, strconv.FormatInt(r.TotalTimeout.Milliseconds(), 10))
+		set(headers.EnvoyUpstreamRqTimeoutMs, strconv.FormatInt(envoyTimeoutMillis(*r.TotalTimeout), 10))
 	}
 	if r.PerTryTimeout != nil {
-		set(headers.EnvoyUpstreamRqPerTryTimeoutMs, strconv.FormatInt(r.PerTryTimeout.Milliseconds(), 10))
+		set(headers.EnvoyUpstreamRqPerTryTimeoutMs, strconv.FormatInt(envoyTimeoutMillis(*r.PerTryTimeout), 10))
 	}
 	if r.RetryCount != nil {
 		set(headers.EnvoyMaxRetries, strconv.Itoa(*r.RetryCount))
@@ -137,15 +137,29 @@ func envoyReliabilityHeaders(r *routing.Reliability, routeRetries bool) []*core.
 	return out
 }
 
+// envoyTimeoutMillis keeps a configured timeout at least 1 ms: Envoy reads 0 as
+// no timeout at all, so truncating a positive sub-millisecond duration would
+// turn the configured guard into its opposite.
+func envoyTimeoutMillis(timeout time.Duration) int64 {
+	if timeout <= 0 {
+		return 0 // an explicit zero keeps Envoy's disabled-timeout value
+	}
+	return max(timeout.Milliseconds(), 1)
+}
+
 // routeHasRetryPolicy reports whether the Envoy route for a provider model
-// has a retry policy: the template renders one for retries or a per-try
-// timeout.
+// has a retry policy wherever Envoy runs: the configuration asks for one with
+// a retry count or a per-try timeout. The default retries are on the route
+// only in the Envoy configuration the CLI renders; an Envoy configured
+// elsewhere has no retry policy for them, so a decision's count carries its
+// conditions itself, which on the CLI's route repeat the route's own.
 func (r *OpenAIRouter) routeHasRetryPolicy(model string) bool {
 	if r == nil || r.Config == nil {
 		return false
 	}
 	reliability := r.Config.ModelConfig[model].Reliability
-	return reliability.RetryCount > 0 || strings.TrimSpace(reliability.PerTryTimeout) != ""
+	return (reliability.RetryCount != nil && *reliability.RetryCount > 0) ||
+		strings.TrimSpace(reliability.PerTryTimeout) != ""
 }
 
 // routeKeyOf is the route key a header mutation sets, if any.

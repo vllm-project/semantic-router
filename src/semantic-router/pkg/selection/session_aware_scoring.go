@@ -47,6 +47,7 @@ func (s *SessionAwareSelector) adjustScores(
 			score, trace = currentAdjustedScore, currentTrace
 		} else {
 			score, trace = s.scoreSwitchCandidate(selCtx, session, current, candidate.Model, score, currentBaseScore, currentAdjustedScore, idleExpired, continuation.Mass, trace)
+			score, trace = s.priceCacheSwitch(session, current, candidate.Model, continuation, score, currentTrace, trace)
 		}
 		adjusted = append(adjusted, CandidateScore{Candidate: candidate, Score: score})
 		traces[candidateScoreKey(selCtx.CandidateModels, i)] = trace
@@ -195,9 +196,9 @@ func cacheCheckoutCost(params config.ModelParams) float64 {
 	if params.Pricing.CacheWritePer1M != nil {
 		checkout = math.Max(*params.Pricing.CacheWritePer1M, 0)
 	}
-	cached := params.Pricing.CachedInputPer1M
-	if cached < 0 {
-		cached = 0
+	cached := prompt
+	if params.Pricing.CachedInputPer1M != nil {
+		cached = math.Max(*params.Pricing.CachedInputPer1M, 0)
 	}
 	delta := checkout - cached
 	if delta > 0 {

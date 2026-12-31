@@ -20,7 +20,7 @@ import (
 )
 
 func TestRegisterRecipeRoutesPassesStoreToRecipeService(t *testing.T) {
-	directory := filepath.Join("..", "..", "..", "config", "recipes", "accuracy")
+	directory := filepath.Join("..", "recipe", "testdata", "recipes", "accuracy")
 	configPath := filepath.Join(directory, "config.yaml")
 	t.Setenv("VLLM_SR_ACTIVE_RECIPE_DIR", directory)
 	token := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -200,6 +200,26 @@ func TestRegisterConfigRoutesKeepsInferenceVerificationAvailableInReadonlyMode(t
 	}
 	if response.Header().Get("Allow") != http.MethodPost {
 		t.Fatalf("GET /api/models/verify Allow=%q", response.Header().Get("Allow"))
+	}
+}
+
+func TestRegisterConfigRoutesServesModelHealthAsAReadInReadonlyMode(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	registerConfigRoutes(mux, &config.Config{
+		AbsConfigPath:         "active-config.yaml",
+		ReadonlyMode:          true,
+		RuntimeConfigWritable: false,
+	})
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/models/health", nil))
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/models/health status=%d want=%d body=%s", response.Code, http.StatusMethodNotAllowed, response.Body.String())
+	}
+	if response.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("POST /api/models/health Allow=%q", response.Header().Get("Allow"))
 	}
 }
 

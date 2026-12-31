@@ -16,7 +16,9 @@ requests already queued without waiting and keeps its forwards short
 multi-question request whose common state pays off runs as one packed
 shared-context tree instead (``SharedContext``); on a model whose items each
 name their own context (``LoadedModel.merges_shared_batches``: state-once
-models), whole requests share those forwards (``shared_batches``).
+models), whole requests share those forwards (``shared_batches``), and a
+request over the token budget runs in several where the model keeps its
+context between them (``LoadedModel.context_split``).
 
 The golden check plans its requests as references: each alone, in the
 forwards the model's released runtime runs for one request (``reference``),
@@ -26,11 +28,12 @@ so readiness compares like with like against the recorded answers.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from ..config import DEFAULT_MAX_NUM_BATCHED_TOKENS, DEFAULT_MAX_NUM_SEQS
+from ..errors import RuntimeServiceError
 from ..plugins.base import Batch, Job, LoadedModel, WorkItem
 from .planner import cost, exact_split, length_class, padded
 
@@ -121,6 +124,9 @@ def coalesced(
     max_rows: int,
     lane: Callable[[WorkItem], str] | None = None,
     packed: bool = False,
+    splits: bool = False,
+    key: Callable[[WorkItem], Hashable | None] | None = None,
+    cut_tokens: int | None = None,
 ) -> list[Batch]:
     """Rows of every queued request in shared batches, each holding the rows of one lane.
 
@@ -135,6 +141,20 @@ def coalesced(
     of arrivals adds as many turns as its busiest lane needs, as it would
     without lanes. The batches are approximate: a row's neighbours, padding
     and GEMM shapes depend on the rows beside it.
+
+    ``splits`` says the model splits an over-budget batch itself (a state-once
+    family's branched forwards) and ``key`` names each row's family packing
+    key (``LoadedModel.packing_key``): a row costlier than its budget then
+    packs only with rows of the same key — equal content is what the family
+    encodes once — up to ``max_rows``. A row of a different key, or whose key
+    is None (the family does not vouch for it), runs alone as before, and
+    sub-budget rows never join an over-budget batch. Batches of sub-budget
+    rows keep their budget bound.
+
+    ``cut_tokens`` (``LoadedModel.length_cut_tokens``) also ends a padded
+    batch at a row of a shorter length class than its longest once the batch
+    holds that many padded tokens, so short rows stop padding to long ones
+    where the split costs less than the padding; None never cuts by length.
     """
     lanes: dict[str, list[tuple[Job, int]]] = {}
     for job in jobs:
@@ -149,16 +169,36 @@ def coalesced(
         batches: list[Batch] = []
         current: dict[int, tuple[Job, list[int]]] = {}
         width = total = count = 0
+        # the current batch's packing key, when it holds over-budget rows
+        over_key: Hashable | None = None
         for job, index in rows:
             length = padded(cost(job.items[index]))
             new_width = max(width, length)
             size = total + length if packed else new_width * (count + 1)
-            if current and (size > cap or count + 1 > max_rows):
+            row_key = (
+                key(job.items[index])
+                if (splits and key is not None and length > cap)
+                else None
+            )
+            if current and (
+                (
+                    size > cap
+                    and not (splits and over_key is not None and row_key == over_key)
+                )
+                or count + 1 > max_rows
+                or (
+                    not packed
+                    and cut_tokens is not None
+                    and width * count >= cut_tokens
+                    and length_class(length) != length_class(width)
+                )
+            ):
                 batches.append(_batch(current, exact=False, lane=name))
-                current, total, count = {}, 0, 0
+                current, total, count, over_key = {}, 0, 0, None
                 new_width = length
             current.setdefault(id(job), (job, []))[1].append(index)
             width, total, count = new_width, total + length, count + 1
+            over_key = over_key or row_key
         if current:
             batches.append(_batch(current, exact=False, lane=name))
         planned.append(batches)
@@ -185,7 +225,13 @@ def _turn(sub: tuple[Batch, ...]) -> Batch:
     )
 
 
-def shared_batches(trees: list[Batch], budget: int, max_rows: int) -> list[Batch]:
+def shared_batches(
+    trees: list[Batch],
+    budget: int,
+    max_rows: int,
+    splits: bool = False,
+    key: Callable[[WorkItem], Hashable | None] | None = None,
+) -> list[Batch]:
     """Shared-context batches of one request each, packed into batches of several requests.
 
     Only for a model whose items each name their own context. A request's
@@ -194,21 +240,55 @@ def shared_batches(trees: list[Batch], budget: int, max_rows: int) -> list[Batch
     costs its block and its share of the state) and ``max_rows`` items. A
     request costlier than ``budget``, or with more items than ``max_rows``,
     runs alone.
+
+    ``splits`` says the model splits an over-budget batch itself (a state-once
+    family's branched forwards) and ``key`` names each row's family packing
+    key (``LoadedModel.packing_key``): costlier-than-budget requests then pack
+    together only when their keys match — equal content is what the family
+    encodes once, the same key its own grouping dedupes on — still up to
+    ``max_rows``. Requests of a different key, or whose key is None, keep
+    running alone, so a burst of distinct large states waits no longer than
+    it would with the runs-alone rule.
+
+    A forward of a split request counts the tokens it holds
+    (``Batch.tokens``), and the batches that hold a request's first items come
+    first: they encode the states the others continue.
     """
-    units = sorted(trees, key=lambda batch: -sum(cost(item) for item in batch.items()))
+
+    def size_of(batch: Batch) -> int:
+        if batch.tokens is not None:
+            return batch.tokens
+        return sum(cost(item) for item in batch.items())
+
+    units = sorted(trees, key=lambda batch: -size_of(batch))
     batches: list[Batch] = []
     current: list[Batch] = []
     tokens = rows = 0
+    # the current batch's packing key, when it holds over-budget trees
+    over_key: Hashable | None = None
     for unit in units:
-        size = sum(cost(item) for item in unit.items())
+        size = size_of(unit)
         count = len(unit.items())
-        if current and (tokens + size > budget or rows + count > max_rows):
+        unit_key = (
+            key(unit.items()[0])
+            if (splits and key is not None and size > budget)
+            else None
+        )
+        if current and (
+            (
+                tokens + size > budget
+                and not (splits and over_key is not None and unit_key == over_key)
+            )
+            or rows + count > max_rows
+        ):
             batches.append(_shared(current))
-            current, tokens, rows = [], 0, 0
+            current, tokens, rows, over_key = [], 0, 0, None
         current.append(unit)
         tokens, rows = tokens + size, rows + count
+        over_key = over_key or unit_key
     if current:
         batches.append(_shared(current))
+    batches.sort(key=lambda batch: all(indices[0] > 0 for _, indices in batch.parts))
     return batches
 
 
@@ -344,28 +424,76 @@ class Batcher:
             self.model is not None and self.model.batch_invariant
         )
 
+    def _strict(self, job: Job, token_budget: int | None) -> list[Batch]:
+        """Keep a released split intact or reject the request before its first forward."""
+        model = self.model
+        assert model is not None
+        batches = reference(model, [job], token_budget)
+        for batch in batches:
+            rows = batch.items()
+            lane = model.lane(rows[0])
+            cap = min(
+                self.max_num_batched_tokens,
+                token_budget or self.max_num_batched_tokens,
+                model.coalesced_token_budget(lane) or self.max_num_batched_tokens,
+            )
+            tokens = padded(max(cost(row) for row in rows)) * len(rows)
+            if len(rows) > self.max_num_seqs or tokens > cap:
+                raise RuntimeServiceError(
+                    "request_too_large",
+                    f"strict batch needs {len(rows)} rows and {tokens} padded tokens, "
+                    f"above the serving limits of {self.max_num_seqs} rows or {cap} tokens",
+                )
+            batch.lane = lane
+        return batches
+
     def plan(self, jobs: list[Job], token_budget: int | None) -> list[Batch]:
+        isolated: list[Batch] | None = None
         trees: list[Batch] = []
         rest: list[Job] = []
-        for job in jobs:
-            prefix = self.shared.share(job.items, token_budget) if self.shared else 0
-            if prefix:
-                trees.append(
-                    Batch(
-                        parts=[(job, list(range(len(job.items))))], shared_prefix=prefix
-                    )
-                )
-            else:
-                rest.append(job)
         model = self.model
+        shared_budget = min(
+            token_budget or self.max_num_batched_tokens, self.max_num_batched_tokens
+        )
+        family = model.coalesced_token_budget() if model is not None else None
+        if family:
+            shared_budget = min(shared_budget, family)
+        for job in jobs:
+            if job.strict:
+                batches = self._strict(job, token_budget)
+                if isolated is None:
+                    isolated = batches
+                else:
+                    isolated.extend(batches)
+                continue
+            prefix = self.shared.share(job.items, token_budget) if self.shared else 0
+            if not prefix:
+                rest.append(job)
+                continue
+            split = (
+                model.context_split(job.items, shared_budget)
+                if model is not None
+                else None
+            )
+            if split is None:
+                whole = list(range(len(job.items)))
+                trees.append(Batch(parts=[(job, whole)], shared_prefix=prefix))
+                continue
+            trees += [
+                Batch(parts=[(job, indices)], shared_prefix=prefix, tokens=tokens)
+                for indices, tokens in split
+            ]
         if len(trees) > 1 and model is not None and model.merges_shared_batches:
-            budget = min(
-                token_budget or self.max_num_batched_tokens, self.max_num_batched_tokens
-            )
-            family = model.coalesced_token_budget()
             trees = shared_batches(
-                trees, min(budget, family) if family else budget, self.max_num_seqs
+                trees,
+                shared_budget,
+                self.max_num_seqs,
+                model.splits_forwards,
+                model.packing_key,
             )
+        if isolated:
+            isolated.extend(trees)
+            trees = isolated
         if not rest:
             return trees
         if model is not None and model.batch_invariant:
@@ -386,5 +514,12 @@ class Batcher:
             return min(budget, family) if family else budget
 
         return trees + coalesced(
-            rest, lane_budget, self.max_num_seqs, model.lane, model.packs_merged_rows
+            rest,
+            lane_budget,
+            self.max_num_seqs,
+            model.lane,
+            model.packs_merged_rows,
+            model.splits_forwards,
+            model.packing_key,
+            model.length_cut_tokens,
         )

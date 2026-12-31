@@ -24,13 +24,14 @@ import runtime
 
 HOME = Path.home() / ".local/share/vsr"
 # Pinned so every install gets the runtime vSR was tested against; to bump, test a newer main commit and paste its full SHA.
-COMMIT = "579e0ca2a0b1b03580eada4213da84fe68db57c2"
+COMMIT = "97446cc6baa185f491e0d86f8f4c0133bf993354"
 PACKAGE = (
     "vllm-srun @ git+https://github.com/vllm-project/semantic-router.git"
     f"@{COMMIT}#subdirectory=src/model-runtime"
 )
 # That commit's lock of every runtime dependency but torch, compiled for Python 3.12; its
-# numpy needs 3.11 or later, so an older Python resolves the dependencies itself.
+# numpy needs 3.11 or later, so an older Python resolves the dependencies itself, with
+# tokenizers held below 1.0, whose encodings have no offsets for the runtime to read.
 LOCK = (
     "https://raw.githubusercontent.com/vllm-project/semantic-router/"
     f"{COMMIT}/src/model-runtime/requirements-lock.txt"
@@ -150,8 +151,10 @@ def install_steps(venv: Path, device: str, python: str) -> list[list[str]]:
         built_with = (
             str(venv / "bin/python") if (venv / "bin/python").exists() else python
         )
-        locked = ["-c", LOCK] if _at_least(built_with, LOCKED_PYTHON) else []
-        steps.append([*pip, *locked, PACKAGE])
+        pins = (
+            ["-c", LOCK] if _at_least(built_with, LOCKED_PYTHON) else ["tokenizers<1"]
+        )
+        steps.append([*pip, *pins, PACKAGE])
     return steps
 
 

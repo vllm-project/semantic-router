@@ -71,6 +71,9 @@ def _storage_start_environment(monkeypatch, commands):
     )
     monkeypatch.setattr(container_services, "_is_port_in_use", lambda _port: False)
     monkeypatch.setattr(
+        container_services, "_running_container_for_network_alias", lambda *_: None
+    )
+    monkeypatch.setattr(
         container_services,
         "_run_service_start",
         lambda cmd, _label: commands.append(cmd) or (0, "", ""),
@@ -118,6 +121,12 @@ def test_observability_services_carry_the_policy(monkeypatch, tmp_path):
         "_run_service_start",
         lambda cmd, _service: commands.append(cmd) or (0, "", ""),
     )
+    monkeypatch.setattr(
+        container_support_services,
+        "rekey_grafana_admin",
+        lambda *_args, **_kwargs: (0, "", ""),
+    )
+    monkeypatch.delenv("GF_SECURITY_ADMIN_PASSWORD", raising=False)
     layout = resolve_runtime_stack()
 
     container_support_services.container_start_jaeger(stack_layout=layout)

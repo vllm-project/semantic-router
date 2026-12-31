@@ -48,6 +48,7 @@ type SignalResults struct {
 	MatchedConversationRules  []string
 	MatchedMetadataRules      []string // Matched untrusted request metadata rules
 	MatchedInputModalityRules []string // Matched structural input-modality presence rules
+	MatchedAgentRules         []string // Matched agent rules: the request's agent role, harness and type
 	MatchedSystemOneRules     []string
 	MatchedProjectionRules    []string // Matched derived routing outputs from routing.projections.mappings
 	ProjectionScores          map[string]float64
@@ -69,15 +70,24 @@ type SignalResults struct {
 	PIIDetected        bool     // Whether any PII was detected
 	PIIEntities        []string // Detected PII entity types (e.g., "EMAIL_ADDRESS", "PERSON")
 
-	SignalConfidences  map[string]float64             // Real confidence scores per signal, e.g. "embedding:ai" → 0.88
-	SignalValues       map[string]float64             // Raw signal values per signal when the evaluator exposes them, e.g. "keyword:many_questions" → 4
-	SignalErrors       map[string]string              // Signal evaluation errors keyed by "type:name"
-	SignalSpans        map[string][]modelservice.Span // The matched spans of span rules keyed by "type:name"; set at the response stage
-	SignalErrorMatches map[string]bool
+	SignalConfidences      map[string]float64             // Real confidence scores per signal, e.g. "embedding:ai" → 0.88
+	SignalValues           map[string]float64             // Raw signal values per signal when the evaluator exposes them, e.g. "keyword:many_questions" → 4
+	SignalErrors           map[string]string              // Signal evaluation errors keyed by "type:name"
+	SignalDeployments      map[string]string              // Deployment aliases for usable answers from failover-enabled signals, keyed by "type:name".
+	SignalErrorDeployments map[string]string              // Deployment aliases for failed or unanswered signal calls, keyed by "type:name".
+	SignalSpans            map[string][]modelservice.Span // The matched spans of span rules keyed by "type:name"; set at the response stage
+	SignalErrorMatches     map[string]bool
 	// ScanCoverage is how much of its input each guard rule that read it in
 	// windows read, keyed by "type:name": full, partial n/m or none.
 	ScanCoverage map[string]string
-	Diagnostics  decision.EvaluationDiagnostics
+	// SkippedQuestions are the used systemone rules the request had nothing
+	// to ask about (QuestionNoInput), or whose answer could not change its
+	// route (QuestionSettled), by rule.
+	SkippedQuestions map[string]string
+	Diagnostics      decision.EvaluationDiagnostics
+	// Open are the decisions of the input's Choice that could still win when a
+	// model was to be asked. Nil when none was, or without a Choice.
+	Open []config.Decision
 
 	// Signal metrics (only populated in eval mode)
 	Metrics *SignalMetricsCollection
@@ -85,6 +95,19 @@ type SignalResults struct {
 	// labelReferences are the "<type>:<rule>:<option>" references a rule a
 	// condition can name by itself publishes for label conditions only.
 	labelReferences map[string]bool
+	// leftOut are the signals, by "type:name", that the Choice did not depend
+	// on. Nothing is derived from them.
+	leftOut map[string]bool
+}
+
+func newSignalResults() *SignalResults {
+	return &SignalResults{
+		Metrics:            &SignalMetricsCollection{},
+		SignalConfidences:  make(map[string]float64),
+		SignalValues:       make(map[string]float64),
+		SignalErrors:       make(map[string]string),
+		SignalErrorMatches: make(map[string]bool),
+	}
 }
 
 // Matches is the decision engine's view of the results: the matches, values
@@ -108,6 +131,7 @@ func (r *SignalResults) Matches() *decision.SignalMatches {
 		ConversationRules:  r.MatchedConversationRules,
 		MetadataRules:      r.MatchedMetadataRules,
 		InputModalityRules: r.MatchedInputModalityRules,
+		AgentRules:         r.MatchedAgentRules,
 		SystemOneRules:     r.MatchedSystemOneRules,
 		ProjectionRules:    r.MatchedProjectionRules,
 		SignalValues:       r.SignalValues,
@@ -134,6 +158,7 @@ type SignalMetricsCollection struct {
 	Conversation  SignalMetrics `json:"conversation"`
 	Metadata      SignalMetrics `json:"metadata"`
 	InputModality SignalMetrics `json:"input_modality"`
+	Agent         SignalMetrics `json:"agent"`
 	SystemOne     SignalMetrics `json:"systemone"`
 }
 

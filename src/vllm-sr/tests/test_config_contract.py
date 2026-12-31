@@ -2,7 +2,7 @@ import re
 from typing import get_args
 
 import pytest
-from cli.algorithms import AlgorithmConfig
+from cli.algorithms import AlgorithmConfig, ModelRef
 from cli.config_contract import (
     QUORUM_FAILURE_POLICY_VALUES,
     UNKNOWN_POLICY_VALUES,
@@ -12,7 +12,32 @@ from cli.config_contract import (
     build_signal_reference_index,
     signal_reference_exists,
 )
-from cli.models import Decision, PIIRule, Projections, Signals
+from cli.models import (
+    Decision,
+    DecisionRetention,
+    PIIRule,
+    Projections,
+    RouterLearningProtectionConfig,
+    Signals,
+    UserConfig,
+)
+from cli.models_application import TurnRelationRule, UserFeedback
+from cli.models_systemone import SystemOneRule
+
+
+def test_entrypoints_only_round_trips_as_a_boolean():
+    for mode in (False, True):
+        router = {"entrypoints_only": mode}
+        config = UserConfig.model_validate(
+            {"version": "v0.5", "global": {"router": router}}
+        )
+        assert config.model_dump(by_alias=True)["global"]["router"] == router
+    with pytest.raises(
+        ValueError, match=r"global\.router\.entrypoints_only must be a boolean"
+    ):
+        UserConfig.model_validate(
+            {"version": "v0.5", "global": {"router": {"entrypoints_only": "false"}}}
+        )
 
 
 def test_pii_input_survives_cli_round_trip_and_rejects_unknown_fields():
@@ -36,6 +61,57 @@ def test_pii_input_can_leave_the_user_turn_out_only_with_something_else_to_read(
         ValueError, match=re.escape("input.history or input.tool_results")
     ):
         PIIRule(name="nothing", input={"request": False})
+
+
+def test_hold_decision_on_tool_turns_loads_as_a_boolean():
+    assert RouterLearningProtectionConfig(
+        hold_decision_on_tool_turns=True
+    ).hold_decision_on_tool_turns
+    with pytest.raises(ValueError):
+        RouterLearningProtectionConfig(hold_decision_on_tool_turns="yes")
+
+
+def test_text_state_keys_load_for_systemone_and_application_rules():
+    question = {
+        "type": "choice",
+        "instructions": "What does the instruction ask for?",
+        "choices": [{"key": "plan"}, {"key": "implement"}],
+    }
+    text_input = {"history_turns": 1, "render": "text", "max_state_bytes": 8000}
+    rule = SystemOneRule(name="role", question=question, input=text_input)
+    assert rule.model_dump(exclude_none=True)["input"]["render"] == "text"
+    assert UserFeedback(name="wrong", input=text_input).input.max_state_bytes == 8000
+    assert TurnRelationRule(name="reask", input=text_input).input.history_turns == 1
+    assert (
+        "history_turns"
+        not in TurnRelationRule(name="reask", input={"previous_turns": 2}).model_dump(
+            exclude_none=True
+        )["input"]
+    )
+
+    for input_value, message in (
+        ({"history_turns": 33}, "less than or equal to 32"),
+        ({"render": "json"}, "'parts' or 'text'"),
+        ({"render": "text", "tool_results": True}, "never tool results"),
+        ({"max_state_bytes": -1}, "greater than or equal to 0"),
+    ):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            SystemOneRule(name="role", question=question, input=input_value)
+
+
+def test_ladder_keys_survive_the_cli():
+    ref = ModelRef(model="mid-a", rung=1)
+    assert ref.model_dump(exclude_none=True) == {"model": "mid-a", "rung": 1}
+    assert DecisionRetention(move="up").move == "up"
+    assert DecisionRetention(move="next_model").move == "next_model"
+    for retention, message in (
+        ({"move": "sideways"}, "'up', 'down', 'keep' or 'next_model'"),
+        ({"move": "keep", "keep_current_model": True}, "use move: keep"),
+    ):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            DecisionRetention(**retention)
+    with pytest.raises(ValueError, match=re.escape("greater than or equal to 0")):
+        ModelRef(model="mid-a", rung=-1)
 
 
 def test_unknown_policy_literal_matches_allowed_values():

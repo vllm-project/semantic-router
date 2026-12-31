@@ -57,6 +57,7 @@ func TestCandidateBudgetRejectionClientAndReplayAgree(t *testing.T) {
 				r := &OpenAIRouter{ReplayRecorder: recorder}
 				replayConfig := config.DefaultRouterReplayPluginConfig()
 				replayConfig.Enabled = true
+				replayConfig.PromptCapture = config.PromptCaptureRaw
 				replayConfig.CaptureResponseBody = true
 				ctx := &RequestContext{RequestID: "budget-request", SourceFormat: format, SemanticRequest: testNeutralRequest("entrypoint-model", "hello"), RouterReplayPluginConfig: &replayConfig, ExpectStreamingResponse: stream}
 				rejection := &selection.RequestBudgetError{Code: "context_length_exceeded", Message: "estimated input plus requested output exceeds the 32768-token context window"}
@@ -67,7 +68,11 @@ func TestCandidateBudgetRejectionClientAndReplayAgree(t *testing.T) {
 					t.Fatalf("want HTTP400: %+v", immediate)
 				}
 				translated, err := protocolcodec.NewBuiltinEngine().TranslateTransportError(format, format, immediate.Body, nil)
-				if err != nil || translated.TransportError.Error.Category != llmprotocol.ErrorInvalidRequest || translated.TransportError.Error.Message != rejection.Message {
+				want := rejection.Message
+				if format == llmprotocol.AnthropicMessagesV1 {
+					want = "prompt is too long: " + want // what agents compact on
+				}
+				if err != nil || translated.TransportError.Error.Category != llmprotocol.ErrorInvalidRequest || translated.TransportError.Error.Message != want {
 					t.Fatalf("client lost budget reason: %s (%v)", immediate.Body, err)
 				}
 				record, ok := recorder.GetRecord(ctx.RouterReplayID)

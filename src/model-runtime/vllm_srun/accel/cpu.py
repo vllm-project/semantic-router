@@ -1,9 +1,11 @@
 """CPU accelerator: FP32 everywhere, pure-torch reference kernels. Validated.
 
 For models that name them it registers the ``geglu`` slot's ``contiguous``
-variant and, on x86, the ``linear`` slot's ``float32-packed`` one
+variant and, on x86 and ARM64, the ``linear`` slot's ``float32-packed`` one
 (``onednn.py``): together they make an encoder's forward batch-invariant where
-the packed products measure so at load (``onednn.invariant``).
+the packed products measure so at load (``onednn.invariant``). Opted in on a
+measured CPU it also registers zentorch's FP32 linear (``zentorch.py``), an
+approximate kernel for families that consent on CPUs.
 
 All CPU device work of a process runs on one thread (``execute``). PyTorch's
 OpenMP backend keeps one thread team per calling thread; as soon as two teams
@@ -15,6 +17,7 @@ forward took 25 ms instead of 13 ms on 16 cores. One thread, one team.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import threading
@@ -25,7 +28,8 @@ from typing import Any, TypeVar
 import torch
 
 from ..plugins.base import Accelerator, DeviceInfo
-from . import onednn
+from . import onednn, zentorch
+from .gpu import host_free_bytes
 from .kernels import (
     CONTIGUOUS,
     Kernel,
@@ -34,6 +38,7 @@ from .kernels import (
     reference_kernels,
 )
 
+X86_ARCHES = frozenset({"x86_64", "AMD64", "i386", "i686"})
 _LOCK = threading.Lock()
 T = TypeVar("T")
 _EXECUTOR: ThreadPoolExecutor | None = None
@@ -94,6 +99,23 @@ EMULATED_BF16_ISAS = frozenset(
 )
 
 
+# /proc/cpuinfo's x86 vendor_id, as a golden reference key names it.
+X86_VENDORS = {"AuthenticAMD": "amd", "GenuineIntel": "intel"}
+
+
+def x86_vendor() -> str | None:
+    """The x86 CPU's vendor (``amd``, ``intel``), None where /proc/cpuinfo names none of them."""
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as stream:
+            for line in stream:
+                name, _, value = line.partition(":")
+                if name.strip() == "vendor_id":
+                    return X86_VENDORS.get(value.strip())
+    except OSError:
+        pass
+    return None
+
+
 def native_bf16() -> bool:
     """Whether the CPU kernels compute BF16 natively: AVX-512 BF16 or AMX, and oneDNN not capped below them."""
     cap = os.environ.get("ONEDNN_MAX_CPU_ISA") or os.environ.get("DNNL_MAX_CPU_ISA")
@@ -131,21 +153,15 @@ class CPUAccelerator(Accelerator):
 
     def devices(self) -> list[DeviceInfo]:
         total = None
-        free = None
-        try:
-            pages = os.sysconf("SC_PHYS_PAGES")
-            page_size = os.sysconf("SC_PAGE_SIZE")
-            total = pages * page_size
-            free = os.sysconf("SC_AVPHYS_PAGES") * page_size
-        except (ValueError, OSError, AttributeError):
-            pass
+        with contextlib.suppress(ValueError, OSError, AttributeError):
+            total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
         return [
             DeviceInfo(
                 accelerator="cpu",
                 index=None,
                 name=platform.processor() or platform.machine(),
                 total_memory=total,
-                free_memory=free,
+                free_memory=host_free_bytes(total),
                 bf16=native_bf16(),
                 arch=platform.machine(),
             )
@@ -155,6 +171,26 @@ class CPUAccelerator(Accelerator):
         return torch.device("cpu")
 
     def golden_reference(self, device: DeviceInfo) -> str | None:
+        """``cpu:<arch>:<capability>:<bf16>``, then ``:<vendor>`` on x86.
+
+        Two vendors' BF16 kernels round differently on one instruction set
+        (Xeon AMX and EPYC AVX-512 BF16: #5273), so a BF16 reference names
+        the vendor it was recorded on.
+        """
+        classed = self._classed(device)
+        if classed is None:
+            return None
+        vendor = x86_vendor() if device.arch in X86_ARCHES else None
+        return f"{classed}:{vendor}" if vendor else classed
+
+    def golden_references(self, device: DeviceInfo) -> tuple[str, ...]:
+        """The vendor's key, then the key without it (references recorded before keys named vendors)."""
+        classed = self._classed(device)
+        full = self.golden_reference(device)
+        return tuple(dict.fromkeys(key for key in (full, classed) if key))
+
+    @staticmethod
+    def _classed(device: DeviceInfo) -> str | None:
         if not device.arch:
             return None
         capability = torch.backends.cpu.get_cpu_capability().lower().replace(" ", "_")
@@ -176,6 +212,15 @@ class CPUAccelerator(Accelerator):
                     variant=onednn.PACKED,
                 )
             )
+        # zentorch's kernels: approximate, so each runs only for a family that
+        # consents to its slot on CPUs, and only opted in on a measured CPU (zentorch.py).
+        zentorch_slots = zentorch.enabled()
+        if "linear" in zentorch_slots:
+            kernels.register(
+                Kernel("linear", zentorch.lay_out, "zentorch", exact=False)
+            )
+        if "sdpa" in zentorch_slots:
+            kernels.register(Kernel("sdpa", zentorch.sdpa, "zentorch", exact=False))
         return kernels
 
     def capabilities(self, device: DeviceInfo) -> dict[str, bool]:
