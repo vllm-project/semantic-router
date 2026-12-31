@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 RECIPE_NAME = "rsi"
+CANARY_RECIPE = "rsi~canary"
 
 
 INTERNAL_RECIPE = "rsi-internal"
@@ -130,6 +131,8 @@ def render_router_config(
     internal_models: Any = None,
     *,
     explore: float = 0.3,
+    canary_document: dict[str, Any] | None = None,
+    canary_percent: float = 0.0,
 ) -> dict[str, Any]:
     cfg = copy.deepcopy(base)
     src = (document.get("recipes") or [{}])[0]
@@ -137,13 +140,69 @@ def render_router_config(
         {k: v for k, v in src.items() if k not in ("name", "public_models")}
     )
     recipe["name"] = RECIPE_NAME
-    recipes = [r for r in cfg.get("recipes", []) if r.get("name") != RECIPE_NAME]
+    recipes = [
+        r
+        for r in cfg.get("recipes", [])
+        if r.get("name") not in (RECIPE_NAME, CANARY_RECIPE)
+    ]
     cfg["recipes"] = [*recipes, recipe]
     eps = cfg.setdefault("entrypoints", [])
-    if not any(e.get("recipe") == RECIPE_NAME for e in eps):
-        eps.append(
-            {"model_names": ["vllm-sr/auto"], "recipe": RECIPE_NAME, "default": True}
+    chat_eps = [
+        e for e in eps if isinstance(e, dict) and e.get("api") in (None, "", "chat")
+    ]
+    non_internal_chat = [
+        e
+        for e in chat_eps
+        if e.get("recipe") != INTERNAL_RECIPE
+        and INTERNAL_ALIAS not in (e.get("model_names") or [])
+    ]
+    ep = next(
+        (
+            e
+            for e in chat_eps
+            if e.get("recipe") == RECIPE_NAME
+            or any(
+                isinstance(t, dict) and t.get("recipe") == RECIPE_NAME
+                for t in (e.get("targets") or [])
+            )
+        ),
+        None,
+    )
+    if ep is None:
+        ep = next((e for e in non_internal_chat if e.get("default") is True), None)
+    if ep is None:
+        ep = next(
+            (
+                e
+                for e in non_internal_chat
+                if "vllm-sr/auto" in (e.get("model_names") or [])
+            ),
+            None,
         )
+    if ep is None and len(non_internal_chat) == 1:
+        ep = non_internal_chat[0]
+    if ep is None:
+        ep = {"model_names": ["vllm-sr/auto"], "recipe": RECIPE_NAME}
+        eps.append(ep)
+    if not any(isinstance(e, dict) and e.get("default") is True for e in eps):
+        ep["default"] = True
+    if canary_document is not None and canary_percent > 0:
+        c_src = (canary_document.get("recipes") or [{}])[0]
+        canary_rec = _sanitize_live_recipe(
+            {k: v for k, v in c_src.items() if k not in ("name", "public_models")}
+        )
+        canary_rec["name"] = CANARY_RECIPE
+        cfg["recipes"].append(canary_rec)
+        w = max(1, min(99, round(canary_percent)))
+        base_w = 100 - w
+        ep.pop("recipe", None)
+        ep["targets"] = [
+            {"recipe": RECIPE_NAME, "weight": base_w},
+            {"recipe": CANARY_RECIPE, "weight": w},
+        ]
+    else:
+        ep.pop("targets", None)
+        ep["recipe"] = RECIPE_NAME
     if callable(internal_models):
         internal_models = internal_models()
     elif internal_models:
