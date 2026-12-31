@@ -262,6 +262,8 @@ class RSIOrchestrator:
 
     def run_once(self) -> IterationResult:
         with self._exclusive():
+            # another process may have run since this one last looked
+            self._restore_graduation()
             try:
                 return self._run_once_locked()
             finally:

@@ -269,6 +269,18 @@ def test_promotions_another_process_made_count_today(tmp_path: Path):
     assert loop.status()["promotions_today"] == 1
 
 
+def test_a_loop_keeps_the_graduation_another_process_saved(tmp_path: Path):
+    """The loop was started first, so its own copy of the state is older."""
+    loop, other = _promoting(tmp_path), _promoting(tmp_path)
+    loop.ensure_bootstrap()
+    other.graduation_state.shadow_since = since = "2026-12-01T00:00:00Z"
+    assert other.run_once().status == "promoted"
+    assert other.graduation_state.canary_successes == 1
+    assert loop.run_once().status == "promoted"
+    saved = _promoting(tmp_path).graduation_state
+    assert (saved.shadow_since, saved.canary_successes) == (since, 2)
+
+
 def test_an_older_shadow_state_keeps_its_days(tmp_path: Path):
     """A ledger from before shadow_since counts on from its shadow_days."""
     orch = RSIOrchestrator(intent=_intent(), workdir=tmp_path)
