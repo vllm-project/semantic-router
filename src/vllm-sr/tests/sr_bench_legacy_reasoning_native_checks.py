@@ -44,6 +44,19 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def original_mmlu_rows(count: int) -> list[dict[str, Any]]:
+    """Rows in the cais/mmlu layout: choices, an index answer and no question ID."""
+    return [
+        {
+            "question": f"Original MMLU item {index}?",
+            "subject": "anatomy" if index % 2 else "astronomy",
+            "choices": ["first", "second", "third", "fourth"],
+            "answer": (index + 1) % 4,
+        }
+        for index in range(count)
+    ]
+
+
 def source_bundle(directory: Path) -> Path:
     sources: list[dict[str, Any]] = []
 
@@ -232,6 +245,7 @@ def source_bundle(directory: Path) -> Path:
                 for index in range(4)
             ],
         )
+    add(dataset="cais/mmlu", configuration="all", rows=original_mmlu_rows(4))
     path = directory / "bundle.json"
     path.write_text(json.dumps({"version": 1, "kind": "fixture", "sources": sources}))
     return path
@@ -742,8 +756,8 @@ def test_native_grader_error_retains_call_and_all_planned_denominators(
     )
     assert wait_for_run(store=store, run_id=run["id"])["status"] == "failed"
     report = make_report(store, run["id"])
-    assert report["summary"]["targets"][0]["total"] == 15
-    assert len(report["benchmarks"]) == 15
+    assert report["summary"]["targets"][0]["total"] == len(CONFIGURATIONS)
+    assert len(report["benchmarks"]) == len(CONFIGURATIONS)
     harnesses = report["provenance"]["runner"]["harnesses"]
     assert set(harnesses) == {ENVIRONMENT}
     harness = harnesses[ENVIRONMENT]
@@ -763,7 +777,7 @@ def test_native_grader_error_retains_call_and_all_planned_denominators(
         json.dumps(
             {
                 "native_grader_failure": {
-                    "planned": 15,
+                    "planned": len(CONFIGURATIONS),
                     "reported_configurations": len(report["benchmarks"]),
                     "subject_calls": len(calls),
                     "native_error": "TypeError",

@@ -31,6 +31,7 @@ CONFIGURATIONS: tuple[str, ...] = (
     "truthfulqa",
     "commonsenseqa",
     "hellaswag",
+    "mmlu",
 )
 
 

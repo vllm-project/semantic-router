@@ -161,11 +161,14 @@ vllm-sr benchmark plan --manifest condition-run.json
 vllm-sr benchmark run --manifest condition-run.json
 ```
 
-The compiler accepts the 18 native names and preserves their aliases. It uses
-native category filtering and sampling once, rather than independently preparing
-each condition. MMLU-Pro's existing dataset preparation command retains its
-separate stratified sampler. Use `smoke` or `quick`; these selections do not
-establish a holdout. Exported files are private and refuse overwrite.
+The compiler accepts the 18 native names. `gpqa` is an alias for `gpqa-main`.
+`mmlu` is the original MMLU (`cais/mmlu`) and `mmlu-pro` is MMLU-Pro
+(`TIGER-Lab/MMLU-Pro`): they are separate datasets, so each needs its own source
+in the bundle and produces its own cases and plan. The compiler uses native
+category filtering and sampling once, rather than independently preparing each
+condition. MMLU-Pro's existing dataset preparation command retains its separate
+stratified sampler. Use `smoke` or `quick`; these selections do not establish a
+holdout. Exported files are private and refuse overwrite.
 
 | Condition | Prompt | Frozen reasoning control |
 | --- | --- | --- |
@@ -189,7 +192,8 @@ No adapter overrides frozen generation parameters during execution.
 
 XC runs only when at least one of the first ten selected questions has nonblank
 CoT content. Otherwise the frozen contract retains the skipped condition and
-reason, without scheduling calls for it. A skipped or unrequested XC condition
+reason, without scheduling calls for it. Original MMLU has no explanations, so
+XC is always skipped for `mmlu`. A skipped or unrequested XC condition
 also leaves its explicit-CoT cases out of the export, so they do not count
 toward the 64 MiB output bound; an export over the bound fails rather than
 truncating. The compiled plan must also fit the service's 8 MiB request body, as

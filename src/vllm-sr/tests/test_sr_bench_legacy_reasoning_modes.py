@@ -23,6 +23,7 @@ from cli.sr_bench.legacy_reasoning_modes import (
     _validate_member,
     canonical_mode,
     export_manifest,
+    native_dataset,
     reasoning_controls,
     selection_identity,
 )
@@ -64,6 +65,7 @@ def test_explicit_cot_catalog_keeps_both_plain_protocols() -> None:
         assert identity not in BENCHMARK_WEIGHTS
     assert len(BENCHMARK_WEIGHTS) == 9
     assert get_adapter("legacy-mmlu-pro").version == "bench-mmlu-pro-plain-v1"
+    assert get_adapter("legacy-mmlu").version == "bench-reasoning-plain-v1"
     assert get_adapter("legacy-arc").version == "bench-reasoning-plain-v1"
     assert "legacy-math-explicit-cot" not in entries
     assert "legacy-openmathreasoning-explicit-cot" not in entries
@@ -277,6 +279,24 @@ def test_requested_modes_have_explicit_aliases(requested: str, expected: str) ->
 def test_unknown_modes_are_not_silently_plain(mode: Any) -> None:
     with pytest.raises(ValueError, match="reasoning mode"):
         canonical_mode(mode)
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [
+        ("mmlu", "mmlu"),
+        ("MMLU", "mmlu"),
+        ("mmlu-pro", "mmlu-pro"),
+        ("MMLU-Pro", "mmlu-pro"),
+        ("gpqa", "gpqa-main"),
+        ("gpqa-main", "gpqa-main"),
+        ("arc", "arc"),
+    ],
+)
+def test_requested_datasets_keep_mmlu_and_mmlu_pro_apart(
+    requested: str, expected: str
+) -> None:
+    assert native_dataset(requested) == expected
 
 
 @pytest.mark.parametrize(

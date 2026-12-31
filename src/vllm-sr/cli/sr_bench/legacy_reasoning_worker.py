@@ -59,7 +59,7 @@ def inspect_runtime(source_root: Path) -> dict[str, Any]:
             raise ValueError(
                 "Legacy reasoning dependency differs from its lock: " + requirement.name
             )
-    expected = set(CONFIGURATIONS) | set(ALIASES) | {"mmlu", "mmlu-pro"}
+    expected = set(CONFIGURATIONS) | set(ALIASES) | {"mmlu-pro"}
     if set(DatasetFactory.get_available_datasets()) != expected:
         raise ValueError("Native reasoning factory differs from the frozen catalog")
     return {

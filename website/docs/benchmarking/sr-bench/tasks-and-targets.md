@@ -205,10 +205,11 @@ Each configuration has its own benchmark ID and report entry.
 | `truthfulqa` | `truthful_qa`, `multiple_choice` | `validation` |
 | `commonsenseqa` | `commonsense_qa` | `train`, then `validation` |
 | `hellaswag` | `hellaswag` | `train`, then `validation` |
+| `mmlu` | `cais/mmlu`, `all` | `test` |
 
 The exporter accepts `gpqa` as an alias for `gpqa-main`; both produce
 `legacy-gpqa-main` cases. Add the `legacy-` prefix to any other configuration
-above to get its benchmark ID. MMLU-Pro has its separate legacy diagnostic.
+above to get its benchmark ID. `mmlu` is original MMLU; MMLU-Pro has its own diagnostic.
 MATH, OpenMathReasoning, explicit-CoT/XC and reasoning-mode evaluation are not part
 of this catalog. Existing runners and plots remain available.
 

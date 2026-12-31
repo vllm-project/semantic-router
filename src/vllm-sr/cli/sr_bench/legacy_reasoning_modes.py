@@ -45,7 +45,7 @@ def canonical_mode(value: str) -> str:
 def native_dataset(value: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Unknown native reasoning dataset")
-    return "mmlu-pro" if value.lower() in {"mmlu", "mmlu-pro"} else configuration(value)
+    return "mmlu-pro" if value.lower() == "mmlu-pro" else configuration(value)
 
 
 def mmlu_plain_id(native_id: str, occurrence: int) -> str:
@@ -825,7 +825,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--dataset",
-        choices=sorted(set(CONFIGURATIONS) | {"gpqa", "mmlu", "mmlu-pro"}),
+        choices=sorted(set(CONFIGURATIONS) | {"gpqa", "mmlu-pro"}),
         required=True,
     )
     parser.add_argument("--source-bundle", type=Path, required=True)

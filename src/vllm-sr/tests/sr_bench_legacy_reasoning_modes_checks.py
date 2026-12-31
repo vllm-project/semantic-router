@@ -48,6 +48,7 @@ from cli.sr_bench.transport import SESSION_ID_HEADER, effective_request
 from cli.vsr_trace import TRACE_HEADER
 from sr_bench_legacy_reasoning_native_checks import (
     native_python,
+    original_mmlu_rows,
     source_bundle,
     wait_for_run,
 )
@@ -309,15 +310,14 @@ print(json.dumps([dataset.format_prompt(Question(**row), "explicit_cot") for row
 
 
 def test_native_aliases_and_control_names(bundle: Path, target: Any) -> None:
-    for alias, name in (("mmlu", "mmlu-pro"), ("gpqa", "gpqa-main")):
-        arguments = {
-            "manifest": template(target),
-            "source_bundle": bundle,
-            "samples_per_category": 1,
-        }
-        assert export_manifest(dataset=alias, **arguments) == export_manifest(
-            dataset=name, **arguments
-        )
+    arguments = {
+        "manifest": template(target),
+        "source_bundle": bundle,
+        "samples_per_category": 1,
+    }
+    assert export_manifest(dataset="gpqa", **arguments) == export_manifest(
+        dataset="gpqa-main", **arguments
+    )
     for model, parameter, off, on in (
         ("DeepSeek-V3.1", "thinking", False, True),
         ("Qwen3-fixture", "enable_thinking", False, True),
@@ -328,7 +328,7 @@ def test_native_aliases_and_control_names(bundle: Path, target: Any) -> None:
             profile["model"] = model
         compiled = export_manifest(
             manifest=source,
-            dataset="mmlu",
+            dataset="mmlu-pro",
             source_bundle=bundle,
             samples_per_category=1,
         )
@@ -341,6 +341,114 @@ def test_native_aliases_and_control_names(bundle: Path, target: Any) -> None:
             == on
         )
         assert compiled[FIELD]["conditions"][2]["controls"] == {}
+
+
+def only_source_bundle(bundle: Path, dataset: str) -> Path:
+    """A bundle over the same files that lists one native source and no other."""
+    data = json.loads(bundle.read_text())
+    data["sources"] = [item for item in data["sources"] if item["dataset"] == dataset]
+    assert len(data["sources"]) == 1
+    path = bundle.with_name("only-" + dataset.replace("/", "-") + ".json")
+    path.write_text(json.dumps(data))
+    return path
+
+
+def plain_cases_of(compiled: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        case
+        for case in compiled["cases"]
+        if not case["benchmark"].endswith("-explicit-cot")
+    ]
+
+
+def test_mmlu_alone_exports_original_mmlu_questions(bundle: Path, target: Any) -> None:
+    only = only_source_bundle(bundle, "cais/mmlu")
+    compiled = export_manifest(
+        manifest=template(target),
+        dataset="mmlu",
+        source_bundle=only,
+        samples_per_category=1,
+    )
+    contract = compiled[FIELD]
+    assert contract["selection"]["dataset"] == "mmlu"
+    assert [
+        (item["dataset"], item["configuration"], item["split"])
+        for item in contract["source"]["files"]
+    ] == [("cais/mmlu", "all", "test")]
+    plain = plain_cases_of(compiled)
+    assert {case["benchmark"] for case in plain} == {"legacy-mmlu"}
+    rows = {row["question"]: row for row in original_mmlu_rows(4)}
+    assert len(plain) == 2
+    for case in plain:
+        question = case["answer"]
+        row = rows[question["question"]]
+        assert question["category"] == row["subject"]
+        assert question["options"] == row["choices"]
+        assert question["correct_answer"] == chr(ord("A") + row["answer"])
+        prompt = case["messages"][0]["content"]
+        assert question["question"] in prompt
+        assert all(choice in prompt for choice in row["choices"])
+    # Original MMLU has no explanations, so the first-ten rule skips XC.
+    xc = contract["conditions"][-1]
+    assert (xc["status"], xc["reason"]) == ("skipped", "native_first_ten_have_no_cot")
+    assert len(compiled["execution_cells"]) == 4
+    assert len(plain_cases_of(compiled)) == len(compiled["cases"])
+    assert not target.requests
+
+
+def test_mmlu_selects_original_mmlu_not_mmlu_pro_when_both_sources_exist(
+    bundle: Path, target: Any
+) -> None:
+    arguments = {
+        "manifest": template(target),
+        "source_bundle": bundle,
+        "samples_per_category": 1,
+    }
+    original = export_manifest(dataset="mmlu", **arguments)
+    pro = export_manifest(dataset="mmlu-pro", **arguments)
+    for compiled, name, source in (
+        (original, "mmlu", "cais/mmlu"),
+        (pro, "mmlu-pro", "TIGER-Lab/MMLU-Pro"),
+    ):
+        contract = compiled[FIELD]
+        assert contract["selection"]["dataset"] == name
+        assert {item["dataset"] for item in contract["source"]["files"]} == {source}
+        assert {case["benchmark"] for case in plain_cases_of(compiled)} == {
+            "legacy-" + name
+        }
+    assert all(
+        case["answer"]["question"].startswith("Original MMLU item ")
+        for case in plain_cases_of(original)
+    )
+    assert "Original MMLU item" not in json.dumps(pro["cases"])
+    assert original["plan_sha256"] != pro["plan_sha256"]
+    assert original[FIELD]["selection_sha256"] != pro[FIELD]["selection_sha256"]
+
+
+def test_original_mmlu_conditions_run_through_the_real_native_bridge(
+    bundle: Path, target: Any, tmp_path: Path
+) -> None:
+    compiled = export_manifest(
+        manifest=template(target, ("NR", "NR_REASONING")),
+        dataset="mmlu",
+        source_bundle=only_source_bundle(bundle, "cais/mmlu"),
+        categories=["anatomy"],
+        samples_per_category=1,
+    )
+    (case,) = plain_cases_of(compiled)
+    target.answer = "Answer: " + case["answer"]["correct_answer"]
+    store = Store(tmp_path)
+    run = _run(compiled, store)
+    assert run["status"] == "completed", store.results(run["id"])
+    assert len(target.requests) == 2
+    assert all(row["correct"] for row in store.results(run["id"]))
+    assert all(request["messages"] == case["messages"] for request in target.requests)
+    report = make_report(store, run["id"])
+    assert {row["benchmark"] for row in report["benchmarks"]} == {"legacy-mmlu"}
+    assert all(
+        [item["category"] for item in condition["categories"]] == ["anatomy"]
+        for condition in report[FIELD]["conditions"]
+    )
 
 
 def test_native_first_ten_rule_does_not_filter_individual_questions(
@@ -371,18 +479,18 @@ def test_native_first_ten_rule_does_not_filter_individual_questions(
         )
     )
     skipped = export_manifest(
-        manifest=template(target), dataset="mmlu", source_bundle=local
+        manifest=template(target), dataset="mmlu-pro", source_bundle=local
     )
     assert skipped[FIELD]["conditions"][-1]["reason"] == "native_first_ten_have_no_cot"
     assert len(skipped["execution_cells"]) == 24
     with pytest.raises(ValueError, match="No executable"):
         export_manifest(
-            manifest=template(target, ("XC",)), dataset="mmlu", source_bundle=local
+            manifest=template(target, ("XC",)), dataset="mmlu-pro", source_bundle=local
         )
     rows[0]["cot_content"] = "REFERENCE-FIRST"
     source.write_text("".join(json.dumps(row) + "\n" for row in rows))
     enabled = export_manifest(
-        manifest=template(target), dataset="mmlu", source_bundle=local
+        manifest=template(target), dataset="mmlu-pro", source_bundle=local
     )
     assert len(enabled["execution_cells"]) == 36
     assert enabled[FIELD]["selection_sha256"] != skipped[FIELD]["selection_sha256"]
@@ -477,7 +585,7 @@ def test_unrepresentable_native_controls_fail_without_http(
     with pytest.raises(ValueError, match=r"(Unknown model|Unsupported reasoning)"):
         export_manifest(
             manifest=source,
-            dataset="mmlu",
+            dataset="mmlu-pro",
             source_bundle=bundle,
             samples_per_category=1,
         )
@@ -493,7 +601,10 @@ def test_explicit_defaults_match_omitted_defaults_across_conditions(
     source = template(target, ("NR", "NR_REASONING"))
     source["targets"][0]["request_params"] = dict(default)
     compiled = export_manifest(
-        manifest=source, dataset="mmlu", source_bundle=bundle, samples_per_category=1
+        manifest=source,
+        dataset="mmlu-pro",
+        source_bundle=bundle,
+        samples_per_category=1,
     )
     bodies = [
         {**compiled["sampling"], **profile["request_params"]}
@@ -917,7 +1028,7 @@ def test_modes_use_real_native_and_streaming_paths(
 ) -> None:
     compiled = export_manifest(
         manifest=template(target, ("standard", "reasoning", "AR", "XC", "Router_NR")),
-        dataset="mmlu",
+        dataset="mmlu-pro",
         source_bundle=bundle,
         samples_per_category=1,
     )
@@ -963,7 +1074,7 @@ request=json.load(sys.stdin)
 question=Question(**request["question"])
 client=OpenAI(base_url=request["url"],api_key="fixture",max_retries=0)
 rows=[process_question_single(client=client,model="Qwen3-fixture",question=question,
-dataset=DatasetFactory.create_dataset("mmlu"),prompt_mode=mode,max_tokens=4096,
+dataset=DatasetFactory.create_dataset("mmlu-pro"),prompt_mode=mode,max_tokens=4096,
 temperature=0,ar_extra_body={"chat_template_kwargs":{"enable_thinking":True}})
 for mode in ("NR","AR","XC")]
 print(json.dumps([row["is_correct"] for row in rows]))
@@ -993,7 +1104,10 @@ def test_one_endpoint_and_model_is_one_comparison_across_target_kinds(
     source = template(target, ("NR", "NR_REASONING"))
     source["targets"][1].update(kind="mom", config_hash="fixture-config")
     compiled = export_manifest(
-        manifest=source, dataset="mmlu", source_bundle=bundle, samples_per_category=1
+        manifest=source,
+        dataset="mmlu-pro",
+        source_bundle=bundle,
+        samples_per_category=1,
     )
     conditions = compiled[FIELD]["conditions"]
     assert conditions[0]["group"] == conditions[1]["group"]
@@ -1010,7 +1124,10 @@ def test_a_trailing_slash_keeps_one_comparison_on_one_chat_endpoint(
     source = template(target, ("NR", "NR_REASONING"))
     source["targets"][1]["base_url"] += "/"
     compiled = export_manifest(
-        manifest=source, dataset="mmlu", source_bundle=bundle, samples_per_category=1
+        manifest=source,
+        dataset="mmlu-pro",
+        source_bundle=bundle,
+        samples_per_category=1,
     )
     conditions = compiled[FIELD]["conditions"]
     assert conditions[0]["group"] == conditions[1]["group"]
@@ -1053,7 +1170,7 @@ def test_incomplete_output_and_usage_remain_explicit(
         target.incomplete_stream = True
     compiled = export_manifest(
         manifest=template(target, ("NR", "NR_REASONING")),
-        dataset="mmlu",
+        dataset="mmlu-pro",
         source_bundle=bundle,
         samples_per_category=2,
     )
@@ -1093,7 +1210,7 @@ def test_frozen_condition_changes_fail_before_dispatch(
 ) -> None:
     compiled = export_manifest(
         manifest=template(target),
-        dataset="mmlu",
+        dataset="mmlu-pro",
         source_bundle=bundle,
         samples_per_category=1,
     )
@@ -1223,7 +1340,7 @@ def test_validation_uses_actual_frozen_template_kwargs(
     source["sampling"] = {"chat_template_kwargs": {"date_string": "fixture-date"}}
     compiled = export_manifest(
         manifest=source,
-        dataset="mmlu",
+        dataset="mmlu-pro",
         source_bundle=bundle,
         samples_per_category=1,
     )
@@ -1258,7 +1375,7 @@ def test_ar_keeps_the_shared_nested_template_kwargs(
     # declared there must carry what the other conditions still send.
     compiled = export_manifest(
         manifest=shared_nested_kwargs_template(target, modes),
-        dataset="mmlu",
+        dataset="mmlu-pro",
         source_bundle=bundle,
         samples_per_category=1,
     )
@@ -1281,7 +1398,7 @@ def test_validation_uses_actual_frozen_ar_template_kwargs(
 ) -> None:
     compiled = export_manifest(
         manifest=shared_nested_kwargs_template(target, ("NR", "AR")),
-        dataset="mmlu",
+        dataset="mmlu-pro",
         source_bundle=bundle,
         samples_per_category=1,
     )
@@ -1305,7 +1422,7 @@ def test_condition_and_category_reports_preserve_the_wire_session_mode(
         source["targets"][0]["session_mode"] = session_mode
     compiled = export_manifest(
         manifest=source,
-        dataset="mmlu",
+        dataset="mmlu-pro",
         source_bundle=bundle,
         samples_per_category=2,
     )
@@ -1344,7 +1461,7 @@ def test_endpoint_token_ratio_is_not_router_child_usage(
     }
     compiled = export_manifest(
         manifest=template(target, ("Router_NR",)),
-        dataset="mmlu",
+        dataset="mmlu-pro",
         source_bundle=bundle,
         samples_per_category=1,
     )
@@ -1370,7 +1487,7 @@ def test_real_cli_exports_runs_reports_and_reopens_store(
         "-m",
         "cli.sr_bench.legacy_reasoning_modes",
         "--dataset",
-        "mmlu",
+        "mmlu-pro",
         "--source-bundle",
         str(bundle),
         "--manifest",
