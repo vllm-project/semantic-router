@@ -35,9 +35,9 @@ func newRoutingMemoryRouter(t *testing.T) *OpenAIRouter {
 	tokens := func(value int) *int { return &value }
 	cost := 0.012
 	continuing := map[string]float64{"continues": 0.9, "related": 0.05, "returns": 0.02, "new": 0.03}
-	turn := func(session string, index, segment int, model string, continuity, feedback map[string]float64, evidence sessionpolicy.Evidence, chosen string) routerreplay.RoutingRecord {
+	turn := func(session string, index, segment int, role, model string, continuity, feedback map[string]float64, evidence sessionpolicy.Evidence, chosen string) routerreplay.RoutingRecord {
 		trace := sessionpolicy.Trace{
-			Version: 1, Mode: "observe", Instruction: index + 1, Segment: segment, Complexity: "medium",
+			Version: 1, Mode: "observe", Instruction: index + 1, Segment: segment, Role: role, Complexity: "medium", MarginUSD: 0.15,
 			Continuity: continuity, Feedback: feedback, Evidence: evidence, Chosen: chosen, Margin: 0.3,
 			Actions: map[string]sessionpolicy.Terms{"keep": {U: 0.4}, chosen: {U: 0.7, Cache: 0.06}},
 		}
@@ -50,15 +50,15 @@ func newRoutingMemoryRouter(t *testing.T) *OpenAIRouter {
 		}
 	}
 	records := []routerreplay.RoutingRecord{
-		turn("claude-1", 0, 1, "haiku", map[string]float64{"new": 0.97}, nil, sessionpolicy.Evidence{}, "keep"),
-		turn("claude-1", 1, 1, "haiku", continuing, map[string]float64{"negative-explicit": 0.1, "neutral": 0.9}, sessionpolicy.Evidence{}, "keep"),
-		turn("claude-1", 2, 2, "sonnet", map[string]float64{"new": 0.95}, map[string]float64{"negative-explicit": 0.8, "neutral": 0.2},
+		turn("claude-1", 0, 1, "plan", "haiku", map[string]float64{"new": 0.97}, nil, sessionpolicy.Evidence{}, "keep"),
+		turn("claude-1", 1, 1, "work", "haiku", continuing, map[string]float64{"negative-explicit": 0.1, "neutral": 0.9}, sessionpolicy.Evidence{}, "keep"),
+		turn("claude-1", 2, 2, "ask", "sonnet", map[string]float64{"new": 0.95}, map[string]float64{"negative-explicit": 0.8, "neutral": 0.2},
 			sessionpolicy.Evidence{ToolResults: 4, ToolFailures: 2, Test: "fail"}, "model_up"),
-		turn("claude-1", 3, 1, "haiku", map[string]float64{"returns": 0.9}, map[string]float64{"neutral": 0.9}, sessionpolicy.Evidence{}, "return"),
+		turn("claude-1", 3, 1, "work", "haiku", map[string]float64{"returns": 0.9}, map[string]float64{"neutral": 0.9}, sessionpolicy.Evidence{}, "return"),
 	}
 	// The Codex session's one instruction had nothing to score, and the
 	// decision model answered its continuity but left its feedback out.
-	codex := turn("codex-1", 0, 1, "sonnet", nil, nil, sessionpolicy.Evidence{}, "")
+	codex := turn("codex-1", 0, 1, "plan", "sonnet", nil, nil, sessionpolicy.Evidence{}, "")
 	codex.Agent = &store.AgentIdentity{Harness: store.HarnessCodex}
 	codex.SessionPolicy = routingMemoryTraceMap(t, sessionpolicy.Trace{
 		Version: 1, Mode: "observe", Instruction: 1, Segment: 1, Continuity: map[string]float64{"new": 0.9}, Fallback: true,
@@ -118,6 +118,10 @@ func TestTheRoutingMemoryShowsASession(t *testing.T) {
 	require.Len(t, view.Turns, 4)
 	second := view.Turns[1]
 	require.Equal(t, 0.9, second.Continuity["continues"])
+	require.Equal(t, "work", second.Role)
+	require.NotNil(t, second.HysteresisBand)
+	require.InDelta(t, 0.55, second.HysteresisBand[0], 1e-9)
+	require.InDelta(t, 0.85, second.HysteresisBand[1], 1e-9)
 	require.Equal(t, sessionpolicy.SourceSystemOne, second.Source)
 	require.Equal(t, 2, second.Deterministic.ToolFailures, "the loop's failures, as the next instruction read them")
 	require.Equal(t, "fail", second.Deterministic.Test)
@@ -129,6 +133,8 @@ func TestTheRoutingMemoryShowsASession(t *testing.T) {
 	require.Equal(t, 2, third.SegmentID)
 	require.True(t, view.Turns[3].Outcome.SessionEnd)
 	require.Len(t, view.Segments, 2)
+	require.Equal(t, "plan", view.Segments[0].Role0)
+	require.Equal(t, "ask", view.Segments[1].Role0)
 	require.Equal(t, []int{2}, view.Segments[0].ReturnsFrom)
 	require.Equal(t, "open", view.Segments[0].Status)
 	require.Equal(t, "left", view.Segments[1].Status)
@@ -143,8 +149,8 @@ func TestTheRoutingMemoryShowsASession(t *testing.T) {
 	require.Equal(t, 404, replayAPIJSON(t, router, "/api/v1/observability/routing-memory/sessions/0000000000000000", &view))
 }
 
-// The fleet view counts switching per harness and bins the feedback answers
-// against what the judged turn's tools showed.
+// The fleet view counts switching per harness and bins the feedback and
+// continuity answers against what the judged turn's tools and task showed.
 func TestTheRoutingMemoryAggregatesTheFleet(t *testing.T) {
 	router := newRoutingMemoryRouter(t)
 	var fleet routerreplay.RoutingMemoryFleetView
@@ -155,6 +161,12 @@ func TestTheRoutingMemoryAggregatesTheFleet(t *testing.T) {
 	require.Len(t, fleet.Stickiness, 4)
 	require.InDelta(t, 0.2, fleet.FallbacksRate, 1e-9, "one of five instructions had a fallback")
 	require.NotEmpty(t, fleet.Calibration)
+	answers := map[string]bool{}
+	for _, row := range fleet.Calibration {
+		answers[row.Answer] = true
+	}
+	require.True(t, answers["feedback"])
+	require.True(t, answers["continuity"])
 }
 
 // The mock is the contract's sample: a six-turn session of two tasks, a list

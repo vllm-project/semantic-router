@@ -335,6 +335,28 @@ func TestTheSessionsLoopsSetWhatAStepCosts(t *testing.T) {
 	if ratio := gap(long) / gap(short); ratio < 7 || ratio > 8 {
 		t.Fatalf("a dearer model costs %.1f times as much more in loops of 40 requests as in single answers, want 7.5", ratio)
 	}
+	usages := func(newPrompt, output int) Trace {
+		m := heldSession(sonnetHigh, 0, now)
+		for index := range 4 {
+			m.Begin(Instruction{At: now.Add(time.Duration(index-4) * time.Minute), Hash: "h", Decision: "work"})
+			m.Served(Usage{
+				At: now.Add(time.Duration(index-4)*time.Minute + time.Second), Model: sonnetHigh.Model, Effort: sonnetHigh.Effort,
+				PromptTokens: 27000 + newPrompt, CachedTokens: 27000, OutputTokens: output,
+			})
+		}
+		return m.Decide(s, DefaultParams(), DefaultPriors())
+	}
+	light := usages(500, 200)
+	heavy := usages(9500, 3400)
+	if light.Evidence.NewTokens != 1000 || light.Evidence.OutputTokens != 400 {
+		t.Fatalf("light evidence %+v, want 1000 new and 400 output tokens", light.Evidence)
+	}
+	if heavy.Evidence.NewTokens != 5500 || heavy.Evidence.OutputTokens != 2000 {
+		t.Fatalf("heavy evidence %+v, want 5500 new and 2000 output tokens", heavy.Evidence)
+	}
+	if gap(heavy) <= gap(light) {
+		t.Fatalf("heavy token loops (%v) did not widen the token cost gap over light ones (%v)", gap(heavy), gap(light))
+	}
 }
 
 // An action whose gain over keep is inside the margin is not taken.

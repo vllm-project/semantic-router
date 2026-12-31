@@ -486,13 +486,17 @@ func (r *OpenAIRouter) buildRoutingMemoryView(sessionID string, records []router
 // tests of a turn's loop are what the next turn's decision read.
 func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.RoutingRecord, traces []*sessionpolicy.Trace, lastAt time.Time) routerreplay.RoutingMemoryTurn {
 	first := group[0]
+	ttlSeconds := routingMemoryCacheTTL
+	if r != nil && r.Config != nil {
+		ttlSeconds = int(r.providerCacheTTL(first.SelectedModel).Seconds())
+	}
 	turn := routerreplay.RoutingMemoryTurn{
 		Turn: index + 1, At: first.Timestamp.UTC().Format(time.RFC3339), SegmentID: 1,
 		Continuity: map[string]float64{}, Feedback: map[string]float64{}, Type: first.Decision,
 		Source: sessionpolicy.SourceUnrecorded, Utilities: map[string]routerreplay.RoutingMemoryUtility{},
 		Step:     routerreplay.RoutingMemoryStep{Model: first.SelectedModel, Effort: first.ReasoningEffort},
 		Requests: len(group), Deterministic: routerreplay.RoutingMemoryDeterministic{Test: "none"},
-		Cache: routerreplay.RoutingMemoryTurnCache{TTLSeconds: routingMemoryCacheTTL, Curve: [][2]float64{}}, ReplayIDs: []string{},
+		Cache: routerreplay.RoutingMemoryTurnCache{TTLSeconds: ttlSeconds, Curve: [][2]float64{}}, ReplayIDs: []string{},
 	}
 	if !lastAt.IsZero() {
 		turn.GapSeconds = first.Timestamp.Sub(lastAt).Seconds()
@@ -520,7 +524,7 @@ func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.Routing
 				turn.Confidence = max(turn.Confidence, p)
 			}
 		}
-		turn.Complexity, turn.Pace, turn.Chosen, turn.Margin = trace.Complexity, trace.Pace, trace.Chosen, trace.Margin
+		turn.Role, turn.Complexity, turn.Pace, turn.Chosen, turn.Margin = trace.Role, trace.Complexity, trace.Pace, trace.Chosen, trace.Margin
 		if trace.Rule != "" {
 			rule := trace.Rule
 			turn.RuleFired = &rule
@@ -531,8 +535,19 @@ func (r *OpenAIRouter) routingMemoryTurn(index int, group []routerreplay.Routing
 				Cache: terms.Cache, Latency: terms.Latency, Friction: terms.Friction, Hysteresis: terms.Hysteresis,
 			}
 		}
+		if keep, ok := trace.Actions[sessionpolicy.ActionKeep]; ok {
+			margin := trace.MarginUSD
+			if margin == 0 && r != nil && r.Config != nil {
+				margin = r.Config.RouterLearning.Protection.EffectiveSessionPolicy().MarginUSD
+			}
+			if margin == 0 {
+				margin = sessionpolicy.DefaultParams().MarginUSD
+			}
+			band := [2]float64{keep.U - margin, keep.U + margin}
+			turn.HysteresisBand = &band
+		}
 		turn.Cache.PrefixTokens, turn.Cache.PWarm = trace.Evidence.Prefix, trace.Evidence.PWarm
-		turn.Cache.Curve = [][2]float64{{0, trace.Evidence.PWarm}, {routingMemoryCacheTTL - 1, trace.Evidence.PWarm}, {routingMemoryCacheTTL, 0}}
+		turn.Cache.Curve = [][2]float64{{0, trace.Evidence.PWarm}, {float64(ttlSeconds - 1), trace.Evidence.PWarm}, {float64(ttlSeconds), 0}}
 	}
 	if index+1 < len(traces) && traces[index+1] != nil {
 		evidence := traces[index+1].Evidence
@@ -631,7 +646,7 @@ func addRoutingMemorySegment(segments map[int]*routerreplay.RoutingMemorySegment
 	segment := segments[turn.SegmentID]
 	if segment == nil {
 		segment = &routerreplay.RoutingMemorySegment{
-			ID: turn.SegmentID, Type: turn.Type, OpenedTurn: turn.Turn, Status: "open",
+			ID: turn.SegmentID, Type: turn.Type, Role0: turn.Role, OpenedTurn: turn.Turn, Status: "open",
 			ModelSteps: []routerreplay.RoutingMemoryStep{}, ReturnsFrom: []int{},
 		}
 		segments[turn.SegmentID] = segment
@@ -666,7 +681,7 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, window routingMem
 	savings := make([][]float64, len(bins))
 	type rates struct{ turns, switches, flaps, escalations int }
 	groups := map[string]*rates{}
-	var calibration [10]struct{ n, negative int }
+	var calibration, continuityCalibration [10]struct{ n, negative int }
 	turns, recorded, fallbacks, unavailable := 0, 0, 0, 0
 	for _, view := range views {
 		for index, bin := range bins {
@@ -689,17 +704,25 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, window routingMem
 		recorded += view.Summary.Recorded
 		fallbacks += view.Summary.Fallbacks
 		unavailable += view.Summary.Unavailable
-		// A negative answer about a turn, against what its tools showed.
+		// A negative answer about a turn, against what its tools showed; and
+		// a continuing answer, against whether the turn stayed on the open task.
 		for index := 1; index < len(view.Turns); index++ {
-			p := view.Turns[index].Feedback["negative-explicit"] + view.Turns[index].Feedback["negative-implicit"]
-			if len(view.Turns[index].Feedback) == 0 {
-				continue
+			if len(view.Turns[index].Feedback) > 0 {
+				p := view.Turns[index].Feedback["negative-explicit"] + view.Turns[index].Feedback["negative-implicit"]
+				bin := min(int(p*10), 9)
+				calibration[bin].n++
+				judged := view.Turns[index-1].Deterministic
+				if judged.ToolFailures > 0 || judged.Test == "fail" || judged.Retry || judged.Interrupt {
+					calibration[bin].negative++
+				}
 			}
-			bin := min(int(p*10), 9)
-			calibration[bin].n++
-			judged := view.Turns[index-1].Deterministic
-			if judged.ToolFailures > 0 || judged.Test == "fail" || judged.Retry || judged.Interrupt {
-				calibration[bin].negative++
+			if len(view.Turns[index].Continuity) > 0 {
+				p := view.Turns[index].Continuity[sessionpolicy.ContinuityContinues] + view.Turns[index].Continuity[sessionpolicy.ContinuityRelated]
+				bin := min(int(p*10), 9)
+				continuityCalibration[bin].n++
+				if view.Turns[index].SegmentID == view.Turns[index-1].SegmentID {
+					continuityCalibration[bin].negative++
+				}
 			}
 		}
 	}
@@ -731,6 +754,15 @@ func (r *OpenAIRouter) routingMemoryFleet(ctx context.Context, window routingMem
 		}
 		fleet.Calibration = append(fleet.Calibration, routerreplay.RoutingMemoryCalibration{
 			Answer: "feedback",
+			BinLo:  float64(bin) / 10, BinHi: float64(bin+1) / 10, N: counts.n, ObservedNegativeRate: float64(counts.negative) / float64(counts.n),
+		})
+	}
+	for bin, counts := range continuityCalibration {
+		if counts.n == 0 {
+			continue
+		}
+		fleet.Calibration = append(fleet.Calibration, routerreplay.RoutingMemoryCalibration{
+			Answer: "continuity",
 			BinLo:  float64(bin) / 10, BinHi: float64(bin+1) / 10, N: counts.n, ObservedNegativeRate: float64(counts.negative) / float64(counts.n),
 		})
 	}

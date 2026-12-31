@@ -156,8 +156,10 @@ type Trace struct {
 	// task's opening instruction.
 	Segment        int                `json:"segment,omitempty"`
 	OpenerResolved bool               `json:"opener_resolved,omitempty"`
+	Role           string             `json:"role,omitempty"`
 	Complexity     string             `json:"complexity,omitempty"`
 	Pace           string             `json:"pace,omitempty"`
+	MarginUSD      float64            `json:"margin_usd,omitempty"`
 	Held           Step               `json:"held"`
 	Evidence       Evidence           `json:"evidence"`
 	Actions        map[string]Terms   `json:"actions"`
@@ -256,8 +258,12 @@ type Evidence struct {
 	Continuing float64 `json:"continuing"`
 	PWarm      float64 `json:"p_warm"`
 	Prefix     int     `json:"prefix_tokens"`
-	// Requests is how many requests the instruction is expected to take.
-	Requests float64 `json:"requests,omitempty"`
+	// Requests is how many requests the instruction is expected to take, and
+	// NewTokens and OutputTokens how many new prompt and output tokens each
+	// of them is expected to use.
+	Requests     float64 `json:"requests,omitempty"`
+	NewTokens    float64 `json:"new_tokens,omitempty"`
+	OutputTokens float64 `json:"output_tokens,omitempty"`
 }
 
 // Decide scores each candidate's utility for the instruction the memory is
@@ -265,8 +271,9 @@ type Evidence struct {
 // memory as it stands before the instruction is recorded.
 func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 	trace := Trace{
-		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, Instruction: m.Instructions + 1,
-		Held: s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
+		Version: 1, Mode: "observe", CalibrationID: priors.CalibrationID, ValueUSD: p.ValueUSD, MarginUSD: p.MarginUSD,
+		Instruction: m.Instructions + 1,
+		Held:        s.Held, Actions: map[string]Terms{}, Steps: map[string]Step{},
 		Continuity: s.Continuity, Feedback: s.Feedback, Fallback: s.Fallback, Complexity: s.Complexity, Pace: s.Pace,
 		TaskType: s.TaskType, FallbackCause: s.FallbackCause,
 	}
@@ -286,7 +293,7 @@ func (m *Memory) Decide(s Situation, p Params, priors Priors) Trace {
 			rate = evidence.Continuing*segmentRate + (1-evidence.Continuing)*heldRate
 		}
 		terms := Terms{P: round(rate), Quality: p.ValueUSD * rate}
-		terms.Tokens = evidence.Requests * (float64(evidence.Prefix)*step.Prices.CacheRead + p.NewTokensPerRequest*step.Prices.CacheWrite + p.OutputPerRequest*step.Prices.Output)
+		terms.Tokens = evidence.Requests * (float64(evidence.Prefix)*step.Prices.CacheRead + evidence.NewTokens*step.Prices.CacheWrite + evidence.OutputTokens*step.Prices.Output)
 		terms.Cache, terms.Latency = m.cacheTerms(candidate, s, evidence, p)
 		terms.Friction = friction(candidate, s.Held, p)
 		terms.Hysteresis = m.hysteresis(candidate, s, p)
@@ -369,7 +376,10 @@ func (m *Memory) evidence(s Situation, p Params) Evidence {
 		}
 	}
 	e.GapOdds = round(odds)
-	e.Requests = round(m.loopRequests(p))
+	requests, newTokens, outputTokens := m.loopUsage(p)
+	e.Requests = round(requests)
+	e.NewTokens = round(newTokens)
+	e.OutputTokens = round(outputTokens)
 	return e
 }
 
@@ -382,19 +392,33 @@ func (w Warm) heldAt(at time.Time, step Step, p Params) bool {
 	return at.Sub(time.Unix(w.LastUsedAt, 0)) < ttl
 }
 
-// loopRequests is how many requests the next instruction is expected to take:
-// the mean of the session's last loops, drawn towards the weights' default. An
+// loopUsage is how many requests the next instruction is expected to take, and
+// how many new prompt and output tokens each of them is expected to use: the
+// means of the session's last loops, drawn towards the weights' defaults. An
 // agent that works alone for thirty requests at a time pays a step's prices
 // thirty times and its cache write once, where a chat pays both once.
-func (m *Memory) loopRequests(p Params) float64 {
+func (m *Memory) loopUsage(p Params) (float64, float64, float64) {
 	requests, loops := p.RequestsPerInstr*p.LoopWeight, p.LoopWeight
+	newTokens, newLoops := p.NewTokensPerRequest*p.LoopWeight, p.LoopWeight
+	outputTokens, outLoops := p.OutputPerRequest*p.LoopWeight, p.LoopWeight
 	for index := max(0, len(m.Records)-recentLoops); index < len(m.Records); index++ {
-		if n := m.Records[index].Requests; n > 0 {
-			requests += float64(n)
-			loops++
+		r := m.Records[index]
+		if r.Requests <= 0 {
+			continue
+		}
+		n := float64(r.Requests)
+		requests += n
+		loops++
+		if r.PromptTokens > 0 && r.CachedTokens > 0 {
+			newTokens += float64(max(r.PromptTokens-r.CachedTokens, 0)) / n
+			newLoops++
+		}
+		if r.OutputTokens > 0 {
+			outputTokens += float64(r.OutputTokens) / n
+			outLoops++
 		}
 	}
-	return requests / loops
+	return requests / loops, newTokens / newLoops, outputTokens / outLoops
 }
 
 // cacheTerms are the one-time cost of writing the prompt on the candidate's
