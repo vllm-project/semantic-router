@@ -638,106 +638,116 @@ def test_a_validate_pass_alone_is_not_feasible():
     assert feasible_best([c], with_shadow(0.01), goal) is not None
 
 
-def test_a_costless_5xx_counts_as_a_failed_case():
-    """The Router prices no 5xx (it has no usage), so a 502 record carries no
-    actual_cost and no outcome; it is still a failed case of the served model."""
+def _error_and_quality(recs):
     from recipe_lab.rsi.evolve.objective import summarize
     from recipe_lab.rsi.realdata.backend import RouterBenchBackend
+    from recipe_lab.rsi.replay_evidence import ReplayEvidence
 
+    bundle = ReplayEvidence(lambda: recs).query("latest", None)
+    uni = build_records_universe(bundle.items + bundle.errors, ["cheap"])
+    backend = RouterBenchBackend(uni, n_calib=20, n_dev=20, n_live=20)
+    decision = {"name": "default", "modelRefs": [{"model": "cheap"}]}
+    doc = {"recipes": [{"name": "rsi", "decisions": [decision]}]}
+    return bundle, summarize(backend.run(doc, "dev"))
+
+
+@pytest.mark.parametrize("graded_every", [1, 2, 10])
+def test_the_error_rate_covers_every_served_record(graded_every):
+    """2 % of requests end in a 502, which the Router neither prices nor grades.
+    The error rate stays 2 % however few of the other answers are graded, and the
+    502s lower neither the quality nor the latency."""
+    good = {"target": "model", "target_ref": "cheap", "verdict": "good_fit"}
     recs = []
-    for i in range(400):
+    for i in range(1000):
         rec = {
             "id": f"r{i}",
             "decision": "default",
             "selected_model": "cheap",
-            "duration_ms": 1200,
             "signals": {"domain": ["math"]},
         }
-        if i % 5 == 0:
-            rec["response_status"] = 502
+        if i % 50 == 0:
+            rec |= {"response_status": 502, "duration_ms": 5}
         else:
-            rec |= {
-                "response_status": 200,
-                "actual_cost": 0.001,
-                "outcomes": [
-                    {"target": "model", "target_ref": "cheap", "verdict": "good_fit"}
-                ],
-            }
+            rec |= {"response_status": 200, "actual_cost": 0.001, "duration_ms": 1200}
+            if i % graded_every == graded_every - 1:
+                rec["outcomes"] = [good]
         recs.append(rec)
-    items = [it for r in recs for it in record_items(r)]
-    assert len(items) == 400
-    assert sum(it["error"] for it in items) == 80
-    uni = build_records_universe(items, ["cheap"])
-    backend = RouterBenchBackend(uni, n_calib=60, n_dev=60, n_live=60)
-    doc = {
-        "recipes": [
-            {
-                "name": "rsi",
-                "decisions": [{"name": "default", "modelRefs": [{"model": "cheap"}]}],
-            }
-        ]
-    }
-    assert 0.1 < summarize(backend.run(doc, "dev"))["error_rate"] < 0.3
+    bundle, m = _error_and_quality(recs)
+    assert len(bundle.errors) == 1000
+    assert m["error_rate"] == pytest.approx(0.02)
+    assert m["quality"] == 1.0 and m["p95_ms"] == 1200.0
 
 
-def test_replay_carries_the_served_models_latency_and_errors():
-    """A record's duration and its 5xx status reach the scored cases, so the p95
-    and error-rate caps check what the Router measured."""
-    from recipe_lab.rsi.evolve.objective import summarize
-    from recipe_lab.rsi.realdata.backend import RouterBenchBackend
+def test_an_error_rate_belongs_to_the_domain_it_was_measured_in():
+    """A model that fails only on code keeps its clean rate on math, also where no
+    code answer was graded; a graded 502 is no answer."""
+    good = {"target": "model", "target_ref": "cheap", "verdict": "good_fit"}
+    recs = [
+        {
+            "id": f"{dom}{i}",
+            "decision": "default",
+            "selected_model": "cheap",
+            "actual_cost": 0.001,
+            "response_status": 502 if dom == "code" else 200,
+            "signals": {"domain": [dom]},
+            "outcomes": [good],
+        }
+        for dom in ("math", "code")
+        for i in range(200)
+    ]
+    bundle, m = _error_and_quality(recs)
+    assert {it["domain"] for it in bundle.items} == {"math"}
+    assert m["error_rate"] == 0.0
 
-    recs = []
-    for i in range(400):
-        failed = i % 5 == 0
-        recs.append(
-            {
-                "id": f"r{i}",
+
+def test_the_live_loop_counts_errors_nobody_graded(tmp_path):
+    """build_orchestrator hands the replay tier the errors of ungraded records."""
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay)
+    with open(replay, "a") as fh:
+        for i, dom in enumerate(DOMAIN_NAMES * 4):
+            rec = {
+                "id": f"e{i}",
                 "decision": "default",
                 "selected_model": "cheap",
-                "actual_cost": 0.001,
-                "duration_ms": 1200 + i,
-                "response_status": 502 if failed else 200,
-                "signals": {"domain": ["math"]},
-                "outcomes": [
-                    {"target": "model", "target_ref": "cheap", "verdict": "good_fit"}
-                ],
+                "response_status": 502 if i < len(DOMAIN_NAMES) else 200,
+                "signals": {"domain": [dom]},
             }
-        )
-    items = [it for r in recs for it in record_items(r)]
-    assert items[0]["latency_ms"] == 1200.0 and items[0]["error"] == 1.0
-    uni = build_records_universe(items, ["cheap"])
-    backend = RouterBenchBackend(uni, n_calib=60, n_dev=60, n_live=60)
-    doc = {
-        "recipes": [
-            {
-                "name": "rsi",
-                "decisions": [{"name": "default", "modelRefs": [{"model": "cheap"}]}],
-            }
-        ]
-    }
-    m = summarize(backend.run(doc, "dev"))
-    assert m["p95_ms"] >= 1200.0
-    assert 0.1 < m["error_rate"] < 0.3
+            fh.write(json.dumps(rec) + "\n")
+    intent = _intent(replay, config)
+    decision = {"name": "default", "modelRefs": [{"model": "cheap"}]}
+    doc = {"recipes": [{"name": "ops", "decisions": [decision]}]}
+    config.write_text(yaml.safe_dump(doc))
+    orch = build_orchestrator(
+        intent,
+        tmp_path / "work",
+        settings=LiveSettings.from_intent(intent),
+        client=ScriptedClient(lambda st, qs: _scripted(st, qs, tol=5)),
+    )
+    cases = orch.telemetry["backend"].run(doc, "dev")
+    assert cases and all(c.error == 0.25 for c in cases)
 
 
 def test_the_archive_keeps_what_the_caps_read():
-    """The live loop reads replay through its archive, which keeps the
-    duration and status of each record, and a record without a status counts
-    no failure."""
+    """The live loop reads replay through its archive, which keeps the duration
+    and status of each record. A record without a status measured no error."""
     from recipe_lab.rsi.live.archive import slim
+    from recipe_lab.rsi.replay_evidence import served_error
 
     rec = {
         "id": "r1",
         "selected_model": "cheap",
         "actual_cost": 0.001,
         "duration_ms": 900,
-        "response_status": 503,
-        "outcomes": [{"target": "model", "target_ref": "cheap", "verdict": "failed"}],
+        "response_status": 200,
+        "outcomes": [{"target": "model", "target_ref": "cheap", "verdict": "good_fit"}],
     }
     (item,) = record_items(slim(rec))
-    assert item["latency_ms"] == 900.0 and item["error"] == 1.0
-    (bare,) = record_items({**rec, "response_status": None})
-    assert "error" not in bare
+    assert item["latency_ms"] == 900.0
+    assert served_error(slim(rec))["error"] == 0.0
+    failed = slim({**rec, "response_status": 503})
+    assert record_items(failed) == [] and served_error(failed)["error"] == 1.0
+    assert served_error(slim({**rec, "response_status": None})) is None
 
 
 def test_management_actuator_canary_renders_weighted_targets_and_restores(monkeypatch):

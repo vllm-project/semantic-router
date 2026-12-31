@@ -41,7 +41,10 @@ def build_records_universe(
     propensity: float | None = None,
     prior_strength: float = 4.0,
 ) -> Universe:
-    """``estimator``: how outcomes a case never saw are filled in.
+    """``items`` are graded answers, and served records' errors (``served_error``),
+    which carry no ``correct`` and make no case.
+
+    ``estimator``: how outcomes a case never saw are filled in.
 
     legacy  draw from the (domain, model) rate once it has ``min_obs`` samples,
             else count as wrong (pessimistic, noisy)
@@ -52,12 +55,17 @@ def build_records_universe(
             is run on a case); robust when the rate model is biased
     """
     by_case: dict[str, dict[str, Any]] = {}
-    # what the answering model's own record measured: its latency and whether
-    # the request failed
+    # the answering model's latency on a case, and by (domain, model) whether each
+    # request it served failed
     lat_seen: dict[tuple[str, str], float] = {}
-    err_seen: dict[tuple[str, str], float] = {}
+    err_cells: dict[tuple[str, str], list[float]] = {}
     for it in items:
-        if "model" not in it or "correct" not in it:
+        if "model" not in it:
+            continue
+        if "correct" not in it:
+            if it.get("error") is not None:
+                cell = (str(it.get("domain") or "unknown"), str(it["model"]))
+                err_cells.setdefault(cell, []).append(float(it["error"]))
             continue
         c = by_case.setdefault(
             str(it["case_id"]),
@@ -71,9 +79,8 @@ def build_records_universe(
             float(bool(it["correct"])),
             float(it.get("cost", 0.0)),
         )
-        for key, seen in (("latency_ms", lat_seen), ("error", err_seen)):
-            if it.get(key) is not None:
-                seen[(str(it["case_id"]), str(it["model"]))] = float(it[key])
+        if it.get("latency_ms") is not None:
+            lat_seen[(str(it["case_id"]), str(it["model"]))] = float(it["latency_ms"])
     names = sorted({m for c in by_case.values() for m in c["obs"]} | set(models))
     doms = tuple(sorted({c["domain"] for c in by_case.values()}))
     di = {d: i for i, d in enumerate(doms)}
@@ -147,6 +154,9 @@ def build_records_universe(
                     correct[k, j] = r
                 cost[k, j] = cost_of(d, mod)
     p_cx = np.full((n, 3), 1.0 / 3.0, dtype=np.float32)
+    lat_cells: dict[tuple[str, str], list[float]] = {}
+    for (cid, mod), v in lat_seen.items():
+        lat_cells.setdefault((by_case[cid]["domain"], mod), []).append(v)
     return Universe(
         names,
         correct,
@@ -157,42 +167,38 @@ def build_records_universe(
         p_ok,
         fold,
         domains=doms,
-        latency_ms=_measured(lat_seen, cases, by_case, mi, worst=True),
-        error=_measured(err_seen, cases, by_case, mi, worst=False),
+        latency_ms=_measured(lat_cells, cases, by_case, mi, own=lat_seen, worst=True),
+        error=_measured(err_cells, cases, by_case, mi),
     )
 
 
 def _measured(
-    seen: dict[tuple[str, str], float],
+    cells: dict[tuple[str, str], list[float]],
     cases: list[str],
     by_case: dict[str, dict[str, Any]],
     mi: dict[str, int],
     *,
-    worst: bool,
+    own: dict[tuple[str, str], float] | None = None,
+    worst: bool = False,
 ) -> np.ndarray | None:
-    """A case-by-model matrix of what records measured, or None when no record
-    did. A case a model never answered gets that model's mean in the case's
-    domain, else its overall mean, else (a model with no measurement at all)
-    the worst value measured when ``worst``, or the overall mean."""
-    if not seen:
+    """A case-by-model matrix from what records measured per (domain, model), or
+    None when no record did. A case takes its ``own`` value where given, else the
+    model's mean in its domain, else the model's overall mean, else (a model with
+    no measurement at all) the worst value measured when ``worst``, or the overall
+    mean."""
+    if not cells:
         return None
-    by_cell: dict[tuple[str, str], list[float]] = {}
     by_model: dict[str, list[float]] = {}
-    for (cid, mod), v in seen.items():
-        by_cell.setdefault((by_case[cid]["domain"], mod), []).append(v)
-        by_model.setdefault(mod, []).append(v)
-    values = list(seen.values())
+    for (_, mod), seen in cells.items():
+        by_model.setdefault(mod, []).extend(seen)
+    values = [v for seen in by_model.values() for v in seen]
     fallback = max(values) if worst else float(np.mean(values))
+    cell_mean = {key: float(np.mean(seen)) for key, seen in cells.items()}
+    model_mean = {mod: float(np.mean(seen)) for mod, seen in by_model.items()}
     out = np.zeros((len(cases), len(mi)), dtype=np.float32)
     for k, cid in enumerate(cases):
         dom = by_case[cid]["domain"]
         for mod, j in mi.items():
-            if (cid, mod) in seen:
-                out[k, j] = seen[(cid, mod)]
-            elif (dom, mod) in by_cell:
-                out[k, j] = float(np.mean(by_cell[(dom, mod)]))
-            elif mod in by_model:
-                out[k, j] = float(np.mean(by_model[mod]))
-            else:
-                out[k, j] = fallback
+            mean = cell_mean.get((dom, mod), model_mean.get(mod, fallback))
+            out[k, j] = (own or {}).get((cid, mod), mean)
     return out
