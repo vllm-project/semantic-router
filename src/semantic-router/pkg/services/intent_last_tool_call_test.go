@@ -33,3 +33,29 @@ func TestIntentRequestResolveSignalInput_ReadsTheLastToolCall(t *testing.T) {
 	assert.Equal(t, []string{"exec_command"}, input.conversationFacts.LastAssistantToolNames)
 	assert.Equal(t, []string{`{"cmd":"cat notes.txt"}`}, input.conversationFacts.LastAssistantToolArgs)
 }
+
+// A custom call, as Codex sends apply_patch, counts beside the function calls
+// of its turn, with its free-form input as the arguments.
+func TestIntentRequestResolveSignalInput_ReadsALastCustomToolCall(t *testing.T) {
+	patch := "*** Begin Patch\n*** Update File: a.go\n*** End Patch"
+	req := IntentRequest{Messages: []IntentMessage{
+		{Role: "user", Content: mustMessageContent(t, "Fix it.")},
+		{Role: "assistant", ToolCalls: []json.RawMessage{
+			mustMessageContent(t, map[string]any{
+				"id": "call_1", "type": "function",
+				"function": map[string]string{"name": "exec_command", "arguments": `{"cmd":"ls"}`},
+			}),
+			mustMessageContent(t, map[string]any{
+				"id": "call_2", "type": "custom",
+				"custom": map[string]string{"name": "apply_patch", "input": patch},
+			}),
+		}},
+		{Role: "tool", ToolCallID: "call_2", Content: mustMessageContent(t, "Done!")},
+	}}
+
+	input, err := req.resolveSignalInput()
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"exec_command", "apply_patch"}, input.conversationFacts.LastAssistantToolNames)
+	assert.Equal(t, []string{`{"cmd":"ls"}`, patch}, input.conversationFacts.LastAssistantToolArgs)
+}

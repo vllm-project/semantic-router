@@ -483,17 +483,37 @@ func observeIntentLastToolCalls(facts *classification.ConversationFacts, newTurn
 		facts.LastAssistantToolNames, facts.LastAssistantToolArgs = nil, nil
 	}
 	for _, raw := range toolCalls {
-		var call struct {
-			Function struct {
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
-			} `json:"function"`
-		}
-		if json.Unmarshal(raw, &call) == nil && call.Function.Name != "" {
-			facts.LastAssistantToolNames = append(facts.LastAssistantToolNames, call.Function.Name)
-			facts.LastAssistantToolArgs = append(facts.LastAssistantToolArgs, call.Function.Arguments)
+		if call := intentToolCall(raw); call != nil && call.Name != "" {
+			facts.LastAssistantToolNames = append(facts.LastAssistantToolNames, call.Name)
+			facts.LastAssistantToolArgs = append(facts.LastAssistantToolArgs, call.Arguments)
 		}
 	}
+}
+
+// intentToolCall reads a Chat Completions tool call, or nil when it is
+// malformed. A custom call, such as Codex's apply_patch, nests its name and
+// free-form input under "custom".
+func intentToolCall(raw json.RawMessage) *llmprotocol.ToolCall {
+	var wire struct {
+		ID       string `json:"id"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+		Custom *struct {
+			Name  string `json:"name"`
+			Input string `json:"input"`
+		} `json:"custom"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return nil
+	}
+	if wire.Custom != nil {
+		return &llmprotocol.ToolCall{
+			Kind: llmprotocol.ToolKindCustom, ID: wire.ID, Name: wire.Custom.Name, Arguments: wire.Custom.Input,
+		}
+	}
+	return &llmprotocol.ToolCall{ID: wire.ID, Name: wire.Function.Name, Arguments: wire.Function.Arguments}
 }
 
 // intentToolFailures counts failed tool results, and reads the turn's
@@ -513,14 +533,8 @@ func (f *intentToolFailures) observe(role string, msg IntentMessage, text string
 	case "assistant":
 		f.outcomes.Assistant()
 		for _, raw := range msg.ToolCalls {
-			var call struct {
-				ID       string `json:"id"`
-				Function struct {
-					Name string `json:"name"`
-				} `json:"function"`
-			}
-			if json.Unmarshal(raw, &call) == nil {
-				f.calls[call.ID] = &llmprotocol.ToolCall{ID: call.ID, Name: call.Function.Name}
+			if call := intentToolCall(raw); call != nil {
+				f.calls[call.ID] = call
 			}
 		}
 	case "tool":
