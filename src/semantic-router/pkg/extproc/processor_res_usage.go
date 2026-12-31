@@ -12,6 +12,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 type responseUsageMetrics struct {
@@ -87,7 +88,12 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	completionLatency time.Duration,
 	usage responseUsageMetrics,
 ) {
-	recordSessionTurnOutcome(ctx, usage, r.sessionTurnPricing(ctx.RequestModel))
+	pricing := r.sessionTurnPricing(ctx.RequestModel)
+	if ctx.LooperStreamingActive {
+		// Aggregate usage spans panel and final calls with potentially different rates.
+		pricing = sessiontelemetry.TurnPricing{}
+	}
+	recordSessionTurnOutcome(ctx, usage, pricing)
 	if usage.invalid {
 		usage = responseUsageMetrics{}
 	}
@@ -102,7 +108,7 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	}
 
 	if totalTokens > 0 {
-		recordSessionTurn(ctx, usage, r.sessionTurnPricing(ctx.RequestModel))
+		recordSessionTurn(ctx, usage, pricing)
 	}
 
 	if ctx.RequestModel == "" {

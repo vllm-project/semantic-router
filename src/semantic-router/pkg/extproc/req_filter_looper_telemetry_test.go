@@ -16,6 +16,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	replaystore "github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
@@ -86,6 +87,70 @@ func TestRecordSuccessfulLooperExecutionRecordsAggregateSessionUsageWithoutModel
 	assert.Equal(t, int64(1_000), snapshot.CumulativePromptTokens)
 	assert.Equal(t, int64(200), snapshot.CumulativeCompletionTokens)
 	assert.Zero(t, snapshot.CumulativeCost, "aggregate Looper usage must not inherit final-model pricing")
+}
+
+func TestLooperTerminalUsageKeepsSessionTotalsWithoutJudgePricingOrLearning(t *testing.T) {
+	for _, streamed := range []bool{false, true} {
+		name := "buffered"
+		if streamed {
+			name = "streamed"
+		}
+		t.Run(name, func(t *testing.T) {
+			sessiontelemetry.ResetForTesting()
+			sessiontelemetry.ResetLastModelForTesting()
+			t.Cleanup(sessiontelemetry.ResetForTesting)
+			t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
+
+			const model = "judge"
+			router := &OpenAIRouter{Config: &config.RouterConfig{
+				RouterLearning: config.RouterLearningConfig{Enabled: true},
+				BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
+					model: {Pricing: config.ModelPricing{Currency: "USD", PromptPer1M: 100, CompletionPer1M: 200}},
+				}},
+			}}
+			authoritative := func(v int64) llmprotocol.TokenCount {
+				return llmprotocol.TokenCount{Value: replayInt64Ptr(v), Provenance: llmprotocol.UsageAuthoritative}
+			}
+			ctx := &RequestContext{
+				RequestID: "looper-terminal-" + name, SessionID: "looper-terminal-" + name,
+				RequestModel: model, VSRSelectedDecisionName: "fusion", LooperStreamingActive: true,
+				LooperIntermediateUsage: looper.TokenUsage{PromptTokens: 2000, CompletionTokens: 200, TotalTokens: 2200},
+				SemanticResponse: &llmprotocol.Response{Model: model, Usage: llmprotocol.Usage{
+					State: llmprotocol.UsageAvailable, InputTotal: authoritative(1000),
+					OutputTotal: authoritative(100), Total: authoritative(1100),
+				}},
+			}
+			progress := selection.DefaultProgressGateConfig()
+			progress.Enabled = true
+			configureProgressEvidence(ctx, progress, time.Now())
+
+			usage := router.takeNeutralResponseUsage(ctx)
+			require.False(t, usage.invalid)
+			if streamed {
+				router.reportSemanticStreamingUsage(ctx, time.Second, usage)
+			} else {
+				router.reportNonStreamingUsage(ctx, time.Second, usage)
+			}
+
+			snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(routingSessionStateKey(ctx), time.Now())
+			require.True(t, ok)
+			assert.Equal(t, int64(3000), snapshot.CumulativePromptTokens)
+			assert.Equal(t, int64(300), snapshot.CumulativeCompletionTokens)
+			assert.Zero(t, snapshot.CumulativeCost, "cascade tokens must not be priced at the judge's rate")
+			outcomes := sessiontelemetry.RecentTurnOutcomes(routingLearningStateKey(ctx), time.Now())
+			require.Len(t, outcomes, 1)
+			assert.False(t, outcomes[0].CostKnown, "cascade cost cannot be inferred from the judge's rate")
+			experience := router.routerLearningRuntimeState().experienceSnapshot("fusion", 0, model)
+			assert.Zero(t, experience.LatencyEWMA)
+			assert.Zero(t, experience.CacheHitEWMA)
+			assert.Zero(t, experience.CacheWriteEWMA)
+			assert.Zero(t, experience.InputCostMultiplierEWMA)
+
+			router.observeRouterLearningProviderStatus(ctx, 503)
+			experience = router.routerLearningRuntimeState().experienceSnapshot("fusion", 0, model)
+			assert.Equal(t, 1, experience.FailedCount, "provider-failure evidence must remain separate")
+		})
+	}
 }
 
 func TestLooperResponseUsageMetricsPreservesCacheAndCompleteness(t *testing.T) {
