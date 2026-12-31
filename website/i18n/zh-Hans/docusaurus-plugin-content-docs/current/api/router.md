@@ -249,7 +249,7 @@ Router 按 Speech API 请求的 `input` 文本路由它，与按用户文本路�
 ```bash
 curl -sS 'http://localhost:8899/openai/v1/chat/completions' \
   -H 'Content-Type: application/json' \
-  -H 'api-key: YOUR-LISTENER-KEY' \
+  -H "Authorization: Bearer $VLLM_SR_API_KEY" \
   -d '{"model":"vllm-sr/auto","messages":[{"role":"user","content":"Explain semantic routing in one paragraph."}]}'
 ```
 
