@@ -113,6 +113,17 @@ class TextWindowTests(unittest.TestCase):
         )
         self.assertEqual(args.chat_split, "test_sft")
 
+    def test_an_artifact_name_is_given_once(self) -> None:
+        try:
+            from src.training.kv_mapper.kl_eval_run import parse_args
+        except ImportError as exc:
+            raise unittest.SkipTest("torch or transformers not installed") from exc
+        rest = ["--output", "/tmp/o.json", "--chat-count", "0", "--text-count", "0"]
+        named = ["--artifact", "ref=/a", "--artifact", "candidate=/b"]
+        self.assertEqual(parse_args(named + rest).artifact[0], "ref=/a")
+        with self.assertRaises(SystemExit):
+            parse_args([*named, "--artifact", "ref=/c", *rest])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -199,6 +199,9 @@ def parse_args(argv=None):
         parser.error("--chat-revision pins the chat dataset")
     if args.text_count and not args.text_revision:
         parser.error("--text-revision pins the text dataset")
+    names = [spec.split("=", 1)[0] for spec in args.artifact]
+    if len(set(names)) < len(names):
+        parser.error("--artifact names must differ; the first is the reference")
     return args
 
 
