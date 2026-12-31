@@ -205,13 +205,6 @@ func (s *Store) ListSignups(ctx context.Context, search string, page, limit int)
 	return list, rows.Err()
 }
 
-// IsSignup reports whether userID is an account sign-up created.
-func (s *Store) IsSignup(ctx context.Context, userID string) (bool, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dashboard_signups WHERE user_id = ?`, userID).Scan(&n)
-	return n > 0, err
-}
-
 // forgetSignupTx removes a deleted account's sign-up record inside tx; its
 // limit event stays until it ages out.
 func forgetSignupTx(ctx context.Context, tx *sql.Tx, userID string) error {
