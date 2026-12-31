@@ -43,7 +43,7 @@ func TestCostUsesDistinctInputRates(t *testing.T) {
 		Rates{
 			Currency:         "USD",
 			PromptPer1M:      5,
-			CachedInputPer1M: 0.5,
+			CachedInputPer1M: ratePtr(0.5),
 			CacheWritePer1M:  &cacheWriteRate,
 			CompletionPer1M:  30,
 		},
@@ -77,7 +77,7 @@ func TestCostPreservesExplicitFreeCacheWrites(t *testing.T) {
 
 func TestInputCostMultiplierAccountsForPremiumCacheWrites(t *testing.T) {
 	cacheWriteRate := 6.25
-	rates := Rates{PromptPer1M: 5, CachedInputPer1M: 0.5, CacheWritePer1M: &cacheWriteRate}
+	rates := Rates{PromptPer1M: 5, CachedInputPer1M: ratePtr(0.5), CacheWritePer1M: &cacheWriteRate}
 
 	if got := InputCostMultiplier(Usage{PromptTokens: 100, CacheWriteTokens: 100}, rates); got != 1 {
 		t.Fatalf("all-cache-write multiplier = %v, want 1", got)
@@ -205,5 +205,24 @@ func TestCostHandlesPartialTierAllocationWithoutDoubleCounting(t *testing.T) {
 	want := (500*2.0 + 200*8.0 + 300*5.0) / 1_000_000.0
 	if math.Abs(got-want) > 1e-12 {
 		t.Fatalf("Cost() = %.12f, want %.12f", got, want)
+	}
+}
+
+func ratePtr(v float64) *float64 { return &v }
+
+// Without a rate of its own a cache read costs what the same input costs
+// uncached; only an explicit zero is free.
+func TestCacheReadRateDefaultsToThePromptRate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rate *float64
+		want float64
+	}{
+		"left out": {nil, 2}, "explicit zero": {ratePtr(0), 0}, "discount": {ratePtr(0.5), 0.5}, "negative": {ratePtr(-1), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := (Rates{PromptPer1M: 2, CachedInputPer1M: tc.rate}).EffectiveCachedInputPer1M(); got != tc.want {
+				t.Fatalf("rate %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
