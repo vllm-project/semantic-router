@@ -190,7 +190,7 @@ harness compacted it, gets a line with its labels only.
 | A user instruction, after its decision | The new record: the matched decision and the answers. The previous record is closed with this instruction's feedback answer, an interrupt and a repeat. The instruction goes on a task: `continues` and `related` keep the open task, `returns:1` to `returns:3` reopen the earlier task of that number in the summary's list, a bare `returns` the most recent one, `new` opens one, and no answer keeps the open task. |
 | A turn of its tool loop | The turn's tool results and failures so far, and its last test run (see [Read how the turn is going](../signal/heuristic/conversation#read-how-the-turn-is-going)). It asks nothing. |
 | A server error from a vendor's upstream, with `failover` on | The vendor, kept off until its cool-down ends. |
-| Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share read from cache. |
+| Every response | Its model, effort, tokens and cost, and that model's warm prompt cache: when it was used, the prefix it holds and the share of it the next request can read, which is what the answer read and what it wrote. A session whose answers read nothing while the last prompt was still there shares no prompt, and its share is 0. |
 
 - **Bounds.** At most 16 records, 8 tasks and 8 warm models, or the
   `max_instructions`, `max_segments` and `max_warm_models` set. When the
@@ -248,11 +248,21 @@ matched decision's `session_policy.value_usd` when it sets one:
   failed test run, an interrupt and a repeat. The continuity answer's weight
   on `continues` and `related` mixes that rate with the base rate.
 - `tokens` is the instruction's expected requests at the step's prices, with
-  the session's prompt read from cache.
+  the session's prompt read from cache and what each request adds written to
+  it. The session's own tool loops say how many requests to expect: the mean of
+  its last eight instructions, drawn towards five, what an agent's later
+  instructions averaged in recorded sessions, as if it had seen four of those
+  before. An agent that works alone for thirty requests at a time pays a dearer
+  step's prices thirty times over, and its cache write once.
 - `cache` is the one-time cost of writing the prompt on a model whose cache is
-  cold, relative to `keep`. The harness's static prefix, its system prompt and
-  tools, counts as warm: about 21,800 tokens for Claude Code and 10,000 for
-  OpenClaw.
+  cold, relative to `keep`. Once the held model's cache has gone cold too,
+  `keep` writes the prompt again as well, so a step that writes it for less has
+  a negative cost: that is when a move is cheapest. The harness's static
+  prefix, its system prompt and tools, counts as warm: about 21,800 tokens for
+  Claude Code and 10,000 for OpenClaw.
+  - A model's cache is warm for as long after its last answer as its provider
+    keeps it: 5 minutes over Anthropic Messages, or an hour with
+    `prompt_cache.ttl: 1h`, and 30 minutes over the OpenAI APIs.
   - A step of the held model at another effort is cold after the static
     prefix when the model is reached over Anthropic Messages
     (`api_format: messages`) and the Router sets the effort. Anthropic renders
@@ -328,11 +338,11 @@ records:
 ```json
 {"version": 1, "mode": "observe", "calibration_id": "placeholder@0", "value_usd": 1, "instr": 2,
  "held": {"model": "fast", "rung": 0},
- "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200},
- "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.02256, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.417769},
-             "model_up": {"p": 0.88, "quality": 0.88, "tokens": 0.06768, "cache": 0.06946, "latency": 0.00302, "friction": 0.02, "hysteresis": 0, "u": 0.71984}},
+ "evidence": {"negatives": 0, "negative": 0.9, "tool_results": 0, "tool_failures": 0, "gap_odds": 1.443333, "continuing": 0.9, "p_warm": 0, "prefix_tokens": 30200, "requests": 4.2},
+ "actions": {"keep": {"p": 0.443349, "quality": 0.443349, "tokens": 0.033159, "cache": 0, "latency": 0.00302, "friction": 0, "hysteresis": 0, "u": 0.40717},
+             "model_up": {"p": 0.88, "quality": 0.88, "tokens": 0.099477, "cache": 0.06946, "latency": 0.00302, "friction": 0.02, "hysteresis": 0, "u": 0.688043}},
  "steps": {"keep": {"model": "fast", "rung": 0}, "model_up": {"model": "sonnet", "rung": 1}},
- "chosen": "model_up", "runner_up": "keep", "margin": 0.302071}
+ "chosen": "model_up", "runner_up": "keep", "margin": 0.280873}
 ```
 
 The memory's record of the instruction keeps the chosen action as `chosen`.
@@ -387,7 +397,8 @@ recorded it, with the `replay.read` permission, labels and numbers only:
   scan; a read that finds it older than 30 s starts a refresh in the
   background and still answers from it, so a read never waits on a scan. `refreshed_at` says when that scan finished and
   `since` where its window starts. A window's very first read waits up to 2 s
-  for its scan and otherwise answers 503; retry it shortly.
+  for its scan and otherwise answers 503; retry it shortly. A Router keeps the
+  scans of the 32 windows read last.
 - `ref` is an HMAC of the session id under `USER_SCOPE_NAMESPACE_SECRET`, 16
   hex characters; no response carries a session id, a hash of an instruction
   or text from the conversation.
@@ -446,15 +457,22 @@ that route's other models for the same request. With
 remembers:
 
 - **One retry of the routed model comes first.** A call of the routed model
-  that fails before any answer byte, with a server error and an empty body
-  (as a gateway's fast empty 500) or a connection the backend refused or
-  reset, goes once more to the same model and publisher after 250 ms, within
-  the request's budget, before any fallback. A retry that answers keeps the
-  session where it was routed and starts no cool-down; one that fails falls
-  back as below. The retry doesn't count against the fallback's
-  `max_attempts`, which counts candidates, so a retry that fails still leaves
-  the decision's other candidates. A call that timed out waiting for its
-  answer is not retried.
+  that fails before any answer byte goes once more to the same model and
+  publisher, within the request's budget, before any fallback. This applies to
+  a `500`, `502`, `503` or `529`, whatever its body says, and to a connection
+  the backend refused or reset. The Router waits 250 ms first, or up to two
+  seconds when the reply's `retry-after` or `retry-after-ms` asks for it. A
+  retry that answers keeps the session where it was routed and starts no
+  cool-down; one that fails falls back as below. The retry doesn't count
+  against the fallback's `max_attempts`, which counts candidates, so a retry
+  that fails still leaves the decision's other candidates.
+  - **What is not retried:** a call that failed after more than ten seconds or
+    timed out, a `429`, which the client waits out by its `Retry-After`, a
+    reply that asks for a longer wait or, with `x-should-retry: false`, for no
+    retry, and any other status, such as a `501` or `504`.
+  - **A decision with one model** has no fallback, but its model gets this
+    retry too, from the standalone gateway. When the retry fails, the client
+    gets that failure, with its `retry-after` and `x-should-retry`.
 - **The request's fallback** tries the candidates on another vendor first,
   nearest in rung to the step that failed, then the rest in the decision's
   order. A model's vendor is its card's publisher (`providers.models[].publisher`,
@@ -471,6 +489,15 @@ remembers:
   selection that lands on the vendor moves to the nearest-rung candidate on
   another vendor of the decision's ladder, and an instruction held on one of
   its models is not put back on it. A hard-locked selection does not move.
+- **An answer that breaks off** has reached the client in part, so nothing
+  falls back within the request, and the client asks again. Its first try goes
+  to the same model. When the vendor breaks off a second answer, or fails
+  otherwise, within ten minutes, the session keeps off it for
+  `cooldown_seconds`, and the rest of the instruction goes to the nearest-rung
+  candidate of another vendor, its tool loop included. The log says
+  `session_handed_over`. A buffered answer that breaks off counts too, and so
+  does a stream that ends with the vendor's own error, such as `overloaded_error`,
+  or that can't be read. An error that blames the request, or a rate limit, doesn't.
 - **The session returns to its anchor.** A fallback that answers notes the
   model it took the instruction from: the model the instruction was held on,
   or the one it was routed to. The instruction keeps the model that answered

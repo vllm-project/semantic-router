@@ -1,6 +1,7 @@
 import React from 'react'
 import clsx from 'clsx'
 import Link from '@docusaurus/Link'
+import useBaseUrl from '@docusaurus/useBaseUrl'
 import { useBlogPost } from '@docusaurus/plugin-content-blog/client'
 import BlogPostItemContainer from '@theme/BlogPostItem/Container'
 import BlogPostItemHeader from '@theme/BlogPostItem/Header'
@@ -17,10 +18,35 @@ function formatDate(date: string): string {
   }).format(new Date(date))
 }
 
+/* `icon` is a logo shown before the label. */
+type LaunchAction = { label: string, href: string, primary?: boolean, icon?: string }
+
+function LaunchButton({ action }: { action: LaunchAction }): React.ReactNode {
+  const icon = useBaseUrl(action.icon ?? '')
+  return (
+    <Link
+      className={clsx('site-launch__btn', action.primary && 'site-launch__btn--primary')}
+      to={action.href}
+    >
+      {action.icon && (
+        <img className="site-launch__btn-icon" src={icon} alt="" aria-hidden="true" height={18} />
+      )}
+      {action.label}
+    </Link>
+  )
+}
+
 type LaunchFrontMatter = {
   layout?: string
   dek?: string
-  launch_actions?: { label: string, href: string, primary?: boolean }[]
+  launch_actions?: LaunchAction[]
+}
+
+/* A name with a hyphen, such as MOBIUS-1, stays in one piece in a title: on a phone it would break there. */
+function whole(title: string): React.ReactNode {
+  return title.split(/(\S*-\S*)/).map((part, index) => (
+    index % 2 ? <span className="launch-nowrap" key={`${index}-${part}`}>{part}</span> : part
+  ))
 }
 
 /* The launch layout, for model-release posts (front matter `layout: launch`, with `hide_table_of_contents`): one
@@ -43,9 +69,9 @@ function LaunchPost({ children, className }: Props): React.ReactNode {
           {colon > 0
             ? (
                 <>
-                  <span className="site-launch__title-line">{title.slice(0, colon + 1)}</span>
+                  <span className="site-launch__title-line">{whole(title.slice(0, colon + 1))}</span>
                   {' '}
-                  <span className="site-launch__title-line">{title.slice(colon + 2)}</span>
+                  <span className="site-launch__title-line">{whole(title.slice(colon + 2))}</span>
                 </>
               )
             : title}
@@ -53,15 +79,7 @@ function LaunchPost({ children, className }: Props): React.ReactNode {
         {dek && <p className="site-launch__dek">{dek}</p>}
         {actions.length > 0 && (
           <div className="site-launch__actions">
-            {actions.map(action => (
-              <Link
-                className={clsx('site-launch__btn', action.primary && 'site-launch__btn--primary')}
-                key={action.href}
-                to={action.href}
-              >
-                {action.label}
-              </Link>
-            ))}
+            {actions.map(action => <LaunchButton action={action} key={action.href} />)}
           </div>
         )}
       </header>

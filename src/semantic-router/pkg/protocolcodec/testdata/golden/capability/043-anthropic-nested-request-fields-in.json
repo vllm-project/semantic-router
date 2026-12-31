@@ -280,6 +280,17 @@
           {"role": "user", "content": "second turn"}
         ]
       }
+    },
+    {
+      "name": "message_clear_at",
+      "body": {
+        "model": "client-model",
+        "max_tokens": 32,
+        "messages": [
+          {"role": "user", "content": "first turn"},
+          {"role": "system", "clear_at": "next_user_message", "content": "Be brief."}
+        ]
+      }
     }
   ]
 }

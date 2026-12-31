@@ -141,17 +141,6 @@ html.duo-home .navbar.navbar-sidebar--show {
   }
 }
 
-html.duo-home .navbar__item.navbar__link.nav-dashboard-cta {
-  border-radius: 999px;
-  transition: opacity 0.4s var(--ease), transform 0.5s var(--ease), background-color 0.2s;
-}
-
-html[data-js].duo-home:not([data-duo-cta]) .navbar__items--right > .navbar__item.navbar__link.nav-dashboard-cta {
-  opacity: 0;
-  transform: translateY(-6px);
-  pointer-events: none;
-}
-
 @media (max-width: 600px) {
   html.duo-home {
     --duo-pad: clamp(72px, 18vw, 96px);

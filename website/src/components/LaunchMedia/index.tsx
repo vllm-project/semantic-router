@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react'
 import clsx from 'clsx'
 import useBaseUrl from '@docusaurus/useBaseUrl'
 import CodeBlock from '@theme/CodeBlock'
+import { AV1_MP4 } from '@site/src/components/ArticleMedia'
 import styles from './styles.module.css'
 
 /* Blocks for the launch layout (front matter `layout: launch`). Each one breaks out to the post's wide container
@@ -45,6 +46,7 @@ function pct(p: number): string {
 
 type HeroProps = {
   poster: string
+  av1: string
   webm: string
   mp4: string
   alt: string
@@ -54,11 +56,12 @@ type HeroProps = {
 
 /* A muted loop over its poster: the film's first and last frames are the poster, so neither the start nor the loop
  * point shows a jump. Reduced motion keeps the poster alone; the loop plays only while it is on screen. */
-export function LaunchHero({ poster, webm, mp4, alt, width, height }: HeroProps) {
+export function LaunchHero({ poster, av1, webm, mp4, alt, width, height }: HeroProps) {
   const reduced = useReducedMotion()
   const video = useRef<HTMLVideoElement>(null)
   const [paused, setPaused] = useState(false)
   const posterUrl = useBaseUrl(poster)
+  const av1Url = useBaseUrl(av1)
   const webmUrl = useBaseUrl(webm)
   const mp4Url = useBaseUrl(mp4)
 
@@ -101,6 +104,7 @@ export function LaunchHero({ poster, webm, mp4, alt, width, height }: HeroProps)
             aria-hidden="true"
             tabIndex={-1}
           >
+            <source src={av1Url} type={AV1_MP4} />
             <source src={webmUrl} type="video/webm" />
             <source src={mp4Url} type="video/mp4" />
           </video>
@@ -136,17 +140,19 @@ type Stat = {
 type Bar = { label: string, value: number, display: string }
 
 type NumbersProps = {
+  /* What a screen reader calls the block. */
+  label?: string
   stats: Stat[]
   chartTitle: string
   bars: Bar[]
   ticks: { value: number, label: string }[]
   note: string
-  source: string
+  source?: string
 }
 
 /* The highlights' numbers beside a latency chart drawn from the same figures: the bars share one linear scale, from 0
  * to the last tick. */
-export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: NumbersProps) {
+export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source, label = 'MOBIUS 1.0 in numbers' }: NumbersProps) {
   const chart = useRef<HTMLDivElement>(null)
   const [armed, setArmed] = useState(false)
   const [shown, setShown] = useState(false)
@@ -168,7 +174,7 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
   }, [])
 
   return (
-    <section className={clsx(styles.numbers, WIDE)} aria-label="MOBIUS 1.0 in numbers">
+    <section className={clsx(styles.numbers, WIDE)} aria-label={label}>
       <dl className={styles.stats}>
         {stats.map(stat => (
           <div className={clsx(styles.stat, stat.headline && styles.statHeadline)} key={stat.label}>
@@ -211,8 +217,12 @@ export function LaunchNumbers({ stats, chartTitle, bars, ticks, note, source }: 
         </div>
         <p className={styles.chartNote}>
           {note}
-          {' '}
-          <a href={source}>Model card</a>
+          {source && (
+            <>
+              {' '}
+              <a href={source}>Model card</a>
+            </>
+          )}
         </p>
       </div>
     </section>
