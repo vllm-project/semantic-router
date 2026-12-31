@@ -39,6 +39,7 @@ import numpy.typing as npt
 import torch
 import torch.nn.functional as F
 
+from ....accel import npu_attention
 from ....accel.kernels import gated_delta_heads
 from ..quantized import project
 from .recurrence import Memory, Record
@@ -929,19 +930,31 @@ def _sdpa_attention(
     causal: bool,
     scale: float,
     groups: int,
+    allow_approximate: bool = False,
 ) -> torch.Tensor:
-    """Each segment alone through ``F.scaled_dot_product_attention``; ``[Tq, H, D]`` outputs.
+    """Each segment alone through the NPU's device attention; ``[Tq, H, D]`` outputs.
 
-    The NPU's SDPA is its fused attention kernel (the one the dense rows run), so a
-    branched forward on the NPU keeps it instead of ``reference_attention``'s
-    materialized FP32 scores. Same contract as ``reference_attention``: segment ``i``
-    of the queries attends to segment ``i`` of the keys (``[Tk, H / groups, D]``), a
-    ``causal`` mask is aligned at the end of the key segment, and the output keeps the
-    query dtype. A square segment runs mask-free (``is_causal``, GQA in-kernel); a
-    block segment (fewer queries than keys) builds its small aligned mask.
+    On the NPU the segment runs ``torch_npu.npu_fused_infer_attention_score`` in
+    its packed ``[T, H, D]`` (TND) layout when the op is available -- the vendor
+    kernel vLLM-Ascend's prefill runs, 1.5-1.6x the SDPA path at 16k-64k and
+    without the transposes around the call -- else
+    ``F.scaled_dot_product_attention``. Same contract as ``reference_attention``:
+    segment ``i`` of the queries attends to segment ``i`` of the keys
+    (``[Tk, H / groups, D]``), a ``causal`` mask is aligned at the end of the key
+    segment, and the output keeps the query dtype.
     """
     outputs = []
     for (qs, qe), (ks, ke) in zip(_segments(cu_q), _segments(cu_k), strict=True):
+        fused = (
+            npu_attention.attention(
+                query[qs:qe], key[ks:ke], value[ks:ke], causal=causal, scale=scale
+            )
+            if allow_approximate
+            else None
+        )
+        if fused is not None:
+            outputs.append(fused)
+            continue
         q = query[qs:qe].transpose(0, 1)[None]
         k = key[ks:ke].transpose(0, 1)[None]
         v = value[ks:ke].transpose(0, 1)[None]
@@ -972,6 +985,7 @@ def _attend(
     causal: bool,
     scale: float,
     groups: int,
+    allow_approximate: bool = False,
 ) -> torch.Tensor:
     """Variable-length attention: one kernel call on a GPU, ``_sdpa_attention`` on the NPU,
     else ``reference_attention``.
@@ -1001,6 +1015,7 @@ def _attend(
             causal=causal,
             scale=scale,
             groups=groups,
+            allow_approximate=allow_approximate,
         )
     return reference_attention(
         query, key, value, cu_q[1], cu_k[1], causal=causal, scale=scale, groups=groups
@@ -1015,6 +1030,7 @@ def branch_attention(
     *,
     groups: int,
     scaling: float,
+    allow_approximate: bool = False,
 ) -> torch.Tensor:
     """Attention over packed branches (``[1, H, T, D]`` inputs); returns ``[1, T, H, D]`` like ``common.attention``.
 
@@ -1042,12 +1058,14 @@ def branch_attention(
         outputs.append(_attend(
             q[:split], k[:split], v[:split], states, states,
             causal=not b.state_bidirectional, scale=scaling, groups=groups,
+            allow_approximate=allow_approximate,
         ))  # fmt: skip
     outputs.append(_attend(
         q[split:], k[b.block_keys], v[b.block_keys],
         (b.cu_blocks, b.cu_blocks_host, b.max_block),
         (b.cu_keys, b.cu_keys_host, b.max_keys),
         causal=not b.block_bidirectional, scale=scaling, groups=groups,
+        allow_approximate=allow_approximate,
     ))  # fmt: skip
     return (torch.cat(outputs) if len(outputs) > 1 else outputs[0])[None]
 
