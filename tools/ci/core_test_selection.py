@@ -24,6 +24,7 @@ INPUTS = {
         "pkg/k8s/configwriter",
     ),
     "config/config.yaml": ("cmd",),
+    "recipes/": ("pkg/extproc",),
     "website/": ("pkg/config", "pkg/apiserver", "pkg/catalog", "cmd", "pkg/extproc"),
     "dashboard/frontend/src/generated/": ("pkg/configschema",),
     "src/vllm-sr/cli/config_schema/": ("pkg/configschema",),

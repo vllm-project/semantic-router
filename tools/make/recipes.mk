@@ -2,7 +2,9 @@
 # = The recipes tree: its checks, composed configs and conformance bundles =
 # ========================================================================
 
-RECIPES_PYTHON ?= $(if $(wildcard $(CURDIR)/.venv-agent/bin/python),$(CURDIR)/.venv-agent/bin/python,python3)
+RECIPES_DEFAULT_PYTHON := $(if $(filter undefined,$(origin AGENT_PYTHON)),$(CURDIR)/.venv-agent/bin/python,$(AGENT_PYTHON))
+RECIPES_PYTHON ?= $(if $(wildcard $(RECIPES_DEFAULT_PYTHON)),$(RECIPES_DEFAULT_PYTHON),python3)
+export RECIPES_PYTHON
 RECIPES_CONFIG_DIR ?= $(CURDIR)/.agent-harness/recipes/configs
 
 ##@ Recipes
@@ -28,3 +30,7 @@ recipes-bundles: ## Compose the bundles recipe conformance runs, in .agent-harne
 	@$(LOG_TARGET)
 	@rm -rf "$(CURDIR)/.agent-harness/recipes/bundles"
 	@$(RECIPES_PYTHON) recipes/tools/build.py bundles
+
+recipes-multiturn-check: ## Check multi-turn session routing with the shipped Software Engineering recipe
+	@$(LOG_TARGET)
+	@cd src/semantic-router && go test -count=1 ./pkg/extproc -run '^TestSoftwareEngineering'
