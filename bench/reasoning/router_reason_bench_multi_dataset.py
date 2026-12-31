@@ -71,8 +71,25 @@ _PARENTHESIZED = re.compile(r"\(([A-Z])\)")
 _CLOSING_PARENTHESIZED = re.compile(r"\([A-Z]\)[*.!]*$")
 # "B) Paris": the reply restates one option, not a list of them
 _OPTION_LABEL = re.compile(r"^[\s*]*\(?([A-Z])\)\s", re.MULTILINE)
-# "B. Paris" or "B: Paris", only as the opening of the reply
+# "B. Paris" or "B: Paris", only as the opening of a reply that does not go on to
+# list the next option
 _LEADING_LABEL = re.compile(r"\A[\s*]*([A-Z])[.:]\s")
+_ANY_LABEL = re.compile(r"(?:^|[,;])[\s*-]*\(?([A-Z])[).:](?=\s)", re.MULTILINE)
+# "my final answer is B": replaces any earlier choice
+_FINAL_ANSWER = re.compile(
+    r"(?i:\bfinal\s+(?:answer|choice)\b(?:\s+(?:is|would\s+be)\b)?"
+    r"(?:[\s:*-]*\boption\b)?)[\s:*-]*(?!I\s+[a-z])" + _LETTER + r"(?!\s+if\b)",
+    re.MULTILINE,
+)
+# A negation that leads into a choice: "I would not choose A". In "the statement
+# that is not correct is B", "correct" describes the question, not a choice.
+_NEGATION = re.compile(
+    r"(?:\b(?:not|cannot|never|unable[^\S\n]+to)|n['\u2019]t)[^\S\n]+"
+    r"(?:(?:think|believe|say|that|it|(?:the|my)(?:[^\S\n]+(?:correct|final|best))?"
+    r"|option|answer|(?:it|that|answer|option)[^\S\n]+is|would|be|to|want|going|choose|select|pick|go|with)[^\S\n]+)*"
+    r"[*(\[]*$",
+    re.IGNORECASE,
+)
 
 
 def parse_args():
@@ -400,16 +417,29 @@ def extract_structured_answer(response: str) -> str | None:
     return None
 
 
+def _is_negated(text: str, start: int) -> bool:
+    """Tell whether a negation leads into the choice beginning at ``start``."""
+    return bool(_NEGATION.search(text, max(0, start - 100), start))
+
+
 def extract_multiple_choice_answer(response: str) -> str | None:
     """Extract multiple choice answer (A, B, C, D, etc.).
 
     Returns None when the reply does not state an option: guessing a letter
     would score an unanswered question at random.
     """
+    final_answers = [
+        match
+        for match in _FINAL_ANSWER.finditer(response)
+        if not _is_negated(response, match.start())
+    ]
+    if final_answers:
+        return final_answers[-1].group(final_answers[-1].lastindex).upper()
+
     for pattern in _STATED_ANSWER_PATTERNS:
-        match = pattern.search(response)
-        if match:
-            return match.group(match.lastindex).upper()
+        for match in pattern.finditer(response):
+            if not _is_negated(response, match.start(match.lastindex)):
+                return match.group(match.lastindex).upper()
 
     for line in reversed(response.strip().split("\n")[-3:]):
         match = _BARE_LETTER_LINE.match(line)
@@ -417,16 +447,22 @@ def extract_multiple_choice_answer(response: str) -> str | None:
             return match.group(1).upper()
 
     last_line = response.strip().split("\n")[-1]
-    letters = _PARENTHESIZED.findall(last_line)
-    if len(letters) == 1 and _CLOSING_PARENTHESIZED.search(last_line):
-        return letters[0]
+    letters = list(_PARENTHESIZED.finditer(last_line))
+    if (
+        len(letters) == 1
+        and _CLOSING_PARENTHESIZED.search(last_line)
+        and not _is_negated(last_line, letters[0].start())
+    ):
+        return letters[0].group(1)
 
     labels = _OPTION_LABEL.findall(response)
     if len(labels) == 1:
         return labels[0]
 
     match = _LEADING_LABEL.match(response)
-    return match.group(1) if match else None
+    if match and chr(ord(match.group(1)) + 1) not in _ANY_LABEL.findall(response):
+        return match.group(1)
+    return None
 
 
 def extract_binary_answer(response: str) -> str | None:

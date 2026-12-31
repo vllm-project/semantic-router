@@ -18,6 +18,34 @@ from bench.reasoning.router_reason_bench_multi_dataset import (
         ("Each choice has merit, but B is right.", "B"),
         ("Option A is wrong because it ignores friction. So I choose (C).", "C"),
         ("A is tempting, but the answer is B.", "B"),
+        # An explicit final answer replaces an earlier choice
+        ("My initial answer is A, but my final answer is B.", "B"),
+        ("The answer is A. Actually, the final answer is (B).", "B"),
+        ("The final answer is B. The answer is A only in a vacuum.", "B"),
+        ("My initial answer is A, but my final choice is B.", "B"),
+        ("My initial answer is A, but my final answer is option B.", "B"),
+        ("My initial answer is A, but my final answer would be B.", "B"),
+        ("My initial answer is A, but my final answer is b\nIt fits.", "B"),
+        # "I" after "final answer" is the pronoun
+        ("The answer is B. To reach this final answer I compared the forces.", "B"),
+        # A rejected choice is not the selection
+        ("I am not going to choose A. I choose B.", "B"),
+        ("Therefore I do not think it is A. It is B.", "B"),
+        ("The statement that is not correct is B.", "B"),
+        ("The one that cannot be correct is B.", "B"),
+        # "not" describing the question does not reject the answer
+        ("The drug you would not choose is B.", "B"),
+        # A hypothetical "final answer" does not replace the stated one
+        (
+            "The answer is B. The final answer would be A if friction were ignored.",
+            "B",
+        ),
+        ("I would not choose A. I choose B.", "B"),
+        ("I don't pick A, I pick B.", "B"),
+        ("Not surprisingly the answer is B.", "B"),
+        ("The option that is not a mammal is B.", "B"),
+        # One option restated, even when others are discussed later
+        ("B. Paris\n\nA. London is in England, so it is wrong.", "B"),
     ],
 )
 def test_reads_the_stated_option(response, expected):
@@ -35,6 +63,13 @@ def test_reads_the_stated_option(response, expected):
         "We can only rule out (A) and (C)",
         "The answer is not B.",
         "Options (A) and (B) both seem plausible, so I cannot decide.",
+        "I would not choose A.",
+        "I would not choose (A).",
+        "I cannot select option A",
+        "So I do not think the answer is A.",
+        "A. Madrid\nB. Paris\nC. Berlin\nD. Rome",
+        "A: Madrid\nB: Paris\nC: Berlin\nD: Rome",
+        "B. Paris\nC. Berlin",
         "",
     ],
 )
