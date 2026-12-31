@@ -1,0 +1,194 @@
+{
+ "model": "vllm-sr/mobius-1",
+ "date": "2026-12-28",
+ "hardware": "AMD Instinct MI325X (gfx942)",
+ "packages": {
+  "BF16": {
+   "repo": "vllm-sr/mobius-1",
+   "revision": "e17c4ecd"
+  },
+  "FP8": {
+   "repo": "vllm-sr/mobius-1-FP8",
+   "revision": "ef854a44"
+  },
+  "INT4": {
+   "repo": "vllm-sr/mobius-1-INT4",
+   "revision": "29f11307"
+  }
+ },
+ "against_bf16": {
+  "FP8": {
+   "questions": 21675,
+   "agreement": 99.44637,
+   "accuracy": 92.45213,
+   "accuracy_bf16": 92.47059,
+   "change_points": -0.01845,
+   "se_points": 0.0452,
+   "shift_mean": 0.0052,
+   "shift_p99": 0.04961,
+   "shift_max": 0.52293,
+   "by_type": {
+    "choice": {
+     "n": 18864,
+     "change_points": -0.011,
+     "shift_mean": 0.00537,
+     "agreement": 99.396
+    },
+    "noul": {
+     "n": 1904,
+     "change_points": -0.105,
+     "shift_mean": 0.0042,
+     "agreement": 99.685
+    },
+    "score": {
+     "n": 907,
+     "change_points": 0.0,
+     "shift_mean": 0.0037,
+     "agreement": 100.0
+    }
+   },
+   "weights_gib": 29.53,
+   "peak_gib": 40.95,
+   "questions_per_s": 39.1,
+   "requests_per_forward": 30.8
+  },
+  "INT4": {
+   "questions": 21675,
+   "agreement": 98.81892,
+   "accuracy": 92.35525,
+   "accuracy_bf16": 92.47059,
+   "change_points": -0.11534,
+   "se_points": 0.06475,
+   "shift_mean": 0.01002,
+   "shift_p99": 0.09375,
+   "shift_max": 0.41573,
+   "by_type": {
+    "choice": {
+     "n": 18864,
+     "change_points": -0.095,
+     "shift_mean": 0.01036,
+     "agreement": 98.733
+    },
+    "noul": {
+     "n": 1904,
+     "change_points": -0.315,
+     "shift_mean": 0.00862,
+     "agreement": 99.37
+    },
+    "score": {
+     "n": 907,
+     "change_points": -0.11,
+     "shift_mean": 0.006,
+     "agreement": 99.449
+    }
+   },
+   "weights_gib": 18.54,
+   "peak_gib": 31.11,
+   "questions_per_s": 22.6,
+   "requests_per_forward": 30.4
+  }
+ },
+ "accuracy_bf16": 92.47058823529412,
+ "requests": 19922,
+ "latency_ms": {
+  "BF16": {
+   "1": 182.7,
+   "8": 218.6,
+   "64": 508.9
+  },
+  "FP8": {
+   "1": 128.0,
+   "8": 148.9,
+   "64": 329.7
+  },
+  "INT4": {
+   "1": 234.9,
+   "8": 276.1,
+   "64": 567.5
+  }
+ },
+ "extension_types": {
+  "FP8": {
+   "span": {
+    "n": 192,
+    "same": 134,
+    "marks": 1922,
+    "marks both": 1827,
+    "marks other": 1935
+   },
+   "verify": {
+    "n": 192,
+    "same": 192,
+    "same marks": 163
+   },
+   "relation": {
+    "n": 1152,
+    "same": 1142
+   },
+   "box": {
+    "n": 131,
+    "same": 127,
+    "median IoU": 0.9962
+   }
+  },
+  "INT4": {
+   "span": {
+    "n": 192,
+    "same": 95,
+    "marks": 1922,
+    "marks both": 1709,
+    "marks other": 1892
+   },
+   "verify": {
+    "n": 192,
+    "same": 192,
+    "same marks": 147
+   },
+   "relation": {
+    "n": 1152,
+    "same": 1131
+   },
+   "box": {
+    "n": 131,
+    "same": 118,
+    "median IoU": 0.9869
+   }
+  }
+ },
+ "smallest_card_gib": {
+  "FP8": {
+   "48": {
+    "passes": true,
+    "loaded_gib": 34.2,
+    "longest_tokens": 40183
+   },
+   "40": {
+    "passes": false,
+    "loaded_gib": 34.2,
+    "longest_tokens": 20223
+   }
+  },
+  "INT4": {
+   "32": {
+    "passes": true,
+    "loaded_gib": 23.9,
+    "longest_tokens": 20223
+   },
+   "24": {
+    "passes": false,
+    "loaded_gib": null,
+    "longest_tokens": null
+   }
+  }
+ },
+ "two_starts_same_bits": {
+  "FP8": [
+   60,
+   60
+  ],
+  "INT4": [
+   60,
+   60
+  ]
+ }
+}

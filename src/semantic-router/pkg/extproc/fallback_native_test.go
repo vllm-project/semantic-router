@@ -64,6 +64,51 @@ func TestNativeFallbackCanUsePrimaryStatus(t *testing.T) {
 	require.False(t, f.CanUsePrimaryStatus(http.StatusRequestEntityTooLarge))
 }
 
+func TestNativeFallbackBodySkippedDoesNotTreatUnreadBodyAsEmpty(t *testing.T) {
+	policy := fallback.DefaultEnabledPolicy()
+	policy.RetryableStatusCodes = []int{http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
+	newFailoverSession := func() *routingSession {
+		session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
+		enabled := true
+		session.router.Config.RouterLearning.Protection.SessionPolicy = &config.SessionPolicyConfig{
+			Enabled: &enabled, Failover: config.SessionFailoverConfig{Enabled: &enabled},
+		}
+		session.ctx.VSRSelectedCandidate = &session.ctx.VSREligibleModelRefs[0]
+		return session
+	}
+
+	t.Run("the status alone settles the same-model retry", func(t *testing.T) {
+		for status, next := range map[int]string{
+			http.StatusInternalServerError: "model-primary", http.StatusServiceUnavailable: "model-primary", http.StatusGatewayTimeout: "model-fallback-1",
+		} {
+			for _, skipped := range []bool{true, false} {
+				step, err := newFailoverSession().Fallback().Next(t.Context(), routing.Outcome{
+					Route: "model-primary", Status: status, BodySkipped: skipped, Duration: time.Millisecond,
+				})
+				require.NoError(t, err)
+				require.NotNil(t, step.Call)
+				require.Equal(t, next, step.Call.Route, "%d, body skipped %v", status, skipped)
+			}
+		}
+	})
+
+	t.Run("unread 4xx escalation body is not marked as empty escalation failure", func(t *testing.T) {
+		session := nativeFallbackSession(t, policy, "model-primary", "model-fallback-1")
+		session.ctx.ladderMove = headers.LadderMoveModelUp
+		f := session.Fallback().(*sessionFallback)
+
+		skipped := f.failedAttempt(routing.Outcome{
+			Route: "model-primary", Status: http.StatusRequestTimeout, BodySkipped: true, Duration: time.Millisecond,
+		})
+		require.False(t, skipped.EscalationFailure)
+
+		empty := f.failedAttempt(routing.Outcome{
+			Route: "model-primary", Status: http.StatusRequestTimeout, BodySkipped: false, Duration: time.Millisecond,
+		})
+		require.True(t, empty.EscalationFailure)
+	})
+}
+
 func TestNativeFallbackPreparesTheNextCandidate(t *testing.T) {
 	session := nativeFallbackSession(t, fallback.DefaultEnabledPolicy(), "model-primary", "model-fallback-1")
 	ctx := session.ctx

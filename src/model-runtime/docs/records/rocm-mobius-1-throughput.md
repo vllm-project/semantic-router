@@ -1,5 +1,8 @@
 # mobius family throughput on AMD Instinct MI300X
 
+[`rocm-mobius-1-many-questions.md`](rocm-mobius-1-many-questions.md) continues
+this record with a later build, on this mix too.
+
 Three changes make one MOBIUS-1 worker answer a realistic System One mix 1.8
 times as fast at one request in flight and 3.6 times as fast at eight (BF16;
 FP8 adds about 30% more):

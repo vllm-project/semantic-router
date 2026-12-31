@@ -38,12 +38,12 @@ func (r *OpenAIRouter) handleResponseBody(v *ext_proc.ProcessingRequest_Response
 }
 
 // answerInPlaceOfUpstream answers with status in place of the upstream
-// response. No later phase sees that answer, so the replay record ends here
-// with what the client got, for reason.
+// response, in the client's protocol. No later phase sees that answer, so the
+// replay record ends here with what the client got, for reason.
 func (r *OpenAIRouter) answerInPlaceOfUpstream(ctx *RequestContext, status int, message, reason string) *ext_proc.ProcessingResponse {
-	response := r.createErrorResponse(status, message)
-	r.failAnsweredRouterReplay(ctx, status, response.GetImmediateResponse().GetBody(), reason)
-	return response
+	protocolError := immediateProtocolError(status)
+	protocolError.Code, protocolError.Message = reason, message
+	return r.answerFailedCall(ctx, status, protocolError, reason)
 }
 
 // invalidUpstreamResponse answers with 502 for an upstream response the Router
@@ -66,6 +66,9 @@ func (r *OpenAIRouter) handleDecodedResponseBody(
 
 	if isUpstreamTransportError(ctx) {
 		return r.handleUpstreamTransportError(responseBody, ctx)
+	}
+	if !ctx.IsStreamingResponse {
+		r.recordPrimarySuccess(ctx)
 	}
 	// Speech audio has no neutral response. Forward the bytes before recovery,
 	// JSON decoding, response policy or the response cache can rewrite them.

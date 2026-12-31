@@ -522,7 +522,8 @@
 
 .stepTabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 1rem;
   margin-bottom: 1.5rem;
 }
@@ -1185,6 +1186,7 @@
   }
 
   .stepTabs {
+    grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.75rem 1rem;
   }
@@ -1237,6 +1239,7 @@
 }
 
 .matrixScroll {
+  position: relative;
   overflow-x: auto;
   border-radius: 24px;
   background: var(--site-surface);

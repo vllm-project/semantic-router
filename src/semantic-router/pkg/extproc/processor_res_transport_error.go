@@ -31,6 +31,13 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 	ctx *RequestContext,
 ) *ext_proc.ProcessingResponse {
 	r.noteUpstreamError(ctx, redactCallerCredential(ctx, body))
+	if ctx.SemanticRequest != nil && ctx.SemanticRequest.PromptCacheKey == "" {
+		r.notePromptCacheRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.UpstreamStatusCode, body, sessionPromptCacheName(ctx))
+	}
+	r.noteDisplayRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.TargetFormat, ctx.UpstreamStatusCode, body, ctx.responseGroundingRequest)
+	r.noteEffortRefusal(ctx, ctx.backendModelForCandidate(ctx.RequestModel), ctx.TargetFormat, ctx.UpstreamStatusCode, body)
+	r.noteThinkingRefusal(ctx, body)
+	r.noteReasoningRefusal(ctx, body)
 	if r.shouldAttemptFallback(ctx) {
 		primaryModel, primaryStatus := getModelFromCtx(ctx), ctx.UpstreamStatusCode
 		if fallbackResp := r.maybeExecuteFallback(body, true, ctx); fallbackResp != nil {
@@ -77,7 +84,7 @@ func (r *OpenAIRouter) handleUpstreamTransportError(
 		}
 		translated.Body = encoded
 	}
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, translated.Diagnostics...)
+	appendReplyLosses(ctx, translated.Diagnostics)
 	response := buildResponseBodyContinueResponse(nil, nil)
 	setResponseBodyMutation(response, translated.Body)
 	setResponseContentType(response, "application/json")

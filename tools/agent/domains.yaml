@@ -238,6 +238,8 @@ domains:
     paths:
       - website/docs/installation/protocol-compatibility.md
       - website/docs/installation/storage-overview.md
+      - website/docs/installation/litellm-gateway.md
+      - website/static/files/litellm-gateway/router.yaml
       - website/i18n/zh-Hans/docusaurus-plugin-content-docs/current/installation/storage-overview.md
       - website/docs/api/headers.md
       - website/docs/system-one/**
@@ -377,6 +379,23 @@ domains:
       - tools/test/services/provider-mocker/**
     checks: [make test-provider-mocker]
     verifications: [mock-provider, operator, local.cli, local.memory]
+
+  # Pinned OpenAI clients reach the standalone Router built from source, which
+  # replays the codec's Ollama and OpenRouter captures, so a change to what a
+  # client receives reports each client, backend and operation.
+  client-matrix:
+    owner: e2e
+    paths:
+      - tools/test/clients/**
+      - tools/make/client-matrix.mk
+      - src/semantic-router/pkg/llmprotocol/**
+      - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
+      - src/semantic-router/pkg/gateway/**
+      - src/semantic-router/pkg/upstream/**
+      - src/semantic-router/cmd/native_gateway*.go
+    checks: [make test-client-matrix]
+    verifications: [client-matrix]
 
   tiny-model:
     owner: evaluation-quality
@@ -649,10 +668,10 @@ domains:
     verify: [make recipes-bundles recipe-conformance-live-cpu-all]
     verifications: [recipe-conformance]
 
-  # The recipes tree: routing recipes, recommendation styles, decision models,
-  # judgment sets and harnesses. recipes/tools composes them with the model
-  # catalog's cards, and the routing recipes' probes are what recipe
-  # conformance runs (make recipes-bundles).
+  # The recipes tree: routing recipes, recommendation styles, decision models
+  # and harnesses. recipes/tools composes them with the model catalog's cards,
+  # and the routing recipes' probes are what recipe conformance runs
+  # (make recipes-bundles).
   recipes:
     owner: router-core
     paths:
@@ -798,9 +817,14 @@ domains:
     owner: evaluation-quality
     paths:
       - bench/reasoning/**
+      - src/vllm-sr/cli/sr_bench/legacy_reasoning*.py
+      - src/vllm-sr/cli/sr_bench/legacy-reasoning-requirements.*
+      - src/vllm-sr/tests/test_sr_bench_legacy_reasoning*.py
+      - src/vllm-sr/tests/sr_bench_legacy_reasoning_native_checks.py
       - bench/requirements.txt
       - tools/make/tooling.mk
     checks: [make test-reasoning-bench]
+    verify: [make test-sr-bench-legacy-reasoning]
     verifications: [bench-tools]
 
   router-flow-bench:
@@ -888,6 +912,8 @@ domains:
       - src/semantic-router/pkg/classification/classifier_signal_scan_verdicts*
       - src/semantic-router/pkg/responsestore/*redis*
       - src/semantic-router/pkg/routerreplay/store/*postgres*
+      # Any Replay store test can change the annotated PostgreSQL inventory.
+      - src/semantic-router/pkg/routerreplay/store/*_test.go
       - src/semantic-router/pkg/postgres/**
     checks: []
     # harness-tools pins each package's storage tests (tools/ci/tests/test_storage_inventory.py)
@@ -925,7 +951,7 @@ domains:
     paths:
       - tools/ci/python_test_evidence.py
     checks: [make harness-check]
-    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, learning-tools, harness-tools, mock-provider, onnx-artifacts, recipes-site]
+    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, learning-tools, harness-tools, mock-provider, client-matrix, onnx-artifacts, recipes-site]
 
   component-execution:
     owner: maintainers
@@ -952,7 +978,7 @@ domains:
       - tools/ci/verification_catalog.yaml
       - tools/ci/worker_process.py
     checks: [make harness-check]
-    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, onnx-artifacts, mock-provider, learning-tools, harness-tools, e2e-unit, soak-tools, recipes-site]
+    verifications: [cli-unit, agent-plugins, model-runtime, bench-tools, training, onnx-artifacts, mock-provider, client-matrix, learning-tools, harness-tools, e2e-unit, soak-tools, recipes-site]
 
   runtime-evidence:
     owner: maintainers
@@ -1194,6 +1220,14 @@ profiles:
       - e2e/testcases/testdata/safety_routing_cases.json
       - e2e/testcases/agent_routing.go
       - e2e/testcases/testdata/agent_routing_cases.json
+      - e2e/testcases/domain_scope_routing.go
+      - e2e/testcases/testdata/domain_scope_routing_cases.json
+      - e2e/testcases/projection_routing.go
+      - e2e/testcases/testdata/projection_routing_cases.json
+      - e2e/testcases/projection_failure_routing.go
+      - e2e/testcases/testdata/projection_failure_routing_cases.json
+      - e2e/testcases/projection_partition_routing.go
+      - e2e/testcases/testdata/projection_partition_routing_cases.json
       - src/semantic-router/pkg/classification/keyword_classifier*.go
       - src/semantic-router/pkg/classification/keyword_text.go
       - src/semantic-router/pkg/classification/classifier_signal_conversation.go
@@ -1201,6 +1235,8 @@ profiles:
       - src/semantic-router/pkg/classification/calibrated_token_counter.go
       - src/semantic-router/pkg/classification/request_context_estimate.go
       - src/semantic-router/pkg/classification/classifier_signal_agent.go
+      - src/semantic-router/pkg/classification/classifier_projection*.go
+      - src/semantic-router/pkg/classification/classifier_signal_group*.go
       - src/semantic-router/pkg/extproc/router_agent_facts.go
   external-gateway-responses:
     display_name: External Gateway Responses
@@ -1330,6 +1366,7 @@ profiles:
       - deploy/kubernetes/streaming/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_req_body_streamed*.go
       - src/semantic-router/pkg/extproc/processor_req_body_full_duplex*.go
       - e2e/testcases/full_duplex_routing.go
@@ -1362,6 +1399,7 @@ profiles:
       - deploy/kubernetes/provider-mocker/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_protocol_contract.go
       - src/semantic-router/pkg/extproc/processor_res_body_pipeline.go
       - src/semantic-router/pkg/extproc/processor_res_semantic_stream.go
@@ -1424,6 +1462,7 @@ profiles:
       - tools/test/services/provider-mocker/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_protocol_contract.go
       - src/semantic-router/pkg/extproc/processor_req_body_response_object.go
       - src/semantic-router/pkg/extproc/processor_res_body_pipeline.go

@@ -129,6 +129,7 @@ COPY src/semantic-router/pkg/upstream/ /app/src/semantic-router/pkg/upstream/
 COPY src/semantic-router/pkg/utils/contentcoding/ /app/src/semantic-router/pkg/utils/contentcoding/
 COPY src/semantic-router/pkg/configsnapshot/historylock/ /app/src/semantic-router/pkg/configsnapshot/historylock/
 COPY src/semantic-router/pkg/websearch/ /app/src/semantic-router/pkg/websearch/
+COPY src/semantic-router/pkg/wirejson/ /app/src/semantic-router/pkg/wirejson/
 
 # Copy go.mod and go.sum first for better caching
 COPY dashboard/backend/go.mod dashboard/backend/go.sum /app/dashboard/backend/

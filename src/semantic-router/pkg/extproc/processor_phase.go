@@ -1,10 +1,12 @@
 package extproc
 
 import (
+	"errors"
 	"net/http"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
@@ -106,14 +108,52 @@ func (r *OpenAIRouter) cutResponseBodyReply(ctx *RequestContext, cause error) *e
 	recordSessionTurnOutcome(ctx, responseUsageMetrics{})
 	var response *ext_proc.ProcessingResponse
 	if upstream.KindOf(cause) == upstream.KindTimeout {
+		r.noteBrokenAnswer(ctx, http.StatusGatewayTimeout)
 		response = r.answerInPlaceOfUpstream(ctx, http.StatusGatewayTimeout, "The selected model did not answer in time", "upstream_timeout")
 	} else {
+		r.noteBrokenAnswer(ctx, http.StatusBadGateway)
 		response = r.invalidUpstreamResponse(ctx, "The selected model returned an invalid response")
 	}
 	appendConfigVersionToImmediateResponse(response, ctx)
 	appendRoutedResponseHeaders(response, ctx)
 	r.bindBenchmarkConfigResponse(response, ctx)
 	return response
+}
+
+// cutStreamError is what a client reads of a streamed answer that its upstream
+// broke off: that it timed out, or that the answer is not whole. Some clients ask
+// again only where an error's words say that they can.
+func cutStreamError(cause error) *llmprotocol.ProtocolError {
+	if upstream.KindOf(cause) == upstream.KindTimeout {
+		return llmprotocol.NewError(llmprotocol.ErrorUpstreamTimeout, "stream_timeout", "The selected model stopped answering. You can retry your request.", cause)
+	}
+	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, streamIncompleteCode, "The selected model broke off its answer. You can retry your request.", cause)
+}
+
+// streamIncompleteCode is the codecs' code, too, of a stream that ended before
+// its answer did.
+const streamIncompleteCode = "stream_incomplete"
+
+// brokenStream is why the record of a stream that its upstream broke off fails,
+// and the status a buffered answer gets in its place.
+func brokenStream(cut *llmprotocol.ProtocolError) (reason string, status int) {
+	if cut.Category == llmprotocol.ErrorUpstreamTimeout {
+		return "upstream_timeout", http.StatusGatewayTimeout
+	}
+	return "upstream_stream_incomplete", http.StatusBadGateway
+}
+
+// endedEarly reports whether a stream's end failed it: the upstream's body
+// ended before the answer did, or inside an event.
+func endedEarly(events []llmprotocol.Event, err error) bool {
+	var failure *llmprotocol.ProtocolError
+	_ = errors.As(err, &failure)
+	for _, event := range events {
+		if event.Type == llmprotocol.EventResponseFailed {
+			failure = event.Error
+		}
+	}
+	return failure != nil && (failure.Code == streamIncompleteCode || failure.Code == "invalid_upstream_json")
 }
 
 func responseHeadersReplySent(ctx *RequestContext, response *ext_proc.ProcessingResponse, endOfStream bool) {

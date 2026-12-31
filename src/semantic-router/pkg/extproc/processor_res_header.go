@@ -16,6 +16,7 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 		ctx.UpstreamStatusCode = getStatusFromHeaders(v.ResponseHeaders.GetHeaders())
 		ctx.UpstreamResponseGzip = isGzipContentEncoding(v.ResponseHeaders.GetHeaders())
 		ctx.UpstreamContentType = headerValueFromMap(v.ResponseHeaders.GetHeaders(), "content-type")
+		ctx.upstreamRetryHint = readRetryHint(func(name string) string { return headerValueFromMap(v.ResponseHeaders.GetHeaders(), name) })
 	}
 	if skipResp := r.handleSkipProcessingResponseHeaders(v, ctx); skipResp != nil {
 		return skipResp, nil
@@ -39,7 +40,10 @@ func (r *OpenAIRouter) handleResponseHeaders(v *ext_proc.ProcessingRequest_Respo
 	r.observeRouterLearningProviderStatus(ctx, outcome.statusCode)
 
 	if outcome.isSuccessful {
-		r.recordPrimarySuccess(ctx)
+		// An answer with a body is a success once it is whole.
+		if v.ResponseHeaders.GetEndOfStream() {
+			r.recordPrimarySuccess(ctx)
+		}
 	} else if r.shouldAttemptFallback(ctx) {
 		// Headers that end the stream carry the whole reply: an empty body.
 		primaryModel, primaryStatus := getModelFromCtx(ctx), outcome.statusCode

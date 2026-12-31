@@ -3,6 +3,7 @@ package routerruntime
 import (
 	"crypto/rand"
 	"sync"
+	"sync/atomic"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
@@ -55,6 +56,7 @@ type Registry struct {
 	plugins                pluginruntime.Capabilities
 	nativeRouter           systemone.Router
 	responseStoreReady     func() bool
+	responseStoreSeen      atomic.Bool
 	configActivation       ConfigActivation
 	configRejection        *ConfigActivation
 	configSnapshot         *configsnapshot.Snapshot
@@ -534,16 +536,24 @@ func (r *Registry) PublishRouterRuntimeSnapshot(snapshot RouterRuntimeSnapshot) 
 	r.notifyConfig(snapshot.Config)
 }
 
-// ResponseStoreReady reports whether the serving generation's Responses API
-// store can take traffic. A generation without such a store is always ready.
+// ResponseStoreReady reports whether the Responses API store lets the Router
+// take traffic. A starting Router waits until its store has answered, so a
+// rollout with a wrong address stops. After that it stays ready: a reload opens
+// the store again, and a store that is away then would take every Router out of
+// service at once, while most requests need no store. A generation without such
+// a store is always ready.
 func (r *Registry) ResponseStoreReady() bool {
-	if r == nil {
+	if r == nil || r.responseStoreSeen.Load() {
 		return true
 	}
 	r.mu.RLock()
 	ready := r.responseStoreReady
 	r.mu.RUnlock()
-	return ready == nil || ready()
+	if ready != nil && !ready() {
+		return false
+	}
+	r.responseStoreSeen.Store(true)
+	return true
 }
 
 func (r *Registry) RefreshRuntimeConfig(newCfg *config.RouterConfig) {

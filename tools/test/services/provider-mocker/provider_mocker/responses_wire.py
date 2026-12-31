@@ -267,6 +267,7 @@ def build_responses_response(body: dict[str, Any]) -> tuple[dict[str, Any], str]
                 "access_programs": None,
                 "billing": {"payer": "openai"},
                 "frequency_penalty": 0.0,
+                "image": {"context_compression": "disabled"},
                 "presence_penalty": 0.0,
                 "tool_usage": {"web_search": {"num_requests": 0}},
             }
