@@ -11,7 +11,9 @@ signature.
 
 With EXTRA_CONTENT_MARKER as well, the fixture stands for Gemini's own Chat API:
 the id is EXTRA_CONTENT_ID and the signature is in the call's extra_content,
-which must come back unchanged.
+which must come back unchanged. The id says nothing there, so the call may come
+back under another one, such as the "toolu_" id a Messages client holds, as long
+as the result names the same.
 """
 
 import json
@@ -50,18 +52,22 @@ def follow_up(req: ChatRequest) -> bool:
 
 
 def signatures_intact(req: ChatRequest) -> bool:
-    """Every tool call and result carries the signed id, and the call the
-    extra_content it was made with."""
-    ids: list[str | None] = []
+    """Every tool call and result carries the signed id. With the signature in
+    extra_content every call carries that object instead, and every result names
+    a call."""
+    calls: set[str | None] = set()
+    results: set[str | None] = set()
     extra_content = _extra_content(req).get("extra_content")
     for message in req.messages:
         for call in message.tool_calls or []:
             if call.get("extra_content") != extra_content:
                 return False
-            ids.append(call.get("id"))
+            calls.add(call.get("id"))
         if message.role == "tool":
-            ids.append(message.tool_call_id)
-    return bool(ids) and all(found == signed_id(req) for found in ids)
+            results.add(message.tool_call_id)
+    if extra_content is None:
+        return calls | results == {signed_id(req)}
+    return bool(calls) and None not in calls and results <= calls
 
 
 def missing_signature_response() -> JSONResponse:
