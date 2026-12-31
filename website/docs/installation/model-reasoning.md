@@ -259,8 +259,9 @@ providers:
   efforts that make a difference to the model. A decision can only ask for one that
   is in both, which the Router checks when it loads the configuration.
 
-A Messages backend needs no list for this: a Claude gets `low` for `minimal`, and
-for `none` its thinking turned off where its family says that it can be, else `low`.
+A Messages backend needs no list for its efforts: a Claude gets `low` for `minimal`.
+For `none` its thinking is turned off if its family says that it can be, or, without a
+family, if the list has `none`. Any other Claude gets `low`.
 
 ## Raise the effort before the model
 

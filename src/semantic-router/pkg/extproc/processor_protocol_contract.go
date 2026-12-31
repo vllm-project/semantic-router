@@ -302,6 +302,7 @@ func (r *OpenAIRouter) encodeDispatchRequest(ctx *RequestContext) ([]byte, error
 	requestBackendStreamUsage(format, &dispatchRequest)
 	r.requestClientStore(ctx, format, &dispatchRequest)
 	r.keepPromptCached(&dispatchRequest, ctx, format, model)
+	defer projectionGuard(dispatchRequest)()
 	encoded, err := engine.EncodeRequest(format, dispatchRequest, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err

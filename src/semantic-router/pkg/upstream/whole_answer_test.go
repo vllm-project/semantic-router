@@ -111,6 +111,52 @@ func TestDoAsksForAWholeAnswerWithoutAFirstByteTimeout(t *testing.T) {
 	}
 }
 
+// A model that takes over has a deadline to start its answer, not to have written all of
+// it. So a whole answer is asked for as a stream there too, and each try has to start in
+// time, also behind one that broke off.
+func TestDoGivesAWholeAnswerTimeToStart(t *testing.T) {
+	retry := &RetryPolicy{NumRetries: 1, On: ParseRetryOn("reset"), BackOffBase: time.Millisecond, BackOffMax: time.Millisecond}
+	late := func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+		_, _ = io.WriteString(w, `{"answer":1}`)
+	}
+	for name, tc := range map[string]struct {
+		tries  []http.HandlerFunc
+		status int
+		answer string
+	}{
+		"writes for longer":             {[]http.HandlerFunc{writes(60*time.Millisecond, "role", "token", "token", "token", "token", "token", "token", "end")}, http.StatusOK, "6"},
+		"stalls before its first token": {[]http.HandlerFunc{writes(0, "role", "stalls")}, http.StatusGatewayTimeout, ""},
+		"answers whole, and too late":   {[]http.HandlerFunc{late}, http.StatusGatewayTimeout, ""},
+		"breaks off, and starts again":  {[]http.HandlerFunc{writes(0, "token"), writes(60*time.Millisecond, "token", "token", "token", "token", "token", "token", "end")}, http.StatusOK, "6"},
+		"breaks off, and stalls then":   {[]http.HandlerFunc{writes(0, "token"), writes(0, "role", "stalls")}, http.StatusGatewayTimeout, ""},
+		"breaks off when it is over":    {[]http.HandlerFunc{writes(60*time.Millisecond, "token", "token", "token", "token", "token", "token")}, http.StatusGatewayTimeout, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Int32
+			set := newSet(t, Options{}, clusterOf("starts", endpointOf(t, "e", backend(t, func(w http.ResponseWriter, r *http.Request) {
+				tc.tries[min(int(asked.Add(1)), len(tc.tries))-1](w, r)
+			}))))
+			req := wantsWhole("starts", Timeouts{Total: 10 * time.Second}, retry)
+			start := time.Now()
+			req.ResponseStartDeadline = start.Add(300 * time.Millisecond)
+			resp, err := set.Do(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := readAll(t, resp)
+			if err != nil || resp.StatusCode != tc.status || tc.answer != "" && answer != tc.answer || int(asked.Load()) != len(tc.tries) || time.Since(start) > 5*time.Second {
+				t.Fatalf("status = %d, answer = %q, asked %d times, after %v, err = %v", resp.StatusCode, answer, asked.Load(), time.Since(start), err)
+			}
+			if resp.Local != nil && (resp.Local.Kind != KindTimeout || resp.Local.Stage != StageTotal) {
+				t.Fatalf("local = %v", resp.Local)
+			}
+			assertIdle(t, set)
+		})
+	}
+}
+
 // The client of a whole answer has seen nothing yet when its stream stops, breaks off or
 // brings an error, so the call can be retried, and without a retry it fails as a call for
 // a whole answer does.

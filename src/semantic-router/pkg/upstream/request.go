@@ -40,7 +40,8 @@ type Request struct {
 	// Policy, when set, overrides the cluster's policy for this call, above
 	// Reliability.
 	Policy *Policy
-	// ResponseStartDeadline limits the whole retry loop until a response is ready to commit.
+	// ResponseStartDeadline limits the whole retry loop until a response is ready
+	// to commit, or an answer that is read whole has started.
 	ResponseStartDeadline time.Time
 	// Started, when set, reports whether the first bytes of a successful
 	// event stream carry the start of the answer; the first-byte timeout runs
@@ -56,15 +57,15 @@ type Request struct {
 	primaryFallback routing.PrimaryStatusFallback
 }
 
-// under is the request as policy has it go out: where a first-byte timeout runs, a whole
-// answer is asked for as a stream.
+// under is the request as policy has it go out: where a first-byte timeout or a deadline
+// for the start runs, a whole answer is asked for as a stream.
 func (r *Request) under(policy Policy) *Request {
 	if r.Streamed == nil {
 		return r
 	}
 	out := *r
 	out.Streamed = nil
-	if !enabled(policy.Timeouts.FirstByte) {
+	if !enabled(policy.Timeouts.FirstByte) && r.ResponseStartDeadline.IsZero() {
 		return &out
 	}
 	if body := r.Streamed.Ask(r.Body); body != nil {
