@@ -124,6 +124,10 @@ func (r *OpenAIRouter) settleNonStreamingUsage(ctx *RequestContext, response *ll
 	observeUpstreamResponse(ctx, responseModel, usage)
 	r.recordReplayUpstream(ctx, response)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
+	if ctx.LooperStreamingActive && !usage.invalid {
+		// The panel and final-call usage was recorded; EOF must not settle it again.
+		ctx.LooperUsageSettled = true
+	}
 	r.calibrateTokenEstimator(ctx, usage.promptTokens)
 }
 

@@ -2,7 +2,9 @@ package extproc
 
 import (
 	"bytes"
+	"io"
 	"testing"
+	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -11,6 +13,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // A reply the backend produced names the model the backend reports, whatever
@@ -88,6 +91,7 @@ func TestLooperBufferedProviderJSONNamesLogicalModel(t *testing.T) {
 			request := testNeutralRequest(model, "hello")
 			request.Stream = true
 			ctx := routingTestContext(format, request)
+			ctx.SessionID = "looper-json-fallback-" + string(format)
 			ctx.ExpectStreamingResponse = true
 			if _, err := router.prepareProviderDispatch(request, model, "", false, ctx); err != nil {
 				t.Fatal(err)
@@ -130,8 +134,34 @@ func TestLooperBufferedProviderJSONNamesLogicalModel(t *testing.T) {
 				wantPrompt, wantCompletion = 21, 12
 			}
 			if record.PromptTokens == nil || *record.PromptTokens != wantPrompt ||
-				record.CompletionTokens == nil || *record.CompletionTokens != wantCompletion {
+				record.CompletionTokens == nil || *record.CompletionTokens != wantCompletion ||
+				record.TotalTokens == nil || *record.TotalTokens != wantPrompt+wantCompletion {
 				t.Fatalf("buffered Looper replay usage = %v/%v, want %d/%d", record.PromptTokens, record.CompletionTokens, wantPrompt, wantCompletion)
+			}
+			initialReplayBody := record.ResponseBody
+			sessionKey := routingSessionStateKey(ctx)
+			session, ok := sessiontelemetry.GetRouterSessionSnapshot(sessionKey, time.Now())
+			if !ok || session.CumulativePromptTokens != int64(wantPrompt) ||
+				session.CumulativeCompletionTokens != int64(wantCompletion) {
+				t.Fatalf("buffered Looper session usage = %+v, found %t", session, ok)
+			}
+			if err := router.handleProcessReceiveError(ctx, io.EOF); err != nil {
+				t.Fatal(err)
+			}
+			if !ctx.LooperUsageSettled || ctx.StreamingAborted {
+				t.Fatalf("buffered Looper EOF settlement = settled %t, aborted %t", ctx.LooperUsageSettled, ctx.StreamingAborted)
+			}
+			record, ok = router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
+			if !ok || record.PromptTokens == nil || *record.PromptTokens != wantPrompt ||
+				record.CompletionTokens == nil || *record.CompletionTokens != wantCompletion ||
+				record.TotalTokens == nil || *record.TotalTokens != wantPrompt+wantCompletion ||
+				record.ResponseBody != initialReplayBody {
+				t.Fatalf("buffered Looper replay usage after EOF = %v/%v, found %t", record.PromptTokens, record.CompletionTokens, ok)
+			}
+			session, ok = sessiontelemetry.GetRouterSessionSnapshot(sessionKey, time.Now())
+			if !ok || session.CumulativePromptTokens != int64(wantPrompt) ||
+				session.CumulativeCompletionTokens != int64(wantCompletion) {
+				t.Fatalf("buffered Looper session usage after EOF = %+v, found %t", session, ok)
 			}
 			if got := testutil.ToFloat64(metrics.ModelTokens.WithLabelValues(model)); got != modelTokensBefore {
 				t.Errorf("buffered Looper added aggregate tokens to judge metric: %v -> %v", modelTokensBefore, got)
@@ -146,6 +176,50 @@ func TestLooperBufferedProviderJSONNamesLogicalModel(t *testing.T) {
 				t.Errorf("buffered Looper changed judge TPOT cache: (%v, %t) -> (%v, %t)", cachedTPOTBefore, hadCachedTPOT, got, ok)
 			}
 		})
+	}
+}
+
+func TestLooperBufferedProviderJSONWithoutUsageSettlesPanelAtEOF(t *testing.T) {
+	router, model := routingTestRouterForFormat(llmprotocol.OpenAIChatV1)
+	request := testNeutralRequest(model, "hello")
+	request.Stream = true
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, request)
+	ctx.SessionID = "looper-json-fallback-no-usage"
+	ctx.ExpectStreamingResponse = true
+	if _, err := router.prepareProviderDispatch(request, model, "", false, ctx); err != nil {
+		t.Fatal(err)
+	}
+	ctx.LooperStreamingActive = true
+	ctx.LooperTargetModel = model
+	ctx.RequestModel = model
+	ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30}
+	openReplay(t, router, ctx, model, "looper-json-fallback-no-usage")
+	if _, err := router.handleResponseHeaders(looperTransportHeaders(200, "application/json"), ctx); err != nil {
+		t.Fatal(err)
+	}
+	providerBody := []byte(`{"id":"response_1","model":"source-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
+	if _, err := router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{
+		ResponseBody: &ext_proc.HttpBody{Body: providerBody, EndOfStream: true},
+	}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.LooperUsageSettled {
+		t.Fatal("unreported final usage must remain eligible for panel settlement")
+	}
+	if err := router.handleProcessReceiveError(ctx, io.EOF); err != nil {
+		t.Fatal(err)
+	}
+	if !ctx.LooperUsageSettled || !ctx.StreamingAborted {
+		t.Fatalf("missing-usage EOF settlement = settled %t, aborted %t", ctx.LooperUsageSettled, ctx.StreamingAborted)
+	}
+	record, ok := router.ReplayRecorder.GetRecord(ctx.RouterReplayID)
+	if !ok || record.PromptTokens == nil || *record.PromptTokens != 20 ||
+		record.CompletionTokens == nil || *record.CompletionTokens != 10 {
+		t.Fatalf("panel replay usage after EOF = %v/%v, found %t", record.PromptTokens, record.CompletionTokens, ok)
+	}
+	session, ok := sessiontelemetry.GetRouterSessionSnapshot(routingSessionStateKey(ctx), time.Now())
+	if !ok || session.CumulativePromptTokens != 20 || session.CumulativeCompletionTokens != 10 {
+		t.Fatalf("panel session usage after EOF = %+v, found %t", session, ok)
 	}
 }
 
