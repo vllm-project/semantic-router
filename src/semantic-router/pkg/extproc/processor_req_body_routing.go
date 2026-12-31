@@ -326,9 +326,12 @@ func (r *OpenAIRouter) applyDispatchDecision(
 // wants of it, and notes that for the trace. The first model gets its reasoning here,
 // and so does every other that takes the request over.
 func (r *OpenAIRouter) applyDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
+	if dispatch.decisionName == "" || r.passesReasoningThrough(ctx) {
+		ctx.keptClientEffort = ctx.clientReasoningEffort != "" // Nobody else sets one here.
+	}
 	changed := dispatch.decisionName != "" && r.writeDispatchReasoning(request, dispatch, ctx)
 	// A client's own off counts, whatever a decision chose.
-	ctx.VSRReasoningMode = cmp.Or(r.offOrOn(request, dispatch), ctx.VSRReasoningMode)
+	ctx.VSRReasoningMode = cmp.Or(r.offOrOn(ctx, request, dispatch), ctx.VSRReasoningMode)
 	return changed
 }
 

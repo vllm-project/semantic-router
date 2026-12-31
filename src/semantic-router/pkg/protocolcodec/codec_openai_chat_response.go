@@ -315,7 +315,8 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 
 // splitOutputUsage is an output total with its reasoning and other tokens. Some
 // providers, such as xAI, count what a model thought beside their output, and their
-// total is that of all three. It is output here, as it is with the others. A
+// total is that of all three. It is output here, as it is with the others, and the sum
+// is the provider's own, or nobody would pay for it (authoritativeTerminalTokenCount). A
 // reasoning count that fits neither way is an upstream accounting inconsistency, not
 // a reason to reject the response, so the breakdown stays unknown and only the total
 // is kept. A negative count still fails validation.
@@ -324,8 +325,7 @@ func splitOutputUsage(input, output, reasoning, total int64, otherProvenance llm
 	case reasoning < 0:
 		return authoritative(output), authoritative(reasoning), unknownCount()
 	case reasoning > 0 && total-input-output == reasoning:
-		return llmprotocol.TokenCount{Value: llmprotocol.Int64(output + reasoning), Provenance: llmprotocol.UsageDerived},
-			authoritative(reasoning), authoritative(output)
+		return authoritative(output + reasoning), authoritative(reasoning), authoritative(output)
 	case reasoning > output:
 		return authoritative(output), unknownCount(), unknownCount()
 	}

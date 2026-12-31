@@ -27,7 +27,7 @@ translation:
 | `--device` | `auto` | `auto`，或镜像跑得动的：`cpu`、`--platform amd` 时的 `rocm[:N]`、`--platform nvidia` 时的 `cuda[:N]`，或镜像里装了插件时的插件加速器。 |
 | `--host` | `127.0.0.1` | runtime 端口发布在哪个宿主地址。 |
 | `--port` | `8100` | runtime 发布在哪个宿主端口。 |
-| `--max-num-seqs`、`--max-num-batched-tokens`、`--batch-window-ms`、`--dtype`、`--enable-shared-context` | 已配置的值，或 runtime 默认值 | 默认部署的[引擎参数](../deploy/engine-args.md)，与副本数和放置位置无关。 |
+| `--max-num-seqs`、`--max-num-batched-tokens`、`--batch-window-ms`、`--dtype`、`--enable-shared-context`、`--batch-invariant` | 已配置的值，或 runtime 默认值 | 默认部署的[引擎参数](../deploy/engine-args.md)，与副本数和放置位置无关。 |
 | `--image` | 平台对应的镜像 | 换一个镜像，比如装了插件的。 |
 | `--image-pull-policy` | `always` | `always`、`ifnotpresent` 或 `never`。 |
 | `--container-runtime` | 自动探测 | `docker` 或 `podman`。 |
