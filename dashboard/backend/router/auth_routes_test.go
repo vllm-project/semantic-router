@@ -3,6 +3,7 @@ package router
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -76,14 +77,18 @@ func TestUnavailableAnswersCarryJSONContentType(t *testing.T) {
 
 	mux := http.NewServeMux()
 	registerAuthUnavailableRoutes(mux)
-	registerStaticProxyRoute(mux, "/public/", nil, "Grafana is not configured")
+	registerStaticProxyRoute(mux, "/public/", nil, `Grafana "x" is not configured`)
+	registerStaticProxyRoute(mux, "/avatar/", nil, "Grafana is not configured")
 
 	for _, tc := range []struct {
 		path string
 		want int
+		body string
 	}{
-		{"/api/auth/me", http.StatusServiceUnavailable},
-		{"/public/x.js", http.StatusBadGateway},
+		{"/api/auth/me", http.StatusServiceUnavailable, authUnavailableResponse},
+		{"/api/auth/signup/x", http.StatusServiceUnavailable, authUnavailableResponse},
+		{"/public/x.js", http.StatusBadGateway, `{"error":"Service not available","message":"Grafana \"x\" is not configured"}`},
+		{"/avatar/x.png", http.StatusBadGateway, `{"error":"Service not available","message":"Grafana is not configured"}`},
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
@@ -92,6 +97,9 @@ func TestUnavailableAnswersCarryJSONContentType(t *testing.T) {
 		}
 		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 			t.Fatalf("%s: Content-Type = %q, want application/json", tc.path, ct)
+		}
+		if got := strings.TrimSpace(rec.Body.String()); got != tc.body {
+			t.Fatalf("%s: body = %q, want %q", tc.path, got, tc.body)
 		}
 	}
 }

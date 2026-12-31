@@ -1,6 +1,7 @@
 package router
 
 import (
+	"encoding/json"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -305,7 +306,8 @@ func registerStaticProxyRoute(
 			return
 		}
 		if staticProxy == nil {
-			writeJSONErrorBody(w, `{"error":"Service not available","message":"`+message+`"}`, http.StatusBadGateway)
+			body, _ := json.Marshal(map[string]string{"error": "Service not available", "message": message})
+			handlers.WriteJSONErrorBody(w, string(body), http.StatusBadGateway)
 			return
 		}
 		staticProxy.ServeHTTP(w, r)

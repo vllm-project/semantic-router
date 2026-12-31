@@ -85,6 +85,9 @@ func TestStaticFileServerReservedRouteAnswersAsJSON(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Fatalf("Content-Type = %q, want application/json", ct)
 	}
+	if !strings.HasPrefix(rec.Body.String(), `{"error":`) {
+		t.Fatalf("body = %q, want JSON error", rec.Body.String())
+	}
 }
 
 func TestStatusHandlerMethodNotAllowedAnswersAsJSON(t *testing.T) {
@@ -95,5 +98,8 @@ func TestStatusHandlerMethodNotAllowedAnswersAsJSON(t *testing.T) {
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Fatalf("Content-Type = %q, want application/json", ct)
+	}
+	if !strings.HasPrefix(rec.Body.String(), `{"error":`) {
+		t.Fatalf("body = %q, want JSON error", rec.Body.String())
 	}
 }

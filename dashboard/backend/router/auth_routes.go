@@ -7,6 +7,7 @@ import (
 
 	auth "github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/config"
+	"github.com/vllm-project/semantic-router/dashboard/backend/handlers"
 	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
 )
 
@@ -96,12 +97,12 @@ func registerAuthUnavailableRoutes(mux routeRegistrar) {
 	for _, spec := range dashboardAuthRouteSpecs {
 		if spec.method == "*" {
 			registerRouteFunc(mux, authRoutePolicy(spec), func(w http.ResponseWriter, r *http.Request) {
-				writeJSONErrorBody(w, authUnavailableResponse, http.StatusServiceUnavailable)
+				handlers.WriteJSONErrorBody(w, authUnavailableResponse, http.StatusServiceUnavailable)
 			})
 			continue
 		}
 		registerAuthMethodRoute(mux, spec, func(w http.ResponseWriter, r *http.Request) {
-			writeJSONErrorBody(w, authUnavailableResponse, http.StatusServiceUnavailable)
+			handlers.WriteJSONErrorBody(w, authUnavailableResponse, http.StatusServiceUnavailable)
 		})
 	}
 }
@@ -159,12 +160,4 @@ func wrapWithAuth(mux routeRegistrar, authSvc *auth.Service, resolver ...auth.Ro
 	log.Printf("WARNING: auth service unavailable; authenticated routes are failing closed (503). Check AuthDBPath/JWT configuration.")
 	wrappedMux.Handle("/", withSRBenchResponsePolicy(auth.ServiceUnavailableGuard(resolver...)(mux)))
 	return wrappedMux
-}
-
-// writeJSONErrorBody writes a preformatted JSON error body with a JSON
-// Content-Type; http.Error would relabel it as text/plain.
-func writeJSONErrorBody(w http.ResponseWriter, body string, status int) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(body + "\n"))
 }
