@@ -50,13 +50,7 @@
             }
           ],
           "model": "routed-model"
-        },
-        "diagnostics": [
-          {
-            "field": "client_metadata",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -431,13 +425,7 @@
             }
           ],
           "model": "routed-model"
-        },
-        "diagnostics": [
-          {
-            "field": "service_tier",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {

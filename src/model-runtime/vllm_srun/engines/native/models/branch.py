@@ -39,6 +39,7 @@ import numpy.typing as npt
 import torch
 import torch.nn.functional as F
 
+from ....accel.kernels import gated_delta_heads
 from ..quantized import project
 from .recurrence import Memory, Record
 from .tree import varlen
@@ -1307,13 +1308,15 @@ def branch_gated_delta(
             activation=m.activation,
         ),
     )
+    kernel = delta_kernel(kernels, branches)
     return _delta_output(
         m,
         mixed,
         z,
         b,
         a,
-        lambda *inputs: branch_rule(delta_kernel(kernels, branches), branches, *inputs),
+        kernel,
+        lambda *inputs: branch_rule(kernel, branches, *inputs),
     )
 
 
@@ -1356,15 +1359,15 @@ def question_gated_delta(
         m.conv1d.bias,
         activation=m.activation,
     ).transpose(1, 2)
+    kernel = delta_kernel(kernels, branches)
     return _delta_output(
         m,
         branches.questions_ungapped(convolved, window),
         z,
         b,
         a,
-        partial(
-            question_rule, delta_kernel(kernels, branches), branches, memory=memory
-        ),
+        kernel,
+        partial(question_rule, kernel, branches, memory=memory),
     )
 
 
@@ -1374,6 +1377,7 @@ def _delta_output(
     z: torch.Tensor,
     b: torch.Tensor,
     a: torch.Tensor,
+    kernel: Callable[..., tuple[torch.Tensor, torch.Tensor | None]],
     rule: Callable[..., torch.Tensor],
 ) -> torch.Tensor:
     """The gated-delta layer from its convolved projections on, eager ops."""
@@ -1384,9 +1388,7 @@ def _delta_output(
     value = value.reshape(1, length, -1, m.head_v_dim)
     beta = b.sigmoid()
     g = -m.A_log.float().exp() * F.softplus(a.float() + m.dt_bias)
-    if m.num_v_heads // m.num_k_heads > 1:
-        query = query.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
-        key = key.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
+    query, key = gated_delta_heads(kernel, query, key, value)
     core = rule(query.contiguous(), key.contiguous(), value.contiguous(), g, beta)
     core = m.norm(core.reshape(-1, m.head_v_dim), z.reshape(-1, m.head_v_dim))
     out: torch.Tensor = m.out_proj(core.reshape(1, length, -1))

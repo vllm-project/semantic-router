@@ -86,7 +86,7 @@ func DecompileRouting(cfg *config.RouterConfig) (string, error) {
 // DecompileRoutingToAST converts runtime config to a routing-only AST.
 func DecompileRoutingToAST(cfg *config.RouterConfig) *Program {
 	d := &decompiler{cfg: cfg}
-	prog := &Program{Strategy: string(cfg.Strategy), ModelBindings: cloneModelBindings(cfg.RecipeBindings()), RecipePlugins: cfg.Plugins, CandidateRequirements: cfg.CandidateRequirements.Clone()}
+	prog := &Program{SessionNamespace: string(cfg.SessionNamespace), Strategy: string(cfg.Strategy), ModelBindings: cloneModelBindings(cfg.RecipeBindings()), RecipePlugins: cfg.Plugins, CandidateRequirements: cfg.CandidateRequirements.Clone()}
 	d.appendSignalsToProgram(prog)
 	d.appendModelsToProgram(prog)
 	d.appendRoutesToProgram(prog)
@@ -97,7 +97,7 @@ func (d *decompiler) decompileRoutingStrategy() {
 	// A recipe view's ModelBindings carry the global bindings as well; those
 	// stay in global.model_catalog.bindings.
 	bindings := d.cfg.RecipeBindings()
-	if d.cfg.Strategy == "" && len(bindings) == 0 && d.cfg.CandidateRequirements == nil && len(d.cfg.Plugins) == 0 {
+	if d.cfg.Strategy == "" && len(bindings) == 0 && d.cfg.CandidateRequirements == nil && len(d.cfg.Plugins) == 0 && d.cfg.SessionNamespace == "" {
 		return
 	}
 	d.writeSection("ROUTING PROFILE")

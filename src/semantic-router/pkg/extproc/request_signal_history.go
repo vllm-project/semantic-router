@@ -19,9 +19,7 @@ type signalConversationHistory struct {
 	lastUserHasText          bool
 	metadata                 map[string]string
 	contextTokenFloor        int
-	contextTextBytes         int
 	contextEquivalentBytes   int
-	contextHasNonText        bool
 	contextReserveTokens     int
 
 	// Conversation-shape facts for the conversation signal family.
@@ -72,9 +70,7 @@ func signalConversationHistoryFromSnapshot(result *requestSignalSnapshot) signal
 		lastUserHasText:           result.LastUserHasText,
 		metadata:                  cloneRoutingMetadata(result.Metadata),
 		contextTokenFloor:         result.ContextTokenFloor,
-		contextTextBytes:          result.ContextTextBytes,
 		contextEquivalentBytes:    result.ContextEquivalentBytes,
-		contextHasNonText:         result.ContextHasNonText,
 		contextReserveTokens:      result.ContextReserveTokens,
 		hasDeveloperMessage:       result.HasDeveloperMessage,
 		userMessageCount:          result.UserMessageCount,
