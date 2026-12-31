@@ -43,6 +43,8 @@ func TestKeywordClassifierLiteralBoundariesCombiningMarks(t *testing.T) {
 		{"मत", "इसकी कीमत क्या है", false},
 		{"cafe", "a cafe\u0301 nearby", false},
 		{"cafe\u0301", "a cafe\u0301 nearby", true},
+		{"بدا", "بدا\u0654 العمل", false},
+		{"بدا\u0654", "بدا\u0654 العمل", true},
 		{"कम", "यह कम है", true},
 		{"कमी", "पानी की कमी है", true},
 		{"कीमत", "इसकी कीमत क्या है", true},

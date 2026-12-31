@@ -55,10 +55,12 @@ func runeAfterIgnorableMarks(text string, pos int) rune {
 }
 
 // isIgnorableMark reports marks that only change how the character before them
-// is shown or read aloud: variation selectors, and Arabic harakat, which are
-// usually left out of writing, so "شكراً" is the word "شكرا".
+// is shown or read aloud: variation selectors, and Arabic harakat (U+064B to
+// U+0652), which are usually left out of writing, so "شكراً" is the word "شكرا".
+// Maddah and hamza (U+0653 to U+0655) change the letter: a decomposed "بدأ" is
+// not the word "بدا".
 func isIgnorableMark(r rune) bool {
-	return unicode.Is(unicode.Variation_Selector, r) || (r >= '\u064B' && r <= '\u065F') || r == '\u0670'
+	return unicode.Is(unicode.Variation_Selector, r) || (r >= '\u064B' && r <= '\u0652') || r == '\u0670'
 }
 
 // Khmer coeng and Myanmar virama are stored before the consonant they stack
