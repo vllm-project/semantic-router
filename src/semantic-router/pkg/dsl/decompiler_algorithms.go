@@ -170,6 +170,9 @@ func workflowRolesValue(roles []config.WorkflowRoleConfig) ArrayValue {
 			fields["models"] = stringsToArray(role.Models)
 		}
 		setStringValue(fields, "prompt", role.Prompt)
+		if len(role.AccessList) > 0 {
+			fields["access_list"] = stringsToArray(role.AccessList)
+		}
 		items = append(items, ObjectValue{Fields: fields})
 	}
 	return ArrayValue{Items: items}
