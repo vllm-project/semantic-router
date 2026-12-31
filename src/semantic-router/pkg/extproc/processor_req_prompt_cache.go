@@ -155,6 +155,13 @@ func (r *OpenAIRouter) automaticPromptCache(model string, format llmprotocol.Wir
 	return &settings
 }
 
+// keepPromptCached is the last step before a request the Router sends model is
+// encoded in format: what has the provider read most of it from its cache.
+func (r *OpenAIRouter) keepPromptCached(request *llmprotocol.Request, ctx *RequestContext, format llmprotocol.WireFormat, model string) {
+	r.placeEffort(request, ctx, format, model)
+	r.applyAutomaticPromptCache(request, ctx, format, model)
+}
+
 // applyAutomaticPromptCache places prompt-cache breakpoints in a request the
 // Router sends model in format, when the model asks for them and the client
 // sent none. It runs on the request as the backend receives it, after every

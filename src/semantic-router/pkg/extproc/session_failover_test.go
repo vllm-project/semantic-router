@@ -199,6 +199,34 @@ func TestAServerErrorKeepsTheSessionOffItsPublisherOnly(t *testing.T) {
 	}
 }
 
+// Of the models a failover asks next, one whose window holds the client's whole
+// output limit comes before one that has to lower it. Another vendor's models
+// still come before the failed one's.
+func TestAFailoverPrefersAModelThatHoldsTheLimit(t *testing.T) {
+	router := failoverRouter(t, true)
+	withPublishers(router)
+	ctx := failoverContext(router, t.Name())
+	for model, window := range map[string]int{"sonnet": 1_000_000, "opus": 40_000, "haiku": 200_000, "gemini": 40_000, "gpt": 400_000} {
+		params := router.Config.ModelConfig[model]
+		params.ContextWindowSize = window
+		router.Config.ModelConfig[model] = params
+	}
+	record := &fallback.ExecutionRecord{Attempts: []fallback.AttemptOutcome{
+		{Model: "sonnet", Backend: "gateway-anthropic", Publisher: "Anthropic", StatusCode: http.StatusInternalServerError, Retryable: true},
+	}}
+	for limit, want := range map[int64][]string{
+		8_000:  {"gemini", "gpt", "sonnet", "opus", "haiku"},
+		64_000: {"gpt", "gemini", "sonnet", "haiku", "opus"},
+	} {
+		ctx.SemanticRequest.Sampling.MaxOutputTokens = &limit
+		var order []string
+		for _, index := range router.failoverOrder(ctx, record) {
+			order = append(order, ctx.VSREligibleModelRefs[index].Model)
+		}
+		require.Equal(t, want, order, "limit %d", limit)
+	}
+}
+
 // A model whose card names no publisher counts its primary backend.
 func TestAModelWithoutAPublisherCountsItsBackend(t *testing.T) {
 	router := failoverRouter(t, true)

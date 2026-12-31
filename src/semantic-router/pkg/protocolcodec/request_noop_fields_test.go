@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -51,15 +52,19 @@ func TestNoOpRequestValuesAreDropped(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var dropped []string
+			// Only the identifier is something the provider would have used.
+			var reported, lost []string
 			for _, diagnostic := range diagnostics {
 				if diagnostic.Action != llmprotocol.DiagnosticDropped || diagnostic.Source != test.format || diagnostic.Reason == "" {
 					t.Fatalf("diagnostic = %+v", diagnostic)
 				}
-				dropped = append(dropped, diagnostic.Field)
+				reported = append(reported, diagnostic.Field)
 			}
-			if !reflect.DeepEqual(dropped, test.dropped) {
-				t.Fatalf("dropped %v, want %v", dropped, test.dropped)
+			if slices.Contains(test.dropped, "safety_identifier") {
+				lost = []string{"safety_identifier"}
+			}
+			if !reflect.DeepEqual(reported, lost) {
+				t.Fatalf("reported %v, want %v", reported, lost)
 			}
 			encoded, err := engine.EncodeRequest(test.format, request, envelope)
 			if err != nil {

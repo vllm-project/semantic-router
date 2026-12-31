@@ -42,26 +42,33 @@ func resetReasoningSignersForTesting() {
 }
 
 // reasoningSignature is the opaque part of a signed block of reasoning: a
-// thinking block's signature, a redacted block's data, or a typed detail's
-// signature or encrypted data. It is "" for unsigned reasoning and any other
-// content, and for OpenAI's encrypted reasoning: a Responses backend leaves out
-// what its model can't use, keeps what another model of the family wrote, and
-// refuses an item whose reasoning is missing.
+// thinking block's signature, sealed for a Chat client or not, a redacted
+// block's data, or a typed detail's signature or encrypted data. It is "" for
+// unsigned reasoning and any other content, and for OpenAI's encrypted
+// reasoning, sealed or not: a Responses backend leaves out what its model can't
+// use, keeps what another model of the family wrote, and refuses an item whose
+// reasoning is missing.
 // https://developers.openai.com/api/docs/guides/reasoning#reasoning-item-removal-across-requests
 func reasoningSignature(content llmprotocol.Content) string {
-	if content.Kind != llmprotocol.ContentReasoning {
+	if content.Kind != llmprotocol.ContentReasoning || isSealed(content.Signature) {
 		return ""
 	}
 	if content.Signature != "" {
 		return content.Signature
 	}
-	if detail := content.ReasoningDetail; detail != nil && !llmprotocol.IsResponsesReasoning(detail) {
-		if detail.Signature.Value != "" {
-			return detail.Signature.Value
+	detail := content.ReasoningDetail
+	switch {
+	case isSealedDetail(content):
+		if thought, _ := openThought(detail.Data.Value, ""); thought != nil {
+			return thought.Signature
 		}
-		return detail.Data.Value
+		return ""
+	case detail == nil || llmprotocol.IsResponsesReasoning(detail):
+		return ""
+	case detail.Signature.Value != "":
+		return detail.Signature.Value
 	}
-	return ""
+	return detail.Data.Value
 }
 
 func reasoningSignatureKey(signature string) string {
@@ -114,16 +121,19 @@ func unsignedPartID(ctx *RequestContext, content llmprotocol.Content) string {
 // recordReasoningSigners remembers model as the signer of the signed reasoning
 // in a reply the session's client receives, and which block of its own came
 // before each. A reply that ends without a signature is remembered by its last
-// part.
+// part, and the items of a conversation that the provider keeps by their ids.
 func (r *OpenAIRouter) recordReasoningSigners(ctx *RequestContext, response *llmprotocol.Response, model string) {
 	record, ok := r.reasoningRecordFor(ctx, model)
 	if !ok || response == nil {
 		return
 	}
-	inView := record.lastInView(ctx)
+	inView, ids := record.lastInView(ctx), r.recordsItemIDs(ctx)
 	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
 		before, end := inView, ""
 		for _, item := range items {
+			if ids && item.ID != "" {
+				record.put(itemIDKey(item.ID), "")
+			}
 			for _, content := range item.Content {
 				signature := reasoningSignature(content)
 				if signature == "" {

@@ -178,7 +178,7 @@ func requireHoldsOfRecordings(t *testing.T, after func(t *testing.T, router *Ope
 			format := recordedWireFormats[recording.endpoint()]
 			for index, call := range recording.Requests {
 				ctx := call.context(t, format)
-				_, _, _, _, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(ctx.SemanticRequest), ctx)
+				_, _, _, _, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 				require.NoError(t, err)
 				require.NoError(t, commitAgenticSessionDecision(ctx))
 				after(t, router, ctx)
