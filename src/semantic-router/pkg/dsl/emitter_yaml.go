@@ -290,7 +290,7 @@ func EmitHelm(cfg *config.RouterConfig) ([]byte, error) {
 // declarations', and emits a complete canonical config YAML.
 func MergeRoutingIntoBase(cfg *config.RouterConfig, baseYAML []byte) ([]byte, error) {
 	var base map[string]interface{}
-	if err := yaml.Unmarshal(baseYAML, &base); err != nil {
+	if err := unmarshalYAMLPreservingDateScalars(baseYAML, &base); err != nil {
 		return nil, fmt.Errorf("failed to parse base YAML: %w", err)
 	}
 
@@ -379,5 +379,29 @@ func pruneZeroValues(m map[string]interface{}) {
 				delete(m, k)
 			}
 		}
+	}
+}
+
+func unmarshalYAMLPreservingDateScalars(data []byte, out interface{}) error {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return err
+	}
+	if root.Kind == 0 {
+		return nil
+	}
+	preserveTimestampScalarsAsStrings(&root)
+	return root.Decode(out)
+}
+
+func preserveTimestampScalarsAsStrings(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!timestamp" {
+		node.Tag = "!!str"
+	}
+	for _, child := range node.Content {
+		preserveTimestampScalarsAsStrings(child)
 	}
 }

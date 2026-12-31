@@ -73,7 +73,7 @@ func redactNormalizedConfigYAML(
 	normalized []byte,
 ) ([]byte, error) {
 	var value interface{}
-	if err := yaml.Unmarshal(normalized, &value); err != nil {
+	if err := unmarshalYAMLPreservingDateScalars(normalized, &value); err != nil {
 		return nil, fmt.Errorf("failed to decode normalized config: %w", err)
 	}
 	// Validation accepts caller-controlled api_key_env names. Never return

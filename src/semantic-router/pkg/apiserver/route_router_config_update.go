@@ -500,9 +500,33 @@ func readConfigDocument(path string) (map[string]any, []byte, error) {
 	return doc, data, nil
 }
 
+func unmarshalYAMLPreservingDateScalars(data []byte, out any) error {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return err
+	}
+	if root.Kind == 0 {
+		return nil
+	}
+	preserveTimestampScalarsAsStrings(&root)
+	return root.Decode(out)
+}
+
+func preserveTimestampScalarsAsStrings(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!timestamp" {
+		node.Tag = "!!str"
+	}
+	for _, child := range node.Content {
+		preserveTimestampScalarsAsStrings(child)
+	}
+}
+
 func decodeYAMLDocument(data []byte) (map[string]any, error) {
 	var doc map[string]any
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	if err := unmarshalYAMLPreservingDateScalars(data, &doc); err != nil {
 		return nil, fmt.Errorf("failed to decode YAML document: %w", err)
 	}
 	if doc == nil {
