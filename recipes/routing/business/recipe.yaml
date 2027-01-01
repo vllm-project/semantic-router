@@ -154,6 +154,14 @@ recipe:
         conditions:
           - type: user_feedback
             name: feedback-wrong-answer
+          - operator: OR
+            conditions:
+              - type: systemone
+                name: feedback
+                label: negative-explicit
+              - type: systemone
+                name: feedback
+                label: negative-implicit
           - type: turn_relation
             name: relation-continue-reask-shift-return
       retention:

@@ -613,7 +613,10 @@ instruction:
 
 Leave `history_turns` out of `user_feedbacks` rules: beside an earlier
 complaint, "looks good" can read as another one. They share a second state in
-the same call.
+the same call. Without the earlier message, some models read a new task as a
+complaint, so in the routing recipes `escalate` also needs the question in
+`config/fragments/signal/systemone/feedback.yaml` to read the instruction as
+`negative-explicit` or `negative-implicit`. The example leaves that check out.
 
 ```yaml
 recipes:

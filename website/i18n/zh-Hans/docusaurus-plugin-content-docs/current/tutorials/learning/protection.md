@@ -230,7 +230,7 @@ global:
 - 在后续请求所匹配的决策上设置 [`retention.move`](../decision/retention#move-along-a-ladder)，会在任一范围下从对话持有的那一级（某个推理强度下的模型）出发路由：续接（“continue”、“looks good”）或澄清用 `keep`；用户否定回答（“that's wrong”、“think harder”）时用 `up`，它先提高被保持模型的推理强度，再更换模型；用户想换一种做法时用 `next_model`；用户明确要求更快或更浅（“quicker”、“just the answer”、“skip the explanation”）时用 `down`，它先降低推理强度，再更换模型。对回答长度或格式的限制（“at most 120 words”、Slack 版本、要点列表）属于续接，不是向下移动。新任务则重新选择它所匹配的决策，使用该决策的推理强度。
 - 在判断指令的 `systemone` 和 `turn_relation` 规则上设置 [`input.history_turns: 1` 和 `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)，让它们以纯文本读取上一条指令、较短的上一条回答和当前指令，纯文本决策部署也能接受这种输入。读取相同输入的规则共享这段文本：在该阶段的一次调用中只有一个状态。`config/fragments/signal/systemone/pace.yaml` 中的节奏问题就在这次调用中提问，不单独发起调用：指令是明确要求更快或更浅（`faster`）、要求更仔细的推理（`deeper`），还是两者都不是（`normal`）。对回答长度或格式的限制，例如字数、更短的回答、Slack 版本或要点列表，属于 `normal`；每个选项都会向决策模型引用其提示语和反例。
 
-`user_feedbacks` 规则不要设置 `history_turns`：与之前的抱怨放在一起时，“looks good” 可能被读成又一次抱怨。这些规则共享同一次调用中的第二个状态。
+`user_feedbacks` 规则不要设置 `history_turns`：与之前的抱怨放在一起时，“looks good” 可能被读成又一次抱怨。这些规则共享同一次调用中的第二个状态。没有之前的消息，有些模型会把新任务读成抱怨，所以在路由配方中，`escalate` 还要求 `config/fragments/signal/systemone/feedback.yaml` 中的问题把指令读作 `negative-explicit` 或 `negative-implicit`。下面的示例省略了这项检查。
 
 ```yaml
 recipes:

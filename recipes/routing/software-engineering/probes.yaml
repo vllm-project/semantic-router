@@ -29,8 +29,8 @@ coverage:
     multi_turn: 100.0
     tools: 100.0
   min_tag_counts:
-    language: 28
-    multi_turn: 28
+    language: 29
+    multi_turn: 29
     tools: 2
 fixtures:
   images:
@@ -131,6 +131,8 @@ decisions:
       - feedback-wrong-answer
       turn_relation:
       - relation-continue-reask-shift-return
+      systemone:
+      - feedback:negative-implicit
     messages:
     - role: user
       content: 'That''s wrong: when the timeout fires, the worker leaks its connection. Fix it.'
@@ -606,6 +608,20 @@ decisions:
       content: No, that's not what I asked. I wanted a table-driven test.
     - role: assistant
       content: Fixed. It compiles and passes now.
+    - role: user
+      content: Write a benchmark for the parser.
+    tags:
+    - language:en
+    - multi_turn
+  - id: implement_after_task
+    expected_signals:
+      systemone:
+      - feedback:neutral
+    messages:
+    - role: user
+      content: Implement the timeout in runner.py.
+    - role: assistant
+      content: Done. The change is in place and the tests pass.
     - role: user
       content: Write a benchmark for the parser.
     tags:

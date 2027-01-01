@@ -3,6 +3,7 @@
 ## 1.0.2 - 2027-01-01
 
 - The feedback rules no longer read the previous instruction, so an earlier complaint can't count again.
+- `escalate` also needs the recipe's feedback question to read the turn as negative, explicitly or implicitly.
 - `another-approach` also matches a message that opens by asking for one, such as "Try another approach".
 
 ## 1.0.1 - 2026-12-28

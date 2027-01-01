@@ -214,7 +214,7 @@ RECIPE business (description = "Cost first: closes, contracts and policies are r
 
   ROUTE escalate (description = "The last answer was wrong: one step up, the effort first", on_unknown = "no_match") {
     PRIORITY 290
-    WHEN user_feedback("feedback-wrong-answer") AND turn_relation("relation-continue-reask-shift-return")
+    WHEN user_feedback("feedback-wrong-answer") AND (systemone("feedback", label: "negative-explicit") OR systemone("feedback", label: "negative-implicit")) AND turn_relation("relation-continue-reask-shift-return")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
           "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
