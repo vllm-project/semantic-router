@@ -101,7 +101,20 @@ def _connect(
     change = he.change(
         spec, env, he.text(spec, values, api_key_env if from_env else None)
     )
-    if not base._run(harness, [change], home, "", doc, dry_run, yes, notes, (), model):
+    if not base._run(
+        harness,
+        [change],
+        home,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
+    ):
         if check:
             _check(spec, model, env, loaded, secrets, written=False)
         return
@@ -110,7 +123,6 @@ def _connect(
             f"The file reads the key from ${api_key_env} when it is loaded, so set"
             " it first."
         )
-    base._probe_or_say_why(gateway, harness, model, token, doc)
     if check:
         _check(spec, model, env, loaded, secrets)
     path = shlex.quote(str(change.path))

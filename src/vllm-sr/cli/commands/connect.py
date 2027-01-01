@@ -396,6 +396,8 @@ def claude_code(
         plan,
         model,
         [shlex.join(argv) for _, _, argv in steps],
+        gateway=gateway,
+        token=key or token,
     ):
         if check:
             text = _checked_claude_settings("", values, env)
@@ -453,7 +455,6 @@ def claude_code(
             " (1,000,000 tokens in 2.1.323) and says so at start; --context-window sets"
             " the real window."
         )
-    _probe_or_say_why(gateway, "claude-code", model, key or token, doc)
     if check:
         # the settings connect wrote, with the check's own mark beside them
         text = _checked_claude_settings(path.read_text(encoding="utf-8"), {}, env)
@@ -704,7 +705,20 @@ def codex(
     secrets = [token] if from_env else [key] if key else []
     # only the catalog sends reviews to the review entrypoint
     reviewer = review_model if catalog else None
-    if not _run("codex", changes, home, "", doc, dry_run, yes, notes, plan, model):
+    if not _run(
+        "codex",
+        changes,
+        home,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        plan,
+        model,
+        gateway=gateway,
+        token=key or token,
+    ):
         if check:
             overrides = hc.codex_launch_args(
                 gateway,
@@ -763,7 +777,6 @@ def codex(
             f"Codex budgets {model} with a window of its own; --context-window gives"
             " it the gateway's."
         )
-    _probe_or_say_why(gateway, "codex", model, key or token, doc)
     selected = [] if app else ["--profile", profile]
     if check:
         _check(
@@ -1133,8 +1146,12 @@ def _run(
     plan=(),
     model=None,
     delegation=(),
+    *,
+    gateway,
+    token,
 ):
-    """Show the changes, check the Router configuration, and write; False on a dry run."""
+    """Show the changes, check the Router configuration and the gateway, and write;
+    False on a dry run, which asks the gateway nothing."""
     heading(f"vllm-sr connect {harness}")
     # what the diffs are worked out from: a file that holds anything else by the
     # time it is written is refused, not merged
@@ -1170,6 +1187,7 @@ def _run(
     if dry_run:
         echo("Dry run: nothing was written.")
         return False
+    _probe_or_say_why(gateway, harness, model, token, doc)
     if all(change.old_text() == change.new_text() for change in changes):
         success("Nothing to change: the files already hold these settings.")
         return True
@@ -1439,7 +1457,7 @@ def _launch(
             raise click.exceptions.Exit(0)
         if settings is not None:
             hc.write_private(path, json.dumps(settings, indent=2))
-        _probe_or_say_why(gateway, harness, model, token, doc, written=False)
+        _probe_or_say_why(gateway, harness, model, token, doc, starting=True)
         env = dict(os.environ) if env is None else env
         if session_id:
             env = {**env, hs.SESSION_ENV: session_id}
@@ -1493,7 +1511,7 @@ def _launch_with(
         if dry_run:
             echo("Dry run: nothing was started.")
             raise click.exceptions.Exit(0)
-        _probe_or_say_why(gateway, harness, model, token, doc, written=False)
+        _probe_or_say_why(gateway, harness, model, token, doc, starting=True)
         session_id = overlay.get(hs.SESSION_ENV) or hs.session_id()
         env = {**os.environ, **overlay, hs.SESSION_ENV: session_id}
         where = hs.Workspace(Path.cwd())
@@ -2066,31 +2084,26 @@ def _caller_login(harness: str, doc: dict | None, model: str, **called) -> bool:
     return login
 
 
-def _probe_or_say_why(gateway, harness, model, token, doc, written=True) -> None:
+def _probe_or_say_why(gateway, harness, model, token, doc, starting=False) -> None:
     if rc.caller_provider(doc, model) is not None:
         echo(
             f"Not probed: the gateway answers only on the login {_title(harness)}"
             " itself sends, which this command does not hold."
         )
         return
-    _probe(gateway, harness, model, token, written)
+    _probe(gateway, harness, model, token, starting)
 
 
 def _probe(
-    gateway: str, harness: str, model: str, token: str, written: bool = True
+    gateway: str, harness: str, model: str, token: str, starting: bool = False
 ) -> None:
     """A basic reply, then a streamed tool loop, each on its own line."""
     for result in rc.probe_gateway(gateway, harness, model, token):
         if not result.ok:
             raise click.ClickException(
                 f"{result.name}: failed. {result.detail}\n"
-                + (
-                    "The changes above stay written: fix what failed and run this"
-                    " command again, or take them back with --undo."
-                    if written
-                    else f"{harness} was not started: fix what failed and run this"
-                    " command again."
-                )
+                + (f"{harness} was not started" if starting else "Nothing was written")
+                + ": fix what failed and run this command again."
             )
         report = success if result.tested else warning
         report(
