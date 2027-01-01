@@ -36,7 +36,7 @@ from ..config import DEFAULT_MAX_NUM_BATCHED_TOKENS, DEFAULT_MAX_NUM_SEQS
 from ..errors import RuntimeServiceError
 from ..plugins.base import Batch, Job, LoadedModel, WorkItem
 from ..plugins.execution import BatchPolicy
-from .planner import cost, exact_split, length_class, padded
+from .planner import cost, exact_split, length_class, padded, validate_split
 
 if TYPE_CHECKING:
     from ..config import EngineArgs
@@ -74,7 +74,7 @@ def reference(
     physical batches set (``LoadedModel.exact_batches``).
     """
     return [
-        Batch(parts=[(job, list(indices))])
+        Batch(parts=[(job, indices)])
         for job in jobs
         for indices in exact_split(model, job.items, token_budget)
     ]
@@ -492,10 +492,14 @@ class Batcher:
                 whole = list(range(len(job.items)))
                 trees.append(Batch(parts=[(job, whole)], shared_prefix=prefix))
                 continue
-            trees += [
-                Batch(parts=[(job, indices)], shared_prefix=prefix, tokens=tokens)
-                for indices, tokens in split
-            ]
+            parts = [(list(indices), tokens) for indices, tokens in split]
+            validate_split((indices for indices, _ in parts), len(job.items))
+            for indices, tokens in parts:
+                if type(tokens) is not int or tokens < 0:
+                    raise ValueError("custom split contains an invalid token count")
+                trees.append(
+                    Batch(parts=[(job, indices)], shared_prefix=prefix, tokens=tokens)
+                )
         if len(trees) > 1 and model is not None and model.merges_shared_batches:
             trees = shared_batches(
                 trees,

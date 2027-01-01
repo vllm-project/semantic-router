@@ -42,6 +42,16 @@ def execute_steps(
     runner may compute a value once and explicitly return it for several
     slots. None is a legitimate result, so track completion separately.
     """
+    return execute_ordered(count, steps, lambda step: run(step.payload))
+
+
+def execute_ordered(
+    count: int,
+    steps: Generator[Step[Payload], Feedback, None],
+    dispatch: Callable[[Step[Payload]], StepResult[Result, Feedback]],
+    confirm: Callable[[], None] | None = None,
+) -> list[Result]:
+    """Confirm a staged step only after validating the returned slot order."""
     results: dict[int, Result] = {}
     previous: Feedback | None = None
     try:
@@ -55,11 +65,13 @@ def execute_steps(
                 for slot in step.slots
             ) or len(set(step.slots)) != len(step.slots):
                 raise ValueError("invalid or repeated output slot in execution plan")
-            reply = run(step.payload)
+            reply = dispatch(step)
             rows = tuple(reply.rows)
             slots = tuple(slot for slot, _ in rows)
             if slots != step.slots or any(type(slot) is not int for slot in slots):
                 raise ValueError("runner output slots do not match the execution plan")
+            if confirm is not None:
+                confirm()
             results.update(rows)
             previous = reply.feedback
     except BaseException as failure:
