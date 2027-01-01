@@ -50,8 +50,8 @@ _STATED_ANSWER_PATTERNS = tuple(
     for pattern in (
         # "Answer: B", "the final answer is (B)", "the best option is B".
         # "the answer is option B". Without "is" or ":", "option A" only mentions
-        # an option.
-        r"(?i:\banswer\b(?:\s+is\b)?|\b(?:choice|option)\s+is\b|\bcorrect\s*:)"
+        # an option; "correct: option B" counts only as a label opening a line.
+        r"(?i:\banswer\b(?:\s+is\b)?|\b(?:choice|option)\s+is\b|\bcorrect\s*:|^[^\w\n]*correct(?=\s*:))"
         r"(?i:(?:(?<=\bis)|\s*\**:)[\s:*-]*\boption\b(?![\s:*-]*I\s+[a-z]))?[\s:*-]*"
         + _LETTER,
         # "I choose (C)", "I would go with B", "I pick option B"

@@ -50,6 +50,12 @@ from bench.reasoning.router_reason_bench_multi_dataset import (
         ("The answer is option B.", "B"),
         ("The answer is **Option B**.", "B"),
         ("**Answer:** option b", "B"),
+        # The colon after "correct" still leads to "option"
+        ("Correct: option B", "B"),
+        ("**Correct:** option B", "B"),
+        ("Correct: B", "B"),
+        # Mid-sentence "correct:" does not select the option that follows
+        ("C is correct.\n\nWhy the others are not correct:\n- Option A fails.", "C"),
         # Without "is" or ":" it only mentions an option
         ("The answer option A is incorrect. The answer is C.", "C"),
         # "I" after "option" can be the pronoun
