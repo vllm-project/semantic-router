@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -173,6 +173,34 @@ def recorded_at(goldens: list[dict[str, Any]], dtype: str) -> frozenset[str]:
     return keys or frozenset()
 
 
+def _leaves(value: Any, path: str = "") -> Iterator[tuple[str, Any]]:
+    """Every leaf of a golden value under its dotted path."""
+    if isinstance(value, dict):
+        entries: Iterable[tuple[Any, Any]] = value.items()
+    elif isinstance(value, list):
+        entries = enumerate(value)
+    else:
+        yield path, value
+        return
+    for key, entry in entries:
+        yield from _leaves(entry, f"{path}.{key}" if path else str(key))
+
+
+def moved(first: Any, second: Any) -> str:
+    """How two runs of one golden request differ: how many values moved, and the one that moved most."""
+    a, b = dict(_leaves(first)), dict(_leaves(second))
+    differ = [key for key in a if key in b and a[key] != b[key]]
+    if a.keys() != b.keys() or not differ:
+        return "the two runs answer with different fields"
+
+    def distance(key: str) -> float:
+        gap = drift(a[key], b[key])
+        return math.inf if gap is None else gap
+
+    most = max(differ, key=distance)
+    return f"{len(differ)} of {len(a)} values moved, the most at {most}, {a[most]!r} then {b[most]!r}"
+
+
 def golden_check(
     run: Callable[[str, dict[str, Any]], dict[str, Any]],
     compare: Callable[
@@ -212,11 +240,13 @@ def golden_check(
             if unstable is None or unstable > tolerance:
                 return GoldenResult(
                     status="failed",
-                    detail="golden answers are not deterministic within tolerance",
+                    detail=f"golden answers are not deterministic within tolerance: {moved(first, second)}",
                 )
         elif first != second:
+            where = f" ({keys[0]})" if keys else ""
             return GoldenResult(
-                status="failed", detail="golden answers are not deterministic"
+                status="failed",
+                detail=f"golden answers are not deterministic{where}: {moved(first, second)}",
             )
         expected = golden.get("expected") or {}
         selected = next(

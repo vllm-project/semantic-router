@@ -59,6 +59,15 @@ func (e *LocalReply) Error() string {
 	return fmt.Sprintf("the gateway answered %d for a failed upstream call (%s)", e.Status, e.Failure)
 }
 
+// LocalReplySession is a Session that knows what a local reply is about. The gateway's
+// words, which are Envoy's, only say that no backend answered.
+type LocalReplySession interface {
+	Session
+	// LocalReplyHeader is what the client gets in the header of a local reply, the model
+	// that the gateway waited for above all.
+	LocalReplyHeader() Header
+}
+
 // Evidence is what the routing core decided for a request, for response
 // headers, traces and parity records.
 type Evidence struct {

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
+from vllm_srun.engines.native import fast
 from vllm_srun.families.vela3_d3.gates import Gates
 from vllm_srun.plugins.base import AdapterGate, ForwardBatch
 from vllm_srun.testing import vela3_d3 as fixture
@@ -324,3 +326,45 @@ def test_adapter_gate_rejects_both_name_and_per_row(runtimes) -> None:
                 adapter=AdapterGate(name="decision", per_row=("decision",)),
             )
         )
+
+
+class HostGraphs(fast.Graphs):
+    """The graph cache with forwards on the host in place of device graphs."""
+
+    def eager(self, input_ids, attention_mask, padded):
+        return self.backbone(input_ids, attention_mask)
+
+    def _capture(self, key, inputs, body):
+        if len(self.graphs) >= self.max_graphs:
+            self.stats["full"] += 1
+            return None
+        static = tuple(value.clone() for value in inputs)
+        output = body(*static)
+        entry = {
+            "inputs": static,
+            "graph": SimpleNamespace(replay=lambda: output.copy_(body(*static))),
+            "output": output,
+        }
+        self.graphs[key] = entry
+        self.stats["captures"] += 1
+        return entry
+
+
+def test_merged_gated_rows_keep_replaying_once_the_graph_cache_is_full(
+    runtimes, monkeypatch
+) -> None:
+    """A captured shape is asked for with the adapters its graph was captured with."""
+    model = runtimes[0].lookup(None).model
+    engine = model.engine_model
+    graphs = HostGraphs(engine.backbone, None, max_graphs=1, gate=engine.gate)
+    monkeypatch.setattr(engine, "graphs", graphs)
+    items = list(model.plan("Merge two sorted lists.", {"attack": NOUL}).items)
+    exact = model.run(items)
+    monkeypatch.setattr(graphs, "seen", {})
+    for _ in range(3):
+        merged = model.run_approximate(items)
+    assert graphs.stats["captures"] == 1 and graphs.stats["replays"] == 2
+    graphs.stats["full"] += 1  # another shape found no room
+    model.run_approximate(items)
+    assert graphs.stats["replays"] == 3
+    assert torch.allclose(torch.tensor(merged), torch.tensor(exact), atol=1e-4)

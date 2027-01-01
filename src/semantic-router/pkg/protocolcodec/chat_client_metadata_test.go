@@ -48,13 +48,12 @@ var openAISDKParsedValues = strings.NewReplacer(
 var clientReplays = map[string]struct {
 	body      string
 	reasoning bool
-	dropped   []string
 }{
-	"litellm reasoning":        {litellmReasoningReplay, true, []string{"messages[].provider_specific_fields"}},
-	"litellm null fields":      {litellmNullFieldsReplay, false, []string{"messages[].provider_specific_fields"}},
-	"litellm null container":   {strings.Replace(litellmNullFieldsReplay, `{"reasoning":null,"refusal":null}`, "null", 1), false, nil},
-	"openai sdk null parse":    {openAISDKParsedReplay, true, nil},
-	"openai sdk parse results": {openAISDKParsedValues, true, []string{"messages[].parsed", "messages[].tool_calls[].function.parsed_arguments"}},
+	"litellm reasoning":        {litellmReasoningReplay, true},
+	"litellm null fields":      {litellmNullFieldsReplay, false},
+	"litellm null container":   {strings.Replace(litellmNullFieldsReplay, `{"reasoning":null,"refusal":null}`, "null", 1), false},
+	"openai sdk null parse":    {openAISDKParsedReplay, true},
+	"openai sdk parse results": {openAISDKParsedValues, true},
 }
 
 func TestOpenAIChatRequestDropsClientReplayMetadata(t *testing.T) {
@@ -64,17 +63,8 @@ func TestOpenAIChatRequestDropsClientReplayMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DecodeRequestForMutation() error = %v", err)
 			}
-			if len(replay.dropped) == 0 && len(diagnostics) > 0 {
-				t.Fatalf("diagnostics = %+v, want none for null members", diagnostics)
-			}
-			if len(replay.dropped) > 0 {
-				assertDiagnosticFields(t, diagnostics, replay.dropped...)
-			}
-			for _, diagnostic := range diagnostics {
-				if diagnostic.Source != llmprotocol.OpenAIChatV1 || diagnostic.Action != llmprotocol.DiagnosticDropped ||
-					diagnostic.Reason != "client metadata is not model input" {
-					t.Fatalf("diagnostic = %+v", diagnostic)
-				}
+			if len(diagnostics) > 0 {
+				t.Fatalf("diagnostics = %+v, want none: no backend reads what a client library adds", diagnostics)
 			}
 			if envelope.Request != nil {
 				t.Fatal("the source bytes still carry the client metadata and must not be replayed")

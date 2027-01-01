@@ -106,7 +106,18 @@ def deepseek_harness(
     secrets = [token] if from_env else []
     change = hd.change(directory, model, entry)
     if not base._run(
-        "deepseek-harness", [change], directory, "", doc, dry_run, yes, notes, (), model
+        "deepseek-harness",
+        [change],
+        directory,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
     ):
         if check:
             _check(model, entry, {**env, **keyless}, secrets, written=False)
@@ -115,13 +126,14 @@ def deepseek_harness(
         echo(f"dsh reads the key from ${api_key_env}; keep it set when you start it.")
     else:
         echo(
-            f"dsh sends a key either way: set ${api_key_env} to any value, such as"
-            f" {hc.NO_KEY}, where you start it, since this gateway checks none."
+            f"dsh sends a key either way, and refuses to start without one, so"
+            f" ${api_key_env} needs any value, such as {hc.NO_KEY}, since this"
+            " gateway checks none."
         )
-    base._probe_or_say_why(gateway, "deepseek-harness", model, token, doc)
     if check:
         _check(model, entry, {**env, **keyless}, secrets)
-    echo(f"Start DeepSeek Harness with: dsh {profile}")
+    start = "".join(f"{name}={value} " for name, value in keyless.items())
+    echo(f"Start DeepSeek Harness with: {start}dsh {profile}")
 
 
 def _check(model, entry, env, secrets, written=True) -> None:

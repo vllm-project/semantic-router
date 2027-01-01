@@ -611,6 +611,12 @@
         "recipe": {
           "type": "string"
         },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/CanonicalEntrypointTarget"
+          },
+          "type": "array"
+        },
         "default": {
           "type": "boolean"
         },
@@ -644,6 +650,18 @@
             "when_client_unset",
             "never"
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CanonicalEntrypointTarget": {
+      "properties": {
+        "recipe": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -972,6 +990,32 @@
             "anywhere",
             "first"
           ]
+        },
+        "reasoning_efforts": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "type": "array"
+        },
+        "sealed_reasoning": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "chat",
+              "responses"
+            ]
+          },
+          "type": "array"
         },
         "max_tools": {
           "type": "integer",
@@ -1919,6 +1963,21 @@
           "type": "string"
         },
         "role": {
+          "type": "string"
+        },
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "calls": {
+          "items": {
+            "$ref": "#/$defs/ToolCallMatch"
+          },
+          "type": "array"
+        },
+        "match": {
           "type": "string"
         }
       },
@@ -4585,6 +4644,9 @@
         "max_model_len": {
           "type": "integer"
         },
+        "batch_invariant": {
+          "type": "boolean"
+        },
         "endpoint": {
           "type": "string"
         },
@@ -6518,7 +6580,8 @@
           "type": "string",
           "enum": [
             "",
-            "routing_sampling"
+            "routing_sampling",
+            "success_constrained"
           ]
         }
       },
@@ -6719,9 +6782,6 @@
         },
         "redis": {
           "$ref": "#/$defs/RouterLearningRedisStateStoreConfig"
-        },
-        "experience_share": {
-          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -7822,6 +7882,24 @@
             "insert",
             "replace"
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolCallMatch": {
+      "properties": {
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "argument": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

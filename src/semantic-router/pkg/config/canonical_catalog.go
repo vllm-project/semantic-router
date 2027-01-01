@@ -66,6 +66,8 @@ func applyEffectiveModelRegistry(
 			params.UnsupportedCapabilities = append([]string(nil), params.AuthoredModel.UnsupportedCapabilities...)
 			params.ReasoningHistory = params.AuthoredModel.ReasoningHistory
 			params.SystemMessages = params.AuthoredModel.SystemMessages
+			params.ReasoningEfforts = append([]string(nil), params.AuthoredModel.ReasoningEfforts...)
+			params.SealedReasoning = append([]string(nil), params.AuthoredModel.SealedReasoning...)
 			params.MaxTools = params.AuthoredModel.MaxTools
 			params.Tokenizer = params.AuthoredModel.Tokenizer
 			params.PromptCache = params.AuthoredModel.PromptCache
@@ -234,6 +236,7 @@ func applyBindingMetadata(
 	params.MidConversationChanges = declares("mid_conversation_changes", effective, *params)
 	params.DeferredTools = params.MidConversationChanges || declares("deferred_tools", effective, *params)
 	params.AdditionalTools = modelTakes("additional_tools", effective, *params)
+	params.MidConversationEffort = modelTakes("mid_conversation_effort", effective, *params)
 	params.ReasoningHistory = cmp.Or(params.ReasoningHistory, effective.Provider.Definition.ReasoningHistory)
 	params.SystemMessages = cmp.Or(params.SystemMessages, effective.Provider.Definition.SystemMessages)
 	params.ExternalModelIDs[providerID] = binding.ModelID
