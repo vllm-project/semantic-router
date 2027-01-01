@@ -228,11 +228,10 @@ def freeze_heap() -> None:
 
 
 def release_device_cache() -> None:
-    """Hand a failed attempt's cached GPU blocks back to the driver, whose free memory the next placement reads."""
-    import torch
+    """Hand a failed attempt's cached accelerator blocks back to the driver, whose free memory the next placement reads."""
+    from .torch_accelerator import empty_cache
 
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    empty_cache()
 
 
 __all__ = [
@@ -523,7 +522,10 @@ class ServedModel:
             package = replace(package, max_input_tokens=limit)
         spec = family.describe(package)
         # A grafted LM head loads beside the backbone at the backbone's dtype.
-        parameters = (package.loaded_parameters or 0) + lm_head_parameters(spec)
+        # Optional towers skipped on this host (such as MOBIUS's vision tower on PyTorch < 2.12) do not load.
+        parameters = max(
+            0, (package.loaded_parameters or 0) - spec.unloaded_parameters
+        ) + lm_head_parameters(spec)
         budget = (
             process.memory_budget_gib
             if config.memory_budget_gib is None

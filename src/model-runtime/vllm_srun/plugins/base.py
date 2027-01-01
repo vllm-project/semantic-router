@@ -418,6 +418,7 @@ class ModelSpec:
     requires: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     towers: Mapping[str, BackboneSpec] = field(default_factory=dict)
     static_media: bool = False
+    unloaded_parameters: int = 0
 
 
 # ---------------------------------------------------------------------------

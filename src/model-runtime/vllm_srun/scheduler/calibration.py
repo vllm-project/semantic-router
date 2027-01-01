@@ -248,23 +248,7 @@ def _latency_cap(forwards: list[Forward], fitting: list[Forward]) -> int:
 def gpu_memory(
     torch_device: Any,
 ) -> Callable[[], tuple[int, Callable[[], int | None]]] | None:
-    """``calibrate``'s memory probe for a CUDA or HIP device, or None for other devices."""
-    import torch
+    """``calibrate``'s memory probe for an accelerator device, or None for CPU / unsupported devices."""
+    from ..torch_accelerator import memory_probe
 
-    if torch_device.type != "cuda":
-        return None
-
-    def take() -> tuple[int, Callable[[], int | None]]:
-        torch.cuda.synchronize(torch_device)
-        free, _ = torch.cuda.mem_get_info(torch_device)
-        allocated = torch.cuda.memory_allocated(torch_device)
-        cached = torch.cuda.memory_reserved(torch_device) - allocated
-        torch.cuda.reset_peak_memory_stats(torch_device)
-
-        def peak() -> int | None:
-            torch.cuda.synchronize(torch_device)
-            return torch.cuda.max_memory_allocated(torch_device) - allocated
-
-        return free + cached, peak
-
-    return take
+    return memory_probe(torch_device)

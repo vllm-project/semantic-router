@@ -15,6 +15,8 @@ from typing import Generic, Protocol, TypeVar
 
 import torch
 
+from ...torch_accelerator import available_memory
+
 GIB = 1 << 30
 # The most device memory kept states take, and the share of what is free when the first one is kept.
 MAX_BYTES = 8 * GIB
@@ -23,11 +25,10 @@ FREE_SHARE = 0.25
 
 def byte_limit(device: torch.device) -> int:
     """How many bytes of kept states ``device`` holds: a quarter of its free memory, at most ``MAX_BYTES``."""
-    if device.type != "cuda":
+    available = available_memory(device)
+    if available is None:
         return MAX_BYTES // 8
-    free, _ = torch.cuda.mem_get_info(device)
-    cached = torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
-    return min(MAX_BYTES, int(FREE_SHARE * (free + cached)))
+    return min(MAX_BYTES, int(FREE_SHARE * available))
 
 
 class Held(Protocol):
