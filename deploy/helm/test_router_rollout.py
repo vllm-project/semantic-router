@@ -65,7 +65,7 @@ def lookup_kubeconfig(
     claim_annotations: dict | None = None,
     claim_namespace: str = "default",
     config_map: dict | None = None,
-    secret_owners: dict[str, dict[str, str]] | None = None,
+    secret_metadata: dict[str, dict] | None = None,
 ) -> Iterator[Path]:
     """Expose discovery and the live objects read by Helm during an upgrade."""
     apps_version = {"groupVersion": "apps/v1", "version": "v1"}
@@ -118,9 +118,9 @@ def lookup_kubeconfig(
         f"/api/v1/namespaces/default/secrets/{name}": {
             "apiVersion": "v1",
             "kind": "Secret",
-            "metadata": {"name": name, "namespace": "default", "annotations": owner},
+            "metadata": {"name": name, "namespace": "default", **metadata},
         }
-        for name, owner in (secret_owners or {}).items()
+        for name, metadata in (secret_metadata or {}).items()
     }
 
     class KubernetesAPI(BaseHTTPRequestHandler):
@@ -371,18 +371,33 @@ class ModelClaimRolloutTest(unittest.TestCase):
 
 
 class DashboardManagementSecretHandoffTest(unittest.TestCase):
-    def test_upgrade_rejects_the_secret_this_release_manages(self) -> None:
-        name = f"{RELEASE}-semantic-router-dashboard-management"
-        owner = {
-            "meta.helm.sh/release-name": RELEASE,
-            "meta.helm.sh/release-namespace": "default",
+    MANAGED_NAME = f"{RELEASE}-semantic-router-dashboard-management"
+
+    @staticmethod
+    def metadata(
+        *,
+        app: str = "semantic-router",
+        release: str = RELEASE,
+        namespace: str = "default",
+    ) -> dict:
+        return {
+            "labels": {"app": app},
+            "annotations": {
+                "meta.helm.sh/release-name": release,
+                "meta.helm.sh/release-namespace": namespace,
+            },
         }
+
+    def test_upgrade_rejects_the_secret_this_release_manages(self) -> None:
+        name = self.MANAGED_NAME
         values = {
             "dashboard": {"enabled": True, "managementApi": {"existingSecret": name}}
         }
         with (
             TemporaryDirectory() as directory,
-            lookup_kubeconfig(Path(directory), secret_owners={name: owner}) as config,
+            lookup_kubeconfig(
+                Path(directory), secret_metadata={name: self.metadata()}
+            ) as config,
         ):
             args = ("--dry-run=server", "--kubeconfig", str(config))
             for override in ("", "renamed-router"):
@@ -396,22 +411,22 @@ class DashboardManagementSecretHandoffTest(unittest.TestCase):
                     render_spec({**values, "fullnameOverride": override}, *args)
 
     def test_other_secrets_keep_working_on_upgrade(self) -> None:
-        owners = {
-            "external": {},
-            "other-release": {
-                "meta.helm.sh/release-name": "other",
-                "meta.helm.sh/release-namespace": "default",
-            },
-            "other-namespace": {
-                "meta.helm.sh/release-name": RELEASE,
-                "meta.helm.sh/release-namespace": "elsewhere",
-            },
+        secrets = {
+            # A parent chart can supply even the default name in the same release.
+            self.MANAGED_NAME: self.metadata(app="parent"),
+            "external-dashboard-management": {},
+            "other-release-dashboard-management": self.metadata(release="other"),
+            "other-namespace-dashboard-management": self.metadata(
+                namespace="elsewhere"
+            ),
+            # The Router's other Secrets share the chart labels.
+            f"{RELEASE}-semantic-router-provider-keys": self.metadata(),
         }
         with (
             TemporaryDirectory() as directory,
-            lookup_kubeconfig(Path(directory), secret_owners=owners) as config,
+            lookup_kubeconfig(Path(directory), secret_metadata=secrets) as config,
         ):
-            for name in (*owners, "missing"):
+            for name in (*secrets, "missing-dashboard-management"):
                 with self.subTest(name=name):
                     render_spec(
                         {

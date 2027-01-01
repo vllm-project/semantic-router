@@ -155,9 +155,10 @@ and values-file overrides. The chart's `NOTES.txt` prints endpoints for the
 rendered release.
 
 Leave `dashboard.managementApi.existingSecret` unset to keep the management
-Secret. On upgrade, Helm checks the referenced Secret's release name and
-namespace, even after a `fullnameOverride` change. To hand off the token,
-copy it to an independently managed Secret before changing the setting.
+Secret. The chart rejects an upgrade that references its own generated
+management Secret, even after a `fullnameOverride` change. A parent chart
+can supply a separate Secret in the same release. Copy the token there
+before changing the setting.
 
 Leave `dashboard.persistence.existingClaim` unset to keep the chart-managed
 Dashboard PVC during an upgrade. The chart rejects an upgrade that sets this
