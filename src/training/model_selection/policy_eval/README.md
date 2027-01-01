@@ -133,9 +133,12 @@ python twinrouterbench_eval.py --checkout TwinRouterBench
 python twinrouterbench_eval.py --checkout TwinRouterBench --constant low
 ```
 
-On the static track, d3-turbo's arg-max tier scores 56.83 combined, against
-63.68 for always choosing the low tier, because 71% of the rows are labelled
-low.
+On the static track, d3-turbo's arg-max tier scores 56.82 combined, against
+63.65 for always choosing the low tier, because 71% of the rows are labelled
+low. The cost part of the score counts tokens with the DeepSeek-V3 and
+MiniMax-Text-01 tokenizers from the Hugging Face Hub and needs `tokenizers<1`.
+Without Hub access the scorer warns, counts with `cl100k_base` instead, and the
+scores move by a few hundredths.
 
 ## A model pair you run yourself
 
