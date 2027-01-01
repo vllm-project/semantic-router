@@ -1,8 +1,6 @@
 package extproc
 
 import (
-	"context"
-
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -169,7 +167,11 @@ func logRetentionSkip(ctx *RequestContext, reason string) {
 //
 // Returns the clone (nil if the decision declares no retention).
 func applyDecisionRetention(decision *config.Decision, ctx *RequestContext) *config.DecisionRetention {
-	if decision == nil || ctx == nil || decision.Retention == nil {
+	if ctx == nil {
+		return nil
+	}
+	ctx.Retention, ctx.RetentionOutcome = nil, nil
+	if decision == nil || decision.Retention == nil {
 		return nil
 	}
 	source := decision.Retention
@@ -180,16 +182,9 @@ func applyDecisionRetention(decision *config.Decision, ctx *RequestContext) *con
 		PreferPrefixRetention: cloneBoolPtr(source.PreferPrefixRetention),
 		Move:                  source.Move,
 	}
-	outcome := retention.Resolve(contextForRetention(ctx), ctx.Retention, nil)
+	outcome := retention.Resolve(selectionRequestContext(ctx), ctx.Retention, nil)
 	ctx.RetentionOutcome = &outcome
 	return ctx.Retention
-}
-
-func contextForRetention(ctx *RequestContext) context.Context {
-	if ctx == nil || ctx.TraceContext == nil {
-		return context.Background()
-	}
-	return ctx.TraceContext
 }
 
 func cloneBoolPtr(p *bool) *bool {

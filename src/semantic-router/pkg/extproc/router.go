@@ -27,6 +27,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/retention"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
@@ -46,6 +47,9 @@ type OpenAIRouter struct {
 	runtimeMetrics runtimemetrics.Registry
 	// KVHandoff is an optional trusted deployment adapter; nil disables transfer.
 	KVHandoff KVHandoffPlanner
+	// RetentionAdapters is a trusted, immutable deployment table. Nil disables
+	// all backend retention operations. Only exact post-selection targets match.
+	RetentionAdapters map[RetentionTarget]retention.Binding
 
 	nativeExecutors map[string]*systemone.Executor
 	// maskingIdentities are the opened masking identity namespaces by name.
