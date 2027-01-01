@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	xhtml "golang.org/x/net/html"
 )
 
 // The HTML page has no stable API. These patterns match the result markup
@@ -51,7 +53,7 @@ func parseResults(page string, maxResults int, logf func(string, ...any)) []Resu
 			logf("Skipping invalid search-result URL (url_bytes=%d)", len(actualURL))
 			continue
 		}
-		if strings.Contains(actualURL, "duckduckgo.com") {
+		if isDuckDuckGoURL(actualURL) {
 			continue
 		}
 
@@ -93,7 +95,7 @@ func parseSimpleResults(page string, maxResults int) []Result {
 			continue
 		}
 		actualURL, _ := url.QueryUnescape(urlMatch[1])
-		if actualURL == "" || strings.Contains(actualURL, "duckduckgo") || !isValidURL(actualURL) {
+		if actualURL == "" || isDuckDuckGoURL(actualURL) || !isValidURL(actualURL) {
 			continue
 		}
 
@@ -122,6 +124,11 @@ func parseSimpleResults(page string, maxResults int) []Result {
 // (//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com) or returns a direct
 // http(s) link unchanged. Anything else yields "".
 func extractActualURL(ddgURL string) string {
+	// The href is captured from raw HTML, so it is decoded with the rules for
+	// an HTML attribute value. html.UnescapeString is not enough: it decodes
+	// legacy entity prefixes without a semicolon, turning a raw query such as
+	// "?q=router&region=us" into "?q=router®ion=us".
+	ddgURL = unescapeHref(ddgURL)
 	if strings.Contains(ddgURL, "uddg=") {
 		if parsed, err := url.Parse(ddgURL); err == nil {
 			if uddg := parsed.Query().Get("uddg"); uddg != "" {
@@ -141,6 +148,24 @@ func extractActualURL(ddgURL string) string {
 	return ""
 }
 
+// unescapeHref decodes character references in a raw HTML href attribute value
+// the way an HTML parser does for attributes: an entity is only decoded when
+// it is terminated by a semicolon or is a known legacy name that is not
+// followed by an alphanumeric character or "=". The attribute is fed through
+// x/net/html's tokenizer, so the library's attribute rules decide every case.
+func unescapeHref(href string) string {
+	z := xhtml.NewTokenizer(strings.NewReader(`<a href="` + href + `">`))
+	if z.Next() != xhtml.StartTagToken {
+		return href
+	}
+	for _, attr := range z.Token().Attr {
+		if attr.Key == "href" {
+			return attr.Val
+		}
+	}
+	return href
+}
+
 // isValidURL accepts only http and https links with a host, which keeps
 // javascript:, data: and similar schemes out of results shown to users.
 func isValidURL(raw string) bool {
@@ -153,6 +178,18 @@ func isValidURL(raw string) bool {
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	return (scheme == "http" || scheme == "https") && parsed.Host != ""
+}
+
+// isDuckDuckGoURL reports whether raw points at duckduckgo.com or one of its
+// subdomains. Only the host counts: a path or query that mentions DuckDuckGo
+// does not make an external result internal.
+func isDuckDuckGoURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	return host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com")
 }
 
 func extractDomain(raw string) string {
