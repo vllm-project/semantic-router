@@ -3,6 +3,7 @@ package extproc
 import (
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -516,9 +517,30 @@ func TestAMissInAClientsHistoryIsAskedForOnce(t *testing.T) {
 	require.Equal(t, "provider id", entry.value)
 
 	b.put(old, "known after all", "model-b", ttl, now)
+	// A request that already saw the miss may still be about to cache it.
+	b.putAbsent(old, ttl, now)
 	entry, ok = b.getHeld(old, false, ttl, now)
 	require.True(t, ok, "an entry replaces the miss")
 	require.Equal(t, "known after all", entry.value)
+}
+
+func TestSessionMemoConcurrentMissesNeverReturnAHit(t *testing.T) {
+	publishSharedMemoStore(t)
+	memo := newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
+	key, now := sessionMemoKey{scope: "s", id: "old"}, time.Now()
+	// Each request remembers the miss again, even when it was cached locally.
+	var readers sync.WaitGroup
+	for range 2 {
+		readers.Go(func() {
+			for range 10000 {
+				if entry, hit := memo.getHeld(key, false, time.Hour, now); hit {
+					t.Errorf("got a hit for an unknown signer: %+v", entry)
+					return
+				}
+			}
+		})
+	}
+	readers.Wait()
 }
 
 // A store that fails to answer says nothing about a key, so the key is asked

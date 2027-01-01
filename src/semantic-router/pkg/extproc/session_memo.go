@@ -124,10 +124,17 @@ func (memo *sessionMemo) putLocal(key sessionMemoKey, value, model string, ttl t
 func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, model string, ttl time.Duration, now time.Time) {
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
+	memo.putLocalLocked(key, expected, value, model, ttl, now)
+}
+
+// putLocalLocked returns the entry for the caller to finish under memo.mu,
+// or nil if a nonempty expected value did not match a live entry.
+func (memo *sessionMemo) putLocalLocked(key sessionMemoKey, expected, value, model string, ttl time.Duration, now time.Time) *sessionMemoEntry {
+	var entry *sessionMemoEntry
 	if element, ok := memo.entries[key]; ok {
-		entry := element.Value.(*sessionMemoEntry)
+		entry = element.Value.(*sessionMemoEntry)
 		if expected != "" && (entry.value != expected || entry.expires.Before(now)) {
-			return
+			return nil
 		}
 		memo.bytes -= entry.size()
 		entry.value, entry.model, entry.absent, entry.unwritten = value, model, false, false
@@ -135,9 +142,9 @@ func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, 
 		memo.bytes += entry.size()
 		memo.order.MoveToFront(element)
 	} else if expected != "" {
-		return
+		return nil
 	} else {
-		entry := &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl), since: now, shared: now}
+		entry = &sessionMemoEntry{key: key, value: value, model: model, expires: now.Add(ttl), since: now, shared: now}
 		memo.entries[key] = memo.order.PushFront(entry)
 		memo.bytes += entry.size()
 	}
@@ -147,6 +154,7 @@ func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, 
 	for oldest := memo.order.Back(); oldest != nil && oldest.Value.(*sessionMemoEntry).expires.Before(now); oldest = memo.order.Back() {
 		memo.remove(oldest)
 	}
+	return entry
 }
 
 // get returns the entry for key and keeps it for another ttl, here and in the
@@ -208,12 +216,16 @@ func (memo *sessionMemo) putShared(key sessionMemoKey, shared sharedSessionMemo,
 // putAbsent remembers here that the shared state store has nothing for key,
 // for as long as an entry is kept.
 func (memo *sessionMemo) putAbsent(key sessionMemoKey, ttl time.Duration, now time.Time) {
-	memo.putLocal(key, "", "", ttl, now)
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
+	// A reply may have been recorded while the miss was on its way back.
 	if element, ok := memo.entries[key]; ok {
-		element.Value.(*sessionMemoEntry).absent = true
+		entry := element.Value.(*sessionMemoEntry)
+		if !entry.absent && !entry.expires.Before(now) {
+			return
+		}
 	}
+	memo.putLocalLocked(key, "", "", "", ttl, now).absent = true
 }
 
 // keepShared has the shared state store keep its copy of entry for another
