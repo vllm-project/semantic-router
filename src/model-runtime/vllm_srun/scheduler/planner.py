@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ..plugins.base import LoadedModel, WorkItem
+    from ..plugins.base import WorkItem
+    from ..plugins.execution import BatchPolicy
 
 
 def padded(length: int) -> int:
@@ -58,7 +59,7 @@ def micro_batches(lengths: list[int], budget: int | None) -> list[list[int]]:
 
 
 def exact_split(
-    model: LoadedModel[Any, Any] | None, items: list[WorkItem], budget: int | None
+    model: BatchPolicy[Any] | None, items: list[WorkItem], budget: int | None
 ) -> list[list[int]]:
     """One request's exact forwards: the model's released split (``exact_batches``), else ``micro_batches``."""
     split = model.exact_batches(items) if model is not None else None

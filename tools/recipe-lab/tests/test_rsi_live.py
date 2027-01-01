@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,6 +18,7 @@ from recipe_lab.rsi.live.actuator import FileActuator
 from recipe_lab.rsi.live.backend import LiveReplayBackend, NotEnoughReplay
 from recipe_lab.rsi.live.records_universe import build_records_universe
 from recipe_lab.rsi.models import IntentSpec
+from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.replay_evidence import load_records, record_items
 from recipe_lab.rsi.validate import real_schema_errors
 from tests.test_rsi_d3 import _scripted
@@ -560,6 +564,138 @@ def test_feasible_best_ignores_inconclusive():
     assert feasible_best([c], vs_fail, goal) is None
 
 
+def test_read_only_commands_never_deploy(tmp_path, capsys):
+    """status, plan and ledger on a live intent read the workdir: the Router's
+    config stays as it is, even on a fresh workdir that has no version yet."""
+    from recipe_lab.rsi.cli import main
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "out" / "active.yaml"
+    _write_replay(replay, n=200)
+    config.parent.mkdir(parents=True)
+    decision = {
+        "name": "default",
+        "priority": 0,
+        "modelRefs": [{"model": "cheap"}],
+        "algorithm": {"type": "static"},
+    }
+    config.write_text(
+        yaml.safe_dump({"recipes": [{"name": "ops", "decisions": [decision]}]})
+    )
+    before = config.read_text()
+    intent = tmp_path / "intent.yaml"
+    intent.write_text(yaml.safe_dump(_intent(replay, config).to_dict()))
+    for cmd in ("status", "plan", "ledger"):
+        argv = [cmd, "--intent", str(intent), "--workdir", str(tmp_path / "w")]
+        assert main(argv) == 0
+    assert config.read_text() == before
+    assert not list((tmp_path / "out").glob("*.prev"))
+    status = json.loads(capsys.readouterr().out.split("\n}\n")[0] + "\n}")
+    assert status["active_version"] is None and status["ledger_tail"] == []
+
+
+def test_a_refused_adoption_leaves_the_operators_recipe(tmp_path, capsys):
+    """The Router refuses the first deploy only. Going on would then bootstrap
+    RSI's own recipe over the operator's."""
+    from recipe_lab.rsi.cli import main
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=200)
+    decision = {
+        "name": "default",
+        "priority": 0,
+        "modelRefs": [{"model": "strong"}],
+        "algorithm": {"type": "static"},
+    }
+    before = yaml.safe_dump({"recipes": [{"name": "ops", "decisions": [decision]}]})
+    config.write_text(before)
+    intent = _intent(replay, config).to_dict()
+    flag = tmp_path / "refused"
+    reload_once_refused = f"test -e {flag} || {{ touch {flag}; exit 1; }}"
+    intent["spec"]["runtime_bindings"]["reload_command"] = reload_once_refused
+    path = tmp_path / "intent.yaml"
+    path.write_text(yaml.safe_dump(intent))
+    argv = ["run", "--intent", str(path), "--workdir", str(tmp_path / "w")]
+    assert main(argv) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "error" and "its own recipe" in out["detail"]
+    assert config.read_text() == before
+
+
+def test_a_refused_apply_makes_the_next_one_read_the_etag_again():
+    """A 503 persists the config the Router could not activate, which changes
+    its ETag: the next apply reads it afresh instead of failing with 412."""
+    from types import SimpleNamespace
+
+    from recipe_lab.rsi.live.mgmt_actuator import ManagementActuator
+
+    class NoPlanError(RuntimeError):
+        status = 404
+
+    class Client:
+        def __init__(self):
+            self.etag, self.used, self.refuse = "e1", [], True
+
+        def get_config(self):
+            return SimpleNamespace(etag=self.etag, payload={"recipes": []})
+
+        def plan_config(self, yaml_text, mode):
+            raise NoPlanError("no plan")
+
+        def apply_config(self, yaml_text, mode, etag):
+            self.used.append(etag)
+            if self.refuse:
+                self.refuse, self.etag = False, "e2"
+                raise RuntimeError("HTTP 503: persisted, activation failed")
+            assert etag == self.etag, "412 CONFIG_CHANGED"
+            self.etag = "e3"
+            return SimpleNamespace(etag="e3", payload={})
+
+    a = ManagementActuator("http://127.0.0.1:1")
+    a.client = Client()
+    with pytest.raises(RuntimeError, match="503"):
+        a.apply({"recipes": [{"name": "one"}]})
+    assert a.apply({"recipes": [{"name": "two"}]})["status"] == "applied"
+    assert a.client.used == ["e1", "e2"]
+
+
+def test_autotune_outlives_a_broken_intent_and_asks_for_no_needless_restart(
+    tmp_path, monkeypatch, capsys
+):
+    """The intent the Dashboard writes has a base config and no models. The loop
+    fills them in, which is no change to the file."""
+    from recipe_lab.rsi.cli import main
+
+    base = tmp_path / "base.yaml"
+    base.write_text(yaml.safe_dump({"providers": {"models": [{"name": "small"}]}}))
+    intent = {
+        "metadata": {"name": "t"},
+        "spec": {"runtime_bindings": {"base_config": str(base)}, "autonomy": "canary"},
+    }
+    broken = yaml.safe_dump(intent)
+    intent["spec"]["autonomy"] = {"mode": "shadow"}
+    good = yaml.safe_dump(intent)
+    path = tmp_path / "intent.yaml"
+    path.write_text(good)
+    saves = iter([broken, None, good, good])
+
+    def round_then_save(orch):
+        text = next(saves)
+        path.unlink(missing_ok=True)
+        if text:
+            path.write_text(text)
+            os.utime(path, (0, next(clock)))
+        return SimpleNamespace(to_dict=lambda: {"status": "shadowed"})
+
+    clock = itertools.count(1)
+    monkeypatch.setattr(RSIOrchestrator, "ensure_bootstrap", lambda self: {})
+    monkeypatch.setattr(RSIOrchestrator, "run_once", round_then_save)
+    argv = ["autotune", "--intent", str(path), "--workdir", str(tmp_path / "rsi")]
+    assert main([*argv, "--rounds", "4"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("not reloaded") == 2
+    assert out.count('"reloaded"') == 1 and "restart_needed" not in out
+
+
 def test_management_actuator_canary_renders_weighted_targets_and_restores(monkeypatch):
     import copy
     import os
@@ -941,3 +1077,40 @@ def test_build_orchestrator_canary_restore_preserves_canary_split(tmp_path):
     assert isinstance(orch.evaluator, LiveCanaryEvaluator)
     orch.evaluator.canary.restore(v1.document)  # type: ignore[misc]
     assert calls == [("canary", 12.0, active.document)]
+
+
+@pytest.mark.parametrize("refused", ["canary", "restore"])
+def test_a_round_says_when_the_router_refused_its_canary(tmp_path, refused):
+    """A refused restore leaves the canary taking traffic, so the round fails with
+    that instead of ending as an inconclusive canary."""
+    from types import SimpleNamespace
+
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay, n=120)
+    intent = _intent(replay, config)
+    settings = LiveSettings.from_intent(intent)
+    settings.live_canary, settings.internal_llm = True, False
+    settings.canary_timeout_s = settings.canary_poll_s = 0.0
+    orch = build_orchestrator(
+        intent, tmp_path / "w", settings=settings, client=ScriptedClient(_scripted)
+    )
+    active = orch.versions.get_active()
+    document = json.loads(json.dumps(active.document))
+    document["recipes"][0]["decisions"] = document["recipes"][0]["decisions"][:1]
+    applied = []
+
+    def apply(doc, *, mode="full", traffic_percent=100.0, base_document=None):
+        applied.append(mode)
+        ok = mode != ("canary" if refused == "canary" else "full")
+        return {"status": "applied" if ok else "applied_reload_failed"}
+
+    orch.actuator.apply = apply  # type: ignore[method-assign]
+    candidate = SimpleNamespace(id="c1", document=document)
+    goal = SimpleNamespace(canary_traffic_percent=10)
+    orch._run_once_locked = lambda: orch.evaluator.canary.run(candidate, active, goal)
+    result = orch.run_once()
+    assert applied == ["canary", "full"]
+    assert result.status == "apply_failed"
+    said = "did not take the canary" if refused == "canary" else "still live"
+    assert said in result.detail
+    assert orch.ledger.list(kind="promotion.failed")

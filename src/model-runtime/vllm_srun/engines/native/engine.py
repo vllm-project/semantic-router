@@ -21,6 +21,7 @@ from ...accel.transposed_linear import TransposedLinear
 from ...accel.widened_linear import hold_stored
 from ...plugins.base import (
     Accelerator,
+    AdapterGate,
     BackboneSpec,
     BranchBatch,
     BranchReads,
@@ -552,10 +553,13 @@ class NativeEngineModel(EngineModel):
     def replays_graphs(self) -> bool:
         return self.graphs is not None or self.stage_graphs is not None
 
-    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
-        return self.graphs is not None and self.graphs.admits(
-            (rows, width, padded), rows * width
-        )
+    def replays_shape(
+        self, rows: int, width: int, padded: bool, adapter: AdapterGate | None = None
+    ) -> bool:
+        if self.graphs is None:
+            return False
+        with self.gate.on(adapter):
+            return self.graphs.admits_rows(rows, width, padded)
 
     @property
     def approximate_kernels(self) -> bool:
@@ -2112,7 +2116,8 @@ class NativeEngineModel(EngineModel):
             input_ids = batch.input_ids.to(self.device)
             rows, width = input_ids.shape
             # Only NPUs replay padded batches: on CUDA and ROCm the eager padded
-            # layout keeps answers byte-identical to the released runtime.
+            # layout keeps answers byte-identical to the released runtime, except
+            # that ROCm rows past ultrabert.BLOCKS_FROM move by up to 5e-6.
             if (
                 graphs is not None
                 and batch.attention_mask is not None
