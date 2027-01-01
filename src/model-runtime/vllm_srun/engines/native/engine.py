@@ -343,7 +343,7 @@ class NativeEngineModel(EngineModel):
                     norm.normalize = normalize
         # The states kept between branched forwards, made when a batch first names one.
         self.contexts: Contexts[Any] | None = None
-        self.masks: fast.Masks | None = None
+        self.masks: fast.MaskBuilder | None = None
         self.graphs: fast.Graphs | None = None
         self.branch_graphs: fast.Graphs | None = None
         self.segment_graphs: fast.Graphs | None = None
@@ -468,7 +468,7 @@ class NativeEngineModel(EngineModel):
             self.masks = (
                 fast.NoncausalMasks(self.unmasked_above)
                 if self.noncausal
-                else fast.Masks()
+                else fast.causal_masks
             )
         if graphs:
             assert self.masks is not None
@@ -489,7 +489,7 @@ class NativeEngineModel(EngineModel):
                 "Ada's per-row FP8 product needs PyTorch 2.12 in a graph"
             )
             return
-        self.stage_graphs = fast.StageGraphs(backbone, fast.Masks())
+        self.stage_graphs = fast.StageGraphs(backbone, fast.causal_masks)
 
     def receipt(self) -> dict[str, Any]:
         """What runs this model: kernels, fast-path pieces and graph statistics."""
@@ -1919,7 +1919,7 @@ class NativeEngineModel(EngineModel):
                 hidden = self.backbone(
                     input_ids,
                     attention_mask,
-                    masks=self.masks.build(attention_mask, padded),
+                    masks=self.masks(attention_mask, padded),
                 )
             elif self.noncausal:
                 hidden = self._forward_noncausal(input_ids, attention_mask, padded)

@@ -39,7 +39,7 @@ def forward(module, lengths, width, masks):
     ids, mask = ids.to("cuda"), mask.to("cuda")
     padded = any(n != width for n in lengths)
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-        return module(ids, mask, masks=masks.build(mask, padded)).float()
+        return module(ids, mask, masks=masks(mask, padded)).float()
 
 
 def test_a_long_unpadded_row_drops_the_mask_near_the_masked_forward(accelerator):

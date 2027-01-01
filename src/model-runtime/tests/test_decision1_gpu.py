@@ -76,7 +76,7 @@ def test_bf16_stream_fast_path_equals_eager(case):
     fused.kernels = reference.kernels
     assert fast.fused_unavailable(fused, fused.kernels) is None
     assert fast.install_fused(fused) == len(fused.layers)
-    graphs = fast.Graphs(fused, fast.Masks())
+    graphs = fast.Graphs(fused, fast.causal_masks)
     generator = torch.Generator().manual_seed(11)
     torch_device = accelerator.torch_device(device)
     for lengths in LENGTHS:
