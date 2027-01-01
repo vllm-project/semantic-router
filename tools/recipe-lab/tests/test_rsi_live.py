@@ -1248,11 +1248,9 @@ def test_build_orchestrator_canary_restore_preserves_canary_split(tmp_path):
     )
 
     calls: list[tuple[str, float, dict | None]] = []
-    orch.actuator.apply = (
-        lambda doc, *, mode="full", traffic_percent=100.0, base_document=None: (  # type: ignore[method-assign]
-            calls.append((mode, float(traffic_percent), base_document))
-            or {"status": "applied"}
-        )
+    orch.actuator.apply = lambda doc, *, mode="full", traffic_percent=100.0, base_document=None: (  # type: ignore[method-assign]
+        calls.append((mode, float(traffic_percent), base_document))
+        or {"status": "applied"}
     )
 
     active = orch.versions.get_active()
