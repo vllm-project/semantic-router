@@ -4,7 +4,7 @@ import "testing"
 
 // A request is made for its server tools when they are its only tools, or
 // its tool_choice names one; a request that merely carries one, as Codex
-// carries web search beside its own tools, is not.
+// carries web search beside its own tools, or forbids every tool, is not.
 func TestServerToolPurpose(t *testing.T) {
 	search := Tool{Kind: ToolKindServer, Name: "web_search", Raw: []byte(`{"type":"web_search_20250305","name":"web_search"}`)}
 	function := Tool{Name: "exec_command"}
@@ -19,6 +19,7 @@ func TestServerToolPurpose(t *testing.T) {
 		"no server tool":         {Request{Tools: []Tool{function}}, false},
 		"no tools":               {Request{}, false},
 		"any tool, only servers": {Request{Tools: []Tool{search}, ToolChoice: ToolChoice{Mode: ToolChoiceRequired}}, true},
+		"no tool, only servers":  {Request{Tools: []Tool{search}, ToolChoice: ToolChoice{Mode: ToolChoiceNone}}, false},
 	}
 	for name, test := range cases {
 		if got := ServerToolPurpose(test.request); got != test.want {
