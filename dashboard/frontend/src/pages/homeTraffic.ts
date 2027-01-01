@@ -78,10 +78,10 @@ const message = (error: unknown) => (error instanceof Error ? error.message : 'U
 /**
  * Home's traffic per range, from Router Replay. The aggregate and the newest
  * records load independently; when the aggregate has no traffic series, one read
- * of the newest records per range draws the chart instead, and session titles
- * load last, only for listed sessions the records leave unnamed. Each range's
- * last good answer is kept for the tab's session and shown at once while a fresh
- * read runs.
+ * of the newest records per aggregate refresh draws the chart instead, and
+ * session titles load last, only for listed sessions the records leave unnamed.
+ * Each range's last good answer is kept for the tab's session and shown at once
+ * while a fresh read runs.
  */
 export function createHomeTraffic({
   scope,
@@ -98,10 +98,13 @@ export function createHomeTraffic({
   const states = new Map<HomeRange, HomeTrafficState>()
   const listeners = new Set<() => void>()
   const answered = new Set<string>()
-  const windowRead = new Set<HomeRange>()
+  const windowRequested = new Map<HomeRange, number>()
+  const windowRunning = new Map<HomeRange, number>()
+  const windowSettled = new Map<HomeRange, number>()
   const titlesAsked = new Set<string>()
   let controller = new AbortController()
   let reading = new Set<string>()
+  let refreshSequence = 0
   let active: HomeRange | null = null
 
   const loading = (range: HomeRange, kind: Read) =>
@@ -199,20 +202,40 @@ export function createHomeTraffic({
     return true
   }
 
-  function readAggregate(range: HomeRange) {
+  function requestWindow(range: HomeRange, sequence: number) {
+    windowRequested.set(range, sequence)
+    readWindow(range)
+  }
+
+  function readAggregate(range: HomeRange): number | null {
+    if (reading.has(`${range}:aggregate`)) return null
+    const sequence = ++refreshSequence
     const query = homeQuery({ since: homeSince(range, now()), interval: TRAFFIC_INTERVAL[range] })
     read<InsightsAggregateResponse>(range, 'aggregate', `${REPLAYS}/aggregate${query}`, 'traffic', {
       done: (response) => {
+        const aggregate = homeAggregate(response)
+        const needsWindow = needsTrafficWindow(aggregate)
+        if (!needsWindow) {
+          windowRequested.delete(range)
+          windowSettled.delete(range)
+        }
         publish(
           range,
-          { aggregate: homeAggregate(response), error: null, unavailable: undefined },
+          {
+            aggregate,
+            error: null,
+            unavailable: undefined,
+            ...(!needsWindow ? { window: null, windowError: null } : {}),
+          },
           true,
         )
-        readWindow(range)
+        if (needsWindow) requestWindow(range, sequence)
       },
       failed: (error) => {
         const unavailable = insightsUnavailableReason(error)
         if (!unavailable) return publish(range, { error: message(error) })
+        windowRequested.delete(range)
+        windowSettled.delete(range)
         publish(
           range,
           { aggregate: null, rows: [], window: null, error: null, rowsError: null, unavailable },
@@ -220,6 +243,7 @@ export function createHomeTraffic({
         )
       },
     })
+    return sequence
   }
 
   function readRows(range: HomeRange) {
@@ -245,9 +269,16 @@ export function createHomeTraffic({
     })
   }
 
-  /** Once per range: the newest records chart a range whose aggregate has no series. */
+  /** Read the newest records for the latest fallback generation, at most once at a time. */
   function readWindow(range: HomeRange) {
-    if (range !== active || windowRead.has(range) || !needsTrafficWindow(get(range).aggregate))
+    const sequence = windowRequested.get(range)
+    if (
+      range !== active ||
+      sequence === undefined ||
+      windowRunning.has(range) ||
+      windowSettled.get(range) === sequence ||
+      !needsTrafficWindow(get(range).aggregate)
+    )
       return
     const query = homeQuery({
       since: homeSince(range, now()),
@@ -262,27 +293,39 @@ export function createHomeTraffic({
       'the newest requests',
       {
         done: (list) => {
+          if (windowRunning.get(range) === sequence) windowRunning.delete(range)
+          windowSettled.set(range, sequence)
           const records = list.data ?? []
           const total = typeof list.total === 'number' ? list.total : records.length
           const aggregate = get(range).aggregate
           const lead = aggregate ? spendSummary(aggregate).currency : undefined
-          publish(
-            range,
-            {
-              window: trafficFromWindow(records, range, total, now(), lead),
-              windowError: null,
-            },
-            true,
-          )
+          if (windowRequested.get(range) === sequence && needsTrafficWindow(get(range).aggregate)) {
+            publish(
+              range,
+              {
+                window: trafficFromWindow(records, range, total, now(), lead),
+                windowError: null,
+              },
+              true,
+            )
+          }
+          readWindow(range)
         },
         failed: (error) => {
-          windowRead.delete(range)
-          publish(range, { windowError: message(error) })
+          if (windowRunning.get(range) === sequence) windowRunning.delete(range)
+          windowSettled.set(range, sequence)
+          if (windowRequested.get(range) === sequence) {
+            publish(range, { windowError: message(error) })
+          }
+          readWindow(range)
         },
-        aborted: () => windowRead.delete(range),
+        aborted: () => {
+          if (windowRunning.get(range) === sequence) windowRunning.delete(range)
+        },
       },
     )
-    if (started) windowRead.add(range)
+    if (started) windowRunning.set(range, sequence)
+    else windowRunning.delete(range)
   }
 
   /** The titles of listed sessions the records leave unnamed, each asked once. */
@@ -315,10 +358,18 @@ export function createHomeTraffic({
 
   function refresh() {
     if (!active) return
-    readAggregate(active)
-    readRows(active)
-    // A cached aggregate without a series already says the chart needs the newest records.
-    readWindow(active)
+    const range = active
+    const sequence = readAggregate(range)
+    readRows(range)
+    const state = get(range)
+    // Populate or retry a missing chart at once; healthy existing data waits for new aggregate facts.
+    if (
+      sequence !== null &&
+      (state.window === null || state.windowError) &&
+      needsTrafficWindow(state.aggregate)
+    ) {
+      requestWindow(range, sequence)
+    }
   }
 
   return {
@@ -341,6 +392,9 @@ export function createHomeTraffic({
       controller.abort()
       controller = new AbortController()
       reading = new Set()
+      windowRequested.clear()
+      windowRunning.clear()
+      windowSettled.clear()
       active = null
     },
   }

@@ -82,12 +82,13 @@ function replayApi({
   fail,
 }: { series?: boolean; records?: InsightsRecord[]; fail?: (url: URL) => Error | undefined } = {}) {
   const urls: URL[] = []
+  let currentRecords = records
   const fetchJSON: FetchJSON = async <T>(url: string) => {
     const parsed = new URL(url, 'https://dashboard.example')
     urls.push(parsed)
     const failure = fail?.(parsed)
     if (failure) throw failure
-    if (parsed.pathname.endsWith('/aggregate')) return aggregate(records.length, series) as T
+    if (parsed.pathname.endsWith('/aggregate')) return aggregate(currentRecords.length, series) as T
     if (parsed.pathname.endsWith('/runs'))
       return {
         object: 'router_replay.runs',
@@ -96,8 +97,8 @@ function replayApi({
     const limit = Number(parsed.searchParams.get('limit'))
     return {
       object: 'router_replay.list',
-      data: records.slice(0, limit),
-      total: records.length,
+      data: currentRecords.slice(0, limit),
+      total: currentRecords.length,
     } as T
   }
   const reads = (kind: 'aggregate' | 'rows' | 'window' | 'runs') =>
@@ -109,7 +110,7 @@ function replayApi({
           : url.pathname.endsWith('/replays') &&
             url.searchParams.get('limit') === (kind === 'rows' ? '7' : '100'),
     )
-  return { fetchJSON, urls, reads }
+  return { fetchJSON, urls, reads, setRecords: (next: InsightsRecord[]) => (currentRecords = next) }
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -137,7 +138,7 @@ describe('Home traffic', () => {
     expect(api.reads('window')).toHaveLength(0)
   })
 
-  it('charts a router without a series from one read of the newest 100 records per range', async () => {
+  it('refreshes a router fallback chart from the newest 100 records on each aggregate read', async () => {
     const api = replayApi({ series: false })
     const traffic = source(api)
     traffic.select('24h')
@@ -145,8 +146,14 @@ describe('Home traffic', () => {
     expect(traffic.getState('24h').window).toMatchObject({ coversRange: true, sampled: 3 })
     expect(traffic.getState('24h').window?.latency).toEqual({ p50: 200, p95: 300 })
 
+    api.setRecords([record('r0', 0), ...RECORDS])
     traffic.refresh()
     await settle()
+    expect(traffic.getState('24h')).toMatchObject({
+      aggregate: { record_count: 4 },
+      rows: [{ id: 'r0' }, { id: 'r1' }, { id: 'r2' }, { id: 'r3' }],
+      window: { sampled: 4 },
+    })
     traffic.select('7d')
     await settle()
     traffic.select('24h')
@@ -154,7 +161,9 @@ describe('Home traffic', () => {
     expect(api.reads('aggregate')).toHaveLength(4)
     expect(api.reads('window').map((url) => url.searchParams.get('since'))).toEqual([
       new Date(NOW - 24 * HOUR).toISOString(),
+      new Date(NOW - 24 * HOUR).toISOString(),
       new Date(NOW - 7 * 24 * HOUR).toISOString(),
+      new Date(NOW - 24 * HOUR).toISOString(),
     ])
   })
 
@@ -300,6 +309,130 @@ describe('Home traffic', () => {
       windowError: null,
     })
     expect(api.reads('window')).toHaveLength(2)
+  })
+
+  it('keeps the last fallback window while a replacement read is in flight', async () => {
+    const api = replayApi({ series: false })
+    let holdWindow = false
+    let releaseWindow: () => void = () => undefined
+    const fetchJSON: FetchJSON = async <T>(url: string, label: string, signal: AbortSignal) => {
+      const parsed = new URL(url, 'https://dashboard.example')
+      if (holdWindow && parsed.searchParams.get('limit') === '100') {
+        await new Promise<void>((resolve) => {
+          releaseWindow = resolve
+        })
+      }
+      return api.fetchJSON<T>(url, label, signal)
+    }
+    const traffic = createHomeTraffic({
+      scope: 'user-1',
+      storage: new MemoryStorage(),
+      fetchJSON,
+      now: () => NOW,
+    })
+    traffic.select('24h')
+    await settle()
+    expect(traffic.getState('24h').window?.sampled).toBe(3)
+
+    holdWindow = true
+    api.setRecords([record('r0', 0), ...RECORDS])
+    traffic.refresh()
+    await settle()
+    expect(traffic.getState('24h')).toMatchObject({
+      aggregate: { record_count: 4 },
+      rows: [{ id: 'r0' }, { id: 'r1' }, { id: 'r2' }, { id: 'r3' }],
+      window: { sampled: 3 },
+    })
+
+    holdWindow = false
+    releaseWindow()
+    await settle()
+    expect(traffic.getState('24h').window?.sampled).toBe(4)
+  })
+
+  it('serializes a newer fallback generation behind the active window read', async () => {
+    const api = replayApi({ series: false })
+    let holdWindow = false
+    let activeWindowReads = 0
+    let maximumWindowReads = 0
+    let windowReads = 0
+    const releases: Array<() => void> = []
+    const fetchJSON: FetchJSON = async <T>(url: string, label: string, signal: AbortSignal) => {
+      const parsed = new URL(url, 'https://dashboard.example')
+      if (holdWindow && parsed.searchParams.get('limit') === '100') {
+        windowReads += 1
+        activeWindowReads += 1
+        maximumWindowReads = Math.max(maximumWindowReads, activeWindowReads)
+        await new Promise<void>((resolve) => releases.push(resolve))
+        activeWindowReads -= 1
+      }
+      return api.fetchJSON<T>(url, label, signal)
+    }
+    const traffic = createHomeTraffic({
+      scope: 'user-1',
+      storage: new MemoryStorage(),
+      fetchJSON,
+      now: () => NOW,
+    })
+    traffic.select('24h')
+    await settle()
+
+    holdWindow = true
+    api.setRecords([record('r0', 0), ...RECORDS])
+    traffic.refresh()
+    await settle()
+    expect(windowReads).toBe(1)
+    expect(activeWindowReads).toBe(1)
+
+    api.setRecords([record('newest', 0), record('r0', 1), ...RECORDS])
+    traffic.refresh()
+    await settle()
+    expect(windowReads).toBe(1)
+    expect(maximumWindowReads).toBe(1)
+
+    releases.shift()?.()
+    await settle()
+    expect(windowReads).toBe(2)
+    expect(activeWindowReads).toBe(1)
+    expect(maximumWindowReads).toBe(1)
+
+    releases.shift()?.()
+    await settle()
+    expect(activeWindowReads).toBe(0)
+    expect(traffic.getState('24h').window?.sampled).toBe(5)
+  })
+
+  it('keeps and retries the last fallback window after a replacement fails', async () => {
+    let failWindow = false
+    const api = replayApi({
+      series: false,
+      fail: (url) =>
+        failWindow && url.searchParams.get('limit') === '100'
+          ? new Error('Fallback refresh failed')
+          : undefined,
+    })
+    const traffic = source(api)
+    traffic.select('24h')
+    await settle()
+
+    failWindow = true
+    api.setRecords([record('r0', 0), ...RECORDS])
+    traffic.refresh()
+    await settle()
+    expect(traffic.getState('24h')).toMatchObject({
+      aggregate: { record_count: 4 },
+      window: { sampled: 3 },
+      windowError: 'Fallback refresh failed',
+    })
+
+    failWindow = false
+    traffic.refresh()
+    await settle()
+    expect(traffic.getState('24h')).toMatchObject({
+      window: { sampled: 4 },
+      windowError: null,
+    })
+    expect(api.reads('window')).toHaveLength(3)
   })
 
   it('stops its reads when disposed and starts again on the next select', async () => {
