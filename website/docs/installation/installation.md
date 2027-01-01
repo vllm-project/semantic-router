@@ -5,6 +5,7 @@ sidebar_position: 1
 description: Install the vllm-sr CLI on Linux, macOS or WSL2, check what each host needs, and remove it again.
 ---
 
+import Link from '@docusaurus/Link'
 import Tabs from '@theme/Tabs'
 import TabItem from '@theme/TabItem'
 import CodeBlock from '@theme/CodeBlock'
@@ -60,7 +61,7 @@ On macOS, containers get no GPU, so the Router runs on the CPU; see
     Copy this prompt into your coding agent:
     <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
     The prompt points to the public <a href={AGENT_SKILL_PATH}>vLLM SR agent skill</a>.
-    See <a href={AGENT_INSTALL_DOC_PATH}>Install with an agent</a> for what it does and its safety boundaries.
+    See <Link to={AGENT_INSTALL_DOC_PATH}>Install with an agent</Link> for what it does and its safety boundaries.
   </TabItem>
 </Tabs>
 
