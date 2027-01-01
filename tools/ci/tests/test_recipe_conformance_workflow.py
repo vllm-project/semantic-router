@@ -67,6 +67,10 @@ class RecipeConformanceWorkflowTests(unittest.TestCase):
         self.assertLess(swap, names.index("Run maintained recipe probes"))
         self.assertIn("swapon", steps[swap]["run"])
         self.assertEqual(steps[swap]["if"], "runner.environment == 'github-hosted'")
+        # Swapping to an unwritten file on a snapshot disk stops the runner (#9825).
+        run = steps[swap]["run"]
+        self.assertLess(run.index("/dev/mapper/*"), run.index("dd if=/dev/zero"))
+        self.assertLess(run.index("dd if=/dev/zero"), run.index("mkswap"))
 
     def test_report_fails_closed_on_the_source_aware_live_matrix(self) -> None:
         report_needs = needs(self.workflow.jobs["report"])
