@@ -94,12 +94,14 @@ type workflowPlan struct {
 	Final *workflowFinalStep `json:"final,omitempty"`
 }
 
+// workflowPlanStep is one step of a plan. A nil AccessList exposes every
+// earlier output and an empty one exposes none, so a stored plan must keep [].
 type workflowPlanStep struct {
 	ID         string   `json:"id,omitempty"`
 	Role       string   `json:"role,omitempty"`
 	Models     []string `json:"models,omitempty"`
 	Prompt     string   `json:"prompt,omitempty"`
-	AccessList []string `json:"access_list,omitempty"`
+	AccessList []string `json:"access_list,omitzero"`
 }
 
 type workflowFinalStep struct {

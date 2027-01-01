@@ -14,6 +14,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/openai/openai-go"
+	"github.com/tidwall/gjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
@@ -515,6 +516,83 @@ func TestWorkflowsAccessListExposesPriorOutputWithoutToolTrajectory(t *testing.T
 	}
 	if consumerSawLookupToolTrajectory {
 		t.Fatal("access-list consumer received prior agent private tool trajectory")
+	}
+}
+
+// A tool call pauses the first step, and the second step runs from the stored
+// plan. The stored plan must keep an omitted access list and [] apart.
+func TestWorkflowsResumeKeepsAccessList(t *testing.T) {
+	cases := []struct {
+		name       string
+		field      string
+		accessList []string
+		wantOutput bool
+	}{
+		{name: "omitted", wantOutput: true},
+		{name: "empty", field: `,"access_list":[]`, accessList: []string{}},
+		{name: "named", field: `,"access_list":["lookup-agent"]`, accessList: []string{"lookup-agent"}, wantOutput: true},
+	}
+	backends := []string{config.WorkflowStateBackendFile, config.WorkflowStateBackendMemory, config.WorkflowStateBackendRedis}
+	for _, backend := range backends {
+		for _, mode := range []string{config.WorkflowModeStatic, config.WorkflowModeDynamic} {
+			for _, tc := range cases {
+				t.Run(backend+"/"+mode+"/"+tc.name, func(t *testing.T) {
+					plan := `{"steps":[{"id":"lookup-agent","models":["worker-a"]},{"id":"consumer","models":["worker-b"]` + tc.field + `}]}`
+					server, consumerPrompts := newWorkflowAccessListResumeServer(t, plan)
+					cfg := workflowToolLooperConfig(server.URL, t.TempDir())
+					cfg.Flow.State.StoreBackend = backend
+					if backend == config.WorkflowStateBackendRedis {
+						cfg.Flow.State.Redis.Address = miniredis.RunT(t).Addr()
+					}
+					req := workflowAccessListToolLooperRequest(workflowToolTestRequest())
+					req.Algorithm.Workflows.Roles[1].AccessList = tc.accessList
+					if mode == config.WorkflowModeDynamic {
+						req.Algorithm.Workflows.Mode = mode
+						req.Algorithm.Workflows.Roles = nil
+						req.Algorithm.Workflows.Planner = config.WorkflowPlannerConfig{Model: "planner"}
+					}
+
+					looper := NewWorkflowsLooper(cfg)
+					first, err := looper.Execute(context.Background(), req)
+					if err != nil {
+						t.Fatalf("first Execute failed: %v", err)
+					}
+					assistant, callID := assistantToolMessageFromResponse(t, first.Body)
+					req.OriginalRequest = workflowToolResumeRequest(t, assistant, callID)
+					if _, err = looper.Execute(context.Background(), req); err != nil {
+						t.Fatalf("resume Execute failed: %v", err)
+					}
+					prompts := consumerPrompts()
+					if len(prompts) != 1 {
+						t.Fatalf("consumer calls = %d, want 1", len(prompts))
+					}
+					if got := strings.Contains(prompts[0], "LOOKUP OUTPUT"); got != tc.wantOutput {
+						t.Errorf("consumer received the lookup output = %v, want %v:\n%s", got, tc.wantOutput, prompts[0])
+					}
+					assertWorkflowTracePlanAccessList(t, first.Body, tc.accessList)
+				})
+			}
+		}
+	}
+}
+
+// assertWorkflowTracePlanAccessList reads the second step of the plan that the
+// client sees. An omitted list stays out of it.
+func assertWorkflowTracePlanAccessList(t *testing.T, body []byte, want []string) {
+	t.Helper()
+	got := gjson.GetBytes(body, "flow.plan.steps.1.access_list")
+	if want == nil {
+		if got.Exists() {
+			t.Fatalf("trace plan shows an omitted access_list as %s", got.Raw)
+		}
+		return
+	}
+	wantJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Raw != string(wantJSON) {
+		t.Fatalf("trace plan access_list = %q, want %s", got.Raw, wantJSON)
 	}
 }
 
