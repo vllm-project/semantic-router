@@ -212,11 +212,9 @@ func (r *SemanticRouterReconciler) applyOperatorServices(canonical *routerconfig
 		canonical.Global.Services.API = api
 	}
 	if spec.Observability != nil {
-		observability, err := convertToTypedConfig[routerconfig.ObservabilityConfig](spec.Observability)
-		if err != nil {
+		if err := mergeIntoTypedConfig(&canonical.Global.Services.Observability, spec.Observability); err != nil {
 			return fmt.Errorf("config.observability: %w", err)
 		}
-		canonical.Global.Services.Observability = observability
 	}
 	return nil
 }
@@ -271,17 +269,21 @@ func (r *SemanticRouterReconciler) convertComplexityRules(spec []vllmv1alpha1.Co
 // stays as written.
 func convertToTypedConfig[T any](value interface{}) (T, error) {
 	var result T
+	err := mergeIntoTypedConfig(&result, value)
+	return result, err
+}
+
+func mergeIntoTypedConfig[T any](target *T, value interface{}) error {
 	data, err := json.Marshal(value)
 	if err != nil {
-		return result, err
+		return err
 	}
 	var node yaml.Node
 	if err = yaml.Unmarshal(data, &node); err != nil {
-		return result, err
+		return err
 	}
-	unquoteNumberFields(&node, reflect.TypeOf(result))
-	err = node.Decode(&result)
-	return result, err
+	unquoteNumberFields(&node, reflect.TypeOf(*target))
+	return node.Decode(target)
 }
 
 var (
