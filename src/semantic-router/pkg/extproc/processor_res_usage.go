@@ -40,6 +40,9 @@ type responseUsageMetrics struct {
 	// cacheCountsAggregated marks counts summed over several calls, where an
 	// omitted cache field and a zero look the same.
 	cacheCountsAggregated bool
+	// lastCall is the usage of the call that gave the answer when the counts
+	// are summed over several calls, nil when it is not known.
+	lastCall *responseUsageMetrics
 }
 
 func responseUsageTotal(usage responseUsageMetrics) int {

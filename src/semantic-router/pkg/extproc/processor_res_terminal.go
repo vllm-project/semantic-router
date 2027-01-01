@@ -11,6 +11,7 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 	}
 	usage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
 	if ctx.LooperStreamingActive && !usage.invalid {
+		lastCall := usage
 		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
 		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)
 		usage.totalTokens += int(ctx.LooperIntermediateUsage.TotalTokens)
@@ -27,6 +28,7 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 		// does not make the sum a reads-only receipt.
 		usage.billedCost, usage.reasoningTokens = nil, 0
 		usage.cacheCountsAggregated = true
+		usage.lastCall = &lastCall
 	}
 	return usage
 }

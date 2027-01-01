@@ -28,7 +28,20 @@ type TokenUsage struct {
 	CachedInputTokens int64 `json:"cached_input_tokens,omitempty"`
 	CacheWriteTokens  int64 `json:"cache_write_tokens,omitempty"`
 	Unreported        bool  `json:"-"`
+
+	// Whether the backend sent each cache count, so that a zero it reported is
+	// told from a count it left out. Only the usage of a single call has them.
+	cacheReadReported  bool
+	cacheWriteReported bool
 }
+
+// CacheReadReported reports whether the call's backend sent a cache-read count.
+// It is false for a sum of calls.
+func (u TokenUsage) CacheReadReported() bool { return u.cacheReadReported }
+
+// CacheWriteReported reports whether the call's backend sent a cache-write
+// count. It is false for a sum of calls.
+func (u TokenUsage) CacheWriteReported() bool { return u.cacheWriteReported }
 
 // Add returns u with the usage of the given responses added to it. It is
 // nil-safe: nil responses contribute nothing, so callers can accumulate across
@@ -44,6 +57,7 @@ func (u TokenUsage) Add(resps ...*ModelResponse) TokenUsage {
 		u.CachedInputTokens += resp.Usage.CachedInputTokens
 		u.CacheWriteTokens += resp.Usage.CacheWriteTokens
 		u.Unreported = u.Unreported || resp.Usage.Unreported
+		u.cacheReadReported, u.cacheWriteReported = false, false
 	}
 	return u
 }
@@ -131,6 +145,7 @@ func (u *TokenUsage) UnmarshalJSON(data []byte) error {
 			writeSeen = true
 		}
 	}
+	u.cacheReadReported, u.cacheWriteReported = cachedSeen, writeSeen
 	return nil
 }
 

@@ -64,7 +64,7 @@ func TestLooperInternalResponseProtocolOverHTTP(t *testing.T) {
 				response, err := client.CallModel(context.Background(), &request, "public-model", streaming, 1, nil, "")
 				require.NoError(t, err)
 				require.Equal(t, "hello", response.Content)
-				require.Equal(t, looper.TokenUsage{PromptTokens: 2, CompletionTokens: 1, TotalTokens: 3}, response.Usage)
+				require.Equal(t, looper.TokenUsage{PromptTokens: 2, CompletionTokens: 1, TotalTokens: 3}, looper.SumUsage(response))
 			})
 		}
 	}

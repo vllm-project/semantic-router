@@ -121,6 +121,7 @@ func (l *ReMoMLooper) formatReMoMJSONResponse(
 		AlgorithmType:         "remom",
 		IntermediateResponses: allRoundResponses,
 		Usage:                 usage,
+		FinalCallUsage:        finalResponse.Usage,
 	}, cfg.IncludeIntermediateResponses, allRoundResponses)
 }
 
@@ -143,5 +144,6 @@ func (l *ReMoMLooper) formatReMoMStreamingResponse(
 	resp := streamingLooperResponse(sseBody, finalResponse.Model, modelsUsed, iterations, "remom")
 	resp.IntermediateResponses = allRoundResponses
 	resp.Usage = usage
+	resp.FinalCallUsage = finalResponse.Usage
 	return withReMoMExtension(resp, cfg.IncludeIntermediateResponses, allRoundResponses)
 }

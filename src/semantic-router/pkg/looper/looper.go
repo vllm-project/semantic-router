@@ -149,6 +149,11 @@ type Response struct {
 	// (extproc, dashboard, metrics) can read totals without re-parsing the body.
 	Usage TokenUsage `json:"usage,omitempty"`
 
+	// FinalCallUsage is the usage of the one call that gave the served answer:
+	// what the final model's prompt cache holds after the turn. It is zero when
+	// that call's usage is not known.
+	FinalCallUsage TokenUsage `json:"-"`
+
 	// QuorumOutcome is set when a Fusion panel ended below its usable-response
 	// quorum and a policy decided what to serve. It lets callers record the
 	// decision in Replay and metrics on the success path, where no error carries

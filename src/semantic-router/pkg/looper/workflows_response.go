@@ -91,6 +91,7 @@ func formatWorkflowJSONResponse(
 		AlgorithmType:         "workflows",
 		IntermediateResponses: trace,
 		Usage:                 usage,
+		FinalCallUsage:        finalResp.Usage,
 	}, cfg, trace)
 }
 
@@ -145,6 +146,7 @@ func formatWorkflowToolCallJSONResponse(
 		AlgorithmType:         "workflows",
 		IntermediateResponses: trace,
 		Usage:                 usage,
+		FinalCallUsage:        finalResp.Usage,
 	}, cfg, trace)
 }
 
@@ -173,6 +175,7 @@ func formatWorkflowStreamingResponse(
 	resp := streamingLooperResponse(body, finalResp.Model, modelsUsed, iterations, "workflows")
 	resp.IntermediateResponses = trace
 	resp.Usage = usage
+	resp.FinalCallUsage = finalResp.Usage
 	return withWorkflowExtension(resp, cfg, trace)
 }
 
