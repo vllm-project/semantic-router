@@ -62,6 +62,16 @@ uv sync --locked --project src/training/model_embeddings/multimodal/large \
   --extra rocm --group download --group publish
 ```
 
+`download_data.py` decodes audio with `soundfile` (from the `download` group)
+and `librosa`. It does not need `torchcodec` or a system FFmpeg. Its tests are
+skipped without the `download` group. Run them with:
+
+```bash
+uv run --locked --project src/training/model_embeddings/multimodal/large \
+  --extra cpu --group download \
+  python -m unittest src.training.model_embeddings.multimodal.large.tests.test_download_data
+```
+
 The contract tests run from the repository root through `uv run --project`:
 
 ```bash

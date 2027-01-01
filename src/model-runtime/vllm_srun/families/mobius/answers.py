@@ -11,8 +11,74 @@ most likely level and ``MAD_unif = sum_i |i - (n - 1) / 2| / n``.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
+
+from ...errors import PackageError
+
+# The question types the core answers.
+CORE_TYPES = ("noul", "choice", "score")
+
+# Option-count buckets of a calibrated temperature, as the release's engines name them.
+BUCKETS = (("2", 2, 2), ("3-4", 3, 4), ("5-9", 5, 9), ("10+", 10, None))
+Temperature = float | dict[str, float]
+
+
+def _positive(name: str, value: Any) -> float:
+    try:
+        temperature = float(value)
+    except (TypeError, ValueError):
+        temperature = math.nan
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise PackageError(f"decision_config.json's {name} must be a positive number")
+    return temperature
+
+
+def read_temperatures(configured: Any) -> dict[str, Temperature]:
+    """``decision_config.json``'s ``temperature`` as the release's engines read it: absent (1), one
+    number for every type, or ``{"default": t, "choice": x, "noul": x, "score": x}``, where a type
+    left out takes ``default`` and each ``x`` is a number or option-count buckets
+    ``{"2": t, "3-4": t, "5-9": t, "10+": t}`` (a bucket left out takes the buckets' own
+    ``default``, else 1). Other keys, such as ``fitted_on``, are ignored."""
+    if configured is None:
+        return dict.fromkeys(CORE_TYPES, 1.0)
+    if not isinstance(configured, Mapping):
+        return dict.fromkeys(CORE_TYPES, _positive("temperature", configured))
+    default = _positive("temperature.default", configured.get("default", 1.0))
+    temperatures: dict[str, Temperature] = {}
+    for kind in CORE_TYPES:
+        value = configured.get(kind, default)
+        if not isinstance(value, Mapping):
+            temperatures[kind] = _positive(f"temperature.{kind}", value)
+            continue
+        unknown = sorted(set(value) - {name for name, _, _ in BUCKETS} - {"default"})
+        if unknown:
+            raise PackageError(
+                f"decision_config.json's temperature.{kind} has unknown option-count buckets {unknown}"
+            )
+        temperatures[kind] = {
+            name: _positive(f"temperature.{kind}.{name}", t)
+            for name, t in value.items()
+        }
+    return temperatures
+
+
+def option_bucket(options: int) -> str:
+    """A question's option-count bucket; one option falls in the first (its probability is 1 at any temperature)."""
+    for name, low, high in BUCKETS:
+        if options >= low and (high is None or options <= high):
+            return name
+    return BUCKETS[0][0]
+
+
+def temperature_of(
+    temperatures: Mapping[str, Temperature], kind: str, options: int
+) -> float:
+    """The temperature for a question's type, or for its option-count bucket where the type has them."""
+    value = temperatures[kind]
+    if not isinstance(value, dict):
+        return value
+    return value.get(option_bucket(options), value.get("default", 1.0))
 
 
 def tempered(probabilities: Sequence[float], temperature: float) -> list[float]:
