@@ -50,10 +50,16 @@ serving:
     replicas: true
     validated_on:
     - h200
+    - dgx_spark_gb10
 variants:
   default:
     precision: fp32
 records:
+- source: src/model-runtime/docs/records/vela-fast-pico-gb10.md
+  platforms:
+  - nvidia
+  hardware:
+  - dgx_spark_gb10
 - source: src/model-runtime/docs/records/vela31-pico-parity.md
   platforms:
   - cpu
