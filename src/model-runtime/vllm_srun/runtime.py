@@ -41,6 +41,7 @@ from .errors import (
     VerificationError,
     with_reason,
 )
+from .execution.local import ManagedLocalExecutor
 from .heads.task import answers_alike
 from .placement import (
     Placement,
@@ -55,6 +56,7 @@ from .plugins.base import (
     DEADLINE,
     SURFACES,
     DeviceInfo,
+    Engine,
     EngineOptions,
     Expired,
     LoadedModel,
@@ -68,12 +70,13 @@ from .plugins.base import (
     UnsupportedSurfaceError,
     VerifiedPackage,
 )
+from .plugins.binding import ExecutionBinding, FamilyFrontend
 from .plugins.decisions import join_states, split_states
 from .registry import builtin
 from .registry.artifacts import digest_counts, use_digest_cache
 from .registry.resolve import resolve
 from .scheduler import calibration
-from .scheduler.batching import Batcher, SharedContext
+from .scheduler.batching import Batcher, SharedContext, auto_shared_tokens
 from .scheduler.scheduler import STOP_SECONDS, Forward, Scheduler, SchedulerLimits
 from .supervision.metrics import RuntimeMetrics
 from .supervision.readiness import STATES, Health, golden_check
@@ -308,6 +311,7 @@ class Prepared:
     """A request planned for one model, ready to submit to its scheduler."""
 
     served: ServedModel
+    binding: ExecutionBinding[Any, Any]
     request: SurfaceRequest
     plan: SurfacePlan[Any]
 
@@ -362,8 +366,36 @@ class ResultCache:
                 self._values.popitem(last=False)
 
 
+@dataclass(frozen=True)
+class _LocalPlan:
+    placement: Placement
+    spec: ModelSpec
+    engine: Engine
+    options: EngineOptions
+
+
+class _IncompleteShutdownError(RuntimeError):
+    """A failed load still owns resources. A second load would replace them."""
+
+
+def _cleanup_failed_load(error: BaseException, close: Callable[[], str | None]) -> None:
+    """Only a clean handoff permits a retry, including a precision fallback."""
+    try:
+        running = close()
+    except Exception as cleanup:
+        raise _IncompleteShutdownError(
+            f"{type(error).__name__}: {error}, cleanup failed: {cleanup}"
+        ) from error
+    if running is not None:
+        raise _IncompleteShutdownError(
+            f"{type(error).__name__}: {error}, {running}"
+        ) from error
+
+
 class ServedModel:
     """One model of the process: its configuration, loaded model, scheduler and health."""
+
+    binding: ExecutionBinding[Any, Any] | None = None
 
     def __init__(self, runtime: Runtime, config: ModelConfig):
         self.runtime = runtime
@@ -371,6 +403,7 @@ class ServedModel:
         self.health = Health()
         self.family: ModelFamily | None = None
         self.package: VerifiedPackage | None = None
+        # Local tools borrow this instance. Once bound, only its executor closes it.
         self.model: LoadedModel[Any, Any] | None = None
         self.placement: Placement | None = None
         self.engine = config.engine
@@ -398,16 +431,28 @@ class ServedModel:
         self._reported: BaseException | None = None
         self._reporting = threading.Lock()
         self._stop_lock = threading.Lock()
+        # Some planners generate on the device before the scheduler sees a job.
+        self._planning_idle = threading.Condition()
+        self._device_planners = 0
+        self._draining = False
 
     # -- names ---------------------------------------------------------------
 
     @property
+    def frontend(self) -> FamilyFrontend[Any, Any] | None:
+        binding = self.binding
+        return binding.frontend if binding is not None else None
+
+    @property
+    def _configured_id(self) -> str | None:
+        return self.label if len(self.runtime.served) > 1 else self.config.name
+
+    @property
     def served_id(self) -> str | None:
-        if self.config.name:
-            return self.config.name
-        if len(self.runtime.served) > 1:
-            return self.label
-        return self.model.info.id if self.model else None
+        frontend = self.frontend
+        return self._configured_id or (
+            frontend.info.id if frontend is not None else None
+        )
 
     @property
     def label(self) -> str:
@@ -415,36 +460,29 @@ class ServedModel:
 
     def names(self) -> set[str]:
         names = {self.config.name, self.config.model, name_of(self.config.model)}
-        if self.model is not None:
+        frontend = self.frontend
+        if frontend is not None:
+            info = frontend.info
+            others = [other for other in self.runtime.served if other is not self]
             if not any(
-                other is not self
-                and (
-                    other.config.name == self.model.info.id
-                    or other.config.model == self.config.model
-                    or (
-                        other.model is not None
-                        and other.model.info.id == self.model.info.id
-                    )
-                )
-                for other in self.runtime.served
+                other.config.name == info.id
+                or other.config.model == self.config.model
+                or ((view := other.frontend) is not None and view.info.id == info.id)
+                for other in others
             ):
-                names.add(self.model.info.id)
-            if self.model.info.repo and not any(
-                other is not self
-                and (
-                    other.config.name == self.model.info.repo
-                    or (
-                        other.model is not None
-                        and other.model.info.repo == self.model.info.repo
-                    )
+                names.add(info.id)
+            if info.repo and not any(
+                other.config.name == info.repo
+                or (
+                    (view := other.frontend) is not None and view.info.repo == info.repo
                 )
-                for other in self.runtime.served
+                for other in others
             ):
-                names.add(self.model.info.repo)
+                names.add(info.repo)
         return {name for name in names if name}
 
     def accepts(self, name: str) -> bool:
-        if self.model is None and self.config.name is None:
+        if self.binding is None and self.config.name is None:
             return name in self.names() or len(self.runtime.served) == 1
         return name in self.names()
 
@@ -460,12 +498,18 @@ class ServedModel:
         malformed answers), and the reason names which. The retry is placed at
         the FP32 size, so a memory budget has to fit FP32 for it to serve.
         """
+        if self.model is not None or self.binding is not None:
+            raise _IncompleteShutdownError(f"{self.label} already owns a loaded model")
         self.bf16_refused = None
         try:
             self._load(cpu_bf16=True)
-        except VerificationError:
+        except VerificationError as exc:
             if self.golden_dtype is None:
                 raise
+            if self.runtime._stopping.is_set():
+                raise _RuntimeStoppingError(
+                    "runtime shutdown began during verification"
+                ) from exc
             golden = self.health.golden
             detail = golden.detail or "golden check failed"
             if golden.reference is not None:
@@ -475,10 +519,35 @@ class ServedModel:
             self._load(cpu_bf16=False)
 
     def _load(self, cpu_bf16: bool) -> None:
-        process = self.runtime.config
-        config = self.config
         self.golden_dtype = None
         self.golden_kernels = ()
+        family, package, spec = self._resolve_package()
+        plan = self._plan_local(family, package, spec, cpu_bf16)
+        self._load_local(family, package, plan)
+        try:
+            self._start(self.runtime.config, plan.placement)
+            self._publish_ready()
+        except BaseException as exc:
+            # An unfinished stop must retain the scheduler and binding.
+            _cleanup_failed_load(exc, self.stop)
+            self.scheduler = None
+            raise
+        log.info(
+            "serving %s on %s (max_num_seqs %d, max_num_batched_tokens %d from %s, "
+            "batch_window_ms %g, dtype %s, shared context %s, %s numerics)",
+            self.label,
+            plan.placement.device.label,
+            self.args.max_num_seqs,
+            self.args.max_num_batched_tokens,
+            self.limits_source,
+            self.args.batch_window_ms,
+            self.precision,
+            "on" if self.shared else "off",
+            self.numerics,
+        )
+
+    def _resolve_package(self) -> tuple[ModelFamily, VerifiedPackage, ModelSpec]:
+        process, config = self.runtime.config, self.config
         check_device(config.model, config.device)
         check_tokenizers()
         self.health.set("loading", "resolving the model")
@@ -521,7 +590,16 @@ class ServedModel:
                     f"limit of {package.max_input_tokens} tokens"
                 )
             package = replace(package, max_input_tokens=limit)
-        spec = family.describe(package)
+        return family, package, family.describe(package)
+
+    def _plan_local(
+        self,
+        family: ModelFamily,
+        package: VerifiedPackage,
+        spec: ModelSpec,
+        cpu_bf16: bool,
+    ) -> _LocalPlan:
+        process, config = self.runtime.config, self.config
         # A grafted LM head loads beside the backbone at the backbone's dtype.
         parameters = (package.loaded_parameters or 0) + lm_head_parameters(spec)
         budget = (
@@ -617,6 +695,12 @@ class ServedModel:
             batch_invariant=invariant,
             keep_stored=placement.keeps_stored,
         )
+        return _LocalPlan(placement, spec, engine, engine_options)
+
+    def _load_local(
+        self, family: ModelFamily, package: VerifiedPackage, plan: _LocalPlan
+    ) -> None:
+        placement, device = plan.placement, plan.placement.device
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
         free = device.free_memory
         self.health.set(
@@ -632,100 +716,136 @@ class ServedModel:
                 work = partial(pinned.run, work)
             return placement.accelerator.execute(placement.device, work)
 
+        # Keep host reads outside device dispatch so neighbouring models can run.
         engine_model = execute(
-            engine.read(spec, placement.accelerator, placement.device, engine_options)
+            plan.engine.read(plan.spec, placement.accelerator, device, plan.options)
         )
         try:
-            model = execute(lambda: family.load(package, spec, engine_model))
-        except BaseException:
-            engine_model.close()
+            model = execute(lambda: family.load(package, plan.spec, engine_model))
+        except BaseException as exc:
+            _cleanup_failed_load(exc, engine_model.close)
             raise
-        self.family, self.package, self.placement, self.model = (
-            family,
-            package,
-            placement,
-            model,
-        )
+
+        binding = self._bind_local(model, placement, execute)
+        self.family, self.package, self.placement = family, package, placement
+        self.model = model
+        with self._planning_idle:
+            self._draining = False
+            self.binding = binding
+
+    def _bind_local(
+        self,
+        model: LoadedModel[Any, Any],
+        placement: Placement,
+        execute: Callable[[Any], Any],
+    ) -> ExecutionBinding[Any, Any]:
         try:
-            self._start(process, execute)
+            executor = ManagedLocalExecutor(
+                model,
+                dispatch=execute,
+                batch_dispatch=(
+                    execute
+                    if model.device_thread or placement.device.accelerator != "cpu"
+                    else self._inline()
+                ),
+                compare=answers_alike,
+            )
+        except BaseException as exc:
+            _cleanup_failed_load(exc, model.close)
+            raise
+        try:
+            report = executor.start(
+                engine=self.engine,
+                accelerator=placement.accelerator.name,
+                accelerator_validated=bool(placement.accelerator.validated),
+                device_label=placement.device.label,
+                precision=self.precision,
+            )
+            return ExecutionBinding(model, model, executor, report)
+        except BaseException as exc:
+            _cleanup_failed_load(
+                exc, partial(executor.close, time.monotonic() + STOP_SECONDS)
+            )
+            raise
 
-            with self.runtime._lifecycle_lock:
-                if self.runtime._stopping.is_set():
-                    raise _RuntimeStoppingError(
-                        "runtime shutdown began during model initialization"
-                    )
-
-                metrics = self.runtime.metrics
-                metrics.model_info.labels(
-                    model=self.label,
-                    revision=model.info.revision or "local",
-                    family=family.name,
-                    engine=self.engine,
-                    accelerator=placement.accelerator.name,
-                    device=placement.device.label,
-                    dtype=self.precision,
-                    numerics=self.numerics,
-                ).set(1)
-                metrics.model_memory.labels(model=self.label).set(
-                    model.engine_model.memory_bytes()
+    def _publish_ready(self) -> None:
+        binding = self.binding
+        assert binding is not None and self.family is not None
+        report = binding.report
+        # Skip probes after shutdown. Do not hold the lock across plugin calls,
+        # and check again under the lock before publishing readiness.
+        if self.runtime._stopping.is_set():
+            raise _RuntimeStoppingError(
+                "runtime shutdown began before readiness probes"
+            )
+        revision = binding.frontend.info.revision or "local"
+        memory = binding.executor.memory_bytes()
+        with self.runtime._lifecycle_lock:
+            if self.runtime._stopping.is_set():
+                raise _RuntimeStoppingError(
+                    "runtime shutdown began during model initialization"
                 )
-                self.health.set("ready", self.unpinned or self.bf16_refused)
+            metrics = self.runtime.metrics
+            metrics.model_info.labels(
+                model=self.label,
+                revision=revision,
+                family=self.family.name,
+                engine=report.engine,
+                accelerator=report.accelerator,
+                device=report.device_label,
+                dtype=report.precision,
+                numerics=self.numerics,
+            ).set(1)
+            metrics.model_memory.labels(model=self.label).set(memory)
+            self.health.set("ready", self.unpinned or self.bf16_refused)
 
-        except BaseException:
-            self.stop()
-            self.scheduler = self.model = None
-            raise
-        log.info(
-            "serving %s on %s (max_num_seqs %d, max_num_batched_tokens %d from %s, "
-            "batch_window_ms %g, dtype %s, shared context %s, %s numerics)",
-            self.label,
-            placement.device.label,
-            self.args.max_num_seqs,
-            self.args.max_num_batched_tokens,
-            self.limits_source,
-            self.args.batch_window_ms,
-            self.precision,
-            "on" if self.shared else "off",
-            self.numerics,
-        )
-
-    def _start(self, process: ServeConfig, execute: Callable[[Any], Any]) -> None:
-        """Build the batcher from the engine arguments, start the worker and pass the golden check."""
-        assert self.model is not None and self.placement is not None
-        model, placement = self.model, self.placement
+    def _start(self, process: ServeConfig, placement: Placement) -> None:
+        """Bind live scheduling policy, then start and verify the borrowed executor."""
+        binding = self.binding
+        assert binding is not None
+        policy, executor = binding.policy, binding.executor
         sharing = SharedContext()
-        unavailable = sharing.unavailable(model)
+        unavailable = sharing.unavailable(
+            policy, supports_shared_context=binding.report.supports_shared_context
+        )
         requested = self.args.enable_shared_context
         if requested and unavailable:
             raise RuntimeError(f"enable_shared_context: {unavailable}")
         self.shared = (
-            (model.shared_context_default if requested is None else requested)
+            (policy.shared_context_default if requested is None else requested)
             and unavailable is None
             and not self.args.batch_invariant
         )
-        if self.args.batch_invariant and not model.batch_invariant:
-            model.batch_invariant = self._answers_alike(model, execute)
-            if not model.batch_invariant:
-                gaps = model.engine_model.invariant_gaps
-                log.warning(
-                    "%s answers a row differently in a batch, so batch_invariant "
-                    "runs each row alone%s",
-                    self.label,
-                    f" (no invariant variant: {', '.join(gaps)})" if gaps else "",
-                )
-                self.args = replace(self.args, max_num_seqs=1)
+        if (
+            self.args.batch_invariant
+            and not policy.batch_invariant
+            and not executor.probe_invariance(self._invariance_items(binding.frontend))
+        ):
+            gaps = executor.invariant_gaps()
+            log.warning(
+                "%s answers a row differently in a batch, so batch_invariant "
+                "runs each row alone%s",
+                self.label,
+                f" (no invariant variant: {', '.join(gaps)})" if gaps else "",
+            )
+            self.args = replace(self.args, max_num_seqs=1)
         batcher = Batcher(self.args, sharing if self.shared else None)
-        batcher.bind(model)
+        threshold = (
+            auto_shared_tokens(*executor.shared_context_inputs())
+            if self.shared and sharing.threshold is None
+            else None
+        )
+        batcher.bind(policy, shared_threshold=threshold)
         self.numerics = (
             "exact"
-            if (model.batch_invariant or self.args.batch_invariant)
+            if (policy.batch_invariant or self.args.batch_invariant)
             and self.dtype == "auto"
             and not self.shared
-            and not model.engine_model.approximate_kernels
+            and not executor.approximate_kernels()
             else "approximate"
         )
         scheduler = Scheduler(
-            model,
+            policy,
             batcher,
             SchedulerLimits(
                 max_queue=process.max_queue,
@@ -734,11 +854,7 @@ class ServedModel:
                 layer_yield_tokens=self.args.layer_yield_tokens,
             ),
             observe=self.runtime.metrics.observe,
-            execute=(
-                execute
-                if model.device_thread or placement.device.accelerator != "cpu"
-                else self._inline()
-            ),
+            executor=executor,
             device_fault=placement.accelerator.device_fault,
             planning=self.runtime.planning_before,
             on_failure=lambda error: self.report_failure(
@@ -753,11 +869,19 @@ class ServedModel:
                 )
             self.scheduler = scheduler
             self.scheduler.start()
+        self._verify_and_calibrate(binding, placement, batcher)
+
+    def _verify_and_calibrate(
+        self,
+        binding: ExecutionBinding[Any, Any],
+        placement: Placement,
+        batcher: Batcher,
+    ) -> None:
         self.health.set("warming", "running the golden check")
         assert self.family is not None and self.package is not None
         self.health.golden = golden_check(
             self.golden_surface,
-            model.golden_compare,
+            binding.frontend.golden_compare,
             self.family.golden(self.package),
             placement.device.accelerator,
             tuple(
@@ -790,9 +914,9 @@ class ServedModel:
         ):
             self.health.set("warming", "calibrating the token budget")
             torch_device = placement.accelerator.torch_device(placement.device)
-            chosen = calibration.calibrate(
-                model,
-                execute,
+            chosen = calibration.calibrate_bound(
+                binding.policy,
+                binding.executor.run_calibration,
                 batcher.max_num_batched_tokens,
                 calibration.gpu_memory(torch_device),
                 integrated=placement.device.integrated,
@@ -804,26 +928,21 @@ class ServedModel:
                 batcher.max_num_batched_tokens = chosen.max_num_batched_tokens
                 self.limits_source = f"{self.limits_source}, calibrated"
                 log.info("calibrated %s: %s", self.label, chosen.describe())
-        model.engine_model.begin_traffic()
+        binding.executor.begin_traffic()
 
-    def _answers_alike(
-        self, model: LoadedModel[Any, Any], execute: Callable[[Any], Any]
-    ) -> bool:
-        """Whether the rows of the golden requests answer the same alone and in one merged forward."""
+    def _invariance_items(self, frontend: FamilyFrontend[Any, Any]) -> list[Any]:
+        """Plan the same rows as the golden requests before the scheduler starts."""
         assert self.family is not None and self.package is not None
-        items = [
+        return [
             item
             for golden in self.family.golden(self.package)
-            for item in model.plan_surface(
+            for item in frontend.plan_surface(
                 golden["surface"],
                 SurfaceRequest(
                     golden["surface"], golden["body"], None, False, time.monotonic()
                 ),
             ).items
         ]
-        return bool(items) and bool(
-            execute(partial(answers_alike, items, model.run, model.run_approximate))
-        )
 
     def _inline(self) -> Callable[[Callable[[], Any]], Any] | None:
         """How a model without a device thread runs its batches on the CPU: inline, in its choice scope if pinned."""
@@ -849,20 +968,36 @@ class ServedModel:
         )
 
     def stop(self, timeout: float = STOP_SECONDS) -> str | None:
-        """Stop the worker, then free the model once no forward can still use it.
+        """Drain the worker and any device-backed planning before freeing the model.
 
         What still runs after ``timeout`` seconds, if anything; the model then stays open.
         """
+        deadline = time.monotonic() + timeout
         with self._stop_lock:
+            binding, model = self.binding, self.model
+            if binding is not None:
+                with self._planning_idle:
+                    self._draining = True
             stopped = (
-                self.scheduler.stop(timeout) if self.scheduler is not None else True
+                self.scheduler.stop(max(0.0, deadline - time.monotonic()))
+                if self.scheduler is not None
+                else True
             )
-            if self.model is None:
+            if binding is None and model is None:
                 return None
             if stopped:
-                model = self.model
-                self.model = None
-                model.close()
+                if binding is not None:
+                    with self._planning_idle:
+                        if not self._planning_idle.wait_for(
+                            lambda: self._device_planners == 0,
+                            max(0.0, deadline - time.monotonic()),
+                        ):
+                            return f"{self.label}: device planning has not finished"
+                self.binding = self.model = None
+                if binding is not None:
+                    binding.executor.close(deadline)
+                elif model is not None:
+                    model.close()
                 return None
             forward = self.scheduler.forward if self.scheduler is not None else None
             running = (
@@ -909,7 +1044,9 @@ class ServedModel:
                 reason,
             )
         elif stall is not None:
-            self.health.set_if(("degraded", stall.reason), *stall.replaced)
+            with self.runtime._lifecycle_lock:
+                if not self.runtime._stopping.is_set():
+                    self.health.set_if(("degraded", stall.reason), *stall.replaced)
             self._stall = None
             log.warning(
                 "%s: the forward that ran longer than --forward-timeout-seconds "
@@ -936,24 +1073,62 @@ class ServedModel:
         The golden check's path, which the parity tools also measure: it ignores
         the engine arguments and the result cache, and runs before readiness.
         """
-        assert self.model is not None
+        binding = self.binding
+        assert binding is not None
         request = SurfaceRequest(surface, body, None, False, time.monotonic())
-        plan = self.model.plan_surface(surface, request)
+        plan = self.plan(binding, request, cached=False)
         results = self.submit_items(plan.items, None, reference=True).result()
-        return self.model.finish_surface(plan, results)
+        return binding.frontend.finish_surface(plan, results)
 
     def golden_surface(self, surface: str, body: dict[str, Any]) -> dict[str, Any]:
         """The comparable values of a golden response (``LoadedModel.golden_values``)."""
-        assert self.model is not None
-        return self.model.golden_values(surface, self.answer_alone(surface, body))
+        frontend = self.frontend
+        assert frontend is not None
+        return frontend.golden_values(surface, self.answer_alone(surface, body))
 
     # -- requests ------------------------------------------------------------
 
-    def require_ready(self) -> None:
-        if not self.health.ready or self.model is None:
+    def require_ready(self) -> ExecutionBinding[Any, Any]:
+        binding = self.binding
+        if not self.health.ready or binding is None:
             raise RuntimeServiceError(
                 "not_ready", f"model {self.label} is {self.health.state}"
             )
+        return binding
+
+    def plan(
+        self,
+        binding: ExecutionBinding[Any, Any],
+        request: SurfaceRequest,
+        *,
+        cached: bool,
+    ) -> SurfacePlan[Any]:
+        """Only planners that borrow the device participate in the shutdown drain."""
+        frontend = binding.frontend
+        device = frontend.plans_run_forwards
+        if device:
+            with self._planning_idle:
+                if (
+                    self._draining
+                    or self.binding is not binding
+                    or self.runtime._stopping.is_set()
+                ):
+                    raise RuntimeServiceError(
+                        "not_ready", f"model {self.label} is stopping"
+                    )
+                self._device_planners += 1
+        try:
+            if cached:
+                return frontend.plan_cached_surface(
+                    request.surface, request, self.cache.get
+                )
+            return frontend.plan_surface(request.surface, request)
+        finally:
+            if device:
+                with self._planning_idle:
+                    self._device_planners -= 1
+                    if not self._device_planners:
+                        self._planning_idle.notify_all()
 
     def submit_items(
         self, items: list[Any], deadline: float | None, reference: bool = False
@@ -992,17 +1167,26 @@ class ServedModel:
             item_lists, deadlines=deadlines, timing=timing, left=left
         )
 
-    def meta(self, queue_ms: float, compute_ms: float) -> dict[str, Any]:
-        assert self.model is not None and self.placement is not None
+    def meta(
+        self,
+        queue_ms: float,
+        compute_ms: float,
+        *,
+        binding: ExecutionBinding[Any, Any] | None = None,
+    ) -> dict[str, Any]:
+        if binding is None:
+            binding = self.binding
+        assert binding is not None
+        info, report = binding.frontend.info, binding.report
         return {
-            "model_id": self.model.info.repo or self.model.info.id,
-            "revision": self.model.info.revision,
-            "model_sha256": self.model.info.model_sha256,
-            "dtype": self.precision,
+            "model_id": info.repo or info.id,
+            "revision": info.revision,
+            "model_sha256": info.model_sha256,
+            "dtype": report.precision,
             "numerics": self.numerics,
-            "engine": self.engine,
-            "accelerator": self.placement.accelerator.name,
-            "device": self.placement.device.label,
+            "engine": report.engine,
+            "accelerator": report.accelerator,
+            "device": report.device_label,
             "queue_ms": round(queue_ms, 3),
             "compute_ms": round(compute_ms, 3),
         }
@@ -1026,9 +1210,10 @@ class ServedModel:
     # -- description ---------------------------------------------------------
 
     def card(self, plugins: list[dict[str, Any]]) -> dict[str, Any]:
-        if self.model is None or self.placement is None or self.package is None:
+        binding = self.binding
+        if binding is None:
             return {
-                "id": self.served_id or self.config.name or self.config.model,
+                "id": self._configured_id or self.config.model,
                 "object": "model",
                 "family": self.family.name if self.family else "unknown",
                 "surfaces": [],
@@ -1038,9 +1223,9 @@ class ServedModel:
                 "golden": self.health.golden.describe(),
                 "plugins": plugins,
             }
-        info = self.model.info
+        info, report = binding.frontend.info, binding.report
         card: dict[str, Any] = {
-            "id": self.served_id,
+            "id": self._configured_id or info.id,
             "object": "model",
             "owned_by": "vllm-sr",
             "family": info.family,
@@ -1054,10 +1239,10 @@ class ServedModel:
             "licence": info.licence,
             "engine_args": self.args.describe(self.shared),
             "numerics": self.numerics,
-            "engine": self.engine,
-            "accelerator": self.placement.accelerator.name,
-            "accelerator_validated": bool(self.placement.accelerator.validated),
-            "device": self.placement.device.label,
+            "engine": report.engine,
+            "accelerator": report.accelerator,
+            "accelerator_validated": report.accelerator_validated,
+            "device": report.device_label,
             "dtype": info.dtype if self.dtype == "auto" else self.dtype,
             "parameters": info.parameters,
             "ready": self.health.ready,
@@ -1187,10 +1372,11 @@ class Runtime:
             raise ValueError("served model names must be unique")
         self.health = ProcessHealth(self)
         self._thread: threading.Thread | None = None
-        # The model the background load is loading now; ``stop`` leaves it to the load.
+        # A synchronous load can overlap shutdown just like a background load.
         self._loading: ServedModel | None = None
         # Held to start a model's worker or report it ready, and to set ``_stopping``.
-        self._lifecycle_lock = threading.Lock()
+        self._lifecycle_lock = threading.Condition(threading.Lock())
+        self._loading_thread: threading.Thread | None = None
         self._stopping = threading.Event()
 
     # -- lifecycle -----------------------------------------------------------
@@ -1222,7 +1408,7 @@ class Runtime:
         return self.health.ready
 
     def stop(self, timeout: float = STOP_SECONDS) -> list[str]:
-        """Stop every model, waiting up to ``timeout`` seconds in all for the forwards in flight.
+        """Stop every model, sharing one timeout across loads, device planning and forwards.
 
         What still runs then, one entry per model; those models stay open. A
         load in flight starts no worker once stopping is set and frees its own
@@ -1232,13 +1418,22 @@ class Runtime:
         deadline = time.monotonic() + timeout
         with self._lifecycle_lock:
             self._stopping.set()
+            # A loader may have published ready immediately before this handoff.
+            # Revoke admission without overwriting an existing failure reason.
+            for served in self.served:
+                served.health.set_if(
+                    ("ready", served.health.reason), "degraded", "runtime stopping"
+                )
+            self.metrics.ready.set(0)
         loader = self._thread
         if loader is not None and loader is not threading.current_thread():
             loader.join(max(0.0, deadline - time.monotonic()))
         with self._lifecycle_lock:
-            loading = (
-                self._loading if loader is not None and loader.is_alive() else None
-            )
+            if self._loading_thread is not threading.current_thread():
+                self._lifecycle_lock.wait_for(
+                    lambda: self._loading is None, max(0.0, deadline - time.monotonic())
+                )
+            loading = self._loading
         abandoned = (
             [] if loading is None else [f"{loading.label}: its load has not finished"]
         )
@@ -1277,9 +1472,39 @@ class Runtime:
             freeze_autotune(self.config.autotune_cache)
         use_digest_cache(self.config.digest_cache)
         for served in self.served:
-            served.load()
+            self._load_one(served)
             self._ready_gauge()
         freeze_heap()
+
+    def _load_one(self, served: ServedModel) -> None:
+        """Hand off cleanup to stop() atomically, or finish it on the loader."""
+        with self._lifecycle_lock:
+            if self._stopping.is_set():
+                raise _RuntimeStoppingError("runtime shutdown began before loading")
+            if self._loading is not None:
+                raise RuntimeError("another model load is in progress")
+            self._loading = served
+            self._loading_thread = threading.current_thread()
+        try:
+            served.load()
+            with self._lifecycle_lock:
+                if not self._stopping.is_set():
+                    self._finish_loading()
+                    return
+            # stop() may have timed out and left the model to us.
+            if served.stop() is None:
+                served.scheduler = None
+            raise _RuntimeStoppingError("runtime shutdown began during model loading")
+        except BaseException:
+            with self._lifecycle_lock:
+                self._finish_loading()
+            raise
+
+    def _finish_loading(self) -> None:
+        """Release the loader's claim under the lifecycle lock."""
+        self._loading = None
+        self._loading_thread = None
+        self._lifecycle_lock.notify_all()
 
     def _load_all(self) -> None:
         """Load every model in order, then reload the ones that failed with back-off.
@@ -1306,32 +1531,12 @@ class Runtime:
         for attempt in range(1, attempts + 1):
             retry = []
             for served in pending:
-                with self._lifecycle_lock:
-                    if self._stopping.is_set():
-                        return
-                    self._loading = served
                 try:
-                    served.load()
-
-                    # Atomically decide whether the loader or Runtime.stop()
-                    # owns cleanup.
-                    with self._lifecycle_lock:
-                        stopping = self._stopping.is_set()
-                        if not stopping:
-                            self._loading = None
-
-                    if stopping:
-                        # Loading completed after shutdown began. Runtime.stop()
-                        # may have abandoned this model after its join timeout,
-                        # so the loader must release it.
-                        running = served.stop()
-                        if running is None:
-                            served.scheduler = None
-                            served.model = None
-                        return
+                    self._load_one(served)
                 except _RuntimeStoppingError:
                     return
                 except (
+                    _IncompleteShutdownError,
                     DependencyError,
                     PackageError,
                     UnsupportedArgumentError,
@@ -1354,10 +1559,6 @@ class Runtime:
                             f"retrying after {failure} (attempt {attempt} of {attempts})",
                         )
                         retry.append(served)
-                finally:
-                    with self._lifecycle_lock:
-                        if self._loading is served:
-                            self._loading = None
                 self._ready_gauge()
             freeze_heap()
             if not retry:
@@ -1401,7 +1602,7 @@ class Runtime:
 
     def _options(
         self,
-        served: ServedModel,
+        frontend: FamilyFrontend[Any, Any],
         surface: str,
         body: dict[str, Any],
         received: float | None = None,
@@ -1412,10 +1613,7 @@ class Runtime:
         values give equal deadlines.
         """
         options = body.get("options") or {}
-        assert served.model is not None
-        allowed = (
-            GENERIC_OPTIONS | SURFACE_OPTIONS[surface] | served.model.request_options
-        )
+        allowed = GENERIC_OPTIONS | SURFACE_OPTIONS[surface] | frontend.request_options
         for removed, message in REMOVED_OPTIONS.items():
             if isinstance(options, dict) and removed in options:
                 raise RuntimeServiceError("invalid_request", message)
@@ -1476,14 +1674,16 @@ class Runtime:
                 "invalid_request", f"unknown request fields: {sorted(unknown)}"
             )
         served = self.lookup(body.get("model"))
-        served.require_ready()
-        assert served.model is not None
-        if surface not in served.model.info.surfaces:
+        binding = served.require_ready()
+        frontend = binding.frontend
+        if surface not in frontend.info.surfaces:
             raise RuntimeServiceError(
                 "unsupported_surface",
                 f"model {served.label} does not serve /v1/{surface}",
             )
-        deadline, return_meta, received = self._options(served, surface, body, received)
+        deadline, return_meta, received = self._options(
+            frontend, surface, body, received
+        )
         roles = IMPLICIT_ROLES
         if surface == "decisions":
             try:
@@ -1494,45 +1694,45 @@ class Runtime:
                 body = {
                     **body,
                     "questions": normalize_presets(
-                        body["questions"], served.model.info.presets
+                        body["questions"], frontend.info.presets
                     ),
                 }
         request = SurfaceRequest(surface, body, deadline, return_meta, received, part)
         token = REQUEST_ROLES.set(roles)
         try:
-            if served.cache.entries > 0:
-                plan = served.model.plan_cached_surface(
-                    surface, request, served.cache.get
-                )
-            else:
-                plan = served.model.plan_surface(surface, request)
+            plan = served.plan(binding, request, cached=served.cache.entries > 0)
         except UnsupportedSurfaceError as exc:
             raise RuntimeServiceError("unsupported_surface", str(exc)) from exc
         except ValueError as exc:
             raise RuntimeServiceError.invalid(exc) from exc
         finally:
             REQUEST_ROLES.reset(token)
-        return Prepared(served, request, plan)
+        return Prepared(served, binding, request, plan)
 
     def finish(
         self, prepared: Prepared, results: Any, queue_ms: float, compute_ms: float
     ) -> dict[str, Any]:
         served, request, plan = prepared.served, prepared.request, prepared.plan
-        assert served.model is not None
-        body = served.model.finish_surface(plan, results)
+        # Shutdown can detach the load between result delivery and this call.
+        binding = prepared.binding
+        frontend = binding.frontend
+        body = frontend.finish_surface(plan, results)
         if request.surface == "decisions":
             for answer in body.get("answers", {}).values():
                 if isinstance(answer, dict):
                     with_reason(answer)
-        for kind, outcome in served.model.outcomes(request.surface, body):
+        for kind, outcome in frontend.outcomes(request.surface, body):
             self.metrics.questions.labels(type=kind, outcome=outcome).inc()
-        response: dict[str, Any] = {"model": served.served_id, **body}
+        response: dict[str, Any] = {
+            "model": served._configured_id or frontend.info.id,
+            **body,
+        }
         response.setdefault(
             "usage", {"input_tokens": plan.input_tokens, "output_tokens": 0}
         )
         if request.return_meta:
             response["meta"] = {
-                **served.meta(queue_ms, compute_ms),
+                **served.meta(queue_ms, compute_ms, binding=binding),
                 **response.get("meta", {}),
             }
         self.metrics.input_tokens.inc(plan.input_tokens)
@@ -1652,7 +1852,8 @@ class Runtime:
             served = self.lookup(body.get("model"))
         except RuntimeServiceError:
             return False
-        return served.model is not None and served.model.reads_assets
+        frontend = served.frontend
+        return frontend is not None and frontend.reads_assets
 
     def _planned(self) -> None:
         """The current call's requests are planned: batching windows stop waiting for it."""
@@ -1724,7 +1925,8 @@ class Runtime:
             size is not None
             and size <= INLINE_PLAN_BYTES
             and not any(
-                served.model is not None and served.model.plans_run_forwards
+                (frontend := served.frontend) is not None
+                and frontend.plans_run_forwards
                 for served in self.served
             )
         ):

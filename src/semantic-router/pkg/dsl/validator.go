@@ -459,7 +459,7 @@ var (
 var constraintRules = []constraintRule{
 	{field: "threshold", min: &floatZero, max: &floatOne},
 	{field: "similarity_threshold", min: &floatZero, max: &floatOne},
-	{field: "bm25_threshold", min: &floatZero, max: &floatOne},
+	{field: "bm25_threshold", min: &floatZero},
 	{field: "ngram_threshold", min: &floatZero, max: &floatOne},
 	{field: "verification_threshold", min: &floatZero, max: &floatOne},
 	{field: "exploration_rate", min: &floatZero, max: &floatOne},
