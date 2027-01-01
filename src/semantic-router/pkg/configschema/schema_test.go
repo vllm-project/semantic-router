@@ -288,3 +288,50 @@ func collectBindingObjects(node any, found *[]map[string]any) {
 		}
 	}
 }
+
+func TestSchemaPublishesShadowCacheConfigFields(t *testing.T) {
+	var document struct {
+		Defs map[string]struct {
+			Properties map[string]struct {
+				Type string `json:"type"`
+				Ref  string `json:"$ref"`
+			} `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(Document(), &document); err != nil {
+		t.Fatal(err)
+	}
+	store, ok := document.Defs["ResponseCacheStoreConfig"]
+	if !ok {
+		t.Fatal("ResponseCacheStoreConfig schema is missing")
+	}
+	shadowRef, ok := store.Properties["shadow_cache"]
+	if !ok || shadowRef.Ref != "#/$defs/ShadowCacheConfig" {
+		t.Fatalf("ResponseCacheStoreConfig.shadow_cache = %#v, want $ref #/$defs/ShadowCacheConfig", shadowRef)
+	}
+	shadowDef, ok := document.Defs["ShadowCacheConfig"]
+	if !ok {
+		t.Fatal("ShadowCacheConfig schema is missing")
+	}
+	wantFields := map[string]string{
+		"prefix_cap":              "integer",
+		"window_size":             "integer",
+		"sample_k":                "integer",
+		"eval_interval":           "integer",
+		"margin_p_mult":           "number",
+		"default_p_per_1k":        "number",
+		"default_r":               "number",
+		"auto_calibrate_pr":       "boolean",
+		"require_recent_non_harm": "boolean",
+	}
+	for field, wantType := range wantFields {
+		got, ok := shadowDef.Properties[field]
+		if !ok {
+			t.Errorf("ShadowCacheConfig schema is missing %q", field)
+			continue
+		}
+		if got.Type != wantType {
+			t.Errorf("ShadowCacheConfig.%s type = %q, want %q", field, got.Type, wantType)
+		}
+	}
+}

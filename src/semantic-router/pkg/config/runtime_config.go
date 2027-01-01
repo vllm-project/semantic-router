@@ -166,20 +166,45 @@ type MilvusConfig struct {
 type ResponseCacheStoreConfig struct {
 	BackendType string `yaml:"backend_type,omitempty"`
 	// InUse is set at load when a response_cache plugin uses the store.
-	InUse          bool          `yaml:"-" json:"-"`
-	MaxEntries     int           `yaml:"max_entries,omitempty"`
-	TTLSeconds     int           `yaml:"ttl_seconds"`
-	EvictionPolicy string        `yaml:"eviction_policy,omitempty"`
-	Redis          *RedisConfig  `yaml:"redis,omitempty"`
-	Valkey         *ValkeyConfig `yaml:"valkey,omitempty"`
-	Milvus         *MilvusConfig `yaml:"milvus,omitempty"`
-	Qdrant         *QdrantConfig `yaml:"qdrant,omitempty"`
+	InUse          bool               `yaml:"-" json:"-"`
+	MaxEntries     int                `yaml:"max_entries,omitempty"`
+	TTLSeconds     int                `yaml:"ttl_seconds"`
+	EvictionPolicy string             `yaml:"eviction_policy,omitempty"`
+	ShadowCache    *ShadowCacheConfig `yaml:"shadow_cache,omitempty"`
+	Redis          *RedisConfig       `yaml:"redis,omitempty"`
+	Valkey         *ValkeyConfig      `yaml:"valkey,omitempty"`
+	Milvus         *MilvusConfig      `yaml:"milvus,omitempty"`
+	Qdrant         *QdrantConfig      `yaml:"qdrant,omitempty"`
 	// Embedding names the deployment semantic reuse embeds with.
 	Embedding *EmbeddingBinding `yaml:"embedding,omitempty"`
 }
 
 // SemanticCache is retained for source compatibility.
 type SemanticCache = ResponseCacheStoreConfig
+
+// ShadowCacheConfig configures optional parameters for the coordinated
+// counterfactual eviction policy ("shadowcache") on the in-memory response
+// cache. Unset or zero values fall back to validated runtime defaults.
+type ShadowCacheConfig struct {
+	// PrefixCap is the estimated downstream GPU KV prefix-cache capacity in documents.
+	PrefixCap int `yaml:"prefix_cap,omitempty" json:"prefix_cap,omitempty"`
+	// WindowSize is the sliding counterfactual replay window length.
+	WindowSize int `yaml:"window_size,omitempty" json:"window_size,omitempty"`
+	// SampleK bounds candidate eviction replays; 0 uses the default (16) and negative values run exhaustive replay.
+	SampleK int `yaml:"sample_k,omitempty" json:"sample_k,omitempty"`
+	// EvalInterval runs counterfactual replay every T misses on a full cache.
+	EvalInterval int `yaml:"eval_interval,omitempty" json:"eval_interval,omitempty"`
+	// MarginPMult scales the variance-adjusted hysteresis margin before swapping.
+	MarginPMult float64 `yaml:"margin_p_mult,omitempty" json:"margin_p_mult,omitempty"`
+	// DefaultPPer1K is the fallback cold-prefill cost per 1,024 prompt tokens when auto-calibration is off.
+	DefaultPPer1K float64 `yaml:"default_p_per_1k,omitempty" json:"default_p_per_1k,omitempty"`
+	// DefaultR is the fallback warm-decode cost when auto-calibration is off.
+	DefaultR float64 `yaml:"default_r,omitempty" json:"default_r,omitempty"`
+	// AutoCalibratePR learns prefill/decode costs online from observed warm/cold upstream latencies.
+	AutoCalibratePR *bool `yaml:"auto_calibrate_pr,omitempty" json:"auto_calibrate_pr,omitempty"`
+	// RequireRecentNonHarm enforces a split-window recency consistency guard before swapping.
+	RequireRecentNonHarm bool `yaml:"require_recent_non_harm,omitempty" json:"require_recent_non_harm,omitempty"`
+}
 
 // QdrantConfig defines the complete configuration structure for Qdrant cache backend.
 type QdrantConfig struct {

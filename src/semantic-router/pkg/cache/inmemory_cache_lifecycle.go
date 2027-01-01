@@ -303,10 +303,10 @@ func (c *InMemoryCache) evictAtIndex(victimIdx int) {
 // registerEntryWithEvictionPolicy registers a new entry with the appropriate optimized eviction policy.
 // Caller must hold a write lock.
 func (c *InMemoryCache) registerEntryWithEvictionPolicy(entryIndex int, requestID string) {
-	c.registerEntryWithEvictionPolicyContext(entryIndex, requestID, "", "", nil, true)
+	c.registerEntryWithEvictionPolicyShadow(entryIndex, requestID, "", "", 1, true)
 }
 
-func (c *InMemoryCache) registerEntryWithEvictionPolicyContext(entryIndex int, requestID, model, query string, requestBody []byte, recordWindow bool) {
+func (c *InMemoryCache) registerEntryWithEvictionPolicyShadow(entryIndex int, requestID, prefixKey, query string, promptTokens int, recordWindow bool) {
 	switch c.evictionPolicyType {
 	case LRUEvictionPolicyType:
 		if c.optimizedLRU != nil {
@@ -318,8 +318,7 @@ func (c *InMemoryCache) registerEntryWithEvictionPolicyContext(entryIndex int, r
 		}
 	case ShadowCacheEvictionPolicyType:
 		if c.optimizedShadow != nil {
-			pfx, pToks := extractPrefixKey(model, requestBody)
-			c.optimizedShadow.OnInsertWithContext(entryIndex, requestID, pfx, query, pToks, recordWindow)
+			c.optimizedShadow.OnInsertWithContext(entryIndex, requestID, prefixKey, query, promptTokens, recordWindow)
 		}
 	default: // FIFO
 		if c.optimizedFIFO != nil {

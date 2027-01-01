@@ -383,6 +383,207 @@ func TestExtractPrefixKeyOpenAIAnthropicAndResponses(t *testing.T) {
 	}
 }
 
+func TestExtractPrefixKeyPartitionAndFramingIsolation(t *testing.T) {
+	makeProto := func(blocks []string, schema string) []byte {
+		content := make([]llmprotocol.Content, len(blocks))
+		for i, txt := range blocks {
+			content[i] = llmprotocol.Content{Kind: llmprotocol.ContentText, Text: txt}
+		}
+		b, err := MarshalSemanticRequest(llmprotocol.Request{
+			Model: "shared-model",
+			Instructions: []llmprotocol.InstructionBlock{
+				{Role: llmprotocol.RoleSystem, Content: content},
+			},
+			Tools: []llmprotocol.Tool{
+				{Name: "lookup", Description: "fetch record", InputSchema: []byte(schema)},
+			},
+			Messages: []llmprotocol.Message{
+				{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Q1"}}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("MarshalSemanticRequest: %v", err)
+		}
+		return b
+	}
+
+	// 1. Cross-partition / cross-model isolation for identical payloads.
+	body := makeProto([]string{"Enterprise Doc"}, `{"type":"object","properties":{"id":{"type":"string"}}}`)
+	kModelA, _ := extractPrefixKey("model-a", body)
+	kModelB, _ := extractPrefixKey("model-b", body)
+	if kModelA == kModelB {
+		t.Fatalf("expected distinct prefix keys across models/partitions, both got %s", kModelA)
+	}
+
+	// 2. Adjacent text-block framing prevents "ab"+"c" == "a"+"bc" collisions.
+	kFrame1, _ := extractPrefixKey("model-a", makeProto([]string{"ab", "c"}, `{}`))
+	kFrame2, _ := extractPrefixKey("model-a", makeProto([]string{"a", "bc"}, `{}`))
+	if kFrame1 == kFrame2 {
+		t.Fatalf("expected length-framed blocks to distinguish [ab,c] vs [a,bc]: %s", kFrame1)
+	}
+
+	// 3. Tool input schema changes must produce distinct prefix fingerprints.
+	kSchema1, _ := extractPrefixKey("model-a", makeProto([]string{"doc"}, `{"type":"object","properties":{"a":{"type":"string"}}}`))
+	kSchema2, _ := extractPrefixKey("model-a", makeProto([]string{"doc"}, `{"type":"object","properties":{"b":{"type":"integer"}}}`))
+	if kSchema1 == kSchema2 {
+		t.Fatalf("expected distinct prefix keys for different tool schemas: %s", kSchema1)
+	}
+
+	// 4. Raw Anthropic JSON with BOTH lowercase "system" and structured array "messages" must NOT drop "system".
+	anthStructured1 := []byte(`{"model":"claude","system":"Policy Alpha","messages":[{"role":"user","content":[{"type":"text","text":"Q1"}]}]}`)
+	anthStructured2 := []byte(`{"model":"claude","system":"Policy Beta","messages":[{"role":"user","content":[{"type":"text","text":"Q1"}]}]}`)
+	as1, _ := extractPrefixKey("claude", anthStructured1)
+	as2, _ := extractPrefixKey("claude", anthStructured2)
+	if as1 == as2 || as1 == "nopfx:claude" || as2 == "nopfx:claude" {
+		t.Fatalf("expected structured Anthropic system field to be preserved: as1=%s as2=%s", as1, as2)
+	}
+
+	// 5. Prefix-less single-turn requests return nopfx:<model>, yielding non-reusable KV docIDs
+	//    while preserving partition-scoped semantic keys for recurring identical queries.
+	noPfxBody := []byte(`{"model":"mistral","messages":[{"role":"user","content":"Hello world"}]}`)
+	npA, _ := extractPrefixKey("mistral-a", noPfxBody)
+	npB, _ := extractPrefixKey("mistral-b", noPfxBody)
+	if npA != "nopfx:mistral-a" || npB != "nopfx:mistral-b" {
+		t.Fatalf("expected nopfx:<model> keys, got npA=%s npB=%s", npA, npB)
+	}
+	if shadowDocID(npA, "req-1") == shadowDocID(npA, "req-2") {
+		t.Fatalf("expected non-reusable per-request docID for prefix-less prompts")
+	}
+	if buildSemanticKey("req-1", npA, "Hello") != buildSemanticKey("req-2", npA, "hello") {
+		t.Fatalf("expected recurring prefix-less query on same partition to share semantic key")
+	}
+	if buildSemanticKey("req-1", npA, "Hello") == buildSemanticKey("req-2", npB, "Hello") {
+		t.Fatalf("expected prefix-less semantic keys to stay isolated across partitions")
+	}
+}
+
+func TestShadowCacheDuplicateResidentRefCountReplay(t *testing.T) {
+	// Independent brute-force oracle for duplicate resident keys:
+	// Two physical residents hold key A (slot 0, refCount=2); one holds key B (slot 1, refCount=1).
+	// Evicting one physical copy of A leaves A resident, so A's events remain semantic hits!
+	win := newShadowRollingWindow(32)
+	keyA := uint64(101)
+	keyB := uint64(202)
+	candKey := uint64(303)
+	for i := 0; i < 6; i++ {
+		win.append(shadowReplayEvent{docID: 1, keyID: keyA, pCost: 8.0, rCost: 1.0})
+		win.append(shadowReplayEvent{docID: 2, keyID: keyB, pCost: 8.0, rCost: 1.0})
+	}
+	for i := 0; i < 4; i++ {
+		win.append(shadowReplayEvent{docID: 1, keyID: candKey, pCost: 8.0, rCost: 1.0})
+	}
+
+	sortedKeys := []uint64{keyA, keyB}
+	refCounts := []int{2, 1}
+	var scratch shadowReplayScratch
+	base, fullCosts := evaluateFullRingWithRefs(
+		&scratch, win.docs, win.keys, win.pCosts, win.rCosts,
+		win.startIdx(), win.size, sortedKeys, refCounts, candKey, 1,
+	)
+	sampBase, sampCosts := evaluateSampledRingWithRefs(
+		&scratch, win.docs, win.keys, win.pCosts, win.rCosts,
+		win.startIdx(), win.size, sortedKeys, refCounts, []int{0, 1}, candKey, 1,
+	)
+	if math.Abs(base-sampBase) > 1e-9 || math.Abs(fullCosts[0]-sampCosts[0]) > 1e-9 || math.Abs(fullCosts[1]-sampCosts[1]) > 1e-9 {
+		t.Fatalf("full vs sampled refCount mismatch: base=%f/%f costs=%v/%v", base, sampBase, fullCosts, sampCosts)
+	}
+	// Evicting one duplicate copy of A leaves A, B, and candKey ALL resident -> 0 misses -> cost == 0!
+	if fullCosts[0] != 0.0 {
+		t.Fatalf("expected evicting duplicate key A (refCount=2) to incur 0 cost, got %f", fullCosts[0])
+	}
+	// Evicting unique key B forces 6 misses on key B -> strictly worse than evicting duplicate A.
+	if fullCosts[1] <= fullCosts[0] {
+		t.Fatalf("expected evicting unique key B (%f) to cost more than evicting duplicate A (%f)", fullCosts[1], fullCosts[0])
+	}
+
+	// End-to-end policy check: with 2 copies of key A and 1 hot copy of key B, policy evicts a duplicate A slot.
+	autoOff := false
+	p := NewShadowCachePolicy(&ShadowCacheOptions{
+		PrefixCap:       1,
+		WindowSize:      32,
+		SampleK:         -1,
+		MarginPMult:     0.1,
+		DefaultPPer1K:   8.0,
+		DefaultR:        1.0,
+		AutoCalibratePR: &autoOff,
+	})
+	p.OnInsertWithContext(0, "a-dup-1", "docA", "shared qA", 4096, true)
+	p.OnInsertWithContext(1, "a-dup-2", "docA", "shared qA", 4096, true)
+	p.OnInsertWithContext(2, "b-uniq", "docB", "hot qB", 4096, true)
+	for i := 0; i < 6; i++ {
+		p.OnAccess(0, "a-dup-1")
+		p.OnAccess(2, "b-uniq")
+	}
+	vIdx, admit := p.EvaluateCandidateSwapWithQuery("cand-1", "docA", "new qC", 4096)
+	if !admit {
+		vIdx, admit = p.EvaluateCandidateSwapWithQuery("cand-2", "docA", "new qC", 4096)
+	}
+	if !admit || (vIdx != 0 && vIdx != 1) {
+		t.Fatalf("expected duplicate key A slot (0 or 1) to be evicted over unique hot key B (2), got admit=%v vIdx=%d", admit, vIdx)
+	}
+}
+
+func TestShadowCacheCalibratorDefaultsRepricingAndOptionBounds(t *testing.T) {
+	// 1. Auto-calibrate mode falls back to configured DefaultPPer1K/DefaultR before warm+cold arrive.
+	autoOn := true
+	p := NewShadowCachePolicy(&ShadowCacheOptions{
+		PrefixCap:       999999,
+		WindowSize:      999999,
+		SampleK:         999999,
+		EvalInterval:    999999,
+		MarginPMult:     math.NaN(),
+		DefaultPPer1K:   6.0,
+		DefaultR:        2.0,
+		AutoCalibratePR: &autoOn,
+	})
+	if p.opts.PrefixCap != maxShadowPrefixCap || p.opts.WindowSize != maxShadowWindowSize ||
+		p.opts.SampleK != maxShadowSampleK || p.opts.EvalInterval != maxShadowEvalInterval ||
+		p.opts.MarginPMult != 1.0 {
+		t.Fatalf("expected oversized/NaN options to be safely bounded: %+v", p.opts)
+	}
+	pEst, rEst := p.calibrator.estimatePR(2048)
+	if math.Abs(pEst-12.0) > 1e-6 || math.Abs(rEst-2.0) > 1e-6 {
+		t.Fatalf("expected pre-calibration fallback to configured defaults (12.0, 2.0), got (%f, %f)", pEst, rEst)
+	}
+
+	// 2. NaN/Inf observations must be ignored without poisoning calibrator.
+	p.ObserveLatency(math.NaN(), 4096, true)
+	p.ObserveLatency(math.Inf(1), 4096, false)
+	if _, ok := p.CalibratedPR(4096); ok {
+		t.Fatalf("expected NaN/Inf observations to be ignored")
+	}
+
+	// 3. Repricing updates previously recorded window events once calibration converges.
+	p.OnInsertWithContext(0, "r1", "docA", "q1", 4096, true)
+	beforeP := p.window.pCosts[0]
+	for i := 0; i < 10; i++ {
+		p.ObserveLatency(0.10, 4096, true)
+		p.ObserveLatency(2.10, 4096, false)
+	}
+	p.window.repriceFromCalibrator(p.calibrator)
+	afterP := p.window.pCosts[0]
+	if math.Abs(beforeP-afterP) < 1.0 {
+		t.Fatalf("expected window event to reprice after calibration: before=%f after=%f", beforeP, afterP)
+	}
+}
+
+func TestShadowCacheRequireRecentNonHarmWarmedGuard(t *testing.T) {
+	win := newShadowRollingWindow(32)
+	// Warmup half accesses doc 1; recent half accesses doc 1 again.
+	// With warmup, doc 1 is already in the KV LRU so recent cost is rCost (1.0), not pCost+rCost (9.0).
+	for i := 0; i < 8; i++ {
+		win.append(shadowReplayEvent{docID: 1, keyID: uint64(10 + i), pCost: 8.0, rCost: 1.0})
+	}
+	coldRecent := evalCacheSetRing(win.docs, win.keys, win.pCosts, win.rCosts, 4, 4, nil, 2)
+	warmedRecent := evalCacheSetRingWarmed(win.docs, win.keys, win.pCosts, win.rCosts, 0, 4, 4, nil, 2)
+	if math.Abs(coldRecent-12.0) > 1e-9 {
+		t.Fatalf("expected cold recent cost 12.0 (1 cold + 3 warm), got %f", coldRecent)
+	}
+	if math.Abs(warmedRecent-4.0) > 1e-9 {
+		t.Fatalf("expected warmed recent cost 4.0 (4 warm hits), got %f", warmedRecent)
+	}
+}
+
 func TestShadowCacheConcurrentAccess(t *testing.T) {
 	p := NewShadowCachePolicy(&ShadowCacheOptions{PrefixCap: 4, WindowSize: 64, SampleK: 8})
 	for i := 0; i < 16; i++ {

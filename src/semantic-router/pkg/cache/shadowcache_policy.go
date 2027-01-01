@@ -4,14 +4,23 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hash"
 	"hash/fnv"
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+)
+
+const (
+	maxShadowPrefixCap    = 4096
+	maxShadowWindowSize   = 16384
+	maxShadowSampleK      = 256
+	maxShadowEvalInterval = 1024
 )
 
 // ShadowCacheOptions configures the coordinated counterfactual eviction policy.
@@ -21,20 +30,24 @@ type ShadowCacheOptions struct {
 	PrefixCap int `yaml:"prefix_cap,omitempty" json:"prefix_cap,omitempty"`
 	// WindowSize is the sliding counterfactual replay window length (W).
 	WindowSize int `yaml:"window_size,omitempty" json:"window_size,omitempty"`
-	// SampleK bounds candidate eviction replays to O(W log B + kW). <=0 runs exhaustive replay.
+	// SampleK bounds candidate eviction replays to O(W log B + kW). 0 uses the default (16); negative values run exhaustive replay.
 	SampleK int `yaml:"sample_k,omitempty" json:"sample_k,omitempty"`
 	// EvalInterval runs counterfactual replay every T misses on a full cache.
 	EvalInterval int `yaml:"eval_interval,omitempty" json:"eval_interval,omitempty"`
 	// MarginPMult scales the variance-adjusted hysteresis margin gamma * mean(P) * sqrt(W/(32*B)).
 	MarginPMult float64 `yaml:"margin_p_mult,omitempty" json:"margin_p_mult,omitempty"`
-	// DefaultPPer1K is the fallback cold-prefill cost per 1,024 prompt tokens when auto-calibration is off.
+	// DefaultPPer1K is the fallback cold-prefill cost per 1,024 prompt tokens when auto-calibration is off or warming up.
 	DefaultPPer1K float64 `yaml:"default_p_per_1k,omitempty" json:"default_p_per_1k,omitempty"`
-	// DefaultR is the fallback warm-decode cost when auto-calibration is off.
+	// DefaultR is the fallback warm-decode cost when auto-calibration is off or warming up.
 	DefaultR float64 `yaml:"default_r,omitempty" json:"default_r,omitempty"`
 	// AutoCalibratePR learns (P, R) online from observed warm/cold upstream latencies.
 	AutoCalibratePR *bool `yaml:"auto_calibrate_pr,omitempty" json:"auto_calibrate_pr,omitempty"`
 	// RequireRecentNonHarm enforces a split-window recency consistency guard before swapping.
 	RequireRecentNonHarm bool `yaml:"require_recent_non_harm,omitempty" json:"require_recent_non_harm,omitempty"`
+}
+
+func isFinitePositive(v float64) bool {
+	return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
 func normalizeShadowCacheOptions(opts *ShadowCacheOptions) ShadowCacheOptions {
@@ -54,24 +67,28 @@ func normalizeShadowCacheOptions(opts *ShadowCacheOptions) ShadowCacheOptions {
 		return out
 	}
 	if opts.PrefixCap > 0 {
-		out.PrefixCap = opts.PrefixCap
+		out.PrefixCap = min(opts.PrefixCap, maxShadowPrefixCap)
 	}
 	if opts.WindowSize >= 8 {
-		out.WindowSize = opts.WindowSize
+		out.WindowSize = min(opts.WindowSize, maxShadowWindowSize)
 	}
 	if opts.SampleK != 0 {
-		out.SampleK = opts.SampleK
+		if opts.SampleK > maxShadowSampleK {
+			out.SampleK = maxShadowSampleK
+		} else {
+			out.SampleK = opts.SampleK
+		}
 	}
 	if opts.EvalInterval > 0 {
-		out.EvalInterval = opts.EvalInterval
+		out.EvalInterval = min(opts.EvalInterval, maxShadowEvalInterval)
 	}
-	if opts.MarginPMult > 0 {
+	if isFinitePositive(opts.MarginPMult) {
 		out.MarginPMult = opts.MarginPMult
 	}
-	if opts.DefaultPPer1K > 0 {
+	if isFinitePositive(opts.DefaultPPer1K) {
 		out.DefaultPPer1K = opts.DefaultPPer1K
 	}
-	if opts.DefaultR > 0 {
+	if isFinitePositive(opts.DefaultR) {
 		out.DefaultR = opts.DefaultR
 	}
 	if opts.AutoCalibratePR != nil {
@@ -93,16 +110,18 @@ func hashShadowID(s string) uint64 {
 }
 
 type shadowReplayEvent struct {
-	docID uint64
-	keyID uint64
-	pCost float64
-	rCost float64
+	docID        uint64
+	keyID        uint64
+	promptTokens int
+	pCost        float64
+	rCost        float64
 }
 
 type shadowRollingWindow struct {
 	maxLen             int
 	docs               []uint64
 	keys               []uint64
+	promptTokens       []int
 	pCosts             []float64
 	rCosts             []float64
 	writeIdx           int
@@ -120,6 +139,7 @@ func newShadowRollingWindow(maxLen int) *shadowRollingWindow {
 		maxLen:             maxLen,
 		docs:               make([]uint64, maxLen),
 		keys:               make([]uint64, maxLen),
+		promptTokens:       make([]int, maxLen),
 		pCosts:             make([]float64, maxLen),
 		rCosts:             make([]float64, maxLen),
 		keyCounts:          make(map[uint64]int),
@@ -160,6 +180,7 @@ func (w *shadowRollingWindow) append(ev shadowReplayEvent) {
 
 	w.docs[w.writeIdx] = ev.docID
 	w.keys[w.writeIdx] = ev.keyID
+	w.promptTokens[w.writeIdx] = ev.promptTokens
 	w.pCosts[w.writeIdx] = ev.pCost
 	w.rCosts[w.writeIdx] = ev.rCost
 
@@ -175,6 +196,18 @@ func (w *shadowRollingWindow) append(ev shadowReplayEvent) {
 	w.writeIdx++
 	if w.writeIdx == w.maxLen {
 		w.writeIdx = 0
+	}
+}
+
+func (w *shadowRollingWindow) repriceFromCalibrator(cal *dampedPhysicsCalibrator) {
+	if cal == nil || w.size == 0 {
+		return
+	}
+	n := min(w.size, w.maxLen)
+	for i := 0; i < n; i++ {
+		if w.promptTokens[i] > 0 {
+			w.pCosts[i], w.rCosts[i] = cal.estimatePR(w.promptTokens[i])
+		}
 	}
 }
 
@@ -220,17 +253,14 @@ func (c *dampedPhysicsCalibrator) estimatePR(promptTokens int) (float64, float64
 		promptTokens = 1
 	}
 	tokK := math.Max(0.25, float64(promptTokens)/1024.0)
-	if !c.autoCalibrate {
-		return math.Max(1e-4, tokK*c.defaultPPer1K), c.defaultR
-	}
-	if c.hasCold && c.hasWarm {
+	if c.autoCalibrate && c.hasCold && c.hasWarm {
 		return math.Max(1e-4, tokK*c.emaColdSecPer1K), math.Max(1e-4, c.emaBaseRSec)
 	}
-	return 1.0, 1.0
+	return math.Max(1e-4, tokK*c.defaultPPer1K), c.defaultR
 }
 
 func (c *dampedPhysicsCalibrator) observe(latencySec float64, promptTokens int, prefixHit bool) {
-	if !c.autoCalibrate || latencySec <= 0 {
+	if !c.autoCalibrate || !isFinitePositive(latencySec) {
 		return
 	}
 	if promptTokens < 1 {
@@ -291,6 +321,34 @@ func lruStepInline(lru []uint64, lruLen *int, prefixCap int, doc uint64) bool {
 	return false
 }
 
+type shadowReplayScratch struct {
+	winDocs  []uint64
+	winSlots []int
+	winP     []float64
+	winR     []float64
+	lru      []uint64
+}
+
+func (s *shadowReplayScratch) ensure(size, prefixCap int) {
+	if cap(s.winDocs) < size {
+		s.winDocs = make([]uint64, size)
+		s.winSlots = make([]int, size)
+		s.winP = make([]float64, size)
+		s.winR = make([]float64, size)
+	} else {
+		s.winDocs = s.winDocs[:size]
+		s.winSlots = s.winSlots[:size]
+		s.winP = s.winP[:size]
+		s.winR = s.winR[:size]
+	}
+	lruSize := max(prefixCap, 1)
+	if cap(s.lru) < lruSize {
+		s.lru = make([]uint64, lruSize)
+	} else {
+		s.lru = s.lru[:lruSize]
+	}
+}
+
 func evaluateFullRing(
 	ringDocs, ringKeys []uint64,
 	ringP, ringR []float64,
@@ -299,13 +357,31 @@ func evaluateFullRing(
 	candKey uint64,
 	prefixCap int,
 ) (float64, []float64) {
+	var scratch shadowReplayScratch
+	return evaluateFullRingWithRefs(
+		&scratch, ringDocs, ringKeys, ringP, ringR,
+		startIdx, size, cacheKeys, nil, candKey, prefixCap,
+	)
+}
+
+func evaluateFullRingWithRefs(
+	scratch *shadowReplayScratch,
+	ringDocs, ringKeys []uint64,
+	ringP, ringR []float64,
+	startIdx, size int,
+	cacheKeys []uint64,
+	keyRefCounts []int,
+	candKey uint64,
+	prefixCap int,
+) (float64, []float64) {
 	bufLen := len(ringDocs)
 	k := len(cacheKeys)
+	scratch.ensure(size, prefixCap)
 
-	winDocs := make([]uint64, size)
-	winSlots := make([]int, size)
-	winP := make([]float64, size)
-	winR := make([]float64, size)
+	winDocs := scratch.winDocs
+	winSlots := scratch.winSlots
+	winP := scratch.winP
+	winR := scratch.winR
 
 	idx := startIdx
 	for t := 0; t < size; t++ {
@@ -331,11 +407,7 @@ func evaluateFullRing(
 		winSlots[t] = slot
 	}
 
-	lruSize := prefixCap
-	if lruSize < 1 {
-		lruSize = 1
-	}
-	lru := make([]uint64, lruSize)
+	lru := scratch.lru
 	lruLen := 0
 	baselineCost := 0.0
 	for t := 0; t < size; t++ {
@@ -352,11 +424,14 @@ func evaluateFullRing(
 
 	fullCosts := make([]float64, k)
 	for evictIdx := 0; evictIdx < k; evictIdx++ {
+		// When multiple physical residents share evictIdx's semantic key, removing
+		// one copy leaves the remaining copy serviceable so evictIdx still hits.
+		stillResident := evictIdx < len(keyRefCounts) && keyRefCounts[evictIdx] > 1
 		cCost := 0.0
 		lruLen = 0
 		for t := 0; t < size; t++ {
 			s := winSlots[t]
-			if s >= 0 && s != evictIdx {
+			if s >= 0 && (s != evictIdx || stillResident) {
 				continue
 			}
 			if lruStepInline(lru, &lruLen, prefixCap, winDocs[t]) {
@@ -380,13 +455,32 @@ func evaluateSampledRing(
 	candKey uint64,
 	prefixCap int,
 ) (float64, []float64) {
+	var scratch shadowReplayScratch
+	return evaluateSampledRingWithRefs(
+		&scratch, ringDocs, ringKeys, ringP, ringR,
+		startIdx, size, sortedCacheKeys, nil, candEvictSlots, candKey, prefixCap,
+	)
+}
+
+func evaluateSampledRingWithRefs(
+	scratch *shadowReplayScratch,
+	ringDocs, ringKeys []uint64,
+	ringP, ringR []float64,
+	startIdx, size int,
+	sortedCacheKeys []uint64,
+	keyRefCounts []int,
+	candEvictSlots []int,
+	candKey uint64,
+	prefixCap int,
+) (float64, []float64) {
 	bufLen := len(ringDocs)
 	b := len(sortedCacheKeys)
+	scratch.ensure(size, prefixCap)
 
-	winDocs := make([]uint64, size)
-	winSlots := make([]int, size)
-	winP := make([]float64, size)
-	winR := make([]float64, size)
+	winDocs := scratch.winDocs
+	winSlots := scratch.winSlots
+	winP := scratch.winP
+	winR := scratch.winR
 
 	idx := startIdx
 	for t := 0; t < size; t++ {
@@ -407,11 +501,7 @@ func evaluateSampledRing(
 		winSlots[t] = slot
 	}
 
-	lruSize := prefixCap
-	if lruSize < 1 {
-		lruSize = 1
-	}
-	lru := make([]uint64, lruSize)
+	lru := scratch.lru
 	lruLen := 0
 	baselineCost := 0.0
 	for t := 0; t < size; t++ {
@@ -428,11 +518,12 @@ func evaluateSampledRing(
 
 	sampledCosts := make([]float64, len(candEvictSlots))
 	for ci, evictIdx := range candEvictSlots {
+		stillResident := evictIdx < len(keyRefCounts) && keyRefCounts[evictIdx] > 1
 		cCost := 0.0
 		lruLen = 0
 		for t := 0; t < size; t++ {
 			s := winSlots[t]
-			if s >= 0 && s != evictIdx {
+			if s >= 0 && (s != evictIdx || stillResident) {
 				continue
 			}
 			if lruStepInline(lru, &lruLen, prefixCap, winDocs[t]) {
@@ -453,17 +544,30 @@ func evalCacheSetRing(
 	candidateKeys []uint64,
 	prefixCap int,
 ) float64 {
+	return evalCacheSetRingWarmed(
+		ringDocs, ringKeys, ringP, ringR,
+		startIdx, 0, size, candidateKeys, prefixCap,
+	)
+}
+
+// evalCacheSetRingWarmed replays warmupLen leading events to prime the KV LRU
+// state before scoring the subsequent scoreLen events, avoiding cold-start
+// boundary bias on split-window recency checks.
+func evalCacheSetRingWarmed(
+	ringDocs, ringKeys []uint64,
+	ringP, ringR []float64,
+	startIdx, warmupLen, scoreLen int,
+	candidateKeys []uint64,
+	prefixCap int,
+) float64 {
 	bufLen := len(ringDocs)
-	lruSize := prefixCap
-	if lruSize < 1 {
-		lruSize = 1
-	}
-	lru := make([]uint64, lruSize)
+	lru := make([]uint64, max(prefixCap, 1))
 	lruLen := 0
 	totalCost := 0.0
 
+	total := warmupLen + scoreLen
 	idx := startIdx
-	for i := 0; i < size; i++ {
+	for i := 0; i < total; i++ {
 		wk := ringKeys[idx]
 		doc := ringDocs[idx]
 		pVal := ringP[idx]
@@ -482,7 +586,11 @@ func evalCacheSetRing(
 		if hit {
 			continue
 		}
-		if lruStepInline(lru, &lruLen, prefixCap, doc) {
+		pHit := lruStepInline(lru, &lruLen, prefixCap, doc)
+		if i < warmupLen {
+			continue
+		}
+		if pHit {
 			totalCost += rVal
 		} else {
 			totalCost += pVal + rVal
@@ -510,6 +618,7 @@ type ShadowCachePolicy struct {
 	opts        ShadowCacheOptions
 	window      *shadowRollingWindow
 	calibrator  *dampedPhysicsCalibrator
+	scratch     shadowReplayScratch
 	entries     map[string]*shadowEntryMeta
 	keyToReqIDs map[uint64][]string
 	insertSeq   uint64
@@ -534,9 +643,11 @@ func NewShadowCachePolicy(opts *ShadowCacheOptions) *ShadowCachePolicy {
 	}
 }
 
-func shadowDocID(prefixKey string) uint64 {
-	if prefixKey == "" {
-		prefixKey = "__default__"
+func shadowDocID(prefixKey, requestID string) uint64 {
+	if prefixKey == "" || strings.HasPrefix(prefixKey, "nopfx:") {
+		// No reusable prompt prefix was detected; assign a per-request non-reusable
+		// document ID so unrelated prefix-less prompts never synthesize false KV hits.
+		return hashShadowID("__uniq__|" + requestID)
 	}
 	return hashShadowID(prefixKey)
 }
@@ -601,7 +712,7 @@ func (p *ShadowCachePolicy) OnInsertWithContext(entryIndex int, requestID, prefi
 		p.removeKeyRefLocked(old.keyID, requestID)
 		delete(p.entries, requestID)
 	}
-	docID := shadowDocID(prefixKey)
+	docID := shadowDocID(prefixKey, requestID)
 	semKey := buildSemanticKey(requestID, prefixKey, query)
 	keyID := hashShadowID(semKey)
 	p.insertSeq++
@@ -616,7 +727,13 @@ func (p *ShadowCachePolicy) OnInsertWithContext(entryIndex int, requestID, prefi
 	p.keyToReqIDs[keyID] = append(p.keyToReqIDs[keyID], requestID)
 	if recordWindow {
 		pEst, rEst := p.calibrator.estimatePR(promptTokens)
-		p.window.append(shadowReplayEvent{docID: docID, keyID: keyID, pCost: pEst, rCost: rEst})
+		p.window.append(shadowReplayEvent{
+			docID:        docID,
+			keyID:        keyID,
+			promptTokens: max(promptTokens, 1),
+			pCost:        pEst,
+			rCost:        rEst,
+		})
 	}
 }
 
@@ -631,7 +748,13 @@ func (p *ShadowCachePolicy) OnAccess(entryIndex int, requestID string) {
 	}
 	meta.entryIndex = entryIndex
 	pEst, rEst := p.calibrator.estimatePR(meta.promptTokens)
-	p.window.append(shadowReplayEvent{docID: meta.docID, keyID: meta.keyID, pCost: pEst, rCost: rEst})
+	p.window.append(shadowReplayEvent{
+		docID:        meta.docID,
+		keyID:        meta.keyID,
+		promptTokens: max(meta.promptTokens, 1),
+		pCost:        pEst,
+		rCost:        rEst,
+	})
 }
 
 // OnRemove removes an entry from active tracking (idempotent).
@@ -669,11 +792,17 @@ func (p *ShadowCachePolicy) EvaluateCandidateSwapWithQuery(requestID, prefixKey,
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	docID := shadowDocID(prefixKey)
+	docID := shadowDocID(prefixKey, requestID)
 	semKey := buildSemanticKey(requestID, prefixKey, query)
 	keyID := hashShadowID(semKey)
 	pEst, rEst := p.calibrator.estimatePR(promptTokens)
-	p.window.append(shadowReplayEvent{docID: docID, keyID: keyID, pCost: pEst, rCost: rEst})
+	p.window.append(shadowReplayEvent{
+		docID:        docID,
+		keyID:        keyID,
+		promptTokens: max(promptTokens, 1),
+		pCost:        pEst,
+		rCost:        rEst,
+	})
 
 	if len(p.entries) == 0 {
 		return -1, false
@@ -695,14 +824,21 @@ func (p *ShadowCachePolicy) EvaluateCandidateSwapWithQuery(requestID, prefixKey,
 
 	candFreq := p.window.keyCounts[keyID]
 	hasStale := false
-	for _, meta := range p.entries {
-		if p.window.keyCounts[meta.keyID] == 0 {
+	hasDuplicateSlot := false
+	for k, ids := range p.keyToReqIDs {
+		if len(ids) > 1 {
+			hasDuplicateSlot = true
+		}
+		if p.window.keyCounts[k] == 0 {
 			hasStale = true
-			break
 		}
 	}
-	if candFreq <= 1 && !hasStale {
+	if candFreq <= 1 && !hasStale && !hasDuplicateSlot {
 		return -1, false
+	}
+
+	if p.calibrator.autoCalibrate && p.calibrator.hasCold && p.calibrator.hasWarm {
+		p.window.repriceFromCalibrator(p.calibrator)
 	}
 
 	sortedKeys := make([]uint64, 0, len(p.keyToReqIDs))
@@ -710,6 +846,10 @@ func (p *ShadowCachePolicy) EvaluateCandidateSwapWithQuery(requestID, prefixKey,
 		sortedKeys = append(sortedKeys, k)
 	}
 	slices.Sort(sortedKeys)
+	keyRefCounts := make([]int, len(sortedKeys))
+	for i, k := range sortedKeys {
+		keyRefCounts[i] = len(p.keyToReqIDs[k])
+	}
 
 	size := p.window.size
 	startIdx := p.window.startIdx()
@@ -728,9 +868,10 @@ func (p *ShadowCachePolicy) EvaluateCandidateSwapWithQuery(requestID, prefixKey,
 			pos, _ := slices.BinarySearch(sortedKeys, ck)
 			candSlots[i] = pos
 		}
-		base, costs := evaluateSampledRing(
+		base, costs := evaluateSampledRingWithRefs(
+			&p.scratch,
 			p.window.docs, p.window.keys, p.window.pCosts, p.window.rCosts,
-			startIdx, size, sortedKeys, candSlots, keyID, p.opts.PrefixCap,
+			startIdx, size, sortedKeys, keyRefCounts, candSlots, keyID, p.opts.PrefixCap,
 		)
 		baselineCost = base
 		bestPos := 0
@@ -746,9 +887,10 @@ func (p *ShadowCachePolicy) EvaluateCandidateSwapWithQuery(requestID, prefixKey,
 			hasBestVictim = true
 		}
 	} else {
-		base, fullCosts := evaluateFullRing(
+		base, fullCosts := evaluateFullRingWithRefs(
+			&p.scratch,
 			p.window.docs, p.window.keys, p.window.pCosts, p.window.rCosts,
-			startIdx, size, sortedKeys, keyID, p.opts.PrefixCap,
+			startIdx, size, sortedKeys, keyRefCounts, keyID, p.opts.PrefixCap,
 		)
 		baselineCost = base
 		bestPos := 0
@@ -782,21 +924,22 @@ func (p *ShadowCachePolicy) EvaluateCandidateSwapWithQuery(requestID, prefixKey,
 		}
 		if size >= minRecent {
 			half := size / 2
-			recentStart := (startIdx + (size - half)) % len(p.window.docs)
-			nextKeys := make([]uint64, 0, len(sortedKeys))
+			warmupLen := size - half
+			victimStillResident := len(p.keyToReqIDs[bestVictimKey]) > 1
+			nextKeys := make([]uint64, 0, len(sortedKeys)+1)
 			for _, k := range sortedKeys {
-				if k != bestVictimKey {
+				if k != bestVictimKey || victimStillResident {
 					nextKeys = append(nextKeys, k)
 				}
 			}
 			nextKeys = append(nextKeys, keyID)
-			baseRecent := evalCacheSetRing(
+			baseRecent := evalCacheSetRingWarmed(
 				p.window.docs, p.window.keys, p.window.pCosts, p.window.rCosts,
-				recentStart, half, sortedKeys, p.opts.PrefixCap,
+				startIdx, warmupLen, half, sortedKeys, p.opts.PrefixCap,
 			)
-			candRecent := evalCacheSetRing(
+			candRecent := evalCacheSetRingWarmed(
 				p.window.docs, p.window.keys, p.window.pCosts, p.window.rCosts,
-				recentStart, half, nextKeys, p.opts.PrefixCap,
+				startIdx, warmupLen, half, nextKeys, p.opts.PrefixCap,
 			)
 			if candRecent > baseRecent {
 				return -1, false
@@ -974,100 +1117,180 @@ func (p *ShadowCachePolicy) DocConcentrationHHI() float64 {
 	return hhi
 }
 
-// extractPrefixKey derives a stable document/prefix fingerprint from either a
-// normalized llmprotocol.Request (used by semantic-router's extproc cache path)
-// or a raw OpenAI/Anthropic/Responses JSON request payload.
+func writeFramedString(h hash.Hash, tag, val string) {
+	var hdr [48]byte
+	b := strconv.AppendInt(hdr[:0], int64(len(tag)), 10)
+	b = append(b, ':')
+	b = strconv.AppendInt(b, int64(len(val)), 10)
+	b = append(b, ':')
+	_, _ = h.Write(b)
+	_, _ = h.Write([]byte(tag))
+	_, _ = h.Write([]byte(val))
+}
+
+func writeFramedBytes(h hash.Hash, tag string, val []byte) {
+	var hdr [48]byte
+	b := strconv.AppendInt(hdr[:0], int64(len(tag)), 10)
+	b = append(b, ':')
+	b = strconv.AppendInt(b, int64(len(val)), 10)
+	b = append(b, ':')
+	_, _ = h.Write(b)
+	_, _ = h.Write([]byte(tag))
+	_, _ = h.Write(val)
+}
+
+func writeFramedContent(h hash.Hash, block llmprotocol.Content) {
+	writeFramedString(h, "ck", string(block.Kind))
+	if block.Kind == llmprotocol.ContentText &&
+		block.ToolCall == nil &&
+		block.ToolResult == nil &&
+		block.GeneratedImage == nil &&
+		block.ReasoningDetail == nil &&
+		len(block.Raw) == 0 &&
+		block.MediaType == "" &&
+		block.URL == "" &&
+		block.Data == "" &&
+		block.FileID == "" &&
+		block.Filename == "" &&
+		block.ToolReference == "" {
+		writeFramedString(h, "tx", block.Text)
+		return
+	}
+	if raw, err := json.Marshal(block); err == nil {
+		writeFramedBytes(h, "cb", raw)
+	} else {
+		writeFramedString(h, "tx", block.Text)
+	}
+}
+
+func isNonNullJSON(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	return len(trimmed) > 0 && trimmed != "null"
+}
+
+// extractPrefixKey derives a partition-scoped, length-framed document/prefix
+// fingerprint from either a normalized llmprotocol.Request (used by
+// semantic-router's extproc cache path) or a raw OpenAI/Anthropic/Responses
+// JSON request payload. When no reusable prefix is detected, it returns
+// "nopfx:<model>" so ShadowCache isolates semantic keys by partition without
+// synthesizing false model-wide KV prefix hits.
 func extractPrefixKey(model string, requestBody []byte) (string, int) {
 	promptTokens := len(requestBody) / 4
 	if promptTokens < 1 {
 		promptTokens = 1
 	}
+	noPrefixKey := "nopfx:" + model
 	if len(requestBody) == 0 {
-		return "model:" + model, promptTokens
+		return noPrefixKey, promptTokens
 	}
 
-	// 1. Try semantic-router's normalized llmprotocol.Request representation first.
-	var protoReq llmprotocol.Request
-	if err := json.Unmarshal(requestBody, &protoReq); err == nil &&
-		(len(protoReq.Instructions) > 0 || len(protoReq.Messages) > 0 || len(protoReq.Tools) > 0) {
-		var prefixBuilder strings.Builder
-		for _, inst := range protoReq.Instructions {
-			prefixBuilder.WriteString("inst:")
-			prefixBuilder.WriteString(string(inst.Role))
-			prefixBuilder.WriteByte(':')
-			for _, block := range inst.Content {
-				if block.Text != "" {
-					prefixBuilder.WriteString(block.Text)
+	// Inspect exact top-level JSON keys first so permissive case-insensitive
+	// struct unmarshalling into llmprotocol.Request never swallows raw wire
+	// payloads (e.g. Anthropic JSON with lowercase "system" + structured "messages").
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(requestBody, &top); err != nil {
+		return noPrefixKey, promptTokens
+	}
+
+	_, hasRawSystem := top["system"]
+	_, hasProtoInst := top["Instructions"]
+	_, hasProtoMsgs := top["Messages"]
+	_, hasProtoTools := top["Tools"]
+
+	// 1. Normalized llmprotocol.Request (PascalCase top-level JSON keys, no raw "system").
+	if !hasRawSystem && (hasProtoInst || hasProtoMsgs || hasProtoTools) {
+		var protoReq llmprotocol.Request
+		if err := json.Unmarshal(requestBody, &protoReq); err == nil &&
+			(len(protoReq.Instructions) > 0 || len(protoReq.Messages) > 0 || len(protoReq.Tools) > 0) {
+			h := sha256.New()
+			writeFramedString(h, "ns", model)
+			hasPrefix := false
+			for _, inst := range protoReq.Instructions {
+				hasPrefix = true
+				writeFramedString(h, "ir", string(inst.Role))
+				writeFramedString(h, "in", inst.Name)
+				for _, block := range inst.Content {
+					writeFramedContent(h, block)
 				}
 			}
-			prefixBuilder.WriteByte('\n')
-		}
-		for _, tool := range protoReq.Tools {
-			prefixBuilder.WriteString("tool:")
-			prefixBuilder.WriteString(tool.Name)
-			prefixBuilder.WriteByte(':')
-			prefixBuilder.WriteString(tool.Description)
-			prefixBuilder.WriteByte('\n')
-		}
-		if len(protoReq.Messages) >= 2 {
-			for i := 0; i < len(protoReq.Messages)-1; i++ {
-				msg := protoReq.Messages[i]
-				prefixBuilder.WriteString(string(msg.Role))
-				prefixBuilder.WriteByte(':')
-				for _, block := range msg.Content {
-					if block.Text != "" {
-						prefixBuilder.WriteString(block.Text)
+			for _, tool := range protoReq.Tools {
+				hasPrefix = true
+				writeFramedString(h, "tk", string(tool.Kind))
+				writeFramedString(h, "tn", tool.Name)
+				writeFramedString(h, "td", tool.Description)
+				if isNonNullJSON(tool.InputSchema) {
+					writeFramedBytes(h, "ts", tool.InputSchema)
+				}
+				if isNonNullJSON(tool.Raw) {
+					writeFramedBytes(h, "tr", tool.Raw)
+				}
+			}
+			if len(protoReq.Messages) >= 2 {
+				for i := 0; i < len(protoReq.Messages)-1; i++ {
+					hasPrefix = true
+					msg := protoReq.Messages[i]
+					writeFramedString(h, "mr", string(msg.Role))
+					writeFramedString(h, "mn", msg.Name)
+					for _, block := range msg.Content {
+						writeFramedContent(h, block)
 					}
 				}
-				prefixBuilder.WriteByte('\n')
 			}
-		}
-		if prefixBuilder.Len() > 0 {
-			sum := sha256.Sum256([]byte(prefixBuilder.String()))
-			return "pfx:" + hex.EncodeToString(sum[:12]), promptTokens
+			if hasPrefix {
+				sum := h.Sum(nil)
+				return "pfx:" + hex.EncodeToString(sum[:12]), promptTokens
+			}
+			return noPrefixKey, promptTokens
 		}
 	}
 
-	// 2. Fallback for direct callers passing raw OpenAI / Anthropic / Responses JSON.
+	// 2. Raw OpenAI / Anthropic / Responses wire JSON.
 	var payload struct {
 		System       json.RawMessage `json:"system"`
 		Instructions json.RawMessage `json:"instructions"`
+		Tools        json.RawMessage `json:"tools"`
 		Messages     []struct {
 			Role    string          `json:"role"`
+			Name    string          `json:"name"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 		Prompt string `json:"prompt"`
 	}
 	if err := json.Unmarshal(requestBody, &payload); err != nil {
-		return "model:" + model, promptTokens
+		return noPrefixKey, promptTokens
 	}
-	var prefixBuilder strings.Builder
-	if len(payload.System) > 0 && string(payload.System) != "null" {
-		prefixBuilder.WriteString("system:")
-		prefixBuilder.Write(payload.System)
-		prefixBuilder.WriteByte('\n')
+	h := sha256.New()
+	writeFramedString(h, "ns", model)
+	hasPrefix := false
+	if isNonNullJSON(payload.System) {
+		hasPrefix = true
+		writeFramedBytes(h, "sys", payload.System)
 	}
-	if len(payload.Instructions) > 0 && string(payload.Instructions) != "null" {
-		prefixBuilder.WriteString("instructions:")
-		prefixBuilder.Write(payload.Instructions)
-		prefixBuilder.WriteByte('\n')
+	if isNonNullJSON(payload.Instructions) {
+		hasPrefix = true
+		writeFramedBytes(h, "inst", payload.Instructions)
+	}
+	if isNonNullJSON(payload.Tools) {
+		hasPrefix = true
+		writeFramedBytes(h, "tools", payload.Tools)
 	}
 	if len(payload.Messages) >= 2 {
 		for i := 0; i < len(payload.Messages)-1; i++ {
-			prefixBuilder.WriteString(payload.Messages[i].Role)
-			prefixBuilder.WriteByte(':')
-			prefixBuilder.Write(payload.Messages[i].Content)
-			prefixBuilder.WriteByte('\n')
+			hasPrefix = true
+			writeFramedString(h, "mr", payload.Messages[i].Role)
+			writeFramedString(h, "mn", payload.Messages[i].Name)
+			writeFramedBytes(h, "mc", payload.Messages[i].Content)
 		}
 	} else if len(payload.Prompt) > 0 {
 		cut := strings.LastIndex(payload.Prompt, "\nQuestion:")
 		if cut > 0 {
-			prefixBuilder.WriteString(payload.Prompt[:cut])
+			hasPrefix = true
+			writeFramedString(h, "pr", payload.Prompt[:cut])
 		}
 	}
-	if prefixBuilder.Len() == 0 {
-		return "model:" + model, promptTokens
+	if !hasPrefix {
+		return noPrefixKey, promptTokens
 	}
-	sum := sha256.Sum256([]byte(prefixBuilder.String()))
+	sum := h.Sum(nil)
 	return "pfx:" + hex.EncodeToString(sum[:12]), promptTokens
 }
