@@ -13,12 +13,13 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimesync"
 )
 
 const (
 	runtimeConfigPathEnv = configsnapshot.RuntimeConfigPathEnv
 	sourceConfigPathEnv  = configsnapshot.SourceConfigPathEnv
-	runtimeAlgorithmEnv  = "VLLM_SR_ALGORITHM_OVERRIDE"
+	runtimeAlgorithmEnv  = runtimesync.AlgorithmEnv
 	configBaseDirEnv     = config.ConfigBaseDirEnv
 	configBackupDirEnv   = configsnapshot.HistoryDirEnv
 	defaultPythonCLIPath = "/app"
@@ -87,7 +88,7 @@ func syncRuntimeConfigForCurrentRuntime(sourceConfigPath string) (string, error)
 			strings.TrimSpace(output),
 		)
 	}
-	return parseRuntimeSyncOutput(output, targetPath), nil
+	return runtimesync.ParseOutput(output, targetPath), nil
 }
 
 func detectPythonCLIRoot() string {
@@ -118,36 +119,9 @@ func runRuntimeSyncPython(timeout time.Duration, cliRoot string, configPath stri
 		ctx,
 		"python3",
 		"-c",
-		buildRuntimeSyncPythonScript(cliRoot, configPath),
+		runtimesync.PythonScript(cliRoot, configPath),
 	)
 	cmd.Dir = workDir
 	output, err := cmd.CombinedOutput()
 	return string(output), err
-}
-
-func buildRuntimeSyncPythonScript(cliRoot string, configPath string) string {
-	return fmt.Sprintf(`
-import os
-import sys
-from pathlib import Path
-
-sys.path.insert(0, %q)
-
-from cli.commands.runtime_support import sync_runtime_config
-
-config_path = Path(%q)
-algorithm = (os.getenv(%q) or "").strip() or None
-effective = sync_runtime_config(config_path, algorithm=algorithm)
-print(str(effective))
-`, cliRoot, configPath, runtimeAlgorithmEnv)
-}
-
-func parseRuntimeSyncOutput(output string, fallback string) string {
-	trimmed := strings.TrimSpace(output)
-	if trimmed == "" {
-		return fallback
-	}
-
-	lines := strings.Split(trimmed, "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
 }
