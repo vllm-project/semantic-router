@@ -1,5 +1,5 @@
 {
-  "note": "Provider marks that LobeHub Icons doesn't carry, each taken from the provider's own site, its GitHub organization or its repository, and byte-identical to that source. Every mark belongs to its owner and is shown only to name the provider in the Dashboard's provider list; it implies no partnership or endorsement. Retrieved 2026-12-21.",
+  "note": "Provider marks that LobeHub Icons doesn't carry, each taken from the provider's own site, its GitHub organization or its repository, and byte-identical to that source. Every mark belongs to its owner and is shown only to name the provider in the Dashboard's provider list; it implies no partnership or endorsement. Retrieved 2026-12-22.",
   "marks": {
     "apodex.png": {
       "provider": "apodex",
@@ -35,6 +35,13 @@
       "source": "https://raw.githubusercontent.com/lemonade-sdk/lemonade/46bc819ab605333490ecbed3fd05a6950e320f32/docs/assets/logo.png",
       "license": "Apache-2.0 (the lemonade-sdk/lemonade repository); the mark is its owner's",
       "sha256": "9a86496ccda46031cfdfaf7a7c8bebb9438690f493851cf4a93b77dd6187321a"
+    },
+    "publicai.png": {
+      "provider": "publicai",
+      "name": "Public AI",
+      "source": "https://publicai.co/logo-mark.png (the site's own icon, linked as its favicon and apple-touch icon)",
+      "license": "No license granted; Public AI's trademark, used to name the provider",
+      "sha256": "ccd45bbb3079647f45e2122373f9165f8649eb42413aa8b57a630cf9b2a68f09"
     },
     "reflection.svg": {
       "provider": "reflection",
