@@ -37,6 +37,7 @@
     {"name": "top_logprobs", "patch": {"top_logprobs": 3}},
     {"name": "top_p", "patch": {"top_p": 0.9}},
     {"name": "truncation", "patch": {"truncation": "auto"}},
-    {"name": "user", "patch": {"user": "user-2"}}
+    {"name": "user", "patch": {"user": "user-2"}},
+    {"name": "watermarking", "patch": {"watermarking": false}}
   ]
 }

@@ -25,6 +25,7 @@
     {"name": "tool_choice", "patch": {"tool_choice": {"type": "tool", "name": "lookup", "disable_parallel_tool_use": true}, "tools": [{"name": "lookup", "input_schema": {"type": "object"}}]}},
     {"name": "tools", "patch": {"tools": [{"name": "lookup", "input_schema": {"type": "object"}}]}},
     {"name": "top_k", "patch": {"top_k": 40}},
-    {"name": "top_p", "patch": {"top_p": 0.9}}
+    {"name": "top_p", "patch": {"top_p": 0.9}},
+    {"name": "watermarking", "patch": {"watermarking": false}}
   ]
 }

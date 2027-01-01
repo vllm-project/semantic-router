@@ -8,6 +8,7 @@ import (
 	"github.com/openai/openai-go"
 	"github.com/tidwall/gjson"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/imageurl"
 )
@@ -56,10 +57,17 @@ func parseOpenAIRequest(data []byte) (*openai.ChatCompletionNewParams, error) {
 	if err := restoreResponseFormat(data, &req); err != nil {
 		return nil, err
 	}
-	// The SDK has no reasoning budget field. Keep it on the body so a Looper
-	// hop or a follow-up call projects or refuses it like the client request.
-	if budget := gjson.GetBytes(data, "reasoning_budget_tokens"); budget.Exists() {
-		req.SetExtraFields(map[string]any{"reasoning_budget_tokens": json.RawMessage(budget.Raw)})
+	// The SDK has neither a reasoning budget nor a watermarking field. Keep
+	// them on the body so a Looper hop or a follow-up call projects or refuses
+	// them like the client request. SetExtraFields replaces the whole map.
+	extra := map[string]any{}
+	for _, field := range []string{"reasoning_budget_tokens", llmprotocol.WatermarkingField} {
+		if value := gjson.GetBytes(data, field); value.Exists() {
+			extra[field] = json.RawMessage(value.Raw)
+		}
+	}
+	if len(extra) > 0 {
+		req.SetExtraFields(extra)
 	}
 	return &req, nil
 }

@@ -48,6 +48,7 @@
     {"name": "top_p", "patch": {"top_p": 0.9}},
     {"name": "user", "patch": {"user": "user-1"}},
     {"name": "verbosity", "patch": {"verbosity": "low"}},
+    {"name": "watermarking", "patch": {"watermarking": false}},
     {"name": "web_search_options", "patch": {"web_search_options": {"search_context_size": "low"}}}
   ]
 }
