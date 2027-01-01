@@ -10,7 +10,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
 
@@ -93,13 +92,7 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	}
 	totalTokens := responseUsageTotal(usage)
 
-	if r.RateLimiter != nil && ctx.RateLimitCtx != nil {
-		r.RateLimiter.Report(*ctx.RateLimitCtx, ratelimit.TokenUsage{
-			InputTokens:  usage.promptTokens,
-			OutputTokens: usage.completionTokens,
-			TotalTokens:  totalTokens,
-		})
-	}
+	r.reportLimitedTokens(ctx, usage)
 
 	if totalTokens > 0 {
 		recordSessionTurn(ctx, usage, r.sessionTurnPricing(ctx.RequestModel))

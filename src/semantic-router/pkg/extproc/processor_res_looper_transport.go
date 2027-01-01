@@ -44,7 +44,11 @@ func (r *OpenAIRouter) handleLooperResponseBody(
 			setResponseContentType(response, "application/json")
 		}
 	}
-	if cost, currency, priced := r.settleHopSpend(ctx, semantic, responseBody); priced {
+	if semantic == nil {
+		semantic = r.decodeHopAnswer(ctx, responseBody)
+	}
+	chargeHopTokens(ctx, semantic)
+	if cost, currency, priced := r.settleHopSpend(ctx, semantic); priced {
 		// The Looper prices the call at this, not at its Chat projection.
 		setResponseBodyHeader(response, headers.VSRCost, strconv.FormatFloat(cost, 'f', -1, 64))
 		setResponseBodyHeader(response, headers.VSRCostCurrency, currency)
@@ -74,7 +78,8 @@ func (r *OpenAIRouter) handleLooperStreamingResponseBody(
 		if err != nil {
 			ctx.StreamingAborted = true
 		} else {
-			r.settleHopSpend(ctx, semantic, nil)
+			chargeHopTokens(ctx, semantic)
+			r.settleHopSpend(ctx, semantic)
 			if body, err := r.encodeClientResponse(*semantic, ctx); err == nil {
 				if !ctx.StreamingAborted {
 					r.finishNativeFallbackResponse(ctx, "")

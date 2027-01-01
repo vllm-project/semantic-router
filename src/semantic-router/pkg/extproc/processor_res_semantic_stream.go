@@ -1157,7 +1157,7 @@ func (r *OpenAIRouter) reportStreamingAnswerEstimate(ctx *RequestContext, respon
 	if tokens <= 0 {
 		return 0
 	}
-	r.RateLimiter.Report(*ctx.RateLimitCtx, ratelimit.TokenUsage{OutputTokens: tokens, TotalTokens: tokens})
+	r.chargeTokens(ctx, ratelimit.TokenUsage{OutputTokens: tokens, TotalTokens: tokens})
 	return tokens
 }
 
@@ -1188,13 +1188,7 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 		usage = responseUsageMetrics{}
 	}
 	totalTokens := responseUsageTotal(usage)
-	if r.RateLimiter != nil && ctx.RateLimitCtx != nil {
-		r.RateLimiter.Report(*ctx.RateLimitCtx, ratelimit.TokenUsage{
-			InputTokens:  usage.promptTokens,
-			OutputTokens: usage.completionTokens,
-			TotalTokens:  totalTokens,
-		})
-	}
+	r.reportLimitedTokens(ctx, usage)
 	if totalTokens > 0 {
 		recordSessionTurn(ctx, usage, pricing)
 	} else if responseUsageHasPricableBreakdown(usage) {

@@ -86,3 +86,32 @@ func TestReportRefundStaysInTheWindowThatChargedIt(t *testing.T) {
 		t.Fatal("a refund from the old window was credited to the new one")
 	}
 }
+
+// A request that calls several models reports each call under its model: a rule
+// for one model counts the calls to it, and any other rule them all. Check
+// charged the estimate to the model it admitted, which the first call settles
+// there whichever model it was to.
+func TestReportCountsACallForItsModel(t *testing.T) {
+	for match, want := range map[string]int64{"": 100, "admitted": 30, "called": 70, "other": 0} {
+		limiter := NewLocalLimiter([]Rule{{Match: RuleMatch{Model: match}, TokensPerUnit: 1000, Unit: time.Minute}})
+		ctx := Context{UserID: "u", Model: "admitted", TokenCount: 25}
+		if _, err := limiter.Check(ctx); err != nil {
+			t.Fatal(err)
+		}
+		ctx.AdmittedAt = time.Now()
+		_ = limiter.Report(ctx, TokenUsage{Model: "called", InputTokens: 60, OutputTokens: 10, TotalTokens: 70})
+		ctx.TokenCount = 0
+		_ = limiter.Report(ctx, TokenUsage{Model: "admitted", InputTokens: 20, OutputTokens: 10, TotalTokens: 30})
+		model := match
+		if model == "" {
+			model = "admitted"
+		}
+		left, err := limiter.Check(Context{UserID: "u", Model: model})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if used := 1000 - left.Remaining; used != want {
+			t.Errorf("a rule for model %q was charged %d tokens, want %d", match, used, want)
+		}
+	}
+}

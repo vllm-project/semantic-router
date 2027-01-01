@@ -208,6 +208,7 @@ func spendBackend(t *testing.T) *httptest.Server {
 		var req struct {
 			Model    string          `json:"model"`
 			Logprobs bool            `json:"logprobs"`
+			Stream   bool            `json:"stream"`
 			Messages json.RawMessage `json:"messages"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -261,6 +262,18 @@ func spendBackend(t *testing.T) *httptest.Server {
 			answer["usage"] = map[string]any{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 		case strings.Contains(question, "UNCOUNTED"):
 			delete(answer, "usage")
+		}
+		if req.Stream {
+			w.Header().Set("content-type", "text/event-stream")
+			choice["delta"] = choice["message"]
+			delete(choice, "message")
+			for _, chunk := range []map[string]any{{"choices": []any{choice}}, {"choices": []any{}, "usage": answer["usage"]}} {
+				chunk["id"], chunk["object"], chunk["created"], chunk["model"] = "chatcmpl-1", "chat.completion.chunk", 1, req.Model
+				event, _ := json.Marshal(chunk)
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+			}
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			return
 		}
 		_ = json.NewEncoder(w).Encode(answer)
 	}))

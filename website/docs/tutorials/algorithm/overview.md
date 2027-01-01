@@ -108,7 +108,8 @@ A selector that fails falls back to the first candidate.
 Executors make additional model calls, in process. Each call runs the matched
 decision's plugins and goes to the called model's
 `providers.models[].backend_refs`, so every model an executor calls needs a
-backend.
+backend. A rate limit counts a run as one request, and the tokens of each
+answered call toward `tokens_per_unit`, for the model that was called.
 
 :::warning Executors cost more and share content
 The extra calls add latency and tokens, and intermediate content goes to
