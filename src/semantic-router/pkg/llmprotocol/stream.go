@@ -55,6 +55,9 @@ type Event struct {
 	Error               *ProtocolError
 	Failure             FailureScope
 	Opaque              []byte
+	// Forwarded means a same-format provider frame already carries this
+	// delta. Consumers still need it for guards, replay and tool assembly.
+	Forwarded bool `json:"-"`
 	// CreatedAt is the response's creation time, on the first event of a
 	// stream whose source reports one.
 	CreatedAt time.Time

@@ -67,7 +67,6 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	r.settleNonStreamingUsage(ctx, semanticResponse, completionLatency)
 
 	r.updateKVAddressRegistry(ctx)
-	cacheable := r.cacheableClientResponse(clientBody, rewriteClientBody, *semanticResponse, ctx)
 
 	blocked, finalBody, headerOptions := r.finalizeResponsePolicy(ctx, semanticResponse, clientBody)
 	warnings, hasBufferedWarnings := bufferedWarnings(ctx)
@@ -77,11 +76,9 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 		r.failAnsweredRouterReplay(ctx, int(immediate.GetStatus().GetCode()), immediate.GetBody(), "request_rejected")
 		return blocked
 	}
-	// The cache keeps the answer the client receives: the guard passed it, and
-	// a rule with details wrote its note into it.
-	if !bytes.Equal(finalBody, clientBody) {
-		cacheable = finalBody
-	}
+	// A guard note changes the answer and can reintroduce provider metadata
+	// during rendering. Canonicalize the final answer before caching it.
+	cacheable := r.cacheableClientResponse(finalBody, rewriteClientBody || !bytes.Equal(finalBody, clientBody), *semanticResponse, ctx)
 	r.updateResponseCache(ctx, cacheable)
 
 	response := buildResponseBodyContinueResponse(nil, nil)
@@ -393,9 +390,11 @@ func isResponseAPIRequest(ctx *RequestContext) bool {
 }
 
 // cacheableClientResponse returns the bytes that may be persisted as the public
-// response. A cache partition is keyed on the ingress protocol and may be
-// served to a request that never touches the same backend, so an entry holds
-// only the canonical contract.
+// response. The cache is read back by decodeCachedClientResponse with the
+// router's configured policy (strict by default; preserve when
+// preserve_unknown_chat_fields is on). A cache partition is keyed on the
+// ingress protocol and may be served to a request that never touches the same
+// backend.
 //
 // A same-format response is forwarded to the client verbatim, so when the
 // upstream added members its wire contract does not declare, such as a
@@ -415,7 +414,7 @@ func (r *OpenAIRouter) cacheableClientResponse(
 	response llmprotocol.Response,
 	ctx *RequestContext,
 ) []byte {
-	if ctx == nil || !ctx.ResponseUnknownFields || (rewritten && !ctx.ResponseClientBodyReplayed) {
+	if ctx == nil || !ctx.ResponseUnknownFields || (rewritten && !ctx.ResponseClientBodyReplayed && len(ctx.ResponseEnvelope.ResponsePassthrough) == 0) {
 		return clientBody
 	}
 	canonical, err := r.encodeCanonicalClientResponse(response, ctx)

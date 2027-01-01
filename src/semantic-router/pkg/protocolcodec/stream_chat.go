@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"reflect"
 	"sort"
 	"time"
 
@@ -34,8 +35,9 @@ type chatContentKey struct {
 }
 type chatStreamEncoder struct {
 	streamState
-	itemStarted bool
-	toolCalls   map[string]*chatStreamToolCall
+	itemStarted     bool
+	finishForwarded bool
+	toolCalls       map[string]*chatStreamToolCall
 }
 
 // chatStreamToolCall is what a Chat client already holds of one call. Clients
@@ -206,6 +208,94 @@ func (decoder *chatStreamDecoder) push(chunk []byte) ([]llmprotocol.Event, llmpr
 	return events, diagnostics, nil
 }
 
+// opaquePassthroughEnabled reports whether this decoder may forward raw
+// provider chunks for fields the neutral stream contract cannot carry. It
+// mirrors the Responses decoder's unknown-event handling: preserve policy,
+// same source and target format.
+func (decoder *chatStreamDecoder) opaquePassthroughEnabled() bool {
+	return decoder.policy.UnknownFields == llmprotocol.UnknownPreserveSameFormat &&
+		decoder.context.Source == decoder.context.Target
+}
+
+// Decode modeled fields even when the provider frame carries the wire output.
+// Guards and replay need the same deltas as a stream without extensions.
+func (decoder *chatStreamDecoder) forwardChatChunk(chunk chatChunkWire, object map[string]json.RawMessage) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
+	events, diagnostics, err := decoder.decodeChunkEvents(chunk)
+	if err != nil {
+		return nil, diagnostics, err
+	}
+	for i := range events {
+		events[i].Forwarded = true
+	}
+	if chunk.ID == "" {
+		object["id"], err = json.Marshal(decoder.context.ResponseID)
+		if err != nil {
+			return nil, diagnostics, err
+		}
+	}
+	frame, err := encodeSSE("", object)
+	if err != nil {
+		return nil, diagnostics, err
+	}
+	event := llmprotocol.Event{Type: llmprotocol.EventProviderOpaque, Opaque: frame}
+	if len(chunk.Choices) > 0 && chunk.Choices[0].FinishReason != nil {
+		event.SourceStopReason = *chunk.Choices[0].FinishReason
+	}
+	event, err = decoder.next(event)
+	if err != nil {
+		return nil, diagnostics, err
+	}
+	return append(events, event), diagnostics, nil
+}
+
+// chatChunkCarriesUnmodelledFields reports whether a provider chunk holds
+// fields the neutral stream contract has no slot for: streamed token
+// logprobs, output audio, non-null execution fields, or any top-level field
+// outside the modelled chunk wire set.
+func chatChunkCarriesUnmodelledFields(chunk chatChunkWire, frame []byte) bool {
+	for _, choice := range chunk.Choices {
+		if choice.Logprobs != nil || choice.Delta.Audio != nil || !isNullJSON(choice.RoutedExperts) {
+			return true
+		}
+	}
+	if !isNullJSON(chunk.PromptLogprobs) || !isNullJSON(chunk.PromptText) ||
+		!isNullJSON(chunk.ECTransferParams) || !isNullJSON(chunk.Metrics) {
+		return true
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(frame, &fields); err != nil {
+		return false
+	}
+	for name := range fields {
+		if _, modelled := chatChunkWireFields[name]; !modelled {
+			return true
+		}
+	}
+	return false
+}
+
+// chatChunkWireFields names the top-level keys the chunk wire contract
+// models; anything else in a data frame is provider passthrough state.
+var chatChunkWireFields = exactJSONStructFields(reflect.TypeOf(chatChunkWire{}))
+
+// rejectChatChunkRouterExtensions refuses a forwarded frame that carries one
+// of the Router's own extension names, mirroring the buffered capture path:
+// a verbatim replay would present the upstream's value as Router evidence.
+func rejectChatChunkRouterExtensions(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		if _, modelled := chatChunkWireFields[name]; !modelled {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return rejectRouterExtensionFields(names)
+}
+
 func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
 	parsed, err := decoder.parseProviderSSEFrame(frame)
 	if err != nil || !parsed.HasData {
@@ -246,11 +336,39 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 	var diagnostics llmprotocol.Diagnostics
 	decoder.appendStreamUnknownFields(&diagnostics, llmprotocol.OpenAIChatV1, unknownFields)
 	decoder.toolIndexes.assign(parsed.Data, chunk.Choices)
-	if err := validateChatStreamChunk(chunk); err != nil {
+	if err = validateChatStreamChunk(chunk, decoder.policy); err != nil {
 		return nil, diagnostics, err
 	}
 	if normalizeErr := normalizeChatStreamChoices(chunk.Choices, decoder.policy); normalizeErr != nil {
 		return nil, diagnostics, normalizeErr
+	}
+	if chunk.Error == nil && decoder.opaquePassthroughEnabled() && chatChunkCarriesUnmodelledFields(chunk, parsed.Data) {
+		// Forward extensions only after checking the same identity and
+		// reserved names as a decoded chunk.
+		if reservedErr := rejectChatChunkRouterExtensions(parsed.Data); reservedErr != nil {
+			return nil, diagnostics, reservedErr
+		}
+		if err = decoder.observeProviderIdentity(chunk.ID, chunk.Model); err != nil {
+			return nil, diagnostics, err
+		}
+		// Forward provider extensions without exposing the serving host or private model.
+		var object map[string]json.RawMessage
+		if err = json.Unmarshal(parsed.Data, &object); err != nil {
+			return nil, diagnostics, err
+		}
+		if _, err = stripChatServerMembers(object, true); err != nil {
+			return nil, diagnostics, err
+		}
+		delete(object, "provider")
+		if decoder.context.PublicModel != "" && chunk.Model != "" {
+			object["model"], err = json.Marshal(decoder.context.PublicModel)
+			if err != nil {
+				return nil, diagnostics, err
+			}
+		}
+		decoder.observeReportedProvider(chunk.Provider)
+		events, chunkDiagnostics, forwardErr := decoder.forwardChatChunk(chunk, object)
+		return events, appendDiagnostics(diagnostics, chunkDiagnostics, decoder.policy.Limits.Diagnostics), forwardErr
 	}
 	if decoder.context.Target == llmprotocol.OpenAIResponsesV1 && len(chunk.Choices) == 1 && len(chunk.Choices[0].Delta.ToolCalls) > 0 {
 		if nullErr := decoder.observeNullChatStreamArguments(parsed.Data, chunk.Choices[0].Delta.ToolCalls); nullErr != nil {
@@ -268,7 +386,7 @@ func (decoder *chatStreamDecoder) pushFrame(frame []byte) ([]llmprotocol.Event, 
 		diagnostics = decoder.appendProviderChunkDiagnostics(chunk, diagnostics)
 		return nil, diagnostics, nil
 	}
-	if err := decoder.observeProviderIdentity(chunk.ID, chunk.Model); err != nil {
+	if err = decoder.observeProviderIdentity(chunk.ID, chunk.Model); err != nil {
 		return nil, diagnostics, err
 	}
 	decoder.observeReportedProvider(chunk.Provider)
@@ -464,7 +582,7 @@ func errStreamMultipleChoices() error {
 	)
 }
 
-func validateChatStreamChunk(chunk chatChunkWire) error {
+func validateChatStreamChunk(chunk chatChunkWire, policy llmprotocol.Policy) error {
 	if err := validateChatStreamEnvelope(chunk); err != nil {
 		return err
 	}
@@ -478,7 +596,7 @@ func validateChatStreamChunk(chunk chatChunkWire) error {
 		if choice.FinishReason != nil && !validChatFinishReason(*choice.FinishReason) {
 			return invalidProviderResponse("invalid_chat_finish_reason", "Chat finish reason is not recognized")
 		}
-		if err := validateChatChunkChoiceExtensions(choice); err != nil {
+		if err := validateChatChunkChoiceExtensions(choice, policy); err != nil {
 			return err
 		}
 		if err := validateChatChunkToolIndexes(choice.Delta.ToolCalls); err != nil {
@@ -1038,12 +1156,15 @@ func (encoder *chatStreamEncoder) Push(event llmprotocol.Event) ([][]byte, llmpr
 		return encoder.encodeDirectEvent(event)
 	}
 	if event.Type == llmprotocol.EventOutputItemCompleted {
+		if event.Forwarded {
+			return nil, nil, nil
+		}
 		return encoder.encodeUnsentToolArguments(event)
 	}
 	chunk := chatChunkWire{ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model}
 	choice := chatChunkChoiceWire{Index: 0}
 	diagnostics, emitChunk, err := encoder.applyChunkEvent(event, &chunk, &choice)
-	if err != nil || !emitChunk {
+	if err != nil || !emitChunk || event.Forwarded {
 		return nil, diagnostics, err
 	}
 	if event.Type != llmprotocol.EventUsageUpdated {
@@ -1225,6 +1346,7 @@ func (encoder *chatStreamEncoder) encodeDirectEvent(event llmprotocol.Event) ([]
 		if encoder.policy.UnknownFields != llmprotocol.UnknownPreserveSameFormat || encoder.context.Source != encoder.context.Target {
 			return nil, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "opaque_event", "opaque provider event cannot cross formats", nil)
 		}
+		encoder.finishForwarded = encoder.finishForwarded || event.SourceStopReason != ""
 		return [][]byte{append([]byte(nil), event.Opaque...)}, nil, nil
 	default:
 		return nil, nil, nil
@@ -1236,16 +1358,21 @@ func (encoder *chatStreamEncoder) encodeCompletion(
 ) ([][]byte, llmprotocol.Diagnostics, error) {
 	encoder.terminal = true
 	var diagnostics llmprotocol.Diagnostics
-	reason, err := resolveChatFinishReason(&diagnostics, event.StopReason, event.SourceStopReason, encoder.context.Source, encoder.policy)
-	if err != nil {
-		return nil, diagnostics, err
-	}
-	finishFrame, err := encodeChatStreamFrame(encoder.context, chatChunkWire{
-		ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model,
-		Choices: []chatChunkChoiceWire{{Index: 0, Delta: chatChunkDeltaWire{}, FinishReason: &reason}},
-	})
-	if err != nil {
-		return nil, nil, err
+	// A forwarded finish still needs the normal usage and sentinel path.
+	frames := make([][]byte, 0, 3)
+	if !encoder.finishForwarded {
+		reason, err := resolveChatFinishReason(&diagnostics, event.StopReason, event.SourceStopReason, encoder.context.Source, encoder.policy)
+		if err != nil {
+			return nil, diagnostics, err
+		}
+		finishFrame, err := encodeChatStreamFrame(encoder.context, chatChunkWire{
+			ID: event.ResponseID, Object: "chat.completion.chunk", Model: event.Model,
+			Choices: []chatChunkChoiceWire{{Index: 0, Delta: chatChunkDeltaWire{}, FinishReason: &reason}},
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		frames = append(frames, finishFrame)
 	}
 	if streamUsageRequested(encoder.context) && event.Usage != nil && event.Usage.State == llmprotocol.UsageAvailable {
 		usageFrame, err := encodeChatUsageFrame(encoder.context, chatChunkWire{
@@ -1255,9 +1382,9 @@ func (encoder *chatStreamEncoder) encodeCompletion(
 		if err != nil {
 			return nil, nil, err
 		}
-		return [][]byte{finishFrame, usageFrame, []byte("data: [DONE]\n\n")}, diagnostics, nil
+		frames = append(frames, usageFrame)
 	}
-	return [][]byte{finishFrame, []byte("data: [DONE]\n\n")}, diagnostics, nil
+	return append(frames, []byte("data: [DONE]\n\n")), diagnostics, nil
 }
 
 func encodeChatStreamFrame(context llmprotocol.StreamContext, chunk chatChunkWire) ([]byte, error) {

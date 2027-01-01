@@ -20,6 +20,7 @@ import (
 type ChatUsageStreamFilter struct {
 	framer          sseFramer
 	stripUsage      bool
+	preserveFields  bool
 	publicModel     string
 	seenFinish      map[int]bool
 	answer          answerSeparator
@@ -150,7 +151,7 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 		}
 		filter.toolIndexes.parallel = false
 		filtered, keep, hasData, terminal, err := filterChatUsageFrame(
-			frame, filter.framer.limit, first, filter.stripUsage, filter.seenFinish, filter.publicModel, evidence, filter.toolCallID, &filter.answer, &filter.toolIndexes,
+			frame, filter.framer.limit, first, filter.stripUsage, filter.preserveFields, filter.seenFinish, filter.publicModel, evidence, filter.toolCallID, &filter.answer, &filter.toolIndexes,
 		)
 		filter.frames++
 		if errors.Is(err, errChatUpstreamErrorFrame) {
@@ -322,7 +323,7 @@ func chatUsageCompletionTokens(raw json.RawMessage) *int64 {
 }
 
 func filterChatUsageFrame(
-	frame []byte, limit int, first, stripUsage bool, seenFinish map[int]bool, publicModel string, evidence *chatFrameEvidence,
+	frame []byte, limit int, first, stripUsage, preserveFields bool, seenFinish map[int]bool, publicModel string, evidence *chatFrameEvidence,
 	toolCallID func(string) string, answer *answerSeparator, toolIndexes *chatToolIndexAssigner,
 ) ([]byte, bool, bool, bool, error) {
 	parsed, err := parseSSEFrameAtPosition(frame, limit, first)
@@ -342,7 +343,7 @@ func filterChatUsageFrame(
 	if raw, failed := object["error"]; failed && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, false, true, false, errChatUpstreamErrorFrame
 	}
-	changed, err := deleteChatServerMembers(object)
+	changed, err := stripChatServerMembers(object, preserveFields)
 	if err != nil {
 		return nil, false, true, false, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
 	}

@@ -201,6 +201,12 @@ type Message struct {
 	// ClearAt is when a turn-scoped Anthropic system message stops being read:
 	// next_user_message, or never.
 	ClearAt string `json:",omitempty"`
+	// Unknown preserves wire fields this message carried that the neutral
+	// contract does not model. It travels with the message so router
+	// mutations that reorder, inject, or drop messages keep each captured
+	// field on its original message. Same-format encoding merges it back;
+	// it is never translated across formats.
+	Unknown map[string]json.RawMessage `json:"-"`
 }
 
 type InstructionBlock struct {
@@ -214,6 +220,9 @@ type InstructionBlock struct {
 	// message projection. Code that inserts or removes messages keeps it with InsertMessages and
 	// KeepInstructionPositions. It is not a wire field.
 	Position int `json:",omitempty"`
+	// Unknown has the same per-message passthrough contract as
+	// Message.Unknown.
+	Unknown map[string]json.RawMessage `json:"-"`
 }
 
 type ToolCall struct {

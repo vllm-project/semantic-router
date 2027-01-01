@@ -1681,6 +1681,18 @@ spec:
                       refused.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
+                  protocol:
+                    description: |-
+                      Protocol tunes wire-protocol handling for request processing. Mirrors
+                      global.router.protocol in the router config.
+                    properties:
+                      preserve_unknown_chat_fields:
+                        description: |-
+                          PreserveUnknownChatFields forwards unmodeled OpenAI Chat request and
+                          response fields only between endpoints that use the same format.
+                          Enable this only for trusted backends that may expose execution data.
+                        type: boolean
+                    type: object
                   reasoning_effort:
                     description: |-
                       ReasoningEffort is the default reasoning effort for model bindings that do
