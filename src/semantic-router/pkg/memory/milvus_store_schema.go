@@ -6,6 +6,8 @@ import (
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 )
 
+const milvusMemoryIDMaxLength = 64
+
 func memoryCollectionSchema(collectionName string, dimension int) *entity.Schema {
 	return &entity.Schema{
 		CollectionName: collectionName,
@@ -16,7 +18,7 @@ func memoryCollectionSchema(collectionName string, dimension int) *entity.Schema
 				Name:       "id",
 				DataType:   entity.FieldTypeVarChar,
 				PrimaryKey: true,
-				TypeParams: map[string]string{"max_length": "64"},
+				TypeParams: map[string]string{"max_length": fmt.Sprint(milvusMemoryIDMaxLength)},
 			},
 			{
 				Name:           "user_id",

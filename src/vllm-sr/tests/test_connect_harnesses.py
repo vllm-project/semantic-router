@@ -5,8 +5,10 @@ import hashlib
 import importlib
 import json
 import os
+import socket
 import sqlite3
 import stat
+import subprocess
 import sys
 import threading
 from contextlib import closing
@@ -30,6 +32,7 @@ ho = importlib.import_module("cli.harness_opencode")
 hw = importlib.import_module("cli.harness_openclaw")
 hd = importlib.import_module("cli.harness_dsh")
 ha = importlib.import_module("cli.harness_agy")
+he = importlib.import_module("cli.harness_envfile")
 hs = importlib.import_module("cli.harness_session")
 
 SERVED = [{"name": "served", "provider": "vllm", "endpoint": "backend:8000"}]
@@ -276,6 +279,116 @@ def test_agy_holds_the_key_and_shows_it_as_its_variable(tmp_path):
     assert found["login"] == "gateway key" and "sk-secret-key" not in json.dumps(found)
 
 
+def test_copilot_gets_the_window_as_prompt_and_output():
+    """Copilot CLI assumes 128,000 prompt tokens for a model it does not know, and
+    its opening request alone took 14,266, so output gets a quarter."""
+    values = he.settings(he.COPILOT, "http://gw:8899/", "vllm-sr/auto", 40960, 32000)
+    assert values["COPILOT_PROVIDER_BASE_URL"] == "http://gw:8899/v1"
+    assert values["COPILOT_PROVIDER_MAX_OUTPUT_TOKENS"] == "10240"
+    assert values["COPILOT_PROVIDER_MAX_PROMPT_TOKENS"] == "30720"
+    body = he.text(he.COPILOT, values, "VLLM_SR_API_KEY")
+    lines = body.splitlines()
+    # a key an earlier file left in the shell never reaches this gateway
+    assert lines[2].startswith("unset COPILOT_PROVIDER_API_KEY ")
+    assert lines.index('COPILOT_PROVIDER_API_KEY="${VLLM_SR_API_KEY}"') > 2
+    shown = hc.hide_secrets(body)
+    assert "<hidden>" not in shown and "=10240" in shown
+    assert he.written(body)["key_env"] == "VLLM_SR_API_KEY"
+    keyless = he.text(he.COPILOT, values, None)
+    assert "COPILOT_PROVIDER_API_KEY=" not in keyless
+    # what wins over the key or the base URL goes first, the prompt limit it sets
+    # stays
+    dropped = lines[2].split()[1:]
+    assert {"COPILOT_PROVIDER_BEARER_TOKEN", "COPILOT_PROVIDERS_CONFIG"} <= set(dropped)
+    assert "COPILOT_PROVIDER_MAX_PROMPT_TOKENS" not in dropped
+
+
+def test_the_shell_file_drops_another_providers_settings_and_keeps_the_key(tmp_path):
+    """Loaded in a shell that holds another provider's credential, the file
+    leaves only the gateway's key, also when it reads it from the key's own
+    variable."""
+    spec = he.COPILOT
+    values = he.settings(spec, "http://gw:8899", "vllm-sr/auto", None, 32000)
+    stale = dict.fromkeys(spec.clears, "other")
+    for key_env in ("VLLM_SR_API_KEY", spec.key):
+        path = tmp_path / "vllm-sr.env"
+        path.write_text(he.text(spec, values, key_env))
+        # a shell inside the first one loads it again
+        shell = f'. {path}; . {path}; env | grep -E "^({spec.key}|{"|".join(spec.clears)})="'
+        held = {**os.environ, **stale, key_env: "sk-gateway"}
+        out = subprocess.run(
+            ["bash", "-c", shell], env=held, capture_output=True, text=True, check=True
+        ).stdout
+        assert out.splitlines() == [f"{spec.key}=sk-gateway"], key_env
+
+
+def test_the_key_variable_has_to_be_a_shell_name(homes, gateway):
+    _, config = homes
+    args = ["connect", "copilot-cli", "--config", str(config), "--dry-run"]
+    bad = CliRunner().invoke(main, [*args, "--api-key-env", "MY-KEY"])
+    assert bad.exit_code == 2 and "--api-key-env" in bad.output
+
+
+def test_the_key_variable_is_none_the_file_sets_or_unsets(homes, gateway, tmp_path):
+    """Loaded, the file would clear the key before it reads it, or read its own
+    setting as the key."""
+    _, config = homes
+    args = ["connect", "copilot-cli", "--config", str(config), "--dry-run"]
+    spec = he.COPILOT
+    values = he.settings(spec, "http://gw:8899", "vllm-sr/auto", 128000, 32000)
+    path = tmp_path / "vllm-sr.env"
+    for name in (*spec.clears, *values):
+        path.write_text(he.text(spec, values, name))
+        shell = f'. {path}; printf %s "${spec.key}"'
+        held = {**os.environ, name: "sk-gateway"}
+        read = subprocess.run(
+            ["bash", "-c", shell], env=held, capture_output=True, check=True
+        )
+        assert read.stdout != b"sk-gateway", name
+        refused = CliRunner().invoke(
+            main, [*args, "--api-key-env", name], env={name: "sk-gateway"}
+        )
+        assert refused.exit_code == 2 and f"${name} itself" in " ".join(
+            refused.output.replace("│", " ").split()
+        ), refused.output
+
+
+def test_agy_takes_the_window_as_input_beside_a_quarter_for_output(tmp_path):
+    """agy 1.6.1 fails every turn on a 40,960 maxTokens, or on 8,960 input
+    beside 32,000 output, and answers on 30,720 input beside 10,240 output."""
+    models = ha.model_settings("vllm-sr/auto", 40960, 32000)
+    (entry,) = models["list"]
+    assert "maxTokens" not in entry
+    assert (entry["maxInputTokens"], entry["maxOutputTokens"]) == (30720, 10240)
+    path = tmp_path / "config.json"
+    change = ha.change(path, ha.gateway_settings("http://gw:8899", None), models, None)
+    hc.apply_changes([change], tmp_path)
+    (found,) = ha.connections(tmp_path)
+    assert found["context_window"] == 40960
+
+
+def test_folders_connect_makes_are_its_owners_only(tmp_path):
+    """OpenClaw drops its logs when its state folder is group-writable, as a
+    umask of 002 would make a folder created with the default mode."""
+    old = os.umask(0o002)
+    try:
+        hc.write_private(tmp_path / "state" / "inner" / "openclaw.json", "{}")
+    finally:
+        os.umask(old)
+    for folder in (tmp_path / "state", tmp_path / "state" / "inner"):
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+def test_the_check_runs_the_harness_with_pwd_at_its_directory(tmp_path):
+    """OpenCode runs its shell tool in $PWD, so the check's file has to be there."""
+    out, _, code, _ = hk._run_harness(
+        [sys.executable, "-c", "import os; print(os.environ['PWD'], end='')"],
+        {**os.environ, "PWD": "/"},
+        tmp_path,
+    )
+    assert code == 0 and out == str(tmp_path)
+
+
 # --- reading each harness's run for --check ------------------------------------
 
 TOKEN = "vsr-check-1234abcd"
@@ -362,6 +475,40 @@ def test_agy_events_give_each_row_and_a_failed_result_fails_the_exit():
     assert hk._exit_row("agy", failed, "", 0, False).state == "failed"
 
 
+def test_copilot_events_give_each_row_and_a_session_error_fails_the_exit():
+    """copilot -p --output-format json (1.0.129), trimmed."""
+    start = {
+        "type": "tool.execution_start",
+        "data": {
+            "toolCallId": "t1",
+            "toolName": "bash",
+            "arguments": {"command": "cat vsr-check.txt"},
+        },
+    }
+    done = {
+        "type": "tool.execution_complete",
+        "data": {"toolCallId": "t1", "success": True, "result": {"content": TOKEN}},
+    }
+    events = [
+        {"type": "session.start", "data": {"sessionId": "s1"}},
+        {"type": "assistant.message", "data": {"content": "", "toolRequests": [{}]}},
+        start,
+        done,
+        {"type": "assistant.message", "data": {"content": TOKEN}},
+        {"type": "result"},
+    ]
+    login, tool = hk._copilot_rows(events, TOKEN)
+    assert (login.state, tool.state) == ("ok", "ok")
+    other = {**done, "data": {**done["data"], "toolCallId": "t2"}}
+    failed = {"type": "tool.execution_complete", "data": {"toolCallId": "t1"}}
+    _, tool = hk._copilot_rows([*events[:3], failed, other, events[4]], TOKEN)
+    assert tool.state == "failed"
+    error = [{"type": "session.error", "data": {"message": "HTTP 401"}}]
+    assert hk._copilot_rows(error, TOKEN)[0].detail == "HTTP 401"
+    exit_row = hk._exit_row("copilot", error, "", 0, False)
+    assert exit_row.state == "failed" and "HTTP 401" in exit_row.detail
+
+
 # --- the commands, against a stub gateway --------------------------------------
 
 
@@ -433,6 +580,7 @@ def homes(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setenv(name, str(value))
     monkeypatch.delenv("OPENCLAW_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("COPILOT_HOME", raising=False)
     monkeypatch.delenv("OPENCODE_DB", raising=False)
     monkeypatch.setattr("shutil.which", lambda *_, **__: None)
     monkeypatch.chdir(tmp_path)
@@ -460,8 +608,15 @@ def _sha(path: Path) -> str:
             "home/.gemini/config/config.json",
             '{"caCertPath": "/ca.pem"}\n',
         ),
+        ("copilot-cli", "home/.copilot/vllm-sr.env", "# mine\n"),
     ],
-    ids=["opencode", "openclaw", "deepseek-harness", "antigravity"],
+    ids=[
+        "opencode",
+        "openclaw",
+        "deepseek-harness",
+        "antigravity",
+        "copilot-cli",
+    ],
 )
 def test_connect_writes_probes_reports_and_undoes(
     harness, path, before, homes, gateway
@@ -501,6 +656,25 @@ def test_connect_writes_probes_reports_and_undoes(
     assert _sha(target) == original
 
 
+def test_dsh_without_a_key_is_started_with_the_placeholder_it_needs(
+    homes, gateway, monkeypatch
+):
+    """dsh refuses a provider whose key variable is unset, so on a listener
+    without keys the start line sets it."""
+    tmp_path, config = homes
+    monkeypatch.delenv("VLLM_SR_API_KEY")
+    profile = tmp_path / "dsh" / "profiles" / "web"
+    profile.mkdir(parents=True)
+    (profile / "cordis.yml").write_text("[]\n")
+    args = ["connect", "deepseek-harness", "--config", str(config)]
+    written = CliRunner().invoke(main, [*args, "--base-url", gateway[0], "--yes"])
+    assert written.exit_code == 0, written.output
+    assert (
+        f"Start DeepSeek Harness with: VLLM_SR_API_KEY={hc.NO_KEY} dsh web"
+        in written.output
+    )
+
+
 def test_agy_denies_search_web_by_a_hook_beside_yours(homes, gateway):
     tmp_path, config = homes
     url, _ = gateway
@@ -530,8 +704,8 @@ def launch_bin(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     record = tmp_path / "ran.json"
-    handed = (ho.CONTENT_VARIABLE, ha.VARIABLES, hs.SESSION_ENV)
-    for name in ("opencode", "dsh", "agy"):
+    handed = (ho.CONTENT_VARIABLE, ha.VARIABLES, hs.SESSION_ENV, "COPILOT_")
+    for name in ("opencode", "dsh", "agy", "copilot"):
         script = bin_dir / name
         script.write_text(
             f"#!{sys.executable}\n"
@@ -559,8 +733,9 @@ def launch_bin(tmp_path, monkeypatch):
         ("opencode", ["run", "hi"], "config/opencode/opencode.json"),
         ("deepseek-harness", ["--json", "hi"], "dsh/profiles/web/cordis.patch.yml"),
         ("antigravity", ["-p", "hi"], "home/.gemini/config/config.json"),
+        ("copilot-cli", ["-p", "hi"], "home/.copilot/vllm-sr.env"),
     ],
-    ids=["opencode", "deepseek-harness", "antigravity"],
+    ids=["opencode", "deepseek-harness", "antigravity", "copilot-cli"],
 )
 def test_launch_runs_the_harness_through_the_gateway_and_writes_nothing(
     homes, gateway, launch_bin, harness, args, written
@@ -582,10 +757,31 @@ def test_launch_runs_the_harness_through_the_gateway_and_writes_nothing(
         assert ran["args"][:2] == ["--profile", "web"]
         assert f"{url}/v1" in ran["patch"] and session in ran["patch"]
         assert not Path(ran["args"][ran["args"].index("--patch") + 1]).exists()
-    else:
+    elif harness == "antigravity":
         assert ran["env"][f"{ha.VARIABLES}URL"] == url
         assert ran["env"][f"{ha.VARIABLES}API_KEY"] == "sk-gateway-secret"
+    else:
+        spec = he.SPECS[harness]
+        assert ran["args"][:2] == ["--model", "vllm-sr/auto"]
+        assert ran["env"][spec.url] == f"{url}/v1"
+        assert ran["env"][spec.key] == "sk-gateway-secret"
+        assert ran["env"][spec.headers] == f"{hs.SESSION_HEADER}: {session}"
     assert not (tmp_path / written).exists()
+
+
+@pytest.mark.parametrize("harness", ["copilot-cli"])
+def test_launch_without_a_key_leaves_out_one_this_shell_holds(
+    homes, gateway, launch_bin, monkeypatch, harness
+):
+    """A key the shell holds for another gateway never reaches this one."""
+    _, config = homes
+    spec = he.SPECS[harness]
+    monkeypatch.delenv("VLLM_SR_API_KEY")
+    monkeypatch.setenv(spec.key, "sk-another-gateway")
+    args = ["--config", str(config), "--base-url", gateway[0], "--launch"]
+    result = CliRunner().invoke(main, ["connect", harness, *args])
+    assert result.exit_code == 3, result.output
+    assert spec.key not in json.loads(launch_bin.read_text())["env"]
 
 
 def test_dsh_refuses_a_profile_it_has_not_made(homes, gateway):
@@ -619,8 +815,9 @@ def test_opencode_leaves_a_jsonc_configuration_alone(homes, gateway):
         ("openclaw", "openclaw/openclaw.json", '{"agents": {}}'),
         ("deepseek-harness", "dsh/profiles/web/cordis.patch.yml", DSH_HEADER + "[]\n"),
         ("antigravity", "home/.gemini/config/config.json", "{}\n"),
+        ("copilot-cli", "home/.copilot/vllm-sr.env", "# mine\n"),
     ],
-    ids=["opencode", "openclaw", "deepseek-harness", "antigravity"],
+    ids=["opencode", "openclaw", "deepseek-harness", "antigravity", "copilot-cli"],
 )
 def test_connect_refuses_a_gateway_on_each_clients_own_login(
     harness, path, before, homes, gateway
@@ -714,3 +911,25 @@ def test_opencode_ignores_a_credential_for_another_provider(homes):
     data.mkdir(parents=True)
     (data / "auth.json").write_text('{"anthropic": {"type": "oauth"}}')
     assert not ho.stored_key(dict(os.environ))
+
+
+@pytest.mark.parametrize(
+    "harness",
+    ["claude-code", "codex", "opencode", "openclaw", "antigravity", "copilot-cli"],
+)
+def test_a_gateway_that_does_not_answer_leaves_every_setting_alone(homes, harness):
+    """The probes run before anything is written, so a harness is never left
+    pointing at a gateway that does not answer."""
+    tmp_path, config = homes
+    with socket.socket() as s:  # a port nothing listens on
+        s.bind(("127.0.0.1", 0))
+        dead = f"http://127.0.0.1:{s.getsockname()[1]}"
+    before = sorted(p for p in tmp_path.rglob("*") if p.is_file())
+    args = ["connect", harness, "--config", str(config), "--base-url", dead, "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code != 0
+    out = result.output
+    assert "Nothing was written" in out, out
+    assert out.index("vllm-sr connect") < out.index("Router configuration")
+    assert out.index("Router configuration") < out.index("Nothing was written")
+    assert sorted(p for p in tmp_path.rglob("*") if p.is_file()) == before

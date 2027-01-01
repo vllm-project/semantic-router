@@ -181,10 +181,21 @@ describe('DSL structured field schemas', () => {
       'invalid_tool_call',
       'failed_test_result',
       'interrupted_turn',
+      'last_tool_call',
       'repeated_instruction',
       'turn_image',
       'session_idle_seconds',
     ])
     expect(role.options).toContain('non_user')
+  })
+
+  it('offers the last_tool_call tools, calls and match fields', () => {
+    const conversationFeature = requireField(getSignalFieldSchema('conversation'), 'feature')
+    const source = requireField(conversationFeature.fields || [], 'source')
+    expect(requireField(source.fields || [], 'tools').type).toBe('string[]')
+    const calls = requireField(source.fields || [], 'calls')
+    expect(calls.type).toBe('object[]')
+    expect(calls.fields?.map((field) => field.key)).toEqual(['tools', 'argument', 'pattern'])
+    expect(requireField(source.fields || [], 'match').options).toEqual(['', 'match', 'no_match'])
   })
 })

@@ -35,7 +35,8 @@ from typing import TYPE_CHECKING, Any, cast
 from ..config import DEFAULT_MAX_NUM_BATCHED_TOKENS, DEFAULT_MAX_NUM_SEQS
 from ..errors import RuntimeServiceError
 from ..plugins.base import Batch, Job, LoadedModel, WorkItem
-from .planner import cost, exact_split, length_class, padded
+from ..plugins.execution import BatchPolicy
+from .planner import cost, exact_split, length_class, padded, validate_split
 
 if TYPE_CHECKING:
     from ..config import EngineArgs
@@ -63,7 +64,7 @@ def _batch(
 
 
 def reference(
-    model: LoadedModel[Any, Any] | None,
+    model: BatchPolicy[Any] | None,
     jobs: list[Job],
     token_budget: int | None,
 ) -> list[Batch]:
@@ -73,7 +74,7 @@ def reference(
     physical batches set (``LoadedModel.exact_batches``).
     """
     return [
-        Batch(parts=[(job, list(indices))])
+        Batch(parts=[(job, indices)])
         for job in jobs
         for indices in exact_split(model, job.items, token_budget)
     ]
@@ -358,22 +359,32 @@ class SharedContext:
     def __init__(self, policy: SharePolicy | None = None):
         self.policy = policy or SharePolicy()
         self.threshold = self.policy.min_shared_tokens
-        self.model: LoadedModel[Any, Any] | None = None
+        self.model: BatchPolicy[Any] | None = None
 
-    def unavailable(self, model: LoadedModel[Any, Any]) -> str | None:
+    def unavailable(
+        self, model: BatchPolicy[Any], *, supports_shared_context: bool | None = None
+    ) -> str | None:
         """None when ``model`` can run shared-context trees, else the reason it cannot."""
-        if not model.engine_model.supports_shared_context:
+        if supports_shared_context is None:
+            # Direct tools still pass a loaded model without a binding.
+            engine = cast(LoadedModel[Any, Any], model).engine_model
+            supports_shared_context = engine.supports_shared_context
+        if not supports_shared_context:
             return "the loaded engine model has no shared-context forward"
         if self.policy.mode != "tree" or self.policy.tau > 0:
             return "only tree mode with tau 0 is implemented"
         return None
 
-    def bind(self, model: LoadedModel[Any, Any]) -> None:
+    def bind(
+        self, model: BatchPolicy[Any], *, shared_threshold: int | None = None
+    ) -> None:
         self.model = model
         if self.threshold is None:
-            engine = model.engine_model
-            config = engine.spec.backbone.config if engine.spec is not None else {}
-            self.threshold = auto_shared_tokens(config, engine.replays_graphs)
+            if shared_threshold is None:
+                engine = cast(LoadedModel[Any, Any], model).engine_model
+                config = engine.spec.backbone.config if engine.spec is not None else {}
+                shared_threshold = auto_shared_tokens(config, engine.replays_graphs)
+            self.threshold = shared_threshold
 
     def share(self, items: list[WorkItem], token_budget: int | None) -> int:
         """The prefix this job shares, or 0 when its rows are batched as usual."""
@@ -410,13 +421,15 @@ class Batcher:
             args.max_num_batched_tokens or DEFAULT_MAX_NUM_BATCHED_TOKENS
         )
         self.shared = shared
-        self.model: LoadedModel[Any, Any] | None = None
+        self.model: BatchPolicy[Any] | None = None
 
-    def bind(self, model: LoadedModel[Any, Any]) -> None:
-        """Take what planning needs from the model this batcher serves."""
+    def bind(
+        self, model: BatchPolicy[Any], *, shared_threshold: int | None = None
+    ) -> None:
+        """Bind a live policy. Direct callers may still pass a loaded model alone."""
         self.model = model
         if self.shared is not None:
-            self.shared.bind(model)
+            self.shared.bind(model, shared_threshold=shared_threshold)
 
     @property
     def coalesces(self) -> bool:
@@ -479,10 +492,14 @@ class Batcher:
                 whole = list(range(len(job.items)))
                 trees.append(Batch(parts=[(job, whole)], shared_prefix=prefix))
                 continue
-            trees += [
-                Batch(parts=[(job, indices)], shared_prefix=prefix, tokens=tokens)
-                for indices, tokens in split
-            ]
+            parts = [(list(indices), tokens) for indices, tokens in split]
+            validate_split((indices for indices, _ in parts), len(job.items))
+            for indices, tokens in parts:
+                if type(tokens) is not int or tokens < 0:
+                    raise ValueError("custom split contains an invalid token count")
+                trees.append(
+                    Batch(parts=[(job, indices)], shared_prefix=prefix, tokens=tokens)
+                )
         if len(trees) > 1 and model is not None and model.merges_shared_batches:
             trees = shared_batches(
                 trees,
