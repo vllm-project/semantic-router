@@ -1713,7 +1713,7 @@ class RouterLearningAdaptationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Optional[StrictBool] = None
-    strategy: Optional[Literal["routing_sampling"]] = None
+    strategy: Optional[Literal["routing_sampling", "success_constrained"]] = None
     candidate_set: Optional[Literal["decision", "tier", "global"]] = None
 
 

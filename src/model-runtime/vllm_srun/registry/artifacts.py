@@ -305,11 +305,11 @@ def safetensors_header(path: Path) -> dict[str, Any]:
     return header
 
 
-def safetensors_elements(path: Path) -> int:
+def safetensors_elements(path: Path, prefix: str = "") -> int:
     """Element count from the header only; weights are never read."""
     total = 0
     for name, meta in safetensors_header(path).items():
-        if name == "__metadata__":
+        if name == "__metadata__" or not name.startswith(prefix):
             continue
         shape = meta.get("shape") if isinstance(meta, dict) else None
         if not isinstance(shape, list) or any(

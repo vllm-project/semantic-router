@@ -10,11 +10,20 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
-func (m *MilvusStore) Get(ctx context.Context, id string) (*Memory, error) {
-	return m.get(ctx, id)
+// The single-attempt RPC bypasses the SDK's session timestamp cache. For
+// session collections a strong read still observes our own writes. Keep all
+// other collection defaults, including bounded consistency, unchanged.
+func preserveMilvusSession(opt *client.SearchQueryOption) {
+	if opt.ConsistencyLevel == entity.ClSession {
+		opt.ConsistencyLevel = entity.ClStrong
+	}
 }
 
-func (m *MilvusStore) get(ctx context.Context, id string, opts ...client.SearchQueryOptionFunc) (*Memory, error) {
+func (m *MilvusStore) Get(ctx context.Context, id string) (*Memory, error) {
+	return m.get(ctx, m.collectionName, id, preserveMilvusSession)
+}
+
+func (m *MilvusStore) get(ctx context.Context, collection, id string, opts ...client.SearchQueryOptionFunc) (*Memory, error) {
 	if !m.enabled {
 		return nil, fmt.Errorf("milvus store is not enabled")
 	}
@@ -34,7 +43,7 @@ func (m *MilvusStore) get(ctx context.Context, id string, opts ...client.SearchQ
 		var retryErr error
 		queryResult, retryErr = m.client.Query(
 			ctx,
-			m.collectionName,
+			collection,
 			[]string{}, // All partitions
 			filterExpr,
 			outputFields,
@@ -90,6 +99,7 @@ func (m *MilvusStore) List(ctx context.Context, opts ListOptions) (*ListResult, 
 			[]string{}, // All partitions
 			filterExpr,
 			outputFields,
+			preserveMilvusSession,
 		)
 		return retryErr
 	})
