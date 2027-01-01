@@ -97,6 +97,12 @@ func placeSystemMessagesForMessages(messages []Message) ([]Message, systemMessag
 		case !slices.ContainsFunc(run, func(message Message) bool { return !emptyText(message.Content) }):
 			placed = append(placed, run...)
 		case after && (end == len(messages) || messages[end].Role == RoleAssistant):
+			// What a message changes about the conversation is its own, so it
+			// isn't joined to another. Anthropic takes them in a row.
+			if slices.ContainsFunc(run, func(message Message) bool { return len(message.ToolChanges) > 0 || message.ClearAt != "" }) {
+				placed = append(placed, run...)
+				break
+			}
 			joined, count := oneSystemMessage(run)
 			placed = append(placed, joined)
 			placement.joined += count

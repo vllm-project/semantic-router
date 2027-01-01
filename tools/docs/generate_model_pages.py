@@ -598,7 +598,9 @@ def deploy_section(model: Model) -> list[str]:
             lines += [
                 f"On {classes}, a CPU class with its own BF16 reference,",
                 f"it computes in BF16: {gigabytes(model.parameters, 'BF16')} of weights. Any other CPU computes",
-                f"it in FP32: {gigabytes(model.parameters, 'FP32')}, twice that. On a CPU that computes BF16",
+                f"it in FP32: {gigabytes(model.parameters, 'FP32')}, twice that. Where that does not fit,",
+                "the runtime keeps the BF16 weights and widens them as it computes: the same",
+                "answers, a little slower. On a CPU that computes BF16",
                 "natively a request takes 1.2 to 3.5 times as long in FP32, the larger sizes",
                 "the most; on one that emulates BF16 (AVX2) FP32 is 3 to 6 times faster.",
                 "`--dtype float32` computes in FP32 on every CPU, and `--dtype bfloat16` in",
@@ -608,7 +610,9 @@ def deploy_section(model: Model) -> list[str]:
         elif value == "cpu" and "cpu@bfloat16" in model.references:
             lines += [
                 f"A CPU computes it in FP32: {gigabytes(model.parameters, 'FP32')} of weights, twice its",
-                "BF16 size. On a CPU that computes BF16 natively (AVX-512 BF16 or AMX) a",
+                "BF16 size. Where that does not fit, the runtime keeps the BF16 weights and",
+                "widens them as it computes: the same answers, a little slower. On a CPU",
+                "that computes BF16 natively (AVX-512 BF16 or AMX) a",
                 "request takes 1.2 to 3.5 times as long as at `--dtype bfloat16`, the larger",
                 "sizes the most; on one that emulates BF16 (AVX2) FP32 is 3 to 6 times",
                 "faster. `--dtype bfloat16` is checked against the BF16 reference of its CPU",

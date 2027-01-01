@@ -327,3 +327,147 @@ func TestRecipePackageActivationResultAndSafeErrorEnvelope(t *testing.T) {
 		t.Fatalf("error response=%d body=%s", response.Code, response.Body.String())
 	}
 }
+
+type recipeLifecycleEndpoint struct {
+	name   string
+	path   string
+	body   string
+	call   func(*RecipeHandler, http.ResponseWriter, *http.Request)
+	status int
+}
+
+func recipeLifecycleEndpoints(digest string) []recipeLifecycleEndpoint {
+	return []recipeLifecycleEndpoint{
+		{name: "activate preview", path: "/api/recipe/activate/preview", body: `{"recipe_digest":"` + digest + `"}`, call: (*RecipeHandler).PreviewPackageActivation, status: http.StatusOK},
+		{name: "deactivate preview", path: "/api/recipe/deactivate/preview", body: `{}`, call: (*RecipeHandler).PreviewPackageDeactivation, status: http.StatusOK},
+		{name: "activate", path: "/api/recipe/activate", body: `{"recipe_digest":"` + digest + `"}`, call: (*RecipeHandler).ActivatePackage, status: http.StatusOK},
+		{name: "deactivate", path: "/api/recipe/deactivate", body: `{}`, call: (*RecipeHandler).DeactivatePackage, status: http.StatusOK},
+	}
+}
+
+func TestRecipePackageLifecycleAcceptsCanonicalAndTrailingSlashPaths(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for _, endpoint := range recipeLifecycleEndpoints(digest) {
+		for _, path := range []string{endpoint.path, endpoint.path + "/"} {
+			t.Run(endpoint.name+" "+path, func(t *testing.T) {
+				activator := &fakeRecipePackageActivator{}
+				handler := NewRecipeHandler(nil, WithRecipePackages(&fakeRecipePackageStore{}, activator, false))
+				response := httptest.NewRecorder()
+				endpoint.call(handler, response, httptest.NewRequest(http.MethodPost, path, strings.NewReader(endpoint.body)))
+				if response.Code != endpoint.status {
+					t.Fatalf("path=%s response=%d want=%d body=%s", path, response.Code, endpoint.status, response.Body.String())
+				}
+			})
+		}
+	}
+}
+
+func TestRecipePackageLifecycleSharedRequestCheckPrecedence(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	unavailable := func() *RecipeHandler {
+		return NewRecipeHandler(nil, WithRecipePackageCapabilities(&fakeRecipePackageStore{}, nil, RecipePackageCapabilities{
+			RuntimeConfigWritable: true,
+			RecipeStoreWritable:   true,
+		}))
+	}
+	tests := []struct {
+		name        string
+		method      string
+		path        func(expected string) string
+		handler     func() *RecipeHandler
+		status      int
+		errorCode   string
+		allowHeader string
+	}{
+		{
+			name:   "nested path wins over method and readonly",
+			method: http.MethodGet,
+			path:   func(expected string) string { return expected + "/extra" },
+			handler: func() *RecipeHandler {
+				return NewRecipeHandler(nil, WithRecipePackageCapabilities(&fakeRecipePackageStore{}, nil, RecipePackageCapabilities{ServerReadonly: true}))
+			},
+			status:    http.StatusNotFound,
+			errorCode: "not_found",
+		},
+		{
+			name:   "unsupported method wins over readonly and unavailable activator",
+			method: http.MethodGet,
+			path:   func(expected string) string { return expected },
+			handler: func() *RecipeHandler {
+				return NewRecipeHandler(nil, WithRecipePackageCapabilities(&fakeRecipePackageStore{}, nil, RecipePackageCapabilities{ServerReadonly: true}))
+			},
+			status:      http.StatusMethodNotAllowed,
+			errorCode:   "method_not_allowed",
+			allowHeader: http.MethodPost,
+		},
+		{
+			name:   "runtime config readonly wins over unavailable activator",
+			method: http.MethodPost,
+			path:   func(expected string) string { return expected },
+			handler: func() *RecipeHandler {
+				return NewRecipeHandler(nil, WithRecipePackageCapabilities(&fakeRecipePackageStore{}, nil, RecipePackageCapabilities{RuntimeConfigWritable: false, RecipeStoreWritable: true}))
+			},
+			status:    http.StatusForbidden,
+			errorCode: runtimeConfigReadonlyError,
+		},
+		{
+			name:   "server readonly wins over unavailable activator",
+			method: http.MethodPost,
+			path:   func(expected string) string { return expected },
+			handler: func() *RecipeHandler {
+				return NewRecipeHandler(nil, WithRecipePackages(&fakeRecipePackageStore{}, nil, true))
+			},
+			status:    http.StatusForbidden,
+			errorCode: "readonly_mode",
+		},
+		{
+			name:      "unavailable activator",
+			method:    http.MethodPost,
+			path:      func(expected string) string { return expected },
+			handler:   unavailable,
+			status:    http.StatusServiceUnavailable,
+			errorCode: "service_unavailable",
+		},
+	}
+	for _, endpoint := range recipeLifecycleEndpoints(digest) {
+		t.Run(endpoint.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					response := httptest.NewRecorder()
+					endpoint.call(test.handler(), response, httptest.NewRequest(test.method, test.path(endpoint.path), strings.NewReader(endpoint.body)))
+					if response.Code != test.status {
+						t.Fatalf("response=%d want=%d body=%s", response.Code, test.status, response.Body.String())
+					}
+					if test.errorCode != "" && !strings.Contains(response.Body.String(), `"error":"`+test.errorCode+`"`) {
+						t.Fatalf("body=%s want error %q", response.Body.String(), test.errorCode)
+					}
+					if test.allowHeader != "" && response.Header().Get("Allow") != test.allowHeader {
+						t.Fatalf("Allow=%q want=%q", response.Header().Get("Allow"), test.allowHeader)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestRecipePackageLifecycleRestartRequiredRetainsAcceptedStatus(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	activator := &fakeRecipePackageActivator{
+		result:           recipe.ActivateResult{Status: recipe.ActivationResultRestartRequired, RecipeDigest: digest},
+		deactivateResult: recipe.DeactivateResult{Status: recipe.ActivationResultRestartRequired},
+	}
+	handler := NewRecipeHandler(nil, WithRecipePackages(&fakeRecipePackageStore{}, activator, false))
+	for _, endpoint := range recipeLifecycleEndpoints(digest) {
+		t.Run(endpoint.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			endpoint.call(handler, response, httptest.NewRequest(http.MethodPost, endpoint.path, strings.NewReader(endpoint.body)))
+			want := endpoint.status
+			if endpoint.name == "activate" || endpoint.name == "deactivate" {
+				want = http.StatusAccepted
+			}
+			if response.Code != want {
+				t.Fatalf("response=%d want=%d body=%s", response.Code, want, response.Body.String())
+			}
+		})
+	}
+}

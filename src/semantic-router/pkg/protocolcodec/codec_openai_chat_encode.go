@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 func (OpenAIChatCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
@@ -80,11 +81,11 @@ func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Poli
 				"messages[].output_config.effort", "Chat Completions cannot apply Anthropic per-message effort")
 		}
 	}
-	if request.ReasoningSummary != "" {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.summary", "Chat Completions cannot request a reasoning summary")
-	}
 	if request.ReasoningContext != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Chat Completions cannot choose which turns' reasoning a model reads")
+	}
+	if request.ReasoningPrefixMismatch != "" {
+		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "thinking.block_binding", "only Anthropic binds thinking to its conversation")
 	}
 	if len(request.Safeguards) > 0 {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "safeguards", "only Anthropic reviews auto mode's classifier context")
@@ -164,6 +165,13 @@ const chatToolResultImagesNote = "The tool results above returned these images."
 // only images.
 const chatToolResultImagesFollow = "The tool returned images, which follow in the next message."
 
+// blankChatReasoning stands for the reasoning of a reply that has none. DeepSeek
+// V4 Pro and Reflection's Beam refuse an empty string as they do a missing
+// field, and take a space:
+// https://github.com/NousResearch/hermes-agent/pull/17341
+// https://github.com/cline/cline/pull/15530
+const blankChatReasoning = " "
+
 func appendChatMessages(wire *chatRequestWire, request llmprotocol.Request) error {
 	for _, instruction := range request.Instructions {
 		encoded, err := encodeChatMessage(llmprotocol.Message{Role: instruction.Role, Content: instruction.Content, Name: instruction.Name})
@@ -180,7 +188,7 @@ func appendChatMessages(wire *chatRequestWire, request llmprotocol.Request) erro
 		if len(toolImages) == 0 {
 			return
 		}
-		content, _ := json.Marshal(append([]chatContentWire{{Type: "text", Text: chatToolResultImagesNote}}, toolImages...))
+		content, _ := wirejson.Marshal(append([]chatContentWire{{Type: "text", Text: chatToolResultImagesNote}}, toolImages...))
 		wire.Messages = append(wire.Messages, chatMessageWire{Role: string(llmprotocol.RoleUser), Content: content})
 		toolImages = nil
 	}
@@ -194,6 +202,10 @@ func appendChatMessages(wire *chatRequestWire, request llmprotocol.Request) erro
 		encoded, images, err := encodeChatMessageWithToolImages(message)
 		if err != nil {
 			return err
+		}
+		if request.BlankReasoning && message.Role == llmprotocol.RoleAssistant && (encoded.Reasoning == nil || *encoded.Reasoning == "") {
+			blank := blankChatReasoning
+			encoded.Reasoning = &blank
 		}
 		wire.Messages = append(wire.Messages, encoded)
 		toolImages = append(toolImages, images...)
@@ -246,7 +258,7 @@ func encodeChatMessageWithToolImages(message llmprotocol.Message) (chatMessageWi
 	}
 	wire := chatMessageWire{ID: message.ID, Role: role}
 	if message.Name != "" {
-		wire.Name, _ = json.Marshal(message.Name)
+		wire.Name, _ = wirejson.Marshal(message.Name)
 	}
 	state := chatMessageEncodingState{wire: &wire, parts: make([]chatContentWire, 0, len(message.Content))}
 	for _, content := range message.Content {
@@ -258,9 +270,9 @@ func encodeChatMessageWithToolImages(message llmprotocol.Message) (chatMessageWi
 		return chatMessageWire{}, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "citation_text_ambiguous", "Chat Completions citations require one text block", nil)
 	}
 	if len(state.parts) == 1 && state.parts[0].Type == "text" && state.parts[0].CacheControl == nil {
-		wire.Content, _ = json.Marshal(state.parts[0].Text)
+		wire.Content, _ = wirejson.Marshal(state.parts[0].Text)
 	} else if len(state.parts) > 0 {
-		wire.Content, _ = json.Marshal(state.parts)
+		wire.Content, _ = wirejson.Marshal(state.parts)
 	} else if message.Role == llmprotocol.RoleTool {
 		// Chat tool messages require content even when the result has no parts.
 		wire.Content = json.RawMessage(`""`)

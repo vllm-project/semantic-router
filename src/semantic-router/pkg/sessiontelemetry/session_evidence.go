@@ -91,7 +91,7 @@ func ConfigureTurnOutcomeWindow(sessionID string, size int, ttl time.Duration, n
 	// Recover shared state first: creating an empty local session here would
 	// otherwise shadow a window that only exists in the shared store.
 	if !known {
-		_, _ = loadSharedRouterSessionSnapshotMode(sessionID, now, true)
+		_, _, _ = loadSharedRouterSessionSnapshotMode(sessionID, now, true)
 	}
 
 	s.mu.Lock()
@@ -129,11 +129,9 @@ func RecordTurnOutcome(sessionID string, outcome TurnOutcome, timestamp time.Tim
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	now := s.nowFn()
-	_, known := s.sessions[sessionID]
 	s.mu.Unlock()
-	if !known {
-		_, _ = loadSharedRouterSessionSnapshotMode(sessionID, now, true)
-	}
+	// As in RecordSessionUsage, add to the turn another Router recorded since.
+	_, _ = GetRouterSessionSnapshot(sessionID, now)
 	s.mu.Lock()
 	size, windowTTL := s.sessions[sessionID].windowPolicy()
 	if now.Sub(ts) > windowTTL || ts.After(now) {
@@ -233,7 +231,7 @@ func sharedTurnOutcomes(sessionID string, now time.Time) ([]TurnOutcome, bool) {
 // sharedRecentTurnOutcomes recovers the window from the shared store on a
 // local miss.
 func sharedRecentTurnOutcomes(sessionID string, now time.Time, size int, ttl time.Duration) []TurnOutcome {
-	shared, ok := loadSharedRouterSessionSnapshotMode(sessionID, now, false)
+	shared, ok, _ := loadSharedRouterSessionSnapshotMode(sessionID, now, false)
 	if !ok {
 		return nil
 	}

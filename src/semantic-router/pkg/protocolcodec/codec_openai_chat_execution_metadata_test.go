@@ -67,7 +67,7 @@ func TestOpenAIChatResponseAcceptsLegacyVLLMKVTransferMetadata(t *testing.T) {
 	if translated.Response.Model != "provider-model" || len(translated.Response.Output) != 1 {
 		t.Fatalf("translated response = %+v", translated.Response)
 	}
-	assertDiagnosticFields(t, translated.Diagnostics, "kv_transfer")
+	assertNotReported(t, translated.Diagnostics, "kv_transfer")
 }
 
 func TestOpenAIChatResponseAcceptsProviderTokenizedToolArguments(t *testing.T) {
@@ -89,7 +89,7 @@ func TestOpenAIChatResponseAcceptsProviderTokenizedToolArguments(t *testing.T) {
 	if translated.Response.StopReason != llmprotocol.StopToolCall || len(translated.Response.Output) != 1 {
 		t.Fatalf("translated response = %+v", translated.Response)
 	}
-	assertDiagnosticFields(t, translated.Diagnostics, "choices.message.tool_calls.function.TokenizedArguments")
+	assertNotReported(t, translated.Diagnostics, "choices.message.tool_calls.function.TokenizedArguments")
 }
 
 func TestOpenAIChatRequestRejectsProviderTokenizedToolArguments(t *testing.T) {
@@ -128,7 +128,7 @@ func TestOpenAIChatResponseAcceptsOllamaToolCallIndex(t *testing.T) {
 		if translated.Response.StopReason != llmprotocol.StopToolCall || len(translated.Response.Output) != 1 {
 			t.Fatalf("translated response (%s) = %+v", target, translated.Response)
 		}
-		assertDiagnosticFields(t, translated.Diagnostics, "choices.message.tool_calls.index")
+		assertNotReported(t, translated.Diagnostics, "choices.message.tool_calls.index")
 	}
 
 	unknown := strings.Replace(ollamaChatToolCallResponseFixture, `"index":0,"type"`, `"index":0,"future":1,"type"`, 1)
@@ -213,8 +213,7 @@ func TestOpenAIChatResponseRejectsUnsupportedNonNullOutputExtensions(t *testing.
 }
 
 // vLLM's serving metadata is opaque: any value decodes, even under the
-// conformance contract, is reported as dropped from the neutral response and
-// never reaches a Chat client.
+// conformance contract, and never reaches a Chat client, who doesn't miss it.
 func TestOpenAIChatResponseAcceptsNonNullVLLMServingMetadata(t *testing.T) {
 	tests := map[string]struct{ from, to, field string }{
 		"prompt_logprobs": {`"prompt_logprobs":null`, `"prompt_logprobs":[null,{"11":{"logprob":-0.5}}]`, "prompt_logprobs"},
@@ -236,9 +235,7 @@ func TestOpenAIChatResponseAcceptsNonNullVLLMServingMetadata(t *testing.T) {
 			if bytes.Contains(translated.Body, []byte(`"`+member+`"`)) {
 				t.Fatalf("same-format response kept %s: %s", member, translated.Body)
 			}
-			if !hasServingMetadataDiagnostic(translated.Diagnostics, test.field) {
-				t.Fatalf("no serving metadata diagnostic for %s in %+v", test.field, translated.Diagnostics)
-			}
+			assertNotReported(t, translated.Diagnostics, test.field)
 		})
 	}
 }
@@ -331,8 +328,8 @@ func TestOpenAIChatStreamAcceptsClosedVLLMExecutionMetadataAndRejectsFutureField
 	}
 	if _, _, diagnostics, pushErr := handshakeStream.Push(handshake); pushErr != nil {
 		t.Fatalf("Push() with a KV-transfer handshake error = %v", pushErr)
-	} else if !hasServingMetadataDiagnostic(diagnostics, "stream.kv_transfer_params") {
-		t.Fatalf("no serving metadata diagnostic for the handshake in %+v", diagnostics)
+	} else if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want none: a handshake between servers is no part of the answer", diagnostics)
 	}
 	withLogprobs := bytes.Replace(frame, []byte(`"logprobs":null`), []byte(`"logprobs":{"content":[]}`), 1)
 	assertChatStreamRejected(t, engine, context, withLogprobs, "unsupported_upstream_stream_logprobs")
@@ -356,7 +353,7 @@ func TestOpenAIChatStreamAcceptsProviderTokenizedToolArguments(t *testing.T) {
 	if len(events) == 0 {
 		t.Fatal("Push() emitted no neutral events")
 	}
-	assertDiagnosticFields(t, diagnostics, "choices.delta.tool_calls.function.TokenizedArguments")
+	assertNotReported(t, diagnostics, "choices.delta.tool_calls.function.TokenizedArguments")
 }
 
 func assertChatStreamRejected(

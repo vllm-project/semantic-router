@@ -15,12 +15,13 @@ import (
 )
 
 // billedCostPricing is what the Router prices both models' tokens at.
-var billedCostPricing = config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: 0.5, CompletionPer1M: 10}
+var billedCostPricing = config.ModelPricing{Currency: "USD", PromptPer1M: 2, CachedInputPer1M: extprocFloat64Ptr(0.5), CompletionPer1M: 10}
 
 // Replies as a gateway that bills per call sends them: a GPT call on Chat
 // Completions, whose usage reports no cache detail when the request carries
-// tools, and a Claude call on Messages with prompt cache reads. priced is what
-// their tokens cost at billedCostPricing, billed what the gateway charged.
+// tools, a Claude call on Messages with prompt cache reads, and one of Grok's, whose
+// reasoning stands beside its completion tokens. priced is what their tokens cost at
+// billedCostPricing, billed what the gateway charged.
 var billedCostReplies = []struct {
 	name, model    string
 	format         llmprotocol.WireFormat
@@ -37,12 +38,17 @@ var billedCostReplies = []struct {
 		reply: `{"id":"msg_1","type":"message","role":"assistant","model":"claude","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","stop_sequence":null,` +
 			`"usage":{"input_tokens":12,"cache_read_input_tokens":8000,"output_tokens":4,"total_cost":2.53e-03}}`,
 	},
+	{
+		name: "reasoning beside the completion", model: "grok", format: llmprotocol.OpenAIChatV1, cost: `,"total_cost":0.0031`, priced: 0.0044, billed: 0.0031,
+		reply: `{"id":"c2","object":"chat.completion","created":1,"model":"grok","choices":[{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}],` +
+			`"usage":{"prompt_tokens":1000,"completion_tokens":40,"total_tokens":1240,"completion_tokens_details":{"reasoning_tokens":200},"total_cost":0.0031}}`,
+	},
 }
 
 func billedCostRouter(memory store.Storage) *OpenAIRouter {
 	return &OpenAIRouter{
 		Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
-			"gpt": {Pricing: billedCostPricing}, "claude": {Pricing: billedCostPricing},
+			"gpt": {Pricing: billedCostPricing}, "claude": {Pricing: billedCostPricing}, "grok": {Pricing: billedCostPricing},
 		}}},
 		ReplayRecorder: routerreplay.NewRecorder(memory),
 	}

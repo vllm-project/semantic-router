@@ -26,7 +26,7 @@ func StripTools(request *Request, stripHistory bool) (bool, int) {
 			changed = true
 			continue
 		}
-		content := message.Content[:0]
+		content := make([]Content, 0, len(message.Content))
 		for _, block := range message.Content {
 			if block.Kind == ContentToolCall || block.Kind == ContentToolResult {
 				removed++
