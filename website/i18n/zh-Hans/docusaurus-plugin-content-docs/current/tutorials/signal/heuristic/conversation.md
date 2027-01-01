@@ -1,4 +1,6 @@
 ---
+title: 会话信号
+description: conversation 按聊天结构与协议事实路由，例如消息数量、开发者指令、可用工具、显式工具使用约束，或正在进行的工具循环。
 is_mtpe: false
 translation:
   source_commit: "588a18598de17d0ae446c10c65bc5ba283cf10ec"

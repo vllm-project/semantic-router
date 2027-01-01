@@ -81,6 +81,16 @@ class KernelSet:
         """Run each named slot with the given variant where this device registers it."""
         self.variants = dict(variants)
 
+    def use_invariant(self) -> tuple[str, ...]:
+        """Run each slot with its ``INVARIANT`` variant where this device registers one; the slots without one, sorted."""
+        missing = []
+        for name, kernels in self.available.items():
+            if any(kernel.variant == INVARIANT for kernel in kernels):
+                self.variants[name] = INVARIANT
+            else:
+                missing.append(name)
+        return tuple(sorted(missing))
+
     def select(self, name: str) -> Kernel:
         candidates = self.available.get(name, [])
         for variant in dict.fromkeys((self.variants.get(name), None)):
@@ -275,6 +285,25 @@ def gdn_prep_ref(
     beta = b.sigmoid()
     gate = -a_log.float().exp() * F.softplus(a.float() + dt_bias)
     return query, key, value, gate, beta
+
+
+def gated_delta_heads(
+    rule: Callable[..., Any],
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Expand query and key to the value-head count unless ``rule`` takes grouped key heads itself.
+
+    A kernel that accepts fewer key heads natively (such as CANN ACLNN or
+    fla-npu grouped value heads) marks itself ``grouped_heads = True`` and
+    receives ``query`` and ``key`` unexpanded.
+    """
+    repeat = value.shape[2] // query.shape[2]
+    if repeat > 1 and not getattr(rule, "grouped_heads", False):
+        query = query.repeat_interleave(repeat, dim=2)
+        key = key.repeat_interleave(repeat, dim=2)
+    return query, key
 
 
 def chunk_gated_delta_rule_ref(

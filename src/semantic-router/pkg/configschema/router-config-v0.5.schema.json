@@ -56,7 +56,9 @@
             "deepseek_harness",
             "cursor",
             "openclaw",
-            "antigravity"
+            "antigravity",
+            "pi",
+            "copilot_cli"
           ]
         },
         "types": {
@@ -609,6 +611,12 @@
         "recipe": {
           "type": "string"
         },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/CanonicalEntrypointTarget"
+          },
+          "type": "array"
+        },
         "default": {
           "type": "boolean"
         },
@@ -629,7 +637,8 @@
               "reasoning.signature",
               "reasoning_budget_tokens",
               "store",
-              "tools.web_search"
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -641,6 +650,18 @@
             "when_client_unset",
             "never"
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CanonicalEntrypointTarget": {
+      "properties": {
+        "recipe": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer"
         }
       },
       "additionalProperties": false,
@@ -908,6 +929,7 @@
             "responses",
             "messages",
             "images",
+            "image_edits",
             "speech",
             "systemone",
             "openai",
@@ -940,7 +962,57 @@
               "repetition_penalty",
               "sampling_min_p",
               "sampling_logit_bias",
+              "end_user_id",
+              "participant_names",
+              "request_metadata",
+              "request_storage",
+              "prompt_cache_key",
+              "prompt_cache_retention",
+              "cache_isolation",
+              "text_verbosity",
+              "chat_template_kwargs",
               "developer_role"
+            ]
+          },
+          "type": "array"
+        },
+        "reasoning_history": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "refused",
+            "required"
+          ]
+        },
+        "system_messages": {
+          "type": "string",
+          "enum": [
+            "anywhere",
+            "first"
+          ]
+        },
+        "reasoning_efforts": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "type": "array"
+        },
+        "sealed_reasoning": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "messages",
+              "chat",
+              "responses"
             ]
           },
           "type": "array"
@@ -951,6 +1023,9 @@
         },
         "tokenizer": {
           "type": "string"
+        },
+        "prompt_cache": {
+          "$ref": "#/$defs/ModelPromptCache"
         },
         "display_name": {
           "type": "string"
@@ -1084,6 +1159,9 @@
         "description": {
           "type": "string"
         },
+        "session_namespace": {
+          "type": "string"
+        },
         "model_bindings": {
           "additionalProperties": {
             "oneOf": [
@@ -1148,6 +1226,13 @@
         },
         "no_reading": {
           "$ref": "#/$defs/NoReadingPolicy"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1203,7 +1288,8 @@
               "reasoning.signature",
               "reasoning_budget_tokens",
               "store",
-              "tools.web_search"
+              "tools.web_search",
+              "tools.custom.format"
             ]
           },
           "type": "array"
@@ -1878,6 +1964,21 @@
         },
         "role": {
           "type": "string"
+        },
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "calls": {
+          "items": {
+            "$ref": "#/$defs/ToolCallMatch"
+          },
+          "type": "array"
+        },
+        "match": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -1950,6 +2051,16 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "on_refusal": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "switch_vendor"
+          ]
+        },
+        "handoff": {
+          "$ref": "#/$defs/DecisionHandoff"
         },
         "plugins": {
           "items": {
@@ -2037,6 +2148,26 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "DecisionHandoff": {
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "after_tool_turns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "return_after_failures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "to"
+      ]
     },
     "DecisionLearningAdaptationConfig": {
       "properties": {
@@ -3607,6 +3738,7 @@
               "responses",
               "messages",
               "images",
+              "image_edits",
               "speech",
               "systemone",
               "openai",
@@ -4512,6 +4644,9 @@
         "max_model_len": {
           "type": "integer"
         },
+        "batch_invariant": {
+          "type": "boolean"
+        },
         "endpoint": {
           "type": "string"
         },
@@ -4659,6 +4794,25 @@
         },
         "cache_write_1h_per_1m": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ModelPromptCache": {
+      "properties": {
+        "automatic": {
+          "type": "boolean"
+        },
+        "ttl": {
+          "type": "string",
+          "enum": [
+            "5m",
+            "1h"
+          ]
+        },
+        "keep_warm": {
+          "$ref": "#/$defs/PromptCacheKeepWarm"
         }
       },
       "additionalProperties": false,
@@ -5437,6 +5591,24 @@
         },
         "miss": {
           "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PromptCacheKeepWarm": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_reads": {
+          "type": "integer",
+          "maximum": 12,
+          "minimum": 0
+        },
+        "min_prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false,
@@ -6408,7 +6580,8 @@
           "type": "string",
           "enum": [
             "",
-            "routing_sampling"
+            "routing_sampling",
+            "success_constrained"
           ]
         }
       },
@@ -6609,9 +6782,6 @@
         },
         "redis": {
           "$ref": "#/$defs/RouterLearningRedisStateStoreConfig"
-        },
-        "experience_share": {
-          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -7712,6 +7882,24 @@
             "insert",
             "replace"
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolCallMatch": {
+      "properties": {
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "argument": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

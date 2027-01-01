@@ -70,7 +70,7 @@ func turnKindOf(t *testing.T, format llmprotocol.WireFormat, body map[string]any
 	t.Helper()
 	request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(format, mustToolLoopJSON(t, body))
 	require.NoError(t, err)
-	return requestTurnKind(request.Messages, false)
+	return requestTurnKind(request.Messages, turnAuthors{})
 }
 
 // Each harness's own turns read as the kind of turn they are, whether a text
@@ -150,6 +150,7 @@ func TestCodexsOwnUserMessagesReadAsTheHarnessWroteThem(t *testing.T) {
 		{"a shell command the user ran", []map[string]any{codexMessage("user", codexUserShellCommand)}, headers.TurnKindCommand},
 		{"an aborted turn", []map[string]any{codexMessage("user", codexTurnAborted)}, headers.TurnKindInterrupt},
 		{"a subagent's notification", []map[string]any{codexMessage("user", codexSubagentNotification)}, headers.TurnKindAgentMessage},
+		{"the summary of a compaction", []map[string]any{codexMessage("user", codexSummary)}, headers.TurnKindContext},
 		{"the instruction after them", []map[string]any{
 			codexMessage("user", codexAgentsInstructions), codexMessage("user", codexEnvironmentContext), codexMessage("user", "Plan the cache migration."),
 		}, headers.TurnKindInstruction},
@@ -181,8 +182,8 @@ func TestChatHarnessesOwnUserMessagesReadAsTheyWroteThem(t *testing.T) {
 	require.Equal(t, headers.TurnKindTool, turnKindOf(t, llmprotocol.OpenAIChatV1, map[string]any{"model": "vllm-sr/auto", "messages": []map[string]any{
 		chatUser("Plan the cache migration."), chatToolCall("call_1"), chatToolResult("call_1"),
 	}}))
-	require.Empty(t, requestTurnKind(nil, false))
-	require.Empty(t, requestTurnKind([]llmprotocol.Message{{Role: llmprotocol.RoleSystem, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Be brief."}}}}, false))
+	require.Empty(t, requestTurnKind(nil, turnAuthors{}))
+	require.Empty(t, requestTurnKind([]llmprotocol.Message{{Role: llmprotocol.RoleSystem, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Be brief."}}}}, turnAuthors{}))
 }
 
 // harnessTurnRouter is the ladder the compaction tests route on: a session
@@ -337,8 +338,7 @@ func TestToolTurnGuardReadsATurnTheHarnessWrote(t *testing.T) {
 }
 
 // withConversationHold protects under scope conversation and holds the
-// decision of a conversation's instruction on its tool turns, as AutoMix runs
-// protection.
+// decision of a conversation's instruction on its tool turns.
 func withConversationHold(cfg string) string {
 	return strings.Replace(cfg, "protection: {enabled: true, scope: session}", "protection: "+conversationHold, 1)
 }

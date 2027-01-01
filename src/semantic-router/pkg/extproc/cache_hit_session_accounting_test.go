@@ -40,7 +40,7 @@ func TestResponseCacheHitDoesNotRechargeTheSession(t *testing.T) {
 		t.Fatal("routing session key is empty; the test cannot measure session cost")
 	}
 
-	router.reportCacheHitTelemetry(ctx, []byte(cacheHitChargeReply), 2*time.Millisecond)
+	router.reportCacheHitTelemetry(ctx, []byte(cacheHitChargeReply))
 
 	snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(key, time.Now())
 	if !ok {
@@ -74,6 +74,32 @@ func TestCacheHitSessionUsageDropsTheProviderCharge(t *testing.T) {
 	// Replay paths; only the session turn is made cost-neutral.
 	if usage.billedCost == nil || *usage.billedCost != billed {
 		t.Fatalf("source usage billed cost mutated: %v", usage.billedCost)
+	}
+}
+
+// A prompt_cache_key's last model is the one that last served it on any
+// Router. Router A served it on model-a; another Router then served it on
+// model-b. A's own record still says model-a, and A reads model-b.
+func TestAPromptCacheKeysModelIsTheLatestOnAnyRouter(t *testing.T) {
+	sessiontelemetry.ResetLastModelForTesting()
+	t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
+	publishSharedMemoStore(t)
+	saved := routerPromptCacheModels
+	t.Cleanup(func() { routerPromptCacheModels = saved })
+	ctx := &RequestContext{SemanticRequest: &llmprotocol.Request{
+		PromptCacheKey: t.Name(),
+		Messages:       []llmprotocol.Message{neutralTextMessage(llmprotocol.RoleUser, "hello")},
+	}}
+	key := promptCacheKeyStateKey(ctx)
+	a := newSessionMemo("prompt-cache-models", sessionMemoLimit, sessionMemoBytes)
+	routerPromptCacheModels = a
+	ctx.RequestModel = "model-a"
+	recordSessionLastModel(ctx)
+
+	newSessionMemo("prompt-cache-models", sessionMemoLimit, sessionMemoBytes).
+		put(sessionMemoKey{id: key}, "model-b", "", promptCacheModelTTL, time.Now())
+	if got := promptCacheKeyModel(ctx); got != "model-b" {
+		t.Fatalf("prompt-cache affinity on A = %q, want model-b", got)
 	}
 }
 

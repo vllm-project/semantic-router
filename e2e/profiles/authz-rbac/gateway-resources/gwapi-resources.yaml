@@ -127,11 +127,45 @@ spec:
               request_handle:headers():remove("x-authz-tenant-id")
             end
     type: type.googleapis.com/envoy.config.listener.v3.Listener
-  # Add ExtProc filter for semantic-router
+  # Validate a bearer JWT after the strip and before ExtProc, and derive the
+  # trusted identity headers from its claims. A request without a token passes
+  # with no identity; a token that fails validation is rejected with 401.
+  # The profile generates the key pair at setup and renders its public JWKS
+  # in place of AUTHZ_RBAC_JWKS; apply this file through the profile only.
   - name: default/semantic-router/http
     operation:
       op: add
       path: /default_filter_chain/filters/0/typed_config/http_filters/1
+      value:
+        name: envoy.filters.http.jwt_authn
+        typedConfig:
+          '@type': type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+          providers:
+            authz-rbac-e2e:
+              issuer: https://authz-rbac.e2e.invalid
+              audiences:
+              - semantic-router-e2e
+              local_jwks:
+                inline_string: '${AUTHZ_RBAC_JWKS}'
+              claim_to_headers:
+              - header_name: x-authz-user-id
+                claim_name: sub
+              - header_name: x-authz-user-groups
+                claim_name: groups
+          rules:
+          - match:
+              prefix: /
+            requires:
+              requires_any:
+                requirements:
+                - provider_name: authz-rbac-e2e
+                - allow_missing: {}
+    type: type.googleapis.com/envoy.config.listener.v3.Listener
+  # Add ExtProc filter for semantic-router
+  - name: default/semantic-router/http
+    operation:
+      op: add
+      path: /default_filter_chain/filters/0/typed_config/http_filters/2
       value:
         name: semantic-router-extproc
         typedConfig:

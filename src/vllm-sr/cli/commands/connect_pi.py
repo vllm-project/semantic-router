@@ -59,6 +59,10 @@ def pi(
     else:
         base._require_key(doc, base_url, from_env, api_key_env, False)
     key = base._key("pi", key_command, login, env, Path.cwd(), check or not dry_run)
+    live = base._from_running_router(router_config, base_url) and bool(
+        key or not key_command
+    )
+    base._require_ready(gateway, doc, model, key or token, live, bool(login))
     key_env = api_key_env if from_env else None
     context_window, notes = base._context_window(doc, model, context_window)
     entry = hp.provider(
@@ -72,7 +76,20 @@ def pi(
     )
     secrets = [token] if from_env else [key] if key else []
     change = hp.models_change(home, entry)
-    if not base._run("pi", [change], home, "", doc, dry_run, yes, notes, (), model):
+    if not base._run(
+        "pi",
+        [change],
+        home,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=key or token,
+    ):
         if check:
             _check_unwritten(entry, model, env, secrets, home if login else None)
         return
@@ -94,7 +111,6 @@ def pi(
             f"Pi does not know {model}, so it assumes a window of 128,000 tokens;"
             " --context-window gives it the gateway's."
         )
-    base._probe_or_say_why(gateway, "pi", model, key or token, doc)
     if check:
         base._check("pi", lambda *_: hk.pi_argv(hp.PROVIDER, model), env, secrets)
     echo(f"Start Pi with: pi --provider {hp.PROVIDER} --model {model}")

@@ -13,6 +13,7 @@ package inflight
 import (
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -95,6 +96,9 @@ func TestLateEndAfterEvictionDoesNotRemoveNewRequest(t *testing.T) {
 		t.Fatalf("expired request count = %d, want 0", got)
 	}
 
+	if Move("m1", "m2", oldToken) != 0 || Get("m2") != 0 {
+		t.Fatal("move revived an evicted request")
+	}
 	newToken := Begin("m1")
 	if newToken == oldToken {
 		t.Fatalf("Begin reused token %d after the previous request was evicted", oldToken)
@@ -191,4 +195,72 @@ func TestConcurrentBeginEnd(t *testing.T) {
 	if got := Get("hot-model"); got != 0 {
 		t.Errorf("after symmetric Begin/End from %d goroutines: count = %d, want 0", goroutines, got)
 	}
+}
+
+func TestMoveKeepsOtherRequestsAndRejectsStaleTokens(t *testing.T) {
+	Reset()
+	defer Reset()
+	first := Begin("a")
+	other := Begin("b")
+	moved := Move("a", "b", first)
+	if moved == 0 || Get("a") != 0 || Get("b") != 2 {
+		t.Fatalf("after move: %v", Snapshot())
+	}
+	if Move("a", "b", first) != 0 {
+		t.Fatal("a duplicate move created another request")
+	}
+
+	back := Move("b", "a", moved)
+	End("a", first)
+	End("b", moved)
+	if Get("a") != 1 || Get("b") != 1 {
+		t.Fatalf("late cleanup changed the live counts: %v", Snapshot())
+	}
+	End("a", back)
+	End("b", other)
+	if len(Snapshot()) != 0 {
+		t.Fatalf("requests left after cleanup: %v", Snapshot())
+	}
+}
+
+func TestMovePreservesAdmissionAge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		Reset()
+		defer Reset()
+		token := Begin("a")
+		time.Sleep(DefaultMaxAge - time.Second)
+		moved := Move("a", "b", token)
+		if Get("b") != 1 {
+			t.Fatal("fallback missing before expiry")
+		}
+		time.Sleep(2 * time.Second)
+		if Get("b") != 0 || Move("b", "c", moved) != 0 {
+			t.Fatal("fallback extended or revived an expired admission")
+		}
+	})
+}
+
+func TestConcurrentMovesKeepTheSnapshotTotal(t *testing.T) {
+	Reset()
+	defer Reset()
+	const requests = 8
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range requests {
+		token := Begin("a")
+		wg.Go(func() {
+			<-start
+			from, to := "a", "b"
+			for range 100 {
+				token = Move(from, to, token)
+				if counts := Snapshot(); counts["a"]+counts["b"] != requests {
+					t.Errorf("snapshot during handoff: %v", counts)
+					return
+				}
+				from, to = to, from
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
 }

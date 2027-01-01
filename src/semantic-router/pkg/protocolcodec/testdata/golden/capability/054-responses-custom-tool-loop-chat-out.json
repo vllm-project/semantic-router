@@ -7,7 +7,6 @@
         "role": "user"
       },
       {
-        "id": "item_1",
         "role": "assistant",
         "tool_calls": [
           {
