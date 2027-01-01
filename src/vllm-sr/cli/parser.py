@@ -30,7 +30,11 @@ from cli.config_tools_forms import removed_tools_forms
 from cli.config_schema.validation import validate_config_structure
 from cli.config_yaml import RetypedStringScalar, safe_load_router_config
 from cli.context_bands import references_environment
-from cli.models import REMOVED_BACKEND_REF_FIELDS, UserConfig
+from cli.models import (
+    REMOVED_BACKEND_REF_FIELDS,
+    UserConfig,
+    validate_entrypoint_client_auth,
+)
 from cli.utils import get_logger
 
 log = get_logger(__name__)
@@ -151,6 +155,7 @@ def _reject_invalid_config_surfaces(data: Dict[str, Any]) -> None:
         if isinstance(listeners, list):
             for index, listener in enumerate(listeners):
                 reject_listener_keys(listener, f"listeners[{index}]")
+        validate_entrypoint_client_auth(data.get("entrypoints"))
     except ValueError as exc:
         raise ConfigParseError(str(exc)) from None
     structure_forms = removed_previous_release_forms(data) + removed_structure_forms(

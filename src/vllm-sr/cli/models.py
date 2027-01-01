@@ -42,6 +42,7 @@ from pydantic import (
     Field,
     StrictBool,
     StrictStr,
+    ValidationError,
     field_validator,
     model_serializer,
     model_validator,
@@ -3372,6 +3373,25 @@ class EntrypointClientAuth(BaseModel):
         if len(set(names)) != len(names):
             raise ValueError("api_key_envs entries must be distinct")
         return names
+
+
+def validate_entrypoint_client_auth(
+    entrypoints: object, path: str = "entrypoints"
+) -> None:
+    """Check policies before generic schema errors can quote a pasted key."""
+    if not isinstance(entrypoints, list):
+        return
+    for index, entry in enumerate(entrypoints):
+        if not isinstance(entry, dict) or "client_auth" not in entry:
+            continue
+        try:
+            EntrypointClientAuth.model_validate(entry["client_auth"])
+        except ValidationError:
+            raise ValueError(
+                f"{path}[{index}].client_auth must be a mapping with type "
+                "bearer_api_key and a list of distinct environment variable "
+                "names in api_key_envs"
+            ) from None
 
 
 class Entrypoint(BaseModel):

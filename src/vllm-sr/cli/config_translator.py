@@ -16,7 +16,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
 import yaml
-from pydantic import ValidationError
 
 from cli.consts import (
     PLATFORM_CUDA,
@@ -192,13 +191,17 @@ def _translate_config_section(user_config: dict, values: dict) -> None:
 def _validate_canonical_config(user_config: object) -> None:
     """Reject invalid or plaintext-secret config before any cluster mutation."""
 
+    from cli.models import validate_entrypoint_client_auth  # noqa: PLC0415
+
     if not isinstance(user_config, dict) or not user_config:
         raise ValueError("Kubernetes Router config must be a non-empty mapping")
     listeners = user_config.get("listeners")
     if isinstance(listeners, list):
         for index, listener in enumerate(listeners):
             reject_listener_keys(listener, f"config.listeners[{index}]")
-    _validate_entrypoint_client_auth(user_config.get("entrypoints"))
+    validate_entrypoint_client_auth(
+        user_config.get("entrypoints"), "config.entrypoints"
+    )
     config_bytes = yaml.safe_dump(user_config).encode("utf-8")
     credential_paths = literal_credential_paths(
         config_bytes,
@@ -209,24 +212,6 @@ def _validate_canonical_config(user_config: object) -> None:
             f"Kubernetes Router credential config.{credential_paths[0]} must use an "
             "uppercase, non-reserved environment reference such as ${CREDENTIAL_ENV}"
         )
-
-
-def _validate_entrypoint_client_auth(entrypoints: object) -> None:
-    if not isinstance(entrypoints, list):
-        return
-    from cli.models import EntrypointClientAuth  # noqa: PLC0415
-
-    for index, entrypoint in enumerate(entrypoints):
-        if not isinstance(entrypoint, dict) or "client_auth" not in entrypoint:
-            continue
-        auth = entrypoint["client_auth"]
-        try:
-            EntrypointClientAuth.model_validate(auth)
-        except ValidationError:
-            raise ValueError(
-                f"config.entrypoints[{index}].client_auth must declare bearer_api_key "
-                "and distinct environment variable names in api_key_envs"
-            ) from None
 
 
 def _validate_profile_configmap_credentials(profile_values: object) -> None:

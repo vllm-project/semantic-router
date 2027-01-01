@@ -5614,20 +5614,39 @@ def test_codex_memories_ask_the_gateway_for_their_models(
     assert 'memories.consolidation_model="vllm-sr/auto"' in launch
 
 
+_KEY_REFUSAL_MESSAGE = (
+    "Authentication failed. The model takes an API key, which the request "
+    "must present as Authorization: Bearer <key>."
+)
+
+
 @pytest.mark.parametrize(
-    "error, client_key",
+    "harness, error, client_key",
     [
         # a protected entrypoint with a missing or invalid key
         (
+            "codex",
             {
-                "message": "Authentication failed. The model takes an API key, which the request must present as Authorization: Bearer <key>.",
+                "message": _KEY_REFUSAL_MESSAGE,
                 "type": "authentication_error",
                 "code": "invalid_api_key",
             },
             True,
         ),
+        # Messages carries the error type and message, without an OpenAI code.
+        (
+            "claude-code",
+            {"type": "authentication_error", "message": _KEY_REFUSAL_MESSAGE},
+            True,
+        ),
+        (
+            "claude-code",
+            {"type": "authentication_error", "message": "authentication failed"},
+            False,
+        ),
         # the Router past it, holding no key for the backend
         (
+            "codex",
             {
                 "message": "authentication failed",
                 "type": "authentication_error",
@@ -5637,6 +5656,7 @@ def test_codex_memories_ask_the_gateway_for_their_models(
         ),
         # the backend itself, on the key the Router sent it
         (
+            "codex",
             {
                 "message": "Incorrect API key provided: sk-up***",
                 "type": "invalid_request_error",
@@ -5646,8 +5666,13 @@ def test_codex_memories_ask_the_gateway_for_their_models(
         ),
     ],
 )
-def test_a_failed_probe_says_what_failed_in_words(error, client_key):
-    body = json.dumps({"error": error}).encode()
+def test_a_failed_probe_says_what_failed_in_words(harness, error, client_key):
+    envelope = {"error": error}
+    path = "/v1/responses"
+    if harness == "claude-code":
+        envelope["type"] = "error"
+        path = "/v1/messages"
+    body = json.dumps(envelope).encode()
 
     class Refuses(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -5662,14 +5687,15 @@ def test_a_failed_probe_says_what_failed_in_words(error, client_key):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Refuses)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
-    refused = rc.basic_reply(url, "codex", "vllm-sr/auto", "sk-wrong")
+    refused = rc.basic_reply(url, harness, "vllm-sr/auto", "sk-wrong")
     server.shutdown()
     server.server_close()
+    assert f"{url}{path}" in refused.detail
     assert f"HTTP 401 {body.decode()}" in refused.detail
     assert ("the gateway did not accept the key" in refused.detail) is client_key
-    down = rc.basic_reply(url, "codex", "vllm-sr/auto", "sk-wrong")
+    down = rc.basic_reply(url, harness, "vllm-sr/auto", "sk-wrong")
     assert down.detail == (
-        f"{url}/v1/responses: no connection (Connection refused)."
+        f"{url}{path}: no connection (Connection refused)."
         " Is the gateway running there?"
     )
 

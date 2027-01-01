@@ -1162,7 +1162,10 @@ def _post(url: str, headers: dict, body: dict, timeout: float):
         ) as response:
             if response.status_code != requests.codes.ok:
                 problem = f"HTTP {response.status_code} {response.text[:300]}"
-                if _refused_key(response.text):
+                if (
+                    response.status_code == requests.codes.unauthorized
+                    and _refused_key(response.text)
+                ):
                     problem = f"the gateway did not accept the key ({problem})"
                 return response, None, problem
             if body.get("stream"):
@@ -1183,19 +1186,30 @@ def _post(url: str, headers: dict, body: dict, timeout: float):
 
 
 # Only the Router's entrypoint denial identifies a client credential problem.
-# A provider can send the same error code with a different message.
-ENTRYPOINT_REFUSAL = {
-    "code": "invalid_api_key",
-    "message": "Authentication failed. The model takes an API key, which the request must present as Authorization: Bearer <key>.",
-}
+# A provider can send the same error code or type with a different message.
+ENTRYPOINT_REFUSAL_MESSAGE = (
+    "Authentication failed. The model takes an API key, which the request "
+    "must present as Authorization: Bearer <key>."
+)
 
 
 def _refused_key(text: str) -> bool:
     try:
-        error = json.loads(text).get("error")
+        envelope = json.loads(text)
+        error = envelope.get("error")
     except (ValueError, AttributeError):
         return False
-    return isinstance(error, dict) and ENTRYPOINT_REFUSAL.items() <= error.items()
+    if (
+        not isinstance(error, dict)
+        or error.get("message") != ENTRYPOINT_REFUSAL_MESSAGE
+    ):
+        return False
+    if "code" in error:
+        return error["code"] == "invalid_api_key"
+    # Messages uses an error envelope with no OpenAI error code.
+    return (
+        envelope.get("type") == "error" and error.get("type") == "authentication_error"
+    )
 
 
 def _result(name: str, url: str, response, problem: str, detail: str) -> ProbeResult:
