@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelpricing"
 )
 
@@ -107,9 +108,15 @@ func EvaluateCacheSwitch(in CacheSwitchInput) CacheSwitchEconomics {
 	warm := warmTurnUsage(in.Receipt)
 	out.CachedPrefixTokens = warm.CachedInputTokens
 	out.CacheAgeSeconds = math.Max(in.ReceiptAge.Seconds(), 0)
-	out.RemainingTurns, out.RemainingTurnsSource = float64(in.Config.DefaultRemainingTurns), CacheTurnsSourceDefault
+	var prior *float64
 	if in.RemainingTurnsKnown {
-		out.RemainingTurns, out.RemainingTurnsSource = math.Max(in.RemainingTurns, 1), CacheTurnsSourcePrior
+		prior = &in.RemainingTurns
+	}
+	turns, source := forecast.ResolveRemainingTurns(prior, in.RemainingTurnsKnown, in.Config.DefaultRemainingTurns)
+	out.RemainingTurns = turns
+	out.RemainingTurnsSource = CacheTurnsSourceDefault
+	if source == forecast.SourceCategoryPrior {
+		out.RemainingTurnsSource = CacheTurnsSourcePrior
 	}
 	out.CurrentTurnCost = modelpricing.Cost(warm, current)
 	out.ProposedTurnCost = modelpricing.Cost(warm, proposed)

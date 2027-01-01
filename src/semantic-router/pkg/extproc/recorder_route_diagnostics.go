@@ -34,6 +34,7 @@ func buildReplayRouteDiagnostics(
 		SelectionMethod:                ctx.VSRSelectionMethod,
 		SelectionReasoning:             ctx.VSRSelectionReasoning,
 		SelectionTrace:                 ctx.VSRSelectionTrace.Clone(),
+		Forecast:                       forecastFromContext(ctx, finalModel),
 		FusionQuorum:                   ctx.VSRFusionQuorum,
 		Looper:                         ctx.VSRLooperDiagnostics,
 		OriginalModel:                  originalModel,

@@ -863,7 +863,12 @@ global:
 | saving | (current turn cost − proposed turn cost) × remaining turns. |
 
 Remaining turns come from the remaining-turn prior protection already reads
-when one applies, otherwise from `default_remaining_turns`.
+when one applies, otherwise from `default_remaining_turns`. The same value is
+recorded on `route_diagnostics.forecast` as `remaining_turns`. Remaining tool
+steps of the current instruction are a separate quantity, `remaining_steps`,
+and stay with session policy. The catalog of what is predicted, the algorithm,
+whether routing uses the result, and how it is used is
+[Unified Forecast Plane](../../proposals/unified-forecast-plane).
 
 The switch goes ahead when:
 

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from cli.estimate.catalog import catalog, spec_by_name
 from cli.estimate.export import export_observe
 from cli.estimate.labels import (
     acquire_labels,
@@ -14,6 +15,11 @@ from cli.estimate.labels import (
     tool_features_from_replay_record,
 )
 from cli.estimate.predictor import ObserveEstimator
+from cli.estimate.remaining import (
+    RemainingEstimator,
+    remaining_labels_from_replay,
+    remaining_steps_from_history,
+)
 from cli.main import main
 from click.testing import CliRunner
 
@@ -315,3 +321,112 @@ def test_estimate_labels_command_reads_plugin_events(tmp_path: Path):
     assert result.exit_code == 0, result.output
     assert "llm=1" in result.output
     assert "timed_tool=1" in result.output
+    assert "remaining=1" in result.output
+
+
+def test_catalog_answers_predict_algorithm_apply_and_use():
+    names = [row["name"] for row in catalog()]
+    assert "remaining_turns" in names
+    assert "remaining_steps" in names
+    turns = spec_by_name("remaining_turns")
+    steps = spec_by_name("remaining_steps")
+    assert turns["horizon"] == "task"
+    assert steps["horizon"] == "instruction"
+    assert turns["consumer"] == "protection_cache_economics"
+    assert steps["consumer"] == "session_policy"
+    assert spec_by_name("next_tool")["apply"] == "never"
+    assert spec_by_name("remaining_tokens")["apply"] == "never"
+    for row in catalog():
+        assert row["predicts"]
+        assert row["algorithm"]
+        assert row["apply"]
+        assert row["use"]
+
+
+def test_remaining_labels_keep_turns_steps_and_subagents_separate():
+    labels = remaining_labels_from_replay(
+        [
+            {
+                "id": "a1",
+                "session_id": "sess",
+                "turn_index": 0,
+                "completion_tokens": 10,
+                "timestamp": "2026-12-22T12:00:00Z",
+            },
+            {
+                "id": "a2",
+                "session_id": "sess",
+                "turn_index": 0,
+                "completion_tokens": 20,
+                "timestamp": "2026-12-22T12:00:01Z",
+            },
+            {
+                "id": "a3",
+                "session_id": "sess",
+                "turn_index": 1,
+                "completion_tokens": 5,
+                "timestamp": "2026-12-22T12:00:02Z",
+            },
+            {
+                "id": "b1",
+                "session_id": "sess",
+                "agent_id": "child-1",
+                "turn_index": 0,
+                "completion_tokens": 7,
+                "timestamp": "2026-12-22T12:00:03Z",
+            },
+        ]
+    )
+    by_id = {row["record_id"]: row for row in labels}
+    assert by_id["a1"]["remaining_steps"] == 2
+    assert by_id["a1"]["remaining_turns"] == 1
+    assert by_id["a1"]["remaining_tokens"] == 30
+    assert by_id["a3"]["remaining_steps"] == 1
+    assert by_id["a3"]["remaining_turns"] == 0
+    assert by_id["b1"]["scope"] == "subagent"
+    assert by_id["a1"]["scope"] == "main"
+    assert remaining_steps_from_history([]) == 5
+    assert remaining_steps_from_history([9, 9, 9, 9]) == (5 * 4 + 36) / 8
+
+
+def test_remaining_estimator_stays_observe_and_derives_tokens():
+    labels = remaining_labels_from_replay(
+        [
+            {
+                "id": "a1",
+                "session_id": "sess",
+                "category": "coding",
+                "turn_index": 0,
+                "completion_tokens": 10,
+            },
+            {
+                "id": "a2",
+                "session_id": "sess",
+                "category": "coding",
+                "turn_index": 1,
+                "completion_tokens": 4,
+            },
+        ]
+    )
+    estimate = (
+        RemainingEstimator()
+        .fit(labels)
+        .predict(
+            labels[0],
+            instruction_request_counts=[2, 2],
+            next_output_tokens=100,
+        )
+    )
+    assert estimate["mode"] == "observe"
+    assert estimate["remaining_steps"] == remaining_steps_from_history([2, 2])
+    assert estimate["remaining_tokens"] == estimate["remaining_steps"] * 100
+
+
+def test_estimate_catalog_command_prints_the_four_questions():
+    result = CliRunner().invoke(main, ["estimate", "catalog"])
+    assert result.exit_code == 0, result.output
+    assert "remaining_turns" in result.output
+    assert "predicts:" in result.output
+    assert "algorithm:" in result.output
+    assert "apply:" in result.output
+    assert "use:" in result.output

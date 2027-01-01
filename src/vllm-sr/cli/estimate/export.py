@@ -34,4 +34,7 @@ def export_observe(estimate: dict) -> dict:
             else round(float(estimate["p_tool"]), 4)
         ),
         "confidence": estimate.get("confidence"),
+        "remaining_turns": _float(estimate.get("remaining_turns")),
+        "remaining_steps": _float(estimate.get("remaining_steps")),
+        "remaining_tokens": _float(estimate.get("remaining_tokens")),
     }
