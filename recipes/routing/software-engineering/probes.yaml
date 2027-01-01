@@ -12,7 +12,7 @@ router_eval_endpoint: /api/v1/routing/preview
 evaluation:
   request_timeout_seconds: 1200
   concurrency: 1
-  shards: 1
+  shards: 3
 acceptance:
   min_probe_pass_rate: 100.0
   min_decision_pass_rate: 100.0
@@ -29,8 +29,8 @@ coverage:
     multi_turn: 100.0
     tools: 100.0
   min_tag_counts:
-    language: 23
-    multi_turn: 23
+    language: 28
+    multi_turn: 28
     tools: 2
 fixtures:
   images:
@@ -114,6 +114,33 @@ decisions:
     tags:
     - language:en
     - multi_turn
+  - id: escalate_wrong_again
+    messages:
+    - role: user
+      content: 'That''s wrong: when the timeout fires, the worker leaks its connection. Fix it.'
+    - role: assistant
+      content: 'Fixed: the worker now closes its connection when the timeout fires.'
+    - role: user
+      content: 'That''s still wrong: the connection leaks on a retry too.'
+    tags:
+    - language:en
+    - multi_turn
+  - id: escalate_wrong_again_reworded
+    expected_signals:
+      user_feedback:
+      - feedback-wrong-answer
+      turn_relation:
+      - relation-continue-reask-shift-return
+    messages:
+    - role: user
+      content: 'That''s wrong: when the timeout fires, the worker leaks its connection. Fix it.'
+    - role: assistant
+      content: 'Fixed: the worker now closes its connection when the timeout fires.'
+    - role: user
+      content: The pool still runs dry after a few timeouts.
+    tags:
+    - language:en
+    - multi_turn
 - id: faster
   expected_recipe: software-engineering
   expected_decision: faster
@@ -156,6 +183,17 @@ decisions:
     - role: assistant
       content: 'Here is a plan: add a timeout field to the request, cancel the worker''s context when it fires, return a 504,
         and test both paths.'
+    - role: user
+      content: 'Try another approach: do it without adding a new dependency.'
+    tags:
+    - language:en
+    - multi_turn
+  - id: another_approach_after_complaint
+    messages:
+    - role: user
+      content: Doesn't work. I get a nil pointer panic.
+    - role: assistant
+      content: Fixed. It compiles and passes now.
     - role: user
       content: 'Try another approach: do it without adding a new dependency.'
     tags:
@@ -221,6 +259,17 @@ decisions:
       content: 很好，继续。
     tags:
     - language:zh
+    - multi_turn
+  - id: keep_satisfied_after_complaint
+    messages:
+    - role: user
+      content: 'That''s wrong: when the timeout fires, the worker leaks its connection. Fix it.'
+    - role: assistant
+      content: 'Fixed: the worker now closes its connection when the timeout fires.'
+    - role: user
+      content: Looks good, continue.
+    tags:
+    - language:en
     - multi_turn
 - id: escalate-reask
   expected_recipe: software-engineering
@@ -551,3 +600,14 @@ decisions:
     - language:en
     - tools
     - fallback
+  - id: implement_after_complaint
+    messages:
+    - role: user
+      content: No, that's not what I asked. I wanted a table-driven test.
+    - role: assistant
+      content: Fixed. It compiles and passes now.
+    - role: user
+      content: Write a benchmark for the parser.
+    tags:
+    - language:en
+    - multi_turn

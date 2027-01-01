@@ -29,8 +29,8 @@ coverage:
     multi_turn: 100.0
     tools: 100.0
   min_tag_counts:
-    language: 21
-    multi_turn: 21
+    language: 22
+    multi_turn: 22
     tools: 2
 fixtures:
   images:
@@ -147,12 +147,15 @@ decisions:
   expected_signals:
     keywords:
     - cue-wrong
-    - cue-another-approach
     user_feedback:
     - feedback-want-different
   objective: Asking for a different approach moves to the next model on the same step.
   variants:
   - id: another_approach
+    expected_signals:
+      keywords:
+      - cue-wrong
+      - cue-another-approach
     messages:
     - role: user
       content: 'Plan the bring-up of our new sensor board: the power sequencing, the clock checks and the order we test each
@@ -162,6 +165,19 @@ decisions:
         SPI and USB in that order.'
     - role: user
       content: 'Try another approach: do the bring-up without the JTAG probe.'
+    tags:
+    - language:en
+    - multi_turn
+  - id: another_approach_reworded
+    messages:
+    - role: user
+      content: 'Plan the bring-up of our new sensor board: the power sequencing, the clock checks and the order we test each
+        interface.'
+    - role: assistant
+      content: 'Here is a plan: bring up the rails in sequence and check each one, verify the reference clock, then test I2C,
+        SPI and USB in that order.'
+    - role: user
+      content: Can we do this another way, without the reference clock check?
     tags:
     - language:en
     - multi_turn

@@ -193295,7 +193295,7 @@
         "hr"
       ],
       "verification": {
-        "asset_sha256": "sha256:33db742b9bf441db4ebc66e785df05f31c0258dd1d36700b99f3df54aa358bb3",
+        "asset_sha256": "sha256:a8aef0665e639222f242717baf4afa27f3c5e680a301516f7aad4297c742e997",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193479,7 +193479,7 @@
         "rtl"
       ],
       "verification": {
-        "asset_sha256": "sha256:00517196e192e45a2f6454ead2128f28256aa3ca4afa3f6e777ffc22b9c480de",
+        "asset_sha256": "sha256:5cf1a6f35724373087367627b78c2d3041ac28f650a5ffa7512c0cda9ed01c90",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193651,7 +193651,7 @@
         "operations"
       ],
       "verification": {
-        "asset_sha256": "sha256:9d69c1a9c0e97e202fadce1c0602a9e20b1731c0349c3e2db244494956c3b064",
+        "asset_sha256": "sha256:77aa8886a8de6d517e417c586b2a5aa5886ce04c5b36e507916f617216d4e0d0",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193835,7 +193835,7 @@
         "spreadsheets"
       ],
       "verification": {
-        "asset_sha256": "sha256:70e7bfa729ef6ad413a0f51560d07c7eeffbeaa8639c2b0ce1106d694a33b42d",
+        "asset_sha256": "sha256:244d221b1da58307298995a3726869f0d6a282b4a582c95aaa4e10f08a0c88ff",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194020,7 +194020,7 @@
         "sovereign"
       ],
       "verification": {
-        "asset_sha256": "sha256:fa6f2d9ed1514e590f66ef0ab5e7873e26945a7868e24cc7e309874bebf54abf",
+        "asset_sha256": "sha256:2c4ba49d66eecd8433b95b65f4754332a46c2be1b2a9129cd2ff853d6c859118",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194204,7 +194204,7 @@
         "experiments"
       ],
       "verification": {
-        "asset_sha256": "sha256:f977aa01ac250fcd9ee416789a01ba485d2ad8f14892494617a52ef70656a9f7",
+        "asset_sha256": "sha256:a12d6452d8ce14aacd50c86081fb3b497fae89512d258a7b92654c5cfb1501ff",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194364,7 +194364,7 @@
         "marketing"
       ],
       "verification": {
-        "asset_sha256": "sha256:a52628fc10874a01f5f9e523a23d77837093d72a6b325595a53adf7168a830e7",
+        "asset_sha256": "sha256:f54de99bd84557553933785d3fb7c85c2117e11d808ec47fe6dd6804b3815b9a",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194548,7 +194548,7 @@
         "debugging"
       ],
       "verification": {
-        "asset_sha256": "sha256:7499615208f2da249dc966011323cc5c7736f2353f8855e721589ecf9e2e3df4",
+        "asset_sha256": "sha256:968997660bd04753c1fd44fdc0ac6aac10071f0845f894af093a83a773752c4e",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194719,7 +194719,7 @@
         "customer-engineering"
       ],
       "verification": {
-        "asset_sha256": "sha256:9e410cdba950dfea02a7426e2319797a977a6129b5cea298a7a1db16d24e8aea",
+        "asset_sha256": "sha256:d9da7ec09fadfab334048c57be018af9391bd42b51e93b28b4b90bbffa1fde5c",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }

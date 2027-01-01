@@ -599,17 +599,21 @@ instruction:
   continuation, not a move down. A new task is a fresh choice of the decision
   it matches, at that decision's effort.
 - [`input.history_turns: 1` and `input.render: text`](../signal/systemone#send-the-conversation-as-one-text)
-  on the `systemone`, `user_feedbacks` and `turn_relation` rules that judge an
-  instruction let them read the previous instruction, a short previous answer
-  and the current instruction as plain text, which a text-only decision
-  deployment accepts. Rules that read the same input share that text: one
-  state in the stage's one call. The pace question in
+  on the `systemone` and `turn_relation` rules that judge an instruction let
+  them read the previous instruction, a short previous answer and the current
+  instruction as plain text, which a text-only decision deployment accepts.
+  Rules that read the same input share that text: one state in the stage's one
+  call. The pace question in
   `config/fragments/signal/systemone/pace.yaml` asks there, with no call of
   its own, whether the instruction explicitly asks for speed or less depth
   (`faster`), for more careful reasoning (`deeper`), or for neither
   (`normal`). A limit on the answer's length or format, such as a word count,
   a shorter answer, a Slack version or bullet points, is `normal`; each option
   quotes its cues and counter-examples to the decision model.
+
+Leave `history_turns` out of `user_feedbacks` rules: beside an earlier
+complaint, "looks good" can read as another one. They share a second state in
+the same call.
 
 ```yaml
 recipes:
@@ -622,10 +626,10 @@ recipes:
       user_feedbacks:
         - name: wrong
           labels: [WRONG_ANSWER]
-          input: {history_turns: 1, render: text}
+          input: {render: text}
         - name: different
           labels: [WANT_DIFFERENT]
-          input: {history_turns: 1, render: text}
+          input: {render: text}
       systemone:
         - name: pace # config/fragments/signal/systemone/pace.yaml, whose options quote their cues
           question:

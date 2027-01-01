@@ -645,9 +645,10 @@ recipes:
           labels: [NEED_CLARIFICATION]
           predicate:
             gte: 0.55
-          # The previous instruction beside the answer, as one labelled text.
+          # The turn beside the answer, as one labelled text. history_turns adds
+          # earlier instructions, where a complaint can count again.
           input:
-            history_turns: 1
+            history_turns: 0
             render: text
             max_state_bytes: 8000
           deployment: primary

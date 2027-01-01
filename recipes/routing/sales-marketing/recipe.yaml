@@ -660,7 +660,6 @@ recipe:
         predicate:
           gte: 0.5
         input:
-          history_turns: 1
           max_state_bytes: 8000
           render: text
       - name: feedback-want-different
@@ -669,7 +668,6 @@ recipe:
         predicate:
           gte: 0.5
         input:
-          history_turns: 1
           max_state_bytes: 8000
           render: text
       - name: feedback-need-clarification
@@ -678,6 +676,5 @@ recipe:
         predicate:
           gte: 0.5
         input:
-          history_turns: 1
           max_state_bytes: 8000
           render: text

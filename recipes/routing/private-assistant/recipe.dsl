@@ -78,19 +78,19 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
   SIGNAL user_feedback feedback-wrong-answer {
     labels: ["WRONG_ANSWER"]
     predicate: { gte: 0.5 }
-    input: { history_turns: 1, max_state_bytes: 8000, render: "text" }
+    input: { max_state_bytes: 8000, render: "text" }
   }
 
   SIGNAL user_feedback feedback-want-different {
     labels: ["WANT_DIFFERENT"]
     predicate: { gte: 0.5 }
-    input: { history_turns: 1, max_state_bytes: 8000, render: "text" }
+    input: { max_state_bytes: 8000, render: "text" }
   }
 
   SIGNAL user_feedback feedback-need-clarification {
     labels: ["NEED_CLARIFICATION"]
     predicate: { gte: 0.5 }
-    input: { history_turns: 1, max_state_bytes: 8000, render: "text" }
+    input: { max_state_bytes: 8000, render: "text" }
   }
 
   SIGNAL turn_relation relation-continue-reask-shift-return {
