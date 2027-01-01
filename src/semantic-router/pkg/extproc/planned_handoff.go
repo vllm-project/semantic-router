@@ -47,10 +47,10 @@ const handoffEdits = 2
 type turnWork struct {
 	// toolTurns is how many times the model called tools and was answered.
 	toolTurns int
-	// edits is how many tool turns edited the work, editing whether the turn
-	// under way did, and checked whether something ran after handoffEdits.
-	edits            int
-	editing, checked bool
+	// edits counts tool turns that edited the work. checked says whether
+	// something ran after handoffEdits such turns.
+	edits, editsBeforeTurn int
+	checked                bool
 	// failures is how many tool results in a row failed up to now.
 	failures int
 }
@@ -76,44 +76,56 @@ func turnWorkOf(ctx *RequestContext) turnWork {
 		start--
 	}
 	var work turnWork
-	calls, calling := map[string]*llmprotocol.ToolCall{}, false
+	calls, calling := map[string]handoffCall{}, false
 	for _, message := range messages[start:] {
 		for index := range message.Content {
 			switch content := &message.Content[index]; {
 			case content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil:
-				calls[content.ToolCall.ID] = content.ToolCall
-				work.called(content.ToolCall)
+				calls[content.ToolCall.ID] = work.called(content.ToolCall)
 				calling = true
 			case content.Kind == llmprotocol.ContentToolResult && content.ToolResult != nil:
 				// A model's parallel calls are answered together: one turn.
 				if calling {
+					work.editsBeforeTurn = work.edits
 					work.toolTurns++
 					calling = false
 				}
-				work.answered(classification.ToolResultStatusOf(ctx.SourceFormat, calls[content.ToolResult.CallID],
-					content.ToolResult.IsError, semanticText(content.ToolResult.Content)))
+				result := content.ToolResult
+				pending := calls[result.CallID]
+				work.answered(pending, classification.ToolResultStatusOf(ctx.SourceFormat, pending.call,
+					result.IsError, semanticText(result.Content)))
+				delete(calls, result.CallID)
 			}
 		}
 	}
 	return work
 }
 
-func (w *turnWork) called(call *llmprotocol.ToolCall) {
-	work, before := classification.ToolWorkOf(call), w.edits
-	if work.Makes && !w.editing {
-		w.edits++
-		w.editing = true
-	}
-	w.checked = w.checked || work.Runs && before >= handoffEdits || work.RunsMade && w.edits >= handoffEdits
+type handoffCall struct {
+	call *llmprotocol.ToolCall
+	work classification.ToolWork
+	turn int
 }
 
-func (w *turnWork) answered(status classification.ToolResultStatus) {
-	w.editing = false
+func (w *turnWork) called(call *llmprotocol.ToolCall) handoffCall {
+	work := classification.ToolWorkOf(call)
+	// A parallel run cannot verify an edit from the same turn.
+	w.checked = w.checked || work.Runs && w.edits >= handoffEdits
+	return handoffCall{call: call, work: work, turn: w.toolTurns + 1}
+}
+
+func (w *turnWork) answered(pending handoffCall, status classification.ToolResultStatus) {
 	if status == classification.ToolResultFailed {
 		w.failures++
 		return
 	}
 	w.failures = 0
+	// Some edit tools report only errors. Count a matched, non-failed edit
+	// once per turn, including a command that edits and then runs a check.
+	if pending.turn == w.toolTurns && pending.work.Makes {
+		w.edits = w.editsBeforeTurn + 1
+		w.checked = w.checked || pending.work.RunsMade && w.edits >= handoffEdits
+	}
 }
 
 // planHandoff moves the hold of a tool turn along its decision's handoff:

@@ -558,6 +558,8 @@ read the same on every replica:
   whose project lies in `/tmp`, stays where it is. A Python or Node script on the
   command line counts when it names the file it writes
   (`python3 - <<EOF ... open('a.py', 'w') ... EOF`).
+  An edit whose tool result reports failure does not count, even if a later
+  test passes. A successful parallel read cannot confirm a failed edit.
 - **One change each way.** The loop stays on the handoff's model until the
   instruction ends. When `return_after_failures` tool results or test runs in a
   row fail there, the loop goes back to the model the instruction was decided
