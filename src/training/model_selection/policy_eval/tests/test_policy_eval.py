@@ -4,6 +4,7 @@ import contextlib
 import io
 import itertools
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from src.training.model_selection.policy_eval.policy_eval import (
     Table,
     cross_validated_gain,
+    evaluate,
     frontier,
     judge_auroc,
     main,
@@ -196,6 +198,38 @@ class AurocReportTest(unittest.TestCase):
 
 
 class ThresholdSelectionTest(unittest.TestCase):
+    def test_cross_validation_requires_at_least_two_folds(self):
+        rows = [row(t, t, cheap=(0, 0.01), strong=(1, 0.20)) for t in ("x", "y")]
+        table = Table(rows, "cheap", "strong", scores={"x": 0.1, "y": 0.9})
+        for folds in (-1, 0, 1):
+            with self.subTest(folds=folds), self.assertRaisesRegex(
+                ValueError, "at least two folds"
+            ):
+                cross_validated_gain(table, "escalate", 1.0, folds=folds)
+
+    def test_default_five_folds_work_with_two_tasks(self):
+        rows = [row(t, t, cheap=(0, 0.01), strong=(1, 0.20)) for t in ("x", "y")]
+        table = Table(rows, "cheap", "strong", scores={"x": 0.1, "y": 0.9})
+        report = evaluate(table, bootstrap=10)
+        gain = report["policies"]["escalate"]["cv_gain"]["1.0"]
+        self.assertAlmostEqual(gain["mean"], -0.01)
+        np.testing.assert_allclose(gain["interval_95"], [-0.01, -0.01])
+
+    def test_multiple_attempts_of_one_task_cannot_fill_two_folds(self):
+        rows = [
+            row("a", "x", cheap=(0, 0.01), strong=(1, 0.20)),
+            row("b", "x", cheap=(0, 0.01), strong=(1, 0.20)),
+            row("c", "y", cheap=(1, 0.01)),  # Missing the strong model.
+        ]
+        table = Table(rows, "cheap", "strong", scores={"a": 0.1, "b": 0.9, "c": 0.5})
+        with self.assertRaisesRegex(ValueError, "at least two distinct tasks"):
+            evaluate(table, bootstrap=10)
+
+    def test_single_task_can_be_reported_without_scores(self):
+        rows = [row("a", "t", cheap=(0, 0.01), strong=(1, 0.20))]
+        report = evaluate(Table(rows, "cheap", "strong"), bootstrap=10)
+        self.assertEqual(set(report["policies"]), {"oracle"})
+
     def test_cross_validation_chooses_thresholds_out_of_fold(self):
         # Folds are tasks[i::2]: t0 and t2, then t1 and t3, each task with two attempts.
         # Every score is 0.9. Escalating pays in the second fold and loses in the
@@ -255,6 +289,38 @@ class ReadScoresTest(unittest.TestCase):
         path = Path(tmp) / name
         path.write_text("".join(json.dumps(r) + "\n" for r in records))
         return path
+
+    def test_cli_reports_empty_or_single_task_score_matches(self):
+        rows = [
+            row(rid, task, cheap=(0, 0.01), strong=(1, 0.20))
+            for rid, task in (("a", "x"), ("b", "x"), ("c", "y"))
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write(tmp, "rows.jsonl", *rows)
+            script = Path(__file__).resolve().parents[1] / "policy_eval.py"
+            out = Path(tmp) / "report.json"
+            args = ["--rows", path, "--cheap", "cheap", "--strong", "strong"]
+            no_rows = "no rows carry every requested model and score"
+            one_task = "at least two distinct tasks"
+            for flag, ids, message in (
+                ("--scores", ["unmatched"], no_rows),
+                ("--boundary-scores", ["unmatched"], no_rows),
+                ("--scores", ["a", "b"], one_task),
+                ("--boundary-scores", ["x"], one_task),
+            ):
+                scores = self.write(
+                    tmp, "scores.jsonl", *({"id": k, "score": 0.5} for k in ids)
+                )
+                with self.subTest(flag=flag, ids=ids):
+                    cmd = [sys.executable, script, *args, flag, scores, "--json", out]
+                    result = subprocess.run(
+                        cmd, capture_output=True, text=True, check=False
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse(out.exists())
 
     def test_repeated_id_is_rejected_with_file_line_and_id(self):
         cases = {

@@ -26,6 +26,7 @@ from vllm_srun.plugins.base import (
     ForwardBatch,
     ModelSpec,
     PackageRef,
+    RegistryOptions,
 )
 from vllm_srun.runtime import choose_engine
 from vllm_srun.testing.fixtures import save, write_package
@@ -38,9 +39,11 @@ class FakeLLM:
     def __init__(self, table: torch.Tensor):
         self.table = table
         self.pending: list[tuple[str, list[int]]] = []
+        self.lora_requests: list[object] = []
 
-    def add_request(self, request_id, prompt, params):
+    def add_request(self, request_id, prompt, params, lora_request=None):
         assert params == {"task": "token_embed", "use_activation": False}
+        self.lora_requests.append(lora_request)
         self.pending.append((request_id, prompt["prompt_token_ids"]))
 
     def has_unfinished_requests(self):
@@ -64,10 +67,10 @@ class RejectingLLM(FakeLLM):
         super().__init__(table)
         self.aborted: list[str] = []
 
-    def add_request(self, request_id, prompt, params):
+    def add_request(self, request_id, prompt, params, lora_request=None):
         if self.pending and not self.aborted:
             raise RuntimeError("rejected")
-        super().add_request(request_id, prompt, params)
+        super().add_request(request_id, prompt, params, lora_request)
 
     def abort_request(self, request_ids):
         self.aborted += request_ids
@@ -179,6 +182,8 @@ def test_load_asks_vllm_for_the_placement_estimate(tmp_path, monkeypatch, fake_v
     vllm.LLMEngine = lambda **_: None
     for name, value in (
         ("config.PoolerConfig", dict),
+        ("config.lora.MaxLoRARanks", None),
+        ("lora.request.LoRARequest", None),
         ("usage.usage_lib.UsageContext", types.SimpleNamespace(ENGINE_CONTEXT=None)),
         ("v1.executor.Executor", types.SimpleNamespace(get_class=lambda _: None)),
     ):
@@ -191,6 +196,21 @@ def test_load_asks_vllm_for_the_placement_estimate(tmp_path, monkeypatch, fake_v
     VllmEngine().load(spec(tmp_path), CUDAAccelerator(), device, EngineOptions())
     needed = estimate_bytes(spec(tmp_path), 8, "cuda")
     assert asked["gpu_memory_utilization"] == needed / (80 * GIB)
+
+
+def test_every_row_of_an_adapter_package_names_its_adapter(adapter_package, fake_vllm):
+    base = adapter_package.parent / f"{adapter_package.name}-base"
+    family = Decision2Family(RegistryOptions(base_path=base))
+    package = family.verify(PackageRef(adapter_package))
+    model_spec = family.describe(package)
+    assert VllmEngine().supports(model_spec, CUDA) is None
+    llm = FakeLLM(torch.zeros(300, 8))
+    adapter = object()
+    model = VllmModel(llm, model_spec, torch.device("cpu"), CPU, adapter)
+    model.forward(rows([5, 3], torch.Generator().manual_seed(0)))
+    assert llm.lora_requests == [adapter, adapter]
+    packaged = package.manifest["parameters"]
+    assert model.parameter_count() == packaged["loaded"] - packaged["packaged"]["head"]
 
 
 def test_a_failed_batch_leaves_no_request_for_the_next(tmp_path, fake_vllm):
@@ -227,7 +247,7 @@ def test_forward_refuses_batches_other_than_padded_causal_text(tmp_path, fake_vl
 
 
 def tiny(
-    tmp_path: Path, backbone: str
+    tmp_path: Path, backbone: str, adapter: bool = False
 ) -> tuple[CUDAAccelerator | ROCmAccelerator, ModelSpec]:
     pytest.importorskip("vllm")
     accelerator = ROCmAccelerator() if torch.version.hip else CUDAAccelerator()
@@ -235,13 +255,15 @@ def tiny(
         pytest.skip("needs a CUDA or ROCm GPU")
     if torch.version.hip and accelerator.devices()[0].arch != "gfx942":
         pytest.skip("needs gfx942 on ROCm")
-    family = Decision2Family()
+    base = tmp_path / f"{backbone}-base" if adapter else None
+    family = Decision2Family(RegistryOptions(base_path=base))
     package = family.verify(
         PackageRef(
             write_package(
                 tmp_path / backbone,
                 backbone=backbone,
                 seed=1,
+                adapter=adapter,
                 attention_head_dim=32 if torch.version.hip else None,
             )
         )
@@ -250,9 +272,12 @@ def tiny(
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("backbone", ["qwen3", "qwen3_5"])
-def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone):
-    accelerator, model_spec = tiny(tmp_path, backbone)
+@pytest.mark.parametrize(
+    ("backbone", "adapter"),
+    [("qwen3", False), ("qwen3_5", False), ("qwen3_5", True)],
+)
+def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone, adapter):
+    accelerator, model_spec = tiny(tmp_path, backbone, adapter)
     device = accelerator.devices()[0]
     options = EngineOptions(exact_kernels_only=False, reduced_precision=True)
     vllm_engine = VllmEngine()
