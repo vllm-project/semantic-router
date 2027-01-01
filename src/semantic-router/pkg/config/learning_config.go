@@ -56,10 +56,6 @@ type RouterLearningStateStoreConfig struct {
 	TTLSeconds int                                 `yaml:"ttl_seconds,omitempty"`
 	TimeoutMS  int                                 `yaml:"timeout_ms,omitempty"`
 	Redis      RouterLearningRedisStateStoreConfig `yaml:"redis,omitempty"`
-	// ExperienceShare enables best-effort cross-replica experience snapshot
-	// sync via the same Redis backend used for protection (issue #8428 P3).
-	// Request path never blocks on durable experience reads.
-	ExperienceShare bool `yaml:"experience_share,omitempty"`
 }
 
 // RouterLearningRedisStateStoreConfig configures Redis connectivity.
