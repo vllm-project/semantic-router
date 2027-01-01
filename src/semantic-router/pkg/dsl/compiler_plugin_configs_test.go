@@ -51,6 +51,8 @@ func TestPluginFieldTyposFailToCompile(t *testing.T) {
 		{`enabled: true`, `enable: true`, "enable"},
 		{`PLUGIN context {`, `PLUGIN masking { enabled: true, signal: "contact", entity_type: ["EMAIL"] }
   PLUGIN context {`, "entity_type"},
+		{`PLUGIN context {`, `PLUGIN request_params { blocked_param: ["seed"] }
+  PLUGIN context {`, "blocked_param"},
 	} {
 		source := strings.Replace(guardedContextDSL, typo.field, typo.misspelled, 1)
 		if _, errs := Compile(source); !strings.Contains(fmt.Sprint(errs), `unknown field "`+typo.key+`"`) {
