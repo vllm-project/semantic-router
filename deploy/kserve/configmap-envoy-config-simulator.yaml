@@ -47,6 +47,17 @@ data:
                 virtual_hosts:
                 - name: local_service
                   domains: ["*"]
+                  # Identity, delegated-credential, and listener headers never reach
+                  # the backend. Envoy removes them from the request it sends
+                  # upstream, after the HTTP filters ran; client-sent copies are
+                  # removed at ingress ahead of ext_proc below.
+                  request_headers_to_remove:
+                  - "x-authz-user-id"
+                  - "x-authz-user-groups"
+                  - "x-authz-team-id"
+                  - "x-authz-tenant-id"
+                  - "x-vsr-delegated-credential"
+                  - "x-vsr-listener"
                   routes:
                   # Route /v1/models to semantic router for model aggregation
                   - match:
@@ -81,6 +92,20 @@ data:
                       cluster: kserve_model_b_cluster
                       timeout: 300s
               http_filters:
+              # No authenticator runs in front of this listener, so client-supplied
+              # identity, delegated-credential, and listener headers are removed
+              # before ext_proc sees the request.
+              - name: strip-client-identity
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                  mutations:
+                    request_mutations:
+                    - remove: "x-authz-user-id"
+                    - remove: "x-authz-user-groups"
+                    - remove: "x-authz-team-id"
+                    - remove: "x-authz-tenant-id"
+                    - remove: "x-vsr-delegated-credential"
+                    - remove: "x-vsr-listener"
               - name: envoy.filters.http.ext_proc
                 typed_config:
                   "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
