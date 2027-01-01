@@ -139,41 +139,41 @@ func TestMaintainedStandaloneEnvoyConfigsStripClientIdentityHeaders(t *testing.T
 	for _, rel := range maintainedStandaloneEnvoyAssets {
 		t.Run(rel, func(t *testing.T) {
 			envoyDoc := decodeMaintainedStandaloneEnvoyAsset(t, rel)
-			listeners, ok := mustAssetMapValue(t, envoyDoc, "static_resources", rel)["listeners"].([]interface{})
-			if !ok || len(listeners) == 0 {
+			listeners, hasListeners := mustAssetMapValue(t, envoyDoc, "static_resources", rel)["listeners"].([]interface{})
+			if !hasListeners || len(listeners) == 0 {
 				t.Fatalf("%s has no static_resources.listeners", rel)
 			}
 			for listenerIdx, item := range listeners {
-				listener, ok := item.(map[string]interface{})
-				if !ok {
+				listener, isListener := item.(map[string]interface{})
+				if !isListener {
 					t.Fatalf("%s listeners[%d] is not a map", rel, listenerIdx)
 				}
-				chains, ok := listener["filter_chains"].([]interface{})
-				if !ok || len(chains) == 0 {
+				chains, hasChains := listener["filter_chains"].([]interface{})
+				if !hasChains || len(chains) == 0 {
 					continue
 				}
 				for chainIdx, chainItem := range chains {
-					chain, ok := chainItem.(map[string]interface{})
-					if !ok {
+					chain, isChain := chainItem.(map[string]interface{})
+					if !isChain {
 						continue
 					}
-					filters, ok := chain["filters"].([]interface{})
-					if !ok {
+					filters, hasFilters := chain["filters"].([]interface{})
+					if !hasFilters {
 						continue
 					}
 					for filterIdx, filterItem := range filters {
-						filterMap, ok := filterItem.(map[string]interface{})
-						if !ok || filterMap["name"] != "envoy.filters.network.http_connection_manager" {
+						filterMap, isFilter := filterItem.(map[string]interface{})
+						if !isFilter || filterMap["name"] != "envoy.filters.network.http_connection_manager" {
 							continue
 						}
 						hcm := mustAssetMapValue(t, filterMap, "typed_config", rel)
-						httpFilters, ok := hcm["http_filters"].([]interface{})
-						if !ok {
+						httpFilters, hasHTTPFilters := hcm["http_filters"].([]interface{})
+						if !hasHTTPFilters {
 							t.Fatalf("%s listeners[%d].filter_chains[%d].filters[%d] has no http_filters", rel, listenerIdx, chainIdx, filterIdx)
 						}
 						extProcIdx := -1
 						for i, hfItem := range httpFilters {
-							if hf, ok := hfItem.(map[string]interface{}); ok && hf["name"] == "envoy.filters.http.ext_proc" {
+							if hf, isExtProc := hfItem.(map[string]interface{}); isExtProc && hf["name"] == "envoy.filters.http.ext_proc" {
 								extProcIdx = i
 								break
 							}
@@ -189,13 +189,13 @@ func TestMaintainedStandaloneEnvoyConfigsStripClientIdentityHeaders(t *testing.T
 						}
 
 						routeConfig := mustAssetMapValue(t, hcm, "route_config", rel)
-						virtualHosts, ok := routeConfig["virtual_hosts"].([]interface{})
-						if !ok || len(virtualHosts) == 0 {
+						virtualHosts, hasVirtualHosts := routeConfig["virtual_hosts"].([]interface{})
+						if !hasVirtualHosts || len(virtualHosts) == 0 {
 							t.Fatalf("%s has no route_config.virtual_hosts", rel)
 						}
 						for vhIdx, vhItem := range virtualHosts {
-							vh, ok := vhItem.(map[string]interface{})
-							if !ok {
+							vh, isVH := vhItem.(map[string]interface{})
+							if !isVH {
 								continue
 							}
 							removed := collectLowercaseStrings(vh["request_headers_to_remove"])
@@ -217,8 +217,8 @@ func decodeMaintainedStandaloneEnvoyAsset(t *testing.T, rel string) map[string]i
 	root := decodeYAMLMap(t, mustReadRepoFile(t, rel), rel)
 	if root["kind"] == "ConfigMap" {
 		data := mustAssetMapValue(t, root, "data", rel)
-		rawEnvoy, ok := data["envoy.yaml"].(string)
-		if !ok || rawEnvoy == "" {
+		rawEnvoy, hasEnvoy := data["envoy.yaml"].(string)
+		if !hasEnvoy || rawEnvoy == "" {
 			t.Fatalf("%s is missing data.envoy.yaml", rel)
 		}
 		sanitized := envoyTemplatePlaceholderPattern.ReplaceAllString(rawEnvoy, "placeholder")
@@ -230,8 +230,8 @@ func decodeMaintainedStandaloneEnvoyAsset(t *testing.T, rel string) map[string]i
 func collectHeadersStrippedBeforeExtProc(filters []interface{}) map[string]bool {
 	stripped := make(map[string]bool)
 	for _, item := range filters {
-		filterMap, ok := item.(map[string]interface{})
-		if !ok {
+		filterMap, isFilter := item.(map[string]interface{})
+		if !isFilter {
 			continue
 		}
 		typed, _ := filterMap["typed_config"].(map[string]interface{})
@@ -240,8 +240,8 @@ func collectHeadersStrippedBeforeExtProc(filters []interface{}) map[string]bool 
 			mutations, _ := typed["mutations"].(map[string]interface{})
 			reqMutations, _ := mutations["request_mutations"].([]interface{})
 			for _, mutItem := range reqMutations {
-				if mut, ok := mutItem.(map[string]interface{}); ok {
-					if header, ok := mut["remove"].(string); ok && header != "" {
+				if mut, isMut := mutItem.(map[string]interface{}); isMut {
+					if header, hasHeader := mut["remove"].(string); hasHeader && header != "" {
 						stripped[strings.ToLower(header)] = true
 					}
 				}
