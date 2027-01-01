@@ -425,6 +425,52 @@ func TestOperatorRefusesTheRemovedEmbeddingFields(t *testing.T) {
 	}
 }
 
+// Decoding the response cache section drops a field that the Router's store does
+// not have, without an error. The fields are read from the types, so one that a
+// later change adds to the CRD fails here until it reaches the Router.
+func TestEveryResponseCacheFieldReachesTheRouter(t *testing.T) {
+	handledByTheOperator := map[string]bool{
+		"enabled":              true, // becomes a response_cache plugin
+		"similarity_threshold": true, // the plugin's min_similarity
+		"embedding_model":      true, // refused
+		// Resolved into the password next to them.
+		"redis.connection.password_secret_ref":       true,
+		"valkey.connection.password_secret_ref":      true,
+		"milvus.connection.auth.password_secret_ref": true,
+	}
+	element := func(fieldType reflect.Type) reflect.Type {
+		for fieldType.Kind() == reflect.Pointer || fieldType.Kind() == reflect.Slice {
+			fieldType = fieldType.Elem()
+		}
+		return fieldType
+	}
+	var check func(prefix string, section, store reflect.Type)
+	check = func(prefix string, section, store reflect.Type) {
+		section, store = element(section), element(store)
+		for section.Kind() == reflect.Map && store.Kind() == reflect.Map {
+			section, store = element(section.Elem()), element(store.Elem())
+		}
+		if section.Kind() != reflect.Struct {
+			return
+		}
+		for index := range section.NumField() {
+			field := section.Field(index)
+			key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			path := prefix + key
+			if handledByTheOperator[path] {
+				continue
+			}
+			target := yamlFieldType(store, key)
+			if target == nil {
+				t.Errorf("the CRD accepts config.response_cache.%s, and the operator drops it", path)
+				continue
+			}
+			check(path+".", field.Type, target)
+		}
+	}
+	check("", reflect.TypeOf(vllmv1alpha1.SemanticCacheConfig{}), reflect.TypeOf(routerconfig.ResponseCacheStoreConfig{}))
+}
+
 // The modules and fields only the removed classifiers read are refused, not
 // dropped, so a resource that writes them learns why.
 func TestOperatorRefusesTheRemovedClassifierFields(t *testing.T) {

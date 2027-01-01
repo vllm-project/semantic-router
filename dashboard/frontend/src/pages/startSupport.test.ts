@@ -30,11 +30,18 @@ const LISTED_HARNESSES: SetupHarness[] = [
   ['openclaw', 'OpenClaw', 'openclaw', 'a vllm-sr provider in openclaw.json'],
   ['antigravity', 'Antigravity', 'antigravity', 'gateway mode in ~/.gemini/config/config.json'],
   ['pi', 'Pi', 'pi', 'a vllm-sr provider in models.json beside yours'],
-].map(([id, title, routerId, note]) => ({
+  [
+    'copilot-cli',
+    'Copilot CLI',
+    'copilot_cli',
+    'COPILOT_PROVIDER_* in ~/.copilot/vllm-sr.env, a shell file it loads',
+    'preview',
+  ],
+].map(([id, title, routerId, note, level = 'supported']) => ({
   id,
   title,
   router_id: routerId,
-  level: 'supported' as const,
+  level: level as SetupHarness['level'],
   command: `vllm-sr connect ${id} --check`,
   note,
   docs: `https://vllm-sr.ai/docs/installation/agent-harness#${id}`,
