@@ -1,5 +1,5 @@
 torch==2.8.0
-transformers==4.57.6
+transformers==5.25.0
 onnx==1.22.0
 onnxruntime==1.22.0
 onnxscript==0.3.2
