@@ -311,10 +311,14 @@ func (decoder *chatStreamDecoder) decodeOrHoldChunk(chunk chatChunkWire) ([]llmp
 	return append(events, chunkEvents...), diagnostics, err
 }
 
-// A held opening choice already carries answer text; only its event order
-// is pending. Partial frames and rejected chunks never become held choices.
 func (decoder *chatStreamDecoder) hasPendingContent() bool {
-	return decoder.heldChoice != nil || decoder.hasPendingThinking()
+	return decoder.hasPendingAnswer() || decoder.hasPendingThinking()
+}
+
+// Only a held opening choice already carries answer text. Buffered thinking
+// counts toward first-token latency but does not end the wait for an answer.
+func (decoder *chatStreamDecoder) hasPendingAnswer() bool {
+	return decoder.heldChoice != nil
 }
 
 func (decoder *chatStreamDecoder) opensWithoutOrder(chunk chatChunkWire) bool {
@@ -794,8 +798,9 @@ func (decoder *chatStreamDecoder) decodeReasoningDelta(choice chatChunkChoiceWir
 			events = append(events, event)
 		}
 	}
-	if decoder.hasPendingThinking() && (chatDeltaHasText(choice) || len(choice.Delta.ToolCalls) > 0 ||
-		chatDeltaRefusal(choice) != "" || choice.FinishReason != nil) {
+	// Tool deltas can interleave with fragments of the same thinking block.
+	// Messages emits tool_use at item completion, so finish can flush thinking first.
+	if decoder.hasPendingThinking() && (chatDeltaHasText(choice) || chatDeltaRefusal(choice) != "" || choice.FinishReason != nil) {
 		events = decoder.reasoningDetails.releaseThinking(events)
 	}
 	return events, nil

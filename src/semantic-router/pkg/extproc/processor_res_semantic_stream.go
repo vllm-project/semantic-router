@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -67,8 +65,10 @@ type semanticStreamItem struct {
 	textParts map[int]*semanticTextPart
 	hasText   bool
 	refusal   string
-	// One Chat item can become several separately signed Messages blocks.
-	reasoningParts map[int]*llmprotocol.Content
+	// Keep the order the client saw. Content indices identify fragments of
+	// one block, but a display prefix can be emitted before a lower index.
+	reasoningParts   []*llmprotocol.Content
+	reasoningByIndex map[int]*llmprotocol.Content
 	// thinks marks an item of reasoning, which can end with nothing that the
 	// client gets: a GPT's without a summary, whose encrypted part has no place in
 	// the client's API.
@@ -228,8 +228,8 @@ func (buffers *semanticStreamBuffers) push(responseBody []byte, ctx *RequestCont
 		}
 		observeProtocolStream(ctx, events, diagnostics)
 		if state := ctx.SemanticStreamState; err == nil && state != nil && ctx.ProtocolResponseStream.HasPendingContent() {
-			// A held opening choice carries answer text.
-			state.sawContent, state.sawAnswer = true, true
+			state.sawContent = true
+			state.sawAnswer = state.sawAnswer || ctx.ProtocolResponseStream.HasPendingAnswer()
 		}
 		buffers.recordError(ctx, err, true)
 	}
@@ -551,13 +551,14 @@ func streamUsageRequestedByClient(ctx *RequestContext) bool {
 }
 
 func (item *semanticStreamItem) appendReasoning(event llmprotocol.Event) {
-	if item.reasoningParts == nil {
-		item.reasoningParts = make(map[int]*llmprotocol.Content)
+	if item.reasoningByIndex == nil {
+		item.reasoningByIndex = make(map[int]*llmprotocol.Content)
 	}
-	part := item.reasoningParts[event.ContentIndex]
+	part := item.reasoningByIndex[event.ContentIndex]
 	if part == nil {
 		part = &llmprotocol.Content{Kind: llmprotocol.ContentReasoning}
-		item.reasoningParts[event.ContentIndex] = part
+		item.reasoningByIndex[event.ContentIndex] = part
+		item.reasoningParts = append(item.reasoningParts, part)
 	}
 	part.Text += event.Delta
 	if event.Content != nil {
@@ -840,8 +841,8 @@ func (state *semanticResponseStreamState) response() (*llmprotocol.Response, err
 			detail := item.reasoningDetails[contentIndex]
 			contents = append(contents, llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: &detail})
 		}
-		for _, index := range slices.Sorted(maps.Keys(item.reasoningParts)) {
-			if part := item.reasoningParts[index]; part.Text != "" || part.Signature != "" {
+		for _, part := range item.reasoningParts {
+			if part.Text != "" || part.Signature != "" {
 				contents = append(contents, *part)
 			}
 		}

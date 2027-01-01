@@ -349,8 +349,15 @@ func testOpenRouterClaudeToolLoop(ctx context.Context, session *fixtures.Service
 		if err != nil {
 			return err
 		}
-		if second.StatusCode != http.StatusOK || !strings.Contains(string(second.Body), openRouterReplyAnswer) {
+		if second.StatusCode != http.StatusOK {
 			return fmt.Errorf("follow-up with Claude reasoning stream=%t failed: HTTP %d %s", streamed, second.StatusCode, truncateString(string(second.Body), 500))
+		}
+		answer, err := openRouterClaudeBlocks(second.Body, streamed)
+		if err != nil {
+			return fmt.Errorf("follow-up with Claude reasoning stream=%t: %w", streamed, err)
+		}
+		if len(answer) != 1 || answer[0]["type"] != "text" || answer[0]["text"] != openRouterReplyAnswer {
+			return fmt.Errorf("unexpected Claude follow-up answer stream=%t: %s", streamed, truncateString(string(second.Body), 500))
 		}
 	}
 	return nil
@@ -362,22 +369,36 @@ func openRouterClaudeBlocks(body []byte, streamed bool) ([]map[string]any, error
 		err := json.Unmarshal(body, &reply)
 		return reply.Content, err
 	}
+	// An SSE error can be named only in the event field, outside the JSON.
+	for line := range strings.Lines(string(body)) {
+		if name, ok := strings.CutPrefix(line, "event:"); ok && strings.TrimSpace(name) == "error" {
+			return nil, fmt.Errorf("unexpected error event in Claude stream")
+		}
+	}
 	var blocks []map[string]any
 	var args strings.Builder
+	stopped := false
 	for _, data := range protocolSSEDataFrames(body) {
 		var event struct {
 			Type  string
 			Index int
 			Block map[string]any `json:"content_block"`
 			Delta struct {
-				Type, Thinking, Signature string
-				PartialJSON               string `json:"partial_json"`
+				Type, Thinking, Signature, Text string
+				PartialJSON                     string `json:"partial_json"`
 			}
 		}
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
 			return nil, err
 		}
+		if stopped {
+			return nil, fmt.Errorf("unexpected %q after Claude message_stop", event.Type)
+		}
 		switch event.Type {
+		case "error":
+			return nil, fmt.Errorf("error in Claude stream: %s", truncateString(data, 500))
+		case "message_stop":
+			stopped = true
 		case "content_block_start":
 			if event.Index != len(blocks) || event.Block == nil {
 				return nil, fmt.Errorf("unexpected Claude block start %d", event.Index)
@@ -389,10 +410,10 @@ func openRouterClaudeBlocks(body []byte, streamed bool) ([]map[string]any, error
 			}
 			block := blocks[event.Index]
 			switch event.Delta.Type {
-			case "thinking_delta", "signature_delta":
+			case "thinking_delta", "signature_delta", "text_delta":
 				field := strings.TrimSuffix(event.Delta.Type, "_delta")
 				text, _ := block[field].(string)
-				block[field] = text + event.Delta.Thinking + event.Delta.Signature
+				block[field] = text + event.Delta.Thinking + event.Delta.Signature + event.Delta.Text
 			case "input_json_delta":
 				args.WriteString(event.Delta.PartialJSON)
 			}
@@ -406,6 +427,9 @@ func openRouterClaudeBlocks(body []byte, streamed bool) ([]map[string]any, error
 				args.Reset()
 			}
 		}
+	}
+	if !stopped {
+		return nil, fmt.Errorf("missing Claude message_stop")
 	}
 	return blocks, nil
 }

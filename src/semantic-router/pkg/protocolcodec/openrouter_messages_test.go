@@ -52,6 +52,7 @@ func TestOpenRouterClaudeMessagesStream(t *testing.T) {
 		require.Empty(t, ds)
 		if i == 0 {
 			require.True(t, stream.HasPendingContent())
+			require.False(t, stream.HasPendingAnswer())
 		}
 		reply.Write(bytes.Join(frames, nil))
 	}
@@ -70,6 +71,45 @@ func TestOpenRouterClaudeMessagesStream(t *testing.T) {
 		require.Contains(t, wire, part)
 		_, wire, _ = strings.Cut(wire, part)
 	}
+}
+
+func TestOpenRouterClaudeThinkingSpansToolDelta(t *testing.T) {
+	stream, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, llmprotocol.StreamContext{Context: t.Context()})
+	require.NoError(t, err)
+	var reply strings.Builder
+	for _, choice := range []string{
+		`{"delta":{"reasoning_details":[{"type":"reasoning.text","format":"anthropic-claude-v1","index":0,"text":"Look ","signature":"sig-"},{"type":"reasoning.encrypted","format":"anthropic-claude-v1","id":"secret","data":"opaque-"}]}}`,
+		`{"delta":{"tool_calls":[{"index":0,"id":"toolu_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}}`,
+		`{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"text":"up","signature":"end"},{"type":"reasoning.encrypted","id":"secret","data":"data"}]}}`,
+		`{"delta":{},"finish_reason":"tool_calls"}`,
+	} {
+		frames, _, _, pushErr := stream.Push([]byte(`data: {"id":"r","model":"m","choices":[` + choice + `]}` + "\n\n"))
+		require.NoError(t, pushErr)
+		reply.Write(bytes.Join(frames, nil))
+	}
+	frames, _, _, err := stream.Push([]byte("data: [DONE]\n\n"))
+	require.NoError(t, err)
+	reply.Write(bytes.Join(frames, nil))
+	frames, _, _, err = stream.Finalize(nil)
+	require.NoError(t, err)
+	reply.Write(bytes.Join(frames, nil))
+	wire := reply.String()
+	require.Equal(t, 1, strings.Count(wire, "Look "))
+	require.Equal(t, 1, strings.Count(wire, `"type":"redacted_thinking"`))
+	assertInOrder(t, wire, `"thinking":"Look up"`, `"signature":"sig-end"`, `"data":"opaque-data"`, `"type":"tool_use"`, `"type":"message_stop"`)
+	require.NotContains(t, wire, `"type":"error"`)
+}
+
+func TestOpenRouterClaudeEmittedThinkingCannotReopen(t *testing.T) {
+	body := chatStream(
+		`{"reasoning_details":[{"type":"reasoning.text","format":"anthropic-claude-v1","index":0,"text":"first","signature":"sig"}]}`,
+		`{"content":"answer"}`,
+		`{"reasoning_details":[{"type":"reasoning.text","index":0,"text":"late"}]}`,
+	)
+	wire, err := pushStreamInChunks(NewBuiltinEngine(), llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, []byte(body), 17)
+	requireProtocolErrorCode(t, err, "reasoning_detail_after_release")
+	require.Equal(t, 1, bytes.Count(wire, []byte(`"thinking":"first"`)))
+	require.NotContains(t, string(wire), "late")
 }
 
 func TestOpenRouterClaudeSignatureOnlyThinking(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 )
@@ -83,6 +84,59 @@ func TestOpenRouterClaudeDetailsForMessagesClient(t *testing.T) {
 	require.Contains(t, reply, `"signature":"sig"`)
 	require.Contains(t, reply, `"data":"opaque"`)
 	require.NotContains(t, protocolDiagnosticsHeader(result.GetResponseBody().GetResponse().GetHeaderMutation()), `field="reasoning_details"`)
+}
+
+func TestOpenRouterClaudeThinkingBeforeFilteredStop(t *testing.T) {
+	router, _ := setupFallbackTestRouter(t, fallback.DefaultEnabledPolicy())
+	ctx := testFallbackRequestContext("model-primary", nil)
+	ctx.SourceFormat, ctx.TraceContext = llmprotocol.AnthropicMessagesV1, t.Context()
+	ctx.IsStreamingResponse, ctx.SemanticRequest.Stream = true, true
+	ctx.VSRSelectedCandidate = &config.ModelRef{Model: ctx.RequestModel}
+	calls := 0
+	router.fallbackCaller = func(_ context.Context, model string, body []byte, _ map[string]string) ([]byte, int, error) {
+		calls++
+		require.Equal(t, ctx.RequestModel, model)
+		var request struct{ Stream bool }
+		require.NoError(t, json.Unmarshal(body, &request))
+		require.False(t, request.Stream)
+		return []byte(`{"id":"retry","model":"model-primary","choices":[{"index":0,"message":{"role":"assistant","content":"retried answer"},"finish_reason":"stop"}]}`), http.StatusOK, nil
+	}
+	read := func(data string, end bool) string {
+		result := router.handleSemanticStreamingResponseBody([]byte(data), end, ctx)
+		require.False(t, ctx.StreamingAborted)
+		return string(clientStreamBytes(result, []byte(data)))
+	}
+	// A separate read lets ExtProc observe the buffered thinking before the stop.
+	thinking := `data: {"id":"r","model":"model-primary","choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","format":"anthropic-claude-v1","text":"held thought","signature":"sig","index":0}]}}]}` + "\n\n"
+	require.Empty(t, read(thinking, false))
+	require.True(t, ctx.SemanticStreamState.sawContent)
+	require.False(t, ctx.SemanticStreamState.sawAnswer)
+	ctx.contentHold.quiet = ctx.contentHold.quiet.Add(-holdKeepaliveInterval)
+	require.Equal(t, string(holdKeepalive), read(": waiting\n\n", false))
+	stop := `data: {"id":"r","model":"model-primary","choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}` + "\n\ndata: [DONE]\n\n"
+	answer := read(stop, true)
+	require.Equal(t, 1, calls)
+	require.Contains(t, answer, "retried answer")
+	require.NotContains(t, answer, "held thought")
+}
+
+func TestOpenRouterClaudeThinkingReplayOrder(t *testing.T) {
+	router := &OpenAIRouter{}
+	ctx := &RequestContext{
+		SourceFormat: llmprotocol.AnthropicMessagesV1, TargetFormat: llmprotocol.OpenAIChatV1,
+		RequestModel: "public", TraceContext: t.Context(),
+	}
+	require.NoError(t, router.ensureSemanticResponseStream(ctx))
+	body := `data: {"id":"r","model":"m","choices":[{"index":0,"delta":{"reasoning":"first second","reasoning_details":[{"type":"reasoning.text","text":"second","signature":"sig","format":"anthropic-claude-v1","index":0}]}}]}` + "\n\n" +
+		`data: {"id":"r","model":"m","choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
+	live := pushExtProcStreamFixture(t, ctx, []byte(body))
+	response, err := ctx.SemanticStreamState.response()
+	require.NoError(t, err)
+	replay, _, err := protocolcodec.NewBuiltinEngine().EncodeResponseStream(ctx.SourceFormat, *response, llmprotocol.StreamContext{Context: t.Context()})
+	require.NoError(t, err)
+	for _, stream := range [][]byte{live.Bytes(), replay} {
+		assertTextOrder(t, stream, `"thinking":"first "`, `"thinking":"second"`, `"signature":"sig"`, `"text":"answer"`, `"type":"message_stop"`)
+	}
 }
 
 func reasoningContinuityHistory(t *testing.T) llmprotocol.Request {

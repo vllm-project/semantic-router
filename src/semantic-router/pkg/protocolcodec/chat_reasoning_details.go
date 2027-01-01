@@ -132,6 +132,7 @@ func chatChoicesHaveReasoningDetails(choices []chatChoiceWire) bool {
 
 type chatReasoningDetailBlock struct {
 	pending      *llmprotocol.Event
+	released     bool
 	contentIndex int
 	detail       llmprotocol.ReasoningDetail
 }
@@ -154,7 +155,7 @@ type chatReasoningDetailIDKey struct {
 type chatReasoningDetailState struct {
 	// Messages needs the entire encrypted block at content_block_start and
 	// the exact signed text before signature_delta. Hold just this run of
-	// details and its display mirror until the answer, tool call or finish.
+	// details and its display mirror until answer text, refusal or finish.
 	pending []*chatReasoningDetailBlock
 	display *llmprotocol.Event
 	text    strings.Builder
@@ -236,6 +237,11 @@ func (state *chatReasoningDetailState) observe(detail llmprotocol.ReasoningDetai
 		decoder.nextContentIndexes[itemIndex]++
 		state.blocks = append(state.blocks, block)
 	} else {
+		// A Messages block already emitted before answer text is immutable.
+		// Reopening it would replay its signed prefix or change redacted data.
+		if block.released {
+			return nil, invalidProviderResponse("reasoning_detail_after_release", "Upstream reasoning detail continued after its block was emitted")
+		}
 		merged, err := llmprotocol.MergeReasoningDetail(block.detail, detail)
 		if err != nil {
 			return nil, invalidProviderResponse("reasoning_detail_identity_mismatch", "Upstream reasoning detail changed identity or type")
@@ -264,6 +270,7 @@ func (state *chatReasoningDetailState) releaseThinking(events []llmprotocol.Even
 		event := *block.pending
 		block.pending = nil
 		if thinking, ok := claudeThinking(&block.detail); ok {
+			block.released = true
 			event.Content, event.Delta = &thinking, thinking.Text
 			signed.WriteString(thinking.Text)
 		} else {
