@@ -175,9 +175,6 @@ func validateCacheEconomicsTuning(prefix string, tuning *CacheEconomicsTuning) e
 	if cfg.CacheTTLSeconds < 1 || cfg.CacheTTLSeconds > 86400 {
 		return fmt.Errorf("%s.cache_ttl_seconds must be between 1 and 86400", prefix)
 	}
-	if cfg.DefaultRemainingTurns < 1 {
-		return fmt.Errorf("%s.default_remaining_turns must be at least 1", prefix)
-	}
 	return nil
 }
 
@@ -358,8 +355,7 @@ func isLookupTableConfigConfigured(cfg LookupTableConfig) bool {
 		cfg.PopulateFromReplay ||
 		cfg.PopulateInterval != "" ||
 		len(cfg.QualityGaps) > 0 ||
-		len(cfg.HandoffPenalties) > 0 ||
-		len(cfg.RemainingTurnPriors) > 0
+		len(cfg.HandoffPenalties) > 0
 }
 
 // validateProtectionRelease checks the release header against the headers

@@ -4,8 +4,6 @@ import (
 	"os"
 	"testing"
 	"time"
-
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 )
 
 // perMillion is a model's prices in USD per million tokens.
@@ -22,6 +20,12 @@ var (
 	fableHigh  = Step{Model: "fable", Effort: "high", Rung: 4, Vendor: "a", Prices: perMillion(15, 1.5, 18.75, 75)}
 	ladder     = []Step{haiku, sonnetMed, sonnetHigh, opusHigh, fableHigh}
 )
+
+func forecastParams() Params {
+	params := DefaultParams()
+	params.RequestsPerInstr = 5
+	return params
+}
 
 // heldSession is a memory whose session holds step, warm, on an open task
 // of several instructions.
@@ -100,7 +104,7 @@ func TestThePolicyEscalatesOnConfidentNegativesOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := heldSession(tc.held, 3, now)
-			params := DefaultParams()
+			params := forecastParams()
 			params.ValueUSD = tc.value
 			s := around(tc.held, sonnetHigh, now)
 			s.Continuity, s.Feedback = continuing(0.95), tc.feedback
@@ -120,13 +124,13 @@ func TestToolFailuresAndInterruptsCountAsEvidence(t *testing.T) {
 	m.Observe(Turn{ToolResults: 6, ToolFailures: 3, Test: TestFail})
 	s := around(haiku, sonnetHigh, now)
 	s.Continuity, s.Feedback = continuing(0.95), negative(0)
-	quiet := heldSession(haiku, 3, now).Decide(s, DefaultParams(), DefaultPriors())
-	failing := m.Decide(s, DefaultParams(), DefaultPriors())
+	quiet := heldSession(haiku, 3, now).Decide(s, forecastParams(), DefaultPriors())
+	failing := m.Decide(s, forecastParams(), DefaultPriors())
 	if failing.Evidence.GapOdds <= quiet.Evidence.GapOdds || failing.Actions[ActionKeep].P >= quiet.Actions[ActionKeep].P {
 		t.Fatalf("tool failures did not count: quiet %+v, failing %+v", quiet.Evidence, failing.Evidence)
 	}
 	s.Interrupted = true
-	interrupted := heldSession(haiku, 3, now).Decide(s, DefaultParams(), DefaultPriors())
+	interrupted := heldSession(haiku, 3, now).Decide(s, forecastParams(), DefaultPriors())
 	if interrupted.Chosen != ActionModelUp {
 		t.Fatalf("an interrupt on the cheapest step chose %s: %+v", interrupted.Chosen, interrupted.Actions)
 	}
@@ -140,7 +144,7 @@ func TestDownMovesNeedANewTaskOrAnAsk(t *testing.T) {
 		m := heldSession(opusHigh, 3, now)
 		s := around(opusHigh, haiku, now)
 		s.Complexity, s.Continuity, s.Feedback, s.Pace = "easy", continuity, negative(0), pace
-		return m.Decide(s, DefaultParams(), DefaultPriors())
+		return m.Decide(s, forecastParams(), DefaultPriors())
 	}
 	if trace := easy(continuing(0.05), ""); trace.Chosen != ActionFresh {
 		t.Fatalf("a new easy task chose %s: %+v", trace.Chosen, trace.Actions)
@@ -164,7 +168,7 @@ func TestHysteresisHoldsAFreshSwitch(t *testing.T) {
 	m.Served(Usage{At: now.Add(-30 * time.Second), Model: sonnetHigh.Model, Effort: sonnetHigh.Effort, PromptTokens: 30000, CachedTokens: 0, OutputTokens: 800})
 	s := around(sonnetHigh, haiku, now)
 	s.Continuity, s.Feedback = continuing(0.95), negative(0.5)
-	trace := m.Decide(s, DefaultParams(), DefaultPriors())
+	trace := m.Decide(s, forecastParams(), DefaultPriors())
 	for action, step := range trace.Steps {
 		if action == trace.Chosen && step.Model != sonnetHigh.Model {
 			t.Fatalf("a switch right after a switch: %s (%+v)", trace.Chosen, trace.Actions)
@@ -182,9 +186,9 @@ func TestAnEffortChangeIsColdWhereTheEffortIsInThePrompt(t *testing.T) {
 	m := heldSession(sonnetMed, 3, now)
 	s := around(sonnetMed, opusHigh, now)
 	s.Continuity, s.Feedback = continuing(0.95), negative(0.9)
-	elsewhere := m.Decide(s, DefaultParams(), DefaultPriors())
+	elsewhere := m.Decide(s, forecastParams(), DefaultPriors())
 	s.EffortInPrompt = true
-	inPrompt := m.Decide(s, DefaultParams(), DefaultPriors())
+	inPrompt := m.Decide(s, forecastParams(), DefaultPriors())
 
 	if got := elsewhere.Actions[ActionEffortUp].Cache; got != 0 {
 		t.Fatalf("an effort change elsewhere costs %v in cache, want 0", got)
@@ -200,7 +204,7 @@ func TestAnEffortChangeIsColdWhereTheEffortIsInThePrompt(t *testing.T) {
 	if got := inPrompt.Actions[ActionEffortUp].Cache; got != want || want <= 0 {
 		t.Fatalf("an effort change in the prompt costs %v in cache, want %v", got, want)
 	}
-	if got, want := inPrompt.Actions[ActionEffortUp].Latency, round(DefaultParams().LatencyUSDPerSec*(prefix-warm)/DefaultParams().PrefillTokensPerS); got != want {
+	if got, want := inPrompt.Actions[ActionEffortUp].Latency, round(forecastParams().LatencyUSDPerSec*(prefix-warm)/forecastParams().PrefillTokensPerS); got != want {
 		t.Fatalf("its first byte costs %v, want %v", got, want)
 	}
 	for _, action := range []string{ActionKeep, ActionDown, ActionFresh} {
@@ -217,9 +221,9 @@ func TestAMoveIsCheapestOnceTheCacheIsCold(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	s := around(opusHigh, sonnetHigh, now)
 	s.Continuity, s.Feedback = continuing(0.05), negative(0)
-	warm := heldSession(opusHigh, 3, now).Decide(s, DefaultParams(), DefaultPriors())
+	warm := heldSession(opusHigh, 3, now).Decide(s, forecastParams(), DefaultPriors())
 	s.At = now.Add(10 * time.Minute)
-	cold := heldSession(opusHigh, 3, now).Decide(s, DefaultParams(), DefaultPriors())
+	cold := heldSession(opusHigh, 3, now).Decide(s, forecastParams(), DefaultPriors())
 
 	// The prompt is 30,800 tokens, of which the 21,800 of the harness stay
 	// warm on both models.
@@ -268,7 +272,7 @@ func TestAnAnswerLeavesWhatItWroteWarm(t *testing.T) {
 				})
 			}
 			s := around(sonnetHigh, haiku, now)
-			if got := m.Decide(s, DefaultParams(), DefaultPriors()).Evidence.PWarm; got != tc.want {
+			if got := m.Decide(s, forecastParams(), DefaultPriors()).Evidence.PWarm; got != tc.want {
 				t.Fatalf("p_warm = %v, want %v", got, tc.want)
 			}
 		})
@@ -284,21 +288,19 @@ func TestAStepsOwnCacheLifetimeDecidesWhatIsWarm(t *testing.T) {
 	m.Warm = append(m.Warm, Warm{Model: other.Model, LastUsedAt: now.Add(-time.Minute).Unix(), PrefixTokens: 30800, ReadShare: 0.9})
 	s := around(held, other, now.Add(10*time.Minute))
 	s.StaticPrefix = 0
-	if trace := m.Decide(s, DefaultParams(), DefaultPriors()); trace.Evidence.PWarm != 0 || trace.Actions[ActionFresh].Cache <= 0 {
+	if trace := m.Decide(s, forecastParams(), DefaultPriors()); trace.Evidence.PWarm != 0 || trace.Actions[ActionFresh].Cache <= 0 {
 		t.Fatalf("after ten minutes a five-minute cache is still warm: %+v", trace)
 	}
 	for index := range s.Candidates {
 		s.Candidates[index].Step.CacheTTL = 30 * time.Minute
 	}
 	s.Held.CacheTTL = 30 * time.Minute
-	if trace := m.Decide(s, DefaultParams(), DefaultPriors()); trace.Evidence.PWarm != 0.9 || trace.Actions[ActionFresh].Cache >= 0 {
+	if trace := m.Decide(s, forecastParams(), DefaultPriors()); trace.Evidence.PWarm != 0.9 || trace.Actions[ActionFresh].Cache >= 0 {
 		t.Fatalf("after ten minutes a thirty-minute cache is cold: %+v", trace)
 	}
 }
 
-// The session's own tool loops say how many requests an instruction takes,
-// drawn towards the default while there are few of them, and a long loop pays
-// a dearer step's prices many times over.
+// Session policy prices an instruction with the Forecast remaining-step value.
 func TestTheSessionsLoopsSetWhatAStepCosts(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	loops := func(requests ...int) *Memory {
@@ -316,35 +318,25 @@ func TestTheSessionsLoopsSetWhatAStepCosts(t *testing.T) {
 	}
 	s := around(sonnetHigh, haiku, now)
 	s.Continuity, s.Feedback = continuing(0.95), negative(0)
-	for _, tc := range []struct {
-		requests []int
-		want     float64
-	}{
-		{nil, 5},
-		{[]int{40}, 12},        // (4*5 + 40) / 5
-		{[]int{1, 1, 1, 1}, 3}, // median 1 shrunk toward 5
-		{[]int{90, 90, 2, 2, 2, 2, 2, 2, 2, 2}, 3}, // last eight are 2s
-	} {
-		params := DefaultParams()
-		steps, _ := forecast.RemainingSteps(tc.requests, 0, params.RequestsPerInstr, forecast.DefaultLoopWeight)
-		params.RequestsPerInstr = steps
-		if got := loops(tc.requests...).Decide(s, params, DefaultPriors()).Evidence.Requests; got != tc.want {
-			t.Errorf("after loops of %v requests the next is expected to take %v, want %v", tc.requests, got, tc.want)
-		}
+	params := DefaultParams()
+	if got := loops().Decide(s, params, DefaultPriors()).Evidence.Requests; got != 0 {
+		t.Errorf("missing forecast remaining steps = %v, want unset 0", got)
 	}
-	shortParams := DefaultParams()
-	shortSteps, _ := forecast.RemainingSteps([]int{1, 1, 1, 1}, 0, shortParams.RequestsPerInstr, forecast.DefaultLoopWeight)
-	shortParams.RequestsPerInstr = shortSteps
-	longParams := DefaultParams()
-	longSteps, _ := forecast.RemainingSteps([]int{40, 40, 40, 40}, 0, longParams.RequestsPerInstr, forecast.DefaultLoopWeight)
-	longParams.RequestsPerInstr = longSteps
+	params.RequestsPerInstr = 3
+	if got := loops(1, 1, 1, 1).Decide(s, params, DefaultPriors()).Evidence.Requests; got != 3 {
+		t.Errorf("forecast remaining steps = %v, want 3", got)
+	}
+	shortParams := forecastParams()
+	shortParams.RequestsPerInstr = 1
+	longParams := forecastParams()
+	longParams.RequestsPerInstr = 40
 	short := loops(1, 1, 1, 1).Decide(s, shortParams, DefaultPriors())
 	long := loops(40, 40, 40, 40).Decide(s, longParams, DefaultPriors())
 	gap := func(trace Trace) float64 {
 		return trace.Actions[ActionModelUp].Tokens - trace.Actions[ActionKeep].Tokens
 	}
-	if ratio := gap(long) / gap(short); ratio < 7 || ratio > 8 {
-		t.Fatalf("a dearer model costs %.1f times as much more in loops of 40 requests as in single answers, want 7.5", ratio)
+	if ratio := gap(long) / gap(short); ratio < 39 || ratio > 41 {
+		t.Fatalf("a dearer model costs %.1f times as much more in loops of 40 requests as in single answers, want 40", ratio)
 	}
 }
 
@@ -352,7 +344,7 @@ func TestTheSessionsLoopsSetWhatAStepCosts(t *testing.T) {
 func TestTheMarginKeepsCloseCalls(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	m := heldSession(sonnetHigh, 3, now)
-	params := DefaultParams()
+	params := forecastParams()
 	params.MarginUSD = 10
 	s := around(sonnetHigh, sonnetHigh, now)
 	s.Continuity, s.Feedback = continuing(0.95), negative(0.95)

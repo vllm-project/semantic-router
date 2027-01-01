@@ -43,7 +43,6 @@ type MultiFactorConfig struct {
 	RuntimeMetrics        runtimemetrics.Source
 	RuntimeMetricsOnError string
 	RuntimeModelIDs       map[string]string
-	ExpectedOutputTokens  *int
 	Objective             MultiFactorObjective
 	Weights               MultiFactorWeights
 	SLO                   MultiFactorSLO
@@ -202,8 +201,8 @@ func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionConte
 	if s.config.RuntimeMetrics != nil {
 		return s.selectWithRuntimeMetrics(ctx, selCtx)
 	}
-	if len(selCtx.CandidateDemands) > 0 && s.config.ExpectedOutputTokens == nil {
-		return nil, fmt.Errorf("automatic output requires multi_factor.expected_output_tokens as a cost forecast")
+	if len(selCtx.CandidateDemands) > 0 && !forecastHasNextOutput(selCtx) {
+		return nil, fmt.Errorf("automatic output requires a Forecast next_output_tokens value")
 	}
 	if len(selCtx.CandidateModels) == 0 {
 		return nil, fmt.Errorf("no candidate models provided")
@@ -594,9 +593,6 @@ func (s *MultiFactorSelector) costContext(model string, ctx *SelectionContext) *
 			forecastTokens = int(value)
 		}
 	}
-	if forecastTokens == 0 && s.config.ExpectedOutputTokens != nil {
-		forecastTokens = *s.config.ExpectedOutputTokens
-	}
 	if forecastTokens == 0 {
 		return ctx
 	}
@@ -612,6 +608,14 @@ func (s *MultiFactorSelector) costContext(model string, ctx *SelectionContext) *
 		}
 	}
 	return &view
+}
+
+func forecastHasNextOutput(selCtx *SelectionContext) bool {
+	if selCtx == nil || selCtx.Forecast == nil {
+		return false
+	}
+	value, ok := selCtx.Forecast.Value(forecast.QuantityNextOutputTokens)
+	return ok && value > 0
 }
 
 func estimatedRequestCost(pricing config.ModelPricing, selCtx *SelectionContext) (float64, bool) {

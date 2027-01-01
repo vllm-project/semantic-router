@@ -443,10 +443,6 @@
           "type": "integer",
           "maximum": 86400,
           "minimum": 1
-        },
-        "default_remaining_turns": {
-          "type": "integer",
-          "minimum": 1
         }
       },
       "additionalProperties": false,
@@ -4972,10 +4968,6 @@
         },
         "estimates": {
           "$ref": "#/$defs/MultiFactorEstimatesConfig"
-        },
-        "expected_output_tokens": {
-          "type": "integer",
-          "minimum": 1
         },
         "latency_percentile": {
           "type": "integer"

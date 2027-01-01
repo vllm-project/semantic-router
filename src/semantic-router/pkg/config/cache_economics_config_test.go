@@ -16,10 +16,9 @@ func TestCacheEconomicsEffectiveConfigAndValidation(t *testing.T) {
 	}{
 		{"defaults", nil, ""},
 		{"disabled", &CacheEconomicsTuning{Enabled: &off}, ""},
-		{"one_hour", &CacheEconomicsTuning{CacheTTLSeconds: intPtr(3600), DefaultRemainingTurns: intPtr(8)}, ""},
+		{"one_hour", &CacheEconomicsTuning{CacheTTLSeconds: intPtr(3600)}, ""},
 		{"no_lifetime", &CacheEconomicsTuning{CacheTTLSeconds: intPtr(0)}, "cache_ttl_seconds"},
 		{"past_a_day", &CacheEconomicsTuning{CacheTTLSeconds: intPtr(86401)}, "cache_ttl_seconds"},
-		{"no_turns", &CacheEconomicsTuning{DefaultRemainingTurns: intPtr(0)}, "default_remaining_turns"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateProtectionTuning("tuning", RouterLearningProtectionTuning{CacheEconomics: tc.tuning})
@@ -29,7 +28,7 @@ func TestCacheEconomicsEffectiveConfigAndValidation(t *testing.T) {
 		})
 	}
 	cfg := (*CacheEconomicsTuning)(nil).EffectiveConfig()
-	if !cfg.Enabled || cfg.CacheTTLSeconds != 300 || cfg.DefaultRemainingTurns != 3 {
+	if !cfg.Enabled || cfg.CacheTTLSeconds != 300 {
 		t.Fatalf("defaults changed: %+v", cfg)
 	}
 	if (&CacheEconomicsTuning{Enabled: &off}).EffectiveConfig().Enabled {
@@ -46,13 +45,13 @@ global:
     learning:
       protection:
         tuning:
-          cache_economics: {enabled: true, cache_ttl_seconds: 3600, `+field+`: 5}
+          cache_economics: {enabled: true, `+field+`: 3600}
 `), &raw); err != nil {
 			t.Fatalf("yaml: %v", err)
 		}
 		return raw
 	}
-	if err := rejectUnsupportedRouterLearningFields(document("default_remaining_turns")); err != nil {
+	if err := rejectUnsupportedRouterLearningFields(document("cache_ttl_seconds")); err != nil {
 		t.Fatalf("cache_economics must be accepted: %v", err)
 	}
 	if err := rejectUnsupportedRouterLearningFields(document("remaining_turns")); err == nil ||

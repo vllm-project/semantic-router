@@ -13,23 +13,22 @@ import (
 
 // SessionAwareConfig configures agentic session-aware model selection.
 type SessionAwareConfig struct {
-	IdleTimeoutSeconds           int
-	MinTurnsBeforeSwitch         int
-	SwitchMargin                 float64
-	StayBias                     float64
-	ToolLoopHardLock             bool
-	ContextPortabilityHardLock   bool
-	DecisionDriftReset           bool
-	ToolLoopStayBias             float64
-	PrefixCacheWeight            float64
-	HandoffPenaltyWeight         float64
-	DefaultHandoffPenalty        float64
-	QualityGapMultiplier         float64
-	MaxCacheCostMultiplier       float64
-	SwitchHistoryWeight          float64
-	RemainingTurnPriorWeight     float64
-	RemainingTurnPriorHorizon    int
-	MinRemainingTurnPriorSamples int
+	IdleTimeoutSeconds         int
+	MinTurnsBeforeSwitch       int
+	SwitchMargin               float64
+	StayBias                   float64
+	ToolLoopHardLock           bool
+	ContextPortabilityHardLock bool
+	DecisionDriftReset         bool
+	ToolLoopStayBias           float64
+	PrefixCacheWeight          float64
+	HandoffPenaltyWeight       float64
+	DefaultHandoffPenalty      float64
+	QualityGapMultiplier       float64
+	MaxCacheCostMultiplier     float64
+	SwitchHistoryWeight        float64
+	RemainingTurnsWeight       float64
+	RemainingTurnsHorizon      int
 
 	// CacheEconomics prices a switch from the session's cache receipts in
 	// place of the heuristic prefix-cache terms. Off unless protection sets it.
@@ -39,23 +38,22 @@ type SessionAwareConfig struct {
 // DefaultSessionAwareConfig returns the production-oriented default policy.
 func DefaultSessionAwareConfig() *SessionAwareConfig {
 	return &SessionAwareConfig{
-		IdleTimeoutSeconds:           300,
-		MinTurnsBeforeSwitch:         1,
-		SwitchMargin:                 0.05,
-		StayBias:                     0.10,
-		ToolLoopHardLock:             true,
-		ContextPortabilityHardLock:   true,
-		DecisionDriftReset:           true,
-		ToolLoopStayBias:             0.35,
-		PrefixCacheWeight:            0.20,
-		HandoffPenaltyWeight:         1.0,
-		DefaultHandoffPenalty:        0.05,
-		QualityGapMultiplier:         1.0,
-		MaxCacheCostMultiplier:       2.5,
-		SwitchHistoryWeight:          0.04,
-		RemainingTurnPriorWeight:     1.0,
-		RemainingTurnPriorHorizon:    8,
-		MinRemainingTurnPriorSamples: 3,
+		IdleTimeoutSeconds:         300,
+		MinTurnsBeforeSwitch:       1,
+		SwitchMargin:               0.05,
+		StayBias:                   0.10,
+		ToolLoopHardLock:           true,
+		ContextPortabilityHardLock: true,
+		DecisionDriftReset:         true,
+		ToolLoopStayBias:           0.35,
+		PrefixCacheWeight:          0.20,
+		HandoffPenaltyWeight:       1.0,
+		DefaultHandoffPenalty:      0.05,
+		QualityGapMultiplier:       1.0,
+		MaxCacheCostMultiplier:     2.5,
+		SwitchHistoryWeight:        0.04,
+		RemainingTurnsWeight:       1.0,
+		RemainingTurnsHorizon:      8,
 	}
 }
 
@@ -92,9 +90,8 @@ func normalizeSessionAwareConfig(cfg SessionAwareConfig) *SessionAwareConfig {
 	cfg.QualityGapMultiplier = defaultPositiveFloat(cfg.QualityGapMultiplier, defaults.QualityGapMultiplier)
 	cfg.MaxCacheCostMultiplier = defaultAtLeastFloat(cfg.MaxCacheCostMultiplier, defaults.MaxCacheCostMultiplier, 1)
 	cfg.SwitchHistoryWeight = defaultNonNegativeFloat(cfg.SwitchHistoryWeight, defaults.SwitchHistoryWeight)
-	cfg.RemainingTurnPriorWeight = defaultNonNegativeFloat(cfg.RemainingTurnPriorWeight, defaults.RemainingTurnPriorWeight)
-	cfg.RemainingTurnPriorHorizon = defaultPositiveInt(cfg.RemainingTurnPriorHorizon, defaults.RemainingTurnPriorHorizon)
-	cfg.MinRemainingTurnPriorSamples = defaultNonNegativeInt(cfg.MinRemainingTurnPriorSamples, defaults.MinRemainingTurnPriorSamples)
+	cfg.RemainingTurnsWeight = defaultNonNegativeFloat(cfg.RemainingTurnsWeight, defaults.RemainingTurnsWeight)
+	cfg.RemainingTurnsHorizon = defaultPositiveInt(cfg.RemainingTurnsHorizon, defaults.RemainingTurnsHorizon)
 	return &cfg
 }
 
@@ -474,12 +471,8 @@ func (s *SessionAwareSelector) newPolicyTrace(
 	trace.IdleForSeconds = session.IdleFor.Seconds()
 	continuation := s.continuationEvidence(selCtx, session)
 	trace.ContinuationMass = continuation.Mass
-	trace.RemainingTurnPrior = continuation.RemainingTurnPrior
-	trace.RemainingTurnPriorOK = continuation.RemainingTurnPriorOK
-	trace.RemainingTurnsEstimate = continuation.RemainingTurnsEstimate
-	trace.RemainingTurnPriorSource = continuation.RemainingTurnPriorSource
-	trace.RemainingTurnPriorSampleCount = continuation.RemainingTurnPriorSampleCount
-	trace.RemainingTurnPriorRejected = continuation.RemainingTurnPriorRejected
+	trace.RemainingTurns = continuation.RemainingTurns
+	trace.RemainingTurnsKnown = continuation.RemainingTurnsKnown
 	trace.CacheWarmth = sessionCacheWarmth(session, idleExpired)
 	trace.CacheWarmthOK = session.CacheWarmthOK
 	if session.MemoryPresent && trace.MemoryTurnCount == 0 {

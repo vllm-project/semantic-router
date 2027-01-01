@@ -201,9 +201,6 @@ func multiFactorAlgorithmToFields(m *config.MultiFactorSelectionConfig, fields m
 	if m.Objective != nil {
 		fields["objective"] = multiFactorObjectiveValue(m.Objective)
 	}
-	if m.ExpectedOutputTokens != nil {
-		fields["expected_output_tokens"] = IntValue{V: *m.ExpectedOutputTokens}
-	}
 	if m.Estimates != nil {
 		fields["estimates"] = multiFactorEstimatesValue(m.Estimates)
 	}

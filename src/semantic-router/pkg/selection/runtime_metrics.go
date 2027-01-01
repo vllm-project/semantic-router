@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 )
 
@@ -69,7 +70,7 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 		// Do not let cheapest/first resurrect a model with no healthy replica.
 		return nil, nil, "", fmt.Errorf("%w: runtime metrics report no available candidates", ErrNoEligibleCandidates)
 	}
-	demand := requestDemand(input, s.config.ExpectedOutputTokens)
+	demand := requestDemand(input)
 	admitted, admitDiag := admitCandidates(filtered.CandidateModels, models, demand)
 	if len(admitted) == 0 {
 		return nil, nil, "", fmt.Errorf("%w: runtime metrics admit excluded every healthy candidate", ErrNoEligibleCandidates)
@@ -124,14 +125,17 @@ func disableRuntimeLoadRanking(cfg *MultiFactorConfig) {
 	cfg.Objective.Priorities = filtered
 }
 
-func requestDemand(input *SelectionContext, expected *int) runtimemetrics.Demand {
+func requestDemand(input *SelectionContext) runtimemetrics.Demand {
 	out := 0
 	if input != nil {
 		out = max(input.ExpectedOutputTokens, 0)
-	}
-	if expected != nil {
-		if out <= 0 || *expected < out {
-			out = *expected
+		if input.Forecast != nil {
+			if value, ok := input.Forecast.Value(forecast.QuantityNextOutputTokens); ok && value > 0 {
+				forecastOut := int(value)
+				if out <= 0 || forecastOut < out {
+					out = forecastOut
+				}
+			}
 		}
 	}
 	in := 0

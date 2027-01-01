@@ -28,9 +28,9 @@ const (
 	CacheReasonCacheNotReported   = "cache_not_reported"
 	CacheReasonNoCachePrice       = "no_cache_price"
 	CacheReasonCurrencyMismatch   = "currency_mismatch"
+	CacheReasonNoRemainingTurns   = "no_remaining_turns"
 
-	CacheTurnsSourcePrior   = "prior"
-	CacheTurnsSourceDefault = "default"
+	CacheTurnsSourceForecast = "forecast"
 
 	// Session decision reasons for a switch the receipts decided.
 	SessionReasonCacheSwitchPays       = "cache_switch_pays"
@@ -108,17 +108,11 @@ func EvaluateCacheSwitch(in CacheSwitchInput) CacheSwitchEconomics {
 	out.CachedPrefixTokens = warm.CachedInputTokens
 	out.CacheAgeSeconds = math.Max(in.ReceiptAge.Seconds(), 0)
 	turns := in.RemainingTurns
-	source := CacheTurnsSourceDefault
-	if in.RemainingTurnsKnown {
-		source = CacheTurnsSourcePrior
-	} else {
-		turns = float64(in.Config.DefaultRemainingTurns)
-	}
 	if turns < 1 {
 		turns = 1
 	}
 	out.RemainingTurns = turns
-	out.RemainingTurnsSource = source
+	out.RemainingTurnsSource = CacheTurnsSourceForecast
 	out.CurrentTurnCost = modelpricing.Cost(warm, current)
 	out.ProposedTurnCost = modelpricing.Cost(warm, proposed)
 	out.RewriteCost = float64(out.CachedPrefixTokens) * math.Max(writeRate-proposed.EffectiveCachedInputPer1M(), 0) / 1_000_000
@@ -177,6 +171,9 @@ func cacheSwitchUnknown(in CacheSwitchInput) string {
 	if current.Currency != proposed.Currency {
 		return CacheReasonCurrencyMismatch
 	}
+	if !in.RemainingTurnsKnown || in.RemainingTurns < 1 {
+		return CacheReasonNoRemainingTurns
+	}
 	return ""
 }
 
@@ -222,8 +219,8 @@ func (s *SessionAwareSelector) cacheSwitch(
 		Receipt:             session.CacheReceipt,
 		ReceiptAge:          session.CacheReceiptAge,
 		Rates:               session.ModelRates,
-		RemainingTurns:      continuation.RemainingTurnsEstimate,
-		RemainingTurnsKnown: continuation.RemainingTurnPriorOK,
+		RemainingTurns:      continuation.RemainingTurns,
+		RemainingTurnsKnown: continuation.RemainingTurnsKnown,
 	})
 	return &economics
 }

@@ -851,7 +851,6 @@ global:
           cache_economics:
             enabled: true                # default
             cache_ttl_seconds: 300       # default
-            default_remaining_turns: 3   # default
 ```
 
 | Number | What it is |
@@ -862,12 +861,11 @@ global:
 | rewrite cost | prefix × (proposed cache-write rate − proposed cache-read rate): the proposed model's first request writes the prefix instead of reading it. The 1-hour write rate applies when the last response wrote 1-hour entries. |
 | saving | (current turn cost − proposed turn cost) × remaining turns. |
 
-Remaining turns come from the Forecast snapshot. The category prior stores
-expected total user turns and remaining turns among sessions that already
-reached the current turn. If no accepted prior exists, cache economics uses
-`default_remaining_turns`. Remaining tool steps of the current instruction are
-a separate quantity, `remaining_steps`. The catalog of what is predicted, the
-algorithm, whether routing uses the result, and how it is used is
+Remaining turns come from the Forecast snapshot. If Forecast has no
+`remaining_turns`, cache economics leaves the switch to the heuristic scores.
+Remaining tool steps of the current instruction are a separate quantity,
+`remaining_steps`. The catalog of what is predicted, the algorithm, whether
+routing uses the result, and how it is used is
 [Unified Forecast Plane](../../proposals/unified-forecast-plane).
 
 The switch goes ahead when:
@@ -914,6 +912,7 @@ missing, the switch guard decides as before and replay records why:
 | `cache_not_reported` | The backend reported no cache reads or writes. |
 | `no_cache_price` | A model has no `pricing`, or neither `cached_input_per_1m` nor `cache_write_per_1m`. |
 | `currency_mismatch` | The two models are priced in different currencies. |
+| `no_remaining_turns` | Forecast has no remaining-turn prediction. |
 
 The economics do not apply to an honored release, a rescue switch or a hard
 lock. Under `scope: session` the session, each subagent and each side request
@@ -937,7 +936,7 @@ each priced candidate in `session_policy.candidate_traces.<model>.cache_economic
   "cache_age_seconds": 60,
   "cache_ttl_seconds": 300,
   "remaining_turns": 3,
-  "remaining_turns_source": "default",
+  "remaining_turns_source": "forecast",
   "current_turn_cost": 0.0162,
   "proposed_turn_cost": 0.01458,
   "rewrite_cost": 0.058995,

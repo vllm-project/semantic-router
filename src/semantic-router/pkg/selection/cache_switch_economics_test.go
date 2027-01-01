@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelpricing"
 )
 
@@ -46,7 +47,7 @@ func testCacheReceipt() modelpricing.Receipt {
 }
 
 func testCacheEconomicsConfig() config.CacheEconomicsConfig {
-	return config.CacheEconomicsConfig{Enabled: true, CacheTTLSeconds: 300, DefaultRemainingTurns: 3}
+	return config.CacheEconomicsConfig{Enabled: true, CacheTTLSeconds: 300}
 }
 
 func TestEvaluateCacheSwitchPricesRewriteAgainstSaving(t *testing.T) {
@@ -60,27 +61,28 @@ func TestEvaluateCacheSwitchPricesRewriteAgainstSaving(t *testing.T) {
 		decision   string
 		reason     string
 	}{
-		{"a much cheaper model repays the rewrite", "cheap", time.Minute, nil, 0, false, CacheEconomicsSwitch, CacheReasonSwitchPays},
-		{"a slightly cheaper model does not", "near", time.Minute, nil, 0, false, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
+		{"a much cheaper model repays the rewrite", "cheap", time.Minute, nil, 3, true, CacheEconomicsSwitch, CacheReasonSwitchPays},
+		{"a slightly cheaper model does not", "near", time.Minute, nil, 3, true, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
 		{"a longer remaining run repays it", "near", time.Minute, nil, 40, true, CacheEconomicsSwitch, CacheReasonSwitchPays},
-		{"a pricier model is a quality move", "pricier", time.Minute, nil, 0, false, CacheEconomicsSwitch, CacheReasonProposalNotCheaper},
-		{"a cache past its lifetime has no value", "near", 301 * time.Second, nil, 0, false, CacheEconomicsSwitch, CacheReasonCacheExpired},
-		{"one-hour writes keep the cache warm", "near", 10 * time.Minute, func(r *modelpricing.Receipt) { r.Usage.CacheWrite1hTokens = 1000 }, 0, false, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
+		{"a pricier model is a quality move", "pricier", time.Minute, nil, 3, true, CacheEconomicsSwitch, CacheReasonProposalNotCheaper},
+		{"a cache past its lifetime has no value", "near", 301 * time.Second, nil, 3, true, CacheEconomicsSwitch, CacheReasonCacheExpired},
+		{"one-hour writes keep the cache warm", "near", 10 * time.Minute, func(r *modelpricing.Receipt) { r.Usage.CacheWrite1hTokens = 1000 }, 3, true, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
 		{"nothing cached means nothing to lose", "near", time.Minute, func(r *modelpricing.Receipt) {
 			r.Usage.CachedInputTokens, r.Usage.CacheWriteTokens = 0, 0
-		}, 0, false, CacheEconomicsSwitch, CacheReasonNoWarmCache},
+		}, 3, true, CacheEconomicsSwitch, CacheReasonNoWarmCache},
 		{"a cold turn's write is not repeated on every remaining turn", "near", time.Minute, func(r *modelpricing.Receipt) {
 			r.Usage.CachedInputTokens, r.Usage.CacheWriteTokens = 0, 19000
-		}, 0, false, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
+		}, 3, true, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
 		{"a reads-only backend caches the prompt of a cold turn", "near", time.Minute, func(r *modelpricing.Receipt) {
 			r.Usage.CachedInputTokens, r.Usage.CacheWriteTokens, r.CacheReadsOnly = 0, 0, true
-		}, 0, false, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
-		{"a receipt from another model is unknown", "cheap", time.Minute, func(r *modelpricing.Receipt) { r.Model = "near" }, 0, false, CacheEconomicsFallback, CacheReasonReceiptOtherModel},
-		{"unreported cache counts are unknown", "cheap", time.Minute, func(r *modelpricing.Receipt) { r.CacheReported = false }, 0, false, CacheEconomicsFallback, CacheReasonCacheNotReported},
-		{"an unpriced model is unknown", "unpriced", time.Minute, nil, 0, false, CacheEconomicsFallback, CacheReasonNoCachePrice},
-		{"a model without cache prices is unknown", "no-cache", time.Minute, nil, 0, false, CacheEconomicsFallback, CacheReasonNoCachePrice},
-		{"an explicit zero is a cache price", "free-reads", time.Minute, nil, 0, false, CacheEconomicsSwitch, CacheReasonSwitchPays},
-		{"another currency is unknown", "euro", time.Minute, nil, 0, false, CacheEconomicsFallback, CacheReasonCurrencyMismatch},
+		}, 3, true, CacheEconomicsHold, CacheReasonSwitchDoesNotPay},
+		{"a receipt from another model is unknown", "cheap", time.Minute, func(r *modelpricing.Receipt) { r.Model = "near" }, 3, true, CacheEconomicsFallback, CacheReasonReceiptOtherModel},
+		{"unreported cache counts are unknown", "cheap", time.Minute, func(r *modelpricing.Receipt) { r.CacheReported = false }, 3, true, CacheEconomicsFallback, CacheReasonCacheNotReported},
+		{"an unpriced model is unknown", "unpriced", time.Minute, nil, 3, true, CacheEconomicsFallback, CacheReasonNoCachePrice},
+		{"a model without cache prices is unknown", "no-cache", time.Minute, nil, 3, true, CacheEconomicsFallback, CacheReasonNoCachePrice},
+		{"an explicit zero is a cache price", "free-reads", time.Minute, nil, 3, true, CacheEconomicsSwitch, CacheReasonSwitchPays},
+		{"another currency is unknown", "euro", time.Minute, nil, 3, true, CacheEconomicsFallback, CacheReasonCurrencyMismatch},
+		{"missing remaining turns is unknown", "cheap", time.Minute, nil, 0, false, CacheEconomicsFallback, CacheReasonNoRemainingTurns},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			receipt := testCacheReceipt()
@@ -104,6 +106,7 @@ func TestEvaluateCacheSwitchRecordsItsNumbers(t *testing.T) {
 	got := EvaluateCacheSwitch(CacheSwitchInput{
 		Config: testCacheEconomicsConfig(), Current: "premium", Proposed: "cheap",
 		Receipt: &receipt, ReceiptAge: time.Minute, Rates: testCacheRates(),
+		RemainingTurns: 3, RemainingTurnsKnown: true,
 	})
 	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 	// The next turn reads the 19000-token prefix the receipt left warm:
@@ -112,7 +115,7 @@ func TestEvaluateCacheSwitchRecordsItsNumbers(t *testing.T) {
 	if got.CachedPrefixTokens != 19000 || got.Currency != "USD" ||
 		!near(got.CurrentTurnCost, 0.0162) || !near(got.ProposedTurnCost, 0.0054) ||
 		!near(got.RewriteCost, 0.02185) || !near(got.Saving, 3*(0.0162-0.0054)) ||
-		got.RemainingTurns != 3 || got.RemainingTurnsSource != CacheTurnsSourceDefault ||
+		got.RemainingTurns != 3 || got.RemainingTurnsSource != CacheTurnsSourceForecast ||
 		got.CacheTTLSeconds != 300 || got.CacheAgeSeconds != 60 {
 		t.Fatalf("economics numbers = %+v", got)
 	}
@@ -141,6 +144,7 @@ func TestEvaluateCacheSwitchPricesTheNextTurnWarm(t *testing.T) {
 		return EvaluateCacheSwitch(CacheSwitchInput{
 			Config: testCacheEconomicsConfig(), Current: "premium", Proposed: "cheap",
 			Receipt: &r, ReceiptAge: time.Minute, Rates: testCacheRates(),
+			RemainingTurns: 3, RemainingTurnsKnown: true,
 		})
 	}
 	want := price(warm)
@@ -171,9 +175,13 @@ func selectWithCacheEconomics(t *testing.T, cfg *SessionAwareConfig, scores map[
 	selector.SetBaseSelector(stubSessionBase{result: &SelectionResult{
 		SelectedModel: proposed, Score: scores[proposed], Method: MethodMultiFactor, AllScores: scores,
 	}})
+	turns := 3.0
 	result, err := selector.Select(context.Background(), &SelectionContext{
 		CandidateModels: []config.ModelRef{{Model: "premium"}, {Model: proposed}},
 		AgenticSession:  session,
+		Forecast: &forecast.Snapshot{Quantities: []forecast.Quantity{{
+			Name: forecast.QuantityRemainingTurns, Value: &turns,
+		}}},
 	})
 	if err != nil {
 		t.Fatalf("Select returned error: %v", err)

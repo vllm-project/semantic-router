@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
@@ -165,10 +166,7 @@ func TestObserveEstimatesDoNotDelayTheLiveSignals(t *testing.T) {
 // request's budget, the provider-rendered budget and the model's maximum.
 func TestCandidateEstimateIsBoundedByOutputCapacity(t *testing.T) {
 	cfg := DefaultMultiFactorConfig()
-	// Requests that leave the output budget to the model need a cost
-	// forecast; it does not bound the estimate.
-	forecast := 512
-	cfg.ExpectedOutputTokens = &forecast
+	nextOutput := 512.0
 	// A key outside the preset's bands is not recorded.
 	extra := lengths(0, 0, 0, 1)
 	extra["unknown"] = .5
@@ -185,6 +183,9 @@ func TestCandidateEstimateIsBoundedByOutputCapacity(t *testing.T) {
 	result, err := selector.Select(context.Background(), &SelectionContext{
 		CandidateModels:  []config.ModelRef{effortRef("bounded", ""), effortRef("capped", ""), effortRef("free", "")},
 		CandidateDemands: map[string]CandidateDemand{"bounded": {MaxOutputTokens: &limit}},
+		Forecast: &forecast.Snapshot{Quantities: []forecast.Quantity{{
+			Name: forecast.QuantityNextOutputTokens, Value: &nextOutput,
+		}}},
 	})
 	if err != nil {
 		t.Fatal(err)

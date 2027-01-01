@@ -19,6 +19,7 @@ import (
 
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 )
 
 func buildMFSelector(cfg *MultiFactorConfig, params map[string]config.ModelParams,
@@ -628,8 +629,7 @@ func TestMultiFactor_NormalizeMinEqualsMax(t *testing.T) {
 
 func TestMultiFactorDecimalCostCeiling(t *testing.T) {
 	cfg := DefaultMultiFactorConfig()
-	output := 16
-	cfg.ExpectedOutputTokens = &output
+	output := 16.0
 	cfg.SLO.MaxCostPer1M = 0.20
 	cfg.OnNoCandidates = "fail"
 	for _, tc := range []struct {
@@ -648,7 +648,12 @@ func TestMultiFactorDecimalCostCeiling(t *testing.T) {
 				"a": {Pricing: config.ModelPricing{PromptPer1M: 0.10, CompletionPer1M: tc.completion}},
 				"b": {Pricing: config.ModelPricing{PromptPer1M: 1, CompletionPer1M: 1}},
 			}, nil, nil, nil)
-			result, err := selector.Select(t.Context(), &SelectionContext{CandidateModels: candidates("a", "b"), InputTokens: tc.input})
+			result, err := selector.Select(t.Context(), &SelectionContext{
+				CandidateModels: candidates("a", "b"), InputTokens: tc.input,
+				Forecast: &forecast.Snapshot{Quantities: []forecast.Quantity{{
+					Name: forecast.QuantityNextOutputTokens, Value: &output,
+				}}},
+			})
 			if tc.wantFail {
 				if !errors.Is(err, ErrNoEligibleCandidates) {
 					t.Fatalf("got %v, %v, want no eligible candidates", result, err)

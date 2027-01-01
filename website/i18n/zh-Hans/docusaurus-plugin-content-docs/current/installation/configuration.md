@@ -358,7 +358,8 @@ plugins:
 algorithm:
   type: multi_factor
   multi_factor:
-    expected_output_tokens: 4096
+    weights:
+      cost: 1
 plugins:
   - type: request_params
     configuration:
@@ -377,7 +378,7 @@ plugins:
 :::
 
 - **调用方的上限优先。** 调用方显式设置的上限保持原有行为，不需要渲染调用；`max_tokens_limit` 仍会限制预算。
-- **`expected_output_tokens` 是成本预测，不是上限。** `multi_factor` 与 `auto` 一起使用时需要它，其值受调用方上限或每个候选的容量约束。没有它时，其他请求沿用通常的成本计算。
+- **Forecast 的 `next_output_tokens` 用来给这次调用计价，不是生成上限。** `multi_factor` 从 Forecast 快照读取它，并受调用方上限或每个候选容量约束。没有候选估计、也没有加载行为模型时，`auto` 无法为这次调用计价。
 - **溢出。** 能放下的请求绝不会因为长度估算而被截断。如果所有兼容候选都溢出，Router 会应用一次已配置的上下文压缩，再用后端检查结果；没有压缩策略时，溢出仍是错误。
 - **Preview。** 它报告 `execution_required`，因为它没有完整的提供方请求。
 

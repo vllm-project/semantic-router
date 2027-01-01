@@ -1,18 +1,10 @@
-"""Remaining-trajectory labels and the cold-start step fallback.
+"""Remaining-trajectory labels for the unified behavior model.
 
-The live remaining-turn and remaining-step predictions come from
-ForecastEstimator. This module only labels Replay and keeps the session-history
-fallback used before a GBM head has enough rows.
+ForecastEstimator predicts remaining turns and remaining steps. This module
+only labels Replay.
 """
 
 from __future__ import annotations
-
-from statistics import median
-
-DEFAULT_REMAINING_TURNS = 3.0
-DEFAULT_REMAINING_STEPS = 5.0
-RECENT_LOOPS = 8
-LOOP_WEIGHT = 4.0
 
 
 def _text(value) -> str:
@@ -133,27 +125,3 @@ def remaining_labels_from_replay(records: list[dict] | None = None) -> list[dict
                 }
             )
     return labels
-
-
-def remaining_steps_from_history(
-    instruction_request_counts: list[float] | None = None,
-    spent: float = 0,
-    default: float = DEFAULT_REMAINING_STEPS,
-    weight: float = LOOP_WEIGHT,
-) -> float:
-    """Shrunk median remaining requests among loops that reached `spent`."""
-    spent = max(float(spent), 0.0)
-    default_remain = max(default - spent, 1.0)
-    counts = [
-        float(value)
-        for value in (instruction_request_counts or [])[-RECENT_LOOPS:]
-        if value and float(value) > 0
-    ]
-    if not counts:
-        return default_remain
-    survivors = [value - spent for value in counts if value > spent]
-    if not survivors:
-        return 1.0
-    return (default_remain * weight + median(survivors) * len(survivors)) / (
-        weight + len(survivors)
-    )

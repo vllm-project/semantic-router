@@ -53,16 +53,12 @@ func TestMemoryStorage_ConvenienceMethods(t *testing.T) {
 	m := lookuptable.NewMemoryStorage()
 	_ = m.Set(lookuptable.QualityGapKey("coding", "gpt-4", "claude-3"), lookuptable.Entry{Value: 0.15})
 	_ = m.Set(lookuptable.HandoffPenaltyKey("gpt-4", "claude-3"), lookuptable.Entry{Value: 0.07})
-	_ = m.Set(lookuptable.RemainingTurnPriorKey("support"), lookuptable.Entry{Value: 4.2})
 
 	if v, ok := m.QualityGap("coding", "gpt-4", "claude-3"); !ok || v != 0.15 {
 		t.Errorf("QualityGap = (%v, %v), want (0.15, true)", v, ok)
 	}
 	if v, ok := m.HandoffPenalty("gpt-4", "claude-3"); !ok || v != 0.07 {
 		t.Errorf("HandoffPenalty = (%v, %v), want (0.07, true)", v, ok)
-	}
-	if v, ok := m.RemainingTurnPrior("support"); !ok || v != 4.2 {
-		t.Errorf("RemainingTurnPrior = (%v, %v), want (4.2, true)", v, ok)
 	}
 }
 

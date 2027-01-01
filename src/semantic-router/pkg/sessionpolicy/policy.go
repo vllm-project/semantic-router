@@ -72,16 +72,15 @@ type Params struct {
 }
 
 // DefaultParams are the weights of DESIGN-level defaults: an instruction
-// worth $1, a $0.02 indifference band, the measured evidence ratios, and the
-// five requests an agent's later instructions took on average in recorded
-// sessions.
+// worth $1, a $0.02 indifference band, and the measured evidence ratios.
+// Remaining instruction requests come from Forecast.
 func DefaultParams() Params {
 	return Params{
 		ValueUSD: 1, MarginUSD: 0.02, SameVendorUSD: 0.02, CrossVendorUSD: 0.05,
 		LatencyUSDPerSec: 0.002, PrefillTokensPerS: 20000,
 		NegativeLR: 4.7, MinConfidence: 0.6, ToolFailureLR: [2]float64{1.6, 3.4},
 		MinDwell: 1, MaxSwitchesPerFour: 2, FlapPenaltyUSD: 0.02, CacheTTL: 5 * time.Minute,
-		RequestsPerInstr: 5, NewTokensPerRequest: 1500, OutputPerRequest: 600,
+		RequestsPerInstr: 0, NewTokensPerRequest: 1500, OutputPerRequest: 600,
 	}
 }
 
@@ -383,7 +382,7 @@ func (m *Memory) loopRequests(p Params) float64 {
 	if p.RequestsPerInstr > 0 {
 		return p.RequestsPerInstr
 	}
-	return 5
+	return 0
 }
 
 // cacheTerms are the one-time cost of writing the prompt on the candidate's

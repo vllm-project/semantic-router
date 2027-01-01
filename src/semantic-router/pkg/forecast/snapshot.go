@@ -1,7 +1,7 @@
 package forecast
 
-// Quantity is one resolved prediction, with the source that won the fallback
-// chain and whether a live policy applied it.
+// Quantity is one resolved prediction, with the source that produced it and
+// whether a live policy applied it.
 type Quantity struct {
 	Name       string   `json:"name"`
 	Horizon    string   `json:"horizon"`

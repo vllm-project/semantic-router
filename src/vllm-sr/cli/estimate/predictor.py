@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from statistics import median
 
 from cli.estimate.features import (
     encode_maps,
@@ -38,10 +37,6 @@ def bucket_id(value: float, edges: list[float]) -> int:
         if value <= edge:
             return index
     return len(edges)
-
-
-def _median(values: list[float], default: float = 0.0) -> float:
-    return float(median(values)) if values else default
 
 
 def _hist_model(log_target: bool, quantile: float | None = None):
@@ -90,21 +85,6 @@ def _predict_one(model, features: list[float]) -> float:
     return max(0.0, pred)
 
 
-def _group_median(
-    rows: list[dict], key: str, fields: tuple[str, ...]
-) -> tuple[dict, float]:
-    buckets: dict[tuple, list[float]] = {}
-    values = []
-    for row in rows:
-        if row.get(key) is None:
-            continue
-        value = float(row[key])
-        values.append(value)
-        buckets.setdefault(tuple(row.get(field) for field in fields), []).append(value)
-    table = {item: _median(group) for item, group in buckets.items()}
-    return table, _median(values)
-
-
 class ObserveEstimator:
     """Fit and serve length and time estimates. Mode stays observe."""
 
@@ -117,11 +97,6 @@ class ObserveEstimator:
         self.length_p90_model = None
         self.llm_time_model = None
         self.tool_model = None
-        self.length_table, self.length_default = {}, 0.0
-        self.time_table, self.time_default = {}, 0.0
-        self.tool_table, self.tool_default = {}, 0.0
-        self.tpot_ms = 20.0
-        self.ttft_ms = 50.0
 
     def fit(
         self, llm_rows: list[dict], tool_rows: list[dict] | None = None
@@ -135,28 +110,10 @@ class ObserveEstimator:
         self.llm_time_model = None
         self.tool_model = None
         self.tool_maps = {}
-        self.tool_table, self.tool_default = {}, 0.0
         self.maps = encode_maps(llm_rows)
         lengths = [float(row["completion_tokens"]) for row in llm_rows]
         self.length_edges = quantile_edges(lengths, N_BUCKETS)
-        self.length_table, self.length_default = _group_median(
-            llm_rows, "completion_tokens", ("harness", "model")
-        )
         timed = [row for row in llm_rows if row.get("duration_ms") is not None]
-        self.time_table, self.time_default = _group_median(
-            timed, "duration_ms", ("harness", "model")
-        )
-        tpots = []
-        ttfts = []
-        for row in timed:
-            tokens = float(row["completion_tokens"])
-            duration = float(row["duration_ms"])
-            if row.get("first_token_ms") is not None:
-                ttfts.append(float(row["first_token_ms"]))
-            if tokens > 0 and duration > 0:
-                tpots.append(duration / tokens)
-        self.ttft_ms = _median(ttfts, 50.0)
-        self.tpot_ms = _median(tpots, 20.0)
         features = [feature_row(row, self.maps) for row in llm_rows]
         try:
             if len(llm_rows) >= MIN_GBM_ROWS:
@@ -176,9 +133,6 @@ class ObserveEstimator:
             self.llm_time_model = None
         if tool_rows:
             self.tool_maps = encode_tool_maps(tool_rows)
-            self.tool_table, self.tool_default = _group_median(
-                tool_rows, "exec_ms", ("harness", "tool_name")
-            )
             try:
                 if len(tool_rows) >= MIN_GBM_ROWS:
                     self.tool_model = _fit_regressor(
@@ -195,31 +149,29 @@ class ObserveEstimator:
         if not self.fitted:
             raise RuntimeError("ObserveEstimator is not fitted")
         features = feature_row(llm_row, self.maps)
-        key = (llm_row.get("harness"), llm_row.get("model"))
-        if self.length_model is not None:
-            length = _predict_one(self.length_model, features)
-        else:
-            length = self.length_table.get(key, self.length_default)
-        if self.length_p90_model is not None:
+        length = (
+            _predict_one(self.length_model, features)
+            if self.length_model is not None
+            else None
+        )
+        p90 = None
+        if self.length_p90_model is not None and length is not None:
             p90 = max(length, _predict_one(self.length_p90_model, features))
-        else:
-            p90 = max(length, self.length_default)
-        if self.llm_time_model is not None:
-            llm_ms = _predict_one(self.llm_time_model, features)
-        elif llm_row.get("duration_ms") is None and self.time_default:
-            llm_ms = self.ttft_ms + length * self.tpot_ms
-        else:
-            llm_ms = self.time_table.get(key, self.ttft_ms + length * self.tpot_ms)
+        llm_ms = (
+            _predict_one(self.llm_time_model, features)
+            if self.llm_time_model is not None
+            else None
+        )
         tool_ms = None
-        if tool_row is not None:
-            tool_key = (tool_row.get("harness"), tool_row.get("tool_name"))
-            if self.tool_model is not None:
-                tool_ms = _predict_one(
-                    self.tool_model, tool_feature_row(tool_row, self.tool_maps)
-                )
-            else:
-                tool_ms = self.tool_table.get(tool_key, self.tool_default)
-        bucket = bucket_id(length, self.length_edges) if self.length_edges else None
+        if tool_row is not None and self.tool_model is not None:
+            tool_ms = _predict_one(
+                self.tool_model, tool_feature_row(tool_row, self.tool_maps)
+            )
+        bucket = (
+            bucket_id(length, self.length_edges)
+            if length is not None and self.length_edges
+            else None
+        )
         lo = None if bucket in (None, 0) else self.length_edges[bucket - 1]
         hi = (
             None
@@ -231,18 +183,20 @@ class ObserveEstimator:
             if tool_row is not None
             else (1.0 if llm_row.get("had_tool_call") else 0.0)
         )
-        gap = float(llm_ms) + (
-            float(tool_ms)
-            if tool_ms is not None and p_tool >= TOOL_PROB_THRESHOLD
-            else 0.0
-        )
+        gap = None
+        if llm_ms is not None:
+            gap = float(llm_ms) + (
+                float(tool_ms)
+                if tool_ms is not None and p_tool >= TOOL_PROB_THRESHOLD
+                else 0.0
+            )
         return {
             "mode": "observe",
             "source": "vllm-sr",
             "harness": llm_row.get("harness"),
             "model": llm_row.get("model"),
-            "output_length": round(length),
-            "output_length_p90": round(p90),
+            "output_length": None if length is None else round(length),
+            "output_length_p90": None if p90 is None else round(p90),
             "output_length_bucket": bucket,
             "output_length_bucket_lo": lo,
             "output_length_bucket_hi": hi,

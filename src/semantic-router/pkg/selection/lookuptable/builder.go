@@ -73,7 +73,7 @@ func NewBuilder(storage LookupTableStorage) *Builder {
 }
 
 // PopulateFromRecords scans the given replay records and derives lookup table
-// entries for all three table types.
+// entries for quality gaps and handoff penalties.
 //
 // Derivation logic:
 //
@@ -89,12 +89,6 @@ func NewBuilder(storage LookupTableStorage) *Builder {
 //     cost delta samples and aggregate using EMA (alpha = 0.2). Records that lack
 //     ActualCost on either side are skipped to avoid biasing the EMA toward zero.
 //
-//   - remaining_turn_prior: for each Category, estimate the average total user
-//     turns per session and the remaining turns among sessions that reached each
-//     turn. Sessions are grouped by session id and agent scope when those ids
-//     exist; otherwise the Decision+time-window grouping is used. Tool-loop
-//     requests do not count as extra turns.
-//
 // Config-override entries (Source == SourceConfigOverride) already present in
 // storage are not overwritten.
 func (b *Builder) PopulateFromRecords(records []store.Record) error {
@@ -107,7 +101,6 @@ func (b *Builder) PopulateFromRecords(records []store.Record) error {
 
 	b.deriveQualityGaps(records, batch, window)
 	b.deriveHandoffPenalties(records, batch, window)
-	b.deriveRemainingTurnPriors(records, batch, window)
 
 	// Respect existing config overrides: skip keys already set that way.
 	for k := range batch {
@@ -280,139 +273,6 @@ func handoffRecipeScope(recipe string) string {
 		return ""
 	}
 	return recipe
-}
-
-// deriveRemainingTurnPriors estimates user-turn length for each category.
-//
-// The category key stores the average total user turns. Turn keys store the
-// mean remaining turns among sessions that reached that turn. Tool-loop
-// requests stay inside the same turn. Short finished sessions therefore do
-// not pull down the remaining-turn forecast of a task that is already long.
-func (b *Builder) deriveRemainingTurnPriors(records []store.Record, batch map[Key]Entry, window string) {
-	sessions := groupForecastSessions(records)
-
-	categoryLengths := make(map[string][]int)
-	remainingAtTurn := make(map[string]map[int][]int)
-	for _, recs := range sessions {
-		seen := make(map[string]bool)
-		for _, r := range recs {
-			if r.Category != "" {
-				seen[config.RoutingNamespaceKey(config.RecipeName(r.Recipe), r.Category)] = true
-			}
-		}
-		turns := sessionUserTurns(recs)
-		if turns < 1 {
-			continue
-		}
-		for cat := range seen {
-			categoryLengths[cat] = append(categoryLengths[cat], turns)
-			if remainingAtTurn[cat] == nil {
-				remainingAtTurn[cat] = make(map[int][]int)
-			}
-			for turn := 0; turn < turns; turn++ {
-				remainingAtTurn[cat][turn] = append(remainingAtTurn[cat][turn], turns-(turn+1))
-			}
-		}
-	}
-
-	now := time.Now()
-	for category, lengths := range categoryLengths {
-		if len(lengths) == 0 {
-			continue
-		}
-		sum := 0
-		for _, l := range lengths {
-			sum += l
-		}
-		batch[RemainingTurnPriorKey(category)] = Entry{
-			Value:             float64(sum) / float64(len(lengths)),
-			Source:            SourceReplayDerived,
-			UpdatedAt:         now,
-			SampleCount:       len(lengths),
-			AggregationWindow: window,
-		}
-		for turn, remainings := range remainingAtTurn[category] {
-			if len(remainings) == 0 {
-				continue
-			}
-			remainSum := 0
-			for _, remain := range remainings {
-				remainSum += remain
-			}
-			batch[RemainingTurnPriorAtTurnKey(category, turn)] = Entry{
-				Value:             float64(remainSum) / float64(len(remainings)),
-				Source:            SourceReplayDerived,
-				UpdatedAt:         now,
-				SampleCount:       len(remainings),
-				AggregationWindow: window,
-			}
-		}
-	}
-}
-
-func groupForecastSessions(records []store.Record) [][]store.Record {
-	grouped := make(map[string][]store.Record)
-	var unlabeled []store.Record
-	for _, record := range records {
-		key := forecastSessionKey(record)
-		if key == "" {
-			unlabeled = append(unlabeled, record)
-			continue
-		}
-		grouped[key] = append(grouped[key], record)
-	}
-	sessions := make([][]store.Record, 0, len(grouped))
-	for _, recs := range grouped {
-		sessions = append(sessions, recs)
-	}
-	if len(unlabeled) > 0 {
-		sessions = append(sessions, groupIntoSessions(unlabeled)...)
-	}
-	return sessions
-}
-
-func forecastSessionKey(record store.Record) string {
-	if record.SessionID == "" {
-		return ""
-	}
-	scope := "main"
-	if record.Agent != nil && record.Agent.ID != "" && record.Agent.ID != record.SessionID {
-		scope = "subagent:" + record.Agent.ID
-	} else if record.ThreadID != "" && record.ThreadID != record.SessionID {
-		scope = "subagent:" + record.ThreadID
-	}
-	return record.SessionID + "|" + scope
-}
-
-func sessionUserTurns(records []store.Record) int {
-	turns := make(map[int]struct{})
-	maxTurn := 0
-	userKind := 0
-	toolKind := 0
-	for _, record := range records {
-		turns[record.TurnIndex] = struct{}{}
-		if record.TurnIndex > maxTurn {
-			maxTurn = record.TurnIndex
-		}
-		switch record.TurnKind {
-		case "tool", "tool_result", "tool_call":
-			toolKind++
-		default:
-			if record.TurnKind != "" {
-				userKind++
-			}
-		}
-	}
-	if maxTurn > 0 || len(turns) > 1 {
-		return len(turns)
-	}
-	if userKind > 0 {
-		return userKind
-	}
-	if toolKind > 0 && toolKind == len(records) {
-		return 1
-	}
-	return len(records)
 }
 
 // costDelta computes the cost difference between two records.

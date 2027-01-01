@@ -10,14 +10,13 @@ import (
 )
 
 func TestForecastFromContextKeepsTurnsAndStepsSeparate(t *testing.T) {
-	configured := 1180
 	candidate := 640
 	ctx := &RequestContext{
 		SessionID:            "sess-1",
 		VSRContextTokenCount: 2000,
 		VSRSelectedDecision: &config.Decision{
 			Algorithm: &config.AlgorithmConfig{
-				MultiFactor: &config.MultiFactorSelectionConfig{ExpectedOutputTokens: &configured},
+				MultiFactor: &config.MultiFactorSelectionConfig{},
 			},
 		},
 		VSRSelectionTrace: &selectiontrace.MultiFactorObjective{
@@ -49,16 +48,13 @@ func TestForecastFromContextKeepsTurnsAndStepsSeparate(t *testing.T) {
 	if got, _ := snap.Value(forecast.QuantityNextOutputTokens); got != 640 {
 		t.Fatalf("next_output_tokens = %v, want candidate 640", got)
 	}
-	if got, _ := snap.Value(forecast.QuantityRemainingTurns); got != 3 {
-		t.Fatalf("remaining_turns = %v, want default 3", got)
+	if _, ok := snap.Value(forecast.QuantityRemainingTurns); ok {
+		t.Fatal("remaining_turns must stay unset without a loaded behavior model")
 	}
-	if _, ok := snap.Value(forecast.QuantityRemainingSteps); !ok {
-		t.Fatal("expected remaining_steps from session history")
+	if _, ok := snap.Value(forecast.QuantityRemainingSteps); ok {
+		t.Fatal("remaining_steps must stay unset without a loaded behavior model")
 	}
 	for _, quantity := range snap.Quantities {
-		if quantity.Name == forecast.QuantityRemainingTurns && !quantity.Apply {
-			t.Fatal("remaining_turns must stay applied for cache economics")
-		}
 		if quantity.Name == forecast.QuantityRemainingTokens && quantity.Apply {
 			t.Fatal("remaining_tokens must stay observe-only")
 		}

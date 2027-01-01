@@ -44,9 +44,6 @@ type LookupTableConfig struct {
 
 	// HandoffPenalties are manual overrides for handoff_penalty entries.
 	HandoffPenalties []HandoffPenaltyOverride `yaml:"handoff_penalties,omitempty"`
-
-	// RemainingTurnPriors are manual overrides for remaining_turn_prior entries.
-	RemainingTurnPriors []RemainingTurnPriorOverride `yaml:"remaining_turn_priors,omitempty"`
 }
 
 // QualityGapOverride manually sets a quality_gap entry.
@@ -64,12 +61,6 @@ type HandoffPenaltyOverride struct {
 	Value     float64 `yaml:"value"`
 }
 
-// RemainingTurnPriorOverride manually sets a remaining_turn_prior entry.
-type RemainingTurnPriorOverride struct {
-	IntentOrDomain string  `yaml:"intent_or_domain"`
-	Value          float64 `yaml:"value"`
-}
-
 // MultiFactorSelectionConfig configures the multi_factor selector, which
 // compares quality/latency/cost/load with a weighted or ordered objective.
 type MultiFactorSelectionConfig struct {
@@ -83,9 +74,6 @@ type MultiFactorSelectionConfig struct {
 	// Estimates asks, per request, how likely each candidate is to answer
 	// correctly and how long its answer will be. Omitted, nothing is asked.
 	Estimates *MultiFactorEstimatesConfig `yaml:"estimates,omitempty"`
-
-	// ExpectedOutputTokens is a cost forecast, not a generation limit.
-	ExpectedOutputTokens *int `yaml:"expected_output_tokens,omitempty" jsonschema:"minimum=1"`
 
 	// LatencyPercentile selects which percentile (e.g. 95) is read from
 	// pkg/latency when computing the latency signal. Defaults to 95.

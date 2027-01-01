@@ -673,7 +673,7 @@ func rejectUnsupportedProtectionLearningFields(prefix string, raw map[string]int
 		if err := rejectUnknownMapFields(
 			prefix+".tuning.cache_economics",
 			nestedStringMap(tuningMap["cache_economics"]),
-			[]string{"enabled", "cache_ttl_seconds", "default_remaining_turns"},
+			[]string{"enabled", "cache_ttl_seconds"},
 		); err != nil {
 			return err
 		}

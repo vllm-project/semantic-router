@@ -429,7 +429,8 @@ To use each model's available output capacity when the caller omits a limit:
 algorithm:
   type: multi_factor
   multi_factor:
-    expected_output_tokens: 4096
+    weights:
+      cost: 1
 plugins:
   - type: request_params
     configuration:
@@ -457,9 +458,10 @@ unavailable or invalid render API fails clearly.
 
 - **Caller limits win.** An explicit caller limit keeps its behavior and needs
   no render call; `max_tokens_limit` still caps the budget.
-- **`expected_output_tokens` is a cost forecast, not a limit.** `multi_factor`
-  needs it with `auto`, bounded by the caller's limit or each candidate's
-  capacity. Without it, other requests keep their usual cost calculation.
+- **Forecast `next_output_tokens` prices the call, not a generation limit.**
+  `multi_factor` reads it from the Forecast snapshot, bounded by the caller's
+  limit or each candidate's capacity. Without a candidate estimate or a loaded
+  behavior model, `auto` cannot price the call.
 - **Overflow.** A request that fits is never truncated by a length estimate.
   If every compatible candidate overflows, the Router applies the configured
   context compression once and checks the result with the backend; without a

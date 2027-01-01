@@ -14,12 +14,8 @@ const (
 	ScopeSubagent = "subagent"
 
 	SourceFact             = "fact"
-	SourceConfigured       = "configured"
 	SourceCandidateModel   = "candidate_estimate"
 	SourceObserveEstimator = "observe_estimator"
-	SourceSessionHistory   = "session_history"
-	SourceCategoryPrior    = "category_prior"
-	SourceDefault          = "default"
 	SourceDerived          = "derived"
 	SourceBackendProgram   = "backend_program"
 
@@ -69,8 +65,8 @@ func Catalog() []Spec {
 			Name:      QuantityNextOutputTokens,
 			Horizon:   HorizonNextCall,
 			Predicts:  "Output tokens of the current model call.",
-			Algorithm: "Use the decision-model output_length bands when candidate estimates are present. Otherwise use the unified HistGBM behavior model when it is loaded. Cold start falls back to the session median of output tokens per request, then the configured expected_output_tokens cost forecast.",
-			Apply:     "when_configured_or_estimates_apply",
+			Algorithm: "Use the decision-model output_length bands when candidate estimates are present. Otherwise use the unified HistGBM behavior model.",
+			Apply:     "when_estimates_apply",
 			Use:       "Price the current call for multi_factor cost and estimated-cost ceilings. Do not treat it as max_tokens.",
 			Consumer:  ConsumerSelection,
 		},
@@ -78,7 +74,7 @@ func Catalog() []Spec {
 			Name:      QuantityNextLLMMs,
 			Horizon:   HorizonNextCall,
 			Predicts:  "Latency of the current model call, and of the following tool when one is already known.",
-			Algorithm: "Unified HistGBM behavior model on request-visible features, or harness/model medians when fewer than 30 labeled rows exist.",
+			Algorithm: "Unified HistGBM behavior model on request-visible features.",
 			Apply:     "never",
 			Use:       "Record in Replay and CLI eval. Live routing does not wait on this estimate.",
 			Consumer:  ConsumerObserve,
@@ -87,7 +83,7 @@ func Catalog() []Spec {
 			Name:      QuantityNextTool,
 			Horizon:   HorizonNextCall,
 			Predicts:  "Whether the current call will emit a tool call, and which tool is most likely.",
-			Algorithm: "If a tool call is already known, p_tool is 1. Otherwise the unified HistGBM classifier predicts the probability when at least 30 labeled rows exist. Live routing does not switch models from this quantity.",
+			Algorithm: "If a tool call is already known, p_tool is 1. Otherwise the unified HistGBM classifier predicts the probability.",
 			Apply:     "never",
 			Use:       "Record for later evaluation. Do not switch models from this quantity.",
 			Consumer:  ConsumerObserve,
@@ -96,7 +92,7 @@ func Catalog() []Spec {
 			Name:      QuantityRemainingSteps,
 			Horizon:   HorizonInstruction,
 			Predicts:  "How many model requests remain in the current instruction, including its tool loop.",
-			Algorithm: "Unified HistGBM behavior model when at least 30 remaining-step labels exist. Cold start uses the session-history remaining-step fallback.",
+			Algorithm: "Unified HistGBM behavior model on request-visible features.",
 			Apply:     "when_session_policy_apply",
 			Use:       "Session policy prices an instruction as remaining_steps times the step's token prices. Observe mode records the same number without changing the route.",
 			Consumer:  ConsumerSession,
@@ -105,7 +101,7 @@ func Catalog() []Spec {
 			Name:      QuantityRemainingTurns,
 			Horizon:   HorizonTask,
 			Predicts:  "How many user turns remain in the current task.",
-			Algorithm: "Unified HistGBM behavior model when at least 30 remaining-turn labels exist. Cold start uses the turn-conditioned Replay prior, then default_remaining_turns (3).",
+			Algorithm: "Unified HistGBM behavior model on request-visible features.",
 			Apply:     "always_for_cache_economics",
 			Use:       "Protection cache economics multiplies per-turn savings by remaining_turns and compares that with the prefix rewrite cost.",
 			Consumer:  ConsumerProtection,

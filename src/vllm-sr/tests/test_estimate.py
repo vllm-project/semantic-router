@@ -18,10 +18,7 @@ from cli.estimate.labels import (
     tool_features_from_replay_record,
 )
 from cli.estimate.predictor import ObserveEstimator
-from cli.estimate.remaining import (
-    remaining_labels_from_replay,
-    remaining_steps_from_history,
-)
+from cli.estimate.remaining import remaining_labels_from_replay
 from cli.main import main
 
 CODEX_BATCH = {
@@ -148,13 +145,13 @@ def test_replay_record_reads_nested_agent_and_selected_model():
 
 def test_refit_clears_previous_regressors():
     estimator = ObserveEstimator().fit(_llm_rows())
-    assert estimator.length_model is not None or estimator.length_table
+    assert estimator.length_model is not None
     estimator.fit(_llm_rows(4))
     assert estimator.length_model is None
     assert estimator.length_p90_model is None
     assert estimator.llm_time_model is None
     estimate = estimator.predict(_llm_rows(4)[0])
-    assert estimate["output_length"] >= 0
+    assert estimate["output_length"] is None
 
 
 DEFAULT_REPLAY = {
@@ -386,10 +383,6 @@ def test_remaining_labels_keep_turns_steps_and_subagents_separate():
     assert by_id["a3"]["remaining_turns"] == 0
     assert by_id["b1"]["scope"] == "subagent"
     assert by_id["a1"]["scope"] == "main"
-    assert remaining_steps_from_history([]) == 5
-    assert remaining_steps_from_history([9, 9, 9, 9]) == (5 * 4 + 36) / 8
-    assert remaining_steps_from_history([1, 1, 1, 40]) == (5 * 4 + 4) / 8
-    assert remaining_steps_from_history([2, 2, 8, 8], spent=3) == (2 * 4 + 5 * 2) / 6
 
 
 def test_remaining_estimator_stays_observe_and_derives_tokens():
@@ -425,13 +418,12 @@ def test_remaining_estimator_stays_observe_and_derives_tokens():
         .fit(llm, remaining_rows=labels)
         .predict(
             {**llm[0], **labels[0]},
-            instruction_request_counts=[2, 2],
             next_output_tokens=100,
         )
     )
     assert estimate["mode"] == "observe"
-    assert estimate["remaining_steps"] == remaining_steps_from_history([2, 2])
-    assert estimate["remaining_tokens"] == estimate["remaining_steps"] * 100
+    assert estimate["remaining_steps"] is None
+    assert estimate["remaining_tokens"] is None
 
 
 def test_forecast_estimator_exports_gbm_heads_that_match_python_scores():

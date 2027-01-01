@@ -31,7 +31,7 @@ POLICY_ORDER = (
     "acr-no-context-portability",
     "acr-no-decision-drift-reset",
     "acr-no-idle-boundary",
-    "acr-no-remaining-prior",
+    "acr-no-remaining-turns",
     "acr-no-frontier-cost",
     "acr-full",
 )
@@ -41,7 +41,7 @@ LABELS = {
     "acr-no-context-portability": "no provider lock",
     "acr-no-decision-drift-reset": "no drift reset",
     "acr-no-idle-boundary": "no idle boundary",
-    "acr-no-remaining-prior": "no remaining prior",
+    "acr-no-remaining-turns": "no remaining turns",
     "acr-no-frontier-cost": "no frontier cost",
     "acr-full": "full ACR",
     "single-turn": "single-turn",

@@ -2139,7 +2139,6 @@ recipes:
         algorithm:
           type: multi_factor
           multi_factor:
-            expected_output_tokens: 4096
             # Optional fleet adapter; null keeps the process-local signals.
             # See tutorials/algorithm/selection/multi-factor for vllm_router.
             runtime_metrics: null
@@ -2735,7 +2734,6 @@ global:
           cache_economics:
             enabled: true
             cache_ttl_seconds: 300 # 3600 when the receipt wrote 1-hour entries.
-            default_remaining_turns: 3 # Used when no remaining-turn prior applies.
         # A client sends this header on one request to get a fresh decision for
         # its protection key, with at least min_user_turns_between user turns
         # between honored releases.

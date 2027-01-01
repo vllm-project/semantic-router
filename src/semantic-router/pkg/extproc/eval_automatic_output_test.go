@@ -15,6 +15,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
+	"os"
+	"path/filepath"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
@@ -22,6 +25,26 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/services"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
+
+func loadConstantForecastModel(t *testing.T, tokens float64) {
+	t.Helper()
+	loadForecastHeads(t, fmt.Sprintf(`"next_output_tokens":{"baseline":%g,"missing_bin":255,"bin_thresholds":[],"trees":[[{"leaf":true,"value":0}]]}`, tokens))
+}
+
+func loadSessionForecastModel(t *testing.T) {
+	t.Helper()
+	loadForecastHeads(t, `"next_output_tokens":{"baseline":600,"missing_bin":255,"bin_thresholds":[],"trees":[[{"leaf":true,"value":0}]]},`+
+		`"remaining_steps":{"baseline":5,"missing_bin":255,"bin_thresholds":[],"trees":[[{"leaf":true,"value":0}]]},`+
+		`"remaining_turns":{"baseline":3,"missing_bin":255,"bin_thresholds":[],"trees":[[{"leaf":true,"value":0}]]}`)
+}
+
+func loadForecastHeads(t *testing.T, heads string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "forecast.json")
+	body := `{"kind":"histgbm_forecast","heads":{` + heads + `}}`
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	t.Setenv("VLLM_SR_FORECAST_MODEL", path)
+}
 
 func nativePreviewInput(t *testing.T, ctx *RequestContext) services.EvalModelSelectionInput {
 	t.Helper()
@@ -59,21 +82,21 @@ func TestNativePreviewUsesRenderedInputsAndForecastNotMaximum(t *testing.T) {
 		p.Pricing = config.ModelPricing{Currency: "USD", PromptPer1M: price, CompletionPer1M: price}
 		r.Config.ModelConfig[model] = p
 	}
-	forecast := 4096
 	ctx.VSRSelectedDecision.Algorithm = &config.AlgorithmConfig{Type: config.DecisionAlgorithmMultiFactor, MultiFactor: &config.MultiFactorSelectionConfig{
-		ExpectedOutputTokens: &forecast, Quality: &config.QualityEvidenceConfig{Index: testIntelligenceIndex},
+		Quality:   &config.QualityEvidenceConfig{Index: testIntelligenceIndex},
 		Objective: &config.MultiFactorObjectiveConfig{Strategy: config.MultiFactorObjectiveLexicographic, Priorities: []config.MultiFactorPriorityConfig{{Factor: config.MultiFactorFactorCost}}},
 	}}
+	loadConstantForecastModel(t, 4096)
 	before, err := json.Marshal(ctx.SemanticRequest)
 	require.NoError(t, err)
 	result := r.SelectModelForEval(nativePreviewInput(t, ctx))
 	require.Equal(t, services.EvalSelectionSelected, result.Status, "%+v", result)
 	require.Equal(t, first, result.SelectedModel, "provider input 100 vs 3000 must affect forecast cost")
-	forecast = 12000
+	loadConstantForecastModel(t, 12000)
 	result = r.SelectModelForEval(nativePreviewInput(t, ctx))
 	require.Equal(t, services.EvalSelectionSelected, result.Status, "%+v", result)
 	require.Equal(t, "wide", result.SelectedModel, "forecast changed, but native caps did not: cap is not the forecast")
-	ctx.VSRSelectedDecision.Algorithm.MultiFactor.ExpectedOutputTokens = nil
+	t.Setenv("VLLM_SR_FORECAST_MODEL", "")
 	result = r.SelectModelForEval(nativePreviewInput(t, ctx))
 	require.Equal(t, services.EvalSelectionUnavailable, result.Status, "missing cost forecast must not select a fallback")
 	after, err := json.Marshal(ctx.SemanticRequest)

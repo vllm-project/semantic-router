@@ -1,9 +1,8 @@
 """Unified agent and LLM behavior estimator.
 
 One HistGradientBoosting family predicts next-call length, latency, tool use,
-remaining instruction steps, and remaining user turns. Cold start falls back
-to grouped medians or the previous remaining-trajectory defaults. Main-agent
-and subagent rows stay separable through request_class and session scope.
+remaining instruction steps, and remaining user turns. Main-agent and subagent
+rows stay separable through request_class and session scope.
 """
 
 from __future__ import annotations
@@ -11,7 +10,6 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from statistics import median
 
 from cli.estimate.features import CAT_FIELDS, NUM_FIELDS, encode_maps, feature_row
 from cli.estimate.predictor import (
@@ -20,21 +18,12 @@ from cli.estimate.predictor import (
     _fit_regressor,
     _predict_one,
 )
-from cli.estimate.remaining import (
-    DEFAULT_REMAINING_STEPS,
-    DEFAULT_REMAINING_TURNS,
-    remaining_steps_from_history,
-)
 
 HEAD_NEXT_OUTPUT = "next_output_tokens"
 HEAD_NEXT_LLM_MS = "next_llm_ms"
 HEAD_NEXT_TOOL = "next_tool"
 HEAD_REMAINING_STEPS = "remaining_steps"
 HEAD_REMAINING_TURNS = "remaining_turns"
-
-
-def _median(values: list[float], default: float = 0.0) -> float:
-    return float(median(values)) if values else default
 
 
 def _join_remaining(
@@ -126,10 +115,6 @@ class ForecastEstimator(ObserveEstimator):
         self.tool_prob_model = None
         self.remaining_steps_model = None
         self.remaining_turns_model = None
-        self.remaining_steps_table: dict[str, float] = {}
-        self.remaining_turns_table: dict[str, float] = {}
-        self.remaining_steps_default = DEFAULT_REMAINING_STEPS
-        self.remaining_turns_default = DEFAULT_REMAINING_TURNS
 
     def fit(
         self,
@@ -165,12 +150,6 @@ class ForecastEstimator(ObserveEstimator):
 
         step_rows = [row for row in rows if row.get("remaining_steps") is not None]
         turn_rows = [row for row in rows if row.get("remaining_turns") is not None]
-        self.remaining_steps_table, self.remaining_steps_default = _category_table(
-            step_rows, "remaining_steps", DEFAULT_REMAINING_STEPS
-        )
-        self.remaining_turns_table, self.remaining_turns_default = _category_table(
-            turn_rows, "remaining_turns", DEFAULT_REMAINING_TURNS
-        )
         try:
             if len(step_rows) >= MIN_GBM_ROWS:
                 self.remaining_steps_model = _fit_regressor(
@@ -194,7 +173,6 @@ class ForecastEstimator(ObserveEstimator):
         self,
         row: dict,
         tool_row: dict | None = None,
-        instruction_request_counts: list[float] | None = None,
         next_output_tokens: float | None = None,
     ) -> dict:
         estimate = super().predict(row, tool_row)
@@ -207,61 +185,42 @@ class ForecastEstimator(ObserveEstimator):
             estimate["p_tool"] = float(
                 self.tool_prob_model.predict_proba([features])[0][1]
             )
-        category = str(row.get("category") or row.get("request_class") or "*")
+        remaining_steps = None
+        remaining_turns = None
         if self.remaining_steps_model is not None:
             remaining_steps = _predict_one(self.remaining_steps_model, features)
-            step_source = "observe_estimator"
-        elif instruction_request_counts:
-            remaining_steps = remaining_steps_from_history(
-                instruction_request_counts,
-                spent=float(row.get("spent_instruction_requests") or 0),
-            )
-            step_source = "session_history"
-        else:
-            remaining_steps = self.remaining_steps_table.get(
-                category, self.remaining_steps_default
-            )
-            step_source = (
-                "category_prior"
-                if category in self.remaining_steps_table
-                else "default"
-            )
         if self.remaining_turns_model is not None:
             remaining_turns = _predict_one(self.remaining_turns_model, features)
-            turn_source = "observe_estimator"
-        else:
-            remaining_turns = self.remaining_turns_table.get(
-                category, self.remaining_turns_default
-            )
-            turn_source = (
-                "category_prior"
-                if category in self.remaining_turns_table
-                else "default"
-            )
         output = next_output_tokens
         if output is None:
             output = estimate.get("output_length")
         remaining_tokens = None
-        if output is not None:
+        if remaining_steps is not None and output is not None:
             remaining_tokens = remaining_steps * float(output)
         estimate.update(
             {
                 "remaining_turns": remaining_turns,
-                "remaining_turns_source": turn_source,
+                "remaining_turns_source": (
+                    None if remaining_turns is None else "observe_estimator"
+                ),
                 "remaining_steps": remaining_steps,
-                "remaining_steps_source": step_source,
+                "remaining_steps_source": (
+                    None if remaining_steps is None else "observe_estimator"
+                ),
                 "remaining_tokens": remaining_tokens,
                 "remaining_tokens_source": (
                     None if remaining_tokens is None else "derived"
                 ),
             }
         )
-        gap = float(estimate.get("llm_ms") or 0.0)
-        if (
-            estimate.get("tool_ms") is not None
-            and float(estimate.get("p_tool") or 0) >= 0.5
-        ):
-            gap += float(estimate["tool_ms"])
+        gap = estimate.get("llm_ms")
+        if gap is not None:
+            gap = float(gap)
+            if (
+                estimate.get("tool_ms") is not None
+                and float(estimate.get("p_tool") or 0) >= 0.5
+            ):
+                gap += float(estimate["tool_ms"])
         estimate["return_gap_ms"] = gap
         return estimate
 
@@ -296,12 +255,6 @@ class ForecastEstimator(ObserveEstimator):
             "num_fields": list(NUM_FIELDS),
             "maps": self.maps or encode_maps([]),
             "heads": heads,
-            "defaults": {
-                "next_output_tokens": self.length_default,
-                "next_llm_ms": self.time_default,
-                "remaining_steps": self.remaining_steps_default,
-                "remaining_turns": self.remaining_turns_default,
-            },
         }
 
     def save_model(self, path: Path) -> None:
@@ -309,20 +262,6 @@ class ForecastEstimator(ObserveEstimator):
             json.dumps(self.export_model(), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-
-
-def _category_table(
-    rows: list[dict], key: str, default: float
-) -> tuple[dict[str, float], float]:
-    grouped: dict[str, list[float]] = {}
-    values = []
-    for row in rows:
-        category = str(row.get("category") or row.get("request_class") or "*")
-        value = float(row[key])
-        grouped.setdefault(category, []).append(value)
-        values.append(value)
-    table = {name: _median(items, default) for name, items in grouped.items()}
-    return table, _median(values, default)
 
 
 def score_exported_head(head: dict, features: list[float]) -> float:

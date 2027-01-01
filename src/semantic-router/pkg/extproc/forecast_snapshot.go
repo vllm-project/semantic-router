@@ -9,7 +9,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
@@ -51,55 +50,28 @@ func forecastFromContext(ctx *RequestContext, selectedModel string) *forecast.Sn
 		}
 		return snap
 	}
-	return forecast.Predict(forecastEvidenceFromContext(ctx, selectedModel, nil, 3, 3))
+	return forecast.Predict(forecastEvidenceFromContext(ctx, selectedModel))
 }
 
 func (r *OpenAIRouter) forecastEvidence(ctx *RequestContext, selectedModel string) forecast.Evidence {
-	minSamples := 3
-	defaultTurns := 3
-	if r != nil && r.Config != nil {
-		defaultTurns = r.Config.RouterLearning.Protection.Tuning.CacheEconomics.EffectiveConfig().DefaultRemainingTurns
-	}
-	var table lookuptable.LookupTable
-	if r != nil {
-		table = r.LookupTable
-	}
-	return forecastEvidenceFromContext(ctx, selectedModel, table, minSamples, defaultTurns)
+	return forecastEvidenceFromContext(ctx, selectedModel)
 }
 
 func forecastEvidenceFromContext(
 	ctx *RequestContext,
 	selectedModel string,
-	table lookuptable.LookupTable,
-	minSamples int,
-	defaultTurns int,
 ) forecast.Evidence {
 	in := forecast.Evidence{
-		Scope:                 forecastScope(ctx),
-		InputTokens:           ctx.VSRContextTokenCount,
-		TurnIndex:             ctx.TurnIndex,
-		DefaultRemainingTurns: defaultTurns,
-		Model:                 loadedForecastModel(),
-		ModelName:             selectedModel,
-		RequestClass:          forecastScope(ctx),
-	}
-	if ctx.VSRSelectedDecision != nil && ctx.VSRSelectedDecision.Algorithm != nil &&
-		ctx.VSRSelectedDecision.Algorithm.MultiFactor != nil {
-		in.ConfiguredOutputTokens = ctx.VSRSelectedDecision.Algorithm.MultiFactor.ExpectedOutputTokens
+		Scope:        forecastScope(ctx),
+		InputTokens:  ctx.VSRContextTokenCount,
+		TurnIndex:    ctx.TurnIndex,
+		Model:        loadedForecastModel(),
+		ModelName:    selectedModel,
+		RequestClass: forecastScope(ctx),
 	}
 	if tokens, apply := candidateOutputTokens(ctx.VSRSelectionTrace, selectedModel); tokens != nil {
 		in.CandidateOutputTokens = tokens
 		in.CandidateEstimatesApply = apply
-	}
-	if total, atTurn, totalOK, atTurnOK := remainingTurnPriors(ctx, table, minSamples); totalOK || atTurnOK {
-		if totalOK {
-			in.RemainingTurnTotal = &total
-			in.RemainingTurnTotalOK = true
-		}
-		if atTurnOK {
-			in.RemainingTurnsAtTurn = &atTurn
-			in.RemainingTurnsAtTurnOK = true
-		}
 	}
 	in.InstructionRequests, in.InstructionOutputs, in.SpentInstructionRequests = sessionInstructionHistory(ctx)
 	if ctx.routingMemory != nil {
@@ -216,40 +188,6 @@ func candidateOutputTokens(trace *selectiontrace.MultiFactorObjective, selectedM
 		return &tokens, trace.Estimates.Applied
 	}
 	return nil, false
-}
-
-func remainingTurnPriors(ctx *RequestContext, table lookuptable.LookupTable, minSamples int) (float64, float64, bool, bool) {
-	if table == nil || ctx == nil {
-		return 0, 0, false, false
-	}
-	recipe := ctx.Routing.RecipeName()
-	for _, family := range []string{ctx.VSRSelectedCategory, ctx.VSRSelectedDecisionName} {
-		if family == "" {
-			continue
-		}
-		scoped := config.RoutingNamespaceKey(recipe, family)
-		total, totalOK := acceptedRemainingTurnEntry(table, lookuptable.RemainingTurnPriorKey(scoped), minSamples)
-		atTurn, atTurnOK := acceptedRemainingTurnEntry(table, lookuptable.RemainingTurnPriorAtTurnKey(scoped, ctx.TurnIndex), minSamples)
-		if totalOK || atTurnOK {
-			return total, atTurn, totalOK, atTurnOK
-		}
-	}
-	return 0, 0, false, false
-}
-
-func acceptedRemainingTurnEntry(table lookuptable.LookupTable, key lookuptable.Key, minSamples int) (float64, bool) {
-	entry, ok := table.Get(key)
-	if !ok {
-		return 0, false
-	}
-	if entry.Source == lookuptable.SourceReplayDerived && entry.SampleCount < minSamples {
-		return 0, false
-	}
-	value := entry.Value
-	if value < 0 {
-		value = 0
-	}
-	return value, true
 }
 
 func sessionInstructionHistory(ctx *RequestContext) ([]int, []int, int) {
