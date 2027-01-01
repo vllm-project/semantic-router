@@ -136,6 +136,9 @@ func overrideRecipe(target *routerconfig.CanonicalRecipe, recipe routerconfig.Ca
 	if keys["on_refusal"] {
 		target.OnRefusal = recipe.OnRefusal
 	}
+	if keys["session_token_budget"] {
+		target.SessionTokenBudget = recipe.SessionTokenBudget
+	}
 }
 
 // mergeModelFacts states config.models' facts on the providers.models[]
