@@ -9,6 +9,11 @@ import {
 import { fetchInsightsJSON } from './insightsPageApi'
 import { SESSION_LOOKUP_WINDOW } from './insightsRunsData'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
+import {
+  authenticatedCacheGeneration,
+  guardAuthenticatedCache,
+  registerAuthenticatedCache,
+} from '../utils/authenticatedCache'
 
 const RUNS = '/api/router/api/v1/observability/replays/runs'
 /** The sessions one lookup reads: two share an id only when their callers chose the same one. */
@@ -32,20 +37,30 @@ export function lookUpSession(raw: string): Promise<RunSummary[]> {
     limit: String(LOOKUP_LIMIT),
     offset: '0',
   })
-  const lookup = fetchInsightsJSON<RunListResponse>(`${RUNS}?${query.toString()}`, 'agent runs')
+  const response = guardAuthenticatedCache(
+    fetchInsightsJSON<RunListResponse>(`${RUNS}?${query.toString()}`, 'agent runs'),
+    authenticatedCacheGeneration(),
+  )
+  const lookup = response
     .then((list) => sessionMatches(raw, list.data ?? []))
     .then((matches) => {
       // a session that has not reached Replay yet is looked up again next time
-      if (matches.length === 0) lookups.delete(raw)
+      if (matches.length === 0 && lookups.get(raw) === lookup) lookups.delete(raw)
       return matches
     })
     .catch((error: unknown) => {
-      lookups.delete(raw)
+      if (lookups.get(raw) === lookup) lookups.delete(raw)
       throw error
     })
   lookups.set(raw, lookup)
   return lookup
 }
+
+export function clearSessionLookups(): void {
+  lookups.clear()
+}
+
+registerAuthenticatedCache(clearSessionLookups)
 
 export interface SessionScope {
   /** The id the replay API matches: the session's full id, else the value as given. */

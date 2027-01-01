@@ -1,5 +1,10 @@
 import { fetchInsightsJSON } from './insightsPageApi'
 import type { RunResponse } from './insightsRunTypes'
+import {
+  authenticatedCacheGeneration,
+  guardAuthenticatedCache,
+  registerAuthenticatedCache,
+} from '../utils/authenticatedCache'
 
 /** How long one read of a run serves the views that open it again. */
 const FRESH_MS = 30_000
@@ -17,9 +22,12 @@ export function loadRun(sessionId: string, { fresh = false } = {}): Promise<RunR
   const kept = reads.get(sessionId)
   if (!fresh && kept && now - kept.at < FRESH_MS) return kept.response
   const query = new URLSearchParams({ session_id: sessionId })
-  const response = fetchInsightsJSON<RunResponse>(
-    `/api/router/api/v1/observability/replays/run?${query.toString()}`,
-    'agent run',
+  const response = guardAuthenticatedCache(
+    fetchInsightsJSON<RunResponse>(
+      `/api/router/api/v1/observability/replays/run?${query.toString()}`,
+      'agent run',
+    ),
+    authenticatedCacheGeneration(),
   )
   reads.delete(sessionId)
   reads.set(sessionId, { at: now, response })
@@ -35,7 +43,9 @@ export function prefetchRun(sessionId: string): void {
   loadRun(sessionId).catch(() => undefined)
 }
 
-/** Forgets every kept read, for tests. */
+/** Forgets every kept read after an authenticated snapshot changes. */
 export function clearRunReads(): void {
   reads.clear()
 }
+
+registerAuthenticatedCache(clearRunReads)

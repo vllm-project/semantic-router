@@ -15,7 +15,7 @@ import { appBasePath } from '../utils/basePath'
 
 const AppRouter: React.FC = () => {
   const { setupState, isLoading, error, refreshSetupState } = useSetup()
-  const { user, refreshSession } = useAuth()
+  const { user, refreshSession, accessKey } = useAuth()
   const { refreshSettings } = useReadonly()
   const {
     capabilities,
@@ -56,7 +56,7 @@ const AppRouter: React.FC = () => {
         />
 
         <Route element={<AuthGate />}>
-          <Route element={<AuthenticatedShell />}>
+          <Route element={<AuthenticatedShell key={accessKey} />}>
             {renderAuthenticatedAppRoutes({
               user,
               setupMode,

@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react'
 import {
@@ -11,11 +12,18 @@ import {
   normalizeAuthToken,
   UNAUTHORIZED_EVENT,
 } from '../utils/authFetch'
-import { fetchCurrentAuthUser, hasAuthenticatedSession, type AuthUser } from './authSession'
+import {
+  authSessionAccessKey,
+  authUserAccessSnapshot,
+  fetchCurrentAuthUser,
+  hasAuthenticatedSession,
+  type AuthUser,
+} from './authSession'
 import {
   clearDashboardObservations,
   invalidateDashboardObservations,
 } from '../utils/dashboardObservationCache'
+import { clearAuthenticatedCaches } from '../utils/authenticatedCache'
 
 interface AuthContextValue {
   token: string | null
@@ -27,6 +35,7 @@ interface AuthContextValue {
   setSession: (token: string, user?: AuthUser | null) => void
   logout: () => void
   refreshSession: () => Promise<void>
+  accessKey: string
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
@@ -55,21 +64,26 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [user, setUser] = useState<AuthUser | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [sessionError, setSessionError] = useState<string | null>(null)
+  const userAccessSnapshot = useRef(authUserAccessSnapshot(null))
+  const accessKey = authSessionAccessKey(token, user)
 
   // The server's clearAuthSessionCookie on logout is what actually ends the session.
   const clearSession = useCallback(() => {
-    clearDashboardObservations()
+    clearAuthenticatedCaches()
+    userAccessSnapshot.current = authUserAccessSnapshot(null)
     setToken(null)
     setUser(null)
     setSessionError(null)
   }, [])
 
   const setSession = useCallback((nextToken: string, nextUser?: AuthUser | null) => {
-    clearDashboardObservations()
+    clearAuthenticatedCaches()
     const validToken = normalizeAuthToken(nextToken)
+    const validUser = validToken ? (nextUser ?? null) : null
+    userAccessSnapshot.current = authUserAccessSnapshot(validUser)
     if (validToken) invalidateDashboardObservations()
     setToken(validToken)
-    setUser(validToken ? (nextUser ?? null) : null)
+    setUser(validUser)
     setSessionError(null)
   }, [])
 
@@ -85,7 +99,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setSessionError(result.message)
         return
       }
-      clearDashboardObservations()
+      const nextAccessSnapshot = authUserAccessSnapshot(result.user)
+      if (nextAccessSnapshot !== userAccessSnapshot.current) {
+        clearAuthenticatedCaches()
+      } else {
+        clearDashboardObservations()
+      }
+      userAccessSnapshot.current = nextAccessSnapshot
       invalidateDashboardObservations()
       setUser(result.user)
       setSessionError(null)
@@ -163,6 +183,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setSession,
         logout,
         refreshSession,
+        accessKey,
       }}
     >
       {children}
@@ -179,4 +200,5 @@ export const useAuth = (): AuthContextValue => {
 }
 
 /** The signed-in user, or null outside an AuthProvider, for views that only adapt to who is looking. */
-export const useAuthUser = (): AuthContextValue['user'] | null => useContext(AuthContext)?.user ?? null
+export const useAuthUser = (): AuthContextValue['user'] | null =>
+  useContext(AuthContext)?.user ?? null
