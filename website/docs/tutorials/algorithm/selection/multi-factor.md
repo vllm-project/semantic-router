@@ -1,3 +1,8 @@
+---
+title: Multi Factor
+description: multi_factor chooses one candidate from quality, latency, cost, and load.
+---
+
 # Multi Factor
 
 ## Overview
@@ -114,13 +119,16 @@ as a lower bound: the selector takes the maximum, not the sum, of the two
 overlapping observations. This retains immediate feedback for new local
 requests without counting the same requests twice. It is not an exact union of
 all clients' requests; the next fleet refresh updates the external observation.
-Models absent from a successful observation, or with no healthy regular
-replica, are excluded even when `on_no_candidates` permits a fallback. Those
-models also remain excluded from subsequent candidate adaptation. Prefill and
-decode workers are not independent regular replicas and are ignored; this
-adapter currently supports regular-worker pools only. `/workers` health does
-not expose circuit-breaker availability, engine queue length, KV occupancy or
-token throughput, so these must not be inferred from this observation.
+Models absent from a successful observation, or with neither a healthy regular
+replica nor a complete healthy prefill/decode pool, are excluded even when
+`on_no_candidates` permits a fallback. Those models also remain excluded from
+subsequent candidate adaptation. Prefill and decode workers are not
+independent regular replicas: a complete healthy pair keeps the model
+available, but does not provide a regular-replica load value. When such a
+pool participates in a selection, load ranking is disabled for that decision
+because its load is unknown. `/workers` health does not expose circuit-breaker
+availability, engine queue length, KV occupancy or token throughput, so these
+must not be inferred from this observation.
 
 Quality still comes from the configured evidence index, cost from the model's
 currency-denominated input/output prices, and TTFT/TPOT from SR's successful
@@ -373,6 +381,11 @@ multi_factor:
   latency_percentile: 95
   on_no_candidates: cheapest
 ```
+
+The cost ceiling is inclusive. At $0.10 per million input tokens and $0.40
+per million output tokens, a request with 32 input and 16 output tokens
+meets a $0.20 ceiling exactly. With 31 input tokens and the same output,
+the blended rate exceeds the ceiling even though it rounds to $0.20.
 
 SLO ceilings are enforced only when the corresponding observation is
 available. If every candidate is excluded, `on_no_candidates` chooses:

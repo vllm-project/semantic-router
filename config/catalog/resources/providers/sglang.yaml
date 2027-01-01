@@ -17,7 +17,7 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: url:https://raw.githubusercontent.com/sgl-project/sgl-docs/main/favicon.png
+  logo: package:sglang
   monogram: S
   monochrome: false
   featured: true

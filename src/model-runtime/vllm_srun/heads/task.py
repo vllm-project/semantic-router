@@ -174,6 +174,22 @@ def identical(left: Any, right: Any) -> bool:
     return bool(left == right)
 
 
+def answers_alike(
+    items: Sequence[Any],
+    alone: Callable[[list[Any]], list[Any]],
+    together: Callable[[list[Any]], list[Any]],
+) -> bool:
+    """Whether ``alone`` answers each item by itself as ``together`` does inside one mixed batch of them all."""
+    first = []
+    for item in items:
+        single = alone([item])
+        if len(single) != 1:
+            return False
+        first.append(single[0])
+    batched = together(list(items)[::-1])[::-1]
+    return len(first) == len(batched) and all(map(identical, first, batched))
+
+
 def cache_key(identity: str, head: str, layer: int, ids: Sequence[int]) -> str:
     """A content hash of everything an item's result depends on."""
     digest = hashlib.sha256(f"{identity}\0{head}\0{layer}\0".encode())

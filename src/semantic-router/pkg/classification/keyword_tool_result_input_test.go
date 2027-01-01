@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
 )
 
 const (
@@ -76,10 +77,21 @@ func TestKeywordToolResultInputMatchesToolResultsOnly(t *testing.T) {
 	if len(got.MatchedKeywordRules) != 0 {
 		t.Fatalf("history: MatchedKeywordRules = %v, want none", got.MatchedKeywordRules)
 	}
+
+	got = keywordSignalsFor(t, rules, SignalEvaluationInput{Text: "continue", RequestFacts: harnessWroteFacts(testAWSKeyText)})
+	if len(got.MatchedKeywordRules) != 0 {
+		t.Fatalf("the harness's message: MatchedKeywordRules = %v, want none", got.MatchedKeywordRules)
+	}
 }
 
-// With input.request left on, the rule reads the current turn and the tool
-// results alike.
+// harnessWroteFacts are the facts of a request whose instruction a message of
+// the agent's harness follows.
+func harnessWroteFacts(text string) RequestFacts {
+	return RequestFacts{RoutingInput: routinginput.Outcome{SkippedMessages: 1, ExcludedCurrent: []string{text}, Harness: []string{text}}}
+}
+
+// With input.request left on, the rule reads the current turn, what the
+// agent's harness wrote after it and the tool results alike.
 func TestKeywordToolResultInputBesideTheRequest(t *testing.T) {
 	rule := credentialRule("OR", testAWSKeyPattern)
 	rule.Input.Request = nil
@@ -89,6 +101,9 @@ func TestKeywordToolResultInputBesideTheRequest(t *testing.T) {
 		"in the prompt":      {Text: testAWSKeyText, ToolResultTexts: []string{"clean"}},
 		"in a tool result":   {Text: "read the file", ToolResultTexts: []string{testAWSKeyText}},
 		"without tool calls": {Text: testAWSKeyText},
+		"in a harness's own message": {
+			Text: "read the file", ToolResultTexts: []string{"clean"}, RequestFacts: harnessWroteFacts("Subagent helper: " + testAWSKeyText),
+		},
 	} {
 		got := keywordSignalsFor(t, rules, input)
 		if want := []string{"credentials"}; !reflect.DeepEqual(got.MatchedKeywordRules, want) {
@@ -131,6 +146,10 @@ func TestKeywordToolResultInputIsPerRule(t *testing.T) {
 	})
 	if len(got.MatchedKeywordRules) != 0 {
 		t.Fatalf("default rule read a tool result: MatchedKeywordRules = %v, want none", got.MatchedKeywordRules)
+	}
+	got = keywordSignalsFor(t, rules, SignalEvaluationInput{Text: "explain", RequestFacts: harnessWroteFacts("step by step")})
+	if len(got.MatchedKeywordRules) != 0 {
+		t.Fatalf("default rule read the harness's message: MatchedKeywordRules = %v, want none", got.MatchedKeywordRules)
 	}
 }
 

@@ -1,3 +1,8 @@
+---
+title: Response Cache
+description: response_cache is the route-local plugin for reusing exact or semantically compatible prior responses.
+---
+
 # Response Cache
 
 ## Overview

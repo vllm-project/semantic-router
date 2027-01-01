@@ -288,7 +288,7 @@ def test_script_covers_template_mode():
         "observe-lanes",
         "--lanes",
         '"$RL/recipe-lab" bindings',
-        "--exclude-decision",
+        "--recipes-root",
         "BASELINE_CONFIG",
         "BUNDLE_BINDINGS",
         '--bindings "$BUNDLE_BINDINGS"',

@@ -129,3 +129,12 @@ def engine_workspace_directory(model: str | None = None) -> Path:
     directory = cli_state_directory() / "engine" / name
     directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     return _create_or_harden_private_directory(directory)
+
+
+def recipe_workspace_directory(recipe: str) -> Path:
+    """Where `serve --recipe` keeps a routing recipe's config, runtime state and
+    model cache, one directory for each recipe, as Engine mode keeps a model's."""
+    name = re.sub(r"[^A-Za-z0-9._-]+", "--", recipe.strip("/"))
+    directory = cli_state_directory() / "recipes" / name
+    directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return _create_or_harden_private_directory(directory)

@@ -47,6 +47,7 @@ class ThresholdSite:
     value: float
     negated: bool
     path: tuple
+    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -58,13 +59,34 @@ class RuleThresholdCandidate:
     sites: tuple[ThresholdSite, ...]
     ref: str
     config: dict[str, Any]
+    label: str = ""
+
+    @property
+    def signal_ref(self) -> str:
+        return f"{self.signal_name}:{self.label}" if self.label else self.signal_name
 
     def summary(self) -> str:
         olds = "/".join(str(v) for v in self.old_values)
         return (
-            f"rule thresholds: signal {self.signal_name!r} {self.op} {olds} -> "
+            f"rule thresholds: signal {self.signal_ref!r} {self.op} {olds} -> "
             f"{self.new_value} ({len(self.sites)} site(s))"
         )
+
+
+def parse_signal_label(
+    signal_name: str, label: str | None = None
+) -> tuple[str, str | None]:
+    """Parse ``signal`` or ``signal:label`` together with an optional explicit label."""
+    if ":" not in signal_name:
+        return signal_name, label
+    base, embedded = signal_name.split(":", 1)
+    if not base or not embedded:
+        raise ContractError(f"invalid signal:label reference {signal_name!r}")
+    if label is not None and label != embedded:
+        raise ContractError(
+            f"conflicting signal {signal_name!r} and label {label!r}; specify one"
+        )
+    return base, embedded
 
 
 def find_threshold_sites(
@@ -139,6 +161,7 @@ def _walk(
                 value=float(value),
                 negated=negated,
                 path=(*path, "predicate"),
+                label=str(node.get("label") or ""),
             )
         )
 
@@ -146,10 +169,11 @@ def _walk(
 def group_sites(
     sites: list[ThresholdSite],
 ) -> dict[tuple[str, str, float], list[ThresholdSite]]:
-    """Group by (signal, op, value): the variables a candidate can move."""
+    """Group by (signal[:label], op, value): the variables a candidate can move."""
     groups: dict[tuple[str, str, float], list[ThresholdSite]] = {}
     for site in sites:
-        groups.setdefault((site.signal, site.op, site.value), []).append(site)
+        signal_key = f"{site.signal}:{site.label}" if site.label else site.signal
+        groups.setdefault((signal_key, site.op, site.value), []).append(site)
     return groups
 
 
@@ -173,12 +197,79 @@ def signal_range(
     )
 
 
+def select_threshold_sites(
+    base_config: dict[str, Any],
+    signal_name: str,
+    *,
+    label: str | None = None,
+    decisions: list[str] | None = None,
+    allow_partial: bool = False,
+    from_value: float | None = None,
+    op: str | None = None,
+    recipe: RecipeRef | None = None,
+) -> tuple[str, list[ThresholdSite]]:
+    """Resolve and validate the unambiguous rule sites for one signal/label."""
+    if recipe is None:
+        recipe = select_recipe(base_config)
+    signal, explicit_label = parse_signal_label(signal_name, label)
+    sites = [s for s in find_threshold_sites(base_config, recipe) if s.signal == signal]
+    if explicit_label is not None:
+        sites = [s for s in sites if s.label == explicit_label]
+    if from_value is not None:
+        sites = [s for s in sites if s.value == float(from_value)]
+    if op is not None:
+        sites = [s for s in sites if s.op == op]
+    elif sites and len({s.op for s in sites}) > 1:
+        ops = ", ".join(sorted({s.op for s in sites}))
+        raise ContractError(
+            f"signal {signal!r} has rule sites with mixed operators ({ops}); pass --op"
+        )
+    if decisions is not None:
+        covered = {s.decision for s in sites}
+        missing = [d for d in decisions if d not in covered]
+        if missing:
+            detail = ", ".join(missing)
+            if not allow_partial:
+                raise ContractError(
+                    f"no rule threshold site for signal {signal!r} in decision(s) {detail}; "
+                    "pass --allow-partial to move only the covered decisions"
+                )
+            print(
+                f"warning: no rule threshold site for signal {signal!r} in "
+                f"decision(s) {detail}; moving only the covered ones",
+                file=sys.stderr,
+            )
+        sites = [s for s in sites if s.decision in decisions]
+    if sites and len({s.label for s in sites}) > 1:
+        labels = ", ".join(
+            sorted(lbl or "<unlabeled>" for lbl in {s.label for s in sites})
+        )
+        raise ContractError(
+            f"signal {signal!r} has rule sites with mixed labels ({labels}); "
+            "pass --label or use '<signal>:<label>'"
+        )
+    if not sites:
+        if explicit_label:
+            target = f"{signal}:{explicit_label}"
+        elif explicit_label == "":
+            target = f"{signal} (unlabeled)"
+        else:
+            target = signal
+        hint = f" at value {from_value}" if from_value is not None else ""
+        raise ContractError(
+            f"no rule threshold sites for signal {target!r}{hint}; "
+            "run with --list-sites to inspect the config"
+        )
+    return signal, sites
+
+
 def propose_rule_thresholds(
     base_config: dict[str, Any],
     signal_name: str,
     *,
     values: list[float] | None = None,
     deltas: list[float] | None = None,
+    label: str | None = None,
     decisions: list[str] | None = None,
     allow_partial: bool = False,
     from_value: float | None = None,
@@ -202,48 +293,26 @@ def propose_rule_thresholds(
         raise ContractError("propose_rule_thresholds needs one of values or deltas")
     if recipe is None:
         recipe = select_recipe(base_config)
-    sites = [
-        s for s in find_threshold_sites(base_config, recipe) if s.signal == signal_name
-    ]
-    if from_value is not None:
-        sites = [s for s in sites if s.value == float(from_value)]
-    if op is not None:
-        sites = [s for s in sites if s.op == op]
-    elif sites and len({s.op for s in sites}) > 1:
-        ops = ", ".join(sorted({s.op for s in sites}))
-        raise ContractError(
-            f"signal {signal_name!r} has rule sites with mixed operators ({ops}); pass --op"
-        )
-    if decisions is not None:
-        covered = {s.decision for s in sites}
-        missing = [d for d in decisions if d not in covered]
-        if missing:
-            detail = ", ".join(missing)
-            if not allow_partial:
-                raise ContractError(
-                    f"no rule threshold site for signal {signal_name!r} in decision(s) {detail}; "
-                    "pass --allow-partial to move only the covered decisions"
-                )
-            print(
-                f"warning: no rule threshold site for signal {signal_name!r} in "
-                f"decision(s) {detail}; moving only the covered ones",
-                file=sys.stderr,
-            )
-        sites = [s for s in sites if s.decision in decisions]
-    if not sites:
-        hint = f" at value {from_value}" if from_value is not None else ""
-        raise ContractError(
-            f"no rule threshold sites for signal {signal_name!r}{hint}; "
-            "run with --list-sites to inspect the config"
-        )
+    signal, sites = select_threshold_sites(
+        base_config,
+        signal_name,
+        label=label,
+        decisions=decisions,
+        allow_partial=allow_partial,
+        from_value=from_value,
+        op=op,
+        recipe=recipe,
+    )
+    site_label = sites[0].label
+    signal_ref = f"{signal}:{site_label}" if site_label else signal
     old_values = tuple(sorted({s.value for s in sites}))
     if deltas is not None and len(old_values) > 1:
         raise ContractError(
-            f"signal {signal_name!r} rule sites hold mixed values "
+            f"signal {signal_ref!r} rule sites hold mixed values "
             f"({', '.join(str(v) for v in old_values)}); pass --values instead of --deltas"
         )
     if lo is None or hi is None:
-        range_lo, range_hi = signal_range(base_config, signal_name, recipe)
+        range_lo, range_hi = signal_range(base_config, signal, recipe)
         lo = range_lo if lo is None else lo
         hi = range_hi if hi is None else hi
     if values is not None:
@@ -264,13 +333,14 @@ def propose_rule_thresholds(
             node[site.op] = new_value
         candidates.append(
             RuleThresholdCandidate(
-                signal_name=signal_name,
+                signal_name=signal,
                 op=sites[0].op,
                 old_values=old_values,
                 new_value=new_value,
                 sites=tuple(sites),
-                ref=f"{ref_prefix}:{signal_name}={new_value}",
+                ref=f"{ref_prefix}:{signal_ref}={new_value}",
                 config=config,
+                label=site_label,
             )
         )
     return candidates
@@ -280,6 +350,7 @@ def _site_record(site: ThresholdSite, new_value: float) -> dict[str, Any]:
     return {
         "decision": site.decision,
         "signal": site.signal,
+        **({"label": site.label} if site.label else {}),
         "op": site.op,
         "from": site.value,
         "to": new_value,
@@ -295,10 +366,12 @@ def write_candidates(
     out_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for index, candidate in enumerate(candidates):
-        path = (
-            out_dir
-            / f"candidate-{index:03d}-{candidate.signal_name}-{candidate.new_value}.yaml"
+        slug = (
+            f"{candidate.signal_name}-{candidate.label}"
+            if candidate.label
+            else candidate.signal_name
         )
+        path = out_dir / f"candidate-{index:03d}-{slug}-{candidate.new_value}.yaml"
         with path.open("w", encoding="utf-8") as fh:
             yaml.safe_dump(candidate.config, fh, allow_unicode=True, sort_keys=False)
         sidecar = {

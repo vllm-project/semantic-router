@@ -150,6 +150,8 @@ describe('run labels', () => {
   it('reads durations from milliseconds to hours', () => {
     expect(formatRunDuration(420)).toBe('420ms')
     expect(formatRunDuration(4_200)).toBe('4.2s')
+    expect(formatRunDuration(119_900)).toBe('2m 0s')
+    expect(formatRunDuration(3_599_900)).toBe('1h 0m')
     expect(formatRunDuration(125_000)).toBe('2m 5s')
     expect(formatRunDuration(7_260_000)).toBe('2h 1m')
   })

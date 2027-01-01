@@ -1,9 +1,11 @@
 ---
+title: 决策
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/tutorials/decision/overview.md"
   outdated: false
+description: 决策把匹配到的信号变成一条路由：请求可以使用哪些模型、按什么顺序、搭配哪些插件。
 ---
 
 # 决策 {#decisions}
@@ -118,6 +120,18 @@ decision "billing": rules.conditions[1]: NOT requires exactly one child conditio
 | `confidence` | 层级升序、兜底最后、置信度降序、优先级降序、名称升序 |
 
 名称升序是最后的平局决胜规则，因此排序从不依赖映射或文件顺序。
+
+### 会提出哪些问题 {#what-is-asked}
+
+路由器先读取不需要模型的内容：启发式信号和调用方的角色。然后只向模型询问仍可能改变结果的问题，每个部署一次调用：
+
+- **仅凭这些内容就匹配的决策，会让排在它之后的决策都已落定。** 不会为它们提出任何问题，也不会为已被排除的决策提问。
+- **凡是可能由置信度排序的决策，全部询问：** 优先级相同的决策，以及 `strategy: confidence` 下同一层级的所有决策。
+- **选择之后才读取答案的部分也算在内，** 但只针对仍可能胜出的决策：`response_guard` 的条件、作为上下文来源的记忆、配方的 `no_reading` 策略，以及针对智能体指令的会话策略。
+
+如果请求不需要其中任何一项，就不会调用模型，例如配方最前面的决策能识别出的智能体标题请求或压缩请求。文本不超过 16 KiB 时先读取关键词规则，更长的文本则在调用模型的同时读取。
+
+`llm_decision_match_total` 只统计仍可能胜出的决策中的匹配，不包括排在已让请求落定的决策之后的决策。对于未提出的问题，Router Replay 记录中没有 `signal_values`，并在 `skipped_questions` 下将其列为 `settled`。`POST /api/v1/routing/preview` 仍会评估每个信号。
 
 ### 置信度 {#confidence}
 

@@ -301,6 +301,11 @@ export interface RoutingConfig {
   strategy?: RoutingStrategy
 }
 
+export interface EntrypointTargetConfig {
+  recipe: string
+  weight: number
+}
+
 export interface EntrypointConfig {
   client_auth?: EntrypointClientAuth
   /** Another entrypoint model used for agent approval reviews. */
@@ -312,7 +317,8 @@ export interface EntrypointConfig {
   /** Replaces providers.defaults.reasoning_effort_policy for this entrypoint. */
   reasoning_effort_policy?: 'always' | 'when_client_unset' | 'never'
   model_names: string[]
-  recipe: string
+  recipe?: string
+  targets?: EntrypointTargetConfig[]
   api?: 'chat' | 'systemone'
   /** Marks the entrypoint of the default recipe when there are several recipes. */
   default?: boolean
@@ -441,7 +447,16 @@ export interface AgentSignal {
   name: string
   description?: string
   role?: 'main' | 'subagent'
-  harness?: 'claude_code' | 'codex' | 'opencode' | 'deepseek_harness' | 'cursor' | 'openclaw' | 'antigravity'
+  harness?:
+    | 'claude_code'
+    | 'codex'
+    | 'opencode'
+    | 'deepseek_harness'
+    | 'cursor'
+    | 'openclaw'
+    | 'antigravity'
+    | 'pi'
+    | 'copilot_cli'
   types?: string[]
   request_classes?: Array<'main' | 'subagent' | 'workflow' | 'compaction' | 'auxiliary'>
 }
@@ -655,6 +670,8 @@ export interface ConfigData {
   routing?: RoutingConfig
   /** The name and description of the recipe the manager edits as routing. */
   default_recipe?: { name: string; description?: string }
+  /** The aliases whose entries state the facts the manager edits as model cards. */
+  fact_aliases?: string[]
   entrypoints?: EntrypointConfig[]
   recipes?: RecipeConfig[]
   global?: CanonicalGlobalConfig

@@ -1,3 +1,8 @@
+---
+title: "Release note: standalone mode is the default"
+description: The release in which the Router serves the OpenAI-compatible API itself, and vllm-sr serve starts no Envoy container by default.
+---
+
 # Release note: standalone mode is the default
 
 The first release that includes

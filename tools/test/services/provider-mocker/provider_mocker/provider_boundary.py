@@ -125,6 +125,15 @@ async def health() -> dict[str, str]:
 
 @router.get("/v1/models")
 async def models(request: Request) -> dict:
+    listed = request.app.state.settings.listed_models
+    if listed:
+        return {
+            "object": "list",
+            "data": [
+                {"id": model, "object": "model", "owned_by": "provider-mocker"}
+                for model in listed
+            ],
+        }
     return {
         "object": "list",
         "data": [

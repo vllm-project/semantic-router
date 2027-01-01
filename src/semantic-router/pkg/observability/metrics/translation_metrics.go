@@ -7,14 +7,16 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// TranslationLossyTotal counts translation warnings observed at the
-// response-header and streaming-body phases, partitioned by inbound/outbound protocol pair,
-// severity, and reason. Used by post-deployment dashboards to detect
-// protocol-pair regressions and to size lossiness across the fleet.
+// TranslationLossyTotal counts what a client or a provider did not get of what
+// the other sent, or got changed, observed at the response-header and
+// streaming-body phases, partitioned by inbound/outbound protocol pair,
+// severity, and reason. A plain question and its answer count nothing. Used by
+// post-deployment dashboards to detect protocol-pair regressions and to size
+// lossiness across the fleet.
 var TranslationLossyTotal = promauto.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "llm_translation_lossy_total",
-		Help: "Total translation warnings emitted by the inbound parser, partitioned by protocol pair, severity, and reason.",
+		Help: "What a client or a provider did not get of what the other sent, or got changed, partitioned by protocol pair, severity, and reason.",
 	},
 	[]string{"from", "to", "severity", "reason"},
 )

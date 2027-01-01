@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"slices"
 	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification/lexical"
@@ -83,6 +84,11 @@ func (c *KeywordClassifier) MatchAllWithHistory(currentText, historyText string)
 type KeywordMatchInput struct {
 	// CurrentText is the current user message.
 	CurrentText string
+	// HarnessTexts are the messages the agent's harness wrote after it, such
+	// as a subagent's report, which routing reads past. They are read by the
+	// input.tool_results rules that read the request, each text on its own,
+	// and by no other rule.
+	HarnessTexts []string
 	// HistoryText is the prior user messages joined with the current one. It
 	// is read by include_history rules and ignored when empty.
 	HistoryText string
@@ -142,6 +148,9 @@ func (c *KeywordClassifier) MatchAllWithSources(input KeywordMatchInput) ([]Keyw
 		switch {
 		case rule.toolResults:
 			texts := input.ToolResultTexts
+			if rule.readsRequest {
+				texts = slices.Concat(input.HarnessTexts, texts)
+			}
 			if hasText {
 				texts = append([]string{text}, texts...)
 			}

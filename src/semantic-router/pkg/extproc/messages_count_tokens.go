@@ -169,6 +169,9 @@ func (r *OpenAIRouter) forwardCountTokens(
 	if changed {
 		request.Generation++
 	}
+	// A count takes no effort (countTokensFields), so placeEffort sets none in its
+	// conversation either.
+	request.ReasoningEffort = ""
 	ctx.SemanticRequest, ctx.TargetFormat, ctx.RequestModel = request, dispatch.targetFormat, dispatch.logicalModel
 	body, err := r.encodeDispatchRequest(ctx)
 	if err == nil {

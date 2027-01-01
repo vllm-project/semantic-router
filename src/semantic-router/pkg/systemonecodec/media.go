@@ -1,9 +1,14 @@
 package systemonecodec
 
 import (
+	"cmp"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -115,9 +120,12 @@ func placeMedia(state systemoneprotocol.Value, images, videos []string, existing
 // server reads a request: a state that is an array of the placeholders of
 // image assets, then of video assets, then exactly one other item has that
 // item as its state, and the images and videos (as data URLs) in front of
-// it. The other assets stay where their placeholders are. ok is false for
-// any other state, which keeps every asset.
-func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Member) (systemoneprotocol.Value, []string, []string, []systemoneprotocol.Member, bool, error) {
+// it. The other assets, a PDF among them, stay where their placeholders are,
+// and so does an image whose placeholder that item or a question uses again,
+// which is one more use of it there (a video's is text there, see
+// leaveVideosAsText). ok is false for any other state, which keeps every
+// asset. Placeholders a model runtime would refuse are an error.
+func UnplaceMedia(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member) (systemoneprotocol.Value, []string, []string, []systemoneprotocol.Member, bool, error) {
 	items := state.Items()
 	if state.Kind() != systemoneprotocol.KindArray || len(items) < 2 {
 		return state, nil, nil, assets, false, nil
@@ -139,7 +147,7 @@ func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Memb
 		if kind == "" {
 			kind = "image"
 		}
-		if kind == "image" && len(videos) > 0 {
+		if (kind != "image" && kind != "video") || (kind == "image" && len(videos) > 0) {
 			break
 		}
 		url, err := assetDataURL(kind, asset)
@@ -156,13 +164,180 @@ func UnplaceMedia(state systemoneprotocol.Value, assets []systemoneprotocol.Memb
 	if lead == 0 || lead != len(items)-1 {
 		return state, nil, nil, assets, false, nil
 	}
+	if err := checkPlaceholders(assets); err != nil {
+		return state, nil, nil, assets, false, err
+	}
+	again := placeholdersIn(items[lead], questions, assets)
 	rest := make([]systemoneprotocol.Member, 0, len(assets))
 	for _, asset := range assets {
-		if !used[asset.Key] {
+		if !used[asset.Key] || (again[asset.Key] && textOf(mustGet(asset.Value, "type")) != "video") {
 			rest = append(rest, asset)
 		}
 	}
 	return items[lead], images, videos, rest, true, nil
+}
+
+// A model runtime refuses longer placeholders than these: one, and all of a
+// request's together (MAX_REFERENCE_BYTES and MAX_REFERENCES_BYTES in its
+// assets.py).
+const (
+	maxPlaceholderBytes  = 1024
+	maxPlaceholdersBytes = 65536
+)
+
+// checkPlaceholders refuses the placeholders a model runtime refuses.
+func checkPlaceholders(assets []systemoneprotocol.Member) error {
+	total := 0
+	for _, asset := range assets {
+		if strings.TrimSpace(asset.Key) == "" || len(asset.Key) > maxPlaceholderBytes {
+			return errors.New("assets: asset references are 1 to 1,024 bytes and not blank")
+		}
+		total += len(asset.Key)
+	}
+	if total > maxPlaceholdersBytes {
+		return fmt.Errorf("assets: asset references take %d bytes together, over 65,536", total)
+	}
+	return nil
+}
+
+// placeholdersIn are the assets' placeholders used in the strings of a state
+// and its questions.
+func placeholdersIn(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member) map[string]bool {
+	placeholders := newPlaceholders(placeholdersOf(assets))
+	used := map[string]bool{}
+	writeStrings(state, questions, func(text string) string {
+		return placeholders.replace(text, func(name string) string {
+			used[name] = true
+			return name
+		})
+	})
+	return used
+}
+
+func placeholdersOf(assets []systemoneprotocol.Member) []string {
+	names := make([]string, len(assets))
+	for index, asset := range assets {
+		names[index] = asset.Key
+	}
+	return names
+}
+
+// placeholders are found in a text as a model runtime finds them: from left to
+// right, the longest one at each position. A request may have thousands, so
+// they are not all tried there: the longest one a text starts with is the last
+// one not after the text in order, or one that this one starts with, since all
+// between it and the text start with it too.
+type placeholders struct {
+	names  []string   // in order
+	starts [][]string // the names each one starts with, from the shortest to itself
+}
+
+func newPlaceholders(names []string) placeholders {
+	p := placeholders{names: slices.Sorted(slices.Values(names))}
+	for index, name := range p.names {
+		p.starts = append(p.starts, append(slices.Clip(p.startsOf(name, index)), name))
+	}
+	return p
+}
+
+// startsOf are the names text starts with, from the shortest, when after is
+// the number of names not after it.
+func (p placeholders) startsOf(text string, after int) []string {
+	if after == 0 {
+		return nil
+	}
+	starts := p.starts[after-1]
+	return starts[:sort.Search(len(starts), func(index int) bool { return !strings.HasPrefix(text, starts[index]) })]
+}
+
+// replace is text with each placeholder in it as write returns it.
+func (p placeholders) replace(text string, write func(string) string) string {
+	var written strings.Builder
+	done := 0
+	for at := 0; at < len(text); {
+		rest := text[at:]
+		starts := p.startsOf(rest, sort.Search(len(p.names), func(index int) bool { return p.names[index] > rest }))
+		if len(starts) == 0 {
+			at++
+			continue
+		}
+		name := starts[len(starts)-1]
+		written.WriteString(text[done:at])
+		written.WriteString(write(name))
+		at += len(name)
+		done = at
+	}
+	written.WriteString(text[done:])
+	return written.String()
+}
+
+// bracketed finds what is written in the brackets of a placeholder of ours.
+var bracketed = regexp.MustCompile("⟦[^⟦⟧]*⟧")
+
+// leaveVideosAsText is the state, questions and assets of a request that uses
+// the placeholders of videos, placed in front of it, as plain text. An asset's
+// placeholder inside one of them (<photo> in <photo>-clip) would be read there
+// as the asset, so the assets' placeholders are then written in brackets,
+// which nothing else in the request is, wherever they are used.
+func leaveVideosAsText(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, assets []systemoneprotocol.Member, videos []systemoneprotocol.Value) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion, []systemoneprotocol.Member) {
+	if len(assets) == 0 || len(videos) == 0 {
+		return state, questions, assets
+	}
+	names := placeholdersOf(assets)
+	every := slices.Clone(names)
+	for _, video := range videos {
+		every = append(every, textOf(video))
+	}
+	taken := map[string]bool{}
+	writeStrings(state, questions, func(text string) string {
+		for _, name := range bracketed.FindAllString(text, -1) {
+			taken[name] = true
+		}
+		return text
+	})
+	apart := make(map[string]string, len(names))
+	count := 1
+	for _, placeholder := range names {
+		runes := []rune(strings.NewReplacer("⟦", "", "⟧", "").Replace(placeholder))
+		plain := string(runes[:min(len(runes), 64)])
+		name := "⟦" + plain + "⟧"
+		for taken[name] {
+			count++
+			name = "⟦" + plain + " " + strconv.Itoa(count) + "⟧"
+		}
+		taken[name] = true
+		apart[placeholder] = name
+	}
+	written := func(names []string) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion) {
+		placeholders := newPlaceholders(names)
+		return writeStrings(state, questions, func(text string) string {
+			return placeholders.replace(text, func(name string) string { return cmp.Or(apart[name], name) })
+		})
+	}
+	newState, newQuestions := written(every)
+	readState, readQuestions := written(names)
+	if newState.Equal(readState) && slices.EqualFunc(newQuestions, readQuestions, func(a, b systemoneprotocol.NamedQuestion) bool {
+		return a.Question.Instructions.Equal(b.Question.Instructions) && a.Question.Criteria.Equal(b.Question.Criteria)
+	}) {
+		return state, questions, assets
+	}
+	renamed := slices.Clone(assets)
+	for index, asset := range renamed {
+		renamed[index].Key = cmp.Or(apart[asset.Key], asset.Key)
+	}
+	return newState, newQuestions, renamed
+}
+
+// writeStrings is the state and the questions with each string an asset can be
+// used in as write returns it.
+func writeStrings(state systemoneprotocol.Value, questions []systemoneprotocol.NamedQuestion, write func(string) string) (systemoneprotocol.Value, []systemoneprotocol.NamedQuestion) {
+	written := slices.Clone(questions)
+	for index := range written {
+		question := &written[index].Question
+		question.Instructions = question.Instructions.MapStrings(write)
+		question.Criteria = question.Criteria.MapStrings(write)
+	}
+	return state.MapStrings(write), written
 }
 
 // imageAsset is a base64 image data URL as a standard image asset; its format
@@ -224,7 +399,7 @@ func DecodesVideo(url string) bool {
 }
 
 // assetDataURL is an image or video asset as the data URL vllm-sr/4.0 and the
-// internal form carry.
+// internal form carry. An asset without a format has the one its bytes give.
 func assetDataURL(kind string, asset systemoneprotocol.Value) (string, error) {
 	data := textOf(mustGet(asset, "data_base64"))
 	if data == "" {
@@ -232,22 +407,27 @@ func assetDataURL(kind string, asset systemoneprotocol.Value) (string, error) {
 	}
 	format := strings.ToLower(textOf(mustGet(asset, "format")))
 	if kind == "video" {
+		if format == "" {
+			format = sniffVideo(data)
+		}
 		for _, known := range videoFormats {
 			if known.format == format {
 				return "data:" + known.mime + ";base64," + data, nil
 			}
 		}
-		return "", fmt.Errorf("a video asset needs its format: mp4, webm, mov, mkv or ts")
+		return "", fmt.Errorf("a video asset's format is mp4, webm, mov, mkv or ts")
 	}
 	switch format {
 	case "png":
 		return "data:image/png;base64," + data, nil
 	case "jpg", "jpeg":
 		return "data:image/jpeg;base64," + data, nil
+	case "webp":
+		return "data:image/webp;base64," + data, nil
 	case "":
 		return "data:" + sniffImage(data) + ";base64," + data, nil
 	}
-	return "", fmt.Errorf("an image asset's format is png, jpg or jpeg")
+	return "", fmt.Errorf("an image asset's format is png, jpg, jpeg or webp")
 }
 
 // sniffImage is the MIME type the leading bytes of a base64 image give.
@@ -266,6 +446,37 @@ func sniffImage(data string) string {
 		return "image/webp"
 	}
 	return "image/png"
+}
+
+// quickTimeAtoms are the atoms a QuickTime file without an ftyp atom starts with.
+var quickTimeAtoms = map[string]bool{"moov": true, "mdat": true, "wide": true, "free": true, "skip": true, "pnot": true}
+
+// sniffVideo is the format the leading bytes of a base64 video give, or ""
+// for bytes no videoFormats container starts with. An MPEG transport stream
+// is known by the sync byte that starts each 188-byte packet.
+func sniffVideo(data string) string {
+	head := data
+	if len(head) > 256 {
+		head = head[:256]
+	}
+	raw, _ := base64.StdEncoding.DecodeString(head[:len(head)/4*4])
+	switch {
+	case len(raw) >= 12 && string(raw[4:8]) == "ftyp":
+		if string(raw[8:12]) == "qt  " {
+			return "mov"
+		}
+		return "mp4"
+	case len(raw) >= 8 && quickTimeAtoms[string(raw[4:8])]:
+		return "mov"
+	case len(raw) >= 4 && string(raw[:4]) == "\x1a\x45\xdf\xa3":
+		if strings.Contains(string(raw), "webm") {
+			return "webm"
+		}
+		return "mkv"
+	case len(raw) > 188 && raw[0] == 0x47 && raw[188] == 0x47:
+		return "ts"
+	}
+	return ""
 }
 
 func splitDataURL(url string) (string, string, error) {

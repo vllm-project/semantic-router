@@ -1,4 +1,5 @@
 import type { BadgeProps, StatusTone } from '../ui'
+import { formatMinutesSeconds } from '../utils/dateTime'
 import { formatInsightsCost, isInsightsNoCurrency } from '../utils/insightsCost'
 
 import { displaySessionId, sessionParam } from './insightsAgentIdentity'
@@ -213,8 +214,8 @@ export function formatRunDuration(ms: number): string {
   if (ms < 1_000) return `${Math.round(ms)}ms`
   const seconds = ms / 1_000
   if (seconds < 60) return `${seconds.toFixed(1)}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${Math.round(seconds % 60)}s`
+  const minutes = Math.floor(Math.round(seconds) / 60)
+  if (minutes < 60) return formatMinutesSeconds(seconds)
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 

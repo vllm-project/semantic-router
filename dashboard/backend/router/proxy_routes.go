@@ -171,7 +171,11 @@ func serveRouterAPIProxy(
 		http.NotFound(w, r)
 		return
 	}
-	if r.URL.Path == playgroundChatPath && envoyProxy != nil {
+	if r.URL.Path == playgroundChatPath {
+		if envoyProxy == nil {
+			writePlaygroundEndpointMissing(w, r)
+			return
+		}
 		servePlaygroundChat(w, r, cfg, envoyProxy)
 		return
 	}
@@ -212,6 +216,18 @@ const classifierInventoryGatewayPath = routercontract.GatewayPrefix + "/api/v1/i
 func isReadonlyRouterMutation(r *http.Request) bool {
 	policy, ok := routercontract.LookupManagement(r.Method, r.URL.Path)
 	return ok && policy.Mutation
+}
+
+// writePlaygroundEndpointMissing answers a Playground chat when the Dashboard
+// has no inference endpoint: chat goes to TARGET_ENVOY_URL, the Router's own
+// listener in standalone mode or Envoy's in extproc mode, never to the Router
+// management API.
+func writePlaygroundEndpointMissing(w http.ResponseWriter, r *http.Request) {
+	if middleware.HandleCORSPreflight(w, r) {
+		return
+	}
+	http.Error(w, "The Playground has no inference endpoint: set TARGET_ENVOY_URL to the Router's listener (standalone) or to Envoy's (extproc)",
+		http.StatusServiceUnavailable)
 }
 
 func writeDisallowedRouterManagementResponse(w http.ResponseWriter, r *http.Request) {

@@ -58,8 +58,8 @@ func TestTheMainAgentsMessagesAreASubagentsInstructions(t *testing.T) {
 			body := mustToolLoopJSON(t, map[string]any{"model": "vllm-sr/auto", "max_tokens": 64, "messages": messages})
 			request, _, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.AnthropicMessagesV1, body)
 			require.NoError(t, err)
-			require.Equal(t, tc.main, requestTurnKind(request.Messages, false), "in the main conversation")
-			require.Equal(t, tc.subagent, requestTurnKind(request.Messages, true), "in a subagent's conversation")
+			require.Equal(t, tc.main, requestTurnKind(request.Messages, turnAuthors{}), "in the main conversation")
+			require.Equal(t, tc.subagent, requestTurnKind(request.Messages, turnAuthors{subagent: true}), "in a subagent's conversation")
 		})
 	}
 }
@@ -140,7 +140,7 @@ func requireRoutedOn(t *testing.T, call servedCall, model, effort, move, kind st
 	require.Equal(t, kind, call.record.TurnKind)
 }
 
-// Served through the gateway's path, as AutoMix runs protection: a
+// Served through the gateway's path with tool turns held per conversation: a
 // subagent's task prompt and the main agent's later message to it are
 // decided as its instructions, each from the subagent's own words, and its
 // tool turns hold its own decision. The subagent routes in a session of its

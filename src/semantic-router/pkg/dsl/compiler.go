@@ -37,6 +37,7 @@ func CompileAST(prog *Program) (*config.RouterConfig, []error) {
 	}
 	c.config.Strategy = config.RoutingStrategy(prog.Strategy)
 	c.config.ModelBindings = cloneModelBindings(prog.ModelBindings)
+	c.config.SessionNamespace = config.RecipeName(prog.SessionNamespace)
 	c.config.CandidateRequirements = prog.CandidateRequirements.Clone()
 	c.config.Plugins = append([]config.DecisionPlugin(nil), prog.RecipePlugins...)
 	c.compile()
