@@ -40,7 +40,20 @@ jobs:
         with:
           go-version: "1.25"
           cache-dependency-path: '**/go.sum'
-      - uses: actions/cache@v4
+      - name: Cache test models
+        if: github.event_name != 'schedule'
+        uses: actions/cache@v4
+        with:
+          path: models/
+          key: ${{ runner.os }}-${{ fromJSON(inputs.batch).platform_id }}-models-${{ fromJSON(inputs.batch).id }}-${{ hashFiles('src/model-runtime/vllm_srun/registry/**', 'tools/ci/prepare_model_test_assets.py', 'tools/ci/run_model_tests.py') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ fromJSON(inputs.batch).platform_id }}-models-${{ fromJSON(inputs.batch).id }}-
+            ${{ runner.os }}-${{ fromJSON(inputs.batch).platform_id }}-models-
+      # A scheduled Nightly run never found its own cache (#9955), so it only
+      # restores one and never uploads the multi-GB archive.
+      - name: Restore test models
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v4
         with:
           path: models/
           key: ${{ runner.os }}-${{ fromJSON(inputs.batch).platform_id }}-models-${{ fromJSON(inputs.batch).id }}-${{ hashFiles('src/model-runtime/vllm_srun/registry/**', 'tools/ci/prepare_model_test_assets.py', 'tools/ci/run_model_tests.py') }}

@@ -186392,7 +186392,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic Fable model for demanding reasoning and long-horizon agentic work.",
       "display_name": "Claude Fable 5.2",
@@ -186443,7 +186444,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic Sonnet model combining speed and intelligence for coding, agents, and enterprise work.",
       "display_name": "Claude Sonnet 5.5",
@@ -186494,7 +186496,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic Opus model for long-running agentic coding and knowledge work.",
       "display_name": "Claude Opus 5.5",
@@ -186545,7 +186548,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic Haiku model for high-volume, latency-sensitive work such as classification, routing, extraction, and subagent tasks.",
       "display_name": "Claude Haiku 5.5",
@@ -186596,7 +186600,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic high-capability model with extended context and output limits.",
       "display_name": "Claude Fable 5.1",
@@ -186647,7 +186652,8 @@ const builtInCatalogJSON = `{
         "reasoning",
         "tools",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Anthropic frontier model for high-complexity reasoning, software, and agents.",
       "display_name": "Claude Opus 5",
@@ -191386,12 +191392,14 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
         "structured_output",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Multimodal reasoning model for complex software, computer-use, and document tasks.",
       "display_name": "GPT-6.2 Astra",
@@ -191439,12 +191447,14 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
         "structured_output",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "General-purpose model for coding and tool-using agents.",
       "display_name": "GPT-6.2 Sol",
@@ -191492,12 +191502,14 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
         "structured_output",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "Efficient model for visual reasoning, computer use, and writing.",
       "display_name": "GPT-6.1 Terra",
@@ -191545,12 +191557,14 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
         "structured_output",
         "vision",
-        "long_context"
+        "long_context",
+        "mid_conversation_effort"
       ],
       "description": "OpenAI flagship model for complex reasoning, coding, computer use, research, and document creation.",
       "display_name": "GPT-6 Astra",
@@ -191598,6 +191612,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -191650,6 +191665,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -191702,6 +191718,7 @@ const builtInCatalogJSON = `{
     },
     {
       "capabilities": [
+        "additional_tools",
         "chat",
         "reasoning",
         "tools",
@@ -195115,7 +195132,7 @@ const builtInCatalogJSON = `{
         "hr"
       ],
       "verification": {
-        "asset_sha256": "sha256:11ae4e2a1222799f85fe27f69870df70982c1c89bfa808497aa6e12b5425eccb",
+        "asset_sha256": "sha256:4dbfea233d2f9bb6fe53c11f120d3665354882d0e7ab34fef7420c267c544ea1",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -195299,7 +195316,7 @@ const builtInCatalogJSON = `{
         "rtl"
       ],
       "verification": {
-        "asset_sha256": "sha256:c47608e0bd8f50049d6452e4adfc8f40cc4fc375bc3f0345913c813b1a4bffb4",
+        "asset_sha256": "sha256:c348f8be4bfc35e1044a79324abd9390c28e9f7e54402b0ac90cb1000146a29b",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -195471,7 +195488,7 @@ const builtInCatalogJSON = `{
         "operations"
       ],
       "verification": {
-        "asset_sha256": "sha256:70f0e95ff8bb13384abc38aaf5eaa436e22132f2908c7d6b10c9f9933237130c",
+        "asset_sha256": "sha256:d942de6956b9cda9ddc516b0a09512bd26f0926a61fadeb84472cfecb53132f1",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -195655,7 +195672,7 @@ const builtInCatalogJSON = `{
         "spreadsheets"
       ],
       "verification": {
-        "asset_sha256": "sha256:282812666c4f08339a836f56504f08fb8a07fbd2d47ee5b214f2705349f83edc",
+        "asset_sha256": "sha256:cc3fb9c2a3fc02ec3e1fffd47da73a7dde36caea9f87cac707deb5f121ace592",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -195689,7 +195706,7 @@ const builtInCatalogJSON = `{
           "text"
         ]
       },
-      "policy_version": "1.0.0",
+      "policy_version": "1.0.1",
       "presentation": {
         "logo": "package:vllm",
         "monochrome": false,
@@ -195840,7 +195857,7 @@ const builtInCatalogJSON = `{
         "sovereign"
       ],
       "verification": {
-        "asset_sha256": "sha256:25f470c52f5fd355cd11cc37fdcb801dd3ee75c2c0538d700b6dcd950e7bb038",
+        "asset_sha256": "sha256:738adfb83090654ce9f909d90ba2f5f0e9f3dfd1c289d02ec3641de98c1834dc",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -196024,7 +196041,7 @@ const builtInCatalogJSON = `{
         "experiments"
       ],
       "verification": {
-        "asset_sha256": "sha256:bb68266972f32f1291c56914d898b5ed8a82b99c7b964fe39a4238a0ff84599c",
+        "asset_sha256": "sha256:044e1cc1ad42984cc09044e1dbcb4364a695badf9c8488fcb190f6bd9e90d3dd",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -196184,7 +196201,7 @@ const builtInCatalogJSON = `{
         "marketing"
       ],
       "verification": {
-        "asset_sha256": "sha256:5e0cc02a679fd90158c968899aa0b88f7373d053b8dc06599e78f698f99ff1b3",
+        "asset_sha256": "sha256:b525506fad7cfe43c27b147817763679611f6740b12a7150ad9e18caf84b1562",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -196368,7 +196385,7 @@ const builtInCatalogJSON = `{
         "debugging"
       ],
       "verification": {
-        "asset_sha256": "sha256:26b39abf4ebfe916149ee329b8c28530eae8a1c7da80f71ae82173ebc0e0ac2c",
+        "asset_sha256": "sha256:8960fd4bcf10703787a8e08511b16202efd996b9be5b4ae1af6b61477127db7a",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -196539,7 +196556,7 @@ const builtInCatalogJSON = `{
         "customer-engineering"
       ],
       "verification": {
-        "asset_sha256": "sha256:f62dc0c59856e9774251fc9134f8af8f0f5d98430d556fc205ff45a9fa20ca2a",
+        "asset_sha256": "sha256:3ef9dcfe34104e7a8e500cb24d737a325ba8401b5ba97659787f163d4ec6c5ca",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -196813,6 +196830,12 @@ const builtInCatalogJSON = `{
         "prefix": "",
         "strategy": "api_key_header"
       },
+      "capabilities": [
+        "deferred_tools",
+        "mid_conversation_changes",
+        "mid_conversation_effort",
+        "thinking_block_binding"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",
@@ -197182,12 +197205,14 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1",
         "openai/responses@1"
       ],
+      "reasoning_history": "refused",
       "reasoning_transport": "top_level_effort",
       "support_tier": "native",
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/responses@1#create"
-      ]
+      ],
+      "system_messages": "anywhere"
     },
     {
       "auth": {
@@ -197790,6 +197815,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "refused",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
@@ -198077,6 +198103,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "cache_directives"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "unverified"
@@ -198314,6 +198343,7 @@ const builtInCatalogJSON = `{
         "openai/chat-completions@1",
         "openai/responses@1"
       ],
+      "reasoning_history": "required",
       "reasoning_transport": "deepseek_thinking",
       "support_tier": "compatible",
       "supported_operations": [
@@ -198535,6 +198565,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "thought_signatures"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",
@@ -198715,6 +198748,10 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "system_messages": "first",
+      "unsupported_capabilities": [
+        "prompt_cache_key"
       ]
     },
     {
@@ -198800,10 +198837,14 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "refused",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "prompt_cache_key"
       ]
     },
     {
@@ -199347,6 +199388,18 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "cache_isolation",
+        "chat_template_kwargs",
+        "developer_role",
+        "end_user_id",
+        "participant_names",
+        "prompt_cache_retention",
+        "request_storage",
+        "sampling_logit_bias",
+        "sampling_min_p",
+        "text_verbosity"
       ]
     },
     {
@@ -199435,6 +199488,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "required",
       "support_tier": "compatible",
       "supported_operations": [
         "openai/chat-completions@1#create",
@@ -199548,6 +199602,9 @@ const builtInCatalogJSON = `{
       "supported_operations": [
         "openai/chat-completions@1#create",
         "openai/chat-completions@1#list_models"
+      ],
+      "unsupported_capabilities": [
+        "prompt_cache_key"
       ]
     },
     {
@@ -199650,6 +199707,10 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "additional_tools",
+        "mid_conversation_effort"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",
@@ -200125,6 +200186,7 @@ const builtInCatalogJSON = `{
         "openai/responses@1",
         "openai/images@1"
       ],
+      "reasoning_history": "refused",
       "reasoning_transport": "top_level_effort",
       "support_tier": "native",
       "supported_operations": [
@@ -200134,7 +200196,8 @@ const builtInCatalogJSON = `{
         "openai/responses@1#list_models",
         "openai/images@1#create",
         "openai/images@1#list_models"
-      ]
+      ],
+      "system_messages": "anywhere"
     },
     {
       "auth": {
@@ -200142,6 +200205,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "cache_directives"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",
@@ -201063,6 +201129,7 @@ const builtInCatalogJSON = `{
       "protocols": [
         "openai/chat-completions@1"
       ],
+      "reasoning_history": "required",
       "reasoning_transport": "top_level_effort",
       "support_tier": "compatible",
       "supported_operations": [
@@ -201793,6 +201860,9 @@ const builtInCatalogJSON = `{
         "prefix": "Bearer",
         "strategy": "bearer"
       },
+      "capabilities": [
+        "thought_signatures"
+      ],
       "category": "model_api",
       "conformance": {
         "status": "fixture_verified",

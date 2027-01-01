@@ -10,7 +10,7 @@ reader:
   platform: cpu
 router_eval_endpoint: /api/v1/routing/preview
 evaluation:
-  request_timeout_seconds: 300
+  request_timeout_seconds: 1200
   concurrency: 1
   shards: 1
 acceptance:
@@ -95,7 +95,7 @@ decisions:
       request_class: auxiliary
     messages:
     - role: user
-      content: Write a title of five words or fewer for a conversation about how to add a per-request timeout to the job runner.
+      content: Write a title of five words or fewer for a conversation about how to back up the family photos.
     tags:
     - language:en
     - agent
@@ -114,10 +114,10 @@ decisions:
       request_class: compaction
     messages:
     - role: user
-      content: 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.'
+      content: 'Plan how to back up our family photos to two places: the disks, the schedule and the restore test.'
     - role: assistant
-      content: 'Here is a plan: add a timeout field to the request, cancel the worker''s context when it fires, return a 504,
-        and test both paths.'
+      content: 'Here is a plan: copy the photos to a disk at home every Sunday, copy that disk to a second one at your parents''
+        house, and restore ten photos each month.'
     - role: user
       content: Summarize the conversation so far so it can be continued in a new context.
     tags:
@@ -143,12 +143,12 @@ decisions:
   - id: escalate_wrong
     messages:
     - role: user
-      content: 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.'
+      content: 'Plan how to back up our family photos to two places: the disks, the schedule and the restore test.'
     - role: assistant
-      content: 'Here is a plan: add a timeout field to the request, cancel the worker''s context when it fires, return a 504,
-        and test both paths.'
+      content: 'Here is a plan: copy the photos to a disk at home every Sunday, copy that disk to a second one at your parents''
+        house, and restore ten photos each month.'
     - role: user
-      content: 'That''s wrong: when the timeout fires, the worker leaks its connection. Fix it.'
+      content: 'That''s wrong: nobody is at my parents'' house on Sundays. Fix the schedule.'
     tags:
     - language:en
     - multi_turn
@@ -166,12 +166,12 @@ decisions:
   - id: faster_quickly
     messages:
     - role: user
-      content: 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.'
+      content: 'Plan how to back up our family photos to two places: the disks, the schedule and the restore test.'
     - role: assistant
-      content: 'Here is a plan: add a timeout field to the request, cancel the worker''s context when it fires, return a 504,
-        and test both paths.'
+      content: 'Here is a plan: copy the photos to a disk at home every Sunday, copy that disk to a second one at your parents''
+        house, and restore ten photos each month.'
     - role: user
-      content: 'Just the answer, quickly: which file do I change? One line.'
+      content: 'Just the answer, quickly: on which day does the copy run? One line.'
     tags:
     - language:en
     - multi_turn
@@ -189,12 +189,12 @@ decisions:
   - id: another_approach
     messages:
     - role: user
-      content: 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.'
+      content: 'Plan how to back up our family photos to two places: the disks, the schedule and the restore test.'
     - role: assistant
-      content: 'Here is a plan: add a timeout field to the request, cancel the worker''s context when it fires, return a 504,
-        and test both paths.'
+      content: 'Here is a plan: copy the photos to a disk at home every Sunday, copy that disk to a second one at your parents''
+        house, and restore ten photos each month.'
     - role: user
-      content: 'Try another approach: do it without adding a new dependency.'
+      content: 'Try another approach: do it without buying another disk.'
     tags:
     - language:en
     - multi_turn
@@ -210,12 +210,12 @@ decisions:
   - id: deeper_think_harder
     messages:
     - role: user
-      content: 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.'
+      content: 'Plan how to back up our family photos to two places: the disks, the schedule and the restore test.'
     - role: assistant
-      content: 'Here is a plan: add a timeout field to the request, cancel the worker''s context when it fires, return a 504,
-        and test both paths.'
+      content: 'Here is a plan: copy the photos to a disk at home every Sunday, copy that disk to a second one at your parents''
+        house, and restore ten photos each month.'
     - role: user
-      content: Think harder about the edge cases and double-check your reasoning before you answer.
+      content: Think harder about what could go wrong and double-check your reasoning before you answer.
     tags:
     - language:en
     - multi_turn
@@ -240,9 +240,9 @@ decisions:
   - id: keep_satisfied
     messages:
     - role: user
-      content: Implement the timeout in runner.py.
+      content: Write the script that renames my scanned receipts by date.
     - role: assistant
-      content: 'Done: runner.py now cancels the job after the timeout.'
+      content: 'Done: the script reads the date on each receipt and renames the file.'
     - role: user
       content: Perfect, that works. Go on.
     tags:
@@ -262,10 +262,10 @@ decisions:
   - id: escalate_reask
     messages:
     - role: user
-      content: 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.'
+      content: 'Plan how to back up our family photos to two places: the disks, the schedule and the restore test.'
     - role: assistant
-      content: 'Here is a plan: add a timeout field to the request, cancel the worker''s context when it fires, return a 504,
-        and test both paths.'
+      content: 'Here is a plan: copy the photos to a disk at home every Sunday, copy that disk to a second one at your parents''
+        house, and restore ten photos each month.'
     - role: user
       content: Go through that once more.
     tags:
@@ -285,12 +285,12 @@ decisions:
   - id: keep_clarify
     messages:
     - role: user
-      content: 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.'
+      content: 'Plan how to back up our family photos to two places: the disks, the schedule and the restore test.'
     - role: assistant
-      content: 'Here is a plan: add a timeout field to the request, cancel the worker''s context when it fires, return a 504,
-        and test both paths.'
+      content: 'Here is a plan: copy the photos to a disk at home every Sunday, copy that disk to a second one at your parents''
+        house, and restore ten photos each month.'
     - role: user
-      content: What do you mean by cancelling the worker's context?
+      content: What do you mean by restoring ten photos?
     tags:
     - language:en
     - multi_turn
@@ -308,11 +308,11 @@ decisions:
   - id: keep_same_work
     messages:
     - role: user
-      content: Implement the timeout in runner.py.
+      content: Write the script that renames my scanned receipts by date.
     - role: assistant
-      content: 'Done: runner.py now cancels the job after the timeout.'
+      content: 'Done: the script reads the date on each receipt and renames the file.'
     - role: user
-      content: Also handle a timeout of zero in the same function.
+      content: Also handle receipts without a date in the same script.
     tags:
     - language:en
     - multi_turn
@@ -329,8 +329,8 @@ decisions:
   - id: plan_hard
     messages:
     - role: user
-      content: 'Design a lock-free work-stealing scheduler for our runtime: the data structures, the memory ordering, and
-        how to prove it correct.'
+      content: 'Design how our family of five moves to another country with two jobs, two schools and a house to sell: the
+        order of visas, leases and school deadlines, and how to prove the plan holds if one of them slips.'
     tags:
     - language:en
 - id: plan
@@ -345,7 +345,7 @@ decisions:
   - id: plan
     messages:
     - role: user
-      content: 'Plan how to add a per-request timeout to our job runner: the API, the error path and the tests.'
+      content: Plan how to back up the family photo library to two places, with a restore test.
     tools:
     - type: function
       function:
@@ -385,8 +385,8 @@ decisions:
   - id: review_hard
     messages:
     - role: user
-      content: Review our proof that this Raft variant stays linearizable when a partitioned leader's lease overlaps the new
-        leader's.
+      content: 'Review our design for solar panels and a battery at home: the load profile, the inverter sizing, the battery''s
+        wear, and whether it carries the house through a two-day outage in January.'
     tags:
     - language:en
 - id: review
@@ -401,7 +401,8 @@ decisions:
   - id: review
     messages:
     - role: user
-      content: 'Review this diff for race conditions: two worker threads increment one shared counter without a lock.'
+      content: 'Review this packing list for a week of camping: one tent, a stove without gas, two sleeping bags for three
+        people.'
     tags:
     - language:en
 - id: implement-hard
@@ -417,7 +418,8 @@ decisions:
   - id: implement_hard
     messages:
     - role: user
-      content: Implement a concurrent B+ tree in Rust with fine-grained locking, range scans and crash-safe persistence.
+      content: Build an hourly energy model of the house with solar yield, battery wear, three tariff scenarios and sensitivity
+        tables, and write up which battery size pays off.
     tags:
     - language:en
 - id: pictures-free
@@ -459,7 +461,7 @@ decisions:
     - role: user
       content:
       - type: text
-        text: Write the alt text for this diagram for our docs page.
+        text: Write a caption for this diagram for my notes.
       - type: image_fixture
         fixture: architecture
     tags:
@@ -480,7 +482,7 @@ decisions:
   - id: quick_free
     messages:
     - role: user
-      content: Which flag makes grep case-insensitive?
+      content: What does IBAN stand for?
     tags:
     - language:en
 - id: quick-medium
@@ -495,7 +497,7 @@ decisions:
   - id: quick_medium
     messages:
     - role: user
-      content: Why does Python's GIL slow down CPU-bound threads but not I/O-bound ones?
+      content: Why does bread go stale faster in the fridge than on the counter, and when does freezing it help?
     tags:
     - language:en
 - id: quick
@@ -512,14 +514,14 @@ decisions:
       message_index: 0
       content_index: 1
       target_text_bytes: 80000
-      text: 'The --version flag prints the version and exits. The --help flag lists every command and its flags.
+      text: 'Paper is collected every Tuesday and glass every second Friday. Put the bins out the evening before.
 
         '
     messages:
     - role: user
       content:
       - type: text
-        text: 'Which flag prints the version? Here is the README of the command-line tool we use:
+        text: 'Which day is paper collected? Here is the calendar from the city:
 
           '
     tags:
@@ -534,7 +536,7 @@ decisions:
   - id: implement
     messages:
     - role: user
-      content: Add a unit test for the LRU cache eviction in cache/store.py.
+      content: Write a script that renames my scanned receipts by date.
     tools:
     - type: function
       function:

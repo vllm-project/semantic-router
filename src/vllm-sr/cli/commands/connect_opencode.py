@@ -52,6 +52,12 @@ def opencode(
             " by hand as the docs show."
         )
     gateway, doc = base._gateway(router_config, base_url)
+    base._caller_login("opencode", doc, model)
+    if ho.stored_key(env):
+        raise click.ClickException(
+            f"{ho.STORED_KEY}. Remove it with opencode auth logout and run"
+            " this again. Nothing was written."
+        )
     base._start_router(gateway, router_config, base_url, serve, dry_run)
     token, from_env = hc.token_from(env, api_key_env)
     base._require_key(doc, base_url, from_env, api_key_env, False)
@@ -92,7 +98,18 @@ def opencode(
     secrets = [token] if from_env else []
     change = ho.change(directory, model, entry)
     if not base._run(
-        "opencode", [change], directory, "", doc, dry_run, yes, notes, (), model
+        "opencode",
+        [change],
+        directory,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
     ):
         if check:
             _check(model, entry, env, secrets, version, written=False)
@@ -106,7 +123,6 @@ def opencode(
             f"OpenCode does not know {model}, so it compacts on a window of its own;"
             " --context-window gives it the gateway's."
         )
-    base._probe_or_say_why(gateway, "opencode", model, token, doc)
     if check:
         _check(model, entry, env, secrets, version)
     for project in (Path.cwd() / ho.FILE, Path.cwd() / ".opencode" / ho.FILE):

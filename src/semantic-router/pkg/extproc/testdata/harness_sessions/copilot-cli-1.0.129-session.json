@@ -1,0 +1,2389 @@
+{
+  "client": "copilot_cli",
+  "version": "1.0.129",
+  "path": "/v1/chat/completions",
+  "requests": [
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "user",
+        "x-interaction-type": "conversation-user"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nList the workspace with `ls -la`."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "instruction",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nList the workspace with `ls -la`."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_60dbdebe",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\": \"ls -la\", \"description\": \"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "total 16\ndrwxr-xr-x 2 agent agent 4096 Jan  1 12:00 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>",
+            "tool_call_id": "call_60dbdebe"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "user",
+        "x-interaction-type": "conversation-user"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nList the workspace with `ls -la`."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_60dbdebe",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"ls -la\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "total 16\ndrwxr-xr-x 2 agent agent 4096 Jan  1 12:00 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>",
+            "tool_call_id": "call_60dbdebe"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: ec 22 16:11 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nDelegate reading note.txt to a subagent and tell me what it says."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "instruction",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent",
+        "x-interaction-type": "conversation-subagent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "reasoning_effort": "low",
+        "temperature": 1,
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are an exploration agent. Answer the question as fast as possible, then stop.\n\n**File paths:**\n- Use absolute paths for all file references (your working directory is shown in the `<environment_context>` section below).\n\n**Rules:**\n- St\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nRead note.txt in the workspace and report what it says."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "subagent",
+        "request_class": "subagent",
+        "session": "S1",
+        "agent": "A1",
+        "turn_kind": "instruction",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent",
+        "x-interaction-type": "conversation-subagent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "reasoning_effort": "low",
+        "temperature": 1,
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are an exploration agent. Answer the question as fast as possible, then stop.\n\n**File paths:**\n- Use absolute paths for all file references (your working directory is shown in the `<environment_context>` section below).\n\n**Rules:**\n- St\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nRead note.txt in the workspace and report what it says."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_e1dc9277",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\": \"cat note.txt\", \"description\": \"Read the note\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 1 completed with exit code 0>",
+            "tool_call_id": "call_e1dc9277"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "subagent",
+        "request_class": "subagent",
+        "session": "S1",
+        "agent": "A1",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nList the workspace with `ls -la`."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_60dbdebe",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"ls -la\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "total 16\ndrwxr-xr-x 2 agent agent 4096 Jan  1 12:00 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>",
+            "tool_call_id": "call_60dbdebe"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: ec 22 16:11 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nDelegate reading note.txt to a subagent and tell me what it says."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_87ef97c0",
+                "type": "function",
+                "function": {
+                  "name": "task",
+                  "arguments": "{\"description\": \"Read the note\", \"prompt\": \"Read note.txt in the workspace and report what it says.\", \"agent_type\": \"explore\", \"name\": \"note-reader\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The note says: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 1 completed with exit code 0>",
+            "tool_call_id": "call_87ef97c0"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "user",
+        "x-interaction-type": "conversation-user"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nList the workspace with `ls -la`."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_60dbdebe",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"ls -la\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "total 16\ndrwxr-xr-x 2 agent agent 4096 Jan  1 12:00 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>",
+            "tool_call_id": "call_60dbdebe"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: ec 22 16:11 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nDelegate reading note.txt to a subagent and tell me what it says."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_87ef97c0",
+                "type": "function",
+                "function": {
+                  "name": "task",
+                  "arguments": "{\"description\":\"Read the note\",\"prompt\":\"Read note.txt in the workspace and report what it says.\",\"agent_type\":\"explore\",\"name\":\"note-reader\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The note says: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 1 completed with exit code 0>",
+            "tool_call_id": "call_87ef97c0"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: The note says: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 1 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nPrint the build log with `seq 1 9000`, then tell me the last line."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "instruction",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nList the workspace with `ls -la`."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_60dbdebe",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"ls -la\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "total 16\ndrwxr-xr-x 2 agent agent 4096 Jan  1 12:00 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>",
+            "tool_call_id": "call_60dbdebe"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: ec 22 16:11 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nDelegate reading note.txt to a subagent and tell me what it says."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_87ef97c0",
+                "type": "function",
+                "function": {
+                  "name": "task",
+                  "arguments": "{\"description\":\"Read the note\",\"prompt\":\"Read note.txt in the workspace and report what it says.\",\"agent_type\":\"explore\",\"name\":\"note-reader\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The note says: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 1 completed with exit code 0>",
+            "tool_call_id": "call_87ef97c0"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: The note says: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 1 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nPrint the build log with `seq 1 9000`, then tell me the last line."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_6da64eee",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\": \"seq 1 9000\", \"description\": \"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Output too large to read at once (42.9 KB). Saved to: /agent-home/tmp/copilot-tool-output-3271150-00000000-0000-4000-8000-000000000002.txt\nConsider using tools like grep (for searching), head/tail (for viewing start/end), view with view_range (for specific sections), or jq (for JSON) to examine portions of the output.\n\nPreview (first 500 chars):\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80\n81\n82\n83\n84\n85\n86\n87\n…(shortened for this recording)…\n",
+            "tool_call_id": "call_6da64eee"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent",
+        "x-interaction-type": "conversation-compaction"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "tool_choice": "none",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nList the workspace with `ls -la`."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_60dbdebe",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"ls -la\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "total 16\ndrwxr-xr-x 2 agent agent 4096 Jan  1 12:00 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>",
+            "tool_call_id": "call_60dbdebe"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: ec 22 16:11 .\ndrwxrwxr-x 7 agent agent 4096 Jan  1 12:00 ..\n-rw-rw-r-- 1 agent agent 1953 Jan  1 12:00 connect.log\n-rw-rw-r-- 1 agent agent   53 Jan  1 12:00 note.txt\n<shellId: 0 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nDelegate reading note.txt to a subagent and tell me what it says."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_87ef97c0",
+                "type": "function",
+                "function": {
+                  "name": "task",
+                  "arguments": "{\"description\":\"Read the note\",\"prompt\":\"Read note.txt in the workspace and report what it says.\",\"agent_type\":\"explore\",\"name\":\"note-reader\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The note says: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 1 completed with exit code 0>",
+            "tool_call_id": "call_87ef97c0"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: The note says: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 1 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nPrint the build log with `seq 1 9000`, then tell me the last line."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_6da64eee",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"seq 1 9000\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Output too large to read at once (42.9 KB). Saved to: /agent-home/tmp/copilot-tool-output-3271150-00000000-0000-4000-8000-000000000002.txt\nConsider using tools like grep (for searching), head/tail (for viewing start/end), view with view_range (for specific sections), or jq (for JSON) to examine portions of the output.\n\nPreview (first 500 chars):\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80\n81\n82\n83\n84\n85\n86\n87\n…(shortened for this recording)…\n",
+            "tool_call_id": "call_6da64eee"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: 113\n114\n115\n116\n117\n118\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n131\n132\n133\n134\n135\n136\n137\n138\n139\n140\n141\n142\n143\n144\n145\n146\n147\n148\n149\n150\n151\n152\n\n<shellId: 2 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "Please create a detailed summary of the conversation so far. The history is being compacted so moving forward, all conversation history will be removed and you'll only have this summary to work from. Be sure to make note of the user's explicit requests, your actions, and any key technical details.\n\nThe summary should include the following parts:\n1. <overview> - high-level summary of goals and appr\n…(shortened for this recording)…\n"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "compaction",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "user",
+        "x-interaction-type": "conversation-user"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "The conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 1. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls. 2. A subagent read note.txt.</history>\n<next_steps>Answer the user's latest request.</next_steps>\n</summary>\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nCheck the note again with `cat note.txt` and say if it changed."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "instruction",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "The conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 1. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls. 2. A subagent read note.txt.</history>\n<next_steps>Answer the user's latest request.</next_steps>\n</summary>\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nCheck the note again with `cat note.txt` and say if it changed."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_358670c9",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\": \"cat note.txt\", \"description\": \"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 3 completed with exit code 0>",
+            "tool_call_id": "call_358670c9"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "user",
+        "x-interaction-type": "conversation-user"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "The conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 1. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls. 2. A subagent read note.txt.</history>\n<next_steps>Answer the user's latest request.</next_steps>\n</summary>\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nCheck the note again with `cat note.txt` and say if it changed."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_358670c9",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"cat note.txt\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 3 completed with exit code 0>",
+            "tool_call_id": "call_358670c9"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 3 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "instruction",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "The conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 1. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls. 2. A subagent read note.txt.</history>\n<next_steps>Answer the user's latest request.</next_steps>\n</summary>\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nCheck the note again with `cat note.txt` and say if it changed."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_358670c9",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"cat note.txt\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 3 completed with exit code 0>",
+            "tool_call_id": "call_358670c9"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 3 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_76d4779b",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\": \"seq 1 3000\", \"description\": \"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80\n81\n82\n83\n84\n85\n86\n87\n88\n89\n90\n91\n92\n93\n94\n95\n96\n97\n98\n99\n100\n101\n102\n103\n104\n105\n106\n107\n108\n109\n110\n111\n112\n113\n114\n115\n116\n117\n118\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n131\n132\n133\n134\n135\n136\n137\n138\n139\n140\n141\n142\n143\n144\n145\n146\n147\n148\n149\n150\n151\n152\n153\n154\n155\n156\n157\n158\n159\n160\n161\n162\n163\n164\n165\n166\n167\n168\n169\n170\n171\n172\n173\n174\n175\n176\n177\n…(shortened for this recording)…\n",
+            "tool_call_id": "call_76d4779b"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent",
+        "x-interaction-type": "conversation-compaction"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "tool_choice": "none",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "The conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 1. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls. 2. A subagent read note.txt.</history>\n<next_steps>Answer the user's latest request.</next_steps>\n</summary>\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nCheck the note again with `cat note.txt` and say if it changed."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_358670c9",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\":\"cat note.txt\",\"description\":\"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 3 completed with exit code 0>",
+            "tool_call_id": "call_358670c9"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 3 completed with exit code 0>"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_76d4779b",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\": \"seq 1 3000\", \"description\": \"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n31\n32\n33\n34\n35\n36\n37\n38\n39\n40\n41\n42\n43\n44\n45\n46\n47\n48\n49\n50\n51\n52\n53\n54\n55\n56\n57\n58\n59\n60\n61\n62\n63\n64\n65\n66\n67\n68\n69\n70\n71\n72\n73\n74\n75\n76\n77\n78\n79\n80\n81\n82\n83\n84\n85\n86\n87\n88\n89\n90\n91\n92\n93\n94\n95\n96\n97\n98\n99\n100\n101\n102\n103\n104\n105\n106\n107\n108\n109\n110\n111\n112\n113\n114\n115\n116\n117\n118\n119\n120\n121\n122\n123\n124\n125\n126\n127\n128\n129\n130\n131\n132\n133\n134\n135\n136\n137\n138\n139\n140\n141\n142\n143\n144\n145\n146\n147\n148\n149\n150\n151\n152\n153\n154\n155\n156\n157\n158\n159\n160\n161\n162\n163\n164\n165\n166\n167\n168\n169\n170\n171\n172\n173\n174\n175\n176\n177\n…(shortened for this recording)…\n",
+            "tool_call_id": "call_76d4779b"
+          },
+          {
+            "role": "user",
+            "content": "Please create a detailed summary of the conversation so far. The history is being compacted so moving forward, all conversation history will be removed and you'll only have this summary to work from. Be sure to make note of the user's explicit requests, your actions, and any key technical details.\n\nThe summary should include the following parts:\n1. <overview> - high-level summary of goals and appr\n…(shortened for this recording)…\n"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "compaction",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "Some of the conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n<user_message>\nCheck the note again with `cat note.txt` and say if it changed.\n</user_message>\n<user_message>\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 2. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls.\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_d3413c3f",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\": \"seq 3001 6000\", \"description\": \"Run the requested command\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "3001\n3002\n3003\n3004\n3005\n3006\n3007\n3008\n3009\n3010\n3011\n3012\n3013\n3014\n3015\n3016\n3017\n3018\n3019\n3020\n3021\n3022\n3023\n3024\n3025\n3026\n3027\n3028\n3029\n3030\n3031\n3032\n3033\n3034\n3035\n3036\n3037\n3038\n3039\n3040\n3041\n3042\n3043\n3044\n3045\n3046\n3047\n3048\n3049\n3050\n3051\n3052\n3053\n3054\n3055\n3056\n3057\n3058\n3059\n3060\n3061\n3062\n3063\n3064\n3065\n3066\n3067\n3068\n3069\n3070\n3071\n3072\n3073\n3074\n3075\n3076\n3077\n3078\n3079\n3080\n3081\n3082\n3083\n3084\n3085\n3086\n3087\n3088\n3089\n3090\n3091\n3092\n3093\n3094\n3095\n3096\n3097\n3098\n3099\n3100\n3101\n3102\n3103\n3104\n3105\n3106\n3107\n3108\n3109\n3110\n3111\n3112\n3113\n3114\n3115\n3116\n3117\n3118\n3119\n3120\n…(shortened for this recording)…\n",
+            "tool_call_id": "call_d3413c3f"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "tool",
+        "hold": "compaction"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent",
+        "x-interaction-type": "conversation-compaction"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "tool_choice": "none",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "Some of the conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n<user_message>\nCheck the note again with `cat note.txt` and say if it changed.\n</user_message>\n<user_message>\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 2. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls.\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "user",
+            "content": "Please create a detailed summary of the conversation so far. The history is being compacted so moving forward, all conversation history will be removed and you'll only have this summary to work from. Be sure to make note of the user's explicit requests, your actions, and any key technical details.\n\nThe summary should include the following parts:\n1. <overview> - high-level summary of goals and appr\n…(shortened for this recording)…\n"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "compaction",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "Some of the conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n<user_message>\nCheck the note again with `cat note.txt` and say if it changed.\n</user_message>\n<user_message>\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 3. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls.\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "context",
+        "hold": "harness_turn"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "user",
+        "x-interaction-type": "conversation-user"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "Some of the conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n<user_message>\nCheck the note again with `cat note.txt` and say if it changed.\n</user_message>\n<user_message>\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 3. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls.\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "assistant",
+            "content": "OK"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nDelegate reading note.txt to a subagent in the background, and tell me when it reports."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "instruction",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "Some of the conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n<user_message>\nCheck the note again with `cat note.txt` and say if it changed.\n</user_message>\n<user_message>\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 3. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls.\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "assistant",
+            "content": "OK"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nDelegate reading note.txt to a subagent in the background, and tell me when it reports."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_55e7d0e0",
+                "type": "function",
+                "function": {
+                  "name": "task",
+                  "arguments": "{\"description\": \"Read the note\", \"prompt\": \"Read note.txt in the workspace and report what it says.\", \"agent_type\": \"explore\", \"name\": \"note-reader\", \"mode\": \"background\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Agent started in background with agent_id: 00000000-0000-4000-8000-000000000003. You'll be notified when it completes. Tell the user you're waiting and end your response, or continue unrelated work until notified. The agent supports multi-turn conversations. Use write_agent only for same-task follow-ups where retained context is useful. For unrelated work or the next independent batch item, use a fresh task when available rather than repurposing an existing agent.",
+            "tool_call_id": "call_55e7d0e0"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent",
+        "x-interaction-type": "conversation-subagent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "reasoning_effort": "low",
+        "temperature": 1,
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are an exploration agent. Answer the question as fast as possible, then stop.\n\n**File paths:**\n- Use absolute paths for all file references (your working directory is shown in the `<environment_context>` section below).\n\n**Rules:**\n- St\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nRead note.txt in the workspace and report what it says."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "subagent",
+        "request_class": "subagent",
+        "session": "S1",
+        "agent": "A1",
+        "turn_kind": "instruction",
+        "hold": ""
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent",
+        "x-interaction-type": "conversation-subagent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "reasoning_effort": "low",
+        "temperature": 1,
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are an exploration agent. Answer the question as fast as possible, then stop.\n\n**File paths:**\n- Use absolute paths for all file references (your working directory is shown in the `<environment_context>` section below).\n\n**Rules:**\n- St\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nRead note.txt in the workspace and report what it says."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_d3f399cc",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"command\": \"cat note.txt\", \"description\": \"Read the note\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 7 completed with exit code 0>",
+            "tool_call_id": "call_d3f399cc"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "subagent",
+        "request_class": "subagent",
+        "session": "S1",
+        "agent": "A1",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    },
+    {
+      "headers": {
+        "user-agent": "copilot-agent-runtime/1.0.129",
+        "x-client-session-id": "00000000-0000-4000-8000-000000000001",
+        "x-initiator": "agent"
+      },
+      "body": {
+        "model": "vllm-sr/auto",
+        "max_tokens": 8000,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are the GitHub Copilot CLI, a terminal assistant built by GitHub. You are running in non-interactive mode and have no way to communicate with the user. You must work on the task until it is completed. Do not stop to ask questions or req\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "Some of the conversation history has been summarized to free up context.\n\nYou were originally given instructions from a user over one or more turns. Here were the user messages:\n<user_message>\nList the workspace with `ls -la`.\n</user_message>\n<user_message>\nDelegate reading note.txt to a subagent and tell me what it says.\n</user_message>\n<user_message>\nPrint the build log with `seq 1 9000`, then tell me the last line.\n</user_message>\n<user_message>\nCheck the note again with `cat note.txt` and say if it changed.\n</user_message>\n<user_message>\nCollect the logs: run `seq 1 3000`, then `seq 3001 6000`, then `seq 6001 9000`, then `cat note.txt`, and report the last line.\n</user_message>\n\nHere is a summary of the prior context:\n<summary>\n<overview>Compaction 3. The user asked for a listing of the workspace and a delegated check of note.txt.</overview>\n<history>1. Listed the workspace with ls.\n…(shortened for this recording)…\n"
+          },
+          {
+            "role": "user",
+            "content": "<system_reminder>\n<environment_limitations>\nCurrent command-sandbox guidance, superseding earlier sandbox status:\nYou are *not* operating in a sandboxed environment dedicated to this task. You may be sharing the environment with other users.\n</environment_limitations>\n</system_reminder>"
+          },
+          {
+            "role": "assistant",
+            "content": "OK"
+          },
+          {
+            "role": "user",
+            "content": "<current_datetime>2026-01-01T12:00:00.000Z</current_datetime>\n\nDelegate reading note.txt to a subagent in the background, and tell me when it reports."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_55e7d0e0",
+                "type": "function",
+                "function": {
+                  "name": "task",
+                  "arguments": "{\"description\": \"Read the note\", \"prompt\": \"Read note.txt in the workspace and report what it says.\", \"agent_type\": \"explore\", \"name\": \"note-reader\", \"mode\": \"background\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Agent started in background with agent_id: 00000000-0000-4000-8000-000000000003. You'll be notified when it completes. Tell the user you're waiting and end your response, or continue unrelated work until notified. The agent supports multi-turn conversations. Use write_agent only for same-task follow-ups where retained context is useful. For unrelated work or the next independent batch item, use a fresh task when available rather than repurposing an existing agent.",
+            "tool_call_id": "call_55e7d0e0"
+          },
+          {
+            "role": "assistant",
+            "content": "Done: _agent only for same-task follow-ups where retained context is useful. For unrelated work or the next independent batch item, use a fresh task when available rather than repurposing an existing agent."
+          },
+          {
+            "role": "user",
+            "content": "<system_notification>\nAgent \"note-reader\" (explore) has finished processing and is now idle.\n</system_notification>"
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "00000000-0000-4000-8000-000000000004",
+                "type": "function",
+                "function": {
+                  "name": "read_agent",
+                  "arguments": "{\"agent_id\":\"00000000-0000-4000-8000-000000000003\",\"since_turn\":0.0}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "Agent is idle (waiting for messages). agent_id: 00000000-0000-4000-8000-000000000003, agent_type: explore, status: idle, description: Read the note, elapsed: 0s, total_turns: 1\n\n[Turn 0]\nThe note says: The team meeting moved to Thursday at 3pm in room 4.\n<shellId: 7 completed with exit code 0>",
+            "tool_call_id": "00000000-0000-4000-8000-000000000004"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "view",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_agent",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "task",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "harness": "copilot_cli",
+        "role": "main",
+        "request_class": "main",
+        "session": "S1",
+        "agent": "",
+        "turn_kind": "tool",
+        "hold": "tool_loop"
+      }
+    }
+  ]
+}

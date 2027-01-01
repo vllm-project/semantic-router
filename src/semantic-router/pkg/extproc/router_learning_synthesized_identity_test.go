@@ -48,6 +48,41 @@ func TestASessionlessConversationIsHeldOnlyWhenSynthesized(t *testing.T) {
 	}
 }
 
+// A client that names its conversation and no session keeps that conversation
+// as its session with identity.synthesize set too: a tool turn is held although
+// the client rewrote how the conversation starts, and another conversation that
+// starts alike gets another key.
+func TestSynthesizeKeepsTheConversationAClientNames(t *testing.T) {
+	for _, scope := range []string{config.RouterLearningScopeConversation, config.RouterLearningScopeSession} {
+		t.Run(scope, func(t *testing.T) {
+			router, decider := agentSessionRouter(t, agentSessionConfig("{previous_turns: 2}",
+				"{enabled: true, hold_decision_on_tool_turns: true, scope: "+scope+", identity: {synthesize: conversation_start}}"), "plan", "implement")
+			chat := func(id string) harnessClient {
+				return harnessClient{headers: map[string]string{"x-conversation-id": id}, system: "You are a helpful assistant."}
+			}
+			start := []map[string]any{chatUser("Plan the cache migration.")}
+			require.Equal(t, "strong", routeHarnessTurn(t, router, chat("chat-1"), start).model)
+
+			turn := routeHarnessTurn(t, router, chat("chat-1"), []map[string]any{
+				chatUser("Summary of the chat so far: plan the cache migration."), chatToolCall("r1"), chatToolResult("r1"),
+			})
+			require.Equal(t, selectionMethodHoldDecision, turn.ctx.VSRSelectionMethod)
+			require.Equal(t, "strong", turn.model)
+			require.Equal(t, 1, decider.calls(), "a held tool turn asks nothing")
+			identity, ok := router.protectionIdentity(turn.ctx, router.Config.RouterLearning.Protection)
+			require.True(t, ok)
+			require.Equal(t, "chat-1", identity.sessionID)
+			require.False(t, identity.sessionSynthesized)
+
+			first := routeHarnessTurn(t, router, chat("chat-2"), start)
+			second := routeHarnessTurn(t, router, chat("chat-3"), start)
+			firstIdentity, _ := router.protectionIdentity(first.ctx, router.Config.RouterLearning.Protection)
+			secondIdentity, _ := router.protectionIdentity(second.ctx, router.Config.RouterLearning.Protection)
+			require.NotEqual(t, firstIdentity.memoryKey, secondIdentity.memoryKey, "two conversations that start alike share the key")
+		})
+	}
+}
+
 // identity.synthesize takes only conversation_start.
 func TestIdentitySynthesizeIsChecked(t *testing.T) {
 	_, err := config.ParseYAMLBytes([]byte(agentSessionConfig("{previous_turns: 2}", "{enabled: true, identity: {synthesize: request_id}}")))

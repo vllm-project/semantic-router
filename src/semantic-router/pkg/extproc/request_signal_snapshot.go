@@ -35,9 +35,7 @@ type requestSignalSnapshot struct {
 	Metadata      map[string]string
 
 	ContextTokenFloor      int
-	ContextTextBytes       int
 	ContextEquivalentBytes int
-	ContextHasNonText      bool
 	ContextReserveTokens   int
 
 	HasDeveloperMessage       bool
@@ -50,6 +48,8 @@ type requestSignalSnapshot struct {
 	ToolChoiceNone            bool
 	AssistantToolCallCount    int
 	ToolResultCount           int
+	LastAssistantToolNames    []string
+	LastAssistantToolArgs     []string
 	LastMessageRole           string
 	LastMessageToolResult     bool
 	LastMessageFlowToolResult bool

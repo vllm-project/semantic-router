@@ -53,7 +53,7 @@ func (s *replayWindowScans[V]) getWithin(ctx context.Context, key string, limit 
 	entry.readAt = now
 	if entry.refreshing == nil && (entry.finished.IsZero() || now.Sub(entry.finished) >= replayWindowScanTTL) {
 		entry.refreshing = make(chan struct{})
-		go s.refresh(context.WithoutCancel(ctx), entry, scan)
+		go s.refresh(context.WithoutCancel(ctx), entry, limit, scan)
 	}
 	if !entry.finished.IsZero() {
 		value, finished := entry.value, entry.finished
@@ -77,8 +77,7 @@ func (s *replayWindowScans[V]) getWithin(ctx context.Context, key string, limit 
 }
 
 // entry is key's scan, a new one when it has none, after dropping the idle
-// ones and, when limit or more remain, the least recently read that isn't
-// refreshing. The caller holds the lock.
+// ones and making room for it within limit. The caller holds the lock.
 func (s *replayWindowScans[V]) entry(key string, now time.Time, limit int) *replayWindowScan[V] {
 	if s.entries == nil {
 		s.entries = make(map[string]*replayWindowScan[V])
@@ -91,7 +90,16 @@ func (s *replayWindowScans[V]) entry(key string, now time.Time, limit int) *repl
 			delete(s.entries, cached)
 		}
 	}
-	for len(s.entries) >= limit {
+	s.trim(limit - 1)
+	entry := &replayWindowScan[V]{}
+	s.entries[key] = entry
+	return entry
+}
+
+// trim drops the least recently read scans that aren't refreshing until at
+// most limit remain. The caller holds the lock.
+func (s *replayWindowScans[V]) trim(limit int) {
+	for len(s.entries) > limit {
 		oldest := ""
 		for cached, entry := range s.entries {
 			if entry.refreshing == nil && (oldest == "" || entry.readAt.Before(s.entries[oldest].readAt)) {
@@ -99,17 +107,16 @@ func (s *replayWindowScans[V]) entry(key string, now time.Time, limit int) *repl
 			}
 		}
 		if oldest == "" {
-			break
+			return
 		}
 		delete(s.entries, oldest)
 	}
-	entry := &replayWindowScan[V]{}
-	s.entries[key] = entry
-	return entry
 }
 
 // refresh scans the window again; a failed scan keeps the last finished one.
-func (s *replayWindowScans[V]) refresh(ctx context.Context, entry *replayWindowScan[V], scan func(context.Context) (V, error)) {
+// More than limit scans can run at once, since none of them can be dropped
+// before it finishes, so it drops what is over limit then.
+func (s *replayWindowScans[V]) refresh(ctx context.Context, entry *replayWindowScan[V], limit int, scan func(context.Context) (V, error)) {
 	value, err := scan(ctx)
 	if err != nil {
 		logging.ComponentWarnEvent("extproc", "replay_window_scan_failed", map[string]interface{}{"error": err.Error()})
@@ -123,4 +130,5 @@ func (s *replayWindowScans[V]) refresh(ctx context.Context, entry *replayWindowS
 	}
 	close(entry.refreshing)
 	entry.refreshing = nil
+	s.trim(limit)
 }

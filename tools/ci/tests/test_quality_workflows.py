@@ -19,9 +19,17 @@ def step_with_command(job, command):
 class QualityWorkflowTests(unittest.TestCase):
     def test_quality_reuses_tool_caches_without_repeating_reference_generation(self):
         steps = workflow("pre-commit.yml")["jobs"]["quality"]["steps"]
-        go = next(step for step in steps if step.get("uses") == "actions/setup-go@v5")
+        go = next(
+            step
+            for step in steps
+            if step.get("uses") == "./.github/actions/setup-go-ci"
+        )
         self.assertIn("!inputs.docs_only", go["if"])
-        self.assertEqual(go["with"]["cache-dependency-path"], "**/go.sum")
+        self.assertEqual(
+            go["with"]["cache"], "${{ steps.go_linter_scope.outputs.needed == 'true' }}"
+        )
+        scope = next(step for step in steps if step.get("id") == "go_linter_scope")
+        self.assertLess(steps.index(scope), steps.index(go))
         cache = next(
             step
             for step in steps

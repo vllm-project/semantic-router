@@ -180,8 +180,9 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 // Version guard behavior separately from its configuration. Earlier routers
 // omitted tool arguments from the answer they inspected, then ignored rules'
 // coverage of tool results in the grounding context, then read only the first
-// choice.
-const responseGuardCacheRevision = "every-choice-v3"
+// choice, then wrote a note in front of every text block of an answer without
+// moving its citations.
+const responseGuardCacheRevision = "single-note-v4"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))
@@ -358,6 +359,7 @@ func (r *OpenAIRouter) createCacheHitResponse(
 		return r.createErrorResponse(502, "The cached response is invalid")
 	}
 	refreshCachedSemanticResponse(semanticResponse, ctx)
+	r.recordToolCallExtraContent(ctx, semanticResponse, ctx.CacheSelectedModel)
 	contentType := "application/json"
 	var responseBody []byte
 	if ctx.ExpectStreamingResponse {
