@@ -98,7 +98,18 @@ def opencode(
     secrets = [token] if from_env else []
     change = ho.change(directory, model, entry)
     if not base._run(
-        "opencode", [change], directory, "", doc, dry_run, yes, notes, (), model
+        "opencode",
+        [change],
+        directory,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
     ):
         if check:
             _check(model, entry, env, secrets, version, written=False)
@@ -112,7 +123,6 @@ def opencode(
             f"OpenCode does not know {model}, so it compacts on a window of its own;"
             " --context-window gives it the gateway's."
         )
-    base._probe_or_say_why(gateway, "opencode", model, token, doc)
     if check:
         _check(model, entry, env, secrets, version)
     for project in (Path.cwd() / ho.FILE, Path.cwd() / ".opencode" / ho.FILE):

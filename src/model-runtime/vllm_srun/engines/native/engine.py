@@ -16,7 +16,7 @@ import torch
 from torch import nn
 
 from ...accel import onednn, zentorch
-from ...accel.kernels import CONTIGUOUS
+from ...accel.kernels import CONTIGUOUS, KernelSet
 from ...accel.transposed_linear import TransposedLinear
 from ...accel.widened_linear import hold_stored
 from ...placement import stages
@@ -201,6 +201,26 @@ def language_model_head(backbone: nn.Module, spec: ModelSpec) -> torch.Tensor | 
     return grafted
 
 
+def _bound_kernel(kernels: KernelSet, name: str) -> Callable[..., Any] | None:
+    """The kernel ``name``, re-checking permission when an approximate one runs.
+
+    Exact kernels stay direct; an approximate selection returns ``None`` when
+    ``kernels.allows(name)`` turns false at dispatch (``generate`` clears it for
+    its greedy label text), so the module's reference fallback runs.
+    """
+    try:
+        kernel = kernels.select(name)
+    except KeyError:
+        return None
+    if kernel.exact:
+        return kernel.fn
+
+    def dispatch(*args: Any, **kwargs: Any) -> Any:
+        return kernel.fn(*args, **kwargs) if kernels.allows(name) else None
+
+    return dispatch
+
+
 class NativeEngineModel(EngineModel):
     spec: ModelSpec
 
@@ -330,7 +350,9 @@ class NativeEngineModel(EngineModel):
             and self.kernels.select("geglu").variant == CONTIGUOUS
             and self._packed_invariant()
         )
-        normalize = self.kernels("rms_norm")
+        normalize = _bound_kernel(self.kernels, "rms_norm")
+        if normalize is None:
+            raise KeyError("no kernel registered for 'rms_norm' on this device")
         views = [] if self.adapted in (None, backbone) else [self.adapted]
         for module in (
             *self.stacks().values(),
@@ -2119,7 +2141,8 @@ class NativeEngineModel(EngineModel):
             input_ids = batch.input_ids.to(self.device)
             rows, width = input_ids.shape
             # Only NPUs replay padded batches: on CUDA and ROCm the eager padded
-            # layout keeps answers byte-identical to the released runtime.
+            # layout keeps answers byte-identical to the released runtime, except
+            # that ROCm rows past ultrabert.BLOCKS_FROM move by up to 5e-6.
             if (
                 graphs is not None
                 and batch.attention_mask is not None

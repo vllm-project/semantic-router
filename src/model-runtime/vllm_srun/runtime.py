@@ -20,7 +20,7 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -31,7 +31,13 @@ from . import assets as assetlib
 from . import dtypes, media
 from .accel.autotune import KernelChoices, freeze_autotune
 from .accel.cpu import cap_threads
-from .config import ONNX_RUNTIME_SPIN_COUNT, ModelConfig, ServeConfig, name_of
+from .config import (
+    MIN_ROW_TOKENS,
+    ONNX_RUNTIME_SPIN_COUNT,
+    ModelConfig,
+    ServeConfig,
+    name_of,
+)
 from .errors import (
     DependencyError,
     PackageError,
@@ -42,6 +48,7 @@ from .errors import (
     with_reason,
 )
 from .execution.local import ManagedLocalExecutor
+from .execution.planned import LocalSteps
 from .heads.task import answers_alike
 from .placement import (
     Placement,
@@ -71,7 +78,7 @@ from .plugins.base import (
     UnsupportedSurfaceError,
     VerifiedPackage,
 )
-from .plugins.binding import ExecutionBinding, FamilyFrontend
+from .plugins.binding import ExecutionBinding, FamilyFrontend, GroupBinding
 from .plugins.decisions import join_states, split_states
 from .registry import builtin
 from .registry.artifacts import digest_counts, use_digest_cache
@@ -80,7 +87,7 @@ from .scheduler import calibration
 from .scheduler.batching import Batcher, SharedContext, auto_shared_tokens
 from .scheduler.scheduler import STOP_SECONDS, Forward, Scheduler, SchedulerLimits
 from .supervision.metrics import RuntimeMetrics
-from .supervision.readiness import STATES, Health, golden_check
+from .supervision.readiness import STATES, GoldenResult, Health, golden_check
 from .systemone import IMPLICIT_ROLES, REQUEST_ROLES, normalize_presets, read_roles
 from .text.tokenizer import check_tokenizers
 from .timing import RunTiming, ServerTiming
@@ -431,6 +438,8 @@ class ServedModel:
         # The scheduler failure the model was degraded for (``report_failure``).
         self._reported: BaseException | None = None
         self._reporting = threading.Lock()
+        # Set only at the ready transition, independent of watchdog stalls.
+        self._group_published = False
         self._stop_lock = threading.Lock()
         # Some planners generate on the device before the scheduler sees a job.
         self._planning_idle = threading.Condition()
@@ -501,6 +510,18 @@ class ServedModel:
         """
         if self.model is not None or self.binding is not None:
             raise _IncompleteShutdownError(f"{self.label} already owns a loaded model")
+        group = self.runtime._group_bindings.get(self.label)
+        if group is not None:
+            try:
+                self._load_group(group)
+            except Exception as exc:
+                # A foreground recovery has no background retry loop to record
+                # this failure. Publish it before releasing the loader's claim.
+                if not self.runtime._stopping.is_set():
+                    self.health.set("failed", f"{type(exc).__name__}: {exc}")
+                    self.runtime._ready_gauge()
+                raise
+            return
         self.bf16_refused = None
         try:
             self._load(cpu_bf16=True)
@@ -518,6 +539,67 @@ class ServedModel:
             self.bf16_refused = f"BF16 {detail}; computes in FP32"
             log.warning("%s: %s", self.label, self.bf16_refused)
             self._load(cpu_bf16=False)
+
+    def _load_group(self, factory: Callable[[], GroupBinding[Any, Any]]) -> None:
+        """Start a fresh replica without resolving or loading a local backbone."""
+        with self._reporting:
+            self._reported = None
+        self.health.set("loading", "starting model workers")
+        self.health.golden = GoldenResult()
+        binding = factory()
+        if not isinstance(binding, GroupBinding):
+            raise TypeError("worker group factory must return GroupBinding")
+        # Retain the owner even if startup or the first cleanup attempt fails.
+        self.binding = binding
+        executor = binding.executor
+        report = binding.report
+        args = self.requested_args
+        self.cache = ResultCache(self.runtime.config.result_cache_entries)
+        self._draining = False
+
+        def failed(error: Exception) -> None:
+            scheduler = self.scheduler
+            current = self.binding
+            if scheduler and current and current.executor is executor:
+                scheduler.notify_fatal(error)
+
+        try:
+            if binding.frontend.plans_run_forwards or not binding.policy.device_thread:
+                raise ValueError(
+                    "worker groups require host planning and queued batches"
+                )
+            if args.layer_yield_tokens or args.enable_shared_context:
+                raise ValueError("worker groups cannot yield layers or share context")
+            if args.batch_invariant and not binding.policy.batch_invariant:
+                raise ValueError("worker group cannot guarantee batch invariance")
+            executor.set_failure_handler(failed)
+            if self.runtime._stopping.is_set():
+                raise _RuntimeStoppingError("shutdown before worker startup")
+            actual = executor.start(
+                engine=report.engine,
+                accelerator=report.accelerator,
+                accelerator_validated=report.accelerator_validated,
+                device_label=report.device_label,
+                precision=report.precision,
+            )
+            executor.check_alive()
+            self.binding = replace(binding, report=actual)
+            self.engine, self.precision = actual.engine, actual.precision
+            tokens = executor.capacity
+            if args.max_num_batched_tokens is not None:
+                tokens = min(tokens, args.max_num_batched_tokens)
+            rows = min(tokens // MIN_ROW_TOKENS, executor.max_batch_rows)
+            self.args = replace(
+                args,
+                max_num_batched_tokens=tokens,
+                max_num_seqs=min(rows, args.max_num_seqs or rows),
+                enable_shared_context=False,
+            )
+            self._start(self.runtime.config, None)
+            self._publish_ready()
+        except BaseException as exc:
+            _cleanup_failed_load(exc, self.stop)
+            raise
 
     def _load(self, cpu_bf16: bool) -> None:
         self.golden_dtype = None
@@ -751,6 +833,13 @@ class ServedModel:
         execute: Callable[[Any], Any],
     ) -> ExecutionBinding[Any, Any]:
         try:
+            # Rebuild on every load attempt. Factories only borrow the loaded model.
+            factory = self.runtime._local_steps.get(self.label)
+            steps = None
+            if factory is not None:
+                steps = factory(model)
+                if not isinstance(steps, LocalSteps):
+                    raise TypeError("local step factory must return LocalSteps")
             executor = ManagedLocalExecutor(
                 model,
                 dispatch=execute,
@@ -760,6 +849,7 @@ class ServedModel:
                     else self._inline()
                 ),
                 compare=answers_alike,
+                steps=steps,
             )
         except BaseException as exc:
             _cleanup_failed_load(exc, model.close)
@@ -781,7 +871,7 @@ class ServedModel:
 
     def _publish_ready(self) -> None:
         binding = self.binding
-        assert binding is not None and self.family is not None
+        assert binding is not None
         report = binding.report
         # Skip probes after shutdown. Do not hold the lock across plugin calls,
         # and check again under the lock before publishing readiness.
@@ -790,6 +880,7 @@ class ServedModel:
                 "runtime shutdown began before readiness probes"
             )
         revision = binding.frontend.info.revision or "local"
+        family = self.family.name if self.family else binding.frontend.info.family
         memory = binding.executor.memory_bytes()
         with self.runtime._lifecycle_lock:
             if self.runtime._stopping.is_set():
@@ -800,7 +891,7 @@ class ServedModel:
             metrics.model_info.labels(
                 model=self.label,
                 revision=revision,
-                family=self.family.name,
+                family=family,
                 engine=report.engine,
                 accelerator=report.accelerator,
                 device=report.device_label,
@@ -808,9 +899,20 @@ class ServedModel:
                 numerics=self.numerics,
             ).set(1)
             metrics.model_memory.labels(model=self.label).set(memory)
-            self.health.set("ready", self.unpinned or self.bf16_refused)
+            if isinstance(binding, GroupBinding):
+                binding.executor.check_alive()
+                failure = self.device_failure()
+                if failure is not None:
+                    raise RuntimeError(
+                        "worker group failed during startup"
+                    ) from failure
+                if not self.health.set_if(("warming", None), "ready"):
+                    raise RuntimeError("worker group stopped during startup")
+                self._group_published = True
+            else:
+                self.health.set("ready", self.unpinned or self.bf16_refused)
 
-    def _start(self, process: ServeConfig, placement: Placement) -> None:
+    def _start(self, process: ServeConfig, placement: Placement | None) -> None:
         """Bind live scheduling policy, then start and verify the borrowed executor."""
         binding = self.binding
         assert binding is not None
@@ -855,6 +957,22 @@ class ServedModel:
             and not executor.approximate_kernels()
             else "approximate"
         )
+
+        def failed(error: BaseException) -> None:
+            if isinstance(binding, GroupBinding):
+                # Before readiness the loader owns cleanup and retries. A worker
+                # lost during verification must not exit a multi-model process.
+                with self.runtime._lifecycle_lock:
+                    if (
+                        self.binding is not binding
+                        or not self._group_published
+                        or self.runtime._stopping.is_set()
+                    ):
+                        return
+            self.report_failure(
+                error, f"model worker failed: {type(error).__name__}: {error}"
+            )
+
         scheduler = Scheduler(
             policy,
             batcher,
@@ -866,11 +984,9 @@ class ServedModel:
             ),
             observe=self.runtime.metrics.observe,
             executor=executor,
-            device_fault=placement.accelerator.device_fault,
+            device_fault=placement.accelerator.device_fault if placement else None,
             planning=self.runtime.planning_before,
-            on_failure=lambda error: self.report_failure(
-                error, f"model worker failed: {type(error).__name__}: {error}"
-            ),
+            on_failure=failed,
         )
 
         with self.runtime._lifecycle_lock:
@@ -880,7 +996,34 @@ class ServedModel:
                 )
             self.scheduler = scheduler
             self.scheduler.start()
-        self._verify_and_calibrate(binding, placement, batcher)
+        if isinstance(binding, GroupBinding):
+            self._verify_group(binding)
+        else:
+            assert placement is not None
+            self._verify_and_calibrate(binding, placement, batcher)
+
+    def _verify_group(self, binding: GroupBinding[Any, Any]) -> None:
+        self.health.set("warming")
+        binding.executor.check_alive()
+        checked = 0
+
+        def reference(surface: str, body: dict[str, Any]) -> dict[str, Any]:
+            nonlocal checked
+            result = self.answer_alone(surface, body)
+            checked += 1
+            return result
+
+        try:
+            binding.verify(reference)
+            if not checked:
+                raise VerificationError("worker group did not run a reference")
+        except Exception as exc:
+            self.health.golden = GoldenResult(status="failed", detail=str(exc))
+            raise
+        self.health.golden = GoldenResult(
+            status="matched", checked=checked, matched=checked
+        )
+        binding.executor.begin_traffic()
 
     def _verify_and_calibrate(
         self,
@@ -985,6 +1128,11 @@ class ServedModel:
         deadline = time.monotonic() + timeout
         with self._stop_lock:
             binding, model = self.binding, self.model
+            if isinstance(binding, GroupBinding):
+                self.health.set_if(
+                    ("ready", self.health.reason), "degraded", "stopping"
+                )
+                self.runtime._ready_gauge()
             if binding is not None:
                 with self._planning_idle:
                     self._draining = True
@@ -1003,6 +1151,18 @@ class ServedModel:
                             max(0.0, deadline - time.monotonic()),
                         ):
                             return f"{self.label}: device planning has not finished"
+                if isinstance(binding, GroupBinding):
+                    try:
+                        binding.executor.close(deadline)
+                    except Exception as exc:
+                        # Do not detach an owner that still has workers to reap.
+                        return f"{self.label}: worker cleanup failed: {exc}"
+                    with self.runtime._lifecycle_lock:
+                        self._group_published = False
+                        self.scheduler = None
+                        self.binding = None
+                        self._stall = None
+                    return None
                 self.binding = self.model = None
                 if binding is not None:
                     binding.executor.close(deadline)
@@ -1022,10 +1182,10 @@ class ServedModel:
     @property
     def stalled(self) -> str | None:
         """Why the model is stalled: the watchdog flagged its forward in flight, which has not returned."""
-        stall = self._stall
-        if stall is None or self.scheduler is None:
+        stall, scheduler = self._stall, self.scheduler
+        if stall is None or scheduler is None:
             return None
-        return stall.reason if self.scheduler.forward is stall.forward else None
+        return stall.reason if scheduler.forward is stall.forward else None
 
     def watch(self, timeout: float, now: float) -> None:
         """Flag the forward in flight once it has run longer than ``timeout`` seconds, until it returns.
@@ -1034,7 +1194,8 @@ class ServedModel:
         forward returns, it takes back the state the flag replaced, unless
         another state was set meanwhile.
         """
-        forward = self.scheduler.forward if self.scheduler is not None else None
+        scheduler = self.scheduler
+        forward = scheduler.forward if scheduler is not None else None
         stall = self._stall
         if forward is not None and now - forward.started > timeout:
             if stall is not None and stall.forward is forward:
@@ -1043,10 +1204,19 @@ class ServedModel:
                 f"a forward has run longer than --forward-timeout-seconds "
                 f"({timeout:g} s): {forward.describe()}"
             )
-            replaced = self.health.exchange("degraded", reason)
-            if stall is not None and replaced == ("degraded", stall.reason):
-                replaced = stall.replaced
-            self._stall = _Stall(forward, replaced, reason)
+            with self.runtime._lifecycle_lock:
+                # The previous generation may have drained since we sampled it.
+                if (
+                    scheduler is None
+                    or scheduler is not self.scheduler
+                    or scheduler.forward is not forward
+                    or self.runtime._stopping.is_set()
+                ):
+                    return
+                replaced = self.health.exchange("degraded", reason)
+                if stall is not None and replaced == ("degraded", stall.reason):
+                    replaced = stall.replaced
+                self._stall = _Stall(forward, replaced, reason)
             self.runtime.metrics.stalled_forwards.labels(model=self.label).inc()
             log.error(
                 "%s: %s; GET /health/live and GET /health answer 503 until it returns",
@@ -1055,9 +1225,11 @@ class ServedModel:
             )
         elif stall is not None:
             with self.runtime._lifecycle_lock:
-                if not self.runtime._stopping.is_set():
+                if self._stall is not stall:
+                    return
+                if not self.runtime._stopping.is_set() and not self._draining:
                     self.health.set_if(("degraded", stall.reason), *stall.replaced)
-            self._stall = None
+                self._stall = None
             log.warning(
                 "%s: the forward that ran longer than --forward-timeout-seconds "
                 "returned after %.0f s",
@@ -1087,6 +1259,8 @@ class ServedModel:
         assert binding is not None
         request = SurfaceRequest(surface, body, None, False, time.monotonic())
         plan = self.plan(binding, request, cached=False)
+        if isinstance(binding, GroupBinding) and not plan.items:
+            raise VerificationError("worker reference has no items to execute")
         results = self.submit_items(plan.items, None, reference=True).result()
         return binding.frontend.finish_surface(plan, results)
 
@@ -1153,9 +1327,10 @@ class ServedModel:
         reference: bool = False,
         alone: bool = False,
     ) -> list[Future[Results[Any]]]:
-        if self.scheduler is None:
+        scheduler = self.scheduler
+        if scheduler is None:
             raise RuntimeServiceError("not_ready", f"the model is {self.health.state}")
-        return self.scheduler.submit_group(
+        return scheduler.submit_group(
             item_lists,
             deadlines=deadlines,
             timing=timing,
@@ -1171,9 +1346,10 @@ class ServedModel:
         left: threading.Event | None = None,
     ) -> list[Future[Results[Any]]] | None:
         """Run the group on this thread if the model's scheduler is idle (never on the event loop)."""
-        if self.scheduler is None:
+        scheduler = self.scheduler
+        if scheduler is None:
             return None
-        return self.scheduler.run_now(
+        return scheduler.run_now(
             item_lists, deadlines=deadlines, timing=timing, left=left
         )
 
@@ -1202,7 +1378,8 @@ class ServedModel:
         }
 
     def device_failure(self) -> BaseException | None:
-        return self.scheduler.failure if self.scheduler else None
+        scheduler = self.scheduler
+        return scheduler.failure if scheduler is not None else None
 
     def report_failure(self, failure: BaseException, reason: str) -> None:
         """Degrade the model for its scheduler's ``failure`` once, however many callers see it.
@@ -1369,8 +1546,20 @@ class _RuntimeStoppingError(Exception):
     """Loading was cancelled because runtime shutdown began."""
 
 
+_LocalStepFactory = Callable[[LoadedModel[Any, Any]], LocalSteps[Any, Any, Any, Any]]
+
+
 class Runtime:
-    def __init__(self, config: ServeConfig, metrics: RuntimeMetrics | None = None):
+    def __init__(
+        self,
+        config: ServeConfig,
+        metrics: RuntimeMetrics | None = None,
+        *,
+        local_steps: Mapping[str, _LocalStepFactory] | None = None,
+        group_bindings: (
+            Mapping[str, Callable[[], GroupBinding[Any, Any]]] | None
+        ) = None,
+    ):
         self.config = config
         self.metrics = metrics or RuntimeMetrics()
         # Calls in ``_serve`` (on the event loop): a call serving alone submits jobs that need no window.
@@ -1382,6 +1571,20 @@ class Runtime:
         labels = [served.label for served in self.served]
         if len(labels) != len(set(labels)):
             raise ValueError("served model names must be unique")
+        # Internal opt-in keyed by the configured label, never by a package alias.
+        self._local_steps = dict(local_steps or {})
+        for label, factory in self._local_steps.items():
+            if label not in labels:
+                raise ValueError(f"unknown model for local steps: {label}")
+            if not callable(factory):
+                raise TypeError(f"expected a local step factory for {label}")
+        self._group_bindings = dict(group_bindings or {})
+        for label, build in self._group_bindings.items():
+            if label not in labels or label in self._local_steps:
+                raise ValueError(f"unknown or conflicting worker group: {label}")
+            if not callable(build):
+                raise TypeError(f"expected a worker group factory for {label}")
+        self._exit_pending = False
         self.health = ProcessHealth(self)
         self._thread: threading.Thread | None = None
         # A synchronous load can overlap shutdown just like a background load.
@@ -1453,13 +1656,23 @@ class Runtime:
         # Every worker stops taking work before any is waited for, so a hung
         # forward leaves the other models the whole timeout.
         for served in models:
-            if served.scheduler is not None:
-                served.scheduler.stop(0)
+            scheduler = served.scheduler
+            if scheduler is not None:
+                scheduler.stop(0)
+        failure = None
         for served in models:
-            running = served.stop(max(0.0, deadline - time.monotonic()))
-            if running is not None:
-                abandoned.append(running)
+            try:
+                running = served.stop(max(0.0, deadline - time.monotonic()))
+                if running is not None:
+                    abandoned.append(running)
+            except Exception as exc:
+                # One plugin's close must not strand other models' workers.
+                log.exception("Failed to close model %s", served.label)
+                if failure is None:
+                    failure = exc
         media.stop()
+        if failure is not None:
+            raise failure
         return abandoned
 
     def stalls(self) -> list[str]:
@@ -1488,16 +1701,39 @@ class Runtime:
             self._ready_gauge()
         freeze_heap()
 
-    def _load_one(self, served: ServedModel) -> None:
+    def _recover_group(self, label: str, timeout: float = STOP_SECONDS) -> None:
+        """Explicitly rebuild only a failed replica. Never replay previous work."""
+        if label not in self._group_bindings:
+            raise ValueError(f"no worker group for {label}")
+        served = next(model for model in self.served if model.label == label)
+        self._load_one(served, recover=timeout)
+        self._ready_gauge()
+
+    def _load_one(self, served: ServedModel, *, recover: float | None = None) -> None:
         """Hand off cleanup to stop() atomically, or finish it on the loader."""
         with self._lifecycle_lock:
-            if self._stopping.is_set():
+            if self._stopping.is_set() or self._exit_pending:
                 raise _RuntimeStoppingError("runtime shutdown began before loading")
             if self._loading is not None:
                 raise RuntimeError("another model load is in progress")
             self._loading = served
             self._loading_thread = threading.current_thread()
         try:
+            if recover is not None:
+                # The loader owns the entire transition, including cleanup.
+                state = served.health.state
+                if (
+                    state not in ("failed", "degraded")
+                    or (state == "degraded" and served.device_failure() is None)
+                    or served.stalled is not None
+                    or (self._thread is not None and self._thread.is_alive())
+                ):
+                    raise RuntimeError("worker group has not failed")
+                remaining = served.stop(recover)
+                if remaining is not None:
+                    raise _IncompleteShutdownError(remaining)
+                if self._stopping.is_set() or self._exit_pending:
+                    raise _RuntimeStoppingError("shutdown during worker recovery")
             served.load()
             with self._lifecycle_lock:
                 if not self._stopping.is_set():
@@ -1986,7 +2222,7 @@ class Runtime:
         groups: dict[int, list[tuple[int, Prepared]]] = {}
         for index, prepared in enumerate(planned):
             if isinstance(prepared, Prepared):
-                groups.setdefault(id(prepared.served), []).append((index, prepared))
+                groups.setdefault(id(prepared.binding), []).append((index, prepared))
             else:
                 outcomes[index] = prepared
         await asyncio.gather(
@@ -2043,6 +2279,8 @@ class Runtime:
     ) -> None:
         """Run one model's job group; every member is answered from its own jobs."""
         served = members[0][1].served
+        binding = members[0][1].binding
+        cache = served.cache
         if lookup is None:
             lookup = self._lookup(members)
         values, slots = lookup.values, lookup.slots
@@ -2051,7 +2289,20 @@ class Runtime:
             futures = lookup.futures
             if isinstance(futures, BaseException):
                 raise futures
-            if futures is None:
+            if isinstance(binding, GroupBinding):
+                # A load may have retired between tokenization and submission.
+                # Pin the scheduler before checking identity, including cache hits.
+                scheduler = served.scheduler
+                if scheduler is None or served.require_ready() is not binding:
+                    raise RuntimeServiceError("not_ready", "worker group replaced")
+                binding.executor.check_alive()
+                futures = scheduler.submit_group(
+                    lookup.misses,
+                    deadlines=[prepared.request.deadline for _, prepared in members],
+                    timing=lookup.run,
+                    alone=self._serving == 1,
+                )
+            elif futures is None:
                 futures = served.submit_items_group(
                     lookup.misses,
                     [prepared.request.deadline for _, prepared in members],
@@ -2069,7 +2320,11 @@ class Runtime:
             *(asyncio.wrap_future(future) for future in futures),
             return_exceptions=True,
         )
-        if any(isinstance(result, BaseException) for result in results):
+        # A supervised group reports on its own scheduler before settling jobs.
+        # A later generation may already be serving by the time we resume.
+        if any(
+            isinstance(result, BaseException) for result in results
+        ) and not isinstance(binding, GroupBinding):
             failure = served.device_failure()
             if failure is not None:
                 served.report_failure(failure, f"{type(failure).__name__}: {failure}")
@@ -2088,7 +2343,10 @@ class Runtime:
                 value = member_results[offset]
                 values[(member, position)] = value
                 if key is not None and value is not DEADLINE and value is not None:
-                    served.cache.put(key, value)
+                    if isinstance(binding, GroupBinding):
+                        binding.executor.publish_cache(partial(cache.put, key, value))
+                    else:
+                        cache.put(key, value)
             count = len(prepared.plan.items)
             item_values = [values[(member, position)] for position in range(count)]
             if count and all(value is DEADLINE for value in item_values):
@@ -2190,6 +2448,7 @@ class Runtime:
         served.health.set("degraded", reason)
         self._ready_gauge()
         if self.config.exit_on_device_error:
+            self._exit_pending = True
             log.error("device failure, exiting for a clean restart: %s", reason)
             threading.Timer(0.5, lambda: os._exit(3)).start()
 
