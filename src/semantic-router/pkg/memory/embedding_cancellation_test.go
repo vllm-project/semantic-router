@@ -107,6 +107,7 @@ func TestRetrievalKeepsEmbeddingCompletedAfterCancellation(t *testing.T) {
 	require.NoError(t, err, "retrieval must keep a vector the native call already produced")
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.Len(t, results, 1)
-	require.Same(t, memory, results[0].Memory)
+	require.NotSame(t, memory, results[0].Memory)
+	require.Equal(t, memory, results[0].Memory)
 	require.Equal(t, float32(1), results[0].Score)
 }
