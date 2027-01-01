@@ -33,7 +33,7 @@ func (r *OpenAIRouter) extractRequestSignalSnapshot(
 		ctx.SemanticRequest.Generation++
 	}
 	captureOriginalContextHistory(ctx)
-	snapshot := extractSemanticRequestSignalsWith(ctx.SemanticRequest, r.routingInputSelector())
+	snapshot := r.requestSignals(ctx, ctx.SemanticRequest)
 	ctx.RoutingInput = snapshot.RoutingInput
 	r.captureOriginalRequestDemand(ctx, ctx.SemanticRequest, snapshot)
 	if snapshot.Stream {
@@ -187,6 +187,7 @@ func (r *OpenAIRouter) respondRoutingRejected(
 			message = "prompt is too long: " + message
 		}
 		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, budgetError.Code, message, routingErr)
+		noteEscalationOverflow(ctx, routingErr)
 		resp = r.createErrorResponse(status, routingErr.Error())
 		logRoutingFailure(ctx, terminalReason, budgetError.Code, routingErr)
 	} else {
@@ -237,9 +238,7 @@ func applyRequestContextEstimate(snapshot *requestSignalSnapshot, ctx *RequestCo
 		return
 	}
 	ctx.VSRContextTokenCount = snapshot.ContextTokenFloor
-	ctx.VSRContextTextBytes = snapshot.ContextTextBytes
 	ctx.VSRContextEquivalentBytes = snapshot.ContextEquivalentBytes
-	ctx.VSRContextHasNonText = snapshot.ContextHasNonText
 	ctx.VSRContextReserveTokens = snapshot.ContextReserveTokens
 }
 

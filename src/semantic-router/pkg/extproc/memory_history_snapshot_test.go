@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,9 +50,15 @@ func TestExtractMemoryInfo_DetachesNestedHistory(t *testing.T) {
 	// Serialize the expected value before mutation, independently of the clone helper.
 	want, err := json.Marshal(reqCtx.SemanticRequest.Messages)
 	require.NoError(t, err)
+	call := reqCtx.SemanticRequest.Messages[0].Content[1].ToolCall
+	extra := `{"opaque":"` + strings.Repeat("x", maxMemorySnapshotBytes) + `"}`
+	call.ExtraContent = json.RawMessage(extra)
+	require.NoError(t, validateMemorySnapshotBudget(reqCtx.SemanticRequest.Messages, nil, nil))
 	sessionID, userID, history, err := extractMemoryInfo(reqCtx)
 	require.NoError(t, err)
 
+	require.Empty(t, history[0].Content[1].ToolCall.ExtraContent)
+	require.Equal(t, extra, string(call.ExtraContent))
 	reqCtx.SessionID = "changed-session"
 	reqCtx.Headers[headers.AuthzUserID] = "changed-user"
 	reqCtx.SemanticRequest.Messages[0].Role = llmprotocol.RoleAssistant

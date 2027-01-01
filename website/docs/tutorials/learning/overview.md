@@ -114,12 +114,18 @@ The shared store is optional. Request-time reads use a strict timeout and fail
 open to the bounded local store. Response-side updates write the same snapshot
 to Redis so another replica can recover conversation protection state.
 
+A request makes many calls to the store, so a store that is down is left alone:
+after three calls in a row without an answer the Router works from its own
+memory, and logs `session_state_store_rests`. It asks every second whether the
+store is back, and logs `session_state_store_answers` when it is.
+
 The shared store also keeps what a Router remembers of the replies it handed a
-session's client: the provider id behind each short tool-call id, the model
-that signed each block of reasoning, the tool loop each call belongs to, a held
-turn's failover, the model that last served each `prompt_cache_key`, and the
-conversation a rewritten start continues. Every Router writes these through, so
-a session's next request can reach any replica.
+session's client: the provider id behind each short tool-call id, the
+`extra_content` of each tool call, the model that signed each block of
+reasoning, the tool loop each call belongs to, a held turn's failover, the model
+that last served each `prompt_cache_key`, and the conversation a rewritten start
+continues. Every Router writes these through, so a session's next request can
+reach any replica.
 
 - What never changes once written, an id's provider id or a block's signer, a
   Router reads from its own copy, and from the store on a miss.

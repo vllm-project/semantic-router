@@ -7,9 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
@@ -398,10 +401,41 @@ func boolGauge(value bool) float64 {
 	return 0
 }
 
+type readySeries struct {
+	gauge *prometheus.GaugeVec
+	mu    sync.Mutex
+	ready map[string]map[*group]struct{}
+}
+
+var (
+	replicaReadySeries    = readySeries{gauge: replicaReadyGauge, ready: make(map[string]map[*group]struct{})}
+	deploymentReadySeries = readySeries{gauge: readyGauge, ready: make(map[string]map[*group]struct{})}
+)
+
+// record clears a series only when no other group still reports it ready.
+func (s *readySeries) record(g *group, ready bool, labels ...string) {
+	key := strings.Join(labels, "\x00")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ready {
+		if s.ready[key] == nil {
+			s.ready[key] = make(map[*group]struct{})
+		}
+		s.ready[key][g] = struct{}{}
+	} else {
+		delete(s.ready[key], g)
+		if len(s.ready[key]) > 0 {
+			return
+		}
+		delete(s.ready, key)
+	}
+	s.gauge.WithLabelValues(labels...).Set(boolGauge(ready))
+}
+
 func (g *group) recordReady(deployment string, ready bool) {
-	replicaReadyGauge.WithLabelValues(deployment, g.plan.replica).Set(boolGauge(ready))
+	replicaReadySeries.record(g, ready, deployment, g.plan.replica)
 	if g.plan.pool {
 		return
 	}
-	readyGauge.WithLabelValues(deployment).Set(boolGauge(ready))
+	deploymentReadySeries.record(g, ready, deployment)
 }

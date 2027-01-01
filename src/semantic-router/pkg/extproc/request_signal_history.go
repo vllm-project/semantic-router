@@ -19,9 +19,7 @@ type signalConversationHistory struct {
 	lastUserHasText          bool
 	metadata                 map[string]string
 	contextTokenFloor        int
-	contextTextBytes         int
 	contextEquivalentBytes   int
-	contextHasNonText        bool
 	contextReserveTokens     int
 
 	// Conversation-shape facts for the conversation signal family.
@@ -36,6 +34,8 @@ type signalConversationHistory struct {
 	assistantToolCallCount    int
 	toolResultCount           int
 	inputModality             classification.InputModalityFacts
+	lastAssistantToolNames    []string
+	lastAssistantToolArgs     []string
 	currentUserImages         []string
 	turns                     []classification.ConversationTurn
 	images                    []string
@@ -70,9 +70,7 @@ func signalConversationHistoryFromSnapshot(result *requestSignalSnapshot) signal
 		lastUserHasText:           result.LastUserHasText,
 		metadata:                  cloneRoutingMetadata(result.Metadata),
 		contextTokenFloor:         result.ContextTokenFloor,
-		contextTextBytes:          result.ContextTextBytes,
 		contextEquivalentBytes:    result.ContextEquivalentBytes,
-		contextHasNonText:         result.ContextHasNonText,
 		contextReserveTokens:      result.ContextReserveTokens,
 		hasDeveloperMessage:       result.HasDeveloperMessage,
 		userMessageCount:          result.UserMessageCount,
@@ -85,6 +83,8 @@ func signalConversationHistoryFromSnapshot(result *requestSignalSnapshot) signal
 		assistantToolCallCount:    result.AssistantToolCallCount,
 		toolResultCount:           result.ToolResultCount,
 		inputModality:             result.InputModality,
+		lastAssistantToolNames:    append([]string(nil), result.LastAssistantToolNames...),
+		lastAssistantToolArgs:     append([]string(nil), result.LastAssistantToolArgs...),
 		turns:                     result.PriorTurns(),
 		images:                    append([]string(nil), result.Images...),
 		currentUserImages:         result.CurrentUserImages,

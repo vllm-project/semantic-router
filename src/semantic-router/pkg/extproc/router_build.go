@@ -564,6 +564,7 @@ func (components *routerComponents) buildRouter() *OpenAIRouter {
 	}
 	if components.classificationSvc != nil {
 		components.classificationSvc.SetEvalModelSelector(router)
+		components.classificationSvc.SetMessageWriter(messageWriterInPreview)
 	}
 
 	components.resources.add(func() error {
