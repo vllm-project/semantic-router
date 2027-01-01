@@ -81,7 +81,14 @@ from . import extensions as ext
 from . import mobius_box_release as BX
 from . import mobius_boxes as boxes
 from . import mobius_media as media
-from .answers import answer, tempered
+from .answers import (
+    CORE_TYPES,
+    Temperature,
+    answer,
+    read_temperatures,
+    temperature_of,
+    tempered,
+)
 from .bases import BASES, Base, Encoder, Images, QuestionList
 from .prompt import Rows, describe, options, set_branches
 from .qwen_images import QwenImageProcessor, Zoom
@@ -109,7 +116,6 @@ CONFIG_FILES = (
     "chat_template.jinja",
 )
 GOLDEN_QUESTIONS = golden_questions("Anything else")
-CORE_TYPES = ("noul", "choice", "score")
 SET_THRESHOLD = 0.5
 VISION_TOWER = "vision"
 # A release's vision pack: the image modules' tensors and their record (``mobius_mg_vision.write_pack``).
@@ -252,58 +258,6 @@ def _recurrence(decision: Mapping[str, Any], text: Mapping[str, Any]) -> Any:
     except (TypeError, ValueError) as exc:
         raise PackageError(f"decision_config.json's {exc}") from exc
     return value
-
-
-# Option-count buckets of a calibrated temperature, as the release's engines name them.
-BUCKETS = (("2", 2, 2), ("3-4", 3, 4), ("5-9", 5, 9), ("10+", 10, None))
-Temperature = float | dict[str, float]
-
-
-def _positive(name: str, value: Any) -> float:
-    try:
-        temperature = float(value)
-    except (TypeError, ValueError):
-        temperature = math.nan
-    if not math.isfinite(temperature) or temperature <= 0:
-        raise PackageError(f"decision_config.json's {name} must be a positive number")
-    return temperature
-
-
-def _temperatures(configured: Any) -> dict[str, Temperature]:
-    """``decision_config.json``'s ``temperature`` as the release's engines read it: absent (1), one
-    number for every type, or ``{"default": t, "choice": x, "noul": x, "score": x}``, where a type
-    left out takes ``default`` and each ``x`` is a number or option-count buckets
-    ``{"2": t, "3-4": t, "5-9": t, "10+": t}`` (a bucket left out takes the buckets' own
-    ``default``, else 1). Other keys, such as ``fitted_on``, are ignored."""
-    if configured is None:
-        return dict.fromkeys(CORE_TYPES, 1.0)
-    if not isinstance(configured, Mapping):
-        return dict.fromkeys(CORE_TYPES, _positive("temperature", configured))
-    default = _positive("temperature.default", configured.get("default", 1.0))
-    temperatures: dict[str, Temperature] = {}
-    for kind in CORE_TYPES:
-        value = configured.get(kind, default)
-        if not isinstance(value, Mapping):
-            temperatures[kind] = _positive(f"temperature.{kind}", value)
-            continue
-        unknown = sorted(set(value) - {name for name, _, _ in BUCKETS} - {"default"})
-        if unknown:
-            raise PackageError(
-                f"decision_config.json's temperature.{kind} has unknown option-count buckets {unknown}"
-            )
-        temperatures[kind] = {
-            name: _positive(f"temperature.{kind}.{name}", t)
-            for name, t in value.items()
-        }
-    return temperatures
-
-
-def _bucket(options: int) -> str:
-    """A question's option-count bucket; one option falls in the first (its probability is 1 at any temperature)."""
-    for name, low, high in BUCKETS:
-        if options >= low and (high is None or options <= high):
-            return name
-    return BUCKETS[0][0]
 
 
 def _weights(root: Path) -> tuple[Path, ...]:
@@ -499,7 +453,7 @@ class MobiusFamily(ModelFamily):
         details: MobiusPackage = package.details["package"]
         decision = details.decision
         base = BASES[decision["base_family"]]
-        temperatures = _temperatures(decision.get("temperature"))
+        temperatures = read_temperatures(decision.get("temperature"))
         readout = load_file(str(details.root / "readout.safetensors"))[
             "readout"
         ].float()
@@ -2170,10 +2124,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
 
     def temperature(self, item: MobiusItem) -> float:
         """The package's temperature for this question's type, or its option-count bucket's."""
-        value = self.temperatures[item.task_type]
-        if not isinstance(value, dict):
-            return value
-        return value.get(_bucket(len(item.keys)), value.get("default", 1.0))
+        return temperature_of(self.temperatures, item.task_type, len(item.keys))
 
     def answer(self, item: Any, logits: Read) -> dict[str, Any]:
         if logits is None or not isinstance(logits, list):

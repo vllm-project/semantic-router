@@ -58,17 +58,8 @@ func (rc *RouterConfig) ModelNameMatches(candidateName string, modelName string)
 }
 
 func (c *RouterConfig) resolveModelConfigKey(modelName string) (string, bool) {
-	if _, ok := c.ModelConfig[modelName]; ok {
-		return modelName, true
-	}
-	for configuredName, params := range c.ModelConfig {
-		for _, extID := range params.ExternalModelIDs {
-			if extID == modelName {
-				return configuredName, true
-			}
-		}
-	}
-	return "", false
+	name, _, ok := c.resolveModelConfigEntry(modelName)
+	return name, ok
 }
 
 func normalizeEntrypointNames(names []string) []string {
