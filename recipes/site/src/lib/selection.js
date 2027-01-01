@@ -2,7 +2,7 @@
 // Pure, so the static HTML and the client agree.
 import { CPU_ROUTING_GIB, decisionModelFor, memoryFit } from "./router.js";
 import { formatOf, withFormat } from "./formats.js";
-import { hardwareState, runsOn } from "./hardware.js";
+import { hardwareState } from "./hardware.js";
 
 const valid = (map, id) => (id && map[id] ? id : null);
 
@@ -50,13 +50,13 @@ export function routerSelection(data, query = {}) {
   const { recipe } = data;
   const renamed = valid(data.packs, query.style) ? null : renamedStyle(data.packs, query.style);
   const p = valid(data.packs, query.style) || renamed || valid(data.packs, recipe.defaultPack) || recipe.packs[0];
-  let dm = bySlug(data.decisionModels, query.decision_model);
+  const requested = bySlug(data.decisionModels, query.decision_model);
   const hw = valid(data.hardware, query.hardware)
-    || preferredHardware(data, data.decisionModels[dm || recipe.defaultDecisionModel]);
-  if (!dm || !runsOn(data.decisionModels[dm], data.hardware[hw])) dm = decisionModelFor(data, hw);
+    || preferredHardware(data, data.decisionModels[requested || recipe.defaultDecisionModel]);
+  const dm = decisionModelFor(data, hw, requested);
   const harness = valid(data.harnesses, query.harness) || recipe.harnesses[0];
   const target = query.target === "kubernetes" ? "kubernetes" : "docker";
-  return { pack: p, dm, hw, harness, target, ...(renamed ? { styleRenamedFrom: query.style } : {}) };
+  return { pack: p, dm, hw, harness, target, ...(requested && requested !== dm ? { switchedFrom: requested } : {}), ...(renamed ? { styleRenamedFrom: query.style } : {}) };
 }
 
 // One worker per GPU, so a GPU node takes no more replicas than it has; CPU workers share the host.
