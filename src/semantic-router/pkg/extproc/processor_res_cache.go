@@ -225,7 +225,7 @@ func nonCacheableStopReason(stop llmprotocol.StopReason, sourceStop string) bool
 	}
 }
 
-func trustedUsageCount(field llmprotocol.UsageCount) (int64, bool) {
+func trustedUsageCount(field llmprotocol.TokenCount) (int64, bool) {
 	if field.Value == nil || *field.Value < 0 {
 		return 0, false
 	}
