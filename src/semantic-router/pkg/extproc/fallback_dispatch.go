@@ -14,6 +14,8 @@ import (
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/authz"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -24,6 +26,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/tracing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/pluginruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
@@ -142,6 +145,7 @@ func (r *OpenAIRouter) shouldAttemptFallback(ctx *RequestContext) bool {
 func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, model string) *fallback.ExecutionRecord {
 	if ctx.FallbackRecord == nil {
 		record := orch.NewExecutionRecord(ctx.RequestID, ctx.VSRSelectedDecisionName, model)
+		record.TraceID = requestTraceID(ctx)
 		record.SessionID, record.SessionKey = ctx.SessionID, breakerSessionKey(ctx)
 		if ctx.SemanticRequest != nil {
 			record.ConversationID = ctx.SemanticRequest.ConversationID
@@ -150,6 +154,8 @@ func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, mode
 			record.ConversationID = ctx.ResponseObjectState.ConversationID
 		}
 		ctx.FallbackRecord = record
+	} else if ctx.FallbackRecord.TraceID == "" {
+		ctx.FallbackRecord.TraceID = requestTraceID(ctx)
 	}
 	return ctx.FallbackRecord
 }
@@ -188,6 +194,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	primaryError := errors.New(primaryErrorMsg)
 
 	primaryOutcome := fallback.AttemptOutcome{
+		SpanID:       spanIDString(ctx.UpstreamSpan),
 		Model:        primaryModel,
 		Backend:      backendName,
 		Publisher:    r.primaryPublisher(ctx, primaryModel),
@@ -248,6 +255,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 		"status":        ctx.UpstreamStatusCode,
 		"candidates":    len(ctx.VSREligibleModelRefs),
 	})
+	finishFailedUpstreamSpan(ctx, ctx.UpstreamStatusCode, "request_failed")
 
 	halted := false
 	if retry {
@@ -399,16 +407,34 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	var callErr error
 	candidate.trackInflight(ctx)
 	attemptStart := time.Now()
+	spanCtx, candidateSpan := tracing.StartSpan(
+		attemptCtx, tracing.SpanUpstreamRequest, trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(genAIRequestAttributes(dispatch)...),
+	)
+	tracing.SetSpanAttributes(candidateSpan,
+		attribute.String(tracing.AttrModelName, dispatch.logicalModel),
+		attribute.String(tracing.AttrEndpointAddress, dispatch.backendAddress),
+	)
+	attemptSpanID := spanIDString(candidateSpan)
+	var candidatePromoted bool
+	defer func() {
+		if candidatePromoted {
+			return
+		}
+		finishUpstreamAttemptSpan(candidateSpan, statusCode, callErr)
+	}()
 
 	if r.fallbackCaller != nil {
 		extraHeaders := fallbackRequestHeaders(ctx, dispatch, orch)
-		resBody, statusCode, callErr = r.fallbackCaller(attemptCtx, candidateModel, requestBody, extraHeaders)
+		tracing.InjectSpanContext(spanCtx, extraHeaders)
+		resBody, statusCode, callErr = r.fallbackCaller(spanCtx, candidateModel, requestBody, extraHeaders)
 	} else {
-		resBody, statusCode, callErr = r.dispatchFallbackHTTP(attemptCtx, ctx, dispatch, requestBody, orch)
+		resBody, statusCode, callErr = r.dispatchFallbackHTTP(spanCtx, ctx, dispatch, requestBody, orch)
 	}
 	attemptDuration := time.Since(attemptStart)
 
 	attemptOutcome := fallback.AttemptOutcome{
+		SpanID:           attemptSpanID,
 		Model:            candidateModel,
 		Backend:          dispatch.backendName,
 		Publisher:        r.dispatchPublisher(dispatch),
@@ -454,6 +480,11 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		if !evalResult.Succeeded {
 			return nil, evalResult, fmt.Errorf("fallback attempt evaluation: %s", evalResult.Reason)
 		}
+		if ctx.UpstreamSpan != nil {
+			ctx.UpstreamSpan.End()
+		}
+		ctx.UpstreamSpan = candidateSpan
+		candidatePromoted = true
 		recordNonStreamingFirstResponse(ctx, attemptDuration)
 		completionLatency := attemptDuration
 		if !ctx.StartTime.IsZero() {
@@ -600,6 +631,11 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		if !evalResult.Succeeded {
 			return nil, evalResult, fmt.Errorf("fallback attempt evaluation: %s", evalResult.Reason)
 		}
+		if ctx.UpstreamSpan != nil {
+			ctx.UpstreamSpan.End()
+		}
+		ctx.UpstreamSpan = candidateSpan
+		candidatePromoted = true
 		ctx.FallbackRecord.FinalStatus = "policy_blocked"
 		r.settleFallbackCandidateUsage(ctx, candidate, attemptDuration)
 		policyPlan.commit()
@@ -672,6 +708,11 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	if !evalResult.Succeeded {
 		return nil, evalResult, fmt.Errorf("fallback attempt evaluation: %s", evalResult.Reason)
 	}
+	if ctx.UpstreamSpan != nil {
+		ctx.UpstreamSpan.End()
+	}
+	ctx.UpstreamSpan = candidateSpan
+	candidatePromoted = true
 
 	// Settle usage, cost, session state, and response-policy persistence only
 	// after the final public wire and the attempt itself are accepted.
@@ -961,6 +1002,11 @@ func (r *OpenAIRouter) settleFallbackCandidateUsage(ctx *RequestContext, candida
 	// candidate's own call time is its first response time.
 	recordNonStreamingFirstResponse(ctx, attemptDuration)
 	usage := r.takeNeutralResponseUsage(ctx)
+	responseModel := ""
+	if ctx.SemanticResponse != nil {
+		responseModel = ctx.SemanticResponse.Model
+	}
+	observeUpstreamResponse(ctx, responseModel, usage)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
 	r.calibrateTokenEstimator(ctx, usage.promptTokens)
 
@@ -1058,9 +1104,11 @@ func (r *OpenAIRouter) dispatchFallbackHTTP(
 	if orch != nil && orch.Policy().PerAttemptTimeout > 0 {
 		timeout = orch.Policy().PerAttemptTimeout
 	}
+	reqHeaders := fallbackRequestHeaders(reqCtx, dispatch, orch)
+	tracing.InjectSpanContext(ctx, reqHeaders)
 	return r.dispatchProviderHTTP(ctx, reqCtx, dispatch, providerCall{
 		name: "fallback_dispatch", body: body,
-		headers: fallbackRequestHeaders(reqCtx, dispatch, orch), timeout: timeout,
+		headers: reqHeaders, timeout: timeout,
 	})
 }
 

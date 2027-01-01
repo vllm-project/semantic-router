@@ -30,6 +30,8 @@ type postgresRoutingMetadata struct {
 	// another, and the wire format the client called with.
 	RequestedModel string `json:"requested_model,omitempty"`
 	ClientProtocol string `json:"client_protocol,omitempty"`
+	TraceID        string `json:"trace_id,omitempty"`
+	SpanID         string `json:"span_id,omitempty"`
 }
 
 func marshalPostgresRoutingMetadata(record Record) ([]byte, error) {
@@ -41,6 +43,7 @@ func marshalPostgresRoutingMetadata(record Record) ([]byte, error) {
 		NameFromPrompt: record.SessionNameFromPrompt, ReasoningEffort: record.ReasoningEffort,
 		ReasoningEffortSource: record.ReasoningEffortSource, LadderMove: record.LadderMove, TurnKind: record.TurnKind,
 		RequestedModel: record.RequestedModel, ClientProtocol: record.ClientProtocol,
+		TraceID: record.TraceID, SpanID: record.SpanID,
 		ImageCount: record.ImageCount, HistoryImageCount: record.HistoryImageCount,
 	}
 	if record.ConfidenceScoreAvailable {
@@ -72,5 +75,6 @@ func unmarshalPostgresRoutingMetadata(encoded []byte, record *Record) error {
 	record.ReasoningEffortSource, record.LadderMove, record.TurnKind = metadata.ReasoningEffortSource, metadata.LadderMove, metadata.TurnKind
 	record.ImageCount, record.HistoryImageCount = metadata.ImageCount, metadata.HistoryImageCount
 	record.RequestedModel, record.ClientProtocol = metadata.RequestedModel, metadata.ClientProtocol
+	record.TraceID, record.SpanID = metadata.TraceID, metadata.SpanID
 	return nil
 }

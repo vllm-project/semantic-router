@@ -301,3 +301,77 @@ func requestTraceRoute(raw string) (route, kind string) {
 		return "/{unmatched}", "other"
 	}
 }
+
+func spanIDString(span trace.Span) string {
+	if span == nil {
+		return ""
+	}
+	sc := span.SpanContext()
+	if !sc.IsValid() {
+		return ""
+	}
+	return sc.SpanID().String()
+}
+
+func requestTraceID(ctx *RequestContext) string {
+	if ctx == nil {
+		return ""
+	}
+	for _, span := range []trace.Span{ctx.RequestSpan, trace.SpanFromContext(ctx.TraceContext), ctx.UpstreamSpan} {
+		if span == nil {
+			continue
+		}
+		if sc := span.SpanContext(); sc.IsValid() {
+			return sc.TraceID().String()
+		}
+	}
+	return ""
+}
+
+func requestSpanID(ctx *RequestContext) string {
+	if ctx == nil {
+		return ""
+	}
+	for _, span := range []trace.Span{ctx.RequestSpan, trace.SpanFromContext(ctx.TraceContext)} {
+		if id := spanIDString(span); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func finishUpstreamAttemptSpan(span trace.Span, statusCode int, err error) {
+	if span == nil {
+		return
+	}
+	if statusCode != 0 {
+		tracing.SetSpanAttributes(span, attribute.Int(tracing.AttrHTTPStatusCode, statusCode))
+	}
+	reason := "request_failed"
+	switch {
+	case errors.Is(err, context.Canceled) || status.Code(err) == grpcCodes.Canceled:
+		reason = "request_canceled"
+	case errors.Is(err, context.DeadlineExceeded) || status.Code(err) == grpcCodes.DeadlineExceeded:
+		reason = "request_deadline_exceeded"
+	}
+	if err != nil || statusCode >= 400 || statusCode == 0 {
+		span.SetStatus(codes.Error, reason)
+	}
+	span.End()
+}
+
+func finishFailedUpstreamSpan(ctx *RequestContext, statusCode int, reason string) {
+	if ctx == nil || ctx.UpstreamSpan == nil {
+		return
+	}
+	span := ctx.UpstreamSpan
+	ctx.UpstreamSpan = nil
+	if statusCode != 0 {
+		tracing.SetSpanAttributes(span, attribute.Int(tracing.AttrHTTPStatusCode, statusCode))
+	}
+	if reason == "" {
+		reason = "request_failed"
+	}
+	span.SetStatus(codes.Error, reason)
+	span.End()
+}

@@ -405,6 +405,100 @@ def fault_summary(
     }
 
 
+def correlation_summary(
+    results: list[dict[str, Any]],
+    subject_calls: list[dict[str, Any]],
+    total: int,
+    *,
+    planned_case_ids: Collection[str] | None = None,
+) -> dict[str, Any]:
+    """Summarize content-free trace/replay receipts and explicit unobserved gaps."""
+    expected_ids = (
+        sorted(planned_case_ids)
+        if planned_case_ids is not None
+        else sorted({r.get("case_id") for r in results if r.get("case_id")})
+    )
+    calls_by_case: dict[str, list[dict[str, Any]]] = {}
+    call_receipts: list[dict[str, Any]] = []
+    missing_replay = 0
+    missing_trace = 0
+    missing_usage = 0
+    for call in subject_calls:
+        cid = call.get("case_id")
+        if cid:
+            calls_by_case.setdefault(cid, []).append(call)
+        replay_id = call.get("replay_id")
+        trace_id = call.get("trace_id")
+        usage = call.get("usage")
+        unobserved_fields = []
+        if not replay_id:
+            missing_replay += 1
+            unobserved_fields.append("replay_id")
+        if not trace_id:
+            missing_trace += 1
+            unobserved_fields.append("trace_id")
+        if usage is None:
+            missing_usage += 1
+            unobserved_fields.append("usage")
+        if call.get("selected_model") is None:
+            unobserved_fields.append("selected_model")
+        if call.get("response_status") is None:
+            unobserved_fields.append("response_status")
+        receipt: dict[str, Any] = {
+            "call_id": call.get("id"),
+            "case_id": cid,
+            "target_id": call.get("target_id"),
+            "status": call.get("status"),
+            "call_index": call.get("call_index"),
+            "session_id": call.get("session_id"),
+            "trace_id": trace_id,
+            "span_id": call.get("span_id"),
+            "replay_id": replay_id,
+            "request_id": call.get("request_id"),
+            "response_path": call.get("response_path"),
+            "decision": call.get("decision"),
+            "selected_model": _observed_model(call),
+            "response_status": call.get("response_status"),
+            "finish_reason": call.get("finish_reason"),
+            "usage": usage,
+            "cost_usd": call.get("cost_usd"),
+            "unobserved_fields": unobserved_fields,
+        }
+        if call.get("durable_attempt") is not None:
+            receipt["durable_attempt"] = call["durable_attempt"]
+        if call.get("attempts") is not None:
+            receipt["attempts"] = call["attempts"]
+        call_receipts.append(receipt)
+
+    results_by_case = {
+        r["case_id"]: r for r in results if isinstance(r.get("case_id"), str)
+    }
+    cases_without_subject_calls = [
+        cid for cid in expected_ids if not calls_by_case.get(cid)
+    ]
+    cancelled_cases = sorted(
+        cid for cid, row in results_by_case.items() if row.get("status") == "cancelled"
+    )
+    unexecuted_planned_cases = [
+        cid for cid in expected_ids if cid not in results_by_case
+    ]
+    return {
+        "planned_cases": total,
+        "observed_subject_calls": len(subject_calls),
+        "trace_correlated_calls": len(subject_calls) - missing_trace,
+        "replay_correlated_calls": len(subject_calls) - missing_replay,
+        "calls": call_receipts,
+        "unobserved": {
+            "cases_without_subject_calls": cases_without_subject_calls,
+            "unexecuted_planned_cases": unexecuted_planned_cases,
+            "cancelled_cases": cancelled_cases,
+            "calls_missing_replay_id": missing_replay,
+            "calls_missing_trace_id": missing_trace,
+            "calls_missing_usage": missing_usage,
+        },
+    }
+
+
 def metric(
     target_id: str,
     results: list[dict[str, Any]],
@@ -517,6 +611,9 @@ def metric(
             total,
             planned_case_ids=planned_case_ids,
             binary_grades=not preview and not non_binary,
+        ),
+        "correlation": correlation_summary(
+            results, subject, total, planned_case_ids=planned_case_ids
         ),
         "queue_wait_p50_s": percentile(
             [r["queue_wait_s"] for r in results if r.get("queue_wait_s") is not None],
@@ -1346,6 +1443,8 @@ def compare(store, baseline_id, candidate_id):
                 "wins": sum(d > 0 for d in diffs),
                 "losses": sum(d < 0 for d in diffs),
                 "ties": sum(d == 0 for d in diffs),
+                "baseline_correlation": base_metric["correlation"],
+                "candidate_correlation": cand_metric["correlation"],
             }
         )
     return {

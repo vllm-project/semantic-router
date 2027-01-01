@@ -419,6 +419,7 @@ type CommitState struct {
 type AttemptOutcome struct {
 	AttemptID         string        `json:"attempt_id"`
 	Ordinal           int           `json:"ordinal"`
+	SpanID            string        `json:"span_id,omitempty"`
 	Model             string        `json:"model"`
 	Backend           string        `json:"backend"`
 	ProviderRequestID string        `json:"provider_request_id,omitempty"`
@@ -469,6 +470,7 @@ type TokenUsageSummary struct {
 // ExecutionRecord tracks the entire lifecycle of a request across all its attempts.
 type ExecutionRecord struct {
 	RequestID      string            `json:"request_id"`
+	TraceID        string            `json:"trace_id,omitempty"`
 	SessionID      string            `json:"session_id,omitempty"`
 	ConversationID string            `json:"conversation_id,omitempty"`
 	DecisionName   string            `json:"decision_name,omitempty"`
