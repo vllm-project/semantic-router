@@ -48,16 +48,19 @@ type RouterExperienceEntryState struct {
 	Overprovisioned         float64   `json:"overprovisioned"`
 	Failed                  float64   `json:"failed"`
 	LatencyEWMA             float64   `json:"latency_ewma,omitempty"`
+	LatencyObserved         bool      `json:"latency_observed,omitempty"`
 	CacheHitEWMA            float64   `json:"cache_hit_ewma,omitempty"`
 	CacheWriteEWMA          float64   `json:"cache_write_ewma,omitempty"`
+	CacheObserved           bool      `json:"cache_observed,omitempty"`
 	InputCostMultiplierEWMA float64   `json:"input_cost_multiplier_ewma,omitempty"`
+	InputCostObserved       bool      `json:"input_cost_observed,omitempty"`
 	TelemetrySamples        float64   `json:"telemetry_samples,omitempty"`
 	DecayedAt               time.Time `json:"decayed_at"`
 	LastUpdated             time.Time `json:"last_updated"`
 }
 
 // RouterExperienceBatch is an idempotent per-(replica, seq) delta batch for one
-// (model, revision).
+// (model, revision). When ReplicaID is set, Seq is 1-based and must be >= 1.
 type RouterExperienceBatch struct {
 	ReplicaID string
 	Seq       uint64
@@ -192,6 +195,10 @@ func (s *redisRouterExperienceStore) MergeBatch(
 	}
 	batch.Model = model
 	batch.Revision = strings.TrimSpace(batch.Revision)
+	batch.ReplicaID = strings.TrimSpace(batch.ReplicaID)
+	if batch.ReplicaID != "" && batch.Seq == 0 {
+		return RouterExperienceModelState{}, fmt.Errorf("experience batch seq must be >= 1 when replica_id is set")
+	}
 	field := ExperienceModelField(batch.Model, batch.Revision)
 
 	var lastErr error
@@ -346,6 +353,22 @@ func decayEntryState(entry RouterExperienceEntryState, tRef time.Time) RouterExp
 func combineDecayedEntryStates(a, b RouterExperienceEntryState, tRef time.Time) RouterExperienceEntryState {
 	weightA := entrySampleWeight(a)
 	weightB := entrySampleWeight(b)
+	latencyEWMA, latencyObs := BlendExperienceEWMA(
+		a.LatencyEWMA, a.LatencyObserved || a.LatencyEWMA > 0, weightA, a.LastUpdated,
+		b.LatencyEWMA, b.LatencyObserved || b.LatencyEWMA > 0, weightB, b.LastUpdated,
+	)
+	cacheHitEWMA, cacheHitObs := BlendExperienceEWMA(
+		a.CacheHitEWMA, a.CacheObserved || a.CacheHitEWMA > 0, weightA, a.LastUpdated,
+		b.CacheHitEWMA, b.CacheObserved || b.CacheHitEWMA > 0, weightB, b.LastUpdated,
+	)
+	cacheWriteEWMA, cacheWriteObs := BlendExperienceEWMA(
+		a.CacheWriteEWMA, a.CacheObserved || a.CacheWriteEWMA > 0, weightA, a.LastUpdated,
+		b.CacheWriteEWMA, b.CacheObserved || b.CacheWriteEWMA > 0, weightB, b.LastUpdated,
+	)
+	inputCostEWMA, inputCostObs := BlendExperienceEWMA(
+		a.InputCostMultiplierEWMA, a.InputCostObserved || a.InputCostMultiplierEWMA > 0, weightA, a.LastUpdated,
+		b.InputCostMultiplierEWMA, b.InputCostObserved || b.InputCostMultiplierEWMA > 0, weightB, b.LastUpdated,
+	)
 	return RouterExperienceEntryState{
 		Decision:                a.Decision,
 		Tier:                    a.Tier,
@@ -354,10 +377,13 @@ func combineDecayedEntryStates(a, b RouterExperienceEntryState, tRef time.Time) 
 		Underpowered:            a.Underpowered + b.Underpowered,
 		Overprovisioned:         a.Overprovisioned + b.Overprovisioned,
 		Failed:                  a.Failed + b.Failed,
-		LatencyEWMA:             BlendExperienceEWMA(a.LatencyEWMA, weightA, a.LastUpdated, b.LatencyEWMA, weightB, b.LastUpdated),
-		CacheHitEWMA:            BlendExperienceEWMA(a.CacheHitEWMA, weightA, a.LastUpdated, b.CacheHitEWMA, weightB, b.LastUpdated),
-		CacheWriteEWMA:          BlendExperienceEWMA(a.CacheWriteEWMA, weightA, a.LastUpdated, b.CacheWriteEWMA, weightB, b.LastUpdated),
-		InputCostMultiplierEWMA: BlendExperienceEWMA(a.InputCostMultiplierEWMA, weightA, a.LastUpdated, b.InputCostMultiplierEWMA, weightB, b.LastUpdated),
+		LatencyEWMA:             latencyEWMA,
+		LatencyObserved:         latencyObs,
+		CacheHitEWMA:            cacheHitEWMA,
+		CacheWriteEWMA:          cacheWriteEWMA,
+		CacheObserved:           cacheHitObs || cacheWriteObs,
+		InputCostMultiplierEWMA: inputCostEWMA,
+		InputCostObserved:       inputCostObs,
 		TelemetrySamples:        a.TelemetrySamples + b.TelemetrySamples,
 		DecayedAt:               tRef,
 		LastUpdated:             laterTime(a.LastUpdated, b.LastUpdated),
@@ -368,26 +394,30 @@ func entrySampleWeight(entry RouterExperienceEntryState) float64 {
 	return entry.GoodFit + entry.Underpowered + entry.Overprovisioned + entry.Failed + entry.TelemetrySamples
 }
 
-// BlendExperienceEWMA combines two weighted EWMA values, falling back to the
-// newer observation when both weights are zero.
-func BlendExperienceEWMA(valA, weightA float64, timeA time.Time, valB, weightB float64, timeB time.Time) float64 {
-	if valA <= 0 && valB <= 0 {
-		return 0
+// BlendExperienceEWMA combines two weighted EWMA observations, preserving valid
+// zero observations (such as a 0% cache hit rate) while ignoring unobserved
+// entries.
+func BlendExperienceEWMA(
+	valA float64, obsA bool, weightA float64, timeA time.Time,
+	valB float64, obsB bool, weightB float64, timeB time.Time,
+) (float64, bool) {
+	if !obsA && !obsB {
+		return 0, false
 	}
-	if valA <= 0 {
-		return valB
+	if !obsA {
+		return valB, true
 	}
-	if valB <= 0 {
-		return valA
+	if !obsB {
+		return valA, true
 	}
 	total := weightA + weightB
 	if total > 0 {
-		return (valA*weightA + valB*weightB) / total
+		return (valA*weightA + valB*weightB) / total, true
 	}
 	if timeB.After(timeA) {
-		return valB
+		return valB, true
 	}
-	return valA
+	return valA, true
 }
 
 func pruneReplicaSeqs(seqs map[string]RouterExperienceReplicaSeq, keepID string, ttl time.Duration, now time.Time) {

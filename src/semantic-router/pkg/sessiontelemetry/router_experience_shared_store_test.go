@@ -258,6 +258,13 @@ func TestExperienceStoreValidationAndUnavailableErrors(t *testing.T) {
 	if _, err = store.MergeBatch(context.Background(), RouterExperienceBatch{}); err == nil {
 		t.Fatal("expected error for empty model in MergeBatch")
 	}
+	if _, err = store.MergeBatch(context.Background(), RouterExperienceBatch{
+		ReplicaID: "r1",
+		Seq:       0,
+		Model:     "model-a",
+	}); err == nil {
+		t.Fatal("expected error for seq=0 with non-empty replica_id")
+	}
 
 	// Empty store returns empty fleet snapshot without error.
 	empty, err := store.PullAll(context.Background())
@@ -276,5 +283,103 @@ func TestExperienceStoreValidationAndUnavailableErrors(t *testing.T) {
 	}
 	if _, err = store.PullAll(context.Background()); err == nil {
 		t.Fatal("expected PullAll error when Redis is away")
+	}
+}
+
+func TestExperienceStoreZeroCacheHitObservedVsUnobserved(t *testing.T) {
+	server := miniredis.RunT(t)
+	store, err := NewRedisRouterExperienceStore(RedisRouterSessionStoreConfig{
+		Address: server.Addr(),
+		Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewRedisRouterExperienceStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	key := ExperienceEntryMapKey("code", 1, "model-a")
+
+	// Replica A observes an 80% cache hit rate.
+	if _, err = store.MergeBatch(context.Background(), RouterExperienceBatch{
+		ReplicaID: "replica-a",
+		Seq:       1,
+		Model:     "model-a",
+		Revision:  "rev-1",
+		DecayedAt: now,
+		Entries: []RouterExperienceEntryState{
+			{
+				Decision:         "code",
+				Tier:             1,
+				Model:            "model-a",
+				CacheHitEWMA:     0.8,
+				CacheObserved:    true,
+				TelemetrySamples: 1,
+				DecayedAt:        now,
+				LastUpdated:      now,
+			},
+		},
+	}); err != nil {
+		t.Fatalf("MergeBatch(A): %v", err)
+	}
+
+	// Replica B observes a real 0% cache hit rate and must pull the blend down to 0.4.
+	merged, err := store.MergeBatch(context.Background(), RouterExperienceBatch{
+		ReplicaID: "replica-b",
+		Seq:       1,
+		Model:     "model-a",
+		Revision:  "rev-1",
+		DecayedAt: now,
+		Entries: []RouterExperienceEntryState{
+			{
+				Decision:         "code",
+				Tier:             1,
+				Model:            "model-a",
+				CacheHitEWMA:     0.0,
+				CacheObserved:    true,
+				TelemetrySamples: 1,
+				DecayedAt:        now,
+				LastUpdated:      now,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("MergeBatch(B): %v", err)
+	}
+	entry := merged.Entries[key]
+	if !entry.CacheObserved {
+		t.Fatal("expected CacheObserved to remain true after merging 0% cache hit rate")
+	}
+	if math.Abs(entry.CacheHitEWMA-0.4) > 1e-6 {
+		t.Fatalf("merged CacheHitEWMA = %v, want 0.4", entry.CacheHitEWMA)
+	}
+
+	// Replica C records only an outcome without cache telemetry and must not dilute 0.4.
+	merged, err = store.MergeBatch(context.Background(), RouterExperienceBatch{
+		ReplicaID: "replica-c",
+		Seq:       1,
+		Model:     "model-a",
+		Revision:  "rev-1",
+		DecayedAt: now,
+		Entries: []RouterExperienceEntryState{
+			{
+				Decision:    "code",
+				Tier:        1,
+				Model:       "model-a",
+				GoodFit:     2,
+				DecayedAt:   now,
+				LastUpdated: now,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("MergeBatch(C): %v", err)
+	}
+	entry = merged.Entries[key]
+	if !entry.CacheObserved {
+		t.Fatal("expected CacheObserved to remain true after unobserved replica batch")
+	}
+	if math.Abs(entry.CacheHitEWMA-0.4) > 1e-6 {
+		t.Fatalf("unobserved replica altered CacheHitEWMA: got %v, want 0.4", entry.CacheHitEWMA)
 	}
 }
