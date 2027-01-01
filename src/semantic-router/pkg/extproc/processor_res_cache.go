@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -25,6 +26,7 @@ func (r *OpenAIRouter) updateResponseCache(ctx *RequestContext, responseBody []b
 	if !r.semanticCacheEnabledForRequest(ctx) {
 		return
 	}
+	r.observeUpstreamCacheLatency(ctx)
 	// An answer whose stop reason reports cancellation, an error, context
 	// window exhaustion, or a provider-specific abnormal termination (such as
 	// abort, error, model_length, repetition, or insufficient_system_resource)
@@ -217,4 +219,46 @@ func nonCacheableStopReason(stop llmprotocol.StopReason, sourceStop string) bool
 	default:
 		return false
 	}
+}
+
+// observeUpstreamCacheLatency reports measured upstream latency and prompt-prefix
+// cache hit telemetry to eviction policies that implement cache.UpstreamLatencyObserver.
+func (r *OpenAIRouter) observeUpstreamCacheLatency(ctx *RequestContext) {
+	if ctx == nil || ctx.SemanticResponse == nil || ctx.StartTime.IsZero() {
+		return
+	}
+	observer, ok := r.Cache.(cache.UpstreamLatencyObserver)
+	if !ok || observer == nil {
+		return
+	}
+	usage := ctx.SemanticResponse.Usage
+	if usage.InputCacheRead.Value == nil ||
+		(usage.InputCacheRead.Provenance != llmprotocol.UsageAuthoritative &&
+			usage.InputCacheRead.Provenance != llmprotocol.UsageDerived) {
+		return
+	}
+	var promptTokens int64
+	if usage.InputTotal.Value != nil && *usage.InputTotal.Value > 0 {
+		promptTokens = *usage.InputTotal.Value
+	} else {
+		if usage.InputUncached.Value != nil {
+			promptTokens += *usage.InputUncached.Value
+		}
+		if usage.InputCacheRead.Value != nil {
+			promptTokens += *usage.InputCacheRead.Value
+		}
+		if usage.InputCacheWrite.Value != nil {
+			promptTokens += *usage.InputCacheWrite.Value
+		}
+	}
+	if promptTokens <= 0 {
+		return
+	}
+	latencySec := time.Since(ctx.StartTime).Seconds()
+	if latencySec <= 0 {
+		return
+	}
+	cachedTokens := *usage.InputCacheRead.Value
+	prefixHit := cachedTokens > 0 && cachedTokens*2 >= promptTokens
+	observer.ObserveUpstreamLatency(latencySec, int(promptTokens), prefixHit)
 }

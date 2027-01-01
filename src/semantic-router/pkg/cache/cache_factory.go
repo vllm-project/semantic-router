@@ -61,7 +61,7 @@ func validateInMemoryCacheConfig(config CacheConfig) error {
 		return fmt.Errorf("max_entries cannot be negative for in-memory cache, got: %d", config.MaxEntries)
 	}
 	switch config.EvictionPolicy {
-	case "", FIFOEvictionPolicyType, LRUEvictionPolicyType, LFUEvictionPolicyType:
+	case "", FIFOEvictionPolicyType, LRUEvictionPolicyType, LFUEvictionPolicyType, ShadowCacheEvictionPolicyType:
 	default:
 		return fmt.Errorf("unsupported eviction_policy: %s", config.EvictionPolicy)
 	}
