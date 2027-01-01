@@ -1053,9 +1053,10 @@ class Graphs:
         padded = any(n != length for n in lengths)
         gate = self.gate
         groups = gate.indices(rows, input_ids.device) if gate is not None else ()
+        key = self._key(rows, length, padded, groups)
         if gate is None or not groups:
             return self.run(
-                (rows, length, padded),
+                key,
                 (input_ids, attention_mask),
                 lambda ids, mask: self.eager(ids, mask, padded),
                 rows * length,
@@ -1070,11 +1071,26 @@ class Graphs:
                 return self.eager(ids, mask, padded)
 
         return self.run(
-            (rows, length, padded, tuple((name, len(index)) for name, index in groups)),
+            key,
             (input_ids, attention_mask, *(index for _, index in groups)),
             gated,
             rows * length,
         )
+
+    @staticmethod
+    def _key(
+        rows: int,
+        length: int,
+        padded: bool,
+        groups: Sequence[tuple[str, torch.Tensor]],
+    ) -> Hashable:
+        shape = (rows, length, padded)
+        return (*shape, tuple((n, len(i)) for n, i in groups)) if groups else shape
+
+    def admits_rows(self, rows: int, length: int, padded: bool) -> bool:
+        """``admits`` for padded rows of this shape with the adapters the gate has on."""
+        groups = self.gate.indices(rows, torch.device("cpu")) if self.gate else ()
+        return self.admits(self._key(rows, length, padded, groups), rows * length)
 
     def run(
         self,
