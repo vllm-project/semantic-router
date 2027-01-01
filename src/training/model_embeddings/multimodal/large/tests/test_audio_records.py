@@ -1,4 +1,4 @@
-"""CPU regression test for audio decoding in download_data.build_audio_records."""
+"""CPU regression test for build_audio_records on audio stored as a file path."""
 
 from __future__ import annotations
 
@@ -33,8 +33,8 @@ class AudioRecordsTest(unittest.TestCase):
             seconds = np.arange(SAMPLE_RATE) / SAMPLE_RATE
             tone = (0.5 * np.sin(2 * np.pi * 440 * seconds)).astype(np.float32)
             sf.write(fixture, tone, SAMPLE_RATE, subtype="PCM_16")
-            # Only the Hub download is replaced. Casting, decoding and writing
-            # run through the installed datasets and soundfile.
+            # Only the Hub download is replaced. The installed datasets does the
+            # cast. soundfile does the decoding and writing.
             source = Dataset.from_dict({"audio": [fixture], "raw_text": ["a tone"]})
             output_root = os.path.join(tmp, "out")
             source_cache = os.path.join(tmp, "voxpopuli.jsonl")
