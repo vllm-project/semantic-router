@@ -19,9 +19,8 @@ type sealedThought struct {
 	Text  int    `json:"text,omitempty"`
 	Calls int    `json:"calls,omitempty"`
 	Words string `json:"words,omitempty"`
-	// ID and Encrypted are of a GPT's item, Signature is of a Claude's block. A
-	// Redacted block is nothing else.
-	ID        string `json:"id,omitempty"`
+	// Encrypted is of a GPT's item, Signature is of a Claude's block. A Redacted
+	// block is nothing else.
 	Encrypted string `json:"encrypted_content,omitempty"`
 	Signature string `json:"signature,omitempty"`
 	Redacted  bool   `json:"redacted,omitempty"`
@@ -48,7 +47,7 @@ func openThought(seal, model string) (thought *sealedThought, own bool) {
 func (thought *sealedThought) content(target llmprotocol.WireFormat) (llmprotocol.Content, bool) {
 	switch {
 	case target == llmprotocol.OpenAIResponsesV1 && thought.Encrypted != "":
-		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: encryptedReasoning(thought.ID, thought.Encrypted)}, true
+		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, ReasoningDetail: encryptedReasoning(thought.Encrypted)}, true
 	case target == llmprotocol.AnthropicMessagesV1 && thought.Redacted:
 		return llmprotocol.Content{Kind: llmprotocol.ContentReasoning, Signature: thought.Signature, Reasoning: llmprotocol.ReasoningScopeRedacted}, true
 	case target == llmprotocol.AnthropicMessagesV1 && thought.Signature != "":
@@ -124,7 +123,7 @@ func (sealer *reasoningSealer) endThought(content llmprotocol.Content) (seal *ll
 	thought := sealer.next
 	switch {
 	case llmprotocol.IsResponsesReasoning(content.ReasoningDetail):
-		thought.ID, thought.Encrypted = content.ReasoningDetail.ID.Value, content.ReasoningDetail.Data.Value
+		thought.Encrypted = content.ReasoningDetail.Data.Value
 	case content.Signature != "":
 		thought.Signature, thought.Redacted = content.Signature, llmprotocol.IsRedactedReasoning(content)
 	default:

@@ -78,6 +78,8 @@ type sentPrompt struct {
 	// of providers.models that serves it.
 	model, backend string
 	body           []byte
+	// effort is where body sets its effort, which can take a header.
+	effort *placedEffort
 	// at is when the provider was sent the prompt.
 	at time.Time
 }
@@ -199,7 +201,7 @@ func (r *OpenAIRouter) noteSentPrompt(ctx *RequestContext, dispatch *providerDis
 		return
 	}
 	ctx.sentPrompt = &sentPrompt{
-		thread: thread, turn: turn, model: dispatch.logicalModel, backend: backend, body: body, at: time.Now(),
+		thread: thread, turn: turn, model: dispatch.logicalModel, backend: backend, body: body, effort: dispatch.placedEffort, at: time.Now(),
 	}
 }
 
@@ -421,6 +423,7 @@ func (r *OpenAIRouter) sendWarmRead(ctx context.Context, prompt *warmPrompt) (re
 	if err != nil {
 		return responseUsageMetrics{}, err
 	}
+	dispatch.placedEffort = prompt.effort
 	body, err := warmReadBody(prompt.body)
 	if err != nil {
 		return responseUsageMetrics{}, err

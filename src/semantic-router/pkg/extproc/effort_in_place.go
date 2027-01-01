@@ -5,13 +5,20 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
 )
 
 // A decision can give the next instruction of a conversation another effort. In
@@ -79,7 +86,7 @@ func (r *OpenAIRouter) placeEffort(request *llmprotocol.Request, ctx *RequestCon
 		ctx.placedEffort = &placedEffort{effort: llmprotocol.EffortInForce(*request), inPlace: true}
 		return
 	}
-	if !r.Config.ModelConfig[model].MidConversationEffort || ctx.LooperRequest || ctx.Hop != nil {
+	if !r.Config.ModelConfig[model].MidConversationEffort || r.refusesMessageEfforts(model) || ctx.LooperRequest || ctx.Hop != nil {
 		return
 	}
 	if request.ReasoningMode == llmprotocol.ReasoningModeDisabled {
@@ -289,4 +296,84 @@ func appendMessageEffortBeta(headersOut *[]*core.HeaderValueOption, ctx *Request
 		}
 	}
 	*headersOut = append(*headersOut, overwriteRequestHeader("anthropic-beta", withMessageEffortBeta(headerValueCI(ctx, "anthropic-beta"))))
+}
+
+// refusedEffort is how a provider refuses an effort in the conversation: Anthropic
+// without its beta header, which a gateway can keep to itself, and for a model that
+// has one effort for all turns, OpenAI for a model that doesn't know the item.
+var refusedEffort = map[llmprotocol.WireFormat]*regexp.Regexp{
+	llmprotocol.AnthropicMessagesV1: regexp.MustCompile(`messages\.\d+\.output_config|per-turn effort`),
+	llmprotocol.OpenAIResponsesV1:   regexp.MustCompile(`configuration_update`),
+}
+
+// messageEffortRefusals are the backends that refused one.
+var messageEffortRefusals sync.Map
+
+func (r *OpenAIRouter) refusesMessageEfforts(model string) bool {
+	_, refused := messageEffortRefusals.Load(r.promptCacheBackend(model))
+	return refused
+}
+
+// noteEffortRefusal reports a reply that refuses the effort in the conversation sent
+// to model. That backend gets every effort as the request's own from then on, and the
+// places are forgotten, or each later request of the conversation would be refused.
+func (r *OpenAIRouter) noteEffortRefusal(ctx *RequestContext, model string, format llmprotocol.WireFormat, status int, reply []byte) bool {
+	says, placed := refusedEffort[format], ctx.placedEffort
+	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity ||
+		placed == nil || !placed.inPlace || says == nil || !says.Match(reply) {
+		return false
+	}
+	placed.inPlace = false // in what is sent from here on
+	messageEffortRefusals.Store(r.promptCacheBackend(model), true)
+	if placed.record.scope != "" {
+		routerPlacedEfforts.drop(placed.record)
+	}
+	logging.ComponentWarnEvent("extproc", "message_effort_refused", map[string]interface{}{
+		"request_id": ctx.RequestID, "model": model, "status": status,
+	})
+	return true
+}
+
+// withoutRefusedEffort is the failed call again with its effort as the request's own,
+// when its provider refuses one in the conversation, and nil after any other failure.
+// Like withoutRefusedName, it spends no candidate and no breaker hears of it.
+func (f *sessionFallback) withoutRefusedEffort(outcome routing.Outcome) *routing.Call {
+	r, ctx := f.session.router, f.session.ctx
+	if outcome.Call == nil ||
+		!r.noteEffortRefusal(ctx, ctx.backendModelForCandidate(f.model()), f.format(), outcome.Status, failedReplyBody(outcome)) {
+		return nil
+	}
+	body := withOwnEffort(outcome.Call.Request.Body, f.format(), ctx.placedEffort.effort)
+	if body == nil {
+		return nil
+	}
+	again := *outcome.Call
+	again.Request.Body = body
+	return &again
+}
+
+// withOwnEffort is a body with effort as its own and none in its conversation, as
+// llmprotocol.ProjectMessageEfforts makes a request.
+func withOwnEffort(body []byte, format llmprotocol.WireFormat, effort string) []byte {
+	history, own := "messages", "output_config.effort"
+	if format == llmprotocol.OpenAIResponsesV1 {
+		history, own = "input", "reasoning.effort"
+	}
+	var items []string
+	for _, item := range gjson.GetBytes(body, history).Array() {
+		raw, sets := item.Raw, item.Get("output_config").Exists()
+		if item.Get("type").Str == "configuration_update" || sets && len(item.Get("content").Array()) == 0 {
+			continue
+		}
+		if sets {
+			raw, _ = sjson.Delete(raw, "output_config")
+		}
+		items = append(items, raw)
+	}
+	body, err := sjson.SetRawBytes(body, history, []byte("["+strings.Join(items, ",")+"]"))
+	if err != nil {
+		return nil
+	}
+	body, _ = sjson.SetBytes(body, own, effort)
+	return body
 }

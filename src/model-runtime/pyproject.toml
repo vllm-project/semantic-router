@@ -24,6 +24,7 @@ dependencies = [
   "tokenizers>=0.20,<1",
   "huggingface_hub>=0.25",
   "starlette>=0.37",
+  "anyio>=4.1",
   "uvicorn>=0.30",
   "uvloop>=0.19; sys_platform != 'win32'",
   "httptools>=0.6",
@@ -81,6 +82,10 @@ onnxruntime = "vllm_srun.engines.onnxruntime.engine:OnnxRuntimeEngine"
 llamacpp = "vllm_srun.engines.llamacpp.engine:LlamaCppEngine"
 vllm = "vllm_srun.engines.vllm.engine:VllmEngine"
 
+# Read by vLLM, where this package is installed beside it.
+[project.entry-points."vllm.general_plugins"]
+mobius_flash = "vllm_srun.vllm_plugin:register"
+
 [project.entry-points."vllm_srun.accelerators"]
 cpu = "vllm_srun.accel.cpu:CPUAccelerator"
 cuda = "vllm_srun.accel.cuda:CUDAAccelerator"
@@ -109,6 +114,7 @@ vllm_srun = [
 python_version = "3.10"
 files = [
   "vllm_srun/plugins",
+  "vllm_srun/execution",
   "vllm_srun/scheduler",
   "vllm_srun/config.py",
   "vllm_srun/dtypes.py",

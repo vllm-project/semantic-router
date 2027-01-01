@@ -43,6 +43,7 @@ type warmProvider struct {
 	status int
 	stop   string
 	bound  bool // refuses thinking
+	steady bool // refuses an effort in the conversation
 }
 
 func (p *warmProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,8 +51,13 @@ func (p *warmProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&call.body)
 	p.mu.Lock()
 	p.calls = append(p.calls, call)
-	cached, status, stop, bound := p.cached, p.status, p.stop, p.bound
+	cached, status, stop, bound, steady := p.cached, p.status, p.stop, p.bound, p.steady
 	p.mu.Unlock()
+	if body, _ := json.Marshal(call.body); steady && effortsIn(body) > 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.2.output_config: Extra inputs are not permitted"}}`))
+		return
+	}
 	if places := thinkingIn(call.body); bound && len(places) > 0 {
 		refuseThinking(w, places[0], 1)
 		return
@@ -95,21 +101,29 @@ func writeMessagesStream(w http.ResponseWriter, reply map[string]any) {
 		data, _ := json.Marshal(event)
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], data)
 	}
-	stop, usage := reply["stop_reason"], reply["usage"].(map[string]any)
-	block := reply["content"].([]any)[0].(map[string]any)
-	delta := map[string]any{"type": "text_delta", "text": block["text"]}
-	if block["type"] == "tool_use" {
-		input, _ := json.Marshal(block["input"])
-		delta = map[string]any{"type": "input_json_delta", "partial_json": string(input)}
-		block["input"] = map[string]any{}
-	} else {
-		block["text"] = ""
-	}
+	stop, usage, content := reply["stop_reason"], reply["usage"].(map[string]any), reply["content"].([]any)
 	reply["content"], reply["stop_reason"] = []any{}, nil
 	send(map[string]any{"type": "message_start", "message": reply})
-	send(map[string]any{"type": "content_block_start", "index": 0, "content_block": block})
-	send(map[string]any{"type": "content_block_delta", "index": 0, "delta": delta})
-	send(map[string]any{"type": "content_block_stop", "index": 0})
+	for index, entry := range content {
+		block, deltas := entry.(map[string]any), []map[string]any{}
+		switch block["type"] {
+		case "tool_use":
+			input, _ := json.Marshal(block["input"])
+			deltas = append(deltas, map[string]any{"type": "input_json_delta", "partial_json": string(input)})
+			block["input"] = map[string]any{}
+		case "thinking":
+			deltas = append(deltas, map[string]any{"type": "thinking_delta", "thinking": block["thinking"]}, map[string]any{"type": "signature_delta", "signature": block["signature"]})
+			block["thinking"], block["signature"] = "", ""
+		default:
+			deltas = append(deltas, map[string]any{"type": "text_delta", "text": block["text"]})
+			block["text"] = ""
+		}
+		send(map[string]any{"type": "content_block_start", "index": index, "content_block": block})
+		for _, delta := range deltas {
+			send(map[string]any{"type": "content_block_delta", "index": index, "delta": delta})
+		}
+		send(map[string]any{"type": "content_block_stop", "index": index})
+	}
 	send(map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop}, "usage": map[string]any{"output_tokens": usage["output_tokens"]}})
 	send(map[string]any{"type": "message_stop"})
 }
