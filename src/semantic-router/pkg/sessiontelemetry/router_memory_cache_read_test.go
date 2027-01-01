@@ -81,3 +81,51 @@ func TestAReadReachesTheOtherRouters(t *testing.T) {
 		}
 	}
 }
+
+// A session compacts on another Router, so its prompt there is a new one. A read
+// of the old prompt on this Router must not put the old usage back, under the
+// time of the read, for every Router.
+func TestAReadLeavesTheLaterPromptOfAnotherRouterAlone(t *testing.T) {
+	const sessionID = "compacted-elsewhere"
+	ResetRouterSessionMemoryForTesting()
+	store := newCASSessionStateStore()
+	SetRouterSessionStateStore(store)
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		ResetRouterSessionMemoryForTesting()
+	})
+	answered := time.Now().Add(-10 * time.Minute)
+	RecordSessionUsage(SessionUsageParams{
+		SessionID: sessionID, Model: "opus", PromptTokens: 150000, CacheWriteTokens: 149000, CacheReported: true, Timestamp: answered,
+	})
+	elsewhere := store.snapshot(t, sessionID)
+	compacted := *elsewhere.LastCacheReceipt
+	compacted.Usage.PromptTokens, compacted.Usage.CacheWriteTokens = 2000, 1900
+	compacted.At = answered.Add(2 * time.Minute)
+	elsewhere.LastCacheReceipt, elsewhere.LastSeen = &compacted, compacted.At
+	elsewhere.CumulativePromptTokens += 2000
+	if err := store.Save(elsewhere, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	if RecordCacheRead(sessionID, "opus", answered, answered.Add(4*time.Minute)) {
+		t.Error("the read of the old prompt dated the compacted one")
+	}
+	for name, snapshot := range map[string]RouterSessionSnapshot{
+		"this Router": mustPeek(t, sessionID), "the shared store": store.snapshot(t, sessionID),
+	} {
+		receipt := snapshot.LastCacheReceipt
+		if receipt == nil || receipt.Usage.PromptTokens != 2000 || !receipt.At.Equal(compacted.At) {
+			t.Errorf("%s: receipt %+v, want the compacted prompt's 2000 tokens of %s", name, receipt, compacted.At)
+		}
+	}
+}
+
+func mustPeek(t *testing.T, sessionID string) RouterSessionSnapshot {
+	t.Helper()
+	snapshot, ok := PeekRouterSessionSnapshot(sessionID, time.Now())
+	if !ok {
+		t.Fatalf("session %q is not in memory", sessionID)
+	}
+	return snapshot
+}

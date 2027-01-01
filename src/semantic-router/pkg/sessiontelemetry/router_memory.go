@@ -369,6 +369,8 @@ func cloneCacheReceipt(receipt *modelpricing.Receipt) *modelpricing.Receipt {
 // receipt from after since is a later prompt's, which was not read. It reports
 // whether the receipt is the read prompt's.
 func RecordCacheRead(sessionID, model string, since, at time.Time) bool {
+	// Another Router may have recorded the later prompt.
+	_, _ = GetRouterSessionSnapshot(sessionID, at)
 	s := globalRouterSessionMemory
 	s.mu.Lock()
 	st := s.sessions[sessionID]
