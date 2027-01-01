@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 - 2027-01-01
+
+- `another-approach` also matches a message that opens by asking for one, such as "Try another approach".
+
 ## 1.0.1 - 2026-12-28
 
 - The example prompts are the recipe's own, a household's and an assistant's: photos to back up, a move abroad, a home's

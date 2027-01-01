@@ -9,7 +9,7 @@ Cost first: closes, contracts and policies are reasoned out on a strong model; c
 ## Model details
 
 - **Entrypoint:** `vllm-sr/business`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
-- **Version:** 1.0.0.
+- **Version:** 1.0.1.
 - **Levels:** free, fast, general, strong, max; a recommendation style suggests models for each (Open Weights by default).
 - **Decision model:** one System One call reads each user instruction (role, complexity, relation to the session, feedback on the last answer, pace); `vllm-sr/vela3.1-fast` by default on a CPU and `vllm-sr/d3-flash` on a GPU, and any decision model that runs there can take its place.
 - **License:** Apache-2.0.

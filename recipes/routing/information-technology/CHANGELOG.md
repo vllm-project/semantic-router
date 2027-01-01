@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 - 2027-01-01
+
+- `another-approach` also matches a message that opens by asking for one, such as "Try another approach".
+
 ## 1.0.0 - 2026-12-20
 
 - First release of the IT routing recipe, with its models as levels that a model pack binds; Open Weights is the default style.

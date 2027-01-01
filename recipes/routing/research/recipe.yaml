@@ -8,9 +8,9 @@ description: Experiment design and the reading of results over long papers go to
 category: knowledge-work
 scenario: research
 tags: [agent-native, research, machine-learning, experiments]
-version: 1.0.0
+version: 1.0.1
 date_added: "2026-12-20"
-date_updated: "2026-12-20"
+date_updated: "2027-01-01"
 license: Apache-2.0
 authors:
   - name: vLLM Semantic Router Maintainers
@@ -79,6 +79,7 @@ router:
     protection:
       session_policy:
         cues:
+          another_approach: cue-another-approach
           faster: cue-speed
           reask: cue-reask
           satisfied: cue-satisfied
@@ -189,8 +190,12 @@ recipe:
         operator: AND
         on_unknown: no_match
         conditions:
-          - type: user_feedback
-            name: feedback-want-different
+          - operator: OR
+            conditions:
+              - type: user_feedback
+                name: feedback-want-different
+              - type: keyword
+                name: cue-another-approach
           - type: turn_relation
             name: relation-continue-reask-shift-return
       retention:
@@ -484,6 +489,13 @@ recipe:
           - (?i)\b(?:another|a different|other) (?:approach|way|method|solution)\b
           - (?:不对(?:[\s，,。.!！~～：:；;]|\z)|不太对|还是不对|错了|是错的|搞错|弄错|不正确|还是有问题|有问题(?:[，,。.!！：:]|\z)|还是不行|不行(?:[，,。.!！：:]|\z)|不是我要的|不是我想要的|不是我要求的|还是没用|没用(?:[，,。.!！]|\z)|还是不能用|跑不通|跑不起来|还是失败|又失败|还是报错|又报错|还是崩溃|(?:失败|报错|崩溃)了(?:[，,。.!！~～]|\z)|重新做|重做|再试一次|重新来)
           - (?:换个方法|换一种方法|换种方法|换个思路|换一种思路|换个方式|换一种方式|另一种方法|另外一种方法|别的方法|其他方法|用别的办法)
+      - name: cue-another-approach
+        description: The message opens by asking for another approach, such as "Try another approach", "Let's try a different way" or "换个方法".
+        operator: OR
+        method: regex
+        keywords:
+          - (?i)\A[\s"“*]*(?:please\s+|let.?s\s+)?try\s+(?:another|a different)\s+(?:approach|way|method|solution)\b
+          - \A[\s"“*]*(?:换个|换一种|换种)(?:方法|办法|思路|方式)
       - name: cue-side
         description: The message says it is a side question on another topic, such as "Unrelated quick question", "Different topic" or "顺便问一下".
         operator: OR

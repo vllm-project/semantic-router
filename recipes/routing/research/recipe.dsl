@@ -40,6 +40,13 @@ RECIPE research (description = "Experiment design and the reading of results ove
     method: "regex"
   }
 
+  SIGNAL keyword cue-another-approach {
+    description: "The message opens by asking for another approach, such as \"Try another approach\", \"Let's try a different way\" or \"换个方法\"."
+    operator: "OR"
+    keywords: ["(?i)\\A[\\s\"“*]*(?:please\\s+|let.?s\\s+)?try\\s+(?:another|a different)\\s+(?:approach|way|method|solution)\\b", "\\A[\\s\"“*]*(?:换个|换一种|换种)(?:方法|办法|思路|方式)"]
+    method: "regex"
+  }
+
   SIGNAL keyword cue-side {
     description: "The message says it is a side question on another topic, such as \"Unrelated quick question\", \"Different topic\" or \"顺便问一下\"."
     operator: "OR"
@@ -247,7 +254,7 @@ RECIPE research (description = "Experiment design and the reading of results ove
 
   ROUTE another-approach (description = "Another approach: the next model", on_unknown = "no_match") {
     PRIORITY 270
-    WHEN user_feedback("feedback-want-different") AND turn_relation("relation-continue-reask-shift-return")
+    WHEN (user_feedback("feedback-want-different") OR keyword("cue-another-approach")) AND turn_relation("relation-continue-reask-shift-return")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
           "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
