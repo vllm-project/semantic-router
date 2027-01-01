@@ -94,7 +94,6 @@ func (s *chatChunkJSONScanner) scanString() ([]byte, error) {
 }
 
 func (s *chatChunkJSONScanner) scanNumber() error {
-	start := s.pos
 	if s.pos < len(s.data) && s.data[s.pos] == '-' {
 		s.pos++
 	}
@@ -131,9 +130,6 @@ func (s *chatChunkJSONScanner) scanNumber() error {
 		for s.pos < len(s.data) && s.data[s.pos] >= '0' && s.data[s.pos] <= '9' {
 			s.pos++
 		}
-	}
-	if s.pos == start {
-		return errChunkScanFallback
 	}
 	return nil
 }
