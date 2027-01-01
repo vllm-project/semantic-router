@@ -14,10 +14,10 @@ padded CPU path selects the same SDPA backend and is bit-identical to it. On
 the CPU those masks never take ``width x width`` memory: global layers read a
 key mask and local layers attend ``LOCAL_QUERIES`` queries at a time over
 every key, which leaves each query's SDPA reduction unchanged. On CUDA and ROCm
-GPUs, rows of ``BLOCKS_FROM`` tokens or more skip those masks too: global layers
-read a key mask and local layers attend in query blocks (``blocked_attention``),
-within the GPU parity bar. The packed layout runs the ModernBERT layout
-(``modernbert.packed_layout``):
+GPUs, rows of ``BLOCKS_FROM`` tokens or more (each has its own width) skip those
+masks too: global layers read a key mask and local layers attend in query blocks
+(``blocked_attention``), within the GPU parity bar. The packed layout runs the
+ModernBERT layout (``modernbert.packed_layout``):
 boolean masks per grid, local layers in query blocks on long rows; it is the
 approximate path.
 """
@@ -47,9 +47,11 @@ from .modernbert import (
 
 MODEL_TYPE = "ultrabert"
 # Row width from which the padded GPU path attends without dense masks, by
-# device type (vela3-fast, FP32, MI300X): one row of 3,072 tokens is still
-# faster with them. The CPU takes key masks at every width (below).
-BLOCKS_FROM = {"cuda": 4096}
+# accelerator. ROCm's comes from an MI300X, where one row of 3,072 tokens is
+# still faster with them; NVIDIA cards gain from shorter rows already
+# (docs/records/gpu-vela3-long-rows.md). The CPU takes key masks at every width
+# (below).
+BLOCKS_FROM = {"cuda": 2048, "rocm": 4096}
 # Queries per CPU SDPA call of a local layer on padded rows: each call builds
 # its own ``[rows, 1, LOCAL_QUERIES, width]`` slice of the dense mask.
 LOCAL_QUERIES = 1024
@@ -61,6 +63,15 @@ SDPA_QUERY_BLOCKS = 768
 PADDED_RANK = 2
 # cos / sin per rope theta for each grid width of a layout.
 Rotary = dict[int, dict[float, tuple[torch.Tensor, torch.Tensor]]]
+
+
+def blocks_threshold(device_type: str) -> int | None:
+    """The ``BLOCKS_FROM`` width of a PyTorch device type, None where rows never take blocks.
+
+    ROCm builds of PyTorch report their GPUs as ``cuda`` too.
+    """
+    rocm = device_type == "cuda" and torch.version.hip is not None
+    return BLOCKS_FROM.get("rocm" if rocm else device_type)
 
 
 def windows(config: dict[str, Any]) -> list[int | None]:
@@ -483,7 +494,7 @@ class UltraBertBackbone(nn.Module):
         On the CPU every layer gets the ``[rows, 1, 1, width]`` key mask
         instead: local layers then attend in query chunks (``local_attention``)
         and global layers broadcast it, both bit-identical to the dense masks.
-        On CUDA and ROCm GPUs, rows of ``BLOCKS_FROM`` tokens or more (by device type) skip
+        On CUDA and ROCm GPUs, rows of ``blocks_threshold`` tokens or more skip
         the dense ``[rows, 1, width, width]`` masks: global layers read a key
         mask, or none without padding, and local layers attend in query blocks.
         """
@@ -495,7 +506,7 @@ class UltraBertBackbone(nn.Module):
         if not dtype.is_floating_point or dtype == torch.float64:
             dtype = torch.float32
         kind = torch.device(device).type
-        limit = BLOCKS_FROM.get(kind)
+        limit = blocks_threshold(kind)
         if self.window and limit is not None and width >= limit:
             key_valid = None if bool(valid.all()) else valid
             full = None
