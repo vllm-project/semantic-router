@@ -21,7 +21,8 @@ CATALOG = [
         "predicts": "Output tokens of the current model call.",
         "algorithm": (
             "Use the decision-model output_length bands when candidate estimates "
-            "are present. Otherwise use the configured expected_output_tokens cost "
+            "are present. Otherwise use the session median of output tokens per "
+            "request. Otherwise use the configured expected_output_tokens cost "
             "forecast. The CLI HistGBM estimator stays observe-only."
         ),
         "apply": "when_configured_or_estimates_apply",
@@ -66,12 +67,15 @@ CATALOG = [
         "name": "remaining_steps",
         "horizon": "instruction",
         "predicts": (
-            "How many model requests the current instruction is expected to take, "
-            "including its tool loop."
+            "How many model requests remain in the current instruction, including "
+            "its tool loop."
         ),
         "algorithm": (
-            "Mean of the session's last eight instruction request counts, drawn "
-            "toward the default of 5 with weight 4."
+            "Among the session's last eight completed instructions that already "
+            "reached the requests spent in this instruction, take the median "
+            "remaining requests and shrink toward the default remaining, default "
+            "5 with weight 4. If every observed instruction ended by now, "
+            "remaining is 1."
         ),
         "apply": "when_session_policy_apply",
         "use": (
@@ -86,12 +90,13 @@ CATALOG = [
         "horizon": "task",
         "predicts": "How many user turns remain in the current task.",
         "algorithm": (
-            "Replay prior groups records by Decision and a 30-minute window, "
-            "averages the record count, and stores avg-1. Live remaining is prior "
-            "minus effective session turns. If no accepted prior exists, use "
-            "default_remaining_turns (3). This prior currently counts Replay "
-            "records, including tool-loop requests. User turns stay a separate "
-            "quantity from tool steps."
+            "Replay prior groups by session and agent scope and counts user turns "
+            "rather than tool-loop requests. It stores the expected total user "
+            "turns and, for each turn index, the mean remaining turns among "
+            "sessions that reached that turn. Live remaining uses the "
+            "turn-conditioned prior when it has enough samples; otherwise it "
+            "subtracts the current user-turn number from the expected total. If "
+            "no accepted prior exists, use default_remaining_turns (3)."
         ),
         "apply": "always_for_cache_economics",
         "use": (

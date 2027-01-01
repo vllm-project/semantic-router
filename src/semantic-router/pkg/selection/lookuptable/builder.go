@@ -89,9 +89,11 @@ func NewBuilder(storage LookupTableStorage) *Builder {
 //     cost delta samples and aggregate using EMA (alpha = 0.2). Records that lack
 //     ActualCost on either side are skipped to avoid biasing the EMA toward zero.
 //
-//   - remaining_turn_prior: for each Category, estimate the average total turns
-//     per session using the same Decision+time-window grouping. The prior is the
-//     average session length across all sessions containing that category.
+//   - remaining_turn_prior: for each Category, estimate the average total user
+//     turns per session and the remaining turns among sessions that reached each
+//     turn. Sessions are grouped by session id and agent scope when those ids
+//     exist; otherwise the Decision+time-window grouping is used. Tool-loop
+//     requests do not count as extra turns.
 //
 // Config-override entries (Source == SourceConfigOverride) already present in
 // storage are not overwritten.
@@ -280,34 +282,40 @@ func handoffRecipeScope(recipe string) string {
 	return recipe
 }
 
-// deriveRemainingTurnPriors estimates the expected number of remaining turns
-// for each category and emits remaining_turn_prior entries.
+// deriveRemainingTurnPriors estimates user-turn length for each category.
 //
-// The value stored is a first-turn prior approximation: avgSessionLength - 1.
-// This represents "how many turns are expected to remain after the first turn
-// in a session of this category". A policy reading this value at turn N should
-// subtract (N-1) to get the remaining-turns estimate for that turn.
-//
-// Example: if coding sessions average 5 turns, the stored value is 4.0,
-// meaning that at turn 1 the router expects 4 more turns to follow.
+// The category key stores the average total user turns. Turn keys store the
+// mean remaining turns among sessions that reached that turn. Tool-loop
+// requests stay inside the same turn. Short finished sessions therefore do
+// not pull down the remaining-turn forecast of a task that is already long.
 func (b *Builder) deriveRemainingTurnPriors(records []store.Record, batch map[Key]Entry, window string) {
-	sessions := groupIntoSessions(records)
+	sessions := groupForecastSessions(records)
 
-	// category → list of session lengths (in turns)
 	categoryLengths := make(map[string][]int)
+	remainingAtTurn := make(map[string]map[int][]int)
 	for _, recs := range sessions {
-		// Collect unique categories that appear in this session.
 		seen := make(map[string]bool)
 		for _, r := range recs {
 			if r.Category != "" {
 				seen[config.RoutingNamespaceKey(config.RecipeName(r.Recipe), r.Category)] = true
 			}
 		}
+		turns := sessionUserTurns(recs)
+		if turns < 1 {
+			continue
+		}
 		for cat := range seen {
-			categoryLengths[cat] = append(categoryLengths[cat], len(recs))
+			categoryLengths[cat] = append(categoryLengths[cat], turns)
+			if remainingAtTurn[cat] == nil {
+				remainingAtTurn[cat] = make(map[int][]int)
+			}
+			for turn := 0; turn < turns; turn++ {
+				remainingAtTurn[cat][turn] = append(remainingAtTurn[cat][turn], turns-(turn+1))
+			}
 		}
 	}
 
+	now := time.Now()
 	for category, lengths := range categoryLengths {
 		if len(lengths) == 0 {
 			continue
@@ -316,23 +324,95 @@ func (b *Builder) deriveRemainingTurnPriors(records []store.Record, batch map[Ke
 		for _, l := range lengths {
 			sum += l
 		}
-		avgLen := float64(sum) / float64(len(lengths))
-		// Subtract 1 to convert average total length into a first-turn
-		// remaining-turns prior (clamp to 0 to avoid negative values for
-		// single-turn sessions).
-		prior := avgLen - 1.0
-		if prior < 0 {
-			prior = 0
-		}
-		key := RemainingTurnPriorKey(category)
-		batch[key] = Entry{
-			Value:             prior,
+		batch[RemainingTurnPriorKey(category)] = Entry{
+			Value:             float64(sum) / float64(len(lengths)),
 			Source:            SourceReplayDerived,
-			UpdatedAt:         time.Now(),
+			UpdatedAt:         now,
 			SampleCount:       len(lengths),
 			AggregationWindow: window,
 		}
+		for turn, remainings := range remainingAtTurn[category] {
+			if len(remainings) == 0 {
+				continue
+			}
+			remainSum := 0
+			for _, remain := range remainings {
+				remainSum += remain
+			}
+			batch[RemainingTurnPriorAtTurnKey(category, turn)] = Entry{
+				Value:             float64(remainSum) / float64(len(remainings)),
+				Source:            SourceReplayDerived,
+				UpdatedAt:         now,
+				SampleCount:       len(remainings),
+				AggregationWindow: window,
+			}
+		}
 	}
+}
+
+func groupForecastSessions(records []store.Record) [][]store.Record {
+	grouped := make(map[string][]store.Record)
+	var unlabeled []store.Record
+	for _, record := range records {
+		key := forecastSessionKey(record)
+		if key == "" {
+			unlabeled = append(unlabeled, record)
+			continue
+		}
+		grouped[key] = append(grouped[key], record)
+	}
+	sessions := make([][]store.Record, 0, len(grouped))
+	for _, recs := range grouped {
+		sessions = append(sessions, recs)
+	}
+	if len(unlabeled) > 0 {
+		sessions = append(sessions, groupIntoSessions(unlabeled)...)
+	}
+	return sessions
+}
+
+func forecastSessionKey(record store.Record) string {
+	if record.SessionID == "" {
+		return ""
+	}
+	scope := "main"
+	if record.Agent != nil && record.Agent.ID != "" && record.Agent.ID != record.SessionID {
+		scope = "subagent:" + record.Agent.ID
+	} else if record.ThreadID != "" && record.ThreadID != record.SessionID {
+		scope = "subagent:" + record.ThreadID
+	}
+	return record.SessionID + "|" + scope
+}
+
+func sessionUserTurns(records []store.Record) int {
+	turns := make(map[int]struct{})
+	maxTurn := 0
+	userKind := 0
+	toolKind := 0
+	for _, record := range records {
+		turns[record.TurnIndex] = struct{}{}
+		if record.TurnIndex > maxTurn {
+			maxTurn = record.TurnIndex
+		}
+		switch record.TurnKind {
+		case "tool", "tool_result", "tool_call":
+			toolKind++
+		default:
+			if record.TurnKind != "" {
+				userKind++
+			}
+		}
+	}
+	if maxTurn > 0 || len(turns) > 1 {
+		return len(turns)
+	}
+	if userKind > 0 {
+		return userKind
+	}
+	if toolKind > 0 && toolKind == len(records) {
+		return 1
+	}
+	return len(records)
 }
 
 // costDelta computes the cost difference between two records.

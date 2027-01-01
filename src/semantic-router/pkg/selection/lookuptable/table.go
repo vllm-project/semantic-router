@@ -21,7 +21,8 @@ limitations under the License.
 // Three table types are supported:
 //   - quality_gap: quality difference between models for a task family
 //   - handoff_penalty: cost of switching models mid-session
-//   - remaining_turn_prior: expected remaining turns per intent/domain
+//   - remaining_turn_prior: expected total user turns per intent/domain, and
+//     remaining turns among sessions that reached a given turn index
 //
 // Keys are deterministic strings of the form:
 //
@@ -29,6 +30,7 @@ limitations under the License.
 //	handoff_penalty::<from_model>::<to_model>
 //	handoff_penalty::<recipe>::<from_model>::<to_model>
 //	remaining_turn_prior::<intent_or_domain>
+//	remaining_turn_prior::<intent_or_domain>::t<turn_index>
 package lookuptable
 
 import (
@@ -50,8 +52,8 @@ const (
 	// switching from one model to another within a session.
 	TableHandoffPenalty TableType = "handoff_penalty"
 
-	// TableRemainingTurnPrior stores the expected number of remaining turns for
-	// a given intent or domain.
+	// TableRemainingTurnPrior stores the expected total user turns for a given
+	// intent or domain, and remaining turns conditioned on the current turn.
 	TableRemainingTurnPrior TableType = "remaining_turn_prior"
 )
 
@@ -70,6 +72,7 @@ type Key struct {
 
 	// Remaining-turn-prior fields
 	IntentOrDomain string
+	TurnIndex      string
 }
 
 // QualityGapKey returns a Key for the quality_gap table.
@@ -106,11 +109,25 @@ func RemainingTurnPriorKey(intentOrDomain string) Key {
 	}
 }
 
+// RemainingTurnPriorAtTurnKey returns remaining turns among sessions that
+// reached turnIndex.
+func RemainingTurnPriorAtTurnKey(intentOrDomain string, turnIndex int) Key {
+	if turnIndex < 0 {
+		turnIndex = 0
+	}
+	return Key{
+		Table:          TableRemainingTurnPrior,
+		IntentOrDomain: intentOrDomain,
+		TurnIndex:      fmt.Sprintf("t%d", turnIndex),
+	}
+}
+
 // String returns the canonical key string used for persistence and wire transfer.
 //
 //	quality_gap::<task_family>::<current_model>::<candidate_model>
 //	handoff_penalty::<from_model>::<to_model>
 //	remaining_turn_prior::<intent_or_domain>
+//	remaining_turn_prior::<intent_or_domain>::t<turn_index>
 func (k Key) String() string {
 	switch k.Table {
 	case TableQualityGap:
@@ -121,6 +138,9 @@ func (k Key) String() string {
 		}
 		return strings.Join([]string{string(k.Table), k.CurrentModel, k.CandidateModel}, keySep)
 	case TableRemainingTurnPrior:
+		if k.TurnIndex != "" {
+			return strings.Join([]string{string(k.Table), k.IntentOrDomain, k.TurnIndex}, keySep)
+		}
 		return strings.Join([]string{string(k.Table), k.IntentOrDomain}, keySep)
 	default:
 		return string(k.Table)
@@ -152,10 +172,17 @@ func ParseKey(s string) (Key, error) {
 		return HandoffPenaltyKey(parts[1], parts[2]), nil
 
 	case TableRemainingTurnPrior:
-		if len(parts) != 2 {
-			return Key{}, fmt.Errorf("lookuptable: remaining_turn_prior key requires 2 segments, got %d in %q", len(parts), s)
+		if len(parts) == 2 {
+			return RemainingTurnPriorKey(parts[1]), nil
 		}
-		return RemainingTurnPriorKey(parts[1]), nil
+		if len(parts) == 3 && len(parts[2]) >= 2 && parts[2][0] == 't' {
+			turnIndex := 0
+			if _, err := fmt.Sscanf(parts[2], "t%d", &turnIndex); err != nil {
+				return Key{}, fmt.Errorf("lookuptable: remaining_turn_prior turn key %q is invalid", s)
+			}
+			return RemainingTurnPriorAtTurnKey(parts[1], turnIndex), nil
+		}
+		return Key{}, fmt.Errorf("lookuptable: remaining_turn_prior key requires 2 or 3 segments, got %d in %q", len(parts), s)
 
 	default:
 		return Key{}, fmt.Errorf("lookuptable: unknown table type %q in key %q", table, s)

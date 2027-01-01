@@ -7,7 +7,7 @@ inputs.
 
 from __future__ import annotations
 
-from statistics import mean
+from statistics import mean, median
 
 DEFAULT_REMAINING_TURNS = 3.0
 DEFAULT_REMAINING_STEPS = 5.0
@@ -137,21 +137,26 @@ def remaining_labels_from_replay(records: list[dict] | None = None) -> list[dict
 
 def remaining_steps_from_history(
     instruction_request_counts: list[float] | None = None,
+    spent: float = 0,
     default: float = DEFAULT_REMAINING_STEPS,
     weight: float = LOOP_WEIGHT,
 ) -> float:
-    """Mean of the last eight instruction request counts, drawn toward default."""
+    """Shrunk median remaining requests among loops that reached `spent`."""
+    spent = max(float(spent), 0.0)
+    default_remain = max(default - spent, 1.0)
     counts = [
         float(value)
         for value in (instruction_request_counts or [])[-RECENT_LOOPS:]
         if value and float(value) > 0
     ]
-    total = default * weight
-    n = weight
-    for count in counts:
-        total += count
-        n += 1
-    return total / n
+    if not counts:
+        return default_remain
+    survivors = [value - spent for value in counts if value > spent]
+    if not survivors:
+        return 1.0
+    return (default_remain * weight + median(survivors) * len(survivors)) / (
+        weight + len(survivors)
+    )
 
 
 class RemainingEstimator:

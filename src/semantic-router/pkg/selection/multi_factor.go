@@ -28,6 +28,7 @@ import (
 
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -581,14 +582,26 @@ func (s *MultiFactorSelector) cheapestCandidate(candidates []config.ModelRef, se
 	return best
 }
 
-// costContext uses the configured output forecast, bounded by executable
+// costContext uses the forecast output length, bounded by executable
 // capacity. It never makes the model's maximum output its expected output.
 func (s *MultiFactorSelector) costContext(model string, ctx *SelectionContext) *SelectionContext {
-	if ctx == nil || s.config.ExpectedOutputTokens == nil {
+	if ctx == nil {
+		return ctx
+	}
+	forecastTokens := 0
+	if ctx.Forecast != nil {
+		if value, ok := ctx.Forecast.Value(forecast.QuantityNextOutputTokens); ok && value > 0 {
+			forecastTokens = int(value)
+		}
+	}
+	if forecastTokens == 0 && s.config.ExpectedOutputTokens != nil {
+		forecastTokens = *s.config.ExpectedOutputTokens
+	}
+	if forecastTokens == 0 {
 		return ctx
 	}
 	view := *ctx
-	view.ExpectedOutputTokens = *s.config.ExpectedOutputTokens
+	view.ExpectedOutputTokens = forecastTokens
 	if ctx.ExpectedOutputTokens > 0 {
 		view.ExpectedOutputTokens = min(view.ExpectedOutputTokens, ctx.ExpectedOutputTokens)
 	}

@@ -153,9 +153,48 @@ func TestBuilder_RemainingTurnPrior(t *testing.T) {
 	if !ok {
 		t.Fatal("remaining_turn_prior::support not found")
 	}
-	// avgLen = (3+5)/2 = 4.0; first-turn prior = avgLen - 1 = 3.0
-	if math.Abs(v-3.0) > 1e-9 {
-		t.Errorf("remaining_turn_prior(support) = %v, want 3.0", v)
+	// avg total user turns = (3+5)/2 = 4.0
+	if math.Abs(v-4.0) > 1e-9 {
+		t.Errorf("remaining_turn_prior(support) = %v, want 4.0", v)
+	}
+}
+
+func TestBuilder_RemainingTurnPriorCountsUserTurns(t *testing.T) {
+	base := time.Now()
+	records := []store.Record{
+		{SessionID: "sess-a", Category: "coding", TurnIndex: 0, TurnKind: "user", Timestamp: base},
+		{SessionID: "sess-a", Category: "coding", TurnIndex: 0, TurnKind: "tool", Timestamp: base.Add(time.Second)},
+		{SessionID: "sess-a", Category: "coding", TurnIndex: 1, TurnKind: "user", Timestamp: base.Add(2 * time.Second)},
+		{SessionID: "sess-b", Category: "coding", TurnIndex: 0, TurnKind: "user", Timestamp: base},
+		{SessionID: "sess-b", Category: "coding", TurnIndex: 0, TurnKind: "tool", Timestamp: base.Add(time.Second)},
+		{SessionID: "sess-a", ThreadID: "child-1", Category: "coding", TurnIndex: 0, TurnKind: "user", Timestamp: base.Add(3 * time.Second)},
+	}
+	m := lookuptable.NewMemoryStorage()
+	if err := lookuptable.NewBuilder(m).PopulateFromRecords(records); err != nil {
+		t.Fatalf("PopulateFromRecords: %v", err)
+	}
+	v, ok := m.RemainingTurnPrior("coding")
+	if !ok {
+		t.Fatal("remaining_turn_prior::coding not found")
+	}
+	// sess-a main: 2 user turns; sess-b: 1; child-1: 1. Average = 4/3.
+	if math.Abs(v-(4.0/3.0)) > 1e-9 {
+		t.Errorf("remaining_turn_prior(coding) = %v, want %v", v, 4.0/3.0)
+	}
+	atFirst, ok := m.Get(lookuptable.RemainingTurnPriorAtTurnKey("coding", 0))
+	if !ok {
+		t.Fatal("remaining_turn_prior::coding::t0 not found")
+	}
+	// Remaining after the first user turn: sess-a 1, sess-b 0, child 0. Average = 1/3.
+	if math.Abs(atFirst.Value-(1.0/3.0)) > 1e-9 {
+		t.Errorf("remaining_turn_prior(coding, t0) = %v, want %v", atFirst.Value, 1.0/3.0)
+	}
+	atSecond, ok := m.Get(lookuptable.RemainingTurnPriorAtTurnKey("coding", 1))
+	if !ok {
+		t.Fatal("remaining_turn_prior::coding::t1 not found")
+	}
+	if math.Abs(atSecond.Value) > 1e-9 || atSecond.SampleCount != 1 {
+		t.Errorf("remaining_turn_prior(coding, t1) = %+v, want value 0 sample 1", atSecond)
 	}
 }
 

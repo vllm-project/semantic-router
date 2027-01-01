@@ -228,8 +228,11 @@ func (r *OpenAIRouter) buildSelectionContext(
 		recipeName, sessionScope = reqCtx.Routing.RecipeName(), reqCtx.Routing.SessionScope()
 	}
 	inputTokens, expectedOutputTokens := selectionTokenBudget(reqCtx)
+	if reqCtx != nil {
+		r.refreshForecast(reqCtx, reqCtx.VSRSelectedModel)
+	}
 
-	return &selection.SelectionContext{
+	selCtx := &selection.SelectionContext{
 		Query:                query,
 		DecisionName:         decisionName,
 		RecipeName:           recipeName,
@@ -246,6 +249,10 @@ func (r *OpenAIRouter) buildSelectionContext(
 		ConversationHistory:  conversationHistory,
 		CacheAffinityCtx:     r.buildCacheAffinityContext(reqCtx, modelRefs),
 	}
+	if reqCtx != nil {
+		selCtx.Forecast = reqCtx.Forecast
+	}
+	return selCtx
 }
 
 // decisionOutputBudget is the output limit the selected backend receives:

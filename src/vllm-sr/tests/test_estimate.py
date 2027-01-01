@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
+
 from cli.estimate.catalog import catalog, spec_by_name
 from cli.estimate.export import export_observe
 from cli.estimate.labels import (
@@ -21,7 +23,6 @@ from cli.estimate.remaining import (
     remaining_steps_from_history,
 )
 from cli.main import main
-from click.testing import CliRunner
 
 CODEX_BATCH = {
     "harness": "codex",
@@ -387,6 +388,8 @@ def test_remaining_labels_keep_turns_steps_and_subagents_separate():
     assert by_id["a1"]["scope"] == "main"
     assert remaining_steps_from_history([]) == 5
     assert remaining_steps_from_history([9, 9, 9, 9]) == (5 * 4 + 36) / 8
+    assert remaining_steps_from_history([1, 1, 1, 40]) == (5 * 4 + 4) / 8
+    assert remaining_steps_from_history([2, 2, 8, 8], spent=3) == (2 * 4 + 5 * 2) / 6
 
 
 def test_remaining_estimator_stays_observe_and_derives_tokens():

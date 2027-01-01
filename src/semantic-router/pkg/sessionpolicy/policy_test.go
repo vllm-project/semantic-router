@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 )
 
 // perMillion is a model's prices in USD per million tokens.
@@ -320,15 +322,24 @@ func TestTheSessionsLoopsSetWhatAStepCosts(t *testing.T) {
 	}{
 		{nil, 5},
 		{[]int{40}, 12},        // (4*5 + 40) / 5
-		{[]int{1, 1, 1, 1}, 3}, // (4*5 + 4) / 8
-		{[]int{90, 90, 2, 2, 2, 2, 2, 2, 2, 2}, 3}, // the last eight: (4*5 + 16) / 12
+		{[]int{1, 1, 1, 1}, 3}, // median 1 shrunk toward 5
+		{[]int{90, 90, 2, 2, 2, 2, 2, 2, 2, 2}, 3}, // last eight are 2s
 	} {
-		if got := loops(tc.requests...).Decide(s, DefaultParams(), DefaultPriors()).Evidence.Requests; got != tc.want {
+		params := DefaultParams()
+		steps, _ := forecast.RemainingSteps(tc.requests, 0, params.RequestsPerInstr, forecast.DefaultLoopWeight)
+		params.RequestsPerInstr = steps
+		if got := loops(tc.requests...).Decide(s, params, DefaultPriors()).Evidence.Requests; got != tc.want {
 			t.Errorf("after loops of %v requests the next is expected to take %v, want %v", tc.requests, got, tc.want)
 		}
 	}
-	short := loops(1, 1, 1, 1).Decide(s, DefaultParams(), DefaultPriors())
-	long := loops(40, 40, 40, 40).Decide(s, DefaultParams(), DefaultPriors())
+	shortParams := DefaultParams()
+	shortSteps, _ := forecast.RemainingSteps([]int{1, 1, 1, 1}, 0, shortParams.RequestsPerInstr, forecast.DefaultLoopWeight)
+	shortParams.RequestsPerInstr = shortSteps
+	longParams := DefaultParams()
+	longSteps, _ := forecast.RemainingSteps([]int{40, 40, 40, 40}, 0, longParams.RequestsPerInstr, forecast.DefaultLoopWeight)
+	longParams.RequestsPerInstr = longSteps
+	short := loops(1, 1, 1, 1).Decide(s, shortParams, DefaultPriors())
+	long := loops(40, 40, 40, 40).Decide(s, longParams, DefaultPriors())
 	gap := func(trace Trace) float64 {
 		return trace.Actions[ActionModelUp].Tokens - trace.Actions[ActionKeep].Tokens
 	}

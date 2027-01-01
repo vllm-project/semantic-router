@@ -862,12 +862,12 @@ global:
 | rewrite cost | prefix × (proposed cache-write rate − proposed cache-read rate): the proposed model's first request writes the prefix instead of reading it. The 1-hour write rate applies when the last response wrote 1-hour entries. |
 | saving | (current turn cost − proposed turn cost) × remaining turns. |
 
-Remaining turns come from the remaining-turn prior protection already reads
-when one applies, otherwise from `default_remaining_turns`. The same value is
-recorded on `route_diagnostics.forecast` as `remaining_turns`. Remaining tool
-steps of the current instruction are a separate quantity, `remaining_steps`,
-and stay with session policy. The catalog of what is predicted, the algorithm,
-whether routing uses the result, and how it is used is
+Remaining turns come from the Forecast snapshot. The category prior stores
+expected total user turns and remaining turns among sessions that already
+reached the current turn. If no accepted prior exists, cache economics uses
+`default_remaining_turns`. Remaining tool steps of the current instruction are
+a separate quantity, `remaining_steps`. The catalog of what is predicted, the
+algorithm, whether routing uses the result, and how it is used is
 [Unified Forecast Plane](../../proposals/unified-forecast-plane).
 
 The switch goes ahead when:

@@ -33,7 +33,10 @@ func TestForecastFromContextKeepsTurnsAndStepsSeparate(t *testing.T) {
 		},
 		routingMemory: &routingMemoryRequest{
 			policy: config.SessionPolicy{Mode: config.DecisionAdaptationModeApply},
-			trace:  &sessionpolicy.Trace{Evidence: sessionpolicy.Evidence{Requests: 5}},
+			memory: &sessionpolicy.Memory{
+				Records: []sessionpolicy.Record{{Requests: 5, OutputTokens: 1000}},
+			},
+			instruction: "next",
 		},
 	}
 	snap := forecastFromContext(ctx, "backend-a")
@@ -49,11 +52,8 @@ func TestForecastFromContextKeepsTurnsAndStepsSeparate(t *testing.T) {
 	if got, _ := snap.Value(forecast.QuantityRemainingTurns); got != 3 {
 		t.Fatalf("remaining_turns = %v, want default 3", got)
 	}
-	if got, _ := snap.Value(forecast.QuantityRemainingSteps); got != 5 {
-		t.Fatalf("remaining_steps = %v, want 5", got)
-	}
-	if got, _ := snap.Value(forecast.QuantityRemainingTokens); got != 3200 {
-		t.Fatalf("remaining_tokens = %v, want 5*640", got)
+	if _, ok := snap.Value(forecast.QuantityRemainingSteps); !ok {
+		t.Fatal("expected remaining_steps from session history")
 	}
 	for _, quantity := range snap.Quantities {
 		if quantity.Name == forecast.QuantityRemainingTurns && !quantity.Apply {

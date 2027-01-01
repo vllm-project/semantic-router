@@ -3,17 +3,56 @@ package extproc
 import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
+
+func (r *OpenAIRouter) refreshForecast(ctx *RequestContext, selectedModel string) {
+	if ctx == nil {
+		return
+	}
+	ctx.Forecast = forecast.Predict(r.forecastEvidence(ctx, selectedModel))
+}
 
 func forecastFromContext(ctx *RequestContext, selectedModel string) *forecast.Snapshot {
 	if ctx == nil {
 		return nil
 	}
-	in := forecast.Input{
+	if ctx.Forecast != nil {
+		snap := ctx.Forecast.Clone()
+		if tokens, apply := candidateOutputTokens(ctx.VSRSelectionTrace, selectedModel); tokens != nil {
+			return snap.WithSelectedOutput(*tokens, apply)
+		}
+		return snap
+	}
+	return forecast.Predict(forecastEvidenceFromContext(ctx, selectedModel, nil, 3, 3))
+}
+
+func (r *OpenAIRouter) forecastEvidence(ctx *RequestContext, selectedModel string) forecast.Evidence {
+	minSamples := 3
+	defaultTurns := 3
+	if r != nil && r.Config != nil {
+		defaultTurns = r.Config.RouterLearning.Protection.Tuning.CacheEconomics.EffectiveConfig().DefaultRemainingTurns
+	}
+	var table lookuptable.LookupTable
+	if r != nil {
+		table = r.LookupTable
+	}
+	return forecastEvidenceFromContext(ctx, selectedModel, table, minSamples, defaultTurns)
+}
+
+func forecastEvidenceFromContext(
+	ctx *RequestContext,
+	selectedModel string,
+	table lookuptable.LookupTable,
+	minSamples int,
+	defaultTurns int,
+) forecast.Evidence {
+	in := forecast.Evidence{
 		Scope:                 forecastScope(ctx),
 		InputTokens:           ctx.VSRContextTokenCount,
-		DefaultRemainingTurns: defaultRemainingTurnsFromContext(ctx),
+		TurnIndex:             ctx.TurnIndex,
+		DefaultRemainingTurns: defaultTurns,
 	}
 	if ctx.VSRSelectedDecision != nil && ctx.VSRSelectedDecision.Algorithm != nil &&
 		ctx.VSRSelectedDecision.Algorithm.MultiFactor != nil {
@@ -23,15 +62,22 @@ func forecastFromContext(ctx *RequestContext, selectedModel string) *forecast.Sn
 		in.CandidateOutputTokens = tokens
 		in.CandidateEstimatesApply = apply
 	}
-	if prior, ok := remainingTurnPriorFromContext(ctx); ok {
-		in.RemainingTurnsPrior = &prior
-		in.RemainingTurnsPriorOK = true
+	if total, atTurn, totalOK, atTurnOK := remainingTurnPriors(ctx, table, minSamples); totalOK || atTurnOK {
+		if totalOK {
+			in.RemainingTurnTotal = &total
+			in.RemainingTurnTotalOK = true
+		}
+		if atTurnOK {
+			in.RemainingTurnsAtTurn = &atTurn
+			in.RemainingTurnsAtTurnOK = true
+		}
 	}
-	if steps, apply := remainingStepsFromContext(ctx); steps != nil {
-		in.RemainingSteps = steps
-		in.SessionPolicyApply = apply
+	in.InstructionRequests, in.InstructionOutputs, in.SpentInstructionRequests = sessionInstructionHistory(ctx)
+	if ctx.routingMemory != nil {
+		in.SessionPolicyApply = ctx.routingMemory.policy.Mode == config.DecisionAdaptationModeApply ||
+			ctx.routingMemory.policy.Mode == "apply"
 	}
-	return forecast.Assemble(in)
+	return in
 }
 
 func forecastScope(ctx *RequestContext) string {
@@ -58,69 +104,55 @@ func candidateOutputTokens(trace *selectiontrace.MultiFactorObjective, selectedM
 	return nil, false
 }
 
-func defaultRemainingTurnsFromContext(ctx *RequestContext) int {
-	if policy, ok := protectionLearningPolicyForContext(ctx); ok {
-		if mapped := policy.ToMap(); mapped != nil {
-			if economics, ok := mapped["cache_economics"].(map[string]interface{}); ok {
-				if turns, ok := asFloat(economics["remaining_turns"]); ok && turns >= 1 {
-					if source, _ := economics["remaining_turns_source"].(string); source == "default" {
-						return int(turns)
-					}
-				}
-			}
+func remainingTurnPriors(ctx *RequestContext, table lookuptable.LookupTable, minSamples int) (float64, float64, bool, bool) {
+	if table == nil || ctx == nil {
+		return 0, 0, false, false
+	}
+	recipe := ctx.Routing.RecipeName()
+	for _, family := range []string{ctx.VSRSelectedCategory, ctx.VSRSelectedDecisionName} {
+		if family == "" {
+			continue
+		}
+		scoped := config.RoutingNamespaceKey(recipe, family)
+		total, totalOK := acceptedRemainingTurnEntry(table, lookuptable.RemainingTurnPriorKey(scoped), minSamples)
+		atTurn, atTurnOK := acceptedRemainingTurnEntry(table, lookuptable.RemainingTurnPriorAtTurnKey(scoped, ctx.TurnIndex), minSamples)
+		if totalOK || atTurnOK {
+			return total, atTurn, totalOK, atTurnOK
 		}
 	}
-	return 3
+	return 0, 0, false, false
 }
 
-func remainingTurnPriorFromContext(ctx *RequestContext) (float64, bool) {
-	policy, ok := protectionLearningPolicyForContext(ctx)
+func acceptedRemainingTurnEntry(table lookuptable.LookupTable, key lookuptable.Key, minSamples int) (float64, bool) {
+	entry, ok := table.Get(key)
 	if !ok {
 		return 0, false
 	}
-	mapped := policy.ToMap()
-	if mapped == nil {
+	if entry.Source == lookuptable.SourceReplayDerived && entry.SampleCount < minSamples {
 		return 0, false
 	}
-	if economics, ok := mapped["cache_economics"].(map[string]interface{}); ok {
-		if source, _ := economics["remaining_turns_source"].(string); source == "prior" {
-			if turns, ok := asFloat(economics["remaining_turns"]); ok {
-				return turns, true
-			}
-		}
+	value := entry.Value
+	if value < 0 {
+		value = 0
 	}
-	if okFlag, _ := mapped["remaining_turn_prior_ok"].(bool); okFlag {
-		if turns, ok := asFloat(mapped["remaining_turns_estimate"]); ok {
-			return turns, true
-		}
-	}
-	return 0, false
+	return value, true
 }
 
-func remainingStepsFromContext(ctx *RequestContext) (*float64, bool) {
-	if ctx.routingMemory == nil || ctx.routingMemory.trace == nil {
-		return nil, false
+func sessionInstructionHistory(ctx *RequestContext) ([]int, []int, int) {
+	if ctx == nil || ctx.routingMemory == nil || ctx.routingMemory.memory == nil {
+		return nil, nil, 0
 	}
-	steps := ctx.routingMemory.trace.Evidence.Requests
-	if steps <= 0 {
-		return nil, false
+	records := ctx.routingMemory.memory.Records
+	spent := 0
+	if ctx.routingMemory.instruction == "" && len(records) > 0 {
+		spent = records[len(records)-1].Requests
+		records = records[:len(records)-1]
 	}
-	apply := ctx.routingMemory.policy.Mode == config.DecisionAdaptationModeApply ||
-		ctx.routingMemory.policy.Mode == "apply"
-	return &steps, apply
-}
-
-func asFloat(value interface{}) (float64, bool) {
-	switch typed := value.(type) {
-	case float64:
-		return typed, true
-	case float32:
-		return float64(typed), true
-	case int:
-		return float64(typed), true
-	case int64:
-		return float64(typed), true
-	default:
-		return 0, false
+	requests := make([]int, 0, len(records))
+	outputs := make([]int, 0, len(records))
+	for _, record := range records {
+		requests = append(requests, record.Requests)
+		outputs = append(outputs, record.OutputTokens)
 	}
+	return requests, outputs, spent
 }

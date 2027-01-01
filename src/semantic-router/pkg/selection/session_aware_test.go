@@ -675,10 +675,10 @@ func TestSessionAwareRemainingTurnPriorRaisesContinuationMass(t *testing.T) {
 	if !result.SessionPolicy.RemainingTurnPriorOK || result.SessionPolicy.RemainingTurnPrior != 6 {
 		t.Fatalf("expected remaining-turn prior in trace, got %#v", result.SessionPolicy)
 	}
-	if result.SessionPolicy.RemainingTurnsEstimate != 6 {
-		t.Fatalf("expected first-turn remaining estimate 6, got %.4f", result.SessionPolicy.RemainingTurnsEstimate)
+	if result.SessionPolicy.RemainingTurnsEstimate != 5 {
+		t.Fatalf("expected first-turn remaining estimate 5, got %.4f", result.SessionPolicy.RemainingTurnsEstimate)
 	}
-	if result.SessionPolicy.ContinuationMass < 0.74 {
+	if result.SessionPolicy.ContinuationMass < 0.62 {
 		t.Fatalf("expected prior to lift continuation mass, got %.4f", result.SessionPolicy.ContinuationMass)
 	}
 	if result.SessionPolicy.RemainingTurnPriorSource != lookuptable.SourceReplayDerived ||

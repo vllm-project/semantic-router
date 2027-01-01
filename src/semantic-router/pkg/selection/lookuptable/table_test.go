@@ -60,6 +60,7 @@ func TestParseKey_RoundTrip(t *testing.T) {
 		lookuptable.HandoffPenaltyKey("gpt-4", "claude-3"),
 		lookuptable.ScopedHandoffPenaltyKey("privacy", "gpt-4", "claude-3"),
 		lookuptable.RemainingTurnPriorKey("customer_support"),
+		lookuptable.RemainingTurnPriorAtTurnKey("customer_support", 2),
 	}
 
 	for _, k := range keys {

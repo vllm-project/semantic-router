@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
@@ -132,6 +133,9 @@ type SelectionContext struct {
 	// estimated cost.
 	InputTokens          int
 	ExpectedOutputTokens int
+	// Forecast is the request's prediction snapshot. Cost-aware selectors read
+	// next_output_tokens from it when the snapshot is present.
+	Forecast *forecast.Snapshot
 	// CandidateDemands contains provider-rendered budgets for automatic output.
 	CandidateDemands map[string]CandidateDemand
 
