@@ -49,11 +49,14 @@ type RouterExperienceEntryState struct {
 	Failed                  float64   `json:"failed"`
 	LatencyEWMA             float64   `json:"latency_ewma,omitempty"`
 	LatencyObserved         bool      `json:"latency_observed,omitempty"`
+	LatencyWeight           float64   `json:"latency_weight,omitempty"`
 	CacheHitEWMA            float64   `json:"cache_hit_ewma,omitempty"`
 	CacheWriteEWMA          float64   `json:"cache_write_ewma,omitempty"`
 	CacheObserved           bool      `json:"cache_observed,omitempty"`
+	CacheWeight             float64   `json:"cache_weight,omitempty"`
 	InputCostMultiplierEWMA float64   `json:"input_cost_multiplier_ewma,omitempty"`
 	InputCostObserved       bool      `json:"input_cost_observed,omitempty"`
+	InputCostWeight         float64   `json:"input_cost_weight,omitempty"`
 	TelemetrySamples        float64   `json:"telemetry_samples,omitempty"`
 	DecayedAt               time.Time `json:"decayed_at"`
 	LastUpdated             time.Time `json:"last_updated"`
@@ -303,7 +306,7 @@ func mergeExperienceStates(
 		if strings.TrimSpace(entry.Model) == "" {
 			entry.Model = batch.Model
 		}
-		decayedBatch := decayEntryState(entry, tRef)
+		decayedBatch := decayEntryState(normalizeEntryMetricWeights(entry), tRef)
 		key := ExperienceEntryMapKey(decayedBatch.Decision, decayedBatch.Tier, decayedBatch.Model)
 		if existing, ok := mergedEntries[key]; ok {
 			mergedEntries[key] = combineDecayedEntryStates(existing, decayedBatch, tRef)
@@ -337,6 +340,41 @@ func mergeExperienceStates(
 	}
 }
 
+func normalizeEntryMetricWeights(entry RouterExperienceEntryState) RouterExperienceEntryState {
+	fallbackWeight := entry.TelemetrySamples
+	if fallbackWeight <= 0 {
+		fallbackWeight = entry.GoodFit + entry.Underpowered + entry.Overprovisioned + entry.Failed
+	}
+	if fallbackWeight <= 0 {
+		fallbackWeight = 1
+	}
+	if entry.LatencyWeight > 0 || entry.LatencyObserved || entry.LatencyEWMA > 0 {
+		entry.LatencyObserved = true
+		if entry.LatencyWeight <= 0 {
+			entry.LatencyWeight = fallbackWeight
+		}
+	} else {
+		entry.LatencyWeight = 0
+	}
+	if entry.CacheWeight > 0 || entry.CacheObserved || entry.CacheHitEWMA > 0 || entry.CacheWriteEWMA > 0 {
+		entry.CacheObserved = true
+		if entry.CacheWeight <= 0 {
+			entry.CacheWeight = fallbackWeight
+		}
+	} else {
+		entry.CacheWeight = 0
+	}
+	if entry.InputCostWeight > 0 || entry.InputCostObserved || entry.InputCostMultiplierEWMA > 0 {
+		entry.InputCostObserved = true
+		if entry.InputCostWeight <= 0 {
+			entry.InputCostWeight = fallbackWeight
+		}
+	} else {
+		entry.InputCostWeight = 0
+	}
+	return entry
+}
+
 func decayEntryState(entry RouterExperienceEntryState, tRef time.Time) RouterExperienceEntryState {
 	if !entry.DecayedAt.IsZero() && tRef.After(entry.DecayedAt) {
 		factor := ExponentialDecayFactor(tRef.Sub(entry.DecayedAt))
@@ -344,6 +382,9 @@ func decayEntryState(entry RouterExperienceEntryState, tRef time.Time) RouterExp
 		entry.Underpowered *= factor
 		entry.Overprovisioned *= factor
 		entry.Failed *= factor
+		entry.LatencyWeight *= factor
+		entry.CacheWeight *= factor
+		entry.InputCostWeight *= factor
 		entry.TelemetrySamples *= factor
 	}
 	entry.DecayedAt = tRef
@@ -351,23 +392,21 @@ func decayEntryState(entry RouterExperienceEntryState, tRef time.Time) RouterExp
 }
 
 func combineDecayedEntryStates(a, b RouterExperienceEntryState, tRef time.Time) RouterExperienceEntryState {
-	weightA := entrySampleWeight(a)
-	weightB := entrySampleWeight(b)
 	latencyEWMA, latencyObs := BlendExperienceEWMA(
-		a.LatencyEWMA, a.LatencyObserved || a.LatencyEWMA > 0, weightA, a.LastUpdated,
-		b.LatencyEWMA, b.LatencyObserved || b.LatencyEWMA > 0, weightB, b.LastUpdated,
+		a.LatencyEWMA, a.LatencyObserved, a.LatencyWeight, a.LastUpdated,
+		b.LatencyEWMA, b.LatencyObserved, b.LatencyWeight, b.LastUpdated,
 	)
 	cacheHitEWMA, cacheHitObs := BlendExperienceEWMA(
-		a.CacheHitEWMA, a.CacheObserved || a.CacheHitEWMA > 0, weightA, a.LastUpdated,
-		b.CacheHitEWMA, b.CacheObserved || b.CacheHitEWMA > 0, weightB, b.LastUpdated,
+		a.CacheHitEWMA, a.CacheObserved, a.CacheWeight, a.LastUpdated,
+		b.CacheHitEWMA, b.CacheObserved, b.CacheWeight, b.LastUpdated,
 	)
 	cacheWriteEWMA, cacheWriteObs := BlendExperienceEWMA(
-		a.CacheWriteEWMA, a.CacheObserved || a.CacheWriteEWMA > 0, weightA, a.LastUpdated,
-		b.CacheWriteEWMA, b.CacheObserved || b.CacheWriteEWMA > 0, weightB, b.LastUpdated,
+		a.CacheWriteEWMA, a.CacheObserved, a.CacheWeight, a.LastUpdated,
+		b.CacheWriteEWMA, b.CacheObserved, b.CacheWeight, b.LastUpdated,
 	)
 	inputCostEWMA, inputCostObs := BlendExperienceEWMA(
-		a.InputCostMultiplierEWMA, a.InputCostObserved || a.InputCostMultiplierEWMA > 0, weightA, a.LastUpdated,
-		b.InputCostMultiplierEWMA, b.InputCostObserved || b.InputCostMultiplierEWMA > 0, weightB, b.LastUpdated,
+		a.InputCostMultiplierEWMA, a.InputCostObserved, a.InputCostWeight, a.LastUpdated,
+		b.InputCostMultiplierEWMA, b.InputCostObserved, b.InputCostWeight, b.LastUpdated,
 	)
 	return RouterExperienceEntryState{
 		Decision:                a.Decision,
@@ -379,19 +418,18 @@ func combineDecayedEntryStates(a, b RouterExperienceEntryState, tRef time.Time) 
 		Failed:                  a.Failed + b.Failed,
 		LatencyEWMA:             latencyEWMA,
 		LatencyObserved:         latencyObs,
+		LatencyWeight:           a.LatencyWeight + b.LatencyWeight,
 		CacheHitEWMA:            cacheHitEWMA,
 		CacheWriteEWMA:          cacheWriteEWMA,
 		CacheObserved:           cacheHitObs || cacheWriteObs,
+		CacheWeight:             a.CacheWeight + b.CacheWeight,
 		InputCostMultiplierEWMA: inputCostEWMA,
 		InputCostObserved:       inputCostObs,
+		InputCostWeight:         a.InputCostWeight + b.InputCostWeight,
 		TelemetrySamples:        a.TelemetrySamples + b.TelemetrySamples,
 		DecayedAt:               tRef,
 		LastUpdated:             laterTime(a.LastUpdated, b.LastUpdated),
 	}
-}
-
-func entrySampleWeight(entry RouterExperienceEntryState) float64 {
-	return entry.GoodFit + entry.Underpowered + entry.Overprovisioned + entry.Failed + entry.TelemetrySamples
 }
 
 // BlendExperienceEWMA combines two weighted EWMA observations, preserving valid

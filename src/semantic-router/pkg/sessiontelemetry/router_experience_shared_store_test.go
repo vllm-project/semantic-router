@@ -287,99 +287,121 @@ func TestExperienceStoreValidationAndUnavailableErrors(t *testing.T) {
 }
 
 func TestExperienceStoreZeroCacheHitObservedVsUnobserved(t *testing.T) {
-	server := miniredis.RunT(t)
-	store, err := NewRedisRouterExperienceStore(RedisRouterSessionStoreConfig{
-		Address: server.Addr(),
-		Timeout: time.Second,
-	})
-	if err != nil {
-		t.Fatalf("NewRedisRouterExperienceStore: %v", err)
-	}
-	defer func() { _ = store.Close() }()
-
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
 	key := ExperienceEntryMapKey("code", 1, "model-a")
 
-	// Replica A observes an 80% cache hit rate.
-	if _, err = store.MergeBatch(context.Background(), RouterExperienceBatch{
-		ReplicaID: "replica-a",
-		Seq:       1,
-		Model:     "model-a",
-		Revision:  "rev-1",
-		DecayedAt: now,
-		Entries: []RouterExperienceEntryState{
-			{
-				Decision:         "code",
-				Tier:             1,
-				Model:            "model-a",
-				CacheHitEWMA:     0.8,
-				CacheObserved:    true,
-				TelemetrySamples: 1,
-				DecayedAt:        now,
-				LastUpdated:      now,
+	batches := map[string]RouterExperienceBatch{
+		"A": {
+			ReplicaID: "replica-a",
+			Seq:       1,
+			Model:     "model-a",
+			Revision:  "rev-1",
+			DecayedAt: now,
+			Entries: []RouterExperienceEntryState{
+				{
+					Decision:         "code",
+					Tier:             1,
+					Model:            "model-a",
+					CacheHitEWMA:     0.8,
+					CacheObserved:    true,
+					TelemetrySamples: 1,
+					DecayedAt:        now,
+					LastUpdated:      now,
+				},
 			},
 		},
-	}); err != nil {
-		t.Fatalf("MergeBatch(A): %v", err)
+		"B": {
+			ReplicaID: "replica-b",
+			Seq:       1,
+			Model:     "model-a",
+			Revision:  "rev-1",
+			DecayedAt: now,
+			Entries: []RouterExperienceEntryState{
+				{
+					Decision:         "code",
+					Tier:             1,
+					Model:            "model-a",
+					CacheHitEWMA:     0.0,
+					CacheObserved:    true,
+					TelemetrySamples: 1,
+					DecayedAt:        now,
+					LastUpdated:      now,
+				},
+			},
+		},
+		"C": {
+			ReplicaID: "replica-c",
+			Seq:       1,
+			Model:     "model-a",
+			Revision:  "rev-1",
+			DecayedAt: now,
+			Entries: []RouterExperienceEntryState{
+				{
+					Decision:    "code",
+					Tier:        1,
+					Model:       "model-a",
+					GoodFit:     2,
+					DecayedAt:   now,
+					LastUpdated: now,
+				},
+			},
+		},
 	}
 
-	// Replica B observes a real 0% cache hit rate and must pull the blend down to 0.4.
-	merged, err := store.MergeBatch(context.Background(), RouterExperienceBatch{
-		ReplicaID: "replica-b",
-		Seq:       1,
-		Model:     "model-a",
-		Revision:  "rev-1",
-		DecayedAt: now,
-		Entries: []RouterExperienceEntryState{
-			{
-				Decision:         "code",
-				Tier:             1,
-				Model:            "model-a",
-				CacheHitEWMA:     0.0,
-				CacheObserved:    true,
-				TelemetrySamples: 1,
-				DecayedAt:        now,
-				LastUpdated:      now,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("MergeBatch(B): %v", err)
-	}
-	entry := merged.Entries[key]
-	if !entry.CacheObserved {
-		t.Fatal("expected CacheObserved to remain true after merging 0% cache hit rate")
-	}
-	if math.Abs(entry.CacheHitEWMA-0.4) > 1e-6 {
-		t.Fatalf("merged CacheHitEWMA = %v, want 0.4", entry.CacheHitEWMA)
+	permutations := [][]string{
+		{"A", "B", "C"},
+		{"A", "C", "B"},
+		{"B", "A", "C"},
+		{"B", "C", "A"},
+		{"C", "A", "B"},
+		{"C", "B", "A"},
 	}
 
-	// Replica C records only an outcome without cache telemetry and must not dilute 0.4.
-	merged, err = store.MergeBatch(context.Background(), RouterExperienceBatch{
-		ReplicaID: "replica-c",
-		Seq:       1,
-		Model:     "model-a",
-		Revision:  "rev-1",
-		DecayedAt: now,
-		Entries: []RouterExperienceEntryState{
-			{
-				Decision:    "code",
-				Tier:        1,
-				Model:       "model-a",
-				GoodFit:     2,
-				DecayedAt:   now,
-				LastUpdated: now,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("MergeBatch(C): %v", err)
-	}
-	entry = merged.Entries[key]
-	if !entry.CacheObserved {
-		t.Fatal("expected CacheObserved to remain true after unobserved replica batch")
-	}
-	if math.Abs(entry.CacheHitEWMA-0.4) > 1e-6 {
-		t.Fatalf("unobserved replica altered CacheHitEWMA: got %v, want 0.4", entry.CacheHitEWMA)
+	for _, order := range permutations {
+		name := order[0] + order[1] + order[2]
+		t.Run(name, func(t *testing.T) {
+			server := miniredis.RunT(t)
+			store, err := NewRedisRouterExperienceStore(RedisRouterSessionStoreConfig{
+				Address: server.Addr(),
+				Timeout: time.Second,
+			})
+			if err != nil {
+				t.Fatalf("NewRedisRouterExperienceStore: %v", err)
+			}
+			defer func() { _ = store.Close() }()
+
+			for _, label := range order {
+				if _, err = store.MergeBatch(context.Background(), batches[label]); err != nil {
+					t.Fatalf("MergeBatch(%s): %v", label, err)
+				}
+			}
+
+			fleet, err := store.PullAll(context.Background())
+			if err != nil {
+				t.Fatalf("PullAll: %v", err)
+			}
+			if len(fleet.Models) != 1 {
+				t.Fatalf("expected 1 model state, got %d", len(fleet.Models))
+			}
+			entry := fleet.Models[0].Entries[key]
+			if !entry.CacheObserved {
+				t.Fatal("expected CacheObserved to be true")
+			}
+			if math.Abs(entry.CacheHitEWMA-0.4) > 1e-6 {
+				t.Fatalf("order %s: CacheHitEWMA = %v, want 0.4", name, entry.CacheHitEWMA)
+			}
+			if math.Abs(entry.CacheWeight-2.0) > 1e-6 {
+				t.Fatalf("order %s: CacheWeight = %v, want 2.0", name, entry.CacheWeight)
+			}
+			if math.Abs(entry.GoodFit-2.0) > 1e-6 {
+				t.Fatalf("order %s: GoodFit = %v, want 2.0", name, entry.GoodFit)
+			}
+			if math.Abs(entry.TelemetrySamples-2.0) > 1e-6 {
+				t.Fatalf("order %s: TelemetrySamples = %v, want 2.0", name, entry.TelemetrySamples)
+			}
+			if entry.LatencyObserved || entry.LatencyWeight != 0 {
+				t.Fatalf("order %s: unexpected Latency observation: observed=%v weight=%v", name, entry.LatencyObserved, entry.LatencyWeight)
+			}
+		})
 	}
 }
