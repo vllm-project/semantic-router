@@ -91,7 +91,7 @@ var matrixBackends = []matrixBackend{
 // matrixSiblings are other models of two of the vendors. They only begin a
 // session: a model cannot read the reasoning of a sibling either.
 var matrixSiblings = []matrixBackend{
-	{"other-claude", "another Claude", agentmatrix.Claude{}, matrixBackends[0].settings, "anthropic", true},
+	{"other-claude", "another Claude", agentmatrix.Claude{Thinks: true}, strings.Replace(matrixBackends[0].settings, "claude-effort-adaptive", "claude-effort-always-on", 1), "anthropic", true},
 	{"other-gpt", "another GPT", agentmatrix.Responses{Pins: true}, matrixBackends[1].settings, "openai", true},
 }
 

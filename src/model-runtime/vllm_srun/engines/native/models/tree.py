@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any
 import torch
 import torch.nn.functional as F
 
+from ....accel.kernels import gated_delta_heads
+
 if TYPE_CHECKING:
     from typing_extensions import TypeIs
 
@@ -224,10 +226,8 @@ def tree_gated_delta(
     value = value.reshape(1, length, -1, m.head_v_dim)
     beta = b.sigmoid()
     g = -m.A_log.float().exp() * F.softplus(a.float() + m.dt_bias)
-    if m.num_v_heads // m.num_k_heads > 1:
-        query = query.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
-        key = key.repeat_interleave(m.num_v_heads // m.num_k_heads, dim=2)
     rule = kernels("chunk_gated_delta_rule")
+    query, key = gated_delta_heads(rule, query, key, value)
     out_prefix, state = rule(
         query[:, :p], key[:, :p], value[:, :p], g=g[:, :p], beta=beta[:, :p], initial_state=None,
         output_final_state=True, use_qk_l2norm_in_kernel=True,

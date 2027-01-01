@@ -366,6 +366,10 @@ const (
 	ReasoningModeEnabled  ReasoningMode = "enabled"
 	ReasoningModeDisabled ReasoningMode = "disabled"
 	ReasoningModeAdaptive ReasoningMode = "adaptive"
+	// ReasoningModeBetweenTools is no thinking up front, but updates beside the tool
+	// calls. Claude Sonnet 5.5 has it, and for any other model it is adaptive:
+	// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
+	ReasoningModeBetweenTools ReasoningMode = "between_tools"
 )
 
 type Sampling struct {

@@ -172,9 +172,10 @@ type ProviderReliability struct {
 	// PerTryTimeout bounds each attempt until its response starts.
 	PerTryTimeout string `yaml:"per_try_timeout,omitempty"`
 	// FirstByteTimeout bounds the wait for the response to start, so a stalled
-	// stream can still be retried or fall back: the first body byte, or in a
-	// stream the Router reads, the first text, reasoning or tool call. Only the
-	// native gateway honors it.
+	// model can still be retried or fall back: the first body byte, or in a
+	// stream the Router reads, the first text, reasoning or tool call. A whole
+	// response is asked for as a stream then, since its first byte comes with its
+	// last. Only the native gateway honors it.
 	FirstByteTimeout string `yaml:"first_byte_timeout,omitempty"`
 	// RetriableStatusCodes are retried when retry_on includes
 	// retriable-status-codes.

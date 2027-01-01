@@ -9,8 +9,8 @@ from typing import Any, Literal, TypeAlias
 
 from .agent_task_kernel import score_answer
 
-MCQ_GRADER_VERSION = "sr-bench-mcq-final-v3"
-FINAL_GRADER_VERSION = "sr-bench-final-v3"
+MCQ_GRADER_VERSION = "sr-bench-mcq-final-v4"
+FINAL_GRADER_VERSION = "sr-bench-final-v4"
 ARC_MAX_COLOR = 9
 ResultKind: TypeAlias = Literal["binary", "weighted-rubric-v1", "token-coverage-v1"]
 BINARY_RESULT: ResultKind = "binary"
@@ -154,20 +154,32 @@ _MARK = re.compile(
 )
 _TAIL_GUARD = r"(?![*_`]*[A-Za-z0-9_])"
 _LABEL = r"\(?(?P<choice>[A-J])\)?" + _TAIL_GUARD
+# After "the answer is" or a comma, skip "a <word>" at a sentence or line
+# ending. Only the lowercase article is excluded, even under IGNORECASE.
+_NOT_ARTICLE = r"(?!\s*(?-i:a)[ \t]+\w+[ \t]*(?:[.!?\r\n]|$))"
 # Consume an attached qualifier so matching cannot restart at "answer:"
 # inside a malformed declaration such as "fooFinal answer: A".
 _DECLARATION = re.compile(
-    r"\b(?:the\s+(?:correct\s+|final\s+)?answer\s+is\b|"
+    rf"\b(?:the\s+(?:correct\s+|final\s+)?answer\s+is\b{_NOT_ARTICLE}|"
     r"(?:(?P<attached>\w+)?(?:final|correct)\s+)?answer\s*:)\s*" + _LABEL,
     re.IGNORECASE,
 )
-_ALTERNATIVE = re.compile(r"\s*(?:or|and|/|,)\s*" + _LABEL, re.IGNORECASE)
+_ALTERNATIVE = re.compile(
+    rf"\s*(?:or|and|/|,{_NOT_ARTICLE})\s*" + _LABEL, re.IGNORECASE
+)
 _BOXED = re.compile(r"\\boxed\{\s*([A-J])\s*\}", re.IGNORECASE)
+
+
+def _unmarked(match):
+    # Emphasis on a lone "a" marks a choice, not the article. Uppercase keeps
+    # that distinction for _NOT_ARTICLE after the delimiters are gone.
+    content = match.expand(r"\2\4\6\7")
+    return content.upper() if content.strip() == "a" else content
 
 
 def _unwrapped(text):
     # Each pass removes paired delimiters and can expose another nested span.
-    while (plain := _MARK.sub(r"\2\4\6\7", text)) != text:
+    while (plain := _MARK.sub(_unmarked, text)) != text:
         text = plain
     return text
 

@@ -279,7 +279,7 @@ traces core assertions, replacement coverage, and remaining weak test oracles.
 | Local Stack memory contracts | `USE_DETERMINISTIC_MEMORY_EMBEDDINGS=0 make memory-test-integration` | Vela embedding, persistent retrieval, injection, user isolation, and persistence failure behavior. |
 | Kubernetes | `make verify PROFILE=envoy-ai-gateway` | Deployment and routed requests through the selected profile. |
 | E2E framework units | `make test-e2e-unit` | Collected Go helper and profile assertions, without starting a cluster. |
-| Recipes | `make recipe-conformance-static`; `make recipe-conformance-live-cpu-all` | Authored contracts and live CPU Preview probes for all maintained sources. |
+| Recipes | `make recipe-conformance-static`; `make recipe-conformance-live-cpu-all` | Authored contracts and live CPU Preview probes for all maintained sources. A pull request that changes only files no recipe bundle reads (decision model facts, harnesses, the site) keeps the static checks and starts no Preview. |
 | Performance | `make perf-check PERF_BASE_REF=<base-commit>` | Complete benchmark inventory and a paired comparison using identical model artifacts. |
 
 Use the prerequisites in the corresponding reusable workflow when reproducing

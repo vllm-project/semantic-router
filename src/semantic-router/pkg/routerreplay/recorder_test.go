@@ -275,6 +275,33 @@ func assertFieldValue(
 	}
 }
 
+// Who keeps a record gets it back as the store has it: with its ID, its state
+// and within the limits, so that nobody has to read it back.
+func TestKeepRecordReturnsWhatTheStoreKeeps(t *testing.T) {
+	recorder := NewRecorder(store.NewMemoryStore(10, 0))
+	recorder.SetCapturePolicy(true, false, 8)
+	recorder.SetMaxToolTraceBytes(16)
+	recorder.SetMaxToolTraceSteps(1)
+	steps := []ToolTraceStep{{Type: "client_tool_result", Text: strings.Repeat("result ", 20)}, {Type: "assistant_tool_call", Text: "call"}}
+	kept, err := recorder.KeepRecord(RoutingRecord{
+		RequestID: "req-1", Decision: "keep", SelectedModel: "model-b", SessionID: "session-1", RequestBody: "a long request", ResponseBody: "not kept",
+		Prompt: "What does the ball cost?", ToolTrace: &ToolTrace{Flow: "flow", Stage: "stage", Steps: steps},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, ok := recorder.GetRecord(kept.ID)
+	if !ok || !reflect.DeepEqual(kept, stored) {
+		t.Fatalf("kept\n%+v\nand in the store is\n%+v (%v)", kept, stored, ok)
+	}
+	if kept.LifecycleState != store.LifecycleInProgress || kept.Timestamp.IsZero() || kept.RequestBody != "a long r" || kept.ResponseBody != "" || len(kept.ToolTrace.Steps) != 1 {
+		t.Fatalf("not within the policy: %+v", kept)
+	}
+	if fields := LogFields(kept, "router_replay_start"); !reflect.DeepEqual(fields, LogFields(stored, "router_replay_start")) || fields["replay_id"] != kept.ID {
+		t.Fatalf("logged as %v", fields)
+	}
+}
+
 // MaxToolTraceBytes bounds tool definitions and trace steps; the prompt has a
 // limit of its own (MaxPromptBytes, 64 KiB by default).
 func TestRecorderMaxToolTraceBytesLeavesThePromptToItsOwnLimit(t *testing.T) {

@@ -121,12 +121,13 @@ func (r *OpenAIRouter) cutResponseBodyReply(ctx *RequestContext, cause error) *e
 }
 
 // cutStreamError is what a client reads of a streamed answer that its upstream
-// broke off: that it timed out, or that the answer is not whole.
+// broke off: that it timed out, or that the answer is not whole. Some clients ask
+// again only where an error's words say that they can.
 func cutStreamError(cause error) *llmprotocol.ProtocolError {
 	if upstream.KindOf(cause) == upstream.KindTimeout {
-		return llmprotocol.NewError(llmprotocol.ErrorUpstreamTimeout, "stream_timeout", "The selected model stopped answering", cause)
+		return llmprotocol.NewError(llmprotocol.ErrorUpstreamTimeout, "stream_timeout", "The selected model stopped answering. You can retry your request.", cause)
 	}
-	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, streamIncompleteCode, "The selected model broke off its answer", cause)
+	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, streamIncompleteCode, "The selected model broke off its answer. You can retry your request.", cause)
 }
 
 // streamIncompleteCode is the codecs' code, too, of a stream that ended before

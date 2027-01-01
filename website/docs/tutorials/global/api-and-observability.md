@@ -57,6 +57,15 @@ Each `global.services.ratelimit.providers` entry needs a supported `type`.
 Use `envoy-ratelimit` with a nonempty `address`, or `local-limiter` with at
 least one rule. Errors for these checks identify the provider index and field.
 
+A `local-limiter` rule with `match.model` counts the requests that model
+serves, whether the Router chose it or the client named it. A rule without it
+gives each user one budget for each model the Router chooses and one for all
+the requests that name their model.
+
+`envoy-ratelimit` sends a descriptor with `user_id` and the `model` the Router
+chose, and one for each `group`. For a request that names its model it sends
+one with `user_id` alone and one with `user_id` and that `model`.
+
 ### API
 
 ```yaml
@@ -346,7 +355,7 @@ Common Prometheus metric families:
 | Remote model calls | `llm_remote_connector_requests_total` (by `operation`, `outcome`), `llm_remote_connector_request_duration_seconds`, `llm_remote_connector_retries_total` |
 | Recipe routing | `llm_entrypoint_requests_total`, `llm_recipe_selections_total`, `llm_routing_stage_duration_seconds` (stages `signals`, `decision`, `algorithm`, `prompt_compression`), `llm_prompt_compression_total` (by `recipe` and `outcome`: `compressed`, `skipped_disabled`, `skipped_min_length`, `skipped_max_tokens`) |
 | Context window | `llm_context_window_checks_total` (by `count`: `exact` or `proxy`, and `verdict`: `fits`, `in_band` or `exceeds`), `llm_context_window_refusals_total` (by `count`), `llm_context_window_margin` (by `count`), `llm_context_window_wait_seconds`, `llm_context_window_tokenizer_loaded` (by `tokenizer`), from the [context window check](../../installation/model-configuration#check-prompts-against-the-context-window) |
-| Routing input | `llm_routing_input_removed_total` (by `kind`: `skipped_message`, `stripped_block`), from [`global.router.routing_input`](../signal/overview#choose-the-user-text-signals-read) |
+| Routing input | `llm_routing_input_removed_total` (by `kind`: `skipped_message`, `stripped_block`), what [the routing text](../signal/overview#choose-the-user-text-signals-read) leaves out: an agent harness's own messages, and what `global.router.routing_input` names |
 | Streamed request body | `llm_streamed_body_arrival_seconds`, `llm_streamed_body_bytes`, `llm_streamed_body_chunks` (by `recipe`; STREAMED and FULL_DUPLEX_STREAMED modes only) |
 | Projections | `llm_projection_score` (by configured recipe and projection name) |
 | Trace export | `llm_trace_export_spans_total` (by exporter batch result) |
