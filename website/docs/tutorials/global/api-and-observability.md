@@ -57,6 +57,15 @@ Each `global.services.ratelimit.providers` entry needs a supported `type`.
 Use `envoy-ratelimit` with a nonempty `address`, or `local-limiter` with at
 least one rule. Errors for these checks identify the provider index and field.
 
+A `local-limiter` rule with `match.model` counts the requests that model
+serves, whether the Router chose it or the client named it. A rule without it
+gives each user one budget for each model the Router chooses and one for all
+the requests that name their model.
+
+`envoy-ratelimit` sends a descriptor with `user_id` and the `model` the Router
+chose, and one for each `group`. For a request that names its model it sends
+one with `user_id` alone and one with `user_id` and that `model`.
+
 ### API
 
 ```yaml
