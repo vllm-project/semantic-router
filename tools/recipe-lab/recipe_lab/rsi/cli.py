@@ -12,7 +12,7 @@ import yaml
 
 from recipe_lab.rsi.adapters_builtin import MemoryEvidence, StaticInventory
 from recipe_lab.rsi.models import IntentSpec
-from recipe_lab.rsi.orchestrator import RSIOrchestrator, WorkdirBusy
+from recipe_lab.rsi.orchestrator import NotDeployed, RSIOrchestrator, WorkdirBusy
 
 # What a running loop takes from the intent file when it changes. The runtime
 # bindings, the inventory, the redlines and the proposers it was built with take
@@ -37,13 +37,29 @@ def _load_intent(path: Path) -> IntentSpec:
     return IntentSpec.from_mapping(data)
 
 
+# Commands that read the state and change nothing, the Router's config included
+READ_ONLY = frozenset({"plan", "status", "ledger"})
+# Commands that may take over the Router's current recipe as the first version
+ADOPTING = frozenset({"bootstrap", "run", "autotune"})
+
+
+def _live(intent: IntentSpec) -> bool:
+    """Whether the intent binds a live Router, whose config RSI deploys: any
+    runtime binding does, as autotune reads them all."""
+    return bool(intent.runtime_bindings)
+
+
 def _orch(args: argparse.Namespace) -> RSIOrchestrator:
     intent = _load_intent(Path(args.intent))
     models = list(args.model or [])
-    if (intent.runtime_bindings or {}).get("replay_path") or args.cmd == "autotune":
+    # a rollback or an approval deploys through the live Router's actuator; a
+    # read-only command reads the workdir and never builds it
+    if (_live(intent) and args.cmd not in READ_ONLY) or args.cmd == "autotune":
         from recipe_lab.rsi.live import build_orchestrator
 
-        return build_orchestrator(intent, Path(args.workdir), models=models)
+        return build_orchestrator(
+            intent, Path(args.workdir), models=models, adopt=args.cmd in ADOPTING
+        )
     evidence_items = []
     if args.evidence:
         for line in Path(args.evidence).read_text(encoding="utf-8").splitlines():
@@ -82,6 +98,7 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
         "dir": Path(args.workdir),
     }
     rounds = itertools.count() if args.forever else range(args.rounds)
+    failed = False
     for i in rounds:
         try:
             saved = path.stat().st_mtime
@@ -99,6 +116,7 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
             res = {"status": "busy", "detail": str(e)}
         res["round"] = i
         _print(res)
+        failed = failed or res.get("status") == "apply_failed"
         meta = getattr(args, "_meta", None)
         if meta and meta["every"] and (i + 1) % meta["every"] == 0:
             from recipe_lab.rsi.live.meta import meta_tune
@@ -119,7 +137,9 @@ def _autotune(orch: RSIOrchestrator, args: argparse.Namespace) -> int:
                 _print({"meta": {"status": "waiting_for_replay", "detail": str(e)}})
         if args.every and (args.forever or i + 1 < args.rounds):
             time.sleep(args.every)
-    return 0
+    # a round that did not deploy what it promoted fails the run, as the
+    # Dashboard's Run once reads it
+    return 1 if failed else 0
 
 
 def _reload_intent(orch: RSIOrchestrator, new: IntentSpec, started: IntentSpec) -> dict:
@@ -435,7 +455,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         return 0
 
-    orch = _orch(args)
+    try:
+        orch = _orch(args)
+    except NotDeployed as e:
+        _print({"status": "error", "detail": str(e)})
+        return 1
     try:
         return _dispatch(orch, args, parser)
     except WorkdirBusy as e:
@@ -451,11 +475,13 @@ def _dispatch(orch: RSIOrchestrator, args, parser) -> int:
         _print(orch.status())
         return 0
     if args.cmd == "bootstrap":
-        _print(orch.ensure_bootstrap())
-        return 0
+        res = orch.ensure_bootstrap()
+        _print(res)
+        return 1 if res.get("status") == "error" else 0
     if args.cmd == "run":
-        _print(orch.run_once().to_dict())
-        return 0
+        res = orch.run_once().to_dict()
+        _print(res)
+        return 1 if res.get("status") == "apply_failed" else 0
     if args.cmd == "autotune":
         return _autotune(orch, args)
     if args.cmd == "ledger":
@@ -467,12 +493,16 @@ def _dispatch(orch: RSIOrchestrator, args, parser) -> int:
             _persist_autonomy(Path(args.intent), args.mode)
         _print(res)
         return 0
+    # a command that did not do what it was asked exits 1, so a caller such as
+    # the Dashboard reports it as failed
     if args.cmd == "approve":
-        _print(orch.approve(args.candidate_id).to_dict())
-        return 0
+        res = orch.approve(args.candidate_id).to_dict()
+        _print(res)
+        return 0 if res.get("status") == "promoted" else 1
     if args.cmd == "rollback":
-        _print(orch.rollback(args.version_id))
-        return 0
+        res = orch.rollback(args.version_id)
+        _print(res)
+        return 0 if res.get("status") == "ok" else 1
     parser.error(f"unknown command {args.cmd}")
     return 2
 

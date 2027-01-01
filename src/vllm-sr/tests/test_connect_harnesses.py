@@ -5,6 +5,7 @@ import hashlib
 import importlib
 import json
 import os
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -910,3 +911,25 @@ def test_opencode_ignores_a_credential_for_another_provider(homes):
     data.mkdir(parents=True)
     (data / "auth.json").write_text('{"anthropic": {"type": "oauth"}}')
     assert not ho.stored_key(dict(os.environ))
+
+
+@pytest.mark.parametrize(
+    "harness",
+    ["claude-code", "codex", "opencode", "openclaw", "antigravity", "copilot-cli"],
+)
+def test_a_gateway_that_does_not_answer_leaves_every_setting_alone(homes, harness):
+    """The probes run before anything is written, so a harness is never left
+    pointing at a gateway that does not answer."""
+    tmp_path, config = homes
+    with socket.socket() as s:  # a port nothing listens on
+        s.bind(("127.0.0.1", 0))
+        dead = f"http://127.0.0.1:{s.getsockname()[1]}"
+    before = sorted(p for p in tmp_path.rglob("*") if p.is_file())
+    args = ["connect", harness, "--config", str(config), "--base-url", dead, "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code != 0
+    out = result.output
+    assert "Nothing was written" in out, out
+    assert out.index("vllm-sr connect") < out.index("Router configuration")
+    assert out.index("Router configuration") < out.index("Nothing was written")
+    assert sorted(p for p in tmp_path.rglob("*") if p.is_file()) == before

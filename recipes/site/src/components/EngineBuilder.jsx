@@ -11,7 +11,7 @@ import { INSTALL } from "@/lib/router";
 import { STATES, byBrand, hardwareOption, hardwareState } from "@/lib/hardware";
 import { formatQuery, withFormat } from "@/lib/formats";
 import { exampleRequest, readiness, requestExamples, serveCommand } from "@/lib/engine";
-import { engineSelection, readQuery } from "@/lib/selection";
+import { engineSelection, maxReplicas, readQuery } from "@/lib/selection";
 import { SITE } from "@/lib/site";
 
 const QUERY_KEYS = ["format", "hardware", "target", "replicas", "lang"];
@@ -24,16 +24,21 @@ export function EngineBuilder({ data, initial, guides }) {
   const [hardware, setHardware] = useState(null);
   useEffect(() => {
     const query = readQuery(QUERY_KEYS);
+    const opened = engineSelection(data, query);
     setHardware(query.hardware);
-    setSel(engineSelection(data, query));
+    setSel(opened);
+    if (opened.loweredFrom) writeUrl(opened, query.hardware);
   }, [data]);
   const choose = (patch) => {
     const asked = { ...sel, hardware, ...patch };
     const next = engineSelection(data, asked);
     setSel(next);
     setHardware(asked.hardware);
+    writeUrl(next, asked.hardware);
+  };
+  const writeUrl = (next, chosen) => {
     const q = new URLSearchParams(formatQuery(data.dm, next.format));
-    if (asked.hardware) q.set("hardware", next.hw);
+    if (chosen) q.set("hardware", next.hw);
     if (next.target !== "docker") q.set("target", next.target);
     if (next.replicas > 1) q.set("replicas", String(next.replicas));
     if (next.lang !== "curl") q.set("lang", next.lang);
@@ -46,7 +51,7 @@ export function EngineBuilder({ data, initial, guides }) {
   const state = hardwareState(dm, hw, data.hardware);
   const examples = useMemo(() => requestExamples(dm), [dm]);
   const questions = Object.keys(exampleRequest(dm).questions).length;
-  const replicas = ["1", "2", "4", "8"].filter((n) => n === "1" || platform === "cpu" || (hw && Number(n) <= hw.gpuCount));
+  const replicas = ["1", "2", "4", "8"].filter((n) => Number(n) <= maxReplicas(hw));
 
   return (
     <>
@@ -78,6 +83,7 @@ export function EngineBuilder({ data, initial, guides }) {
               <span>
                 <span className={state.state === "verified" ? "text-verified" : "text-foreground"}>{STATES[state.state].label}{state.state === "verified" ? ` on ${hw?.displayName}` : ""}.</span>{" "}
                 {state.reason ? `${state.reason}.` : ""}
+                {sel.loweredFrom ? ` Replicas lowered from ${sel.loweredFrom} to ${sel.replicas}: it has ${sel.replicas === 1 ? "one GPU" : `${sel.replicas} GPUs`}.` : ""}
               </span>
             </p>
           </Field>
