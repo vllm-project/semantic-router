@@ -10,6 +10,7 @@ _SWITCH_ACTIONS = frozenset({"allow_switch", "rescue_switch"})
 _RELEASE_SWITCH_ACTION = "release_switch"
 _RELEASE_KEPT_CURRENT_REASON = "release_kept_current"
 _SHADOW_DISPATCH_SOURCE = "shadow_dispatch"
+_PROMPT_CACHE_KEEP_WARM_SOURCE = "prompt_cache_keep_warm"
 
 
 @dataclass
@@ -357,6 +358,8 @@ def update_experience_counts(
         if not isinstance(outcome, dict) or outcome.get("target") != "model":
             continue
         source = str(outcome.get("source") or "").strip().lower()
+        if source == _PROMPT_CACHE_KEEP_WARM_SOURCE:
+            continue
         target_ref = str(outcome.get("target_ref") or "").strip()
         if source == _SHADOW_DISPATCH_SOURCE and not target_ref:
             continue

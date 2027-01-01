@@ -690,3 +690,69 @@ def test_redacted_shadow_failure_skips_experience_attribution_and_preserves_evid
     assert list(seeds) == ["A"]
     assert seeds["A"]["good_fit_count"] == 1
     assert seeds["A"]["failed_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "warm_read",
+    [
+        _keep_warm_outcome(
+            verdict="failed", stamp="2026-10-20T02:00:00Z", target_ref="A"
+        ),
+        _keep_warm_outcome(
+            verdict="failed", stamp="2026-10-20T02:00:00Z", redacted=True
+        ),
+        _keep_warm_outcome(
+            verdict="failed",
+            stamp="2026-10-20T02:00:00Z",
+            target_ref="A",
+            source=" PROMPT_CACHE_KEEP_WARM ",
+        ),
+    ],
+    ids=["with-target-ref", "redacted-without-target-ref", "trimmed-case-source"],
+)
+def test_failed_prompt_cache_keep_warm_skips_experience_seed_and_preserves_evidence(
+    warm_read,
+):
+    unlabeled_record = _record("run-unlabeled", 0, "A", 0.01)
+    unlabeled_record["outcomes"].append(deepcopy(warm_read))
+    unlabeled_artifact = build_recipe_learning_artifact([unlabeled_record], {})
+    assert unlabeled_artifact["metrics"]["runs"]["labeled_runs"] == 0
+    assert (
+        unlabeled_artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"][
+            "failed"
+        ]
+        == 1
+    )
+    assert unlabeled_artifact["experience_seed_pack"]["records"] == []
+
+    labeled_record = _record(
+        "run-labeled",
+        0,
+        "A",
+        0.01,
+        outcome="good_fit",
+        stamp="2026-10-20T01:00:00Z",
+    )
+    labeled_record["outcomes"][0]["source"] = "agent"
+    labeled_record["outcomes"].append(deepcopy(warm_read))
+    labeled_artifact = build_recipe_learning_artifact([labeled_record], {})
+    assert (
+        labeled_artifact["metrics"]["runs"]["per_decision"]["code"]["models"]["A"][
+            "success_rate"
+        ]
+        == 1.0
+    )
+    assert (
+        labeled_artifact["metrics"]["per_decision"]["code"]["outcomes"]["model"][
+            "failed"
+        ]
+        == 1
+    )
+    seeds = {
+        item["model"]: item
+        for item in labeled_artifact["experience_seed_pack"]["records"]
+    }
+    assert list(seeds) == ["A"]
+    assert seeds["A"]["good_fit_count"] == 1
+    assert seeds["A"]["failed_count"] == 0
+    assert seeds["A"]["support"]["model_outcomes"] == 1
