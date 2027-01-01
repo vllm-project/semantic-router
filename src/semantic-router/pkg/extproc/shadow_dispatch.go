@@ -291,6 +291,11 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 		if err != nil {
 			return nil, err
 		}
+		// The request's tokenizers belong to its own goroutine.
+		window, tokenizer := r.contextWindowSize(target.logicalModel), r.promptTokenizer(target.logicalModel)
+		if err = r.fitOutputLimit(context.Background(), &projected, target.format, window, tokenizer); err != nil {
+			return nil, err
+		}
 		encoded, err := engine.EncodeRequest(target.format, projected, envelope)
 		if err != nil {
 			return nil, err
@@ -314,7 +319,7 @@ func (r *OpenAIRouter) shadowRequestEncoder(
 		if err != nil {
 			return nil, err
 		}
-		return adaptMaxTokensOutputLimit(body, target.format, target.profile)
+		return adaptChatMemberNames(body, target.format, target.profile)
 	}
 }
 

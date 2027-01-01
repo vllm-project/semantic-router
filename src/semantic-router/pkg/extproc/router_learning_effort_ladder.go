@@ -193,8 +193,8 @@ func (r *OpenAIRouter) acceptedEfforts(model string) []string {
 	return accepted
 }
 
-// providersAcceptEffort reports whether every provider binding of model that
-// lists the efforts it takes lists effort.
+// providersAcceptEffort reports whether model, and every provider binding of it,
+// lists effort where it lists the efforts it takes.
 func (r *OpenAIRouter) providersAcceptEffort(model, effort string) bool {
 	if r.Config == nil {
 		return true
@@ -202,6 +202,9 @@ func (r *OpenAIRouter) providersAcceptEffort(model, effort string) bool {
 	params, ok := r.Config.ModelConfig[model]
 	if !ok {
 		return true
+	}
+	if len(params.ReasoningEfforts) > 0 && !slices.Contains(params.ReasoningEfforts, effort) {
+		return false
 	}
 	for _, endpoint := range params.PreferredEndpoints {
 		if profile, ok := r.Config.ProviderProfiles[endpoint]; ok && len(profile.ReasoningEfforts) > 0 &&

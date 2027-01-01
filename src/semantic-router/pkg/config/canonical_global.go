@@ -48,6 +48,12 @@ type CanonicalRouterGlobal struct {
 	// back on same-format dispatch. Every member not listed keeps failing
 	// closed, and captured members never influence routing decisions.
 	AllowRequestExtensionFields []string `yaml:"allow_request_extension_fields,omitempty"`
+	// HostedToolExecutors are the models, in order of preference, that answer
+	// a request made for a hosted tool, such as Claude Code's web search,
+	// when no candidate of its decision runs the tool. A recipe's or a
+	// decision's list replaces it, and an empty one leaves such a request to
+	// the Router's answer that the search is unavailable.
+	HostedToolExecutors []string `yaml:"hosted_tool_executors,omitempty"`
 	// MaxToolsPerRequest is the most tools a request may declare; one that
 	// declares more is refused before routing. Unset, it is
 	// DefaultMaxToolsPerRequest; at most llmprotocol.MaxRequestTools. A
@@ -258,6 +264,7 @@ func applyCanonicalRouterGlobal(cfg *RouterConfig, router CanonicalRouterGlobal)
 	cfg.Fallback = router.Fallback.Clone()
 	cfg.AllowLossyTranslation = router.AllowLossyTranslation
 	cfg.AllowRequestExtensionFields = router.AllowRequestExtensionFields
+	cfg.HostedToolExecutors = router.HostedToolExecutors
 	cfg.MaxToolsPerRequest = router.MaxToolsPerRequest
 	cfg.RoutingInput = router.RoutingInput
 	cfg.Headers = router.Headers

@@ -116,7 +116,7 @@ PII 的重叠扫描、Hazard 的窗口策略与整段文本分类不同。应按
 
 原生 Vela 产物通过 Candle 运行。CPU 路径已验证，包括 32K 输入。Candle 仍提供 CUDA 后端，NVIDIA 性能需要在目标硬件上测量。
 
-ONNX 是 ORT provider 使用的可移植推理格式。[Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)显式将十个任务模型绑定到 AMD GPU：Embedding 和 Reranker 使用 ROCm 下的 CK FlashAttention，分类器使用 MIGraphX。配方固定每个产物的 revision，并保留发布的运行策略。`--platform amd` 选择 AMD 镜像及设备访问，不会让所有模型自动使用 GPU，也不会覆盖显式 CPU 部署。
+ONNX 是 ORT provider 使用的可移植推理格式。[Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)显式将十个任务模型绑定到 AMD GPU：Embedding 和 Reranker 使用 ROCm 下的 CK FlashAttention，分类器使用 MIGraphX。配方固定每个产物的 revision，并保留发布的运行策略。`--platform amd` 选择 AMD 镜像及设备访问，不会让所有模型自动使用 GPU，也不会覆盖显式 CPU 部署。
 
 完整信号流水线以 **8K** 输入预算完成测量。独立 Embedding 和 Reranker 执行已验证至 **32K**；Hazard 在 32K 逻辑预算内使用已验证的 2,048-token 窗口。这些结果不代表所有分类器都完成了 AMD 32K 验证。首次 GPU 编译时间与预热后的请求时延应分别记录。
 
@@ -136,7 +136,7 @@ CK 版本使用 `onnx/model_fa.onnx` 表示完整的 22 层、768 维表示。�
 
 ```bash
 curl --fail --location --output vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
+  https://raw.githubusercontent.com/vllm-project/semantic-router/v0.4.0/config/recipes/vela-amd/config.yaml
 vllm-sr config validate --config vela-amd.yaml
 vllm-sr serve --platform amd --config vela-amd.yaml
 ```

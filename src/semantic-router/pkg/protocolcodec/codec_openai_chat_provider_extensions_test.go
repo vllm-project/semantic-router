@@ -47,7 +47,7 @@ func TestOpenAIChatResponseAcceptsXAIUsageExtensions(t *testing.T) {
 	if response.Usage.Total.Value == nil || *response.Usage.Total.Value != 10 {
 		t.Fatalf("usage = %+v", response.Usage)
 	}
-	assertDiagnosticFields(t, diagnostics, "usage.cost_in_usd_ticks", "usage.prompt_tokens_details.text_tokens")
+	assertNotReported(t, diagnostics, "usage.cost_in_usd_ticks", "usage.prompt_tokens_details.text_tokens")
 }
 
 func TestOpenAIChatResponseAcceptsGroqExecutionMetadata(t *testing.T) {
@@ -58,19 +58,19 @@ func TestOpenAIChatResponseAcceptsGroqExecutionMetadata(t *testing.T) {
 	if response.Usage.Total.Value == nil || *response.Usage.Total.Value != 23 {
 		t.Fatalf("usage = %+v", response.Usage)
 	}
-	assertDiagnosticFields(
+	assertNotReported(
 		t, diagnostics,
 		"x_groq", "usage.queue_time", "usage.prompt_time", "usage.completion_time", "usage.total_time",
 	)
 }
 
-func TestOpenAIChatResponseReportsGroqUsageBreakdown(t *testing.T) {
-	body := strings.Replace(groqChatResponseFixture, `"usage_breakdown":null`, `"usage_breakdown":{"models":[]}`, 1)
+func TestOpenAIChatResponseAcceptsGroqUsageBreakdown(t *testing.T) {
+	body := strings.Replace(groqChatResponseFixture, `"usage_breakdown":null`, `"usage_breakdown":{"models":[{"model":"m","usage":{"total_tokens":3}}]}`, 1)
 	_, _, diagnostics, err := NewBuiltinEngine().DecodeResponse(llmprotocol.OpenAIChatV1, []byte(body))
 	if err != nil {
 		t.Fatalf("DecodeResponse() error = %v", err)
 	}
-	assertDiagnosticFields(
+	assertNotReported(
 		t, diagnostics,
 		"usage_breakdown", "x_groq", "usage.queue_time", "usage.prompt_time", "usage.completion_time", "usage.total_time",
 	)
@@ -146,10 +146,9 @@ func TestOpenAIChatResponseAcceptsLiteLLMProviderSpecificFields(t *testing.T) {
 	if len(response.Output) != 1 {
 		t.Fatalf("output = %+v", response.Output)
 	}
-	assertDiagnosticFields(t, diagnostics,
-		"choices.message.provider_specific_fields",
-		"choices.provider_specific_fields",
-	)
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want none: the reply's own members say the same", diagnostics)
+	}
 	if !envelope.ResponseReencodeRequired {
 		t.Fatal("LiteLLM decorations must force a re-encode")
 	}
@@ -179,7 +178,9 @@ func TestOpenAIChatRequestDropsLiteLLMProviderSpecificFields(t *testing.T) {
 	if len(request.Messages) != 1 || request.Messages[0].Content[0].Text != "ok" {
 		t.Fatalf("messages = %+v", request.Messages)
 	}
-	assertDiagnosticFields(t, diagnostics, "messages[].provider_specific_fields")
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want none: no backend reads what a client library adds", diagnostics)
+	}
 	if envelope.Request != nil {
 		t.Fatal("the source bytes still carry provider_specific_fields and must not be replayed")
 	}
@@ -191,7 +192,7 @@ func TestOpenAIChatResponseStillRejectsUnknownProviderFields(t *testing.T) {
 	assertProtocolError(t, err, llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_json")
 }
 
-func TestChatStreamReportsProviderUsageInFinalChunk(t *testing.T) {
+func TestChatStreamAcceptsProviderUsageInFinalChunk(t *testing.T) {
 	decoder := OpenAIChatCodec{}.NewDecoder(
 		llmprotocol.StreamContext{Context: context.Background(), PublicModel: "model"},
 		llmprotocol.DefaultPolicy(),
@@ -203,7 +204,7 @@ func TestChatStreamReportsProviderUsageInFinalChunk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("final usage chunk was rejected: %v", err)
 	}
-	assertDiagnosticFields(
+	assertNotReported(
 		t, diagnostics,
 		"stream.usage.queue_time", "stream.usage.prompt_time", "stream.usage.completion_time",
 		"stream.usage.total_time", "stream.usage.cost_in_usd_ticks",
@@ -225,8 +226,8 @@ func TestChatStreamAcceptsGroqChunkMetadata(t *testing.T) {
 	if len(events) < 2 {
 		t.Fatalf("Chat stream events = %+v", events)
 	}
-	if len(diagnostics) != 1 || diagnostics[0].Field != "stream.x_groq" || diagnostics[0].Action != llmprotocol.DiagnosticDropped {
-		t.Fatalf("x_groq omission was not explicit: %+v", diagnostics)
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want none: Groq's request id is no part of the answer", diagnostics)
 	}
 }
 
@@ -248,8 +249,8 @@ func TestChatStreamAcceptsOllamaTimingsOnUsageChunk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("usage chunk with timings was rejected: %v", err)
 	}
-	if len(diagnostics) != 1 || diagnostics[0].Field != "stream.timings" || diagnostics[0].Action != llmprotocol.DiagnosticDropped {
-		t.Fatalf("timings omission was not explicit: %+v", diagnostics)
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want none: the timings are no part of the answer", diagnostics)
 	}
 }
 
@@ -280,7 +281,7 @@ func TestChatStreamTimingsStaysStrict(t *testing.T) {
 
 // Mistral's OpenAI-compatible stream emits chunks with a top-level p field
 // containing a string marker (issue #4632). It is transport metadata, so the
-// stream goes through and the drop is reported as stream.p.
+// stream goes through and nobody loses it.
 func TestChatStreamAcceptsMistralPField(t *testing.T) {
 	decoder := OpenAIChatCodec{}.NewDecoder(
 		llmprotocol.StreamContext{Context: context.Background(), PublicModel: "model"},
@@ -294,7 +295,7 @@ func TestChatStreamAcceptsMistralPField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("chunk with p was rejected: %v", err)
 	}
-	assertDiagnosticFields(t, diagnostics, "stream.p", "stream.usage.service_tier")
+	assertNotReported(t, diagnostics, "stream.p", "stream.usage.service_tier")
 }
 
 // A provider field that rides every chunk is one omission, not one per chunk.
@@ -302,10 +303,10 @@ func TestChatStreamAcceptsMistralPField(t *testing.T) {
 // guard the repeats reached the caller's accumulation: one increment of
 // llm_translation_lossy_total and one structured event per chunk for a single
 // loss, and a Push carrying the whole stream spent the 64-entry budget on
-// repeats so the final chunk's usage omission was truncated away.
+// repeats so the final chunk's own loss was truncated away.
 func TestChatStreamReportsAChunkConstantFieldOnce(t *testing.T) {
-	repeated := []byte("data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"mistral-medium-latest\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" hi\"}}],\"p\":\"abcdefghijklm\"}\n\n")
-	final := []byte("data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1791279240,\"model\":\"mistral-medium-latest\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" you today?\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":16,\"total_tokens\":26,\"completion_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":0},\"service_tier\":\"standard\"},\"p\":\"abcdefghijklm\"}\n\n" +
+	repeated := []byte("data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"mistral-medium-latest\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" hi\"}}],\"citations\":[\"https://example.com\"]}\n\n")
+	final := []byte("data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1791279240,\"model\":\"mistral-medium-latest\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" you today?\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":16,\"total_tokens\":26,\"completion_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":0},\"service_tier\":\"standard\"},\"search_results\":[{\"url\":\"https://example.com\"}],\"citations\":[\"https://example.com\"]}\n\n" +
 		"data: [DONE]\n\n")
 
 	t.Run("once across pushes", func(t *testing.T) {
@@ -325,8 +326,8 @@ func TestChatStreamReportsAChunkConstantFieldOnce(t *testing.T) {
 		if err != nil {
 			t.Fatalf("final chunk was rejected: %v", err)
 		}
-		assertDiagnosticFields(t, accumulated, "stream.p")
-		assertDiagnosticFields(t, finalDiagnostics, "stream.usage.service_tier")
+		assertDiagnosticFields(t, accumulated, "stream.citations")
+		assertDiagnosticFields(t, finalDiagnostics, "stream.search_results")
 	})
 
 	t.Run("the budget keeps distinct losses", func(t *testing.T) {
@@ -343,7 +344,7 @@ func TestChatStreamReportsAChunkConstantFieldOnce(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stream was rejected: %v", err)
 		}
-		assertDiagnosticFields(t, diagnostics, "stream.p", "stream.usage.service_tier")
+		assertDiagnosticFields(t, diagnostics, "stream.citations", "stream.search_results")
 	})
 }
 
@@ -395,7 +396,7 @@ func TestOpenAIChatResponseAcceptsCerebrasTimeInfo(t *testing.T) {
 	if response.Usage.Total.Value == nil || *response.Usage.Total.Value != 23 {
 		t.Fatalf("usage = %+v", response.Usage)
 	}
-	assertDiagnosticFields(t, diagnostics, "time_info")
+	assertNotReported(t, diagnostics, "time_info")
 }
 
 // A null time_info is "no timing reported", not a field to report, and every
@@ -442,8 +443,8 @@ func TestChatStreamAcceptsCerebrasTimeInfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Cerebras stream chunks were rejected: %v", err)
 	}
-	if len(diagnostics) != 1 || diagnostics[0].Field != "stream.time_info" || diagnostics[0].Action != llmprotocol.DiagnosticDropped {
-		t.Fatalf("time_info omission was not explicit or not once per stream: %+v", diagnostics)
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want none: the times are no part of the answer", diagnostics)
 	}
 }
 
@@ -479,11 +480,8 @@ func TestChatStreamCerebrasTimeInfoStaysStrict(t *testing.T) {
 	})
 }
 
-// A same-format Chat response replays the original members, so the omission
-// the diagnostic reports describes the neutral representation only: the
-// client still receives time_info unchanged, though not the server's
-// system_fingerprint. Both facts are pinned here so neither side can drift
-// silently.
+// A same-format Chat response replays the original members: the client
+// receives time_info unchanged, though not the server's system_fingerprint.
 func TestOpenAIChatResponseSameFormatReplayForwardsTimeInfo(t *testing.T) {
 	engine := NewBuiltinEngine()
 	translated, err := engine.TranslateResponse(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, []byte(cerebrasChatResponseFixture), nil)
@@ -495,5 +493,5 @@ func TestOpenAIChatResponseSameFormatReplayForwardsTimeInfo(t *testing.T) {
 	if !jsonEquivalent([]byte(want), translated.Body) {
 		t.Fatalf("same-format response = %s; time_info must reach the client unchanged", translated.Body)
 	}
-	assertDiagnosticFields(t, translated.Diagnostics, "time_info")
+	assertNotReported(t, translated.Diagnostics, "time_info")
 }

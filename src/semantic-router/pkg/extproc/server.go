@@ -682,12 +682,16 @@ func (s *Server) reloadRouterFromFileRevision(configPath string, expected *confi
 	var candidateCfg *config.RouterConfig
 	var err error
 	if expected == nil {
-		candidateCfg, err = parseReloadConfig(parsePath)
+		if candidateCfg = s.takeParsedConfig(parsePath, before, readErr); candidateCfg == nil {
+			candidateCfg, err = parseReloadConfig(parsePath)
+		}
 	} else {
 		if readErr != nil || documentDigest(before) != expected.digest() {
 			return errConfigReloadSuperseded
 		}
-		candidateCfg, err = parseReloadConfigBytes(before, parsePath)
+		if candidateCfg = s.runtime.TakeParsedConfig(parsePath, expected.digest()); candidateCfg == nil {
+			candidateCfg, err = parseReloadConfigBytes(before, parsePath)
+		}
 	}
 	if err != nil {
 		if expected != nil && expected.verify(configPath) != nil {
@@ -712,6 +716,20 @@ func (s *Server) reloadRouterFromFileRevision(configPath string, expected *confi
 	}
 
 	return s.reloadRouterFromConfigLocked("file", configPath, candidateCfg)
+}
+
+// takeParsedConfig returns the parse the management API handed over for
+// document, read from the config file at path, which config.Parse would
+// parse under the path with symbolic links resolved.
+func (s *Server) takeParsedConfig(path string, document []byte, readErr error) *config.RouterConfig {
+	if readErr != nil {
+		return nil
+	}
+	resolved, _ := filepath.EvalSymlinks(path)
+	if resolved == "" {
+		resolved = path
+	}
+	return s.runtime.TakeParsedConfig(resolved, documentDigest(document))
 }
 
 func (s *Server) reloadRouterFromConfig(

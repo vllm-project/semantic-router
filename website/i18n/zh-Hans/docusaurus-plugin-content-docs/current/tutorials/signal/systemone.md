@@ -1,4 +1,6 @@
 ---
+title: System One 信号
+description: systemone 向决策模型提出一个你编写的类型化问题，再把答案变成一个路由事实。
 is_mtpe: false
 translation:
   source_commit: "588a18598de17d0ae446c10c65bc5ba283cf10ec"
@@ -18,6 +20,7 @@ translation:
 - 答案带有概率，路由可以要求答案足够可信。
 - 规则读取问题需要的内容：当前轮次、之前的轮次、工具结果、请求中的图片，或模型的答案。
 - 针对同一请求的问题，与该请求向同一部署提出的其他问题共享一次调用。
+- 答案无法改变请求路由的问题[不会提出](../decision/overview#what-is-asked)。
 
 ## 解决什么问题？ {#what-problem-does-it-solve}
 

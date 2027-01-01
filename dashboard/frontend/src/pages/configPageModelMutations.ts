@@ -16,6 +16,11 @@ type ProviderModel = NonNullable<ConfigData['providers']>['models'][number]
 const catalogIDFromForm = (data: Record<string, unknown>, fallback: string): string =>
   typeof data.catalog === 'string' && data.catalog.trim() ? data.catalog.trim() : fallback
 
+// A new alias of a catalog entry shares the card of the others, so a field left
+// empty must not clear theirs.
+const statedFacts = (facts: Omit<RoutingModelCard, 'name'>): Omit<RoutingModelCard, 'name'> =>
+  Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined))
+
 export function buildAddedModelConfig(
   config: ConfigData,
   modelName: string,
@@ -24,7 +29,7 @@ export function buildAddedModelConfig(
   const next = cloneConfigData(config)
   const providers = ensureProvidersConfig(next)
   const catalogID = catalogIDFromForm(data, modelName)
-  writeRoutingModelCard(next, catalogID, modelCardPatch(data))
+  writeRoutingModelCard(next, catalogID, statedFacts(modelCardPatch(data)))
   providers.models.push(buildProviderModelPayload(modelName, data))
   return next
 }
@@ -67,8 +72,12 @@ export function buildEditedModelConfig(
         ? { ...providerModel, ...buildProviderModelPayload(model.name, data, providerModel) }
         : providerModel,
     )
+    const oldCard = next.routing?.modelCards?.find((card) => card.name === oldCardID)
     if (oldCardID !== nextCardID) removeModelCardDataIfUnreferenced(next, oldCardID)
-    const existingCard = next.routing?.modelCards?.find((card) => card.name === nextCardID)
+    // An alias takes the facts it states to a card that has none.
+    const existingCard =
+      next.routing?.modelCards?.find((card) => card.name === nextCardID) ??
+      (next.fact_aliases?.includes(model.name) ? oldCard : undefined)
     const patch = editedModelCardPatch(model, data, existingCard)
     if (existingCard || Object.values(patch).some((value) => value !== undefined)) {
       writeRoutingModelCard(next, nextCardID, patch, { removeWhenEmpty: true })
@@ -102,7 +111,7 @@ export function buildConnectedModelsConfig(
         reliability: input.reliability,
       }),
     )
-    writeRoutingModelCard(next, catalogID || modelName, input.metadata)
+    writeRoutingModelCard(next, catalogID || modelName, statedFacts(input.metadata))
   }
   return next
 }

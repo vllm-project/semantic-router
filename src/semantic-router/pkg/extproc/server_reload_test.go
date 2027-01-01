@@ -15,8 +15,9 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/binding"
 )
 
-// The balance recipe routes on decision-model questions; the model runtime
-// serves that model, so the router downloads nothing for it.
+// The retired balance recipe (frozen as a fixture) routes on decision-model
+// questions; the model runtime serves that model, so the router downloads
+// nothing for it.
 var expectedAMDModelPaths = []string{}
 
 func TestReloadRejectsPreviewAdmissionChangeBeforePreparation(t *testing.T) {
@@ -304,7 +305,7 @@ func amdDeployConfigPath(t *testing.T) string {
 	if !ok {
 		t.Fatal("failed to resolve test file path")
 	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "../../../../config/recipes/balance/config.yaml"))
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "../config/testdata/recipes/balance/config.yaml"))
 }
 
 func loadRouterConfigFixture(t *testing.T, path string) *config.RouterConfig {

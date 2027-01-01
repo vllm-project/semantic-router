@@ -517,9 +517,12 @@ type ClassifyWindow struct {
 	Start         int        `json:"start"`
 }
 
-// ContentPart `{type: text, text}`, `{type: image_url, image_url: {url}}` (a base64 data URL) or
+// ContentPart `{type: text, text}`, `{type: image_url, image_url: {url}}` (a base64 PNG, JPEG or WebP data URL;
+// an animated image is refused, as on the Decision paths) or
 // `{type: input_audio, input_audio: {data, format}}` (base64 WAV), for models whose `embedding.modalities`
-// include the part's modality.
+// include the part's modality. A malformed part, such as a data URL without `;base64`, fails the whole
+// request with 400 `invalid_request`; one whose content cannot be decoded gets `invalid_input` in its
+// own `data` entry.
 type ContentPart struct {
 	ImageUrl   *ImagePart      `json:"image_url,omitempty"`
 	InputAudio *AudioPart      `json:"input_audio,omitempty"`
@@ -833,6 +836,10 @@ type EmbeddingsUsage struct {
 
 // EngineArgs How the model batches requests and the precision it computes in (`vllm-srun serve` engine arguments).
 type EngineArgs struct {
+	// BatchInvariant Whether every row answers the same alone or in any batch: the kernels' invariant variants where the
+	// device has them, else each row alone (`max_num_seqs` 1).
+	BatchInvariant *bool `json:"batch_invariant,omitempty"`
+
 	// BatchWindowMs How long the scheduler waits after the first request to collect more (when `max_num_seqs` is above 1).
 	BatchWindowMs float64 `json:"batch_window_ms"`
 

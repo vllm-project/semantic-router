@@ -49,12 +49,22 @@ var routerPromptCacheModels = newSessionMemo("prompt-cache-models", sessionMemoL
 const promptCacheModelTTL = time.Hour
 
 func recordSessionLastModel(ctx *RequestContext) {
+	if ctx.hostedToolExecution != nil {
+		return // A hosted tool executor serves one call, not the session.
+	}
 	// An empty path is the primary upstream reply. Even blocked fallbacks
 	// can report usage, so only recordServedFallback can switch models.
 	if thread := ctx.responseThread; thread != nil && ctx.ResponsePath == "" {
 		thread.served(ctx.backendModelForCandidate(ctx.RequestModel), time.Now())
 	}
 	sessiontelemetry.RecordLastModel(routingSessionStateKey(ctx), ctx.RequestModel)
+	// A response-cache hit makes no provider call, so it must not refresh
+	// provider cache affinity. Leave the prompt_cache_key's last model and the
+	// warm set as the last real call left them, otherwise the next selection is
+	// biased toward a model that only answered from cache.
+	if ctx.VSRCacheHit {
+		return
+	}
 	key := promptCacheKeyStateKey(ctx)
 	sessiontelemetry.RecordLastModel(key, ctx.RequestModel)
 	if key != "" && ctx.RequestModel != "" {
@@ -137,11 +147,13 @@ func promptCacheKeyStateKey(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil || requestBypassesRouting(ctx) {
 		return ""
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
+	return sessionKey(ctx, ctx.Routing.SessionScope(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
 }
 
 // promptCacheKeyModel returns the model that last served this request's
-// prompt_cache_key. A preview reads its snapshot and leaves the live store alone.
+// prompt_cache_key, on whichever Router: the shared state store's, which every
+// response writes, before this Router's own, which only its own responses
+// write. A preview reads its snapshot and leaves the live store alone.
 func promptCacheKeyModel(ctx *RequestContext) string {
 	key := promptCacheKeyStateKey(ctx)
 	if key == "" {
@@ -150,11 +162,11 @@ func promptCacheKeyModel(ctx *RequestContext) string {
 	if ctx.learningPreview != nil {
 		return ctx.learningPreview.lastModel(key).Model
 	}
-	if model, _ := sessiontelemetry.GetLastModel(key); model != "" {
-		return model
+	if entry, ok := routerPromptCacheModels.getStored(sessionMemoKey{id: key}, promptCacheModelTTL, time.Now()); ok && entry.value != "" {
+		return entry.value
 	}
-	entry, _ := routerPromptCacheModels.get(sessionMemoKey{id: key}, promptCacheModelTTL, time.Now())
-	return entry.value
+	model, _ := sessiontelemetry.GetLastModel(key)
+	return model
 }
 
 // warmModels returns every model that served the request's session or its
@@ -211,6 +223,7 @@ func recordRouterSessionUsageFromContext(
 		EstimatedCacheSavings:       accounting.estimatedSavings,
 		CacheAccountingSource:       accounting.source,
 		CacheReported:               usageReportsCache(usage),
+		CacheReadsOnly:              usageReportsCacheReadsOnly(usage),
 		Apart:                       ctx.protectionKeyApart,
 		Timestamp:                   time.Now(),
 	})
@@ -244,6 +257,7 @@ func recordRouterLearningUsageFromContext(
 		EstimatedCacheSavings:       accounting.estimatedSavings,
 		CacheAccountingSource:       accounting.source,
 		CacheReported:               usageReportsCache(usage),
+		CacheReadsOnly:              usageReportsCacheReadsOnly(usage),
 		Timestamp:                   time.Now(),
 	})
 }
@@ -252,6 +266,14 @@ func recordRouterLearningUsageFromContext(
 // so a zero is a cold cache rather than an unknown one.
 func usageReportsCache(usage responseUsageMetrics) bool {
 	return usage.cachedPromptTokensReported || usage.cacheWriteTokensReported
+}
+
+// usageReportsCacheReadsOnly is true when the backend counted cache reads and
+// left the cache-write count out, as prefix caching does. An aggregate of
+// several calls cannot tell an omitted count from a zero, so it is never
+// reads-only.
+func usageReportsCacheReadsOnly(usage responseUsageMetrics) bool {
+	return usage.cachedPromptTokensReported && !usage.cacheWriteTokensReported && !usage.cacheCountsAggregated
 }
 
 func estimateRouterCacheAccounting(
@@ -305,11 +327,7 @@ func estimatedCacheSavings(tokens int, pricing sessiontelemetry.TurnPricing) flo
 	if tokens <= 0 || pricing.PromptPer1M <= 0 {
 		return 0
 	}
-	cachedRate := pricing.CachedInputPer1M
-	if cachedRate < 0 {
-		cachedRate = 0
-	}
-	delta := pricing.PromptPer1M - cachedRate
+	delta := pricing.PromptPer1M - pricing.EffectiveCachedInputPer1M()
 	if delta <= 0 {
 		return 0
 	}

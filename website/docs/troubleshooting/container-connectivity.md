@@ -1,5 +1,6 @@
 ---
 title: Container Connectivity
+description: Use this guide when the local stack starts but cannot reach a model backend, or when the host cannot reach the Router, Dashboard, or metrics endpoints.
 sidebar_label: Container Connectivity
 ---
 

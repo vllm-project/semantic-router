@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"syscall"
 	"testing"
 	"time"
@@ -381,6 +382,18 @@ func TestOrchestrator(t *testing.T) {
 		}
 		if eligibleModels[candIdx] != "model-fallback-2" {
 			t.Errorf("expected candidate model-fallback-2 (skipping open model-fallback-1), got %s", eligibleModels[candIdx])
+		}
+		want := []SkippedCandidate{{Model: "model-fallback-1", Reason: "circuit_open"}}
+		if !reflect.DeepEqual(exec.Skipped, want) {
+			t.Errorf("expected the open candidate recorded as skipped, got %+v", exec.Skipped)
+		}
+
+		exec.VisitedModels = append(exec.VisitedModels, "model-fallback-2")
+		if _, err := orchWithCB.SelectNextCandidateIndex(exec, len(eligibleModels), func(i int) string { return eligibleModels[i] }, resolver); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("expected the chain to end circuit_open, got %v", err)
+		}
+		if exec.FinalStatus != "circuit_open" || !reflect.DeepEqual(exec.Skipped, want) {
+			t.Errorf("expected one skip and status circuit_open, got %+v and %q", exec.Skipped, exec.FinalStatus)
 		}
 	})
 

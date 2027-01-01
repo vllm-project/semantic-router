@@ -172,7 +172,7 @@ func (s *ClassificationAPIServer) handleConfigRollback(w http.ResponseWriter, r 
 	origin := managementOrigin(r, configsnapshot.SourceRollback)
 	origin.RollbackOf = target.version
 	afterAttempt := s.configActivationAttempt()
-	save, ok := s.writeRouterConfigFiles(w, paths, existingData, target.document, origin)
+	save, ok := s.writeRouterConfigFiles(w, paths, existingData, target.document, parsedRouterConfig{}, origin)
 	if !ok {
 		return
 	}

@@ -187,8 +187,8 @@ class SiglipPoolingHead(nn.Module):
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         probe = self.probe.repeat(hidden_states.shape[0], 1, 1)
         pooled: torch.Tensor = self.attention(probe, hidden_states)
-        pooled = pooled + self.mlp(self.layernorm(pooled))
-        return pooled[:, 0]
+        out: torch.Tensor = pooled + self.mlp(self.layernorm(pooled))
+        return out[:, 0]
 
 
 class SiglipVisionBackbone(nn.Module):

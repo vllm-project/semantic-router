@@ -572,6 +572,7 @@ test.describe('Shell navigation', () => {
       'Projections',
       'Topology',
       'Config editor',
+      'Self-Evolution',
       'Backend models',
       'Decision models',
       'Model Hub',

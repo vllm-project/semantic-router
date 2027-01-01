@@ -269,17 +269,36 @@ type RouteDiagnostics struct {
 	Annotations                    map[string]interface{}               `json:"annotations,omitempty"`
 	SignalErrors                   map[string]string                    `json:"signal_errors,omitempty"`
 	SignalDeployments              map[string]string                    `json:"signal_deployments,omitempty"`
+	SignalErrorDeployments         map[string]string                    `json:"signal_error_deployments,omitempty"`
 	AppliedUnknownPolicies         map[string]string                    `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking                *DecisionRanking                     `json:"decision_ranking,omitempty"`
 	Retention                      *retention.Outcome                   `json:"retention,omitempty"`
 	// SkippedQuestions are the recipe's request-stage decision-model
 	// questions (systemone rules) the request did not ask, by rule, with why:
-	// not_needed, tool_turn or no_input.
+	// not_needed, settled, tool_turn or no_input.
 	SkippedQuestions map[string]string `json:"skipped_questions,omitempty"`
 	StageTimings     *StageTimings     `json:"stage_timings,omitempty"`
 	// PassedOver are the decision's candidates selection passed over for one
 	// that runs the request's hosted tools.
 	PassedOver []PassedOverCandidate `json:"passed_over,omitempty"`
+	// HostedToolExecutor is the hosted tool executor routing sent a request
+	// made for hosted tools no candidate of its decision runs, and why.
+	HostedToolExecutor *HostedToolExecution `json:"hosted_tool_executor,omitempty"`
+	// UpstreamError is the upstream error reply the request got, without its
+	// text.
+	UpstreamError *UpstreamError `json:"upstream_error,omitempty"`
+	// Upstream is the backend whose reply answered the request and what the
+	// reply said about who answered.
+	Upstream *UpstreamAttribution `json:"upstream,omitempty"`
+}
+
+// HostedToolExecution names the hosted tool executor routing sent a request
+// to and why: no candidate of its decision runs the hosted tools it is made
+// for. After a fallback, the record's SelectedModel names the one that
+// answered.
+type HostedToolExecution struct {
+	Model  string `json:"model"`
+	Reason string `json:"reason"`
 }
 
 // PassedOverCandidate is a candidate selection passed over for one that runs
@@ -344,6 +363,7 @@ type Record struct {
 	ReasoningEffort          string                 `json:"reasoning_effort,omitempty"`
 	ReasoningEffortSource    string                 `json:"reasoning_effort_source,omitempty"`
 	LadderMove               string                 `json:"ladder_move,omitempty"`
+	TurnKind                 string                 `json:"turn_kind,omitempty"`
 	ConfidenceScore          float64                `json:"confidence_score,omitempty"`
 	SelectionMethod          string                 `json:"selection_method,omitempty"`
 	RouteDiagnostics         *RouteDiagnostics      `json:"route_diagnostics,omitempty"`
@@ -565,6 +585,8 @@ type Storage interface {
 	Enricher
 	ServedModelWriter
 	StageTimingWriter
+	UpstreamErrorWriter
+	UpstreamAttributionWriter
 	ReviewWriter
 	io.Closer
 }
@@ -760,9 +782,19 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 	}
 	cloned.RequestDemandSnapshots = append([]RequestDemandSnapshot(nil), value.RequestDemandSnapshots...)
 	cloned.PassedOver = append([]PassedOverCandidate(nil), value.PassedOver...)
+	if value.HostedToolExecutor != nil {
+		executor := *value.HostedToolExecutor
+		cloned.HostedToolExecutor = &executor
+	}
+	cloned.UpstreamError = value.UpstreamError.clone()
+	if value.Upstream != nil {
+		upstream := *value.Upstream
+		cloned.Upstream = &upstream
+	}
 	cloned.Annotations = cloneInterfaceMap(value.Annotations)
 	cloned.SignalErrors = cloneStringMap(value.SignalErrors)
 	cloned.SignalDeployments = cloneStringMap(value.SignalDeployments)
+	cloned.SignalErrorDeployments = cloneStringMap(value.SignalErrorDeployments)
 	cloned.AppliedUnknownPolicies = cloneStringMap(value.AppliedUnknownPolicies)
 	cloned.SkippedQuestions = cloneStringMap(value.SkippedQuestions)
 	cloned.StageTimings = value.StageTimings.clone()

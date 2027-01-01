@@ -80,6 +80,7 @@ type systemOneDecisionBreaker struct {
 	mu         sync.Mutex
 	epoch      uint64
 	failures   int
+	observed   bool
 	retryAfter time.Time
 	probing    bool
 }
@@ -92,12 +93,32 @@ type systemOneBreakerAttempt struct {
 func (b *systemOneDecisionBreaker) begin(now time.Time) (systemOneBreakerAttempt, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.observed = true
 	if b.probing || now.Before(b.retryAfter) {
 		return systemOneBreakerAttempt{}, false
 	}
 	probe := !b.retryAfter.IsZero()
 	b.probing = probe
 	return systemOneBreakerAttempt{epoch: b.epoch, probe: probe}, true
+}
+
+// state reports the circuit phase without admitting a probe. A deployment that
+// has never reached admission has no state yet. A cooldown that has elapsed
+// stays "open" until a request claims the half-open slot; "half_open" means
+// that probe is in flight.
+func (b *systemOneDecisionBreaker) state() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case !b.observed:
+		return ""
+	case b.probing:
+		return "half_open"
+	case !b.retryAfter.IsZero():
+		return "open"
+	default:
+		return "closed"
+	}
 }
 
 func (b *systemOneDecisionBreaker) finish(attempt systemOneBreakerAttempt, now time.Time, err error, ignored bool) {

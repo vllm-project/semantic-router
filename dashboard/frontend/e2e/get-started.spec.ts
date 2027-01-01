@@ -47,15 +47,54 @@ const healthyStatus = {
   },
 }
 
+// GET /api/setup/harnesses as the packaged vllm-sr answers it, from recipes/harnesses.
+const harnesses = [
+  ['claude-code', 'Claude Code', 'claude_code', "settings.json's env keys and apiKeyHelper"],
+  ['codex', 'Codex CLI', 'codex', 'a vllm-sr profile and provider in config.toml'],
+  ['opencode', 'OpenCode', 'opencode', 'a vllm-sr provider in opencode.json'],
+  [
+    'deepseek-harness',
+    'DeepSeek Harness',
+    'deepseek_harness',
+    'a vllm-sr provider in cordis.patch.yml',
+  ],
+  ['openclaw', 'OpenClaw', 'openclaw', 'a vllm-sr provider in openclaw.json'],
+  ['antigravity', 'Antigravity', 'antigravity', 'gateway mode in ~/.gemini/config/config.json'],
+  ['pi', 'Pi', 'pi', 'a vllm-sr provider in models.json beside yours'],
+].map(([id, title, routerId, note]) => ({
+  id,
+  title,
+  router_id: routerId,
+  level: 'supported',
+  command: `vllm-sr connect ${id} --check`,
+  undo: `vllm-sr connect ${id} --undo`,
+  note,
+  docs: `https://vllm-sr.ai/docs/installation/agent-harness#${id}`,
+}))
+
 async function mockGetStarted(
   page: Page,
   {
     replayTotal = 0,
     configStatus = 200,
     setupState,
-  }: { replayTotal?: number; configStatus?: number; setupState?: Record<string, unknown> } = {},
+    harnessStatus = 200,
+  }: {
+    replayTotal?: number
+    configStatus?: number
+    setupState?: Record<string, unknown>
+    harnessStatus?: number
+  } = {},
 ) {
   await mockAuthenticatedAppShell(page, { setupState })
+  await page.route('**/api/setup/harnesses', (route) =>
+    harnessStatus === 200
+      ? route.fulfill({ json: { harnesses } })
+      : route.fulfill({
+          status: harnessStatus,
+          json: { error: 'recipe_unavailable', message: 'The harnesses could not be read.' },
+        }),
+  )
   await page.route('**/api/router/config/all', (route) =>
     configStatus === 200
       ? route.fulfill({ json: config })
@@ -114,22 +153,55 @@ test('shows the endpoint, public models and client snippets from the configurati
     '/models/decision?tab=playground',
   )
 
+  // Every harness the installed vllm-sr lists, in its order, each with its mark and one connect command.
   const agents = page.getByRole('tablist').filter({ hasText: 'DeepSeek Harness' })
-  await expect(agents.getByRole('img', { name: 'Claude Code' })).toBeVisible()
-  await expect(page.getByText('vllm-sr connect claude-code \\').first()).toBeVisible()
-  await expect(page.getByText('--model vllm-sr/private').first()).toBeVisible()
+  await expect(agents.getByRole('tab')).toHaveText(harnesses.map((harness) => harness.title))
+  await expect(page.getByRole('link', { name: 'Agent harness support' })).toHaveAttribute(
+    'href',
+    'https://vllm-sr.ai/docs/installation/agent-harness-support',
+  )
+  const marks = [
+    'Claude Code',
+    'Codex',
+    'OpenCode',
+    'DeepSeek Harness',
+    'OpenClaw',
+    'Antigravity',
+    'Pi',
+  ]
+  for (const [index, harness] of harnesses.entries()) {
+    const tab = agents.getByRole('tab').nth(index)
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(tab.getByRole('img', { name: marks[index] }).locator('img')).toHaveJSProperty(
+      'complete',
+      true,
+    )
+    const panel = page.getByRole('tabpanel').filter({ hasText: harness.note })
+    await expect(panel.getByText(`vllm-sr connect ${harness.id} --check \\`)).toBeVisible()
+    await expect(panel.getByText('--base-url http://localhost:8899 \\')).toBeVisible()
+    await expect(panel.getByText('--model vllm-sr/private')).toBeVisible()
+    await expect(panel.getByRole('link', { name: 'Guide' })).toHaveAttribute('href', harness.docs)
+  }
+  await expect(page).toHaveURL(/agent=pi/)
+  await agents.getByRole('tab').first().click()
+  await expect(page).not.toHaveURL(/agent=/)
+})
 
-  await agents.getByRole('tab', { name: /Codex/ }).click()
-  await expect(page.getByText('codex --profile vllm-sr').first()).toBeVisible()
-  await expect(page).toHaveURL(/agent=codex/)
+test('opens the agent tab a link names, by its connect target or Router id', async ({ page }) => {
+  await mockGetStarted(page)
+  await page.goto('/get-started?agent=deepseek_harness')
+  const agents = page.getByRole('tablist').filter({ hasText: 'DeepSeek Harness' })
+  await expect(agents.getByRole('tab', { selected: true })).toHaveText('DeepSeek Harness')
+  await expect(page.getByText('vllm-sr connect deepseek-harness --check \\')).toBeVisible()
+})
 
-  await agents.getByRole('tab', { name: /OpenCode/ }).click()
-  await expect(page.getByText('"npm": "@ai-sdk/openai-compatible",').first()).toBeVisible()
-
-  await agents.getByRole('tab', { name: /DeepSeek Harness/ }).click()
-  await expect(page.getByText('~/.dsh/profiles/<profile>/cordis.patch.yml')).toBeVisible()
-  await expect(page.getByText('baseURL: http://localhost:8899/v1').first()).toBeVisible()
-  await expect(page.getByText('model: vllm-sr/private').first()).toBeVisible()
+test('says so when the installed vllm-sr cannot list its harnesses', async ({ page }) => {
+  await mockGetStarted(page, { harnessStatus: 503 })
+  await page.goto('/get-started')
+  await expect(page.getByText(/The supported harnesses could not load/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Agent harness support' })).toHaveCount(2)
+  await expect(page.getByText('vllm-sr connect', { exact: false })).toHaveCount(0)
 })
 
 test('reflects live state in the checklist and routes a test request', async ({ page }) => {

@@ -43,9 +43,20 @@ type IntentRequest struct {
 // PreviewContext supplies routing identity, never credentials or a state update.
 // A sampling seed reproduces this preview's draw, not a later live request.
 type PreviewContext struct {
-	SessionID      string `json:"session_id,omitempty"`
-	ConversationID string `json:"conversation_id,omitempty"`
-	SamplingSeed   *int64 `json:"sampling_seed,omitempty"`
+	SessionID      string        `json:"session_id,omitempty"`
+	ConversationID string        `json:"conversation_id,omitempty"`
+	SamplingSeed   *int64        `json:"sampling_seed,omitempty"`
+	Agent          *PreviewAgent `json:"agent,omitempty"`
+}
+
+// PreviewAgent is the agent a previewed request belongs to, as a harness's
+// headers and built-in prompts name it on a live request: the agent signal
+// reads it. Like those headers, it is a routing hint, never an authorization.
+type PreviewAgent struct {
+	Harness      string `json:"harness,omitempty"`
+	Role         string `json:"role,omitempty"`
+	Type         string `json:"type,omitempty"`
+	RequestClass string `json:"request_class,omitempty"`
 }
 
 // SelectionProvenance distinguishes a stateless route from an observation of

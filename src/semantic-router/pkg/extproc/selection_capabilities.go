@@ -6,6 +6,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 )
 
@@ -118,6 +119,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 	considered := make([]config.ModelRef, 0, len(input.CandidateModels))
 	var unsupported *llmprotocol.ProtocolError
 	onlyUnsupported := true
+	var withoutImages []config.ModelRef
 	// Context, budget, and hard-policy filters can narrow the decision before
 	// this stage. A wire mismatch in the remainder is not the sole exclusion.
 	if ctx.VSRSelectedDecision != nil {
@@ -137,6 +139,10 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		}
 		considered = append(considered, ref)
 		if err := r.candidateCapabilityMismatch(ctx, ref, request, ctx.VSRSelectedDecision, requirements, ctx.AutomaticCandidateDemands, contextReservesCounted(ctx)); err != nil {
+			logSelectionCandidateExcluded(ctx, input.DecisionName, ref.Model, err)
+			if r.servesIfChosen(ctx, request, ref) {
+				withoutImages = append(withoutImages, ref)
+			}
 			var protocolErr *llmprotocol.ProtocolError
 			if !errors.As(err, &protocolErr) || protocolErr.Category != llmprotocol.ErrorUnsupportedFeature {
 				onlyUnsupported = false
@@ -153,7 +159,10 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		// Dispatch to a named model reports this mismatch as a client error, so
 		// auto routing does too when it is the only reason no candidate qualified.
 		if onlyUnsupported && unsupported != nil {
-			if refusal := r.hostedToolRouteRefusal(request, input.DecisionName, considered); refusal != nil {
+			if refusal := r.hostedToolRouteRefusal(ctx, request, input.DecisionName, considered); refusal != nil {
+				if executors := r.hostedToolExecutorRefs(ctx, request, requirements); len(executors) > 0 {
+					return hostedToolExecutorSelection(ctx, input, executors, request), nil
+				}
 				return nil, refusal
 			}
 			return nil, unsupported
@@ -167,8 +176,43 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 	if err := validateMinimumEligibleDecisionModels(decision, eligible, ctx.VSRContextTokenCount); err != nil {
 		return nil, fmt.Errorf("%w: %s", selection.ErrNoEligibleCandidates, err.Error())
 	}
-	ctx.VSREligibleModelRefs = cloneModelRefs(eligible)
+	ctx.VSREligibleModelRefs, ctx.withoutImages = cloneModelRefs(eligible), withoutImages
 	filtered := *input
 	filtered.CandidateModels = eligible
 	return &filtered, nil
+}
+
+// logSelectionCandidateExcluded records one content-free line for a candidate
+// that selection dropped for a capability mismatch. The reason is a bounded
+// protocol or budget code, never the error text.
+func logSelectionCandidateExcluded(ctx *RequestContext, decision, model string, err error) {
+	if ctx == nil {
+		return
+	}
+	logging.ComponentWarnEvent("extproc", "selection_candidate_excluded", map[string]interface{}{
+		"request_id":      ctx.RequestID,
+		"decision":        decision,
+		"candidate_model": model,
+		"reason":          selectionExclusionReason(err),
+	})
+}
+
+func selectionExclusionReason(err error) string {
+	var protocolErr *llmprotocol.ProtocolError
+	if errors.As(err, &protocolErr) {
+		if protocolErr.Code != "" {
+			return protocolErr.Code
+		}
+		if protocolErr.Category != "" {
+			return string(protocolErr.Category)
+		}
+	}
+	var budgetErr *selection.RequestBudgetError
+	if errors.As(err, &budgetErr) && budgetErr.Code != "" {
+		return budgetErr.Code
+	}
+	if errors.Is(err, selection.ErrNoEligibleCandidates) {
+		return "no_eligible_candidate"
+	}
+	return "candidate_incompatible"
 }

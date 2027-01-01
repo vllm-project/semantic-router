@@ -87,11 +87,9 @@ func droppedFieldWarning(reason, field string) string {
 // safety_identifier ask a backend for nothing it would not do anyway. A Chat
 // or Responses request that carries them is served, its backend receives none
 // of them, even from a backend of the client's own format, which would
-// otherwise receive the client's bytes, and the answer's x-vsr-warnings
-// reports each as dropped.
-func TestNoOpRequestFieldsAreDroppedWithAWarning(t *testing.T) {
-	tier := droppedFieldWarning("the auto and default service tiers ask for the backend's standard processing", "service_tier")
-	modalities := droppedFieldWarning("text is the only output a backend returns without modalities", "modalities")
+// otherwise receive the client's bytes. The answer's x-vsr-warnings reports the
+// identifier, which the provider would have used, and not the other two.
+func TestNoOpRequestFieldsAreDropped(t *testing.T) {
 	identifier := droppedFieldWarning("an end-user identifier for the provider's abuse monitoring is not model input", "safety_identifier")
 	for _, test := range []struct {
 		name, path, body string
@@ -102,19 +100,19 @@ func TestNoOpRequestFieldsAreDroppedWithAWarning(t *testing.T) {
 			"chat to a Chat backend", "/v1/chat/completions",
 			`{"model":"chat-model","service_tier":"auto","modalities":["text"],"safety_identifier":"user-1234","messages":[{"role":"user","content":"hi"}]}`,
 			llmprotocol.OpenAIChatV1,
-			[]string{modalities, identifier, tier},
+			[]string{identifier},
 		},
 		{
 			"responses to a Responses backend", "/v1/responses",
 			`{"model":"responses-model","store":false,"service_tier":"default","safety_identifier":"user-1234","input":"hi"}`,
 			llmprotocol.OpenAIResponsesV1,
-			[]string{identifier, tier},
+			[]string{identifier},
 		},
 		{
 			"responses to a Chat backend", "/v1/responses",
 			`{"model":"chat-model","store":false,"service_tier":"auto","input":"hi"}`,
 			llmprotocol.OpenAIChatV1,
-			[]string{tier},
+			nil,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -139,6 +137,49 @@ func TestNoOpRequestFieldsAreDroppedWithAWarning(t *testing.T) {
 	}
 }
 
+// background:false and top_logprobs:0 ask for what a backend does without
+// the field: the request is served, the backend receives neither field, and
+// nobody lost anything.
+func TestDefaultRequestValuesAreDropped(t *testing.T) {
+	for _, test := range []struct {
+		name, path, body string
+		backend          llmprotocol.WireFormat
+		fields           []string
+	}{
+		{
+			"chat zero top logprobs to a Chat backend", "/v1/chat/completions",
+			`{"model":"chat-model","top_logprobs":0,"messages":[{"role":"user","content":"hi"}]}`,
+			llmprotocol.OpenAIChatV1,
+			[]string{"top_logprobs"},
+		},
+		{
+			"responses defaults to a Responses backend", "/v1/responses",
+			`{"model":"responses-model","store":false,"background":false,"top_logprobs":0,"input":"hi"}`,
+			llmprotocol.OpenAIResponsesV1,
+			[]string{"background", "top_logprobs"},
+		},
+		{
+			"responses defaults to a Chat backend", "/v1/responses",
+			`{"model":"chat-model","store":false,"background":false,"top_logprobs":0,"input":"hi"}`,
+			llmprotocol.OpenAIChatV1,
+			[]string{"background", "top_logprobs"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record := runNoOpFieldsCase(t, test.path, test.body, test.backend)
+			require.Equal(t, http.StatusOK, record.Response.Status, "%s", record.Response.Body)
+			require.NotNil(t, record.Upstream)
+			for _, field := range test.fields {
+				require.False(t, bytes.Contains(record.Upstream.Body, []byte(`"`+field+`"`)), "the backend received %s: %s", field, record.Upstream.Body)
+			}
+			warnings := record.Response.Header.Get(headers.VSRWarnings)
+			for _, field := range test.fields {
+				require.NotContains(t, warnings, `field="`+field+`"`)
+			}
+		})
+	}
+}
+
 // Any other value of those fields still fails closed before any backend.
 func TestOtherValuesOfNoOpFieldsAreStillRefused(t *testing.T) {
 	for _, test := range []struct {
@@ -146,7 +187,10 @@ func TestOtherValuesOfNoOpFieldsAreStillRefused(t *testing.T) {
 	}{
 		{"chat flex tier", "/v1/chat/completions", `{"model":"chat-model","service_tier":"flex","messages":[{"role":"user","content":"hi"}]}`, "unsupported_service_tier"},
 		{"chat audio output", "/v1/chat/completions", `{"model":"chat-model","modalities":["text","audio"],"messages":[{"role":"user","content":"hi"}]}`, "unsupported_modalities"},
+		{"chat nonzero top logprobs", "/v1/chat/completions", `{"model":"chat-model","top_logprobs":1,"messages":[{"role":"user","content":"hi"}]}`, "unsupported_top_logprobs"},
 		{"responses priority tier", "/v1/responses", `{"model":"responses-model","store":false,"service_tier":"priority","input":"hi"}`, "unsupported_service_tier"},
+		{"responses background true", "/v1/responses", `{"model":"responses-model","store":false,"background":true,"input":"hi"}`, "unsupported_background"},
+		{"responses nonzero top logprobs", "/v1/responses", `{"model":"responses-model","store":false,"top_logprobs":1,"input":"hi"}`, "unsupported_top_logprobs"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			record := runNoOpFieldsCase(t, test.path, test.body, llmprotocol.OpenAIChatV1)

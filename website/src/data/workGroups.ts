@@ -110,6 +110,26 @@ export const workGroups: WorkGroup[] = [
         avatar: 'https://github.com/Zi-Yi-Ming.png',
         profile: 'https://github.com/Zi-Yi-Ming',
       },
+      {
+        name: 'Xiao Liu',
+        avatar: 'https://github.com/liuxiaocs7.png',
+        profile: 'https://github.com/liuxiaocs7',
+      },
+      {
+        name: 'cxf2015',
+        avatar: 'https://github.com/cxf2015.png',
+        profile: 'https://github.com/cxf2015',
+      },
+      {
+        name: 'darknight054',
+        avatar: 'https://github.com/darknight054.png',
+        profile: 'https://github.com/darknight054',
+      },
+      {
+        name: 'Samson Liu',
+        avatar: 'https://github.com/samsonliu11.png',
+        profile: 'https://github.com/samsonliu11',
+      },
     ],
   },
   {
@@ -291,6 +311,26 @@ export const workGroups: WorkGroup[] = [
         avatar: 'https://github.com/Sanchar127.png',
         profile: 'https://github.com/Sanchar127',
       },
+      {
+        name: 'darknight054',
+        avatar: 'https://github.com/darknight054.png',
+        profile: 'https://github.com/darknight054',
+      },
+      {
+        name: 'WEIXILIN',
+        avatar: 'https://github.com/WEIXILIN0307.png',
+        profile: 'https://github.com/WEIXILIN0307',
+      },
+      {
+        name: 'Kolade Fajimi',
+        avatar: 'https://github.com/koladefaj.png',
+        profile: 'https://github.com/koladefaj',
+      },
+      {
+        name: 'Arnab Mandal',
+        avatar: 'https://github.com/arnabwithab.png',
+        profile: 'https://github.com/arnabwithab',
+      },
     ],
   },
   {
@@ -377,6 +417,16 @@ export const workGroups: WorkGroup[] = [
         avatar: 'https://github.com/Zi-Yi-Ming.png',
         profile: 'https://github.com/Zi-Yi-Ming',
       },
+      {
+        name: 'Xiao Liu',
+        avatar: 'https://github.com/liuxiaocs7.png',
+        profile: 'https://github.com/liuxiaocs7',
+      },
+      {
+        name: 'Sohom chakraborty',
+        avatar: 'https://github.com/sohom-cs.png',
+        profile: 'https://github.com/sohom-cs',
+      },
     ],
   },
   {
@@ -438,6 +488,11 @@ export const workGroups: WorkGroup[] = [
         name: 'lyy26299',
         avatar: 'https://github.com/lyy26299.png',
         profile: 'https://github.com/lyy26299',
+      },
+      {
+        name: 'Henry Chen',
+        avatar: 'https://github.com/henry3260.png',
+        profile: 'https://github.com/henry3260',
       },
     ],
   },
@@ -515,6 +570,16 @@ export const workGroups: WorkGroup[] = [
         avatar: 'https://github.com/PepperoniBlvd.png',
         profile: 'https://github.com/PepperoniBlvd',
       },
+      {
+        name: 'Jialiang An',
+        avatar: 'https://github.com/bookSiYi1412.png',
+        profile: 'https://github.com/bookSiYi1412',
+      },
+      {
+        name: 'Sohom chakraborty',
+        avatar: 'https://github.com/sohom-cs.png',
+        profile: 'https://github.com/sohom-cs',
+      },
     ],
   },
   {
@@ -576,6 +641,16 @@ export const workGroups: WorkGroup[] = [
         avatar: 'https://github.com/rudrakshkarpe.png',
         profile: 'https://github.com/rudrakshkarpe',
       },
+      {
+        name: 'Xiao Liu',
+        avatar: 'https://github.com/liuxiaocs7.png',
+        profile: 'https://github.com/liuxiaocs7',
+      },
+      {
+        name: 'Hardik Thapar',
+        avatar: 'https://github.com/hardik-thapar.png',
+        profile: 'https://github.com/hardik-thapar',
+      },
     ],
   },
   {
@@ -636,6 +711,21 @@ export const workGroups: WorkGroup[] = [
         name: 'Anup Sharma',
         avatar: 'https://github.com/TwilightTechie.png',
         profile: 'https://github.com/TwilightTechie',
+      },
+      {
+        name: '1_x7',
+        avatar: 'https://github.com/LiXuanqi.png',
+        profile: 'https://github.com/LiXuanqi',
+      },
+      {
+        name: 'Xiao Liu',
+        avatar: 'https://github.com/liuxiaocs7.png',
+        profile: 'https://github.com/liuxiaocs7',
+      },
+      {
+        name: 'Sanchar127',
+        avatar: 'https://github.com/Sanchar127.png',
+        profile: 'https://github.com/Sanchar127',
       },
     ],
   },

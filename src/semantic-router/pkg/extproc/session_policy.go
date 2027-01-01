@@ -20,8 +20,8 @@ func stageAgenticSessionDecision(
 		return
 	}
 
-	if ctx.VSRProgressGateError != nil {
-		return
+	if ctx.VSRProgressGateError != nil || ctx.hostedToolExecution != nil {
+		return // A hosted tool executor serves one call, not the session.
 	}
 	policy := sessionPolicyMapForTelemetry(ctx, result)
 	activeToolLoop := false
@@ -43,7 +43,7 @@ func stageAgenticSessionDecision(
 		PreviousModel:     previousModel,
 		SelectedModel:     selectedModelRef.Model,
 		SelectedCandidate: (&selection.SelectionResult{}).WithCandidate(*selectedModelRef).SelectedCandidate,
-		DecisionName:      selectionDecisionStateKey(selCtx),
+		DecisionName:      selCtx.SessionDecisionKey(),
 		TurnIndex:         ctx.TurnIndex,
 		DecisionTurn:      replayUserTurnIndex(ctx) + 1,
 		ActiveToolLoop:    activeToolLoop,

@@ -17,7 +17,6 @@ func TestOfficialNestedUnsupportedFieldsFailWithTypedErrors(t *testing.T) {
 		{"Chat cache breakpoint", llmprotocol.OpenAIChatV1, `{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hello","prompt_cache_breakpoint":{"mode":"explicit"}}]}]}`},
 		{"Responses deferred tool", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hello","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"},"defer_loading":true}]}`},
 		{"Responses reasoning mode", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hello","reasoning":{"mode":"pro"}}`},
-		{"Responses reasoning context", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hello","reasoning":{"context":"all_turns"}}`},
 		{"Responses deprecated reasoning summary", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":"hello","reasoning":{"generate_summary":"auto"}}`},
 		{"Responses input breakpoint", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello","prompt_cache_breakpoint":{"mode":"explicit"}}]}]}`},
 		{"Responses input message phase", llmprotocol.OpenAIResponsesV1, `{"model":"m","input":[{"type":"message","role":"user","phase":"commentary","content":[{"type":"input_text","text":"hello"}]}]}`},
@@ -472,9 +471,9 @@ func assertAnthropicToolBlock(t *testing.T, content anthropicContentWire, body [
 }
 
 func TestOfficialUnsupportedResponsesItemDiscriminatorsAreTyped(t *testing.T) {
-	supported := fields("function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "image_generation_call", "item_reference", "message", "reasoning", "web_search_call")
+	supported := fields("additional_tools", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "image_generation_call", "item_reference", "message", "reasoning", "web_search_call")
 	unsupported := fields(
-		"additional_tools", "apply_patch_call", "apply_patch_call_output", "code_interpreter_call",
+		"apply_patch_call", "apply_patch_call_output", "code_interpreter_call",
 		"compaction", "compaction_trigger", "computer_call", "computer_call_output",
 		"file_search_call", "function_shell_call",
 		"function_shell_call_output", "local_shell_call", "local_shell_call_output",

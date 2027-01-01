@@ -10,9 +10,11 @@ from pathlib import Path
 import pytest
 import torch
 from vllm_srun.accel.cuda import CUDAAccelerator
+from vllm_srun.accel.rocm import ROCmAccelerator
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.engines.vllm.engine import VllmEngine, VllmModel
 from vllm_srun.families.decision2.family import Decision2Family
+from vllm_srun.placement import GIB, estimate_bytes
 from vllm_srun.plugins import registry
 from vllm_srun.plugins.base import (
     BackboneSpec,
@@ -24,6 +26,7 @@ from vllm_srun.plugins.base import (
     ForwardBatch,
     ModelSpec,
     PackageRef,
+    RegistryOptions,
 )
 from vllm_srun.runtime import choose_engine
 from vllm_srun.testing.fixtures import save, write_package
@@ -36,9 +39,11 @@ class FakeLLM:
     def __init__(self, table: torch.Tensor):
         self.table = table
         self.pending: list[tuple[str, list[int]]] = []
+        self.lora_requests: list[object] = []
 
-    def add_request(self, request_id, prompt, params):
+    def add_request(self, request_id, prompt, params, lora_request=None):
         assert params == {"task": "token_embed", "use_activation": False}
+        self.lora_requests.append(lora_request)
         self.pending.append((request_id, prompt["prompt_token_ids"]))
 
     def has_unfinished_requests(self):
@@ -62,10 +67,10 @@ class RejectingLLM(FakeLLM):
         super().__init__(table)
         self.aborted: list[str] = []
 
-    def add_request(self, request_id, prompt, params):
+    def add_request(self, request_id, prompt, params, lora_request=None):
         if self.pending and not self.aborted:
             raise RuntimeError("rejected")
-        super().add_request(request_id, prompt, params)
+        super().add_request(request_id, prompt, params, lora_request)
 
     def abort_request(self, request_ids):
         self.aborted += request_ids
@@ -118,7 +123,13 @@ def test_unsupported_specs_say_why(tmp_path, monkeypatch, fake_vllm):
     engine = VllmEngine()
     assert engine.supports(spec(tmp_path), CUDA) is None
     assert engine.supports(spec(tmp_path, "qwen3_5_text"), CUDA) is None
-    assert "CUDA devices only" in engine.supports(spec(tmp_path), CPU)
+    rocm = dataclasses.replace(CUDA, accelerator="rocm", arch="gfx942")
+    assert engine.supports(spec(tmp_path), rocm) is None
+    assert "gfx942" in engine.supports(
+        spec(tmp_path), dataclasses.replace(rocm, arch="gfx1100")
+    )
+    assert "CUDA or ROCm" in engine.supports(spec(tmp_path), CPU)
+    assert engine.descriptor()["devices"] == ["cuda", "rocm"]
     assert "no 'modernbert' backbone" in engine.supports(
         spec(tmp_path, "modernbert"), CUDA
     )
@@ -158,6 +169,50 @@ def test_forward_gathers_each_rows_positions_from_its_hidden_states(
     assert out.gathered.dtype == torch.float32
 
 
+def test_load_asks_vllm_for_the_placement_estimate(tmp_path, monkeypatch, fake_vllm):
+    asked = {}
+
+    def engine_args(**kwargs):
+        asked.update(kwargs)
+        config = types.SimpleNamespace(device_config=types.SimpleNamespace())
+        return types.SimpleNamespace(create_engine_config=lambda _: config)
+
+    vllm = sys.modules["vllm"]
+    vllm.EngineArgs = engine_args
+    vllm.LLMEngine = lambda **_: None
+    for name, value in (
+        ("config.PoolerConfig", dict),
+        ("config.lora.MaxLoRARanks", None),
+        ("lora.request.LoRARequest", None),
+        ("usage.usage_lib.UsageContext", types.SimpleNamespace(ENGINE_CONTEXT=None)),
+        ("v1.executor.Executor", types.SimpleNamespace(get_class=lambda _: None)),
+    ):
+        path, _, attribute = f"vllm.{name}".rpartition(".")
+        module = types.ModuleType(path)
+        setattr(module, attribute, value)
+        monkeypatch.setitem(sys.modules, path, module)
+    save({"norm.weight": torch.ones(8)}, tmp_path / "model.safetensors")
+    device = dataclasses.replace(CUDA, total_memory=80 * GIB)
+    VllmEngine().load(spec(tmp_path), CUDAAccelerator(), device, EngineOptions())
+    needed = estimate_bytes(spec(tmp_path), 8, "cuda")
+    assert asked["gpu_memory_utilization"] == needed / (80 * GIB)
+
+
+def test_every_row_of_an_adapter_package_names_its_adapter(adapter_package, fake_vllm):
+    base = adapter_package.parent / f"{adapter_package.name}-base"
+    family = Decision2Family(RegistryOptions(base_path=base))
+    package = family.verify(PackageRef(adapter_package))
+    model_spec = family.describe(package)
+    assert VllmEngine().supports(model_spec, CUDA) is None
+    llm = FakeLLM(torch.zeros(300, 8))
+    adapter = object()
+    model = VllmModel(llm, model_spec, torch.device("cpu"), CPU, adapter)
+    model.forward(rows([5, 3], torch.Generator().manual_seed(0)))
+    assert llm.lora_requests == [adapter, adapter]
+    packaged = package.manifest["parameters"]
+    assert model.parameter_count() == packaged["loaded"] - packaged["packaged"]["head"]
+
+
 def test_a_failed_batch_leaves_no_request_for_the_next(tmp_path, fake_vllm):
     generator = torch.Generator().manual_seed(0)
     table = torch.randn(300, 8, generator=generator)
@@ -191,22 +246,38 @@ def test_forward_refuses_batches_other_than_padded_causal_text(tmp_path, fake_vl
             model.forward(dataclasses.replace(batch, **change))
 
 
-def tiny(tmp_path: Path, backbone: str) -> tuple[CUDAAccelerator, ModelSpec]:
+def tiny(
+    tmp_path: Path, backbone: str, adapter: bool = False
+) -> tuple[CUDAAccelerator | ROCmAccelerator, ModelSpec]:
     pytest.importorskip("vllm")
-    accelerator = CUDAAccelerator()
+    accelerator = ROCmAccelerator() if torch.version.hip else CUDAAccelerator()
     if not accelerator.available():
-        pytest.skip("needs a CUDA GPU")
-    family = Decision2Family()
+        pytest.skip("needs a CUDA or ROCm GPU")
+    if torch.version.hip and accelerator.devices()[0].arch != "gfx942":
+        pytest.skip("needs gfx942 on ROCm")
+    base = tmp_path / f"{backbone}-base" if adapter else None
+    family = Decision2Family(RegistryOptions(base_path=base))
     package = family.verify(
-        PackageRef(write_package(tmp_path / backbone, backbone=backbone, seed=1))
+        PackageRef(
+            write_package(
+                tmp_path / backbone,
+                backbone=backbone,
+                seed=1,
+                adapter=adapter,
+                attention_head_dim=32 if torch.version.hip else None,
+            )
+        )
     )
     return accelerator, family.describe(package)
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("backbone", ["qwen3", "qwen3_5"])
-def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone):
-    accelerator, model_spec = tiny(tmp_path, backbone)
+@pytest.mark.parametrize(
+    ("backbone", "adapter"),
+    [("qwen3", False), ("qwen3_5", False), ("qwen3_5", True)],
+)
+def test_vllm_forward_matches_native_on_a_tiny_backbone(tmp_path, backbone, adapter):
+    accelerator, model_spec = tiny(tmp_path, backbone, adapter)
     device = accelerator.devices()[0]
     options = EngineOptions(exact_kernels_only=False, reduced_precision=True)
     vllm_engine = VllmEngine()
@@ -254,5 +325,23 @@ def test_vllm_on_cuda_1_serves_next_to_native_on_cuda_0(tmp_path):
     assert got.device == torch.device("cuda", 1)
     assert torch.equal(forward(native, devices[0]), want)
     assert torch.cuda.mem_get_info(0)[0] > free - (2 << 30)
+    model.close()
+    native.close()
+
+
+@pytest.mark.gpu
+def test_vllm_holds_its_estimate_next_to_native_on_one_gpu(tmp_path):
+    accelerator, model_spec = tiny(tmp_path, "qwen3")
+    device = accelerator.devices()[0]
+    batch = rows([5, 9], torch.Generator().manual_seed(0))
+    native = NativeEngine().load(model_spec, accelerator, device, EngineOptions())
+    want = native.forward(batch).gathered
+    free = torch.cuda.mem_get_info(0)[0]
+    model = VllmEngine().load(model_spec, accelerator, device, EngineOptions())
+    model.forward(batch)
+    held = free - torch.cuda.mem_get_info(0)[0]
+    needed = estimate_bytes(model_spec, model.parameter_count(), device.accelerator)
+    assert held < needed + GIB
+    assert torch.equal(native.forward(batch).gathered, want)
     model.close()
     native.close()

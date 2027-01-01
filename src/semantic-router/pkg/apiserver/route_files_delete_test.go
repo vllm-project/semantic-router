@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -140,6 +142,143 @@ func TestDeleteFileDropsAttachmentsOfADeletedStore(t *testing.T) {
 	goneStore := serveVectorStoreRoute(f.server.handleListVectorStoreFiles, http.MethodGet, apiStorageVectorStoresPath+"/"+f.storeIDs[0]+"/files", "")
 	if goneStore.Code != http.StatusNotFound || parseErrorResponse(t, goneStore.Body.Bytes()) != "NOT_FOUND" {
 		t.Fatalf("deleted store %s lists files: %d %s", f.storeIDs[0], goneStore.Code, goneStore.Body.String())
+	}
+}
+
+type gatedDeleteEmbedder struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+	calls   atomic.Int32
+}
+
+func (e *gatedDeleteEmbedder) Embed(ctx context.Context, _ string) ([]float32, error) {
+	e.calls.Add(1)
+	blocked := false
+	e.once.Do(func() {
+		blocked = true
+		close(e.started)
+	})
+	if blocked {
+		select {
+		case <-e.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return []float32{1, 0, 0}, nil
+}
+
+func (e *gatedDeleteEmbedder) Dimension() int { return 3 }
+
+func TestDeleteFileCancelsInFlightIngestionAndLeavesNoSearchableContent(t *testing.T) {
+	ctx := t.Context()
+	backend := vectorstore.NewMemoryBackend(vectorstore.MemoryBackendConfig{})
+	manager := vectorstore.NewManager(backend, vectorstore.NewMemoryMetadataRegistry(), 3, vectorstore.BackendTypeMemory)
+	files, err := vectorstore.NewFileStore(t.TempDir(), vectorstore.NewMemoryMetadataRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedder := &gatedDeleteEmbedder{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	unblock := sync.OnceFunc(func() { close(embedder.release) })
+	pipeline := vectorstore.NewIngestionPipeline(backend, files, manager, embedder, vectorstore.PipelineConfig{Workers: 1, QueueSize: 4})
+	pipeline.Start()
+	t.Cleanup(func() {
+		unblock()
+		_ = pipeline.Stop(context.Background())
+	})
+
+	registry := routerruntime.NewRegistry(nil)
+	registry.SetVectorStoreRuntime(&routerruntime.VectorStoreRuntime{
+		Manager: manager, FileStore: files, Pipeline: pipeline, Embedder: embedder,
+	})
+	server := &ClassificationAPIServer{runtimeRegistry: registry}
+	record, err := files.Save("secret.txt", []byte("The launch code is 1234. Keep every remaining secret chunk private."), "assistants")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	storeIDs := make([]string, 0, 2)
+	vsfIDs := make([]string, 0, 2)
+	attachBody := `{"file_id":"` + record.ID + `","chunking_strategy":{"type":"static","static":{"max_chunk_size_tokens":10,"chunk_overlap_tokens":0}}}`
+	for _, name := range []string{"kb-inflight", "kb-queued"} {
+		vs, createErr := manager.CreateStore(ctx, vectorstore.CreateStoreRequest{Name: name})
+		if createErr != nil {
+			t.Fatal(createErr)
+		}
+		storeIDs = append(storeIDs, vs.ID)
+		attached := serveVectorStoreRoute(server.handleAttachFile, http.MethodPost,
+			apiStorageVectorStoresPath+"/"+vs.ID+"/files", attachBody)
+		var vsf vectorstore.VectorStoreFile
+		if attached.Code != http.StatusOK || json.Unmarshal(attached.Body.Bytes(), &vsf) != nil {
+			t.Fatalf("attach %s: %d %s", name, attached.Code, attached.Body.String())
+		}
+		vsfIDs = append(vsfIDs, vsf.ID)
+	}
+
+	select {
+	case <-embedder.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("in-flight ingestion job did not start")
+	}
+
+	deleteDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		deleteDone <- serveVectorStoreRoute(server.handleDeleteFile, http.MethodDelete, apiStorageFilesPath+"/"+record.ID, "")
+	}()
+	select {
+	case response := <-deleteDone:
+		if response.Code != http.StatusOK {
+			t.Fatalf("delete file returned %d before in-flight work aborted: %s", response.Code, response.Body.String())
+		}
+	case <-time.After(5 * time.Second):
+		unblock()
+		t.Fatal("delete file timed out waiting for in-flight ingestion cancellation")
+	}
+
+	if err := pipeline.Stop(ctx); err != nil {
+		t.Fatalf("pipeline.Stop() error = %v", err)
+	}
+	if calls := embedder.calls.Load(); calls != 1 {
+		t.Fatalf("embedder called %d times after in-flight file deletion, want 1", calls)
+	}
+
+	fixture := fileDeleteFixture{server: server, manager: manager, files: files, file: record, storeIDs: storeIDs}
+	fixture.requireFileGone(t, storeIDs)
+
+	for i, storeID := range storeIDs {
+		getStore := serveVectorStoreRoute(server.handleGetVectorStore, http.MethodGet, apiStorageVectorStoresPath+"/"+storeID, "")
+		var got vectorstore.VectorStore
+		if getStore.Code != http.StatusOK || json.Unmarshal(getStore.Body.Bytes(), &got) != nil {
+			t.Fatalf("get store %s: %d %s", storeID, getStore.Code, getStore.Body.String())
+		}
+		if got.FileCounts != (vectorstore.FileCounts{}) {
+			t.Fatalf("store %s API file_counts = %+v, want all zero", storeID, got.FileCounts)
+		}
+
+		detach := serveVectorStoreRoute(server.handleDetachFile, http.MethodDelete,
+			apiStorageVectorStoresPath+"/"+storeID+"/files/"+vsfIDs[i], "")
+		if detach.Code != http.StatusNotFound {
+			t.Fatalf("detach deleted attachment %s = %d %s, want 404", vsfIDs[i], detach.Code, detach.Body.String())
+		}
+
+		reattach := serveVectorStoreRoute(server.handleAttachFile, http.MethodPost,
+			apiStorageVectorStoresPath+"/"+storeID+"/files", `{"file_id":"`+record.ID+`"}`)
+		if reattach.Code != http.StatusNotFound {
+			t.Fatalf("attach deleted file to %s = %d %s, want 404", storeID, reattach.Code, reattach.Body.String())
+		}
+	}
+
+	getFile := serveVectorStoreRoute(server.handleGetFile, http.MethodGet, apiStorageFilesPath+"/"+record.ID, "")
+	if getFile.Code != http.StatusNotFound {
+		t.Fatalf("get deleted file = %d %s, want 404", getFile.Code, getFile.Body.String())
+	}
+	getContent := serveVectorStoreRoute(server.handleGetFileContent, http.MethodGet, apiStorageFilesPath+"/"+record.ID+"/content", "")
+	if getContent.Code != http.StatusNotFound {
+		t.Fatalf("get deleted file content = %d %s, want 404", getContent.Code, getContent.Body.String())
 	}
 }
 

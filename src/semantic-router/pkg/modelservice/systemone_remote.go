@@ -76,7 +76,9 @@ type systemOneDeployment struct {
 	modalities []string
 	client     *connector.Client
 	cache      *resultCache
-	breaker    systemOneDecisionBreaker
+	// defined is the deployment as the configuration has it.
+	defined    config.ModelDeployment
+	breaker    *systemOneDecisionBreaker
 	breakerNow func() time.Time
 	started    atomic.Bool
 	prepared   sync.Once
@@ -142,6 +144,7 @@ func NewRemoteSystemOne(cfg *config.RouterConfig, opts ...RemoteSystemOneOption)
 		}
 		entry := &systemOneDeployment{
 			name: name, model: deployment.Model, breakerNow: remote.breakerNow,
+			defined: deployment, breaker: &systemOneDecisionBreaker{},
 			declared: deployment.DeclaredQuestionTypes(), presets: deployment.DeclaredPresets(),
 			modalities: deployment.DeclaredModalities(), client: client, cache: cache,
 			codec: codec, deviations: deviations, maxConcurrency: deployment.EffectiveMaxConcurrency(),
@@ -160,6 +163,22 @@ func NewRemoteSystemOne(cfg *config.RouterConfig, opts ...RemoteSystemOneOption)
 		remote.deployments[name] = entry
 	}
 	return remote, nil
+}
+
+// InheritBreakers has each deployment go on with what previous's deployment of
+// its name learned of its API, where both are defined the same: the circuit
+// breaker, and that the API has no path for batches. It is called before r is
+// asked anything.
+func (r *RemoteSystemOne) InheritBreakers(previous *RemoteSystemOne) {
+	if r == nil || previous == nil {
+		return
+	}
+	for name, d := range r.deployments {
+		if before := previous.deployment(name); before != nil && reflect.DeepEqual(before.defined, d.defined) {
+			d.breaker = before.breaker
+			d.batchDisabled.Store(before.batchDisabled.Load())
+		}
+	}
 }
 
 // siblingEndpoint is the endpoint with its last path segment replaced, as a
@@ -263,6 +282,23 @@ func (r *RemoteSystemOne) Decide(ctx context.Context, name string, request Reque
 	return decision.response, call.err
 }
 
+// DecisionBreakerStates snapshots the circuit phase of every deployment that
+// has reached custom-signal failover admission. A deployment reports one of
+// "closed", "open" or "half_open"; one that has never been attempted is
+// omitted because it has no circuit state yet.
+func (r *RemoteSystemOne) DecisionBreakerStates() map[string]string {
+	if r == nil {
+		return nil
+	}
+	states := make(map[string]string, len(r.deployments))
+	for name, deployment := range r.deployments {
+		if state := deployment.breaker.state(); state != "" {
+			states[name] = state
+		}
+	}
+	return states
+}
+
 // ResetCache drops every cached answer, for a generation that takes over
 // this client from the one before it.
 func (r *RemoteSystemOne) ResetCache() {
@@ -324,6 +360,7 @@ func (d *systemOneDeployment) send(ctx context.Context, task *bundleTask) {
 		}
 		attempt, allowed := d.breaker.begin(d.breakerNow())
 		if !allowed {
+			systemOneSignalBreakerSkipsTotal.WithLabelValues(d.name).Inc()
 			task.deliver(nil, ErrDecisionCircuitOpen)
 			return
 		}

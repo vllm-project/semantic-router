@@ -3,18 +3,21 @@ package dsl
 import (
 	"fmt"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
 func applyRawRouting(prog *Program, raw *rawRoutingDecl) []error {
 	fields := entriesToMap(raw.Fields)
 	for name := range fields {
-		if name != "strategy" && name != "model_bindings" && name != "candidate_requirements" && name != "plugins" {
+		if name != "strategy" && name != "model_bindings" && name != "candidate_requirements" && name != "plugins" && name != "session_namespace" {
 			return []error{fmt.Errorf("%s: unknown ROUTING field %q", posFromLexer(raw.Pos), name)}
 		}
 	}
 	strategy, ok := getStringField(fields, "strategy")
-	if !ok && fields["model_bindings"] == nil && fields["candidate_requirements"] == nil && fields["plugins"] == nil {
-		return []error{fmt.Errorf("%s: ROUTING requires strategy, model_bindings, candidate_requirements, or plugins", posFromLexer(raw.Pos))}
+	namespace, named := getStringField(fields, "session_namespace")
+	if !ok && !named && fields["model_bindings"] == nil && fields["candidate_requirements"] == nil && fields["plugins"] == nil {
+		return []error{fmt.Errorf("%s: ROUTING requires strategy, model_bindings, candidate_requirements, plugins, or session_namespace", posFromLexer(raw.Pos))}
 	}
 	if value, exists := fields["plugins"]; exists {
 		plugins, err := parseRecipePlugins(value)
@@ -26,7 +29,7 @@ func applyRawRouting(prog *Program, raw *rawRoutingDecl) []error {
 	if err := applyRoutingPolicies(prog, fields); err != nil {
 		return []error{fmt.Errorf("%s: ROUTING %w", posFromLexer(raw.Pos), err)}
 	}
-	prog.Strategy = strategy
+	prog.Strategy, prog.SessionNamespace = strategy, namespace
 	if value, exists := fields["model_bindings"]; exists {
 		bindings, err := parseModelBindings(value)
 		if err != nil {
@@ -44,7 +47,32 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 		decl.API = api
 	}
 	if recipe, ok := getStringField(fields, "recipe"); ok {
-		decl.Recipe = recipe
+		decl.Recipe = strings.TrimSpace(recipe)
+	}
+	var errs []error
+	if rawTargets, ok := fields["targets"]; ok {
+		arr, ok := rawTargets.(ArrayValue)
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s: ENTRYPOINT targets must be an array", decl.Pos))
+		} else {
+			for idx, item := range arr.Items {
+				obj, ok := item.(ObjectValue)
+				if !ok {
+					errs = append(errs, fmt.Errorf("%s: ENTRYPOINT targets[%d] must be an object", decl.Pos, idx))
+					continue
+				}
+				recipe, _ := getStringField(obj.Fields, "recipe")
+				weightVal, hasWeight := obj.Fields["weight"].(IntValue)
+				if !hasWeight {
+					errs = append(errs, fmt.Errorf("%s: ENTRYPOINT targets[%d].weight must be an integer", decl.Pos, idx))
+					continue
+				}
+				decl.Targets = append(decl.Targets, EntrypointTargetDecl{
+					Recipe: strings.TrimSpace(recipe),
+					Weight: weightVal.V,
+				})
+			}
+		}
 	}
 	if review, ok := getStringField(fields, "review_model"); ok {
 		decl.ReviewModel = strings.TrimSpace(review)
@@ -69,14 +97,57 @@ func rawToEntrypoint(raw *rawEntrypointDecl) (*EntrypointDecl, []error) {
 			}
 		}
 	}
-	var errs []error
+	var authSeen bool
+	for _, field := range raw.Fields {
+		switch field.Key {
+		case "api", "model_names", "recipe", "targets", "default", "review_model", "memory_model", "allow_lossy_translation", "reasoning_effort_policy":
+		case "client_auth":
+			if authSeen {
+				errs = append(errs, fmt.Errorf("%s: ENTRYPOINT client_auth is declared more than once", decl.Pos))
+				continue
+			}
+			authSeen = true
+			policy, err := parseEntrypointClientAuth(field.Value)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: ENTRYPOINT %w", decl.Pos, err))
+			}
+			decl.ClientAuth = policy
+		default:
+			errs = append(errs, fmt.Errorf("%s: unknown ENTRYPOINT field %q", decl.Pos, field.Key))
+		}
+	}
 	if len(decl.ModelNames) == 0 {
 		errs = append(errs, fmt.Errorf("%s: ENTRYPOINT requires a non-empty model_names array", decl.Pos))
 	}
-	if decl.Recipe == "" {
+	hasRecipe := decl.Recipe != ""
+	hasTargets := len(decl.Targets) > 0
+	if hasRecipe && hasTargets {
+		errs = append(errs, fmt.Errorf("%s: ENTRYPOINT cannot specify both recipe and targets", decl.Pos))
+	} else if !hasRecipe && !hasTargets {
 		errs = append(errs, fmt.Errorf("%s: ENTRYPOINT requires recipe", decl.Pos))
 	}
 	return decl, errs
+}
+
+func parseEntrypointClientAuth(value *Val) (*config.EntrypointClientAuth, error) {
+	if value == nil || value.Object == nil || len(value.Object.Fields) != 2 {
+		return nil, fmt.Errorf("client_auth must contain type and api_key_envs")
+	}
+	fields := objectEntriesToMap(value.Object.Fields)
+	policyType, typeOK := getStringField(fields, "type")
+	array, arrayOK := fields["api_key_envs"].(ArrayValue)
+	if !typeOK || !arrayOK {
+		return nil, fmt.Errorf("client_auth requires a type and an array of environment variable names")
+	}
+	names, _ := getStringArrayField(fields, "api_key_envs")
+	if len(names) != len(array.Items) {
+		return nil, fmt.Errorf("client_auth.api_key_envs entries must be strings")
+	}
+	policy := &config.EntrypointClientAuth{Type: config.ClientAuthType(policyType), APIKeyEnvs: names}
+	if err := policy.Validate("client_auth"); err != nil {
+		return nil, err
+	}
+	return policy, nil
 }
 
 func rawToRecipe(raw *rawRecipeDecl) (*RecipeDecl, []error) {
@@ -132,6 +203,7 @@ func (state *recipeParseState) appendEntry(entry *rawRecipeEntry) {
 		appendRawProjection(prog, entry.Projection)
 	case entry.Route != nil:
 		state.hasDirectRoutes = true
+		state.errs = append(state.errs, optionErrors(entry.Route)...)
 		prog.Routes = append(prog.Routes, rawToRoute(entry.Route))
 	case entry.DecisionTree != nil:
 		routes, errs := rawDecisionTreeToRoutes(entry.DecisionTree, state.treeCount)

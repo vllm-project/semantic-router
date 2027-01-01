@@ -106,6 +106,61 @@ func TestResponsesProjectionClearsItemIDsWithoutEncryptedReasoning(t *testing.T)
 	}
 }
 
+// A Responses backend that does not receive the encrypted reasoning gets the
+// history without the web searches that reasoning produced: OpenAI refuses a
+// web_search_call whose reasoning item is missing. The answer stays, with its
+// URL citations. A backend that receives the reasoning gets the searches with
+// it, and other formats leave them to their own server tool projection.
+func TestResponsesProjectionLeavesOutSearchesWhoseReasoningIsWithheld(t *testing.T) {
+	blob := Content{Kind: ContentReasoning, ReasoningDetail: &ReasoningDetail{
+		Type: ReasoningDetailEncrypted, Format: OptionalString{Present: true, Value: ReasoningFormatResponses},
+		ID: OptionalString{Present: true, Value: "rs_1"}, Data: OptionalString{Present: true, Value: "cipher"},
+	}}
+	search := Content{
+		Kind: ContentServerTool, RawFormat: OpenAIResponsesV1,
+		Raw: []byte(`{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"kernel"}}`),
+	}
+	cited := Content{Kind: ContentText, Text: "Linux 7.2.", Citations: []Citation{{URL: "https://www.kernel.org/", Title: "Kernel", EndIndex: 5}}}
+	original := Request{Generation: 5, IncludeEncryptedReasoning: true, Trusted: TrustedMetadata{SourceFormat: OpenAIResponsesV1}, Messages: []Message{
+		{Role: RoleUser, Content: []Content{{Kind: ContentText, Text: "Latest kernel?"}}},
+		{ID: "rs_1", Role: RoleAssistant, Content: []Content{blob}},
+		{ID: "ws_1", Role: RoleAssistant, Content: []Content{search}},
+		{ID: "msg_1", Role: RoleAssistant, Content: []Content{cited}},
+		{Role: RoleUser, Content: []Content{{Kind: ContentText, Text: "And the one before?"}}},
+	}}
+
+	compatible, diagnostics := ProjectResponsesReasoning(original, OpenAIResponsesV1, false)
+	if len(compatible.Messages) != 3 || !reflect.DeepEqual(compatible.Messages[1].Content, []Content{cited}) || compatible.Messages[1].ID != "" {
+		t.Fatalf("compatible projection: %+v", compatible.Messages)
+	}
+	fields := map[string]string{}
+	for _, diagnostic := range diagnostics {
+		fields[diagnostic.Field] = diagnostic.Reason
+	}
+	if fields["content.server_tool"] != "hosted tool calls left out for a backend that does not receive the encrypted reasoning they belong to" ||
+		fields["include"] == "" || fields["input[].encrypted_content"] == "" {
+		t.Fatalf("diagnostics = %+v", diagnostics)
+	}
+	again, diagnostics := ProjectResponsesReasoning(compatible, OpenAIResponsesV1, false)
+	if len(diagnostics) != 0 || again.Generation != compatible.Generation {
+		t.Fatalf("projection is not idempotent: %+v", diagnostics)
+	}
+
+	hosted, _ := ProjectResponsesReasoning(original, OpenAIResponsesV1, true)
+	if len(hosted.Messages) != 5 || !reflect.DeepEqual(hosted.Messages[2].Content, []Content{search}) || !reflect.DeepEqual(hosted.Messages[3].Content, []Content{cited}) {
+		t.Fatalf("hosted projection: %+v", hosted.Messages)
+	}
+	for _, target := range []WireFormat{OpenAIChatV1, AnthropicMessagesV1} {
+		projected, _ := ProjectResponsesReasoning(original, target, false)
+		if !reflect.DeepEqual(projected.Messages[1].Content, []Content{search}) {
+			t.Fatalf("%s projection: %+v", target, projected.Messages)
+		}
+	}
+	if len(original.Messages) != 5 || !reflect.DeepEqual(original.Messages[2].Content, []Content{search}) {
+		t.Fatal("projection mutated original")
+	}
+}
+
 func TestResponsesProjectionPreservesSignedThinking(t *testing.T) {
 	signed := Content{Kind: ContentReasoning, Text: "thought", Signature: "signature"}
 	request := Request{Messages: []Message{{Role: RoleAssistant, Content: []Content{signed}}}}

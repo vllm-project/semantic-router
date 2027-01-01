@@ -1,3 +1,8 @@
+---
+title: Safety Signal
+description: safety detects harmful content in the request or the model's answer, optionally in named harm categories.
+---
+
 # Safety Signal
 
 ## Overview
@@ -79,12 +84,14 @@ deployment's `scan_window`s is read in overlapping windows, the tail first,
 then the head, then the middle by halves, and any window found unsafe, or in a
 listed category, flags the input (see
 [Long inputs](../../../system-one/deploy/performance.md#long-inputs)). Like
-`jailbreak`, it also reads what `global.router.routing_input` removes from the
-routing text. When the deadline ends before every window is read, the rule
-decides on the windows read, once they are its `min_coverage` share of them if
-it sets one; below that share it is unknown. A model that answers no window
-leaves the rule unknown, and the decision's `rules.on_unknown` decides:
-`fail_request` above returns HTTP 503.
+`jailbreak`, it also reads what the agent's harness wrote itself and what
+`global.router.routing_input` removes, which
+[the routing text leaves out](../overview#choose-the-user-text-signals-read).
+When the deadline ends before every window is read, the rule decides on the
+windows read, once they are its `min_coverage` share of them if it sets one;
+below that share it is unknown. A model that answers no window leaves the rule
+unknown, and the decision's `rules.on_unknown` decides: `fail_request` above
+returns HTTP 503.
 
 ### Harm categories
 

@@ -15,7 +15,8 @@ import (
 )
 
 // searchModels are two Responses models, search-gpt behind a gateway that
-// runs OpenAI's hosted tools, as its server_tools capability says, and
+// runs OpenAI's hosted tools and takes their encrypted reasoning back, as its
+// server_tools and reasoning_continuity capabilities say, and
 // plain-responses on a model server that runs none; search-claude behind an
 // Anthropic-compatible gateway, which runs Anthropic's; chat-only and
 // gemini-chat, Chat models that run neither, as Gemma and Gemini rungs do;
@@ -24,7 +25,7 @@ import (
 const searchModels = `    - name: search-gpt
       provider_model_id: search-gpt
       api_format: responses
-      capabilities: [chat, tools, streaming, server_tools]
+      capabilities: [chat, tools, streaming, server_tools, reasoning_continuity]
       backend_refs: [{name: fake-search-gpt, endpoint: BACKEND, protocol: http, provider: openai-compatible}]
     - name: plain-responses
       provider_model_id: plain-responses
