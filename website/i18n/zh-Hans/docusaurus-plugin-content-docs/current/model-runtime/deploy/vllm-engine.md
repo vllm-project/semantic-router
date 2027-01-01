@@ -33,9 +33,9 @@ Decision 2.0 模型的解码器骨干网络。族的读出仍由运行时自己�
 | --- | --- |
 | [Kai-0.6B](../supported-models/decision-2/kai-0-6b) | Qwen3 |
 | [Eos-0.8B](../supported-models/decision-2/eos-0-8b)、[Sol-2B](../supported-models/decision-2/sol-2b)、[Nox-4B](../supported-models/decision-2/nox-4b)、[Lux-9B](../supported-models/decision-2/lux-9b) | Qwen3.5 |
+| [Vega-27B](../supported-models/decision-2/vega-27b) | Qwen3.5 加 LoRA |
 
-[Vega-27B](../supported-models/decision-2/vega-27b) 的骨干网络类型相同，但还没有记录。
-其他模型在加载时都会被引擎拒绝：编码器、图像塔、适配器、LoRA 和量化检查点。
+其他模型在加载时都会被引擎拒绝：编码器、图像塔、门控适配器和量化检查点。
 
 它在一块 CUDA GPU 或一块 ROCm gfx942 GPU（AMD Instinct MI300X、MI325X）上运行，并拒绝其他
 设备。在 ROCm 上，Kai-0.6B 和 Eos-0.8B 在一块 MI300X 上检查过，各自的三个参考答案都一致。
