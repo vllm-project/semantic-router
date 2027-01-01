@@ -44,6 +44,14 @@ except ImportError:  # no flock (Windows): one process per workdir is on the ope
     fcntl = None  # type: ignore[assignment]
 
 
+# What an actuator reports for a document it deployed
+DEPLOYED = frozenset({"applied", "rolled_back"})
+
+
+class NotDeployed(RuntimeError):
+    """The Router did not take a recipe RSI has to have live to go on."""
+
+
 class WorkdirBusy(RuntimeError):
     """Another process holds the workdir: its run, rollback or approval."""
 
@@ -168,6 +176,33 @@ class RSIOrchestrator:
                         type(getattr(self.graduation_state, k))(st[k]),
                     )
 
+    def _deploy(
+        self,
+        document: dict,
+        *,
+        mode: str,
+        percent: float,
+        base_document: dict | None = None,
+    ) -> dict | None:
+        """Apply through the actuator, and the failure when it did not deploy:
+        a version becomes active only once its document is live."""
+        try:
+            out = self.actuator.apply(
+                document,
+                mode=mode,
+                traffic_percent=percent,
+                base_document=base_document,
+            )
+        except Exception as exc:  # a Router that refuses the config raises
+            out = {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
+        status = (out or {}).get("status", "applied")
+        if status in DEPLOYED:
+            return None
+        self.ledger.append(
+            "promotion.failed", {"mode": mode, "percent": percent, "result": out}
+        )
+        return out
+
     def _shadow_clock(self, *, passed: bool = False) -> None:
         """shadow_days is the time since shadowing first passed. A state from
         before shadow_since existed starts its clock that many days back."""
@@ -239,7 +274,12 @@ class RSIOrchestrator:
         goal = resolve_goal(self.intent, inv)
         self._goal = goal
         version = bootstrap_version(self.intent, inv, goal)
-        self.actuator.apply(version.document, mode="full", traffic_percent=100)
+        if failed := self._deploy(version.document, mode="full", percent=100):
+            return {
+                "status": "error",
+                "detail": "bootstrap not deployed",
+                "result": failed,
+            }
         self.versions.put(version, activate=True)
         self.ledger.append(
             "version.bootstrap",
@@ -266,6 +306,8 @@ class RSIOrchestrator:
             self._restore_graduation()
             try:
                 return self._run_once_locked()
+            except NotDeployed as exc:
+                return IterationResult(status="apply_failed", detail=str(exc))
             finally:
                 self._persist_graduation()
 
@@ -277,9 +319,12 @@ class RSIOrchestrator:
                 status="circuit_open",
                 detail="auto promotions frozen after rollback storm",
             )
-        self._ensure_bootstrap_locked()
+        boot = self._ensure_bootstrap_locked()
         active = self.versions.get_active()
-        assert active is not None
+        if active is None:
+            return IterationResult(
+                status="apply_failed", detail=str(boot.get("detail") or boot)
+            )
         inv = self.inventory.snapshot(self.intent)
         goal = resolve_goal(self.intent, inv)
         self._goal = goal
@@ -345,15 +390,30 @@ class RSIOrchestrator:
                 detail="proposers produced nothing legal",
             )
 
+        autonomy = self.intent.autonomy
+        # live traffic only after graduation: a canary or auto run that has not
+        # graduated is evaluated, and tracked, as shadow
+        decision = check_graduation(self.intent, self.graduation_state, target=autonomy)
+        if autonomy == AutonomyMode.AUTO and not decision.allowed:
+            # auto needs canary successes, which only canary runs collect: an
+            # auto intent that has graduated to canary runs as canary
+            to_canary = check_graduation(
+                self.intent, self.graduation_state, target=AutonomyMode.CANARY
+            )
+            if to_canary.allowed:
+                autonomy, decision = AutonomyMode.CANARY, to_canary
+        live_allowed = autonomy in {AutonomyMode.CANARY, AutonomyMode.AUTO} and (
+            decision.allowed
+        )
         tiers = ["validate", "replay"]
-        if self.intent.autonomy in {
+        if autonomy in {
             AutonomyMode.SHADOW,
             AutonomyMode.CANARY,
             AutonomyMode.AUTO,
             AutonomyMode.PROPOSE,
         }:
             tiers.append("shadow")
-        if self.intent.autonomy in {AutonomyMode.CANARY, AutonomyMode.AUTO}:
+        if live_allowed:
             tiers.extend(["live", "canary"])
 
         verdicts = []
@@ -375,7 +435,6 @@ class RSIOrchestrator:
             result.status = "no_feasible"
             return result
 
-        autonomy = self.intent.autonomy
         if autonomy == AutonomyMode.OBSERVE:
             result.status = "observed"
             result.detail = "observe-only; no actuation"
@@ -390,13 +449,10 @@ class RSIOrchestrator:
             return result
 
         # shadow / canary / auto
-        decision = check_graduation(self.intent, self.graduation_state, target=autonomy)
-        if (
-            autonomy in {AutonomyMode.CANARY, AutonomyMode.AUTO}
-            and not decision.allowed
-        ):
-            result.status = "blocked_by_graduation"
-            result.detail = "; ".join(decision.reasons)
+        blocked = autonomy in {AutonomyMode.CANARY, AutonomyMode.AUTO} and not (
+            live_allowed
+        )
+        if blocked:
             # Fall back to shadow tracking.
             autonomy = AutonomyMode.SHADOW
 
@@ -408,7 +464,9 @@ class RSIOrchestrator:
             self.versions.put(shadow, activate=False)
             # the days since shadowing passed first, whatever the loop's period
             self._shadow_clock(passed=True)
-            result.status = "shadowed"
+            result.status = "blocked_by_graduation" if blocked else "shadowed"
+            if blocked:
+                result.detail = "; ".join(decision.reasons)
             result.promotion = {"version_id": shadow.id, "mode": "shadow"}
             return result
 
@@ -456,12 +514,16 @@ class RSIOrchestrator:
         new_ver = self._materialize_version(picked, active, goal, verdicts, mode=mode)
         new_ver.traffic_percent = percent
         new_ver.rollback_target = active.id
-        self.actuator.apply(
+        if failed := self._deploy(
             new_ver.document,
             mode=mode,
-            traffic_percent=percent,
+            percent=percent,
             base_document=active.document if mode == "canary" else None,
-        )
+        ):
+            result.status = "apply_failed"
+            result.detail = str(failed.get("status"))
+            result.promotion = {"version_id": new_ver.id, "result": failed}
+            return result
         self.versions.put(new_ver, activate=True)
         self.promotions_today += 1
         if mode == "canary":
@@ -525,7 +587,13 @@ class RSIOrchestrator:
             new_ver = self._materialize_version(
                 cand, active, goal, verdicts, mode="full"
             )
-            self.actuator.apply(new_ver.document, mode="full", traffic_percent=100)
+            if failed := self._deploy(new_ver.document, mode="full", percent=100):
+                return IterationResult(
+                    status="apply_failed",
+                    candidates=[cand],
+                    verdicts=verdicts,
+                    detail=str(failed.get("status")),
+                )
             self.versions.put(new_ver, activate=True)
             self.ledger.append("promotion.approved", {"version_id": new_ver.id})
             return IterationResult(
@@ -545,8 +613,14 @@ class RSIOrchestrator:
             target = self.versions.get(target_id)
             if target is None:
                 return {"status": "error", "detail": f"unknown version {target_id}"}
-            self.actuator.rollback(target_id)
-            self.actuator.apply(target.document, mode="full", traffic_percent=100)
+            # deploying the target's document is the rollback: the Router's own
+            # rollback takes only its config versions, never an RSI version id
+            if failed := self._deploy(target.document, mode="full", percent=100):
+                return {
+                    "status": "error",
+                    "detail": f"{target_id} not deployed",
+                    "result": failed,
+                }
             self.versions.activate(target_id)
             self.circuit.record_rollback()
             self.ledger.append(
@@ -601,18 +675,19 @@ class RSIOrchestrator:
             )
         ]
         doc = apply_sites(version.document, sites)
-        version.document = doc
         parent = (
             self.versions.get(version.parent_id)
             if version.traffic_mode == "canary" and version.parent_id
             else None
         )
-        self.actuator.apply(
+        if self._deploy(
             doc,
             mode=version.traffic_mode,
-            traffic_percent=version.traffic_percent,
+            percent=version.traffic_percent,
             base_document=parent.document if parent is not None else None,
-        )
+        ):
+            return
+        version.document = doc
         self.versions.put(
             version,
             activate=self.versions.get_active()
