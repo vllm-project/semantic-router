@@ -46,6 +46,16 @@ from bench.reasoning.router_reason_bench_multi_dataset import (
         ("The option that is not a mammal is B.", "B"),
         # One option restated, even when others are discussed later
         ("B. Paris\n\nA. London is in England, so it is wrong.", "B"),
+        # "option" may sit between "is" or ":" and the letter
+        ("The answer is option B.", "B"),
+        ("The answer is **Option B**.", "B"),
+        ("**Answer:** option b", "B"),
+        # Without "is" or ":" it only mentions an option
+        ("The answer option A is incorrect. The answer is C.", "C"),
+        # "I" after "option" can be the pronoun
+        ("The best answer: option I would choose is B.", "B"),
+        # A negation before "option:" does not reach the next statement
+        ("A is not the best option: B is correct.", "B"),
     ],
 )
 def test_reads_the_stated_option(response, expected):
@@ -64,6 +74,10 @@ def test_reads_the_stated_option(response, expected):
         "The answer is not B.",
         "Options (A) and (B) both seem plausible, so I cannot decide.",
         "I would not choose A.",
+        "I don't think the answer is option B.",
+        "I don't think the answer is **option** B.",
+        "I cannot say the answer is **Option B**.",
+        "I don't think the answer is option: B.",
         "I would not choose (A).",
         "I cannot select option A",
         "So I do not think the answer is A.",

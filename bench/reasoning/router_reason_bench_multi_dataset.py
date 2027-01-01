@@ -49,8 +49,10 @@ _STATED_ANSWER_PATTERNS = tuple(
     re.compile(pattern, re.MULTILINE)
     for pattern in (
         # "Answer: B", "the final answer is (B)", "the best option is B".
-        # "option A" without "is" only mentions an option.
-        r"(?i:\banswer\b(?:\s+is\b)?|\b(?:choice|option)\s+is\b|\bcorrect\s*:)[\s:*-]*"
+        # "the answer is option B". Without "is" or ":", "option A" only mentions
+        # an option.
+        r"(?i:\banswer\b(?:\s+is\b)?|\b(?:choice|option)\s+is\b|\bcorrect\s*:)"
+        r"(?i:(?:(?<=\bis)|\s*\**:)[\s:*-]*\boption\b(?![\s:*-]*I\s+[a-z]))?[\s:*-]*"
         + _LETTER,
         # "I choose (C)", "I would go with B", "I pick option B"
         r"(?i:\b(?:choose|select|pick|go\s+with)\b(?:\s+(?:option|choice)\b)?)\s+"
@@ -87,7 +89,7 @@ _NEGATION = re.compile(
     r"(?:\b(?:not|cannot|never|unable[^\S\n]+to)|n['\u2019]t)[^\S\n]+"
     r"(?:(?:think|believe|say|that|it|(?:the|my)(?:[^\S\n]+(?:correct|final|best))?"
     r"|option|answer|(?:it|that|answer|option)[^\S\n]+is|would|be|to|want|going|choose|select|pick|go|with)[^\S\n]+)*"
-    r"[*(\[]*$",
+    r"(?:(?<=\bis\s)\**option\b[*:]*[^\S\n]+)?[*(\[]*$",
     re.IGNORECASE,
 )
 
