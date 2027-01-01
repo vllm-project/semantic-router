@@ -61,10 +61,12 @@ from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from ..errors import RuntimeServiceError
+from ..execution.local import LocalExecutor
 from ..plugins.base import DEADLINE, Batch, Job, LoadedModel, Results
+from ..plugins.execution import BatchExecutor, BatchInput, BatchPolicy
 from ..timing import RunTiming
 from . import yielding
 from .batching import Batcher, _turn, reference
@@ -140,6 +142,22 @@ class _Pending:
     timing: RunTiming | None = None
 
 
+T = TypeVar("T")
+
+
+@dataclass(slots=True)
+class _RunControl:
+    members: list[_Pending]
+    nested: bool
+    yielding: Callable[[Callable[[], Any]], Any] | None
+
+    def wrap(self, work: Callable[[], T]) -> Callable[[], T]:
+        watched = partial(_watched, work, self.members)
+        if self.yielding is not None:
+            return partial(self.yielding, watched)
+        return watched
+
+
 @dataclass
 class _Paused:
     """A forward that may yield: its expected finish and the time spent on the work run inside it."""
@@ -163,7 +181,7 @@ class _Planned:
 class Scheduler:
     def __init__(
         self,
-        model: LoadedModel[Any, Any],
+        model: BatchPolicy[Any],
         batcher: Batcher,
         limits: SchedulerLimits | None = None,
         observe: Callable[[str, dict[str, Any]], None] | None = None,
@@ -171,8 +189,12 @@ class Scheduler:
         device_fault: Callable[[BaseException], bool] | None = None,
         planning: Callable[[float], bool] | None = None,
         on_failure: Callable[[BaseException], None] | None = None,
+        *,
+        executor: BatchExecutor[Any, Any] | None = None,
     ):
         """``execute`` runs each batch where the device wants its work (the CPU's one thread).
+        With an explicit ``executor``, ``model`` need only supply the batch policy.
+        Direct callers omitting it still supply a loaded model.
 
         ``device_fault`` tells an error that left the device unusable, which is
         recorded as the scheduler's ``failure``, from any other error in a
@@ -182,11 +204,21 @@ class Scheduler:
         ``on_failure`` reports an unexpected worker exit before its outstanding
         jobs are failed. Ordinary forward errors retain their per-batch handling.
         """
-        self.model = model
+        if executor is not None and execute is not None:
+            raise ValueError("pass either execute or executor")
+        if isinstance(executor, LocalExecutor) and executor.model is not model:
+            raise ValueError(
+                "Scheduler and LocalExecutor must use the same model instance"
+            )
+        self._model = model
         self.batcher = batcher
         self.limits = limits or SchedulerLimits()
         self.observe = observe or (lambda event, values: None)
-        self.execute = execute or (lambda work: work())
+        if executor is None:
+            executor = LocalExecutor(
+                cast(LoadedModel[Any, Any], model), execute or (lambda work: work())
+            )
+        self._executor = executor
         self.device_fault = device_fault or (lambda error: False)
         self.planning = planning or (lambda opened: False)
         self.on_failure = on_failure or (lambda error: None)
@@ -211,9 +243,29 @@ class Scheduler:
         self._thread = threading.Thread(
             target=self._loop, name="vllm-srun-worker", daemon=True
         )
-        engine_model = getattr(model, "engine_model", None)
-        for layer in engine_model.stop_points() if engine_model is not None else ():
-            layer.register_forward_pre_hook(_stop_unwanted)
+        if isinstance(executor, LocalExecutor):
+            for layer in executor.stop_points():
+                layer.register_forward_pre_hook(_stop_unwanted)
+
+    @property
+    def model(self) -> BatchPolicy[Any]:
+        """The policy used for planning. For local models this is the model itself."""
+        return self._model
+
+    @property
+    def _local_executor(self) -> LocalExecutor[Any, Any]:
+        if not isinstance(self._executor, LocalExecutor):
+            raise RuntimeError("direct device work requires a LocalExecutor")
+        return self._executor
+
+    @property
+    def execute(self) -> Callable[[Callable[[], Any]], Any]:
+        """Direct local work uses the same device callback as scheduled batches."""
+        return self._local_executor.execute
+
+    @execute.setter
+    def execute(self, callback: Callable[[Callable[[], Any]], Any]) -> None:
+        self._local_executor.execute = callback
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -738,34 +790,41 @@ class Scheduler:
             self._nested_ran = True
         paused = _Paused(finish) if not nested and self._yields(batch) else None
         try:
-            if batch.shared_prefix:
-                work = partial(self.model.run_shared, items, batch.shared_prefix)
-            elif not batch.exact:
-                work = partial(self.model.run_approximate, items)
-            else:
-                work = partial(self.model.run, items)
-            self._forward = Forward(started, len(items), tokens, len(members))
+            inputs = BatchInput(
+                items.copy(),
+                exact=batch.exact,
+                shared_prefix=batch.shared_prefix,
+                lane=batch.lane,
+                reference=members[0].job.reference,
+            )
+            control = _RunControl(
+                members, nested, self._yielding if paused is not None else None
+            )
+            expected_count = len(items)
+            self._forward = Forward(started, expected_count, tokens, len(members))
             if not nested:
                 self._paused = paused
             try:
-                watched = partial(_watched, work, members)
-                if nested:
-                    # Already on the device's thread, inside the paused forward's ``execute``.
-                    values = watched()
-                elif paused is not None:
-                    values = self.execute(partial(self._yielding, watched))
-                else:
-                    values = self.execute(watched)
+                values = self._executor.run(inputs, control)
             finally:
                 # A nested batch leaves no forward behind: the paused one is timed afresh when it resumes.
                 self._forward = None
                 if not nested:
                     self._paused = None
             # Validate the whole forward before publishing any job's results.
-            if len(values) != len(items):
+            if not isinstance(values, list):
+                raise RuntimeError("executor must return an ordered list of results")
+            # A future's completion callbacks can run during scatter. Detach the
+            # result list before the first callback can change subsequent rows.
+            values = list.copy(values)
+            if len(values) != expected_count:
                 raise RuntimeError(
-                    f"model result count mismatch: expected {len(items)}, got {len(values)}"
+                    f"model result count mismatch: expected {expected_count}, got {len(values)}"
                 )
+            if len(inputs.items) != expected_count:
+                raise RuntimeError("executor changed the input row count")
+            if any(a is not b for a, b in zip(items, inputs.items, strict=True)):
+                raise RuntimeError("executor replaced or reordered input rows")
         except _Stopped:
             # Every job was cancelled or is past its deadline: not a fault, and no forward to measure.
             ended = time.monotonic()
@@ -789,7 +848,7 @@ class Scheduler:
         seconds = _own(started, ended, paused)
         _timed(members, sequence, seconds, ended)
         self.observe(
-            "forward", {"seconds": seconds, "rows": len(items), "tokens": tokens}
+            "forward", {"seconds": seconds, "rows": expected_count, "tokens": tokens}
         )
         lanes = (
             {batch.lane} if not batch.exact else {self._lane(item) for item in items}
