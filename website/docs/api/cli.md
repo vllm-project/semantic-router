@@ -1130,7 +1130,7 @@ bring-your-own-key provider, from a shell file in its home.
 | `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
 | `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
 | `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
-| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--api-key-env TEXT` | The variable that holds the entrypoint's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
 | `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |

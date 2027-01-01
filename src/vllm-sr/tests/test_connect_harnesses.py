@@ -524,7 +524,7 @@ def gateway():
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-            seen.append(body)
+            seen.append((body.get("model"), self.headers.get("Authorization")))
             self.send_response(200)
             if not body.get("stream"):
                 self.send_header("content-type", "application/json")
@@ -808,16 +808,7 @@ def test_opencode_leaves_a_jsonc_configuration_alone(homes, gateway):
     assert result.exit_code != 0 and "may hold comments" in result.output
 
 
-@pytest.mark.parametrize(
-    "harness", ["opencode", "openclaw", "deepseek-harness", "antigravity"]
-)
-def test_connect_requires_the_selected_entrypoints_key(harness, homes, monkeypatch):
-    tmp_path, config = homes
-    monkeypatch.delenv("VLLM_SR_API_KEY")
-    if harness == "deepseek-harness":
-        profile = tmp_path / "dsh/profiles/web"
-        profile.mkdir(parents=True)
-        (profile / "cordis.yml").write_text("[]\n")
+def _router_with_private_entrypoint():
     doc = _router()
     doc["entrypoints"] = [
         {"model_names": ["vllm-sr/auto"], "recipe": "default"},
@@ -827,11 +818,61 @@ def test_connect_requires_the_selected_entrypoints_key(harness, homes, monkeypat
             "client_auth": {"type": "bearer_api_key", "api_key_envs": ["CLIENT_KEY"]},
         },
     ]
-    config.write_text(yaml.safe_dump(doc))
+    return doc
+
+
+@pytest.mark.parametrize(
+    "harness",
+    ["opencode", "openclaw", "deepseek-harness", "antigravity", "copilot-cli"],
+)
+def test_connect_requires_the_selected_entrypoints_key(harness, homes, monkeypatch):
+    tmp_path, config = homes
+    monkeypatch.delenv("VLLM_SR_API_KEY")
+    if harness == "deepseek-harness":
+        profile = tmp_path / "dsh/profiles/web"
+        profile.mkdir(parents=True)
+        (profile / "cordis.yml").write_text("[]\n")
+    config.write_text(yaml.safe_dump(_router_with_private_entrypoint()))
     args = ["connect", harness, "--config", str(config), "--model", "private"]
     result = CliRunner().invoke(main, [*args, "--no-serve", "--yes"])
     assert result.exit_code == 1, result.output
     assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
+
+
+def test_copilot_protected_entrypoint_uses_the_named_key(homes, gateway, monkeypatch):
+    tmp_path, config = homes
+    url, seen = gateway
+    doc = _router_with_private_entrypoint()
+    doc["listeners"][0]["port"] = int(url.rsplit(":", 1)[1])
+    config.write_text(yaml.safe_dump(doc))
+    target = tmp_path / "home/.copilot/vllm-sr.env"
+    target.parent.mkdir(parents=True)
+    target.write_text("# existing settings\n")
+    before = _sha(target)
+    args = [
+        "connect",
+        "copilot-cli",
+        "--config",
+        str(config),
+        "--model",
+        "private",
+        "--api-key-env",
+        "COPILOT_TEST_KEY",
+        "--no-serve",
+        "--yes",
+    ]
+    monkeypatch.delenv("COPILOT_TEST_KEY", raising=False)
+    refused = CliRunner().invoke(main, args)
+    assert refused.exit_code == 1 and "$COPILOT_TEST_KEY is not set" in refused.output
+    assert not seen and _sha(target) == before
+
+    monkeypatch.setenv("COPILOT_TEST_KEY", "fixture-client-key")
+    connected = CliRunner().invoke(main, args)
+    assert connected.exit_code == 0, connected.output
+    assert set(seen) == {("private", "Bearer fixture-client-key")}
+    written = target.read_text()
+    assert 'COPILOT_PROVIDER_API_KEY="${COPILOT_TEST_KEY}"' in written
+    assert "fixture-client-key" not in written + connected.output
 
 
 @pytest.mark.parametrize(
