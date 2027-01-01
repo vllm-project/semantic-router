@@ -100,6 +100,7 @@ func parseRouterFlags(args []string) (*flag.FlagSet, error) {
 	flags.String("management-auth-mode", "", "")
 	flags.Bool("management-remote-exposure", false, "")
 	flags.Int("metrics-port", int(DefaultMetricsPort), "")
+	flags.String("metrics-bind", "", "")
 	flags.Bool("enable-api", true, "")
 	flags.Bool("secure", false, "")
 	flags.String("cert-path", "", "")
@@ -121,6 +122,10 @@ func routerPortArg(args []string, flagName string) (int32, bool) {
 	}
 	value, _ := flags.Lookup(flagName).Value.(flag.Getter)
 	parsed := int64(value.Get().(int))
+	// The Router disables the metrics listener for any nonpositive port.
+	if flagName == "metrics-port" && parsed < 0 {
+		parsed = 0
+	}
 	if parsed < 0 || parsed > 65535 {
 		return 0, false
 	}

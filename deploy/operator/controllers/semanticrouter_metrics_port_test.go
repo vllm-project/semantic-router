@@ -38,6 +38,7 @@ func listeningPort(t *testing.T, args []string) int {
 	t.Helper()
 	flags := flag.NewFlagSet("router", flag.ContinueOnError)
 	port := flags.Int("metrics-port", int(DefaultMetricsPort), "")
+	flags.String("metrics-bind", "", "")
 	flags.String("gateway", "extproc", "")
 	flags.String("listener-address", "", "")
 	flags.Bool("secure", false, "")
@@ -150,6 +151,18 @@ func TestMetricsPortAgreesAcrossServiceDeploymentAndArgs(t *testing.T) {
 			want: DefaultMetricsPort,
 		},
 		{
+			name: "bind address precedes explicit port override",
+			spec: vllmv1alpha1.SemanticRouterSpec{
+				Service: vllmv1alpha1.ServiceSpec{
+					Metrics: vllmv1alpha1.MetricsPortSpec{
+						PortSpec: vllmv1alpha1.PortSpec{TargetPort: 19291},
+					},
+				},
+				Args: []string{"-metrics-bind=0.0.0.0", "-metrics-port=19292"},
+			},
+			want: 19292,
+		},
+		{
 			name: "explicit flag without a target",
 			spec: vllmv1alpha1.SemanticRouterSpec{
 				Args: []string{"-metrics-port=19291"},
@@ -254,7 +267,8 @@ func TestRouterMetricsPortArgParsing(t *testing.T) {
 		{name: "invalid before valid stops parsing", args: []string{"-metrics-port=abc", "-metrics-port=19291"}},
 		{name: "not a number", args: []string{"-metrics-port=abc"}},
 		{name: "zero disables listener", args: []string{"-metrics-port=0"}, want: 0, found: true},
-		{name: "negative", args: []string{"-metrics-port=-5"}},
+		{name: "negative disables listener", args: []string{"-metrics-port=-5"}, want: 0, found: true},
+		{name: "negative overrides positive", args: []string{"-metrics-port=19291", "--metrics-port", "-1"}, want: 0, found: true},
 		{name: "above range", args: []string{"-metrics-port=70000"}},
 		{name: "invalid after valid stops parsing", args: []string{"-metrics-port=1111", "-metrics-port=abc"}},
 		{name: "bare flag without value", args: []string{"-metrics-port"}},
@@ -305,7 +319,7 @@ func TestRouterMetricsArgsOnlyForCustomTarget(t *testing.T) {
 	}
 }
 
-func TestZeroMetricsPortOmitsServiceAndContainerPort(t *testing.T) {
+func TestNonpositiveMetricsPortOmitsServiceAndContainerPort(t *testing.T) {
 	sr := &vllmv1alpha1.SemanticRouter{
 		Spec: vllmv1alpha1.SemanticRouterSpec{
 			Service: vllmv1alpha1.ServiceSpec{
@@ -313,21 +327,23 @@ func TestZeroMetricsPortOmitsServiceAndContainerPort(t *testing.T) {
 					PortSpec: vllmv1alpha1.PortSpec{TargetPort: DefaultAPIPort},
 				},
 			},
-			Args: []string{"-metrics-port=0"},
 		},
 	}
 	r := &SemanticRouterReconciler{}
 	for _, mode := range []string{GatewayModeIntegration, GatewayModeStandalone} {
-		t.Run(mode, func(t *testing.T) {
-			if _, _, ok := metricsServicePort(t, sr, mode); ok {
-				t.Fatal("disabled metrics listener must not add a Service port")
-			}
-			for _, port := range r.generateContainers(sr, mode)[0].Ports {
-				if port.Name == "metrics" {
-					t.Fatal("disabled metrics listener must not declare a container port")
+		for _, arg := range []string{"-metrics-port=0", "-metrics-port=-1"} {
+			t.Run(mode+"/"+arg, func(t *testing.T) {
+				sr.Spec.Args = []string{arg}
+				if _, _, ok := metricsServicePort(t, sr, mode); ok {
+					t.Fatal("disabled metrics listener must not add a Service port")
 				}
-			}
-		})
+				for _, port := range r.generateContainers(sr, mode)[0].Ports {
+					if port.Name == "metrics" {
+						t.Fatal("disabled metrics listener must not declare a container port")
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -352,6 +368,7 @@ func TestReconcileDeploymentValidatesMetricsPort(t *testing.T) {
 		{name: "boolean positional stops disable", mode: GatewayModeStandalone, target: 8080, args: []string{"-enable-api", "false"}, wantErr: "management API"},
 		{name: "positional stops API override", mode: GatewayModeStandalone, target: 8080, args: []string{"positional", "-api-port=18080"}, wantErr: "management API"},
 		{name: "zero metrics disables listener", mode: GatewayModeStandalone, target: 8080, args: []string{"-metrics-port=0"}, disabled: true},
+		{name: "negative metrics disables listener", mode: GatewayModeStandalone, target: 8080, args: []string{"-metrics-port=-1"}, disabled: true},
 		{name: "zero metrics ignores standalone collision", mode: GatewayModeStandalone, target: DefaultListenerPort, args: []string{"-metrics-port=0"}},
 		{name: "zero metrics ignores extproc collision", mode: GatewayModeIntegration, target: DefaultGRPCPort, args: []string{"-metrics-port=0"}},
 		{name: "API zero restores default", mode: GatewayModeStandalone, target: 8080, args: []string{"-api-port=18080", "-api-port=0"}, wantErr: "management API"},
