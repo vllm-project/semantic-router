@@ -396,7 +396,7 @@ func TestStreamTotalsOnlyGrowthAfterBreakdownDoesNotPullDownTotals(t *testing.T)
 		}
 	})
 
-	t.Run("totals-only growth followed by fresh breakdown accepts updated reasoning and smaller other", func(t *testing.T) {
+	t.Run("rejects decreasing output other count across omitted totals-only chunk", func(t *testing.T) {
 		payload := []byte(
 			"data: {\"id\":\"chatcmpl_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":null}]}\n\n" +
 				"data: {\"id\":\"chatcmpl_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":4,\"total_tokens\":24,\"completion_tokens_details\":{\"reasoning_tokens\":1}}}\n\n" +
@@ -405,14 +405,19 @@ func TestStreamTotalsOnlyGrowthAfterBreakdownDoesNotPullDownTotals(t *testing.T)
 				"data: {\"id\":\"chatcmpl_3\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":12,\"total_tokens\":32,\"completion_tokens_details\":{\"reasoning_tokens\":10}}}\n\n" +
 				"data: [DONE]\n\n",
 		)
-		_, usage, diagnostics := runStreamEngineFixture(t, llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, payload, true)
-		if usage.OutputTotal.Value == nil || *usage.OutputTotal.Value != 12 ||
-			usage.OutputReasoning.Value == nil || *usage.OutputReasoning.Value != 10 ||
-			usage.OutputOther.Value == nil || *usage.OutputOther.Value != 2 {
-			t.Fatalf("usage = %+v, want output=12 reasoning=10 other=2", usage)
+		includeUsage := true
+		stream, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, llmprotocol.StreamContext{
+			Context:     t.Context(),
+			PublicModel: "public-model",
+			Options:     llmprotocol.StreamOptions{IncludeUsage: &includeUsage},
+		})
+		if err != nil {
+			t.Fatalf("NewStream: %v", err)
 		}
-		if len(diagnostics) != 0 {
-			t.Fatalf("unexpected diagnostics: %+v", diagnostics)
+		_, _, _, err = stream.Push(payload)
+		var protocolErr *llmprotocol.ProtocolError
+		if !errors.As(err, &protocolErr) || protocolErr.Code != "usage_decreased" {
+			t.Fatalf("Push error = %v, want protocol error code %q", err, "usage_decreased")
 		}
 	})
 
@@ -487,6 +492,51 @@ func TestStreamTotalsOnlyGrowthAfterBreakdownDoesNotPullDownTotals(t *testing.T)
 		}
 		if *u3.OutputTotal.Value != 12 || u3.OutputTotal.Provenance != llmprotocol.UsageAuthoritative {
 			t.Fatalf("OutputTotal = %+v, want 12 (authoritative)", u3.OutputTotal)
+		}
+	})
+
+	t.Run("rejects decreasing reasoning count across omitted totals-only chunk", func(t *testing.T) {
+		payload := []byte(
+			"data: {\"id\":\"chatcmpl_5\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":null}]}\n\n" +
+				"data: {\"id\":\"chatcmpl_5\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":4,\"total_tokens\":24,\"completion_tokens_details\":{\"reasoning_tokens\":3}}}\n\n" +
+				"data: {\"id\":\"chatcmpl_5\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":10,\"total_tokens\":30}}\n\n" +
+				"data: {\"id\":\"chatcmpl_5\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: {\"id\":\"chatcmpl_5\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":12,\"total_tokens\":32,\"completion_tokens_details\":{\"reasoning_tokens\":1}}}\n\n" +
+				"data: [DONE]\n\n",
+		)
+		includeUsage := true
+		stream, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, llmprotocol.StreamContext{
+			Context:     t.Context(),
+			PublicModel: "public-model",
+			Options:     llmprotocol.StreamOptions{IncludeUsage: &includeUsage},
+		})
+		if err != nil {
+			t.Fatalf("NewStream: %v", err)
+		}
+		_, _, _, err = stream.Push(payload)
+		var protocolErr *llmprotocol.ProtocolError
+		if !errors.As(err, &protocolErr) || protocolErr.Code != "usage_decreased" {
+			t.Fatalf("Push error = %v, want protocol error code %q", err, "usage_decreased")
+		}
+	})
+
+	t.Run("accepts non-decreasing reasoning count across omitted totals-only chunk", func(t *testing.T) {
+		payload := []byte(
+			"data: {\"id\":\"chatcmpl_6\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":null}]}\n\n" +
+				"data: {\"id\":\"chatcmpl_6\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":4,\"total_tokens\":24,\"completion_tokens_details\":{\"reasoning_tokens\":3}}}\n\n" +
+				"data: {\"id\":\"chatcmpl_6\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":10,\"total_tokens\":30}}\n\n" +
+				"data: {\"id\":\"chatcmpl_6\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: {\"id\":\"chatcmpl_6\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":12,\"total_tokens\":32,\"completion_tokens_details\":{\"reasoning_tokens\":5}}}\n\n" +
+				"data: [DONE]\n\n",
+		)
+		_, usage, diagnostics := runStreamEngineFixture(t, llmprotocol.OpenAIChatV1, llmprotocol.OpenAIChatV1, payload, true)
+		if usage.OutputTotal.Value == nil || *usage.OutputTotal.Value != 12 ||
+			usage.OutputReasoning.Value == nil || *usage.OutputReasoning.Value != 5 ||
+			usage.OutputOther.Value == nil || *usage.OutputOther.Value != 7 {
+			t.Fatalf("usage = %+v, want output=12 reasoning=5 other=7", usage)
+		}
+		if len(diagnostics) != 0 {
+			t.Fatalf("unexpected diagnostics: %+v", diagnostics)
 		}
 	})
 }

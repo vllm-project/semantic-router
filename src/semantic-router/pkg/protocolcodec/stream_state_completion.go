@@ -313,6 +313,20 @@ func (state *streamState) applyUsageEvidence(event llmprotocol.Event) (llmprotoc
 	if err != nil {
 		return llmprotocol.Event{}, err
 	}
+	lastReasoning := state.lastReportedReasoning
+	if event.Usage.OutputReasoning.Value != nil {
+		if lastReasoning, err = mergeTokenCount(lastReasoning, event.Usage.OutputReasoning); err != nil {
+			return llmprotocol.Event{}, err
+		}
+	}
+	lastOther := state.lastReportedOther
+	if event.Usage.OutputOther.Value != nil {
+		if lastOther, err = mergeTokenCount(lastOther, event.Usage.OutputOther); err != nil {
+			return llmprotocol.Event{}, err
+		}
+	}
+	state.lastReportedReasoning = lastReasoning
+	state.lastReportedOther = lastOther
 	state.usage = merged
 	usage := state.usage
 	event.Usage = &usage
