@@ -914,7 +914,8 @@ def test_opencode_ignores_a_credential_for_another_provider(homes):
 
 
 @pytest.mark.parametrize(
-    "harness", ["claude-code", "codex", "opencode", "openclaw", "antigravity"]
+    "harness",
+    ["claude-code", "codex", "opencode", "openclaw", "antigravity", "copilot-cli"],
 )
 def test_a_gateway_that_does_not_answer_leaves_every_setting_alone(homes, harness):
     """The probes run before anything is written, so a harness is never left
