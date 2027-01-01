@@ -142,6 +142,7 @@ func (m *MilvusStore) searchMemoryVectors(ctx context.Context, embedding []float
 			entity.COSINE,
 			searchTopK,
 			searchParam,
+			preserveMilvusSession,
 		)
 		return retryErr
 	})
