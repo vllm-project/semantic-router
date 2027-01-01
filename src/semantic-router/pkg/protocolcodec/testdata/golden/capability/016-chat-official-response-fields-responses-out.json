@@ -22,7 +22,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -71,7 +71,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -126,7 +126,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -181,7 +181,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -230,7 +230,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -254,13 +254,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -285,7 +279,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -309,13 +303,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -340,7 +328,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -399,7 +387,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_32b32f225171bcf9b7b4cb47",
+              "id": "msg_f835021a95ffc2d09f83f121",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -448,7 +436,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -497,7 +485,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -521,13 +509,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "metadata",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -552,7 +534,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -601,7 +583,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -650,7 +632,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -705,7 +687,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -754,7 +736,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -803,7 +785,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -852,7 +834,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -901,7 +883,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -950,7 +932,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -974,13 +956,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "provider",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1005,7 +981,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1029,13 +1005,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1060,7 +1030,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1084,13 +1054,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1115,7 +1079,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1139,13 +1103,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1170,7 +1128,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1194,13 +1152,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1225,7 +1177,56 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
+              "role": "assistant",
+              "status": "completed",
+              "type": "message"
+            }
+          ],
+          "output_text": "done",
+          "parallel_tool_calls": true,
+          "status": "completed",
+          "temperature": null,
+          "tool_choice": "auto",
+          "tools": [],
+          "top_p": null,
+          "usage": {
+            "input_tokens": 2,
+            "input_tokens_details": {
+              "cached_tokens": 0
+            },
+            "output_tokens": 1,
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "total_tokens": 3
+          }
+        }
+      }
+    },
+    {
+      "name": "stats",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "created_at": 100,
+          "error": null,
+          "id": "chatcmpl_1",
+          "incomplete_details": null,
+          "instructions": null,
+          "metadata": {},
+          "model": "routed-model",
+          "object": "response",
+          "output": [
+            {
+              "content": [
+                {
+                  "annotations": [],
+                  "text": "done",
+                  "type": "output_text"
+                }
+              ],
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1274,7 +1275,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1323,7 +1324,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1347,13 +1348,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "time_info",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1378,7 +1373,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1428,7 +1423,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1477,7 +1472,7 @@
                   "type": "output_text"
                 }
               ],
-              "id": "item_778767bae4047c000ddcae9a",
+              "id": "msg_0fed4ccc0b93626e774c8216",
               "role": "assistant",
               "status": "completed",
               "type": "message"
@@ -1501,13 +1496,7 @@
             },
             "total_tokens": 3
           }
-        },
-        "diagnostics": [
-          {
-            "field": "x_groq",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     }
   ]

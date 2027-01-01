@@ -125,6 +125,7 @@ func (r *OpenAIRouter) Process(stream ext_proc.ExternalProcessor_ProcessServer) 
 		Headers:       make(map[string]string),
 		TraceContext:  stream.Context(),
 		ConfigVersion: r.configVersion.Load(),
+		ConfigTag:     r.loadConfigTag(),
 	}
 
 	for {
@@ -134,6 +135,11 @@ func (r *OpenAIRouter) Process(stream ext_proc.ExternalProcessor_ProcessServer) 
 			// EOF, and Process sends nothing at EOF, so drop a held header reply.
 			ctx.fullDuplexHold = nil
 			return r.handleProcessReceiveError(ctx, err)
+		}
+		// Only the ext_proc stream reads the listener its Envoy gateway names;
+		// the header phase it shares with in-process sessions never does.
+		if requestHeaders := req.GetRequestHeaders(); requestHeaders != nil {
+			ctx.GatewayListener = gatewayListener(requestHeaders)
 		}
 
 		if err := r.handleProcessRequest(stream, req, ctx); err != nil {
@@ -169,6 +175,10 @@ func (r *OpenAIRouter) handleProcessReceiveError(ctx *RequestContext, err error)
 		// A terminal response closes the span before the next Recv. EOF with
 		// an open request therefore means the response was never completed.
 		ctx.TraceReceiveError = io.ErrUnexpectedEOF
+	}
+	if state := ctx.SemanticStreamState; ctx.IsStreamingResponse && !ctx.StreamingComplete && state != nil && state.failed != nil {
+		// An error had ended the answer, and the client left at that.
+		r.finalizeSemanticStreamingResponse(ctx, nil)
 	}
 	if ctx.IsStreamingResponse && !ctx.StreamingComplete {
 		ctx.StreamingAborted = true
@@ -447,10 +457,17 @@ func (r *OpenAIRouter) sendRequestBodyResult(
 // mismatches (a request requiring capabilities the chosen backend wire cannot
 // express, e.g. image output on chat completions) are client errors, not
 // server failures; every other error keeps the caller's generic path, except
-// a masking failure, which is answered with 503.
+// a masking failure and a model with no backend yet, which are answered with
+// 503.
 func (r *OpenAIRouter) processBodyRoutingError(err error, ctx *RequestContext) (*ext_proc.ProcessingResponse, bool) {
 	if err == nil {
 		return nil, false
+	}
+	var notReady *modelNotReadyError
+	if errors.As(err, &notReady) {
+		logRoutingFailure(ctx, "model_not_ready", routingFailureModelNotReady.code, err)
+		metrics.RecordRequestError(notReady.model, routingFailureModelNotReady.code)
+		return r.routingFailureResponse(ctx, routingFailureModelNotReady), true
 	}
 	var maskingErr *maskingDispatchError
 	if errors.As(err, &maskingErr) {
@@ -463,6 +480,12 @@ func (r *OpenAIRouter) processBodyRoutingError(err error, ctx *RequestContext) (
 			)
 		}
 		return r.createErrorResponse(http.StatusServiceUnavailable, maskingUnavailableMessage), true
+	}
+	var unavailable *searchUnavailable
+	if errors.As(err, &unavailable) && ctx != nil {
+		if answer := r.answerSearchUnavailable(ctx, unavailable); answer != nil {
+			return answer, true
+		}
 	}
 	var protocolError *llmprotocol.ProtocolError
 	if !errors.As(err, &protocolError) {

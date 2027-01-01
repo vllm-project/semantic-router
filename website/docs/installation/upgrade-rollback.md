@@ -1,4 +1,6 @@
 ---
+title: Upgrade and Rollback
+description: Upgrade, pin and roll back each release surface of vLLM Semantic Router in a production environment.
 sidebar_position: 10
 ---
 
@@ -13,7 +15,7 @@ the vLLM Semantic Router in a production environment.
 
 | Channel | Tag pattern | Updated on | Use case |
 |---------|-------------|------------|----------|
-| **Versioned** | `v0.4.0` / `0.4.0` | Tagged releases only | Production release identifier; verify and pin a digest where immutability is required |
+| **Versioned** | `v0.5.0` / `0.5.0` | Tagged releases only | Production release identifier; verify and pin a digest where immutability is required |
 | **Nightly** | `nightly-YYYYMMDD` | Daily, from the newest `main` commit that passes full qualification | Pre-release testing |
 | **Latest** | `latest` | `main` merges (the newest, when several land together) + releases | Development only |
 
@@ -72,7 +74,7 @@ Always upgrade to a specific version. Never rely on `latest` in production.
 
 ```bash
 # Pull the chart metadata first (optional but useful to verify it exists)
-helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.0
+helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.5.0
 
 # Upgrade to a specific version
 # --reset-then-reuse-values (Helm ≥ 3.14) resets to the new chart's defaults
@@ -80,14 +82,14 @@ helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.
 # manifests because renamed or incompatible values still require migration.
 helm upgrade semantic-router \
   oci://ghcr.io/vllm-project/charts/semantic-router \
-  --version 0.4.0 \
+  --version 0.5.0 \
   --namespace vllm-semantic-router-system \
   --reset-then-reuse-values \
   --wait \
   --timeout 10m
 ```
 
-From a source checkout, `make helm-upgrade-version CHART_VERSION=0.4.0`
+From a source checkout, `make helm-upgrade-version CHART_VERSION=0.5.0`
 uses the same versioned chart with the configured cluster context.
 
 :::caution Review values before every chart upgrade
@@ -113,6 +115,12 @@ API on its own listeners and no longer serves ext_proc on port 50051.
   KServe, llm-d or another gateway calls the Router over ext_proc, add
   `--set gateway.mode=extproc` (or `gateway: {mode: extproc}` in your values
   file) to the upgrade.
+- **Configuration from chart 0.4.0.** The `0.5.0` Router cannot load a live
+  `version: v0.3` configuration. Save the live ConfigMap's `config.yaml`, run
+  `vllm-sr config migrate` in the intended gateway mode, then supply the
+  migrated document under `configOverride` with a new
+  `configMap.applyValuesRevision`. The upgrade refuses the legacy schema
+  version before changing Kubernetes resources.
 - **The old default listeners.** An upgrade whose live config still has the
   old default listeners `grpc-50051` and `http-8080` fails to render in
   standalone mode, before anything changes.
@@ -132,16 +140,16 @@ Find the latest version on the [GitHub Releases page](https://github.com/vllm-pr
 
 ```bash
 # Pull by version tag (substitute podman for docker if using podman)
-docker pull ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0
+docker pull ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0
 
 # Read the multi-architecture index digest, not a platform-specific manifest.
 DIGEST=$(docker buildx imagetools inspect \
-  ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0 \
+  ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0 \
   --format '{{.Manifest.Digest}}')
 echo "Use digest: ${DIGEST}"
 ```
 
-From a source checkout, `make docker-pull-release DOCKER_TAG=v0.4.0`
+From a source checkout, `make docker-pull-release DOCKER_TAG=v0.5.0`
 pulls the full set of production release images.
 
 For Kubernetes manifests, pin to the digest, not the tag:
@@ -154,12 +162,12 @@ Published versioned images for a full release:
 
 | Image | Typical owner |
 |-------|---------------|
-| `ghcr.io/vllm-project/semantic-router/vllm-sr:v0.4.0` | Router image for `vllm-sr serve`, Helm and the Operator (CPU) |
-| `ghcr.io/vllm-project/semantic-router/vllm-sr-cuda:v0.4.0` | The Router image for NVIDIA GPUs |
-| `ghcr.io/vllm-project/semantic-router/vllm-sr-rocm:v0.4.0` | The Router image for AMD GPUs |
-| `ghcr.io/vllm-project/semantic-router/dashboard:v0.4.0` | Dashboard backend/frontend image |
-| `ghcr.io/vllm-project/semantic-router/operator:v0.4.0` | Kubernetes operator image |
-| `ghcr.io/vllm-project/semantic-router/operator-bundle:v0.4.0` | Operator bundle image |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr:v0.5.0` | Router image for `vllm-sr serve`, Helm and the Operator (CPU) |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr-cuda:v0.5.0` | The Router image for NVIDIA GPUs |
+| `ghcr.io/vllm-project/semantic-router/vllm-sr-rocm:v0.5.0` | The Router image for AMD GPUs |
+| `ghcr.io/vllm-project/semantic-router/dashboard:v0.5.0` | Dashboard backend/frontend image |
+| `ghcr.io/vllm-project/semantic-router/operator:v0.5.0` | Kubernetes operator image |
+| `ghcr.io/vllm-project/semantic-router/operator-bundle:v0.5.0` | Operator bundle image |
 
 Image repositories do not necessarily publish identical release channels.
 
@@ -174,7 +182,7 @@ to a production manifest.
 ### 2c. Python CLI upgrade
 
 ```bash
-pip install --upgrade vllm-sr==0.4.0
+pip install --upgrade vllm-sr==0.5.0
 vllm-sr --version    # verify
 ```
 
@@ -198,6 +206,49 @@ docker container inspect vllm-sr-sim-container \
 docker stop vllm-sr-sim-container
 docker rm vllm-sr-sim-container
 ```
+
+#### The built-in recipes are the routing recipes {#built-in-recipes}
+
+Earlier releases bundled the five MoM V1 models (`vllm-sr/mom-v1-blend`,
+`-lite`, `-flash`, `-ultra` and `-vault`) and the standalone recipes under
+`config/recipes/` (accuracy, agent, amd-ai-pc, balance, feedback, knowledge,
+multi-objective, privacy, standalone-greetings and vela-amd). This release
+replaces both with the routing recipes: one agent-native recipe per scenario,
+its models as levels that a recommendation style fills.
+[recipes.vllm-sr.ai](https://recipes.vllm-sr.ai) lists them with their models,
+styles and supported harnesses.
+
+What a previous release accepted and this one refuses, each time naming the
+replacement:
+
+- a config whose model names a MoM V1 model with `catalog:`, and a request for one;
+- `vllm-sr recipe builtin export mom-v1`, and `vllm-sr serve --recipe` or
+  `vllm-sr recipe export` with a MoM V1 name;
+- `vllm-sr recipe builtin init`, which bound a bundle's decisions to your
+  models. Start a recipe with `vllm-sr serve --recipe <id>` and set up its
+  models in the Dashboard, or write its config with
+  `vllm-sr recipe export <id>` for configuration as code.
+
+Choose a routing recipe by the work it serves. The old models' goals
+(balanced, fast, cheap, accurate, private) don't map one to one onto them:
+
+| Routing recipe | Model name | For |
+| --- | --- | --- |
+| [Software Engineering](https://recipes.vllm-sr.ai/r/software-engineering) | `vllm-sr/software-engineering` | Coding agents and developer chat: strong models plan and review, a general model implements, quick questions stay cheap. |
+| [Research](https://recipes.vllm-sr.ai/r/research) | `vllm-sr/research` | Papers, experiments and ML engineering: a strong model designs experiments and judges results, a general model writes the code. |
+| [Business](https://recipes.vllm-sr.ai/r/business) | `vllm-sr/business` | Finance, legal, HR and administration, cost first: closes, contracts and policies reasoned out, letters kept cheap. |
+| [Hardware Engineering](https://recipes.vllm-sr.ai/r/hardware-engineering) | `vllm-sr/hardware-engineering` | Chip design and verification: plans and design reviews on a strong model, RTL edits and log triage kept cheap. |
+| [IT](https://recipes.vllm-sr.ai/r/information-technology) | `vllm-sr/information-technology` | Infrastructure and service desk: rollouts and root causes on a strong model, scripts and tickets kept cheap. |
+| [Operations](https://recipes.vllm-sr.ai/r/operations) | `vllm-sr/operations` | Manufacturing and supply chain: plans and spreadsheet models on a strong model, requests and reports kept cheap. |
+| [Sales & Marketing](https://recipes.vllm-sr.ai/r/sales-marketing) | `vllm-sr/sales-marketing` | Proposals, campaigns, copy and customer email, cost first: drafts stay cheap, a rejected draft moves up. |
+| [Solutions & Field](https://recipes.vllm-sr.ai/r/solutions) | `vllm-sr/solutions` | Solution architects and field engineers: reference designs on a strong model, customer answers and deployment steps kept cheap. |
+| [Private Assistant](https://recipes.vllm-sr.ai/r/private-assistant) | `vllm-sr/private-assistant` | Personal AI and on-prem teams: everyday and private work stays on the local levels, and only hard or failed work climbs to the strong ones, local or in the cloud. |
+
+The previous recipes stay readable at the
+[v0.5.0 tag](https://github.com/vllm-project/semantic-router/tree/v0.5.0/config/recipes).
+To keep serving one unchanged, pin `vllm-sr==0.5.0`. A standalone recipe's
+`config.yaml` names its own models rather than a catalog virtual model; validate
+it with `vllm-sr config validate` before serving it with this release.
 
 ---
 
@@ -292,7 +343,7 @@ Create a `values-production.yaml` that explicitly pins image tags:
 
 ```yaml
 image:
-  tag: "v0.4.0"   # readable release tag; use a digest when immutability is required
+  tag: "v0.5.0"   # readable release tag; use a digest when immutability is required
   pullPolicy: IfNotPresent
 ```
 
@@ -301,7 +352,7 @@ Then deploy with:
 ```bash
 helm upgrade semantic-router \
   oci://ghcr.io/vllm-project/charts/semantic-router \
-  --version 0.4.0 \
+  --version 0.5.0 \
   -f values-production.yaml \
   --namespace vllm-semantic-router-system
 ```
@@ -366,7 +417,7 @@ for pre-release validation, not as an unpinned production channel.
 oras repo tags ghcr.io/vllm-project/charts/semantic-router
 
 # Verify a specific version exists before installing
-helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.4.0
+helm show chart oci://ghcr.io/vllm-project/charts/semantic-router --version 0.5.0
 ```
 
 ### Helm: release is in a broken state after failed upgrade

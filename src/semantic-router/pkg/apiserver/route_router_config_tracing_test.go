@@ -28,6 +28,7 @@ func TestConfigMutationRejectsTracingChangesWithoutPersistence(t *testing.T) {
 				t.Fatal(err)
 			}
 			candidate.Observability.Tracing.Enabled = true
+			candidate.Observability.Tracing.Exporter.Type = "otlp"
 			candidate.Observability.Tracing.Exporter.Endpoint = "replacement-collector:4317"
 			payload := map[string]string{"yaml": string(mustMarshalCanonicalConfigYAML(t, candidate))}
 			path := apiConfigPath

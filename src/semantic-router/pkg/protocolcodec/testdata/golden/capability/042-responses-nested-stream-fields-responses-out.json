@@ -235,21 +235,7 @@
               "event": "response.completed"
             }
           ]
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.logprobs",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.logprobs",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -309,7 +295,7 @@
             {
               "data": {
                 "item": {
-                  "id": "reasoning_1",
+                  "id": "rs_3bff0ee5e6ef907f9e3a9456",
                   "status": "in_progress",
                   "summary": [],
                   "type": "reasoning"
@@ -322,7 +308,7 @@
             },
             {
               "data": {
-                "item_id": "reasoning_1",
+                "item_id": "rs_3bff0ee5e6ef907f9e3a9456",
                 "output_index": 0,
                 "part": {
                   "text": "",
@@ -337,7 +323,7 @@
             {
               "data": {
                 "delta": "summary",
-                "item_id": "reasoning_1",
+                "item_id": "rs_3bff0ee5e6ef907f9e3a9456",
                 "output_index": 0,
                 "sequence_number": 4,
                 "summary_index": 0,
@@ -348,7 +334,7 @@
             {
               "data": {
                 "code": "stream_incomplete",
-                "message": "upstream stream ended before completion",
+                "message": "The upstream stream ended before completion. You can retry your request.",
                 "param": null,
                 "sequence_number": 5,
                 "type": "error"
@@ -356,13 +342,7 @@
               "event": "error"
             }
           ]
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -462,7 +442,7 @@
             {
               "data": {
                 "code": "stream_incomplete",
-                "message": "upstream stream ended before completion",
+                "message": "The upstream stream ended before completion. You can retry your request.",
                 "param": null,
                 "sequence_number": 5,
                 "type": "error"
@@ -470,13 +450,7 @@
               "event": "error"
             }
           ]
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {

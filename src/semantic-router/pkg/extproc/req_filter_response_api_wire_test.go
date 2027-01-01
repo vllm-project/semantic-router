@@ -35,7 +35,7 @@ func TestGetResponseRetainsCanonicalContentFields(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			require.NoError(t, store.StoreResponse(t.Context(), &stored))
-			response, err := NewResponseAPIFilter(store).HandleGetResponse(t.Context(), stored.ID)
+			response, err := (&OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(store)}).getStoredResponse(&RequestContext{TraceContext: t.Context()}, stored.ID)
 			require.NoError(t, err)
 			require.EqualValues(t, 200, response.GetImmediateResponse().GetStatus().GetCode())
 			body := response.GetImmediateResponse().GetBody()
@@ -72,7 +72,7 @@ func assertStoredResponseMatchesClientOutput(t *testing.T, filter *ResponseAPIFi
 		require.NotEmpty(t, completed)
 		clientBody = completed
 	}
-	response, err := filter.HandleGetResponse(t.Context(), id)
+	response, err := (&OpenAIRouter{ResponseAPIFilter: filter}).getStoredResponse(&RequestContext{TraceContext: t.Context()}, id)
 	require.NoError(t, err)
 	require.EqualValues(t, 200, response.GetImmediateResponse().GetStatus().GetCode())
 	var got, want struct {

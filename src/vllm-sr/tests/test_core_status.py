@@ -13,6 +13,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 core = importlib.import_module("cli.core")
+container_images = importlib.import_module("cli.container_images")
+container_services = importlib.import_module("cli.container_services")
 runtime_stack = importlib.import_module("cli.runtime_stack")
 runtime_service_status = importlib.import_module("cli.runtime_service_status")
 storage_backends = importlib.import_module("cli.storage_backends")
@@ -559,7 +561,7 @@ def test_container_logs_can_merge_raw_streams(monkeypatch):
     }
 
 
-def test_never_pull_preflight_skips_dashboard_when_disabled(monkeypatch):
+def test_image_preflight_skips_dashboard_when_disabled(monkeypatch):
     captured = {}
 
     def fake_get_runtime_images(**kwargs):
@@ -579,6 +581,48 @@ def test_never_pull_preflight_skips_dashboard_when_disabled(monkeypatch):
 
     assert captured["dashboard_image"] is None
     assert captured["include_dashboard"] is False
+
+
+def test_failed_image_pull_starts_no_support_containers(monkeypatch, tmp_path):
+    events = []
+    stack = runtime_stack.resolve_runtime_stack()
+    monkeypatch.setattr(core, "get_runtime_images", container_images.get_runtime_images)
+    monkeypatch.setattr(core, "_preflight_runtime_config", lambda *_: ({}, []))
+    monkeypatch.setattr(core, "read_pending_activation", lambda *_: None)
+    monkeypatch.setattr(core, "clear_pending_activation", lambda *_: None)
+    monkeypatch.setattr(core, "_readiness_token_env", lambda *_: {})
+    monkeypatch.setattr(core, "log_startup_banner", lambda *_: None)
+    monkeypatch.setattr(core, "ensure_clean_runtime_container", lambda *_: None)
+    monkeypatch.setattr(core, "ensure_shared_network", lambda *_: None)
+    monkeypatch.setattr(core, "ensure_data_network", lambda *_: None)
+    monkeypatch.setattr(
+        core, "_start_support_services", lambda *_a, **_k: events.append("start")
+    )
+    monkeypatch.setattr(container_images, "container_image_exists", lambda *_: False)
+    monkeypatch.setattr(
+        container_images,
+        "container_pull_image",
+        lambda image: events.append(f"pull:{image}") or False,
+    )
+
+    with pytest.raises(SystemExit) as error:
+        core._start_vllm_sr_locked(
+            source_config_file=tmp_path / "source.yaml",
+            runtime_config_file=tmp_path / "runtime.yaml",
+            env_vars={},
+            stack_layout=stack,
+            runtime_topology="split",
+            state_root_dir=str(tmp_path),
+            image="router:unpublished",
+            router_image=None,
+            envoy_image=None,
+            dashboard_image=None,
+            pull_policy="always",
+            enable_observability=True,
+        )
+
+    assert error.value.code == 1
+    assert events == ["pull:router:unpublished"]
 
 
 def _stop_environment(monkeypatch, stack_layout, statuses, stopped, removed):
@@ -720,3 +764,43 @@ def test_stop_still_removes_milvus_which_keeps_its_data_on_a_bind_mount(monkeypa
     core.stop_vllm_sr()
 
     assert removed == [stack_layout.milvus_container_name]
+
+
+def test_stop_aborts_on_unknown_storage_status(monkeypatch, capsys):
+    layout = runtime_stack.resolve_runtime_stack()
+    names = (
+        *layout.runtime_container_names,
+        layout.sr_bench_container_name,
+        layout.grafana_container_name,
+        layout.prometheus_container_name,
+        layout.jaeger_container_name,
+        *layout.storage_container_names,
+    )
+    statuses = dict.fromkeys(names, "not found")
+    statuses[layout.redis_container_name] = "error"
+    monkeypatch.setattr(core, "resolve_runtime_stack", lambda: layout)
+    monkeypatch.setattr(core, "_managed_container_statuses", lambda _: statuses)
+    monkeypatch.setattr(core, "storage_data_volume_is_recorded", lambda _: False)
+    for name in (
+        "container_stop_container",
+        "container_remove_container",
+        "container_remove_network",
+        "detach_preserved_storage_container",
+    ):
+        monkeypatch.setattr(core, name, lambda *_: pytest.fail("unexpected mutation"))
+    with pytest.raises(RuntimeError, match=layout.redis_container_name):
+        core.stop_vllm_sr()
+    assert "Semantic Router stopped" not in capsys.readouterr().out
+
+
+def test_dashboard_status_probe_has_bounded_exec(monkeypatch):
+    observed = []
+
+    def wedged(command, **kwargs):
+        observed.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 10))
+
+    monkeypatch.setattr(container_services, "get_container_runtime", lambda: "docker")
+    monkeypatch.setattr(container_services.subprocess, "run", wedged)
+    assert not runtime_service_status._check_dashboard_status("dashboard")
+    assert observed and all(observed)

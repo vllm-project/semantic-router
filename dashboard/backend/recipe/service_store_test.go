@@ -46,7 +46,7 @@ func TestServiceReadsActiveObjectAndFailsClosedOnRuntimeDrift(t *testing.T) {
 	}
 
 	service := NewService(Options{
-		Directory:         filepath.Join("..", "..", "..", "config", "recipes", "privacy"),
+		Directory:         filepath.Join("testdata", "recipes", "privacy"),
 		Store:             store,
 		RuntimeConfigPath: configPath,
 	})

@@ -279,7 +279,7 @@ func (w *warmedRouter) Activate(context.Context) error {
 	candidate := snapshot.Config()
 	source := snapshot.Origin().Source
 	w.candidate.Step("publication")
-	if source == configsnapshot.SourceFile {
+	if source == configsnapshot.SourceFile || w.candidate.HasCurrentCheck() {
 		release := s.runtime.LockConfigPublication()
 		if err := w.candidate.Current(); err != nil {
 			release()
@@ -291,6 +291,7 @@ func (w *warmedRouter) Activate(context.Context) error {
 		defer release()
 	}
 	inheritRouterLearningState(s.service.GetRouter(), w.router)
+	inheritCircuitBreakers(s.service.GetRouter(), w.router, s.service.Snapshot(), snapshot)
 
 	// Registry-backed generations publish only after a successful swap.
 	if source != configsnapshot.SourceKubernetes && s.runtime == nil {

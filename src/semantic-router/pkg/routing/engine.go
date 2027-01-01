@@ -43,6 +43,10 @@ type Plan struct {
 	Call     *Call
 	Budget   Budget
 	Evidence Evidence
+	// EarlyHints are the routing facts a session reports once it has routed
+	// the request, for a gateway to send before the upstream call; empty when
+	// the client did not ask.
+	EarlyHints Header
 
 	session Session
 	finish  sync.Once
@@ -62,6 +66,28 @@ type Call struct {
 	// this call, lowest first: the decision's, then a request-graph step's.
 	// Each merges over the ones before it; none keeps the provider model's.
 	Reliability []*Reliability
+	// ResponseStartDeadline bounds the wait for a response to commit, or for
+	// an answer that Streamed reads whole to start, across retries. A zero
+	// deadline leaves the call's existing timeouts in effect. The accepted
+	// response body keeps its own timeouts.
+	ResponseStartDeadline time.Time
+	// Started, when set, reports whether the first bytes of a streamed
+	// response carry the start of the answer. The call's first-byte timeout
+	// runs until they do, so a stream that opens with chunks that carry
+	// nothing yet, such as a role, and then stalls can still be retried or
+	// fall back. Without it the first byte counts.
+	Started func(head []byte) bool
+	// Streamed, when set, asks for an answer that the client gets whole as a
+	// stream. A call with a first-byte timeout or a ResponseStartDeadline is sent
+	// so, since a backend sends the first byte of a whole answer with its last.
+	Streamed *StreamedAnswer
+	// Refusal, when set, reads the first bytes of a successful event stream
+	// for the provider refusing to answer: settled once they carry the
+	// answer's start or the stream's end, refused when the stream ended
+	// refused with none of the answer. A refused call is a failure the
+	// call's Fallback may act on (FailureRefusal), before the client
+	// receives any of it.
+	Refusal func(head []byte) (settled, refused bool)
 }
 
 // Budget bounds the work for one request.
@@ -153,6 +179,14 @@ func (p *Plan) Finish(err error) {
 	p.finish.Do(func() { p.session.Close(err) })
 }
 
+// LocalReplyHeader is what the session adds to a local reply for the planned call.
+func (p *Plan) LocalReplyHeader() Header {
+	if session, ok := p.session.(LocalReplySession); ok {
+		return session.LocalReplyHeader()
+	}
+	return nil
+}
+
 func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 	if req == nil {
 		return nil, errors.New("routing: nil request")
@@ -199,6 +233,18 @@ func (e *engine) Plan(ctx context.Context, req *Request) (*Plan, error) {
 			if override := reliabilitySession.Reliability(); override != nil {
 				plan.Call.Reliability = []*Reliability{override}
 			}
+		}
+		if startSession, ok := session.(ResponseStartSession); ok {
+			plan.Call.Started = startSession.ResponseStarted()
+		}
+		if answerSession, ok := session.(StreamedAnswerSession); ok {
+			plan.Call.Streamed = answerSession.StreamedAnswer()
+		}
+		if refusalSession, ok := session.(ResponseRefusalSession); ok {
+			plan.Call.Refusal = refusalSession.ResponseRefusal()
+		}
+		if hintsSession, ok := session.(EarlyHintsSession); ok {
+			plan.EarlyHints = hintsSession.EarlyHints()
 		}
 	}
 	return plan, nil
@@ -261,7 +307,7 @@ func (e *engine) Respond(ctx context.Context, plan *Plan, resp *UpstreamResponse
 	}
 	if streamed {
 		out := clientResponse(header, nil)
-		out.Stream = &bodyStream{session: session, upstream: resp.Body, buf: make([]byte, 32<<10)}
+		out.Stream = &bodyStream{ctx: ctx, session: session, upstream: resp.Body, buf: make([]byte, 32<<10)}
 		return out, nil
 	}
 
@@ -334,29 +380,27 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 // headers have been forwarded. Header mutations in these effects are ignored,
 // as Envoy ignores them after the headers are sent.
 type bodyStream struct {
-	session     Session
-	upstream    io.Reader
-	buf         []byte
-	upstreamEOF bool
-	done        bool
+	ctx      context.Context
+	session  Session
+	upstream io.Reader
+	buf      []byte
+	// end is why the upstream body ended: io.EOF, or what cut it off.
+	end  error
+	done bool
 }
 
 func (s *bodyStream) Next() ([]byte, error) {
 	for !s.done {
-		if s.upstreamEOF {
+		if s.end != nil {
 			s.done = true
-			out, err := s.process(nil, true)
+			out, err := s.finish()
 			if err != nil || len(out) > 0 {
 				return out, err
 			}
 			break
 		}
-		n, readErr := s.upstream.Read(s.buf)
-		if errors.Is(readErr, io.EOF) {
-			s.upstreamEOF = true
-		} else if readErr != nil {
-			return nil, readErr
-		}
+		var n int
+		n, s.end = s.upstream.Read(s.buf)
 		if n == 0 {
 			continue
 		}
@@ -368,8 +412,32 @@ func (s *bodyStream) Next() ([]byte, error) {
 	return nil, io.EOF
 }
 
+// finish is the last the client gets once the upstream body ended. A body that
+// broke off ends with what the session says of it, so that half an answer does
+// not pass for a whole one, or else with the error, on which the gateway breaks
+// the client's connection; that is also what a client that left gets.
+func (s *bodyStream) finish() ([]byte, error) {
+	if errors.Is(s.end, io.EOF) {
+		return s.process(nil, true)
+	}
+	cut, ok := s.session.(CutBodySession)
+	if !ok || s.ctx.Err() != nil {
+		return nil, s.end
+	}
+	out, err := s.apply(nil, func() (*Effect, error) { return cut.ResponseStreamCut(s.end) })
+	if err == nil && len(out) == 0 {
+		return nil, s.end
+	}
+	return out, err
+}
+
 func (s *bodyStream) process(chunk []byte, endOfStream bool) ([]byte, error) {
-	effect, err := s.session.ResponseBody(chunk, endOfStream)
+	return s.apply(chunk, func() (*Effect, error) { return s.session.ResponseBody(chunk, endOfStream) })
+}
+
+// apply is what the client gets of chunk after a phase's effect on it.
+func (s *bodyStream) apply(chunk []byte, phase func() (*Effect, error)) ([]byte, error) {
+	effect, err := phase()
 	if err != nil {
 		return nil, err
 	}

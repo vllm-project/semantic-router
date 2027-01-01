@@ -18,7 +18,7 @@ import {
 import { formatDateTime } from '../utils/dateTime'
 
 import { AGENT_EVENT_INFO, AGENT_EVENTS, callEvents } from './insightsAgentEvents'
-import { AgentEventChips, AgentEventIcon } from './InsightsAgentEvents'
+import { AgentEventChips, AgentEventIcon } from './InsightsAgentEvents.tsx'
 import { subagentKindLabel } from './insightsAgentIdentity'
 import InsightsDecisionBadge from './InsightsDecisionBadge'
 import { formatLatency, formatTokenCount } from './insightsDisplayFormat'

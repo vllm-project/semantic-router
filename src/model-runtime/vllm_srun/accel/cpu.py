@@ -1,7 +1,7 @@
 """CPU accelerator: FP32 everywhere, pure-torch reference kernels. Validated.
 
 For models that name them it registers the ``geglu`` slot's ``contiguous``
-variant and, on x86, the ``linear`` slot's ``float32-packed`` one
+variant and, on x86 and ARM64, the ``linear`` slot's ``float32-packed`` one
 (``onednn.py``): together they make an encoder's forward batch-invariant where
 the packed products measure so at load (``onednn.invariant``). Opted in on a
 measured CPU it also registers zentorch's FP32 linear (``zentorch.py``), an
@@ -17,6 +17,7 @@ forward took 25 ms instead of 13 ms on 16 cores. One thread, one team.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import threading
@@ -28,6 +29,7 @@ import torch
 
 from ..plugins.base import Accelerator, DeviceInfo
 from . import onednn, zentorch
+from .gpu import host_free_bytes
 from .kernels import (
     CONTIGUOUS,
     Kernel,
@@ -151,21 +153,15 @@ class CPUAccelerator(Accelerator):
 
     def devices(self) -> list[DeviceInfo]:
         total = None
-        free = None
-        try:
-            pages = os.sysconf("SC_PHYS_PAGES")
-            page_size = os.sysconf("SC_PAGE_SIZE")
-            total = pages * page_size
-            free = os.sysconf("SC_AVPHYS_PAGES") * page_size
-        except (ValueError, OSError, AttributeError):
-            pass
+        with contextlib.suppress(ValueError, OSError, AttributeError):
+            total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
         return [
             DeviceInfo(
                 accelerator="cpu",
                 index=None,
                 name=platform.processor() or platform.machine(),
                 total_memory=total,
-                free_memory=free,
+                free_memory=host_free_bytes(total),
                 bf16=native_bf16(),
                 arch=platform.machine(),
             )

@@ -295,21 +295,6 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `existingRef` _[GatewayReference](#gatewayreference)_ | ExistingRef references an existing Gateway that calls the Router over<br />ext_proc. Setting it selects extproc mode. |  | Optional: \{\} <br /> |
 
-#### HNSWCacheConfig
-
-HNSWCacheConfig defines HNSW index configuration for hybrid/in-memory backends.
-
-_Appears in:_
-
-- [SemanticCacheConfig](#semanticcacheconfig)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `use_hnsw` _boolean_ | UseHNSW enables HNSW indexing for faster similarity search | false | Optional: \{\} <br /> |
-| `hnsw_m` _integer_ | M is the number of bi-directional links per node | 16 | Minimum: 2 <br />Optional: \{\} <br /> |
-| `hnsw_ef_construction` _integer_ | EfConstruction is the size of dynamic candidate list during construction | 200 | Minimum: 1 <br />Optional: \{\} <br /> |
-| `max_memory_entries` _integer_ | MaxMemoryEntries limits in-memory entries for hybrid backend | 1000 | Minimum: 0 <br />Optional: \{\} <br /> |
-
 #### ImageSpec
 
 ImageSpec defines the container image configuration
@@ -653,7 +638,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates if persistence is enabled | true | Optional: \{\} <br /> |
-| `storageClassName` _string_ | StorageClassName is the storage class name | standard | Optional: \{\} <br /> |
+| `storageClassName` _string_ | StorageClassName is the storage class name. Leave it empty to use the<br />cluster's default StorageClass. |  | Optional: \{\} <br /> |
 | `accessMode` _[PersistentVolumeAccessMode](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#persistentvolumeaccessmode-v1-core)_ | AccessMode is the access mode | ReadWriteOnce | Optional: \{\} <br /> |
 | `size` _string_ | Size is the storage size | 10Gi | Optional: \{\} <br /> |
 | `existingClaim` _string_ | ExistingClaim is an existing PVC to use |  | Optional: \{\} <br /> |
@@ -967,7 +952,6 @@ _Appears in:_
 | `qdrant` _[QdrantCacheConfig](#qdrantcacheconfig)_ | Qdrant configuration (required when backend_type is "qdrant") |  | Optional: \{\} <br /> |
 | `embedding_model` _string_ | EmbeddingModel is removed: embedding.deployment names the deployment<br />semantic reuse embeds with, embeddings.default without one. A resource<br />that sets it is refused. |  | Optional: \{\} <br /> |
 | `embedding` _[EmbeddingBinding](#embeddingbinding)_ | Embedding names the deployment semantic reuse embeds with, and the<br />width of its vectors. |  | Optional: \{\} <br /> |
-| `hnsw` _[HNSWCacheConfig](#hnswcacheconfig)_ | HNSW configuration for hybrid/in-memory backends |  | Optional: \{\} <br /> |
 
 #### SemanticRouter
 
@@ -1061,7 +1045,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `create` _boolean_ | Create specifies whether to create a service account | true | Optional: \{\} <br /> |
-| `name` _string_ | Name of the service account to use |  | Optional: \{\} <br /> |
+| `name` _string_ | Name of the service account the pods run as. When empty, the pods use the<br />service account the operator creates, which is named after the<br />SemanticRouter, or the namespace's default service account when create<br />is false. |  | Optional: \{\} <br /> |
 | `annotations` _object (keys:string, values:string)_ | Annotations for the service account |  | Optional: \{\} <br /> |
 
 #### ServiceBackend

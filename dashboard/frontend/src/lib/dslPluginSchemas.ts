@@ -82,7 +82,7 @@ function getResponseGuardPluginFieldSchema(): FieldSchema[] {
           required: true,
           options: ['block', 'annotate', 'none'],
           description:
-            'Refuse the answer with 403, deliver it with x-vsr-warnings, or only record it',
+            'Refuse the answer with HTTP 400, deliver it with x-vsr-warnings, or only record it',
         },
         {
           key: 'details',
@@ -99,6 +99,13 @@ function getResponseGuardPluginFieldSchema(): FieldSchema[] {
       options: ['', 'block', 'annotate', 'none'],
       description:
         'What a rule does when a response-stage signal it reads could not be read (default annotate)',
+    },
+    {
+      key: 'hold_stream',
+      label: 'Hold stream',
+      type: 'boolean',
+      description:
+        'Hold a streamed answer until the guard reads it so annotate-only codes reach x-vsr-warnings (costs time to first token)',
     },
   ]
 }
@@ -156,7 +163,7 @@ function getFastResponsePluginFieldSchema(): FieldSchema[] {
       key: 'block',
       label: 'Block the request',
       type: 'boolean',
-      description: 'Refuse the request with HTTP 403 and this message instead of answering with it',
+      description: 'Refuse the request with HTTP 400 and this message instead of answering with it',
     },
   ]
 }

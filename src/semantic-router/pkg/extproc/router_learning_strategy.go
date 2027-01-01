@@ -52,6 +52,7 @@ func (r routerLearningAdaptationStrategyRegistry) Strategy(
 
 var routerLearningAdaptationStrategies = newRouterLearningAdaptationStrategyRegistry(
 	routingSamplingAdaptationStrategy{},
+	successConstrainedAdaptationStrategy{},
 )
 
 type routingSamplingAdaptationStrategy struct{}

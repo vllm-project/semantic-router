@@ -40,6 +40,8 @@ const (
 	LifecycleCompleted  = store.LifecycleCompleted
 	LifecycleAborted    = store.LifecycleAborted
 	LifecycleFailed     = store.LifecycleFailed
+
+	OutcomeSourceFallback = store.OutcomeSourceFallback
 )
 
 type (
@@ -61,12 +63,15 @@ type (
 	Outcome                       = store.Outcome
 	PreparedDispatchReceipt       = store.PreparedDispatchReceipt
 	RequestDemandSnapshot         = store.RequestDemandSnapshot
+	FinalAdmissionDiagnostics     = store.FinalAdmissionDiagnostics
 	FusionPanelAttemptDiagnostics = store.FusionPanelAttemptDiagnostics
 	FusionQuorumDiagnostics       = store.FusionQuorumDiagnostics
 	LooperUsage                   = store.LooperUsage
 	LooperAttempt                 = store.LooperAttempt
 	LooperDiagnostics             = store.LooperDiagnostics
 	RouteDiagnostics              = store.RouteDiagnostics
+	PassedOverCandidate           = store.PassedOverCandidate
+	HostedToolExecution           = store.HostedToolExecution
 	DecisionRanking               = store.DecisionRanking
 	RoutingRecord                 = store.Record
 	ToolTrace                     = store.ToolTrace
@@ -242,12 +247,20 @@ func capToolTrace(trace *ToolTrace, policy recorderPolicy) {
 }
 
 func (r *Recorder) SetMaxRecords(max int) {
-	if memStore, ok := r.storage.(*store.MemoryStore); ok {
+	if memStore, ok := r.storage.(interface{ SetMaxRecords(int) }); ok {
 		memStore.SetMaxRecords(max)
 	}
 }
 
 func (r *Recorder) AddRecord(rec RoutingRecord) (string, error) {
+	kept, err := r.KeepRecord(rec)
+	return kept.ID, err
+}
+
+// KeepRecord adds a record as AddRecord does and returns it as it is kept,
+// under its ID and within the capture policy, so that who needs it next does
+// not have to read it back.
+func (r *Recorder) KeepRecord(rec RoutingRecord) (RoutingRecord, error) {
 	policy := r.policySnapshot()
 	if rec.Timestamp.IsZero() {
 		rec.Timestamp = time.Now().UTC()
@@ -274,7 +287,12 @@ func (r *Recorder) AddRecord(rec RoutingRecord) (string, error) {
 
 	ctx, cancel := r.replayOperationContext()
 	defer cancel()
-	return r.storage.Add(ctx, rec)
+	id, err := r.storage.Add(ctx, rec)
+	if err != nil {
+		return RoutingRecord{}, err
+	}
+	rec.ID = id
+	return rec, nil
 }
 
 // capPrompt is a prompt as a record keeps it under a limit of max bytes (none

@@ -1,10 +1,42 @@
 package responseapi
 
-import "time"
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// ResponseOrigin identifies the explicit Chat entrypoint or the compatibility
+// model through which the Router admitted a Responses request. The zero value
+// represents a record written before origins were stored.
+type ResponseOrigin struct {
+	Entrypoint string `json:"entrypoint,omitempty"`
+	Model      string `json:"model,omitempty"`
+	// Owner is a digest of the authenticated user that stored the response,
+	// empty when the request had none. Only that user reads an owned record.
+	Owner string `json:"owner,omitempty"`
+}
+
+// UnmarshalJSON distinguishes an absent legacy field from a damaged origin.
+func (o *ResponseOrigin) UnmarshalJSON(data []byte) error {
+	type wire ResponseOrigin
+	var decoded wire
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if (decoded.Entrypoint == "") == (decoded.Model == "") {
+		return errors.New("stored response origin must name one entrypoint or model")
+	}
+	*o = ResponseOrigin(decoded)
+	return nil
+}
 
 // StoredResponse represents a response stored in the backend.
 // This is the internal representation used by ResponseStore implementations.
 type StoredResponse struct {
+	// Origin is private to the Router and independent of Model and client metadata.
+	Origin ResponseOrigin `json:"router_origin,omitzero"`
+
 	// ID is the response ID (format: resp_xxxx)
 	ID string `json:"id"`
 
@@ -43,6 +75,13 @@ type StoredResponse struct {
 
 	// Instructions used
 	Instructions string `json:"instructions,omitempty"`
+
+	// RequestEcho is the JSON object of the request members the Responses
+	// object repeats, captured at ingress before routing mutation. The
+	// retrieval path overlays it on the response-object defaults so a stored
+	// response returns the settings echoed at creation. Private to the Router:
+	// it is never a client-visible member of the stored record itself.
+	RequestEcho json.RawMessage `json:"router_request_echo,omitempty"`
 
 	// Metadata from the request
 	Metadata map[string]string `json:"metadata,omitempty"`

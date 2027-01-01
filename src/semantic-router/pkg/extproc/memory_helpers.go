@@ -291,9 +291,9 @@ func extractTextFromContentParts(parts []responseapi.ContentPart) string {
 }
 
 // extractCurrentUserMessage extracts the current user message from the request context.
-// Supports both Response API and Chat Completions. When routing_input changed
-// the request, it is the routing text, so recalled memories and client
-// metadata are not stored as the user's words.
+// Supports both Response API and Chat Completions. When the routing text leaves
+// anything out, it is that text, so recalled memories, client metadata and what
+// an agent's harness wrote are not stored as the user's words.
 func extractCurrentUserMessage(ctx *RequestContext) string {
 	if ctx.RoutingInput.Changed() {
 		return ctx.UserContent
@@ -311,15 +311,27 @@ func extractCurrentUserMessage(ctx *RequestContext) string {
 }
 
 func semanticText(contents []llmprotocol.Content) string {
+	text, _ := semanticTextWithCoverage(contents)
+	return text
+}
+
+func semanticTextWithCoverage(contents []llmprotocol.Content) (string, bool) {
 	parts := make([]string, 0, len(contents))
+	incomplete := false
 	for _, content := range contents {
-		if content.Kind == llmprotocol.ContentText && content.Text != "" {
+		if content.Kind != llmprotocol.ContentText {
+			incomplete = true
+			continue
+		}
+		if content.Text != "" {
 			parts = append(parts, content.Text)
 		}
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " "), incomplete
 }
 
+// extractSemanticAssistantResponseText cleans reasoning tags from the prose
+// parts of the answer while tool calls keep their arguments verbatim.
 func extractSemanticAssistantResponseText(response *llmprotocol.Response) string {
-	return memory.StripThinkTags(semanticAssistantContent(response))
+	return response.AssistantText(memory.StripThinkTags)
 }

@@ -66,6 +66,7 @@ from ...plugins.base import (
 )
 from ...plugins.decisions import LONG_CONTEXT, DecisionModel, RequestPlan
 from ...registry import builtin, policy
+from ...scheduler import yielding
 from ...supervision.readiness import recorded_at
 from ...systemone import (
     GOLDEN_STATE,
@@ -80,16 +81,20 @@ from ...systemone import (
     score_confidence,
     valid_state,
 )
+from ..image_decode import MAX_IMAGE_BYTES, MAX_SOURCE_PIXELS
 from . import cache as mc
+from . import gguf, prompt
 from . import images as img
 from . import package as pkg
-from . import prompt
 from . import videos as vid
 
 __all__ = ["Decision3Family", "Decision3Model"]
 
 BATCH_SIZE = 8
 VISION_TOWER = "vision"
+# Approximate text passes pad their width to a multiple of this when the padded shape replays a graph or
+# may still capture one, so many lengths share one captured graph (docs/records/decision3-buckets.md).
+BUCKET_TOKENS = 32
 # Device time one forward that merges requests should take, so a full queue is
 # answered over several short forwards instead of one long one; the running cost per token sizes it.
 COALESCED_FORWARD_SECONDS = 0.3
@@ -220,10 +225,18 @@ class Decision3Family(ModelFamily):
         }
 
     def detect(self, package: PackageRef) -> bool:
-        return pkg.is_package(package.root)
+        return pkg.is_package(package.root) or gguf.detects(package)
+
+    def fetch(self, package: PackageRef) -> PackageRef:
+        if gguf.detects(package):
+            return gguf.fetch_weights(package, self.options)
+        return package
 
     def verify(self, package: PackageRef) -> VerifiedPackage:
-        details, manifest_sha256 = pkg.verify(package.root)
+        if gguf.detects(package):
+            details, manifest_sha256 = gguf.verify(package, self.options)
+        else:
+            details, manifest_sha256 = pkg.verify(package.root)
         licence = policy.check(details.manifest, self.options.accept_licences)
         known = builtin.lookup(package.repo_id) if package.repo_id else None
         if (
@@ -261,6 +274,17 @@ class Decision3Family(ModelFamily):
             **details.config["text_config"],
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
+        if gguf.detects(package.ref):
+            return ModelSpec(
+                name=package.model_name,
+                backbone=BackboneSpec(
+                    model_type="qwen3_5_text_gguf",
+                    config=text,
+                    weight_files=(package.ref.root / details.weights[0],),
+                ),
+                dtype=DtypePolicy(autocast=None, bf16_resident=False),
+                max_input_tokens=package.max_input_tokens,
+            )
         quantized = quantization.parse(details.config)
         backbone = BackboneSpec(
             model_type="qwen3_5_text",
@@ -300,9 +324,17 @@ class Decision3Family(ModelFamily):
                 ),
                 # docs/records/decision3-quantized.md: the fused int4 kernel and,
                 # in the FP8 d3-mini table, the fused element-wise kernels change
-                # few of a quantized package's answers; BF16 packages keep exact
-                # kernels.
-                approximate_kernels=quantized is not None,
+                # few of a quantized package's answers.
+                # docs/records/npu-fla-chunk-ascend910_93.md: on ascend910_93 the
+                # fla-npu chunk changed no decision of the BF16 d3-mini label-diff
+                # (600 leaves, 100% agreement per answer type), while the 950DT
+                # round flipped 4 of 60 requests (npu-fla-chunk-ascend950dt.md) and
+                # the BF16 packages have no 910B1 record, so the BF16 consent is
+                # scoped to that one SoC; quantized packages keep every accelerator.
+                approximate_kernels=True,
+                approximate_accelerators=(
+                    None if quantized is not None else frozenset({"npu:ascend910_93"})
+                ),
                 # docs/records/cpu-zentorch-d3.md: zentorch's FP32 linear changed
                 # no decision of the FP32 CPU answers. Its SDPA changed none either
                 # but added at most 2% over the linear, so the sdpa slot stays exact
@@ -323,7 +355,17 @@ class Decision3Family(ModelFamily):
     ) -> Decision3Model:
         """A ``Decision3Model``, or a ``StateOnceModel`` for a package whose layout is state-once."""
         decision = package.details["package"].decision_config
-        return self.load_as(package, spec, engine_model, model_class_of(decision))
+        strict = self.options.model_options.get("strict_image_batches", False)
+        if not isinstance(strict, bool):
+            raise PackageError("options.strict_image_batches must be a boolean")
+        if strict and (pkg.is_state_once(decision) or VISION_TOWER not in spec.towers):
+            raise PackageError(
+                "options.strict_image_batches requires a vision model with per-question states"
+            )
+        model = self.load_as(package, spec, engine_model, model_class_of(decision))
+        if strict:
+            model.strict_batches = _image_request
+        return model
 
     def load_as(
         self,
@@ -407,8 +449,8 @@ class Decision3Family(ModelFamily):
         if settings is not None:
             limits |= {
                 "image_max_pixels": settings.max_pixels,
-                "image_source_max_pixels": img.MAX_SOURCE_PIXELS,
-                "image_max_bytes": img.MAX_IMAGE_BYTES,
+                "image_source_max_pixels": MAX_SOURCE_PIXELS,
+                "image_max_bytes": MAX_IMAGE_BYTES,
             }
         modalities: tuple[str, ...] = ("text", "image") if settings else ("text",)
         if video_settings is not None:
@@ -461,9 +503,13 @@ class Decision3Family(ModelFamily):
             licence=package.licence,
             parameters=parameters,
             dtype=(
-                "fp32"
-                if held == "float32"
-                else f"bf16/{'fp32' if readout_dtype == 'float32' else 'bf16'}-readout"
+                f"{package.model_name.removeprefix('d3-nano-')}/fp32-readout"
+                if spec.backbone.model_type == "qwen3_5_text_gguf"
+                else (
+                    "fp32"
+                    if held == "float32"
+                    else f"bf16/{'fp32' if readout_dtype == 'float32' else 'bf16'}-readout"
+                )
             ),
             modalities=modalities,
         )
@@ -508,6 +554,12 @@ class Decision3Family(ModelFamily):
                 },
             )
         return requests
+
+
+def _image_request(items: list[Item]) -> bool:
+    """Per-question D3 assigns the same state media to every row of a request."""
+    media = items[0].media if items else None
+    return media is not None and bool(media.images) and not media.videos
 
 
 def box_padding(options: Mapping[str, Any]) -> img.BoxPadding | None:
@@ -738,6 +790,25 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
             return None
         return pkg.temperature_for(self.temperatures, questions)
 
+    def _cache_state_encoding(
+        self,
+        state: Any,
+        header: str,
+        images: int,
+        videos: int,
+        encoding: prompt.Encoding,
+    ) -> None:
+        plan_cache = getattr(getattr(self, "_plan_cache_tls", None), "cache", None)
+        if (
+            plan_cache is not None
+            and not header
+            and not images
+            and not videos
+            and isinstance(state, str)
+            and state
+        ):
+            plan_cache[("prefix_enc", id(self.prompts), state)] = encoding
+
     def _plan(
         self,
         state: Any,
@@ -756,17 +827,14 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         tokens = 0
         read, errors = self._read(questions)
         header = self._header(read, media)
+        head = prompt.state_block(state, images, videos, header)
         rendered = [
             (
                 question_id,
                 kind,
                 keys,
                 descriptions,
-                prompt.render(
-                    prompt.user_prompt(state, instructions, texts, self.codes, header),
-                    images,
-                    videos,
-                ),
+                prompt.question_block(instructions, texts, self.codes),
             )
             for question_id, kind, instructions, keys, texts, descriptions in read
         ]
@@ -774,28 +842,42 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         # A prompt holds one placeholder token for each image and video, where
         # its length counts their visual tokens.
         room = self.question_cap()[0] - visual + images + videos
-        encodings = self.prompts.read_batch([entry[-1] for entry in rendered], room)
-        for (question_id, kind, keys, descriptions, _), encoding in zip(
-            rendered, encodings, strict=True
-        ):
-            if encoding is None:
+        state_read = self.prompts.read_batch([head], room)[0] if rendered else None
+        if state_read is None:
+            for question_id, kind, _, _, _ in rendered:
                 errors[question_id] = question_error(kind, self.over_cap())
-                continue
-            ids = encoding.ids
-            if media:
-                ids = self._expand(ids, media)
-            tokens += len(ids)
-            items.append(
-                Item(
-                    question_id,
-                    kind,
-                    ids,
-                    keys,
-                    descriptions,
-                    media,
-                    temperature=temperature,
-                )
+        else:
+            self._cache_state_encoding(state, header, images, videos, state_read)
+            head_ids = (
+                self._expand(list(state_read.ids), media)
+                if media
+                else list(state_read.ids)
             )
+            remaining = room - len(state_read.ids)
+            encodings = (
+                self.prompts.read_batch([entry[-1] for entry in rendered], remaining)
+                if remaining > 0
+                else [None] * len(rendered)
+            )
+            for (question_id, kind, keys, descriptions, _), encoding in zip(
+                rendered, encodings, strict=True
+            ):
+                if encoding is None:
+                    errors[question_id] = question_error(kind, self.over_cap())
+                    continue
+                ids = head_ids + list(encoding.ids)
+                tokens += len(ids)
+                items.append(
+                    Item(
+                        question_id,
+                        kind,
+                        ids,
+                        keys,
+                        descriptions,
+                        media,
+                        temperature=temperature,
+                    )
+                )
         return RequestPlan(
             question_ids=list(questions),
             items=items,
@@ -1062,10 +1144,11 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         """A batch that merges requests: rows of several requests, text rows and media rows in a pass each.
 
         The planner gives each lane its own batches, so a batch normally holds one. Text rows run packed where
-        the engine packs rows, else as one left-padded pass, as a request's text rows do. Media rows run in one
-        pass whatever their requests, the images of every request through the tower in one call and each
-        request's features copied into its rows (the exact path runs one copy per row, which rounds
-        differently). Each pass's time per token sizes its lane's later batches.
+        the engine packs rows, else as one left-padded pass, its width rounded up to ``BUCKET_TOKENS`` when that
+        shape replays a graph or may still capture one. Media rows run in one pass whatever their requests, the
+        images of every request through the tower in one call and each request's features copied into its rows
+        (the exact path runs one copy per row, which rounds differently). Each pass's time per token sizes its
+        lane's later batches.
         """
         out: list[list[float] | None] = [None] * len(items)
         for lane, run in (("text", self._text_pass), ("media", self._mixed_pass)):
@@ -1073,10 +1156,13 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
             if not indices:
                 continue
             rows = [items[i] for i in indices]
+            paused = yielding.paused()
             started = time.perf_counter()
             for index, value in zip(indices, run(rows), strict=True):
                 out[index] = value
-            sample = (time.perf_counter() - started) / sum(len(i.ids) for i in rows)
+            # A pass that paused (``scheduler.yielding``) counts its own time.
+            seconds = time.perf_counter() - started - (yielding.paused() - paused)
+            sample = seconds / sum(len(i.ids) for i in rows)
             self._token_seconds[lane] += COST_SMOOTHING * (
                 sample - self._token_seconds[lane]
             )
@@ -1084,7 +1170,7 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
 
     def _text_pass(self, items: list[Item]) -> list[list[float] | None]:
         if not self._packs(items):
-            return self._pass(items)
+            return self._pass(items, BUCKET_TOKENS)
         ids, last = self._packed(items)
         return self._readout(items, ids, torch.ones_like(ids), last, None, packed=True)
 
@@ -1101,11 +1187,20 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         ends = torch.tensor(list(itertools.accumulate(len(item.ids) for item in items)))
         return ids, ends - 1
 
+    def _gate(self, items: list[Item]) -> AdapterGate | None:
+        """The gated adapters a text pass of ``items`` runs."""
+        return None
+
     def _padded(
-        self, items: list[Item]
+        self, items: list[Item], bucket: int = 1
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         width = max(len(item.ids) for item in items)
         rows = len(items)
+        bucketed = -(-width // bucket) * bucket
+        if bucketed != width and self.engine_model.replays_shape(
+            rows, bucketed, True, self._gate(items)
+        ):
+            width = bucketed
         ids = torch.full((rows, width), self.pad_id, dtype=torch.long)
         mask = torch.zeros((rows, width), dtype=torch.long)
         for row, item in enumerate(items):
@@ -1115,8 +1210,8 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
             mask[row, width - len(item.ids) :] = 1
         return ids, mask, torch.full((rows,), width - 1, dtype=torch.long)
 
-    def _pass(self, items: list[Item]) -> list[list[float] | None]:
-        ids, mask, last = self._padded(items)
+    def _pass(self, items: list[Item], bucket: int = 1) -> list[list[float] | None]:
+        ids, mask, last = self._padded(items, bucket)
         rows = len(items)
         shared = items[0].media
         images = None

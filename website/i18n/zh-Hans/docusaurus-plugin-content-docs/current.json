@@ -3,12 +3,8 @@
     "message": "最新版（main）",
     "description": "The label for version next"
   },
-  "sidebar.tutorialSidebar.category.Overview": {
-    "message": "概述",
-    "description": "The label for category Overview in sidebar tutorialSidebar"
-  },
   "sidebar.tutorialSidebar.category.Getting Started": {
-    "message": "快速开始",
+    "message": "入门指南",
     "description": "The label for category Getting Started in sidebar tutorialSidebar"
   },
   "sidebar.tutorialSidebar.category.Plan a Deployment": {
@@ -314,5 +310,21 @@
   "sidebar.tutorialSidebar.category.Cookbook": {
     "message": "实践指南",
     "description": "The label for category Cookbook in sidebar tutorialSidebar"
+  },
+  "sidebar.tutorialSidebar.category.Concepts": {
+    "message": "概念",
+    "description": "The label for category Concepts in sidebar tutorialSidebar"
+  },
+  "sidebar.tutorialSidebar.category.Agent Harnesses": {
+    "message": "Agent Harness",
+    "description": "The label for category Agent Harnesses in sidebar tutorialSidebar"
+  },
+  "sidebar.tutorialSidebar.category.Release Notes": {
+    "message": "发布说明",
+    "description": "The label for category Release Notes in sidebar tutorialSidebar"
+  },
+  "sidebar.tutorialSidebar.doc.Quickstart: Engine mode": {
+    "message": "快速开始：Engine 模式",
+    "description": "The label for doc Quickstart: Engine mode in sidebar tutorialSidebar"
   }
 }

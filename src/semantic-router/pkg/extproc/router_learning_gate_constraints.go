@@ -28,12 +28,14 @@ func (r *OpenAIRouter) progressCandidateReason(ctx *RequestContext, selCtx *sele
 		if err != nil {
 			return "capability"
 		}
-		projected, err := r.projectRequestForBackend(*ctx.SemanticRequest, ref.Model, format)
+		projected, err := r.projectRequestForBackend(ctx, *ctx.SemanticRequest, ref.Model, format)
 		if err != nil || !r.modelCanServeCapabilities(ref.Model, llmprotocol.RequiredCapabilities(projected)) {
 			return "capability"
 		}
 	}
-	if decision := ctx.VSRSelectedDecision; decision != nil {
+	// A held turn does not run its decision's algorithm, so the algorithm's
+	// filters do not take the loop's model from it either.
+	if decision := ctx.VSRSelectedDecision; decision != nil && ctx.toolTurnHold == nil {
 		method := r.getSelectionMethod(decision.Algorithm)
 		if method == selection.MethodMultiFactor {
 			selector, ok := r.selectorForDecisionMethod(method, decision.Algorithm, ctx).(*selection.MultiFactorSelector)
@@ -56,14 +58,18 @@ func (r *OpenAIRouter) modelCanServeCapabilities(model string, required llmproto
 	return r.providerCapabilityMismatch(model, format, required) == nil
 }
 
+// progressHardLock names what binds the request to the model its session
+// holds: opaque provider state, or a tool loop whose model is among the
+// candidates. A loop whose model is not is let go of it
+// (validateProtectedCandidateOwnership) and bound to none.
 func progressHardLock(selCtx *selection.SelectionContext) string {
-	if session := agenticSessionFromContext(selCtx); session != nil {
-		if session.ActiveToolLoop {
-			return "active_tool_loop"
-		}
-		if session.HasNonPortableContext {
-			return "non_portable_context"
-		}
+	session := agenticSessionFromContext(selCtx)
+	switch {
+	case session == nil:
+	case session.ActiveToolLoop && (session.HasNonPortableContext || selectionContextContainsModel(selCtx, currentLearningModel(selCtx))):
+		return "active_tool_loop"
+	case session.HasNonPortableContext:
+		return "non_portable_context"
 	}
 	return ""
 }

@@ -1,6 +1,12 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
 
 var validConversationFeatureTypes = map[string]bool{
 	"count":  true,
@@ -8,16 +14,24 @@ var validConversationFeatureTypes = map[string]bool{
 }
 
 var validConversationSourceTypes = map[string]bool{
-	"message":              true,
-	"tool_definition":      true,
-	"tool_choice_required": true,
-	"tool_choice_none":     true,
-	"assistant_tool_call":  true,
-	"assistant_tool_cycle": true,
-	"active_tool_loop":     true,
-	"flow_tool_state":      true,
-	"failed_tool_result":   true,
-	"invalid_tool_call":    true,
+	"message":                true,
+	"tool_definition":        true,
+	"tool_choice_required":   true,
+	"tool_choice_none":       true,
+	"assistant_tool_call":    true,
+	"assistant_tool_cycle":   true,
+	"active_tool_loop":       true,
+	"flow_tool_state":        true,
+	"turn_index":             true,
+	"session_history_tokens": true,
+	"failed_tool_result":     true,
+	"invalid_tool_call":      true,
+	"failed_test_result":     true,
+	"interrupted_turn":       true,
+	"last_tool_call":         true,
+	"repeated_instruction":   true,
+	"turn_image":             true,
+	"session_idle_seconds":   true,
 }
 
 var validConversationSourceRoles = map[string]bool{
@@ -51,7 +65,11 @@ func ValidateConversationRuleContract(rule ConversationRule) error {
 		return fmt.Errorf("unsupported feature.type %q; valid types: count, exists", rule.Feature.Type)
 	}
 	if !validConversationSourceTypes[rule.Feature.Source.Type] {
-		return fmt.Errorf("unsupported feature.source.type %q; valid types: message, tool_definition, tool_choice_required, tool_choice_none, assistant_tool_call, assistant_tool_cycle, active_tool_loop, flow_tool_state, failed_tool_result, invalid_tool_call", rule.Feature.Source.Type)
+		return fmt.Errorf("unsupported feature.source.type %q; valid types: %s", rule.Feature.Source.Type,
+			strings.Join(slices.Sorted(maps.Keys(validConversationSourceTypes)), ", "))
+	}
+	if err := validateLastToolCallSource(rule.Feature.Source); err != nil {
+		return err
 	}
 	if rule.Feature.Source.Role != "" {
 		if rule.Feature.Source.Type != "message" {
@@ -79,6 +97,30 @@ func validateConversationPredicate(rule ConversationRule) error {
 	}
 	if rule.Feature.Type == "exists" {
 		return fmt.Errorf("feature.type \"exists\" does not accept a predicate")
+	}
+	return nil
+}
+
+func validateLastToolCallSource(source ConversationSource) error {
+	if source.Type != "last_tool_call" {
+		if len(source.Tools) > 0 || len(source.Calls) > 0 || source.Match != "" {
+			return fmt.Errorf("source.tools, source.calls and source.match are only valid when source.type is \"last_tool_call\", got source.type %q", source.Type)
+		}
+		return nil
+	}
+	if len(source.Tools) > 0 && len(source.Calls) > 0 {
+		return fmt.Errorf("source.tools and source.calls cannot both be set; list the names in a calls entry")
+	}
+	if source.Match != "" && source.Match != "match" && source.Match != "no_match" {
+		return fmt.Errorf("unsupported source.match %q; valid values: match, no_match", source.Match)
+	}
+	for i, call := range source.Calls {
+		if call.Argument != "" && call.Pattern == "" {
+			return fmt.Errorf("source.calls[%d].argument needs a pattern", i)
+		}
+		if _, err := regexp.Compile(call.Pattern); err != nil {
+			return fmt.Errorf("source.calls[%d].pattern: %w", i, err)
+		}
 	}
 	return nil
 }

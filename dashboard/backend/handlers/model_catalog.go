@@ -29,7 +29,9 @@ func NewPackagedModelCatalogSource(pythonPath string) ModelCatalogSource {
 }
 
 func (source *packagedModelCatalogSource) Load(ctx context.Context) ([]byte, error) {
-	return source.cli.run(ctx, modelCatalogTimeout, nil, "cli.model_catalog_export")
+	return withPackagedDataFallback(packagedModelCatalogFile, func() ([]byte, error) {
+		return source.cli.run(ctx, modelCatalogTimeout, nil, "cli.model_catalog_export")
+	})
 }
 
 // ModelCatalogHandler exposes read-only built-in catalog metadata. All

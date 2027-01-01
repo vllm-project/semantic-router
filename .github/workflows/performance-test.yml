@@ -38,15 +38,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.25"
-
-      - name: Cache Go dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-perf-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-perf-go-
+          cache-dependency-path: '**/go.sum'
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -54,7 +46,21 @@ jobs:
           python-version: "3.12"
 
       - name: Cache pinned runtime models
+        if: github.event_name != 'schedule'
         uses: actions/cache@v4
+        with:
+          path: .cache/model-runtime
+          key: ${{ runner.os }}-perf-runtime-models-${{ hashFiles('src/semantic-router/pkg/config/registry.go', 'src/semantic-router/pkg/config/canonical_defaults.go', 'src/model-runtime/vllm_srun/registry/**') }}
+          restore-keys: |
+            ${{ runner.os }}-perf-runtime-models-
+        continue-on-error: true
+
+      # A scheduled Nightly run never found its own cache (#9955), so it only
+      # restores one and never uploads the multi-GB archive. The base and
+      # current measurements still share the models this job downloads.
+      - name: Restore pinned runtime models
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v4
         with:
           path: .cache/model-runtime
           key: ${{ runner.os }}-perf-runtime-models-${{ hashFiles('src/semantic-router/pkg/config/registry.go', 'src/semantic-router/pkg/config/canonical_defaults.go', 'src/model-runtime/vllm_srun/registry/**') }}
@@ -73,12 +79,38 @@ jobs:
           PERF_BASE_REF: ${{ inputs.base-ref || 'HEAD^' }}
         run: make perf-model-baseline PERF_BASE_REF="$PERF_BASE_REF"
 
+      - name: Upload base benchmark progress
+        if: always() && !cancelled()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: performance-base-progress-${{ github.run_number }}
+          path: reports/model-baseline-progress/
+          retention-days: 30
+          if-no-files-found: warn
+
       - name: Run component benchmarks
         id: bench
+        env:
+          PERF_PROGRESS_DIR: ${{ github.workspace }}/reports/current-progress
         run: |
           set -o pipefail
           mkdir -p reports
           make perf-bench-quick 2>&1 | tee reports/bench-output.txt
+
+      # Component progress leaves the runner as soon as its suite finishes, so a
+      # runner drop during the longer Looper suite still keeps those checkpoints.
+      - name: Upload current benchmark progress
+        if: always() && !cancelled()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: performance-current-progress-${{ github.run_number }}
+          path: reports/current-progress/
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Run Looper benchmarks
         id: looper

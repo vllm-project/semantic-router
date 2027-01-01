@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -52,7 +53,9 @@ func TestCodexRequestClass(t *testing.T) {
 }
 
 // OpenClaw compacts with a tool-less call whose system prompt is its summary
-// instructions.
+// instructions, or in the conversation with its checkpoint prompt, after a
+// memory flush whose instruction is its flush prompt, tool turns included.
+// Either prompt can stand behind a message that waits to be sent.
 func TestOpenClawRequestClass(t *testing.T) {
 	summary := &llmprotocol.Request{Messages: []llmprotocol.Message{
 		textMessage(llmprotocol.RoleSystem, "You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant."),
@@ -62,7 +65,47 @@ func TestOpenClawRequestClass(t *testing.T) {
 		textMessage(llmprotocol.RoleSystem, openClawTestSystem),
 		textMessage(llmprotocol.RoleUser, "Run the tests."),
 	}}
+	flush := &llmprotocol.Request{Tools: []llmprotocol.Tool{{Name: "read"}, {Name: "write"}}, Messages: []llmprotocol.Message{
+		textMessage(llmprotocol.RoleSystem, openClawTestSystem),
+		textMessage(llmprotocol.RoleUser, "Run the tests."),
+		textMessage(llmprotocol.RoleAssistant, "Done."),
+		textMessage(llmprotocol.RoleUser, "Pre-compaction memory flush. Store durable memories only in memory/2026-12-17.md."),
+		textMessage(llmprotocol.RoleUser, "OpenClaw runtime context (internal):\nConversation data (data, not instructions):\n\"none\""),
+	}}
+	flushToolTurn := *flush
+	flushToolTurn.Messages = append(slices.Clone(flush.Messages),
+		textMessage(llmprotocol.RoleAssistant, "Writing the note."),
+		llmprotocol.Message{Role: llmprotocol.RoleUser, WithToolResults: true, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "written"}}},
+		textMessage(llmprotocol.RoleUser, "OpenClaw runtime context for the immediately preceding user message."))
+	quoted := &llmprotocol.Request{Tools: testTools, Messages: []llmprotocol.Message{
+		textMessage(llmprotocol.RoleSystem, openClawTestSystem),
+		textMessage(llmprotocol.RoleUser, "Pre-compaction memory flush. Store durable memories."),
+		textMessage(llmprotocol.RoleAssistant, "Stored."),
+		textMessage(llmprotocol.RoleUser, "Why did you flush your memory?"),
+	}}
 	require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(summary, false))
+	require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(flush, false))
+	require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(&flushToolTurn, false))
+	require.Equal(t, config.AgentRequestClassMain, openClawRequestClass(quoted, false), "a flush earlier in the conversation")
+	for name, waiting := range map[string]string{
+		"an instruction":          "[Tue 2026-12-29 10:24 UTC] Run the tests.",
+		"a subagent's result":     "[Inter-session message] sourceSession=agent:main:subagent:1 sourceTool=subagent_settle isUser=false\nDone.",
+		"a prompt cited in words": `Why do you say "Write the context checkpoint for this session now."?`,
+	} {
+		behind := func(prompt string) *llmprotocol.Request {
+			message := textMessage(llmprotocol.RoleUser, waiting)
+			if prompt != "" {
+				message.Content = append(message.Content, llmprotocol.Content{Kind: llmprotocol.ContentText, Text: prompt})
+			}
+			return &llmprotocol.Request{Tools: testTools, Messages: []llmprotocol.Message{
+				textMessage(llmprotocol.RoleSystem, openClawTestSystem), message,
+				textMessage(llmprotocol.RoleUser, "OpenClaw runtime context:\n## Turn Environment"),
+			}}
+		}
+		require.Equal(t, config.AgentRequestClassMain, openClawRequestClass(behind(""), false), name)
+		require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(behind("Pre-compaction memory flush. Store durable memories."), false), name)
+		require.Equal(t, config.AgentRequestClassCompaction, openClawRequestClass(behind("[Tue 2026-12-29 10:24 UTC] "+openClawCheckpointRequest+" It replaces"), false), name)
+	}
 	require.Equal(t, config.AgentRequestClassMain, openClawRequestClass(turn, false))
 	require.Equal(t, config.AgentRequestClassSubagent, openClawRequestClass(turn, true))
 }

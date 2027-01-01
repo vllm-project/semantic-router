@@ -28,6 +28,8 @@ type CanonicalGlobal struct {
 
 // CanonicalRouterGlobal captures router-engine control knobs.
 type CanonicalRouterGlobal struct {
+	// EntrypointsOnly restricts model-addressed requests and discovery to explicitly declared entrypoints.
+	EntrypointsOnly   bool                     `yaml:"entrypoints_only,omitempty"`
 	Enabled           *bool                    `yaml:"enabled,omitempty"`
 	ConfigSource      ConfigSource             `yaml:"config_source,omitempty"`
 	Strategy          RoutingStrategy          `yaml:"strategy,omitempty"`
@@ -46,6 +48,17 @@ type CanonicalRouterGlobal struct {
 	// back on same-format dispatch. Every member not listed keeps failing
 	// closed, and captured members never influence routing decisions.
 	AllowRequestExtensionFields []string `yaml:"allow_request_extension_fields,omitempty"`
+	// HostedToolExecutors are the models, in order of preference, that answer
+	// a request made for a hosted tool, such as Claude Code's web search,
+	// when no candidate of its decision runs the tool. A recipe's or a
+	// decision's list replaces it, and an empty one leaves such a request to
+	// the Router's answer that the search is unavailable.
+	HostedToolExecutors []string `yaml:"hosted_tool_executors,omitempty"`
+	// MaxToolsPerRequest is the most tools a request may declare; one that
+	// declares more is refused before routing. Unset, it is
+	// DefaultMaxToolsPerRequest; at most llmprotocol.MaxRequestTools. A
+	// model whose backends accept fewer sets providers.models[].max_tools.
+	MaxToolsPerRequest int `yaml:"max_tools_per_request,omitempty" jsonschema:"minimum=0,maximum=4096"`
 	// RoutingInput chooses the user text that routing reads.
 	RoutingInput RoutingInputConfig `yaml:"routing_input,omitempty"`
 	// Headers governs the optional response headers, such as who may turn on
@@ -92,6 +105,9 @@ type CanonicalStoreGlobal struct {
 	// VectorStore: most deployments won't enable sticky selection at all.
 	ToolSessions  *ToolSessionStoreConfig  `yaml:"tool_sessions,omitempty"`
 	GuardVerdicts *GuardVerdictStoreConfig `yaml:"guard_verdicts,omitempty"`
+	// Redis is the connection the Redis-backed stores share when they name
+	// no address of their own (RedisConnectionConfig).
+	Redis *RedisConnectionConfig `yaml:"redis,omitempty"`
 }
 
 // CanonicalIntegrationGlobal groups external helper services used by the router.
@@ -236,6 +252,7 @@ func applyCanonicalRouterGlobal(cfg *RouterConfig, router CanonicalRouterGlobal)
 	cfg.Strategy = router.Strategy
 
 	cfg.ListBackendModels = router.ListBackendModels
+	cfg.EntrypointsOnly = router.EntrypointsOnly
 	cfg.RouterEnabled = router.Enabled
 	cfg.ClearRouteCache = router.ClearRouteCache
 	cfg.StreamedBodyMode = router.StreamedBody.Enabled
@@ -247,6 +264,8 @@ func applyCanonicalRouterGlobal(cfg *RouterConfig, router CanonicalRouterGlobal)
 	cfg.Fallback = router.Fallback.Clone()
 	cfg.AllowLossyTranslation = router.AllowLossyTranslation
 	cfg.AllowRequestExtensionFields = router.AllowRequestExtensionFields
+	cfg.HostedToolExecutors = router.HostedToolExecutors
+	cfg.MaxToolsPerRequest = router.MaxToolsPerRequest
 	cfg.RoutingInput = router.RoutingInput
 	cfg.Headers = router.Headers
 	cfg.ContextWindow = router.ContextWindow
@@ -272,6 +291,7 @@ func applyCanonicalStoreGlobal(cfg *RouterConfig, stores CanonicalStoreGlobal) {
 	cfg.VectorStore = stores.VectorStore
 	cfg.ToolSessions = stores.ToolSessions
 	cfg.GuardVerdicts = stores.GuardVerdicts
+	cfg.SharedRedis = stores.Redis
 }
 
 func applyCanonicalIntegrationGlobal(cfg *RouterConfig, integrations CanonicalIntegrationGlobal) {

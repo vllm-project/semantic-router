@@ -1,5 +1,7 @@
 """Exercise the parser, Envoy renderer, and local container wiring together."""
 
+import re
+
 import pytest
 import yaml
 from cli import container_start
@@ -253,6 +255,49 @@ def test_delegated_credential_header_must_be_a_plain_name(tmp_path):
     config = parse_user_config(str(path))
     with pytest.raises(ValueError, match="plain header name"):
         generate_envoy_config_from_user_config(config, str(tmp_path / "envoy.yaml"))
+
+
+@pytest.mark.parametrize(
+    ("authz", "setting"),
+    [
+        (
+            {"delegated_credential": {"header": "x-vsr-listener"}},
+            "delegated_credential.header",
+        ),
+        (
+            {"delegated_credential": {"enabled": True, "header": " X-VSR-Listener "}},
+            "delegated_credential.header",
+        ),
+        (
+            {"identity": {"user_id_header": "X-Vsr-Listener"}},
+            "identity.user_id_header",
+        ),
+        (
+            {"identity": {"user_groups_header": "x-vsr-listener"}},
+            "identity.user_groups_header",
+        ),
+    ],
+)
+def test_no_configured_header_takes_the_listener_header(tmp_path, authz, setting):
+    """Refuse to render a listener that would remove its own name.
+
+    The filter that removes a client's copy of the delegated credential runs
+    after the one that names the listener in x-vsr-listener, so a credential
+    under that name would reach the Router with no listener, and the Router
+    would apply no listener's apis.
+    """
+    path = _write_config(tmp_path, ["model-a"])
+    document = yaml.safe_load(path.read_text())
+    document["global"] = {"services": {"authz": authz}}
+    path.write_text(yaml.safe_dump(document))
+    config = parse_user_config(str(path))
+    output = tmp_path / "envoy.yaml"
+    with pytest.raises(
+        ValueError,
+        match=rf"global\.services\.authz\.{re.escape(setting)} 'x-vsr-listener' is reserved",
+    ):
+        generate_envoy_config_from_user_config(config, str(output))
+    assert not output.exists()
 
 
 IDENTITY_HEADERS = [

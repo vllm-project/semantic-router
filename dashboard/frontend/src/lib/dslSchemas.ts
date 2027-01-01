@@ -56,6 +56,36 @@ function getCuratedSignalFieldSchema(signalType: string): FieldSchema[] {
           description: 'Also match earlier user messages, not just the latest one',
         },
         {
+          key: 'input',
+          label: 'Input',
+          type: 'object',
+          description: 'What the rule reads besides the current user message.',
+          fields: [
+            {
+              key: 'tool_results',
+              label: 'Tool Results',
+              type: 'boolean',
+              description:
+                'Also match each textual tool result in the request on its own. Literal or regex keywords only.',
+            },
+            {
+              key: 'request',
+              label: 'Request',
+              type: 'boolean',
+              description:
+                'Off leaves the current user message out, so the rule reads only the tool results or the earlier user messages it names.',
+            },
+          ],
+        },
+        {
+          key: 'on_unscanned',
+          label: 'On Unscanned',
+          type: 'select',
+          options: ['best_effort', 'match', 'no_match'],
+          description:
+            'What a rule that reads tool results reports when one of them is not text and no keyword was found: decide on the text read (best_effort), match, or no match.',
+        },
+        {
           key: 'count',
           label: 'Count',
           type: 'object',
@@ -186,6 +216,12 @@ function getCuratedSignalFieldSchema(signalType: string): FieldSchema[] {
                     'flow_tool_state',
                     'failed_tool_result',
                     'invalid_tool_call',
+                    'failed_test_result',
+                    'interrupted_turn',
+                    'last_tool_call',
+                    'repeated_instruction',
+                    'turn_image',
+                    'session_idle_seconds',
                   ],
                   required: true,
                 },
@@ -198,6 +234,51 @@ function getCuratedSignalFieldSchema(signalType: string): FieldSchema[] {
                   // validator_conversation.go:25 and used by config/config.yaml:497.
                   options: ['', 'system', 'developer', 'user', 'assistant', 'tool', 'non_user'],
                   description: 'Only used when the source type is message.',
+                },
+                {
+                  key: 'tools',
+                  label: 'Tool Names',
+                  type: 'string[]',
+                  placeholder: 'Read',
+                  description:
+                    'Only used by last_tool_call: count the latest assistant turn calls with these names.',
+                },
+                {
+                  key: 'calls',
+                  label: 'Tool Calls',
+                  type: 'object[]',
+                  description:
+                    'Only used by last_tool_call, instead of tools: a call matches an entry when its name is listed and its argument matches the pattern.',
+                  addLabel: 'Add call',
+                  emptyLabel: 'No calls configured.',
+                  itemLabel: 'Call',
+                  itemLabelKey: 'argument',
+                  fields: [
+                    { key: 'tools', label: 'Tool Names', type: 'string[]', placeholder: 'Bash' },
+                    {
+                      key: 'argument',
+                      label: 'Argument',
+                      type: 'string',
+                      placeholder: 'command',
+                      description:
+                        'A string field of the call arguments; empty reads the raw arguments.',
+                    },
+                    {
+                      key: 'pattern',
+                      label: 'Pattern',
+                      type: 'string',
+                      placeholder: '^\\s*(ls|cat)\\b',
+                      description: 'An RE2 regular expression, required with an argument.',
+                    },
+                  ],
+                },
+                {
+                  key: 'match',
+                  label: 'Match',
+                  type: 'select',
+                  options: ['', 'match', 'no_match'],
+                  description:
+                    'Only used by last_tool_call: no_match counts the latest calls that match no entry.',
                 },
               ],
             },

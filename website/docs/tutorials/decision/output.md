@@ -1,3 +1,8 @@
+---
+title: Output
+description: A decision's output attribute declares the media its answers carry. A decision without one answers in text.
+---
+
 # Output
 
 ## Overview

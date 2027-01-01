@@ -8,30 +8,36 @@ RECIPE_CONFORMANCE_SHARDS ?=
 RECIPE_CONFORMANCE_RECIPE ?=
 VLLM_SR_PORT_OFFSET ?= 0
 RECIPE_CONFORMANCE_ROUTER_URL ?= http://127.0.0.1:$(shell expr 8080 + $(VLLM_SR_PORT_OFFSET))
-RECIPE_CONFORMANCE_RECIPES_ROOT ?= $(CURDIR)/config/recipes
+# The routing recipes' bundles (make recipes-bundles composes them).
+RECIPE_CONFORMANCE_RECIPES_ROOT ?= $(CURDIR)/.agent-harness/recipes/bundles
 RECIPE_CONFORMANCE_RECIPES ?=
 RECIPE_CONFORMANCE_PROBE_SHARD ?=
 
 ##@ Recipe Conformance
 
-recipe-conformance-assets: vllm-sr-install-cli ## Validate maintained assets and source CLI recipe composition
+recipe-conformance-assets: vllm-sr-install-cli recipes-bundles ## Validate maintained assets and source CLI recipe composition
 	@$(LOG_TARGET)
 	@$(RECIPE_CONFORMANCE_PYTHON) -m unittest \
 		tools/calibration/recipe/router_calibration_fixture_test.py \
 		tools/calibration/recipe/router_calibration_support_test.py \
 		tools/calibration/recipe/router_calibration_signal_values_test.py \
 		tools/calibration/recipe/recipe_conformance_test.py \
-		tools/calibration/recipe/recipe_conformance_built_in_test.py
+		tools/calibration/recipe/recipe_conformance_recipes_test.py
 	@$(RECIPE_CONFORMANCE_PYTHON) tools/calibration/recipe/recipe_conformance.py \
 		--output-dir "$(RECIPE_CONFORMANCE_REPORT_DIR)" \
 		static-all
+
+recipes-connect-matrix: ## Check every routing recipe x style x harness with connect's Router configuration check
+	@$(LOG_TARGET)
+	@$(RECIPE_CONFORMANCE_PYTHON) recipes/tools/connect_matrix.py --verbose
+
 recipe-conformance-static: recipe-conformance-assets ## Validate assets and Router composition tests
 	@cd src/semantic-router && go test \
 		./pkg/config/... \
 		./pkg/dsl/... \
 		./pkg/decision/...
 
-recipe-conformance-plan: ## Emit one live-CPU job per recipe (set RECIPE_CONFORMANCE_SHARDS to group)
+recipe-conformance-plan: recipes-bundles ## Emit one live-CPU job per recipe (set RECIPE_CONFORMANCE_SHARDS to group)
 	@$(LOG_TARGET)
 	@$(RECIPE_CONFORMANCE_PYTHON) tools/calibration/recipe/recipe_conformance.py \
 		plan-all $(if $(strip $(RECIPE_CONFORMANCE_SHARDS)),--shards "$(RECIPE_CONFORMANCE_SHARDS)",)
@@ -71,7 +77,7 @@ recipe-conformance-live-cpu: ## Build once and run live CPU probes (set RECIPE_C
 		REPORT_ROOT="$(RECIPE_CONFORMANCE_REPORT_DIR)" \
 		bash e2e/testing/run_recipe_conformance.sh
 
-recipe-conformance-live-cpu-all: ## Build once and run every CPU-compatible live source
+recipe-conformance-live-cpu-all: ## Build once and run every CPU-compatible routing recipe (make recipes-bundles first)
 	@$(MAKE) vllm-sr-router-build vllm-sr-envoy-build
 	@set -e; sources="$$(mktemp)"; trap 'rm -f "$$sources"' EXIT; \
 	$(RECIPE_CONFORMANCE_PYTHON) tools/calibration/recipe/recipe_conformance.py sources --format pipe > "$$sources"; \

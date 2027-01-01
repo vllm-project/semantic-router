@@ -108,6 +108,37 @@ def test_npu_run_to_run_drift_beyond_tolerance_fails():
     assert result.detail is not None and "not deterministic" in result.detail
 
 
+@pytest.mark.parametrize(
+    ("second", "says"),
+    [
+        (
+            {"p": {"a": 0.25, "b": 1.0}, "q": [1.0, 2.0]},
+            "2 of 4 values moved, the most at p.b, 0.75 then 1.0",
+        ),
+        (
+            {"p": {"a": 0.25, "b": 0.75}, "q": [1.0, float("nan")]},
+            "2 of 4 values moved, the most at q.1, 2.0 then nan",
+        ),
+        ({"p": {"a": 0.25}}, "the two runs answer with different fields"),
+        (
+            {"p": {"a": 0.25, "b": 0.75}, "q": []},
+            "the two runs answer with different fields",
+        ),
+    ],
+)
+def test_two_runs_that_differ_say_where_and_on_which_cpu(second, says):
+    runs = iter([{"p": {"a": 0.125, "b": 0.75}, "q": [1.0, 2.0]}, second])
+    golden = {"surface": "decisions", "body": {}}
+    keys = ("cpu:x86_64:avx2:bf16_emulated:amd", "cpu:x86_64:avx2:bf16_emulated")
+    result = golden_check(
+        lambda surface, body: next(runs), decisions, [golden], "cpu", keys
+    )
+    assert result.status == "failed"
+    assert result.detail == (
+        f"golden answers are not deterministic ({keys[0]}): {says}"
+    )
+
+
 def test_npu_run_to_run_shape_change_fails():
     runs = iter(
         [
@@ -467,6 +498,19 @@ def test_autotune_cache_comes_from_the_flag_or_the_environment(monkeypatch):
         ["serve", "/models/kai", "--autotune-cache", "/cache/flag"]
     )
     assert config_from_args(parsed).autotune_cache == "/cache/flag"
+
+
+def test_digest_cache_comes_from_the_flag_or_the_environment(monkeypatch):
+    monkeypatch.delenv("VLLM_SRUN_DIGEST_CACHE", raising=False)
+    parsed = build_parser().parse_args(["serve", "/models/kai"])
+    assert config_from_args(parsed).digest_cache is None
+    monkeypatch.setenv("VLLM_SRUN_DIGEST_CACHE", "/digests/from-env")
+    parsed = build_parser().parse_args(["serve", "/models/kai"])
+    assert config_from_args(parsed).digest_cache == "/digests/from-env"
+    parsed = build_parser().parse_args(
+        ["serve", "/models/kai", "--digest-cache", "/digests/flag"]
+    )
+    assert config_from_args(parsed).digest_cache == "/digests/flag"
 
 
 def test_surface_goldens_compare_flattened_values():

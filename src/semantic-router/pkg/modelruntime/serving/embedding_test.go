@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/binding"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 )
 
 // embedServices serves embedding cards. A vector is [len(input), dimension,
@@ -355,5 +357,105 @@ func TestRemoteEmbeddingBatchesAndCaches(t *testing.T) {
 	defer mu.Unlock()
 	if len(requests) != 2 || len(requests[1]) != 2 || provider.Dimension() != 3 {
 		t.Fatalf("endpoint requests %v (warmup, then one batch of distinct texts)", requests)
+	}
+}
+
+func TestRemoteEmbeddingPoolsByRequestPolicy(t *testing.T) {
+	limited := config.ModelDeployment{Limits: &config.DeploymentLimits{MaxRequestBytes: 200}}
+	firstHeader := config.ModelDeployment{ForwardRequestHeaders: []string{"X-Example-One"}}
+	secondHeader := config.ModelDeployment{ForwardRequestHeaders: []string{"X-Example-Two"}}
+	for _, tc := range []struct {
+		name          string
+		first, second config.ModelDeployment
+		shared        bool
+	}{
+		{name: "request_limit", first: limited},
+		{name: "forward_headers", first: firstHeader, second: secondHeader},
+		{name: "forward_headers_reverse_order", first: secondHeader, second: firstHeader},
+		{name: "identical", first: firstHeader, second: firstHeader, shared: true},
+		{name: "zero_request_limit", second: config.ModelDeployment{Limits: &config.DeploymentLimits{}}, shared: true},
+		{
+			name:   "equivalent_header_names",
+			first:  config.ModelDeployment{ForwardRequestHeaders: []string{"X-Example-One", "X-Example-Two"}},
+			second: config.ModelDeployment{ForwardRequestHeaders: []string{"x-example-two", "x-example-one"}},
+			shared: true,
+		},
+		{
+			name: "explicit_default",
+			second: config.ModelDeployment{
+				ForwardRequestHeaders: []string{},
+				Limits:                &config.DeploymentLimits{MaxRequestBytes: 16 << 20},
+			},
+			shared: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var last http.Header
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				last = r.Header.Clone()
+				mu.Unlock()
+				_, _ = io.WriteString(w, `{"data":[{"embedding":[1,0]}]}`)
+			}))
+			t.Cleanup(server.Close)
+			ctx := t.Context()
+			runtime := New(nil, nil)
+			prepare := func(name string, deployment config.ModelDeployment) *RemoteEmbeddingProvider {
+				t.Helper()
+				deployment.Provider, deployment.Endpoint, deployment.Model = config.OpenAIEmbeddingsProvider, server.URL, "m"
+				spec := embeddingSpec(name)
+				spec.Deployment = deployment
+				provider, err := runtime.RemoteEmbedding(ctx, spec, embedding.OpenAICompatibleConfig{
+					BaseURL: deployment.Endpoint, Model: deployment.Model, Dimensions: 2, ExpectedDimension: 2, Deployment: &deployment,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = provider.Close() })
+				return provider
+			}
+			first := prepare("remote-one", tc.first)
+			second := prepare("remote-two", tc.second)
+			if first.CacheIdentity() != second.CacheIdentity() {
+				t.Fatal("matching embedding models use different vector-space identities")
+			}
+			bindings := runtime.PreparedBindings()
+			if len(bindings) != 2 {
+				t.Fatalf("got %d prepared bindings, want 2", len(bindings))
+			}
+			if shared := bindings[0].ResourceID == bindings[1].ResourceID; shared != tc.shared {
+				t.Errorf("shared resource = %t, want %t", shared, tc.shared)
+			}
+			if tc.shared {
+				return
+			}
+			if tc.name == "request_limit" {
+				text := strings.Repeat("a long text ", 40)
+				const overLimit = "request body is 521 bytes, exceeding the limit of 200 bytes"
+				if _, err := first.Embed(ctx, text); err == nil || !strings.Contains(err.Error(), overLimit) {
+					t.Fatalf("200-byte limit: got %v", err)
+				}
+				if _, err := second.Embed(ctx, text); err != nil {
+					t.Fatalf("default request limit: %v", err)
+				}
+				return
+			}
+			checkHeader := func(provider *RemoteEmbeddingProvider, name string) {
+				t.Helper()
+				headers := map[string]string{strings.ToLower(name): "listed", "x-example-unlisted": "unlisted"}
+				callCtx := principal.ForRequestWithHeaders(ctx, "", headers)
+				if _, err := provider.Embed(callCtx, t.Name()+"/"+name); err != nil {
+					t.Fatal(err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if got, extra := last.Get(name), last.Get("X-Example-Unlisted"); got != "listed" || extra != "" {
+					t.Errorf("upstream %s = %q, unlisted header = %q", name, got, extra)
+				}
+			}
+			checkHeader(first, tc.first.ForwardRequestHeaders[0])
+			checkHeader(second, tc.second.ForwardRequestHeaders[0])
+		})
 	}
 }

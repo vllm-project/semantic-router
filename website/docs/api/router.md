@@ -1,3 +1,8 @@
+---
+title: Router API
+description: "The Router's inference API: the OpenAI and Anthropic endpoints it serves on its listeners, what each accepts and returns, and its errors."
+---
+
 # Router API
 
 The router data plane accepts model requests on the configured listeners. The
@@ -22,6 +27,7 @@ queries. See [Router management API](./apiserver).
 | `POST` | `/v1/messages` | Anthropic Messages | The router translates when the selected backend uses another protocol |
 | `POST` | `/v1/messages/count_tokens` | Anthropic Messages | Counts with the Messages backend of the named model, or of the model that last served the session, at its `count_tokens` path; otherwise answers with its own estimate, which counts text by tokenizer-style pieces rather than bytes. No turn is routed or recorded. A recipe with candidate requirements, or with a decision that reads content (any signal but conversation shape and context size) or has a plugin, always gets the estimate. Rate limits, token budgets included, admit a count by its input before it is forwarded |
 | `POST` | `/v1/images/generations` | OpenAI Images | Routed on the prompt like any text request, and answered only by a decision whose `output` is an image. See [Images API](#images-api) |
+| `POST` | `/v1/images/edits` | OpenAI Image Edits | Edits an input image without a mask. See [Image edits](#image-edits) |
 | `POST` | `/v1/audio/speech` | OpenAI Speech | Routed on the input text to a model with `api_format: speech`. The audio response is forwarded unchanged. See [Speech API](#speech-api) |
 | `POST` | `/openai/deployments/{deployment}/chat/completions` | Azure OpenAI Chat Completions | The deployment names the Router model; `api-version` is accepted and not forwarded |
 | `POST` | `/openai/responses` | Azure OpenAI Responses | Accepts the dated `api-version`; the model is in the request body and the Responses service must be enabled |
@@ -30,6 +36,10 @@ queries. See [Router management API](./apiserver).
 | `GET` | `/v1/models` | OpenAI Models | Lists models exposed by the active router configuration; in Engine mode, the listener's System One models, also as `models: [{name, description, release_date}]` for the System One SDKs |
 | `POST` | `/v1/systemone`, `/v1/decisions` | Native System One | Direct decision models or explicitly published native recipes on a standalone listener |
 | `GET` | `/v1/systemone/models` | Native model discovery | Lists that listener's published System One models |
+
+Model discovery returns the models visible to the caller. An empty listing
+returns `200` with `data: []` in the OpenAI response format. Catalog responses
+carry `Cache-Control: no-store`.
 
 `GET /v1/responses/{id}/input_items` includes nonempty stored `instructions` as a
 system-message item before the stored input items. Item IDs, `first_id`, and
@@ -52,8 +62,8 @@ request, with each part's image as `data_base64`, to the model. On
 `/v1/systemone` a request with a failed question is answered as a whole with
 `question_failed`, the question's `question_error`, fixed `reason` and ID
 (in a batch, also its entry as `state`), while `/v1/decisions` answers each
-question in place. A model the listener does
-not publish returns `403` `model_not_allowed` with the models it does publish.
+question in place. When a model is outside the listener's grant, it returns
+`403` `model_not_allowed` and includes any model names visible to the caller.
 See [System One compatibility](../model-runtime/reference/http-api.md#system-one-compatibility)
 for assets, Box, track and long context.
 
@@ -186,8 +196,7 @@ them. The options are `deadline_ms` (a number greater than 0),
 its model directly waits 30 seconds for the answer, or its `deadline_ms` when
 that is longer, up to the listener's `apis.systemone.max_deadline_ms` (600000, 10
 minutes, by default); a `long_context` request without `deadline_ms` waits
-that whole limit. `options.profile` was removed in
-[#5071](https://github.com/vllm-project/semantic-router/pull/5071): a request
+that whole limit. The Router no longer accepts `options.profile`: a request
 runs with its deployment's [engine arguments](../model-runtime/deploy/engine-args.md),
 and `meta` reports `dtype` and `numerics` instead of `profile`.
 
@@ -226,6 +235,14 @@ names the logical model, the name `x-vsr-selected-model` reports. See
 [VSR routing headers](../api/headers) for the stable
 observability contract.
 
+A client can learn the route before the model answers. With
+`x-vsr-early-hints: 1` on the request, the native gateway sends a
+`103 Early Hints` response once it has routed the request and before it calls
+the provider. That response carries `x-vsr-selected-recipe`,
+`x-vsr-selected-decision` and `x-vsr-selected-model`, and `x-vsr-trace` for a
+caller allowed it. The final response still names the model that served,
+which a fallback can change. Behind Envoy the header changes nothing.
+
 The model names accepted by the Router come from canonical provider entries.
 `name` is the logical alias used by decisions and clients,
 `provider_model_id` is sent to the upstream provider, and
@@ -253,8 +270,12 @@ Pricing is operator-supplied deployment metadata, not a live quote. It stays on
 `providers.models[]`; `providers.models` only describes semantic capabilities.
 `currency` is optional and resolves to `USD` for accounting when omitted. When set,
 it must be an uppercase three-letter code. All per-million-token rates must be finite
-and non-negative. `cached_input_per_1m` and `cache_write_per_1m` are optional, and an
-explicit zero represents a free rate.
+and non-negative. `cached_input_per_1m`, `cache_write_per_1m` and
+`cache_write_1h_per_1m` are optional. An explicit zero represents a free rate.
+Cache reads use `cached_input_per_1m`, which defaults to `prompt_per_1m`.
+Five-minute writes and writes with unknown retention use `cache_write_per_1m`,
+which defaults to `prompt_per_1m`. One-hour writes use `cache_write_1h_per_1m`
+when set and otherwise use the same rate as five-minute writes.
 
 `api_format` declares the upstream wire contract: `openai` for Chat
 Completions, `responses` for the OpenAI Responses API, or `anthropic` for
@@ -276,12 +297,17 @@ these fields through routing and request edits:
 
 `cache_salt` selects a backend prefix-cache namespace without changing the
 prompt. Reuse a salt for requests that may share cached prefixes. The Router
-also preserves `chat_template_kwargs`, such as `enable_thinking`. These
-extensions are rejected when the target protocol cannot represent them.
+also preserves `chat_template_kwargs`, such as `enable_thinking`. These two
+are rejected when the target protocol cannot represent them.
 
 `logit_bias`, which maps token IDs to a bias from -100 to 100, reaches Chat
-backends the same way and is rejected for Responses and Messages backends. A
-vLLM backend that runs speculative decoding rejects `min_p` and `logit_bias`;
+backends the same way. `top_k`, `min_p`, `repetition_penalty` and
+`logit_bias`, like `seed` and the frequency and presence penalties, are
+[optional sampling controls](../installation/protocol-compatibility#optional-sampling-controls):
+toward a Responses or Messages backend, which cannot carry them, the Router
+leaves them out and reports each as `dropped` in `x-vsr-warnings` (Messages
+carries `top_k` except `-1`). A vLLM backend that runs speculative decoding
+rejects `min_p` and `logit_bias`;
 [list them in the model's `unsupported_capabilities`](../installation/protocol-compatibility#sampling-controls-a-backend-rejects)
 to send that model requests without them.
 
@@ -357,6 +383,15 @@ with `400` `unsupported_capability` before any model is called, unless its
 [`request_params`](../tutorials/plugin/request-params) `max_n` caps `n` to 1
 or its `blocked_params` removes `n`.
 
+### Image edits
+
+`POST /v1/images/edits` accepts an image and an edit prompt. The Router's
+`image_edits` codec cannot carry a mask. It rejects `mask` in multipart and
+JSON requests rather than allowing an edit to affect the whole image. For a
+masked edit, use the Responses API with `input_image_mask` and a Responses
+backend that supports it. The Router refuses to translate that request to
+`image_edits`.
+
 ### Speech API
 
 ```bash
@@ -422,10 +457,8 @@ For GitHub Copilot CLI, set `COPILOT_PROVIDER_TYPE=azure`, point
 `COPILOT_PROVIDER_WIRE_API=responses`, the CLI uses `/openai/v1/responses`, or
 `/openai/responses` when `COPILOT_PROVIDER_AZURE_API_VERSION` is set. The
 supported Chat paths are `/openai/v1/chat/completions` and the deployment
-route. The Router accepts Copilot's `reasoning.summary` on Responses
-turns. It forwards the setting to a Responses backend. With a Chat Completions
-or Messages backend, the turn still runs, but the summary request is dropped
-and reported in `x-vsr-warnings`.
+route. The Router puts Copilot's `reasoning.summary` on Responses turns into
+[the words of the backend's API](../installation/protocol-compatibility#what-a-client-sees-of-the-reasoning).
 
 Protocol translation is limited to fields the router supports. When a request
 crosses protocols, inspect the `client_protocol` and `upstream_protocol`
@@ -446,6 +479,23 @@ Stream fragments accumulate in order when they share a type and an index or ID.
 A fragment of another type under the same index starts a new block, as Gemini
 models do for the encrypted signature of a tool call. Blocks without either
 identifier remain separate; the Router does not infer their identity.
+
+Chat Completions also accepts `extra_content` on an assistant message's tool
+calls and returns it on buffered and streamed replies. Gemini puts its thought
+signature there, as `extra_content.google.thought_signature`, and Gemini 3
+refuses a tool result when the signature does not come back with its call. Send
+the object back unchanged. If a client drops it, or uses Responses or Messages,
+which have no such field, the Router restores it from the session. The object
+goes to Gemini models and to the model that made the call. A Gemini model is one
+of a `gemini` or `vertex-ai` provider, one whose id at its backend contains
+`gemini`, as behind a gateway, or one that lists `thought_signatures` in its
+`capabilities`. Other models receive the call without it, and the Router reports
+the dropped field in `x-vsr-warnings` when the client sent one.
+A Responses or Messages reply with such a tool call is not stored in the response
+cache, since a hit would give another session the call without its signature.
+The Router keeps the session's record, which also says which model made a call,
+for at least a day after its last use. After that, only a Gemini model receives
+an object the client sends back.
 
 Responses separately carries its own encrypted reasoning state as
 `encrypted_content` on reasoning items, including items with no text. Send
@@ -487,6 +537,15 @@ those calls rather than send them without the blocks. A Looper decision returns
 returns 502, and `fail_open`, the default, returns the original reply without
 its retrieval calls.
 
+Chat Completions also accepts Mistral's structured reasoning response
+content arrays (`thinking` and `text` blocks) on buffered assistant replies
+and streaming deltas. Both buffered replies and streams normalize those blocks
+into plain-string `content` and separate `reasoning_content` for Chat clients,
+and into native reasoning and answer items or blocks for Responses and Messages
+clients. Buffered content arrays without a `thinking` block remain rejected, and
+multi-turn client requests that replay Mistral `thinking` blocks in
+`messages[].content` are not accepted.
+
 ## Routing errors
 
 When the Router cannot route a request, it answers the request itself and calls
@@ -505,11 +564,12 @@ decision, or request content:
 | `model_not_found` | 404 | `invalid_request_error` | The request names a model this Router does not serve on any listener: no entrypoint name, provider model or LoRA adapter. The message is OpenAI's, ``The model `x` does not exist or you do not have access to it.``, which OpenAI SDKs read as an unknown model. Anthropic Messages clients get `not_found_error`. |
 | `model_not_allowed` | 403 | `permission_error` | The listener's [model allow-list](../installation/gateway-modes#model-allow-list) leaves out a model the Router serves on other listeners. The message names the model. |
 | `no_route` | 400 | `invalid_request_error` | No decision matched, and no default model applies. A recipe entrypoint falls back to `providers.defaults.model` when it is configured. Looper entrypoints follow the same recipe rules; their names do not select an algorithm. |
-| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
+| `context_length_exceeded` | 400 | `invalid_request_error` | The Router's count puts the request beyond the band around the `context_window_size` of every model that could serve it (3% with a model's own tokenizer, 30% with the proxy tokenizer): beside the signals, for every model the request can reach, which cancels the signals still running, or after the decision, for its candidates. `param` is `messages`, and the message names the widest window and the request's estimated count, as OpenAI's does: `This model's maximum context length is 1048576 tokens. However, your request has an estimated 1100000 input tokens. Please reduce the length of the input.` Anthropic Messages clients get `prompt is too long: 1100000 tokens > 1048576 maximum`. A tool loop that outgrew [the model it is held on](../tutorials/learning/protection#guards) gets it with that model's window, though its decision lists a wider one. See [the context window check](../installation/model-configuration#check-prompts-against-the-context-window). The [request budget check](#request-budget-errors) answers the same code. |
 | `max_output_tokens_exceeded` | 400 | `invalid_request_error` | The requested output exceeds the configured model limit. See [request budget errors](#request-budget-errors). |
 | `overloaded` | 429 | `rate_limit_error` | The request's guard could not be read because its decision model was overloaded, and `global.model_catalog.on_signal_overload` is `retry`. Either only rules that failed closed on it refuse the request, or a rule it could not read would refuse it, even one that fails open. Anthropic Messages clients get `529` with `overloaded_error`. The response carries `Retry-After` and `x-vsr-warnings: guard_overloaded`. See [when the decision model is overloaded](../system-one/deploy/performance#when-the-decision-model-is-overloaded). |
 | `decision_unresolved` | 503 | `server_error` | A decision could not be evaluated because a signal it needs was unavailable, and its `rules.on_unknown` is `fail_request`. The `on_unknown` member of `x-vsr-trace` names the decision. |
 | `no_eligible_model` | 503 | `server_error` | The selection policy rejected every candidate model of the matched decision. |
+| `model_not_ready` | 503 | `server_error` | The request reaches a model with no backend yet: its `providers.models` entry has no `backend_refs`, as every model of a recipe started with `vllm-sr serve --recipe` has until the Dashboard's setup binds it. A request that names such a model gets this too, not `model_not_found`. The message is `the model has no backend yet; finish setup in the Dashboard, then try again`. Anthropic Messages clients get `api_error`. |
 | `image_route_required` | 400 | `invalid_request_error` | An [Images API](#images-api) request reached no decision whose output is an image. |
 | `image_generation_forbidden` | 400 | `invalid_request_error` | The matched decision answers with a generated image, and the request's `tool_choice` is `none`. |
 | `tool_selection_failed` | 503 | `server_error` | The matched decision's [tool selection](../tutorials/plugin/tools.md#selection) failed or timed out, and its `select.on_error` is `fail`. |
@@ -547,6 +607,12 @@ only the budget check, it returns HTTP 400:
 | --- | --- |
 | `context_length_exceeded` | The prepared input and requested output do not fit. |
 | `max_output_tokens_exceeded` | The requested output exceeds the configured model limit. |
+
+Anthropic's error envelope has no code field, so there the message of
+`context_length_exceeded` starts with `prompt is too long:`, the words agents
+compact on.
+
+Before dispatch, the router checks that the prepared input leaves room for an answer in the selected model's window, and [lowers an output limit](../installation/model-configuration#check-prompts-against-the-context-window) that the window cannot hold beside it. Automatic output uses the final vLLM render after masking. A confirmed overflow can select another eligible model in the same decision using the selector's ranking. A pinned model stays pinned. Near a local tokenizer's uncertainty band, the backend decides whether the request fits.
 
 Missing capabilities, unknown limits, unavailable selection evidence, and mixed
 failures retain their selection-error behavior, `no_eligible_model`. Budget checks do not
@@ -625,10 +691,19 @@ curl -sS 'http://localhost:8080/api/v1/observability/replays?limit=20' \
 | `GET` | `/api/v1/observability/replays/trajectory?session_id=...&recipe=...` | Reconstruct one recipe's session trajectory |
 | `GET` | `/api/v1/observability/replays/runs` | List agent runs, one summary per session |
 | `GET` | `/api/v1/observability/replays/run?session_id=...` | Read one agent run as a tree of its agents and calls |
-| `GET` | `/api/v1/observability/replays/models` | List the configured models with the label the Dashboard's **Requests** page shows for each |
+| `GET` | `/api/v1/observability/replays/models` | List the configured models with the label the Dashboard's **Requests** page shows for each, no two alike |
 
-The runs list takes the list's filters, `limit` and `offset`; a run reads every
-recipe of its session. See
+The runs list takes the list's filters, `limit` and `offset`, and reads a
+window: `since` is a window back from now (`24h`, `90m`, `7d`, up to the
+retention) or an RFC 3339 time, read as the window back to it to the minute,
+and defaults to `24h`. Each answer comes from the window's last finished scan,
+which the Router refreshes in the background once it is 30 seconds old, so a
+read waits only when nobody has read that window yet; `refreshed_at` says when
+that scan finished and `since` where its window started. A run reads every
+recipe of its session, and comes from the Router's last read of that session,
+refreshed the same way, with its own `refreshed_at`. Of each call's tool trace
+the run reads only what the call adds to the conversation, so a long session's
+run stays quick to read. See
 [Agent runs](../tutorials/plugin/router-replay#agent-runs) for both responses
 and [Model labels](../tutorials/plugin/router-replay#model-labels) for the
 labels.
@@ -650,7 +725,7 @@ fields, so use it only when those fields are needed. See
 for the review record and the aggregate's `reviews` summary.
 
 `harness` keeps the records sent by the harnesses it lists, comma-separated:
-`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, and `api_client` for
+`claude_code`, `codex`, `opencode`, `deepseek_harness`, `cursor`, `openclaw`, `antigravity`, `copilot_cli`, and `api_client` for
 the requests no harness sent, such as a script calling the API directly; a
 record's harness is its `agent.harness`, described in
 [Agent runs](../tutorials/plugin/router-replay#agent-runs). The list response
@@ -748,11 +823,12 @@ as the record's `route_diagnostics` do.
 
 The Dashboard's **Requests** page uses recorded token usage and configured input, cached-input,
 cache-write, and output rates. These are estimates, not invoices or GPU running
-costs; infrastructure charges and billing adjustments are excluded.
+costs; infrastructure charges and billing adjustments are excluded. A call
+whose provider reported its own charge is recorded at that charge instead.
 
 | Field | Meaning |
 | --- | --- |
-| `actual_cost` | Estimated cost of the selected model for the recorded usage. |
+| `actual_cost` | The call's cost: the provider's own charge when its usage reported one, else the selected model's estimate for the recorded usage (`cost_accounting.cost_source`). |
 | `baseline_cost` | The baseline model's estimate for that same usage: `cost_baseline_model` when the request's `router_replay` plugin sets one, else the highest same-currency estimate in the selected recipe's model pool. |
 | `baseline_model` | The model used for that comparison. Equal costs use model-name order. |
 | `cost_savings` | The difference between the baseline and actual estimate. It is negative when the baseline costs less. |
@@ -764,6 +840,7 @@ costs; infrastructure charges and billing adjustments are excluded.
 | Field | Meaning |
 | --- | --- |
 | `pricing_source` | `configured` for the model's `providers.models[].pricing`, or `catalog_list_price` when none is set and the built-in catalog lists a price for the model's provider. A list price is an estimate. |
+| `cost_source` | `billed` when `actual_cost` is what the provider charged for the call, as its usage's `total_cost` reported it, read in the model's pricing currency (USD when the model has no pricing); `priced` when it is the recorded usage at the model's rates. Absent on a response cache hit, which made no call. |
 | `caller_login` | The model's backends take the client's own login (`auth.credential: caller`). Its cost is what the tokens would cost at API prices, not what the client's plan charges. |
 | `unpriced_reason` | Why `actual_cost` is missing: `no_usage`, `pricing_not_configured`, or `counted_in_parent` for a Looper hop's own record. |
 | `partial_usage` | The usage is what a stream reported before it was cut short, by its client or its backend: the prompt in full, as Anthropic counts it in `message_start`, and the output only as far as the stream had counted it. `actual_cost` prices that much, the record counts as priced in `summary.coverage` and in the run view, and a spend budget charges that price (`settlement: partial_usage`). A stream that reported no usage before its end, as an OpenAI stream sends it last, keeps none. |
@@ -790,7 +867,10 @@ questions and selections, `systemone` for remote System One exchanges, and
 `embeddings`, `classify` or `rerank` for other model tasks. These entries include
 `model`, input (`prompt_tokens`) and output (`completion_tokens`) usage. Each
 dispatched task counts once, including fused tasks; result-cache hits, startup,
-warmup and background work do not add request spend. Usage returned with a
+warmup and background work do not add request spend. A call no deployment
+answered, whose connection failed, was reset or timed out before any reply,
+charged nothing and is left out, as a request no provider answered is left
+out of the priced and unpriced counts (`unanswered_records`). Usage returned with a
 failed decision is retained. Aggregate router call spend and coverage include
 these calls even when the request fails. Aggregate savings are net of the
 calls made for the completed requests they compare (below); a record's own
@@ -837,6 +917,16 @@ and costs stay absent; an explicitly reported or priced zero remains zero.
 Estimated usage is not used to calculate cache savings. Missing prices do not
 erase token evidence, and historical records are not repriced.
 
+Two Prometheus counters follow the same accounting, once per settled response.
+`llm_provider_cache_read_tokens_total{model}` adds `cache_read.tokens` when its
+provenance is `authoritative` or `derived`. `llm_provider_cache_responses_total{model,state}`
+counts each response under its `state`, so a response without usage counts as
+`unavailable` or `invalid` rather than as zero reads. A Router response-cache hit
+has no `provider_cache` and is counted by neither. Nor are the reads the Router
+makes to [keep a prompt cached while tools run](../tutorials/plugin/prompt-cache.md#keep-a-prompt-cached-while-tools-run):
+`llm_prompt_cache_warm_reads_total{model,result}` counts those, and each is an
+outcome of the request's record.
+
 With complete usage and configured prices:
 
 - `no_cache_cost` prices all input at the **selected model's standard input
@@ -851,7 +941,24 @@ For example, 10 uncached input, 10 cache-read, 30 five-minute writes, 50 one-hou
 writes, and 2 output tokens at rates of 2, 1, 4, 8, and 10 per million cost
 `0.00057`. The same-model no-cache cost is `0.00022`, so provider cache savings
 are `-0.00035`. The input total remains 100; the tier counts partition the
-80 cache-write tokens.
+80 cache-write tokens. The Dashboard shows these two write costs under
+**Provider Prompt Cache**. They account for `0.00012` and `0.00040` of the
+`0.00052` write cost.
+
+Run `vllm-sr usage --since 1h` to sum recorded tiers across completed
+requests. For this request alone, the CLI shows both write costs in USD.
+
+```text
+5m cache write  30 tokens, 0.000120 USD
+1h cache write  50 tokens, 0.000400 USD
+```
+
+With `--json`, `prompt_cache_write_tiers` maps each observed tier to its
+`tokens`, `spend` by currency, and `unpriced_tokens`. Only authoritative or
+derived counts from complete or partial breakdowns contribute. Aggregate-only
+records leave the tier map empty. These components use recorded model rates.
+When the provider supplies its own bill, that bill still determines the request
+total.
 
 Partial, unavailable, or invalid usage does not produce a no-cache estimate or
 cache savings. A Router response-cache hit makes no new provider request, so
@@ -901,11 +1008,13 @@ request lacks pricing.
 | `priced_records` | Records whose every cost has a price. |
 | `partly_priced_records` | Records with some costs priced, such as a Looper request with an unpriced call. |
 | `unpriced_records` | Records with no price at all. |
-| `unpriced_reasons` | The partly priced and unpriced records by the reason of their first missing price, for example `pricing_not_configured`, `no_usage`, `not_completed` for a request that failed or has not finished, which is never fully priced unless it is a stream cut short whose usage is priced (`cost_accounting.partial_usage`), or `price_not_recorded` for a record written before the Router recorded why. |
+| `unpriced_reasons` | The partly priced and unpriced records by the reason of their first missing price, for example `pricing_not_configured`, `no_usage`, `not_completed` for a request that failed after a provider answered or has not finished, which is never fully priced unless the Router refused the answer of a priced call or it is a stream cut short whose usage is priced (`cost_accounting.partial_usage`), or `price_not_recorded` for a record written before the Router recorded why. |
 | `looper_hop_records` | Records of Looper hops, left out of the three counts because the record of the request that made each hop counts its call. |
+| `refused_records` | Records whose `disposition` is `refused`: the Router refused the request itself before any model answered it, such as a block, also one a stream carries as an error event under its `200`, a `4xx` the Router wrote, or a spend budget's refusal, left out of the three counts because they cost nothing. |
+| `unanswered_records` | Records whose `disposition` is `unanswered`, requests no provider answered: the upstream connection failed, was reset or timed out before any response (`terminal_reason` `upstream_reset`, `upstream_connect_failure`, `upstream_timeout` and the like, with no usage), left out of the three counts because nothing was charged. A provider's own error reply (`upstream_error_response`), and a stream cut after its `200` began, got a response and stay unpriced. |
 | `list_price_records` | Priced records whose rate is a catalog list price. |
 | `caller_login_records` | Records served on a client's own login, priced or not. |
-| `router_calls`, `unpriced_router_calls` | Calls the Router made itself, and how many have no price. |
+| `router_calls`, `unpriced_router_calls` | Calls the Router made itself, and how many have no price. A call no deployment answered is none. |
 | `baseline_sources` | The records compared with a baseline, by `baseline_source` (`unrecorded` for older records). |
 | `baseline_unavailable` | Priced completed records without a baseline, by why. |
 | `netted_router_calls` | The Router calls netted out of savings, by `kind`. |
@@ -954,6 +1063,16 @@ Replay lifecycle values describe what the recorder observed:
   after a disconnect or timeout, or, behind Envoy, after a local reply of
   Envoy's own, which the Router never sees.
 
+Every settled record the list and the record endpoints return carries its
+`disposition`, which the aggregate's counts, the run view's block marker,
+`vllm-sr usage` and the Codex plugin all read: `refused` when the Router
+refused the request itself before any model answered it (a `terminal_reason`
+of `request_rejected` or a spend budget, a guard that blocked it or answered
+with its fast response, or a `4xx` the Router wrote, whose reason is not an
+`upstream_` one), `unanswered` when no provider answered it, and `answered`
+otherwise, a provider's own error reply included. A record in progress has
+none. The Router reads it when it serves the record; storage does not keep it.
+
 An HTTP `200` response header alone does not make a streaming record
 `completed`. A stream that reached its terminal frame does, even when the
 record cannot keep its answer, such as one that was all thinking the client
@@ -961,13 +1080,14 @@ asked to omit.
 
 | `terminal_reason` of a `failed` record | When |
 | --- | --- |
-| `request_rejected` | The Router refused the request after routing it, with a `4xx`: before it sent the request to a backend, such as for a capability the selected model's wire format lacks or a `fast_response` that sets `block: true`, or in place of the answer, such as a `response_guard` block. A stream's refusal, held or of a Looper answer, arrives as its error event and keeps the `200`. A guard overload is a refusal its client retries, whether as `429` or as `529`, and so is a fallback candidate that needs a delegated credential the request does not carry. |
+| `request_rejected` | The Router refused the request after routing it, with a `4xx`: before it sent the request to a backend, such as for a capability the selected model's wire format lacks or a `fast_response` that sets `block: true`, or in place of the answer, such as a `response_guard` block. A block of a streamed request or answer arrives as an answer whose text is the block's message, and another refusal of a held stream or of a Looper answer as its error event, and both keep the `200`. A guard overload is a refusal its client retries, whether as `429` or as `529`, and so is a fallback candidate that needs a delegated credential the request does not carry. |
 | `request_budget_exceeded` | The request does not fit the [request budget](#request-budget-errors) of any candidate. |
 | `budget_exceeded`, `budget_unpriced` | A [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) refused the call before it was sent. |
 | `request_processing_failed` | The Router failed after routing. It answered with its own `5xx`, such as for a failed RAG retrieval, context compression that fails closed, a cached answer it cannot serve, a fast response it cannot encode, or a failed context recovery follow-up, or the request failed with an internal error. In standalone mode the record of such an error keeps the gateway's `500`. Behind Envoy, the ext_proc filter's `failure_mode_allow` decides what the client gets, so the record has no status. |
 | `upstream_invalid_response` | The Router cannot read or pass on the upstream answer, such as a cut body or one with no output whose stop does not explain it (an answer that ended its turn with nothing to say is an empty completion; see [Empty answers](../installation/protocol-compatibility#empty-answers)), and answers `502` in place of the upstream's `200`, also to a streaming client whose backend answered with one body instead of a stream. In standalone mode that includes a body the backend closes before its declared length; behind Envoy, Envoy answers such a body with its own `502` before the Router reads it, so that record ends `aborted`. A held stream it read to its end but could not rebuild an answer from ends this way too, under its `200`. |
-| `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
-| `upstream_<failure>` | No backend answered: in standalone mode, the gateway's `503` or `504` local reply, such as `upstream_connect_failure` or `upstream_reset`, once the fallback chain has tried its candidates, and, in both modes, a fallback chain whose last candidate, which the Router calls itself, did not answer. In standalone mode a buffered answer that a timeout stops partway ends `upstream_timeout` with the Router's `504`. Behind Envoy no candidate follows a first attempt that got no answer: the client gets Envoy's local reply, which the Router never sees, and the record ends `aborted` with `stream_ended_before_terminal_response` and no status, as for a client that left before the answer began. |
+| `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with, also when the client leaves at it. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
+| `upstream_stream_incomplete` | The upstream broke off a streamed answer: it closed the connection or ended the body before its protocol's end. The client got an error event under the `200` the stream began with. Behind Envoy, a connection that closes resets the client's stream, which the Router does not see, so that record ends `aborted`. |
+| `upstream_<failure>` | No backend answered: in standalone mode, the gateway's `503` or `504` local reply, such as `upstream_connect_failure` or `upstream_reset`, once the fallback chain has tried its candidates, and, in both modes, a fallback chain whose last candidate, which the Router calls itself, did not answer. In standalone mode an answer that a timeout stops partway ends `upstream_timeout`, a buffered one with the Router's `504` and a streamed one with an error event under its `200`. Behind Envoy no candidate follows a first attempt that got no answer: the client gets Envoy's local reply, which the Router never sees, and the record ends `aborted` with `stream_ended_before_terminal_response` and no status, as for a client that left before the answer began. |
 
 ## Which port should I use?
 

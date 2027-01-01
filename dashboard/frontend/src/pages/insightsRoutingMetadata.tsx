@@ -2,7 +2,7 @@ import type { ViewField } from '../components/ViewPanel'
 import type { InsightsRecord } from './insightsPageTypes'
 import { projectionMetric } from './insightsRoutingMetrics'
 import InsightsSignalTable from './InsightsSignalTable'
-import InsightsSystemOneAnswers from './InsightsSystemOneAnswers'
+import InsightsSystemOneAnswers from './InsightsSystemOneAnswers.tsx'
 import { systemOneAnswers } from './insightsSystemOneAnswers'
 import { DETAIL, DETAIL_BODY, INTRO, MUTED, PILL } from './insightsEvidenceStyles'
 

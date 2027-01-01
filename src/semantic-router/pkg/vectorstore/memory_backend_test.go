@@ -245,6 +245,21 @@ var _ = Describe("MemoryBackend", func() {
 			Expect(results[0].Score).To(BeNumerically(">", results[1].Score))
 		})
 
+		It("breaks ties within a file by first insertion without promoting lower scores", func() {
+			query := []float32{1, 0, 0}
+			Expect(backend.InsertChunks(ctx, "vs_search", []EmbeddedChunk{
+				{ID: "c4", FileID: "f1", ChunkIndex: 2, Embedding: query},
+				{ID: "c5", FileID: "f1", ChunkIndex: 3, Embedding: []float32{0, 1, 0}},
+				{ID: "c1", FileID: "f1", ChunkIndex: 0, Embedding: query, Content: "updated"},
+			})).To(Succeed())
+
+			results, err := backend.Search(ctx, "vs_search", query, 2, 0, map[string]interface{}{"file_id": "f1"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(HaveLen(2))
+			Expect(results[0].ChunkIndex).To(Equal(2))
+			Expect(results[1].Content).To(Equal("updated"))
+		})
+
 		It("should respect threshold", func() {
 			query := normalizeVec([]float32{1, 0, 0})
 			results, err := backend.Search(ctx, "vs_search", query, 10, 0.999, nil)

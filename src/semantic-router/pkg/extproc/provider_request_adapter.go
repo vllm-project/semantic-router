@@ -12,16 +12,24 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// maxTokensChatProviders are the catalog provider ids whose Chat Completions
-// API takes its output limit as max_tokens and documents no
-// max_completion_tokens.
+// chatMemberNames are the members of a Chat Completions request that a provider,
+// by its catalog id, knows under a name of its own.
 //
 // Ollama's OpenAI layer reads the output limit only from max_tokens:
 // https://github.com/ollama/ollama/blob/6383a0fa9cbf97494b847226e189f6e36b401a08/docs/api/openai-compatibility.mdx?plain=1#L224-L243
 //
 // The LongCat API reference lists max_tokens as its only output limit:
 // https://longcat.ai/platform/docs/api/chat
-var maxTokensChatProviders = []string{"ollama", "longcat"}
+//
+// Mistral refuses a request with a member it doesn't define, and defines neither
+// max_completion_tokens nor seed: https://docs.mistral.ai/api/endpoint/chat
+var chatMemberNames = map[string]map[string]string{
+	"ollama":  {"max_completion_tokens": "max_tokens"},
+	"longcat": {"max_completion_tokens": "max_tokens"},
+	"mistral": {"max_completion_tokens": "max_tokens", "seed": "random_seed"},
+}
+
+const vllmProviderType = "vllm"
 
 // adaptProviderRequest applies backend-dialect extensions after the standard
 // wire codec has rendered the request. Official protocol semantics stay in
@@ -37,25 +45,45 @@ func (r *OpenAIRouter) adaptProviderRequest(
 	if err != nil {
 		return body, err
 	}
-	if explicitAnthropicReasoningDisabled(ctx, dispatch) &&
+	body, err = r.adaptChatReasoningBudget(body, dispatch)
+	if err != nil {
+		return nil, err
+	}
+	if explicitAnthropicReasoningDisabled(ctx, dispatch) && !r.turnsThinkingOffByEffort(*ctx.SemanticRequest, dispatch.effectiveBackendModel()) &&
 		(mutation == nil || !mutation.reasoningApplied) {
 		return nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_capability",
 			"the selected backend has no effective reasoning-off control", nil)
 	}
-	enabled := dispatch != nil && dispatch.useReasoning && !explicitAnthropicReasoningDisabled(ctx, dispatch)
+	turned := ""
+	if ctx != nil && dispatch != nil {
+		turned = r.offOrOn(ctx, ctx.SemanticRequest, dispatch)
+	}
+	enabled := dispatch != nil && dispatch.useReasoning && turned != "off"
 	if mutation != nil {
-		r.observeReasoningMutation(mutation, enabled)
+		ctx.observeProjection(func() { r.observeReasoningMutation(mutation, enabled) })
 	}
 	if dispatch != nil {
 		dispatch.reasoningMode = r.sentReasoningMode(dispatch, mutation, enabled)
+		if mutation == nil && r.passesReasoningThrough(ctx) {
+			dispatch.reasoningMode = ""
+		}
+		if turned == "on" {
+			dispatch.reasoningMode = turned
+		}
 		dispatch.reasoningEffort = sentReasoningEffort(body, mutation, enabled)
-		body, err = adaptMaxTokensOutputLimit(body, dispatch.targetFormat, dispatch.profile)
+		if ctx != nil && ctx.placedEffort != nil {
+			dispatch.placedEffort, dispatch.reasoningEffort = ctx.placedEffort, ctx.placedEffort.effort
+		}
+		body, err = adaptChatMemberNames(body, dispatch.targetFormat, dispatch.profile)
+		if err != nil {
+			return body, err
+		}
+		body, err = r.namePromptCache(body, dispatch, ctx)
 		if err != nil {
 			return body, err
 		}
 	}
 	reportDroppedReasoningSummary(ctx, dispatch, encoded, body)
-	r.reportApproximatedReasoningDisplay(ctx, dispatch)
 	return body, nil
 }
 
@@ -93,64 +121,105 @@ func sentReasoningEffort(body []byte, mutation *reasoningRequestMutation, enable
 	return ""
 }
 
-// reportApproximatedReasoningDisplay records an Anthropic summarized or updates
-// display sent to a Chat or Responses backend whose reasoning is on: a model
-// with a reasoning family the decision does not turn reasoning off for. The
-// Router knows nothing of the reasoning of a model without a family.
-func (r *OpenAIRouter) reportApproximatedReasoningDisplay(ctx *RequestContext, dispatch *providerDispatch) {
-	if ctx == nil || ctx.SemanticRequest == nil || dispatch == nil ||
-		ctx.SourceFormat != llmprotocol.AnthropicMessagesV1 || dispatch.targetFormat == llmprotocol.AnthropicMessagesV1 ||
-		(ctx.SemanticRequest.ReasoningDisplay != "summarized" && ctx.SemanticRequest.ReasoningDisplay != "updates") ||
-		r.getModelReasoningFamily(dispatch.effectiveBackendModel()) == nil ||
-		(dispatch.decisionName != "" && !dispatch.useReasoning) {
-		return
-	}
-	diagnostic := llmprotocol.Diagnostic{
-		Source: llmprotocol.AnthropicMessagesV1, Target: dispatch.targetFormat, Field: "thinking.display",
-		Action: llmprotocol.DiagnosticApproximated, Reason: "the backend's reasoning is returned as it is, not summarized",
-	}
-	if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
-	}
-}
-
-// reportDroppedReasoningSummary records a Responses summary request removed by
-// provider adaptation. A chat_template_kwargs backend has no summary control,
-// and fallback can adapt the same request more than once.
-func reportDroppedReasoningSummary(ctx *RequestContext, dispatch *providerDispatch, encoded, adapted []byte) {
-	if dispatch == nil || dispatch.targetFormat != llmprotocol.OpenAIResponsesV1 ||
-		resolveProviderReasoningTransport(dispatch.profile) != modelcatalog.ReasoningTransportChatTemplate ||
-		ctx == nil || ctx.SemanticRequest == nil || ctx.SemanticRequest.ReasoningSummary == "" ||
-		!gjson.GetBytes(encoded, "reasoning.summary").Exists() ||
-		gjson.GetBytes(adapted, "reasoning.summary").Exists() {
-		return
-	}
-	diagnostic := llmprotocol.Diagnostic{
-		Source: ctx.SourceFormat, Field: "reasoning.summary", Action: llmprotocol.DiagnosticDropped,
-		Reason: "chat_template_kwargs cannot request a reasoning summary",
-	}
-	if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
-	}
-}
-
-// adaptMaxTokensOutputLimit moves the Chat codec's max_completion_tokens to
-// the max_tokens field these providers read, so the client's limit still caps
-// generation.
-func adaptMaxTokensOutputLimit(body []byte, format llmprotocol.WireFormat, profile *config.ProviderProfile) ([]byte, error) {
-	if format != llmprotocol.OpenAIChatV1 || profile == nil ||
-		!slices.Contains(maxTokensChatProviders, strings.ToLower(strings.TrimSpace(profile.Type))) {
+// adaptChatReasoningBudget projects the Router-neutral Chat budget to vLLM's
+// native field. Other providers should have been rejected or projected by the
+// shared request projection before encoding. A null budget is equivalent to
+// an omitted field. An existing non-null native budget in the provider-bound
+// body takes precedence; public Chat ingress rejects client-supplied
+// thinking_token_budget.
+func (r *OpenAIRouter) adaptChatReasoningBudget(body []byte, dispatch *providerDispatch) ([]byte, error) {
+	if dispatch == nil || dispatch.targetFormat != llmprotocol.OpenAIChatV1 {
 		return body, nil
 	}
-	limit := gjson.GetBytes(body, "max_completion_tokens")
-	if !limit.Exists() {
+	neutralBudget := gjson.GetBytes(body, "reasoning_budget_tokens")
+	if !neutralBudget.Exists() {
 		return body, nil
 	}
-	body, err := sjson.SetRawBytes(body, "max_tokens", []byte(limit.Raw))
+	if neutralBudget.Type == gjson.Null {
+		return sjson.DeleteBytes(body, "reasoning_budget_tokens")
+	}
+
+	providerType := ""
+	if dispatch.profile != nil {
+		providerType, _ = dispatch.profile.ProviderType()
+	}
+	if providerType == "" {
+		var err error
+		providerType, err = r.providerTypeForModel(dispatch.effectiveBackendModel())
+		if err != nil {
+			return nil, err
+		}
+	}
+	if providerType != vllmProviderType {
+		field := llmprotocol.LossyFieldReasoningBudget
+		return nil, llmprotocol.NewError(
+			llmprotocol.ErrorUnsupportedFeature,
+			"lossy_translation",
+			"translation would lose "+field+llmprotocol.OptInHint(field),
+			nil,
+		)
+	}
+
+	nativeBudget := gjson.GetBytes(body, "thinking_token_budget")
+	if nativeBudget.Exists() && nativeBudget.Type != gjson.Null {
+		return sjson.DeleteBytes(body, "reasoning_budget_tokens")
+	}
+	body, err := sjson.SetRawBytes(body, "thinking_token_budget", []byte(neutralBudget.Raw))
 	if err != nil {
 		return nil, err
 	}
-	return sjson.DeleteBytes(body, "max_completion_tokens")
+	return sjson.DeleteBytes(body, "reasoning_budget_tokens")
+}
+
+// reportDroppedReasoningSummary records a Responses summary or reasoning
+// context request removed by provider adaptation. A chat_template_kwargs
+// backend has neither control, and fallback can adapt the same request more
+// than once.
+func reportDroppedReasoningSummary(ctx *RequestContext, dispatch *providerDispatch, encoded, adapted []byte) {
+	if dispatch == nil || dispatch.targetFormat != llmprotocol.OpenAIResponsesV1 ||
+		resolveProviderReasoningTransport(dispatch.profile) != modelcatalog.ReasoningTransportChatTemplate ||
+		ctx == nil || ctx.SemanticRequest == nil {
+		return
+	}
+	for _, dropped := range []struct {
+		requested     bool
+		field, reason string
+	}{
+		{ctx.SemanticRequest.ReasoningSummary != "", "reasoning.summary", "chat_template_kwargs cannot request a reasoning summary"},
+		{ctx.SemanticRequest.ReasoningContext != "", "reasoning.context", "chat_template_kwargs cannot choose which turns' reasoning a model reads"},
+	} {
+		if !dropped.requested || !gjson.GetBytes(encoded, dropped.field).Exists() || gjson.GetBytes(adapted, dropped.field).Exists() {
+			continue
+		}
+		diagnostic := llmprotocol.Diagnostic{
+			Source: ctx.SourceFormat, Field: dropped.field, Action: llmprotocol.DiagnosticDropped, Reason: dropped.reason,
+		}
+		if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
+			ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+		}
+	}
+}
+
+// adaptChatMemberNames gives the members of an encoded Chat request the names
+// the provider knows them by (chatMemberNames).
+func adaptChatMemberNames(body []byte, format llmprotocol.WireFormat, profile *config.ProviderProfile) ([]byte, error) {
+	if format != llmprotocol.OpenAIChatV1 || profile == nil {
+		return body, nil
+	}
+	for ours, theirs := range chatMemberNames[strings.ToLower(strings.TrimSpace(profile.Type))] {
+		member := gjson.GetBytes(body, ours)
+		if !member.Exists() {
+			continue
+		}
+		var err error
+		if body, err = sjson.SetRawBytes(body, theirs, []byte(member.Raw)); err != nil {
+			return nil, err
+		}
+		if body, err = sjson.DeleteBytes(body, ours); err != nil {
+			return nil, err
+		}
+	}
+	return body, nil
 }
 
 // projectProviderRequest shares the exact provider dialect with dispatch while
@@ -163,23 +232,39 @@ func (r *OpenAIRouter) projectProviderRequest(
 	if dispatch == nil || ctx == nil {
 		return body, nil, nil
 	}
-	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch)
-	if dispatch.decisionName == "" && !explicitDisable {
+	explicitDisable := explicitAnthropicReasoningDisabled(ctx, dispatch) || r.noneIsASwitch(ctx, dispatch)
+	if r.keepsClientReasoning(ctx, dispatch) && !explicitDisable {
 		return body, nil, nil
 	}
+	model := dispatch.effectiveBackendModel()
+	if explicitDisable && r.turnsThinkingOffByEffort(*ctx.SemanticRequest, model) {
+		return body, nil, nil // The request has the effort for it.
+	}
+	if dispatch.targetFormat == llmprotocol.OpenAIChatV1 && !explicitDisable && model != "" {
+		if _, hasFamily := r.Config.GetModelReasoningFamilyName(model); !hasFamily {
+			return body, nil, nil
+		}
+	}
 	if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !explicitDisable {
-		family := r.getModelReasoningFamily(dispatch.effectiveBackendModel())
+		family := r.getModelReasoningFamily(model)
 		transport := resolveProviderReasoningTransport(dispatch.profile)
 		if dispatch.targetFormat != llmprotocol.OpenAIResponsesV1 || family == nil ||
 			transport != modelcatalog.ReasoningTransportChatTemplate {
 			return body, nil, nil
 		}
 	}
-	return r.projectReasoningRequest(
+	body, mutation, err := r.projectReasoningRequest(
 		body,
-		dispatch.effectiveBackendModel(),
+		model,
 		dispatch.useReasoning && !explicitDisable,
 		ctx.decisionForBackend(dispatch.logicalModel),
 		dispatch.profile,
 	)
+	if effort := gjson.GetBytes(body, "reasoning_effort"); err == nil && effort.Exists() && dispatch.targetFormat == llmprotocol.OpenAIResponsesV1 {
+		// The Responses API has it in an object, and refuses the member of Chat Completions.
+		if body, err = sjson.DeleteBytes(body, "reasoning_effort"); err == nil {
+			body, err = sjson.SetRawBytes(body, "reasoning.effort", []byte(effort.Raw))
+		}
+	}
+	return body, mutation, err
 }

@@ -39,13 +39,18 @@ def clear_runtime_image_env(monkeypatch):
         ("0.4.1", "v0.4.1"),
         ("0.4.0.dev20260924000100", "latest"),
         # `main` carries the next version before its release snapshot exists.
-        ("0.5.0", "latest"),
+        ("0.6.0", "latest"),
         ("0.5.0.dev20261007063125", "latest"),
         ("unknown", "latest"),
     ],
 )
 def test_official_image_tag_follows_stable_cli_version(cli_version, image_tag):
-    assert image_tag_for_cli_version(cli_version) == image_tag
+    released = {"v0.4"}.__contains__
+    assert image_tag_for_cli_version(cli_version, released=released) == image_tag
+
+
+def test_a_source_install_of_main_runs_the_main_channel_images():
+    assert image_tag_for_cli_version("0.6.0") == "latest"
 
 
 def test_a_release_build_runs_its_release_images():
@@ -58,7 +63,7 @@ def test_a_development_package_runs_the_images_of_its_commit():
     commit = "61c9e248d8b055bd4c07e1e80d8b36ec6048dc7c"
     assert image_tag_for_cli_build("0.5.0.dev20261014021837", commit) == commit
     assert image_tag_for_cli_build("0.5.0.dev20261014021837", "") == "latest"
-    assert image_tag_for_cli_build("0.5.0", "") == "latest"
+    assert image_tag_for_cli_build("0.6.0", "") == "latest"
     assert (
         image_tag_for_cli_build("0.5.0", commit, released={"v0.5"}.__contains__)
         == "v0.5.0"

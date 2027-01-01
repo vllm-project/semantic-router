@@ -224,3 +224,169 @@ func TestDelegateModelRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestEntrypointAllowLossyTranslationRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name, line string
+		want       []string
+	}{
+		{"list", `allow_lossy_translation: ["tools.defer_loading", "store"]`, []string{"tools.defer_loading", "store"}},
+		{"accepts nothing", `allow_lossy_translation: []`, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := strings.Replace(scopedRoutingDSL, "recipe: \"alpha\"", "recipe: \"alpha\"\n  "+tc.line, 1)
+			cfg, errs := Compile(source)
+			if len(errs) > 0 {
+				t.Fatalf("compile: %v", errs)
+			}
+			alpha, _ := cfg.ResolveEntrypoint(config.ChatAPI, "router/alpha")
+			if got := alpha.AllowLossyTranslation; got == nil || !reflect.DeepEqual(*got, tc.want) {
+				t.Fatalf("compiled allow_lossy_translation = %v, want %v", got, tc.want)
+			}
+			if beta, _ := cfg.ResolveEntrypoint(config.ChatAPI, "router/beta"); beta.AllowLossyTranslation != nil {
+				t.Fatalf("an entrypoint without the field got %v", *beta.AllowLossyTranslation)
+			}
+			text, err := Decompile(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(text, tc.line) {
+				t.Fatalf("allow_lossy_translation lost: %s", text)
+			}
+			next, errs := Compile(text)
+			if len(errs) > 0 {
+				t.Fatalf("recompile: %v", errs)
+			}
+			if !reflect.DeepEqual(cfg.Entrypoints, next.Entrypoints) {
+				t.Fatalf("entrypoints changed: %+v => %+v", cfg.Entrypoints, next.Entrypoints)
+			}
+			prog, parseErrs := Parse(source)
+			if len(parseErrs) > 0 {
+				t.Fatalf("parse: %v", parseErrs)
+			}
+			if ast := ProgramToJSON(prog).Entrypoints[0].AllowLossyTranslation; ast == nil || !reflect.DeepEqual(*ast, tc.want) {
+				t.Fatalf("AST allowLossyTranslation = %v", ast)
+			}
+		})
+	}
+}
+
+func TestEntrypointReasoningEffortPolicyRoundTrip(t *testing.T) {
+	line := `reasoning_effort_policy: "when_client_unset"`
+	source := strings.Replace(scopedRoutingDSL, "recipe: \"alpha\"", "recipe: \"alpha\"\n  "+line, 1)
+	cfg, errs := Compile(source)
+	if len(errs) > 0 {
+		t.Fatalf("compile: %v", errs)
+	}
+	alpha, _ := cfg.ResolveEntrypoint(config.ChatAPI, "router/alpha")
+	beta, _ := cfg.ResolveEntrypoint(config.ChatAPI, "router/beta")
+	if alpha.ReasoningEffortPolicy != config.ReasoningEffortWhenClientUnset || beta.ReasoningEffortPolicy != "" {
+		t.Fatalf("compiled reasoning_effort_policy = %q and %q", alpha.ReasoningEffortPolicy, beta.ReasoningEffortPolicy)
+	}
+	text, err := Decompile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, line) {
+		t.Fatalf("reasoning_effort_policy lost: %s", text)
+	}
+	next, errs := Compile(text)
+	if len(errs) > 0 {
+		t.Fatalf("recompile: %v", errs)
+	}
+	if !reflect.DeepEqual(cfg.Entrypoints, next.Entrypoints) {
+		t.Fatalf("entrypoints changed: %+v => %+v", cfg.Entrypoints, next.Entrypoints)
+	}
+	prog, parseErrs := Parse(source)
+	if len(parseErrs) > 0 {
+		t.Fatalf("parse: %v", parseErrs)
+	}
+	if ast := ProgramToJSON(prog).Entrypoints[0].ReasoningEffortPolicy; ast != config.ReasoningEffortWhenClientUnset {
+		t.Fatalf("AST reasoningEffortPolicy = %q", ast)
+	}
+	decompiled := ""
+	for _, entrypoint := range DecompileToAST(cfg).Entrypoints {
+		decompiled += entrypoint.ReasoningEffortPolicy
+	}
+	if decompiled != config.ReasoningEffortWhenClientUnset {
+		t.Fatalf("decompiled AST reasoning_effort_policy = %q", decompiled)
+	}
+	_, errs = Compile(strings.Replace(source, line, `reasoning_effort_policy: "sometimes"`, 1))
+	if len(errs) == 0 || !strings.Contains(errs[0].Error(), "reasoning_effort_policy") {
+		t.Fatalf("invalid policy accepted: %v", errs)
+	}
+}
+
+func TestWeightedEntrypointTargetsRoundTripAndErrors(t *testing.T) {
+	source := `
+MODEL model_a { backend_refs: [{ provider: "vllm", endpoint: "127.0.0.1:8000" }] }
+MODEL model_b { backend_refs: [{ provider: "vllm", endpoint: "127.0.0.1:8001" }] }
+
+ROUTE fallback (description = "default") {
+  PRIORITY 1
+  MODEL model_a
+}
+
+RECIPE "alpha" {
+  ROUTE r1 (description = "alpha") {
+    PRIORITY 1
+    MODEL model_a
+  }
+}
+
+RECIPE "beta" {
+  ROUTE r2 (description = "beta") {
+    PRIORITY 1
+    MODEL model_b
+  }
+}
+
+ENTRYPOINT {
+  model_names: ["router/canary"]
+  targets: [
+    { recipe: "alpha", weight: 85 },
+    { recipe: "beta", weight: 15 }
+  ]
+  default: true
+}
+`
+	cfg, errs := Compile(source)
+	if len(errs) > 0 {
+		t.Fatalf("Compile weighted entrypoint failed: %v", errs)
+	}
+	ep, ok := cfg.ResolveEntrypoint(config.ChatAPI, "router/canary")
+	if !ok || len(ep.Targets) != 2 || ep.Targets[0].Recipe != "alpha" || ep.Targets[0].Weight != 85 {
+		t.Fatalf("unexpected compiled weighted entrypoint: %+v (ok=%v)", ep, ok)
+	}
+	dslText, err := Decompile(cfg)
+	if err != nil {
+		t.Fatalf("Decompile weighted entrypoint failed: %v", err)
+	}
+	recompiled, errs := Compile(dslText)
+	if len(errs) > 0 {
+		t.Fatalf("Recompile weighted entrypoint failed: %v\n%s", errs, dslText)
+	}
+	if !reflect.DeepEqual(cfg.Entrypoints, recompiled.Entrypoints) {
+		t.Fatalf("weighted entrypoints changed after round trip:\n%+v\n%+v", cfg.Entrypoints, recompiled.Entrypoints)
+	}
+	prog, parseErrs := Parse(source)
+	if len(parseErrs) > 0 {
+		t.Fatalf("Parse weighted entrypoint failed: %v", parseErrs)
+	}
+	epJSON := ProgramToJSON(prog).Entrypoints[0]
+	if !epJSON.Default || len(epJSON.Targets) != 2 {
+		t.Fatalf("ProgramToJSON lost Default or Targets: %+v", epJSON)
+	}
+	progAPI, parseErrs := Parse(strings.Replace(source, `model_names: ["router/canary"]`, "api: \"chat\"\n  model_names: [\"router/canary\"]", 1))
+	if len(parseErrs) > 0 {
+		t.Fatalf("Parse explicit chat api failed: %v", parseErrs)
+	}
+	if got := ProgramToJSON(progAPI).Entrypoints[0].API; got != "chat" {
+		t.Fatalf("ProgramToJSON Entrypoint.API = %q, want chat", got)
+	}
+	// Reject targets on systemone.
+	_, errList := Compile(strings.Replace(source, `model_names: ["router/canary"]`, "api: \"systemone\"\n  model_names: [\"router/canary\"]", 1))
+	if len(errList) == 0 || !strings.Contains(errList[0].Error(), "only supported on chat") {
+		t.Fatalf("expected systemone targets rejection, got %v", errList)
+	}
+}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -70,7 +69,6 @@ const (
 	ollamaSecondModel  = "llama3.2:1b"
 	ollamaSeaSentence  = "The sea is a vast, ever-changing body of water that shapes the world around us"
 	ollamaToolCallArgs = `{"city":"Paris"}`
-	ollamaTimingsField = "stream.timings"
 )
 
 func ollamaCapture(t *testing.T, name string) []byte {
@@ -87,14 +85,6 @@ func ollamaCapture(t *testing.T, name string) []byte {
 
 func ollamaPolicies() []llmprotocol.Policy {
 	return []llmprotocol.Policy{llmprotocol.DefaultPolicy(), conformancePolicy()}
-}
-
-func ollamaDiagnosticFields(diagnostics llmprotocol.Diagnostics) []string {
-	var fields []string
-	for _, diagnostic := range diagnostics {
-		fields = append(fields, diagnostic.Field)
-	}
-	return fields
 }
 
 // ollamaInOrder reports the first of wants that out does not carry after the
@@ -120,23 +110,20 @@ func ollamaReplyModel(other string) string {
 }
 
 var ollamaReplies = []struct {
-	name        string
-	model       string
-	stop        llmprotocol.StopReason
-	kinds       string
-	text        string
-	diagnostics []string
+	name  string
+	model string
+	stop  llmprotocol.StopReason
+	kinds string
+	text  string
 }{
 	{name: "chat-text-out.json", stop: llmprotocol.StopEndTurn, kinds: "text", text: `"Hi!"`},
 	{name: "chat-reasoning-out.json", stop: llmprotocol.StopEndTurn, kinds: "reasoning,text", text: "5"},
 	{
 		name: "chat-tool-call-out.json", stop: llmprotocol.StopToolCall, kinds: "reasoning,tool_call",
-		diagnostics: []string{"choices.message.tool_calls.index"},
 	},
 	{
 		name: "chat-llama3.2-tool-call-out.json", model: ollamaSecondModel,
 		stop: llmprotocol.StopToolCall, kinds: "tool_call",
-		diagnostics: []string{"choices.message.tool_calls.index"},
 	},
 	{name: "chat-stop-string-out.json", stop: llmprotocol.StopEndTurn, kinds: "text", text: ollamaSeaSentence},
 	{name: "chat-length-out.json", stop: llmprotocol.StopMaxTokens, kinds: "text", text: "One, two,"},
@@ -144,8 +131,7 @@ var ollamaReplies = []struct {
 
 // Every member of these replies is declared, so the conformance policy, which
 // rejects undeclared members, decodes them too. The empty content beside a
-// tool call is not an answer, and the only member left out of the neutral
-// response is the tool call's index.
+// tool call is not an answer.
 func TestOllamaRepliesDecode(t *testing.T) {
 	for _, reply := range ollamaReplies {
 		t.Run(reply.name, func(t *testing.T) {
@@ -155,8 +141,8 @@ func TestOllamaRepliesDecode(t *testing.T) {
 				if err != nil {
 					t.Fatalf("DecodeResponse (conformance %t): %v", policy.RejectUnknownUpstreamFields, err)
 				}
-				if got := ollamaDiagnosticFields(diagnostics); !reflect.DeepEqual(got, reply.diagnostics) {
-					t.Fatalf("diagnostics = %+v, want only %v", diagnostics, reply.diagnostics)
+				if len(diagnostics) != 0 {
+					t.Fatalf("diagnostics = %+v, want none: a call's index in a list says nothing", diagnostics)
 				}
 				if response.Model != ollamaReplyModel(reply.model) || response.StopReason != reply.stop {
 					t.Fatalf("model = %q, stop reason = %q, want %q", response.Model, response.StopReason, reply.stop)
@@ -191,14 +177,13 @@ func TestOllamaRepliesDecode(t *testing.T) {
 
 var ollamaStreams = []struct {
 	name      string
-	timings   bool
 	blocks    int
 	chat      []string
 	responses []string
 	messages  []string
 }{
 	{
-		name: "chat-text-stream.sse", timings: true, blocks: 1,
+		name: "chat-text-stream.sse", blocks: 1,
 		chat:      []string{`"delta":{"content":"Hi"}`, `"finish_reason":"stop"`, "data: [DONE]"},
 		responses: []string{`"text":"\"Hi!\"","type":"response.output_text.done"`, `"status":"completed"`, `"output_tokens":4`},
 		messages:  []string{`"type":"text_delta","text":"Hi"`, `"stop_reason":"end_turn"`, `"output_tokens":4`, "event: message_stop"},
@@ -210,31 +195,31 @@ var ollamaStreams = []struct {
 		messages:  []string{`"type":"text_delta","text":"Hi"`, `"stop_reason":"end_turn"`, "event: message_stop"},
 	},
 	{
-		name: "chat-reasoning-stream.sse", timings: true, blocks: 2,
+		name: "chat-reasoning-stream.sse", blocks: 2,
 		chat:      []string{`"reasoning_content":"Okay"`, `"delta":{"content":"5"}`, `"finish_reason":"stop"`},
 		responses: []string{`"type":"response.reasoning_text.delta"`, `"text":"5","type":"response.output_text.done"`, `"status":"completed"`},
 		messages:  []string{`"type":"thinking_delta","thinking":"Okay"`, `"type":"text_delta","text":"5"`, `"stop_reason":"end_turn"`},
 	},
 	{
-		name: "chat-tool-call-stream.sse", timings: true, blocks: 2,
+		name: "chat-tool-call-stream.sse", blocks: 2,
 		chat:      []string{`"reasoning_content":"Okay"`, `"function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}`, `"finish_reason":"tool_calls"`},
 		responses: []string{`"type":"response.reasoning_text.delta"`, `"name":"get_weather"`, `"delta":"{\"city\":\"Paris\"}"`, `"arguments":"{\"city\":\"Paris\"}"`, `"type":"response.function_call_arguments.done"`, `"status":"completed"`},
 		messages:  []string{`"type":"thinking_delta","thinking":"Okay"`, `"name":"get_weather","type":"tool_use"`, `"partial_json":"{\"city\":\"Paris\"}"`, `"stop_reason":"tool_use"`},
 	},
 	{
-		name: "chat-llama3.2-tool-call-stream.sse", timings: true, blocks: 1,
+		name: "chat-llama3.2-tool-call-stream.sse", blocks: 1,
 		chat:      []string{`"function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}`, `"finish_reason":"tool_calls"`},
 		responses: []string{`"name":"get_weather"`, `"delta":"{\"city\":\"Paris\"}"`, `"arguments":"{\"city\":\"Paris\"}"`, `"type":"response.function_call_arguments.done"`, `"status":"completed"`},
 		messages:  []string{`"name":"get_weather","type":"tool_use"`, `"partial_json":"{\"city\":\"Paris\"}"`, `"stop_reason":"tool_use"`},
 	},
 	{
-		name: "chat-stop-string-stream.sse", timings: true, blocks: 1,
+		name: "chat-stop-string-stream.sse", blocks: 1,
 		chat:      []string{`"delta":{"content":"The"}`, `"finish_reason":"stop"`},
 		responses: []string{`"text":"` + ollamaSeaSentence + `","type":"response.output_text.done"`, `"status":"completed"`},
 		messages:  []string{`"type":"text_delta","text":"The"`, `"stop_reason":"end_turn","stop_sequence":null`},
 	},
 	{
-		name: "chat-length-stream.sse", timings: true, blocks: 1,
+		name: "chat-length-stream.sse", blocks: 1,
 		chat:      []string{`"delta":{"content":"One"}`, `"finish_reason":"length"`},
 		responses: []string{`"text":"One, two,","type":"response.output_text.done"`, `"incomplete_details":{"reason":"max_output_tokens"}`},
 		messages:  []string{`"type":"text_delta","text":"One"`, `"stop_reason":"max_tokens"`},
@@ -244,8 +229,8 @@ var ollamaStreams = []struct {
 // Each stream reaches a Chat, a Responses and a Messages client under both
 // policies, and a tool call arrives at each with its exact arguments. The empty
 // content Ollama sends beside reasoning and tool calls opens no block of its
-// own, and the timings on the final usage chunk are reported once as left out
-// instead of failing the strict decode.
+// own, and the timings on the final usage chunk are left out instead of failing
+// the strict decode.
 func TestOllamaStreamsTranslateToEveryClient(t *testing.T) {
 	for _, stream := range ollamaStreams {
 		t.Run(stream.name, func(t *testing.T) {
@@ -275,30 +260,12 @@ func TestOllamaStreamsTranslateToEveryClient(t *testing.T) {
 					if target.block != "" && strings.Count(out, target.block) != stream.blocks {
 						t.Fatalf("to %s: %d output blocks, want %d:\n%s", target.format, strings.Count(out, target.block), stream.blocks, out)
 					}
-					assertOllamaStreamDiagnostics(t, diagnostics, stream.timings)
+					if len(diagnostics) != 0 {
+						t.Fatalf("to %s: diagnostics = %+v, want none: the timings are no part of the answer", target.format, diagnostics)
+					}
 				}
 			}
 		})
-	}
-}
-
-func assertOllamaStreamDiagnostics(t *testing.T, diagnostics llmprotocol.Diagnostics, timings bool) {
-	t.Helper()
-	if DiagnosticsDroppedUnknownFields(diagnostics) {
-		t.Fatalf("undeclared members dropped: %+v", diagnostics)
-	}
-	reported := 0
-	for _, diagnostic := range diagnostics {
-		if diagnostic.Field == ollamaTimingsField && diagnostic.Action == llmprotocol.DiagnosticDropped {
-			reported++
-		}
-	}
-	want := 0
-	if timings {
-		want = 1
-	}
-	if reported != want {
-		t.Fatalf("timings reported %d times, want %d: %+v", reported, want, diagnostics)
 	}
 }
 

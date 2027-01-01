@@ -92,6 +92,9 @@ func (run *responseGuardRun) replayOutcomes(ctx *RequestContext, now time.Time) 
 		outcome.Verdict = "not_detected"
 		outcome.Metadata["signal"] = signalType
 		outcome.Metadata["stage"] = config.SystemOneStageResponse
+		if deployment := observed.Deployments[key]; deployment != "" {
+			outcome.Metadata["deployment"] = deployment
+		}
 		if action := run.signalAction(signalType); action != "" {
 			outcome.Metadata["action"] = action
 		}
@@ -119,6 +122,13 @@ func (run *responseGuardRun) replayOutcomes(ctx *RequestContext, now time.Time) 
 			outcome.Metadata["action"] = rule.action
 		}
 		outcomes = append(outcomes, outcome)
+	}
+	// An alternative's outcomes name its choice, the index a Chat client sees.
+	for i, alternative := range run.alternatives {
+		for _, outcome := range alternative.replayOutcomes(ctx, now) {
+			outcome.Metadata["choice"] = strconv.Itoa(i + 1)
+			outcomes = append(outcomes, outcome)
+		}
 	}
 	return outcomes
 }

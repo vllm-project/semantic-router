@@ -566,6 +566,173 @@
       "summary": "A 27B Decision 3.0 model that reads a text request's list of questions in front of its state, so every question sees what else is asked. It is also offered as a hosted System One API."
     },
     {
+      "id": "vllm-sr/d3.1-nano",
+      "name": "d3.1-nano",
+      "provider": "vllm-sr",
+      "family": "decision3",
+      "familyLabel": "Decision 3.0",
+      "revision": "2235850e24a41221d669e87578e87f845dd3388b",
+      "backbone": "qwen3_5_text",
+      "minMemoryGiB": 8,
+      "parameters": 2213763904,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "A newer 2B Decision 3.0 model at d3-nano's size, for your own questions about text, images and video. Like d3-turbo, it reads a request's input once and answers every question from that reading."
+    },
+    {
+      "id": "vllm-sr/mobius-1",
+      "name": "mobius-1",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "e17c4ecd996d9f798a9ac6d5f3c2544ee79ea729",
+      "backbone": "muse_glimmer_text",
+      "minMemoryGiB": 72,
+      "parameters": 28433492480,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 (30B), one decision model for text, images, PDFs and video. It reads a request's input once and answers every question from that reading, with calibrated probabilities, and its six extension packages verify answers, extract values, name relations, find spans and locate things in images and videos."
+    },
+    {
+      "id": "vllm-sr/mobius-1-FP8",
+      "name": "mobius-1-FP8",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "ef854a44a5bbc36c1e3159bb91271616991dd805",
+      "backbone": "muse_glimmer_text",
+      "minMemoryGiB": 48,
+      "parameters": 28433492480,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 (30B) in FP8: 27.9 GB of weights for the language model instead of 53.0. It takes the same requests, gives the BF16 package's answer in 99 of 100 cases and answers faster."
+    },
+    {
+      "id": "vllm-sr/mobius-1-INT4",
+      "name": "mobius-1-INT4",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "29f113073eb92b5894312f5a044946994edd5ed9",
+      "backbone": "muse_glimmer_text",
+      "minMemoryGiB": 32,
+      "parameters": 28433492480,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 (30B) in INT4: 15.7 GB of weights for the language model, for a card of 32 GB. It takes the same requests and gives the BF16 package's answer in 98 of 100 cases. It saves memory, not time."
+    },
+    {
+      "id": "vllm-sr/mobius-1-flash",
+      "name": "mobius-1-flash",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "4b60ab29d4ad62381f4af3deffca7c731031cc88",
+      "backbone": "qwen3_5_text",
+      "minMemoryGiB": 24,
+      "parameters": 8393739504,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 Flash, a 9B decision model on a Loop Transformer for text, images, PDFs and video. The questions of a request share the reading of its input, and its six extension packages verify answers, extract values, name relations, find spans and locate things in images and videos."
+    },
+    {
+      "id": "vllm-sr/mobius-1-flash-FP8",
+      "name": "mobius-1-flash-FP8",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "1605cd405eba4a812ff7204cc465950428260278",
+      "backbone": "qwen3_5_text",
+      "minMemoryGiB": 16,
+      "parameters": 8393739504,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 Flash in FP8: 8.4 GiB of weights for the language model instead of 14.8, and the fastest of its three packages on AMD Instinct. It takes the same questions and answers them as the BF16 package does in 99 of 100 cases."
+    },
+    {
+      "id": "vllm-sr/mobius-1-flash-INT4",
+      "name": "mobius-1-flash-INT4",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "b361f50b757ad436aa29577a607770ed5344fb65",
+      "backbone": "qwen3_5_text",
+      "minMemoryGiB": 12,
+      "parameters": 8393739504,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 Flash in INT4: 5.5 GiB of weights for the language model, for a card of 12 GB. It takes the same questions, at the speed of the BF16 package."
+    },
+    {
       "id": "vllm-sr/vela3-fast",
       "name": "vela3-fast",
       "provider": "vllm-sr",
@@ -597,11 +764,17 @@
       "revision": "1e13154c1c2137654c79c4a08b912f0085bf9fe8",
       "backbone": "ultravbert",
       "minMemoryGiB": 6,
-      "parameters": 874361092,
-      "questionTypes": [],
-      "modalities": [],
+      "parameters": 254681857,
+      "questionTypes": [
+        "choice",
+        "noul"
+      ],
+      "modalities": [
+        "text",
+        "image"
+      ],
       "spanHeads": [],
-      "summary": ""
+      "summary": "A CPU-friendly encoder that reads images: it answers choice and noul questions about a state and up to three images. It answers no span or score questions, and needs PyTorch 2.12 or newer."
     },
     {
       "id": "vllm-sr/vela3-flash",

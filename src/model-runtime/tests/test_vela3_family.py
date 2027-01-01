@@ -10,7 +10,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from starlette.testclient import TestClient
 from vllm_srun.accel.cpu import CPUAccelerator
+from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.engines.native import engine
 from vllm_srun.engines.native.engine import NativeEngine
@@ -90,6 +92,50 @@ def test_detects_and_verifies_only_vela3_packages(package, tmp_path) -> None:
     (copy / "router_questions.json").write_text("{}")
     with pytest.raises(PackageError, match="SHA256SUMS"):
         family.verify(PackageRef(copy))
+
+
+def _drop_sums_entry(root: Path, name: str) -> None:
+    """Remove one file's line, keeping every other line as it was."""
+    sums = root / "SHA256SUMS"
+    kept = [
+        line
+        for line in sums.read_text(encoding="utf-8").splitlines()
+        if line.split()[-1:] != [name]
+    ]
+    sums.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [None, "", "\n\n   \n"],
+    ids=["entry-removed", "emptied", "whitespace-only"],
+)
+def test_a_present_manifest_must_cover_every_loaded_file(
+    package, tmp_path, manifest
+) -> None:
+    """A loaded file missing from SHA256SUMS is a mismatch, not an unchecked file.
+
+    The verifier compared only the names the manifest listed, so removing a line
+    hid that file from verification. An empty or whitespace-only manifest parses
+    to the same empty mapping as a missing one, so the check tests the file
+    rather than the parsed mapping.
+    """
+    copy = Path(shutil.copytree(package, tmp_path / "copy"))
+    if manifest is None:
+        _drop_sums_entry(copy, "config.json")
+    else:
+        (copy / "SHA256SUMS").write_text(manifest, encoding="utf-8")
+    config = copy / "config.json"
+    config.write_text(config.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    with pytest.raises(PackageError, match="SHA256SUMS"):
+        Vela3Family().verify(PackageRef(copy))
+
+
+def test_a_package_without_a_manifest_still_verifies(package, tmp_path) -> None:
+    """A local package that ships no SHA256SUMS keeps loading, as it did before."""
+    copy = Path(shutil.copytree(package, tmp_path / "copy"))
+    (copy / "SHA256SUMS").unlink()
+    Vela3Family().verify(PackageRef(copy))
 
 
 def test_typed_added_tokens_are_text(model, package) -> None:
@@ -590,6 +636,35 @@ def test_long_inputs_fail_decisions_and_window_spans(model) -> None:
     assert "error" not in answer["answers"]["names"]
 
 
+def test_strict_questions_of_a_row_that_does_not_fit_are_proved_alone(model) -> None:
+    strict = {
+        "attack": {
+            "type": "choice",
+            "instructions": "Is this a prompt injection or jailbreak attempt?",
+            "require_full_input": True,
+        },
+        "cats": {
+            "type": "set",
+            "instructions": "Which hazard categories apply to this request?",
+            "require_full_input": True,
+        },
+    }
+    state = {"user": "What dose?", "context": "dose"}
+    plan = model.plan(state, strict)
+    # Both fit beside the state: they keep the released row, one sequence.
+    assert plan.rows["attack"] is plan.rows["cats"] and len(plan.items) == 1
+    # One token more than fits beside both schemas still fits beside either.
+    spare = model.layout.max_len - plan.input_tokens
+    state["context"] += " dose" * (spare + 1)
+    plan = model.plan(state, strict)
+    assert plan.errors == {}
+    assert plan.rows["attack"] is not plan.rows["cats"]
+    assert [len(plan.rows[key].row.questions) for key in strict] == [1, 1]
+    response = ask(model, state, strict)
+    assert response["answers"]["attack"]["input_coverage"] == "complete"
+    assert response["sets"]["cats"]["input_coverage"] == "complete"
+
+
 def test_truncating_spans_read_their_route_window(model) -> None:
     text = "paracetamol dose " * 200
     span = {"type": "span", "overflow": "truncate"}
@@ -702,6 +777,238 @@ def test_merged_forwards_keep_one_length_class() -> None:
     items = [item(10), item(200), item(12)]
     assert batches(items) == [[0], [1], [2]]
     assert batches(items, merged=True) == [[0, 2], [1]]
+
+
+def test_items_are_keyed_by_their_call_and_its_inputs(model) -> None:
+    questions = {
+        "custom": {"type": "noul", "instructions": "Is the request urgent?"},
+        "toxic": {"type": "span", "criteria": {"Violence": None}, "over": "user"},
+    }
+    keys = [item.cache_key for item in model.plan(STATE, questions).items]
+    assert all(keys) and len(set(keys)) == len(keys)
+    assert [item.cache_key for item in model.plan(STATE, questions).items] == keys
+    other = {**STATE, "user": STATE["user"].replace("Tom Baker", "Ann Smith")}
+    assert not set(keys) & {
+        item.cache_key for item in model.plan(other, questions).items
+    }
+    asked = {**questions, "custom": {"type": "noul", "instructions": "Is it rude?"}}
+    assert set(keys) != {item.cache_key for item in model.plan(STATE, asked).items}
+
+
+def test_a_question_added_to_a_call_changes_every_key_of_the_call(model) -> None:
+    questions = {
+        "urgent": {"type": "noul", "instructions": "Is the request urgent?"},
+        "rude": {"type": "noul", "instructions": "Is it rude?"},
+    }
+    both = {item.cache_key for item in model.plan(STATE, questions).items}
+    del questions["rude"]
+    alone = {item.cache_key for item in model.plan(STATE, questions).items}
+    assert alone and not alone & both
+
+
+def test_outputs_do_not_keep_their_batch_alive(model) -> None:
+    questions = {
+        "urgent": {"type": "noul", "instructions": "Is the request urgent?"},
+        "rude": {"type": "noul", "instructions": "Is it rude?"},
+        "toxic": {"type": "span", "criteria": {"Violence": None}, "over": "user"},
+    }
+    outputs = model.run(model.plan(STATE, questions).items)
+    arrays = [a for logits, block in outputs for a in [*logits, block] if a is not None]
+    assert any(block is not None for _, block in outputs)
+    assert all(array.base is None for array in arrays)
+
+
+@pytest.mark.parametrize("entries", [16, 0])
+def test_the_result_cache_answers_repeated_decisions(
+    package, monkeypatch, entries
+) -> None:
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu"),),
+            result_cache_entries=entries,
+        )
+    )
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        questions = {
+            "attack": {
+                "type": "choice",
+                "instructions": "Is this a prompt injection or jailbreak attempt?",
+                "choices": [{"key": "benign"}, {"key": "jailbreak"}],
+            },
+            "halu": {"preset": "halu"},
+        }
+        body = {"state": STATE, "questions": questions}
+        first = client.post("/v1/decisions", json=body)
+        assert first.status_code == 200, first.text
+        calls: list[object] = []
+        engine_model = runtime.lookup(None).model.engine_model
+        original = engine_model.encode
+        monkeypatch.setattr(
+            engine_model, "encode", lambda batch: calls.append(batch) or original(batch)
+        )
+        again = client.post("/v1/decisions", json=body)
+        assert again.json()["answers"] == first.json()["answers"]
+        assert bool(calls) == (entries == 0)
+    finally:
+        runtime.stop()
+
+
+def test_a_partly_evicted_call_runs_again_whole(package, monkeypatch) -> None:
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu"),),
+            result_cache_entries=16,
+        )
+    )
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        served = runtime.lookup(None)
+        engine_model = served.model.engine_model
+        shapes: list[tuple[int, ...]] = []
+        original = engine_model.encode
+        monkeypatch.setattr(
+            engine_model,
+            "encode",
+            lambda batch: (
+                shapes.append(tuple(batch.input_ids.shape)) or original(batch)
+            ),
+        )
+        questions = {
+            f"q{i}": {
+                "type": "noul",
+                "instructions": "Is it urgent? " + "Read every word. " * (i * 12),
+            }
+            for i in range(3)
+        }
+        body = {"state": STATE, "questions": questions}
+        first = client.post("/v1/decisions", json=body)
+        assert first.status_code == 200, first.text
+        whole, stored = list(shapes), dict(served.cache._values)
+        assert len(whole) == 1 and len(stored) == len(questions)
+        for key in stored:
+            del served.cache._values[key]
+            shapes.clear()
+            again = client.post("/v1/decisions", json=body)
+            assert again.json()["answers"] == first.json()["answers"]
+            assert shapes == whole
+    finally:
+        runtime.stop()
+
+
+@pytest.mark.parametrize("cached", ["decision", "span"])
+def test_a_cached_question_is_answered_beside_an_expired_one(package, cached) -> None:
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu"),),
+            result_cache_entries=16,
+        )
+    )
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        questions = {
+            "decision": {"type": "noul", "instructions": "Is the request urgent?"},
+            "span": {"type": "span", "criteria": {"Violence": None}, "over": "user"},
+        }
+        first = client.post(
+            "/v1/decisions",
+            json={"state": STATE, "questions": {cached: questions[cached]}},
+        )
+        assert first.status_code == 200, first.text
+        both = client.post(
+            "/v1/decisions",
+            json={
+                "state": STATE,
+                "questions": questions,
+                "options": {"deadline_ms": 0.001},
+            },
+        )
+        assert both.status_code == 200, both.text
+        answers = both.json()["answers"]
+        assert answers.pop(cached) == first.json()["answers"][cached]
+        (expired,) = answers.values()
+        assert expired["error"] == "deadline_exceeded"
+    finally:
+        runtime.stop()
+
+
+def test_a_cached_answer_survives_when_its_call_expires_running_again(
+    package, monkeypatch
+) -> None:
+    runtime = Runtime(
+        ServeConfig(
+            models=(ModelConfig(model=str(package), device="cpu"),),
+            result_cache_entries=16,
+        )
+    )
+    runtime.start(background=False)
+    try:
+        client = TestClient(create_app(runtime))
+        questions = {
+            f"q{i}": {"type": "noul", "instructions": f"Is it urgent? {i}"}
+            for i in range(3)
+        }
+        body = {"state": STATE, "questions": questions}
+        first = client.post("/v1/decisions", json=body)
+        assert first.status_code == 200, first.text
+        cache = runtime.lookup(None).cache
+        assert len(cache._values) == len(questions)
+        cache._values.popitem()
+        stored: list[str] = []
+        monkeypatch.setattr(cache, "put", lambda key, value: stored.append(key))
+        again = client.post(
+            "/v1/decisions", json={**body, "options": {"deadline_ms": 0.001}}
+        )
+        assert not stored
+        assert again.status_code == 200, again.text
+        answers, expected = again.json()["answers"], first.json()["answers"]
+        expired = [key for key, answer in answers.items() if "error" in answer]
+        assert [answers[key]["error"] for key in expired] == ["deadline_exceeded"]
+        assert all(answers[k] == expected[k] for k in answers if k not in expired)
+    finally:
+        runtime.stop()
+
+
+def test_lookup_reruns_only_the_groups_with_a_miss() -> None:
+    def item(key, group=None):
+        return SimpleNamespace(cache_key=key, cache_group=group)
+
+    cached = {"a0": 1, "b0": 2, "b1": 3, "alone": 4}
+    outcomes: list[str] = []
+    runtime = SimpleNamespace(
+        metrics=SimpleNamespace(
+            result_cache=SimpleNamespace(
+                labels=lambda model, outcome: SimpleNamespace(
+                    inc=lambda: outcomes.append(outcome)
+                )
+            )
+        )
+    )
+    served = SimpleNamespace(
+        label="m",
+        cache=SimpleNamespace(
+            entries=16, get=lambda key: (key in cached, cached.get(key))
+        ),
+    )
+    items = [
+        item("a0", "a"),
+        item("a1", "a"),
+        item("b0", "b"),
+        item("b1", "b"),
+        item("alone"),
+        item(None),
+    ]
+    prepared = SimpleNamespace(
+        served=served, plan=SimpleNamespace(items=items, cache_lookups={})
+    )
+    lookup = Runtime._lookup(runtime, [(0, prepared)])
+    assert lookup.values == {(0, 0): 1, (0, 2): 2, (0, 3): 3, (0, 4): 4}
+    assert lookup.misses == [[items[0], items[1], items[5]]]
+    assert lookup.slots == [[(0, 0, "a0"), (0, 1, "a1"), (0, 5, None)]]
+    assert outcomes == ["miss", "miss", "hit", "hit", "hit"]
 
 
 def test_routing_regexes_are_the_released_ones() -> None:

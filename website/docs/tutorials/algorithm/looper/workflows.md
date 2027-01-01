@@ -1,3 +1,8 @@
+---
+title: Router Flow
+description: workflows runs a bounded, multi-step Router Flow behind one OpenAI-compatible model name.
+---
+
 # Router Flow
 
 ## Overview
@@ -211,6 +216,11 @@ resumed turn does not report the earlier turns' calls again. A resumed
 workflow's final answer follows `output_contract_spec`, and under
 `on_error: skip` a failed final synthesis serves a worker's answer, as on a
 first turn.
+
+A resumed turn follows the same step rules as a first turn. The step, or the
+final synthesis, that goes on after a tool result gets `round_timeout_seconds`
+again, and under `on_error: skip` the step continues without a worker that
+fails on its tool result.
 
 Each worker has its own message history. A later step's `access_list`
 exposes only prior step or agent outputs, never another worker's raw tool calls

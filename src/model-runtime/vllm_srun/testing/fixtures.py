@@ -236,12 +236,15 @@ def write_package(
     score_bias: bool = True,
     max_input_tokens: int = 2048,
     adapter: bool = False,
+    attention_head_dim: int | None = None,
 ) -> Path:
     """Write a tiny package (full checkpoint, or LoRA over a tiny pinned base) and return its root."""
     root = Path(output)
     root.mkdir(parents=True, exist_ok=False)
     vocab = tiny_tokenizer(root)
     config = qwen3_config(vocab) if backbone == "qwen3" else qwen3_5_config(vocab)
+    if attention_head_dim is not None:
+        config["head_dim"] = attention_head_dim
     architecture = next(
         name for name, kind in pkg.ARCHITECTURES.items() if kind == config["model_type"]
     )

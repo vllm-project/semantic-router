@@ -4,7 +4,7 @@ title: Milvus 向量库
 sidebar_label: Milvus 向量库
 description: 将 Milvus 用作响应缓存和其他 Router 存储功能的持久向量后端。
 translation:
-  source_commit: "e56591a9cb24f073bf159927e87116ba6d278741"
+  source_commit: "ef4a437acbded2fd2931fd4e5aea1e1522902a4d"
   source_file: "docs/installation/milvus.md"
   outdated: false
 ---
@@ -159,6 +159,20 @@ vllm-sr config validate --config config.yaml
 根据所存储的数据定义保留，而不是仅根据 Milvus。响应缓存可能包含从请求派生的嵌入、元数据或响应。限制访问，设置 TTL，并记录删除行为。
 
 对持久 collection 使用 Milvus 项目支持的备份工具，并在隔离环境中测试恢复。将 Milvus 版本、collection schema、嵌入模型和维度与备份一起记录。
+
+## 跨副本更新 Router 记忆
+
+每次调用 `MilvusStore.Update` 时，Router 都会解析一次配置的 collection 名称或别名。即使更新期间别名指向了其他 collection，本次读写仍在同一个物理 collection 上完成。下一次更新会使用新的绑定。
+
+Router 会在同一个 Milvus 数据库中为每个物理 collection 创建或加载独立的 `sr_memory_updates_<collection ID>`，用于存放写入声明（claim）。每个写入方都需要查看记忆 collection 元数据的权限，以及创建和加载声明 collection、建立索引、插入、查询和删除声明的权限。启用并发更新前，请先升级共享该记忆 collection 的所有写入方。
+
+每次更新会先为记忆 ID 登记一条唯一的写入声明，再读取记忆。如果已有其他声明，调用方会收到 `memory.ErrMemoryUpdateConflict`，可以在退避等待后重试原始修改。声明只协调 `Update` 调用。直接写入 Milvus 或从其他副本删除记忆仍可能与更新冲突。
+
+Router 只发送一次合并后的整行数据。如果写入超时或回复丢失，写入仍可能完成，因此 Router 会保留声明。封装 Milvus SDK 的自定义 Go 客户端需要实现 `memory.MilvusUpdateWriter`，确保每次更新最多发起一次写入。
+
+对于配置为会话一致性的 collection，Router 记忆使用强一致性读取，确保写入方能读到自己的修改。其他 collection 的默认一致性设置保持不变。
+
+写入方暂停后可能恢复执行，因此声明不会自动过期。写入方崩溃、写入结果不明或清理失败，都可能留下阻塞该记忆 ID 后续更新的声明。如果冲突持续，请暂停向该 collection 写入的所有客户端，确认在途写入已经结束。使用强一致性读取受影响的记忆，按 `claim_id` 从声明 collection 中删除遗留的声明，再恢复写入。
 
 ## 故障排查
 

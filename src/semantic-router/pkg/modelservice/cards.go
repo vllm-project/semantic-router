@@ -45,6 +45,9 @@ type ModelCard struct {
 	// ValidatedInputTokens is the length a decision model was validated at,
 	// which caps each question; zero when MaxInputTokens is the only cap.
 	ValidatedInputTokens int
+	// MaxImages is the most images one request may carry, the state's assets
+	// included; zero when only the token limits bound the count.
+	MaxImages int
 	// Schema is the upstream schema a remote model's API speaks, empty for a
 	// model the model runtime serves.
 	Schema string
@@ -69,6 +72,7 @@ type EngineArgs struct {
 	BatchWindowMS       float64
 	Dtype               string
 	EnableSharedContext bool
+	BatchInvariant      bool
 }
 
 // HeadCard is one classify head: its kind (sequence, scores or token), label
@@ -188,12 +192,14 @@ func decodeCard(card api.ModelCard) ModelCard {
 		decoded.EngineArgs = EngineArgs{
 			MaxNumSeqs: args.MaxNumSeqs, MaxNumBatchedTokens: args.MaxNumBatchedTokens, BatchWindowMS: args.BatchWindowMs,
 			Dtype: string(args.Dtype), EnableSharedContext: args.EnableSharedContext,
+			BatchInvariant: deref(args.BatchInvariant),
 		}
 	}
 	if card.Limits != nil {
 		decoded.MaxInputTokens = deref(card.Limits.MaxInputTokens)
 		decoded.MaxScanTokens = deref(card.Limits.MaxScanTokens)
 		decoded.MaxInputs = deref(card.Limits.MaxInputs)
+		decoded.MaxImages = deref(card.Limits.MaxImages)
 		decoded.ValidatedInputTokens = deref(card.Limits.ValidatedInputTokens)
 	}
 	if card.Heads != nil {

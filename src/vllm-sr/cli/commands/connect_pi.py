@@ -27,6 +27,7 @@ def _pi_options(command):
 def pi(
     router_config,
     base_url,
+    serve,
     model,
     api_key_env,
     dry_run,
@@ -41,9 +42,10 @@ def pi(
     home = hp.agent_dir(env)
     base._check_launch(False, (), undo, check=check)
     if undo:
-        base._undo(home)
+        base._undo(home, dry_run)
         return
     gateway, doc = base._gateway(router_config, base_url)
+    base._start_router(gateway, router_config, base_url, serve, dry_run)
     login = _login(home, rc.caller_provider(doc, model))
     if hp.stored_key(home):
         raise click.ClickException(
@@ -57,6 +59,10 @@ def pi(
     else:
         base._require_key(doc, base_url, from_env, api_key_env, False)
     key = base._key("pi", key_command, login, env, Path.cwd(), check or not dry_run)
+    live = base._from_running_router(router_config, base_url) and bool(
+        key or not key_command
+    )
+    base._require_ready(gateway, doc, model, key or token, live, bool(login))
     key_env = api_key_env if from_env else None
     context_window, notes = base._context_window(doc, model, context_window)
     entry = hp.provider(
@@ -70,7 +76,20 @@ def pi(
     )
     secrets = [token] if from_env else [key] if key else []
     change = hp.models_change(home, entry)
-    if not base._run("pi", [change], home, "", doc, dry_run, yes, notes, (), model):
+    if not base._run(
+        "pi",
+        [change],
+        home,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=key or token,
+    ):
         if check:
             _check_unwritten(entry, model, env, secrets, home if login else None)
         return
@@ -92,7 +111,6 @@ def pi(
             f"Pi does not know {model}, so it assumes a window of 128,000 tokens;"
             " --context-window gives it the gateway's."
         )
-    base._probe_or_say_why(gateway, "pi", model, key or token, doc)
     if check:
         base._check("pi", lambda *_: hk.pi_argv(hp.PROVIDER, model), env, secrets)
     echo(f"Start Pi with: pi --provider {hp.PROVIDER} --model {model}")
@@ -125,6 +143,9 @@ def _check_unwritten(
     if home:
         pinned = f"{hp.AGENT_DIR_VARIABLE}={shlex.quote(str(home))} "
         entry = {**entry, "apiKey": f"!{pinned}{entry['apiKey'][1:]}"}
+    # the check's own mark, in the copy of the provider only the check reads
+    probe = {rc.PROBE_HEADER: rc.PROBE_VALUE}
+    entry = {**entry, "headers": {**entry.get("headers", {}), **probe}}
     with tempfile.TemporaryDirectory(prefix="vllm-sr-check-") as agent:
         text = json.dumps({"providers": {hp.PROVIDER: entry}}, indent=2)
         hc.write_private(Path(agent) / "models.json", text)

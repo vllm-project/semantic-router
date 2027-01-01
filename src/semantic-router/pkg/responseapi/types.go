@@ -149,6 +149,10 @@ type InputItem struct {
 	// Content can be string or array of content parts
 	Content json.RawMessage `json:"content,omitempty"`
 
+	// Phase labels an assistant message: commentary or final_answer. A
+	// continuation sends it back to the backend with the history.
+	Phase string `json:"phase,omitempty"`
+
 	// Tool call fields are retained so a previous_response_id continuation
 	// can materialize the complete tool lifecycle for a stateless backend.
 	Name      string          `json:"name,omitempty"`
@@ -165,6 +169,9 @@ type InputItem struct {
 	// Generated-image results distinguish absent, null and empty string values.
 	// The canonical codec validates their shape before storage and on replay.
 	Result json.RawMessage `json:"result,omitempty"`
+
+	// Action is what a hosted tool's call did, such as a web search's query.
+	Action json.RawMessage `json:"action,omitempty"`
 
 	// Status of the item
 	Status string `json:"status,omitempty"`
@@ -185,12 +192,18 @@ type OutputItem struct {
 	// Content is the message content (for message type)
 	Content []ContentPart `json:"content,omitempty"`
 
+	// Phase labels an assistant message: commentary or final_answer.
+	Phase string `json:"phase,omitempty"`
+
 	// Summary is the public reasoning summary (for reasoning type).
 	Summary          []ContentPart `json:"summary,omitempty"`
 	EncryptedContent string        `json:"encrypted_content,omitempty"`
 
 	// Preserve the generated-image payload across public object reads.
 	Result json.RawMessage `json:"result,omitempty"`
+
+	// Action is what a hosted tool's call did, such as a web search's query.
+	Action json.RawMessage `json:"action,omitempty"`
 
 	// Status of the output item
 	Status string `json:"status,omitempty"`

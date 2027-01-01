@@ -156,7 +156,7 @@ function ReviewUsage({ record }: { record: InsightsRecord }) {
 
 function ActionCell({ review }: { review?: InsightsReview }) {
   const action = review?.action
-  const summary = action?.summary || (review?.content_redacted ? 'Hidden from this viewer' : '')
+  const summary = action?.summary || (review?.content_redacted ? 'Content hidden' : '')
   return (
     <span className="flex min-w-0 items-center gap-2" title={action?.summary || undefined}>
       {action?.tool ? <InlineCode className="shrink-0">{action.tool}</InlineCode> : null}
@@ -249,7 +249,7 @@ export function createReviewTableColumns(): Column<InsightsRecord>[] {
 
 function hiddenOr(value: string | undefined, review: InsightsReview, missing: string) {
   if (value) return value
-  return review.content_redacted ? 'Hidden from this viewer' : missing
+  return review.content_redacted ? 'Content hidden' : missing
 }
 
 function reviewActionFields(review: InsightsReview): ViewField[] {

@@ -42,7 +42,7 @@ import {
 import type { RouterConfig } from './dashboardPageTypes'
 import { HOME_RANGE_LABEL, topShares, type HomeAggregate, type HomeRange } from './homeSupport'
 import type { HomeTraffic } from './homeTraffic'
-import { HarnessLogo } from './InsightsHarness'
+import { HarnessLogo } from './InsightsHarness.tsx'
 import { API_CLIENT_LABEL, harnessInfo, sortHarnessIds } from './insightsHarness'
 import { modelProviderId } from './insightsConfigFacts'
 import { modelLabel, useModelLabels } from './insightsModelLabelSupport'
@@ -416,7 +416,7 @@ export function HomeAgentsInUse({ traffic, range }: { traffic: HomeTraffic; rang
             ? `Requests by harness · ${HOME_RANGE_LABEL[range]}`
             : 'Coding agents and API clients that call the router'}
         </CardDescription>
-        <CardLinkAction to="/observe/requests?tab=runs" label="Agent runs" />
+        <CardLinkAction to="/observe/requests?tab=sessions" label="Sessions" />
       </CardHeader>
       <CardContent className="flex flex-col gap-0.5 pt-2">
         {rows.length ? (

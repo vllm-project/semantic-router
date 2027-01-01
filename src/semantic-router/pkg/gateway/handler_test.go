@@ -30,6 +30,7 @@ type fakeProcessor struct {
 	closed   []error
 	planFail error
 	models   []routing.ListenerModels
+	hints    routing.Header
 }
 
 func (p *fakeProcessor) Open(ctx context.Context) (routing.Session, error) {
@@ -79,6 +80,16 @@ func (s *fakeSession) ResponseBody(b []byte, _ bool) (*routing.Effect, error) {
 }
 
 func (s *fakeSession) Evidence() routing.Evidence { return routing.Evidence{} }
+
+func (s *fakeSession) LocalReplyHeader() routing.Header {
+	return routing.Header{{Name: "x-vsr-selected-model", Value: "the-model"}}
+}
+
+func (s *fakeSession) EarlyHints() routing.Header {
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	return s.p.hints
+}
 
 func (s *fakeSession) Close(err error) {
 	s.p.mu.Lock()
@@ -405,8 +416,8 @@ func TestHandlerStreamsChunkByChunk(t *testing.T) {
 }
 
 // Envoy's ext_proc ends processing on Envoy's own local replies, so the
-// response phases never see one: the client gets it as it is, and the session
-// ends with the local reply, so it knows what the client got.
+// response phases never see one: the client gets it as it is, with the session's
+// header, and the session ends with the local reply, so it knows what the client got.
 func TestHandlerWritesLocalRepliesAsEnvoyDoes(t *testing.T) {
 	const connectFailure = "upstream connect error or disconnect/reset before headers. reset reason: remote connection failure"
 	closes := map[string]routing.LocalReply{
@@ -433,6 +444,9 @@ func TestHandlerWritesLocalRepliesAsEnvoyDoes(t *testing.T) {
 			want := map[string]string{"a walker error": "Gateway Timeout", "an upstream local reply": connectFailure}[name]
 			if rec.Body.String() != want || rec.Header().Get("Content-Type") != "text/plain" {
 				t.Fatalf("response = %d %q %v, want the local reply as it is", rec.Code, rec.Body.String(), rec.Header())
+			}
+			if model := rec.Header().Values("X-Vsr-Selected-Model"); len(model) != 1 || model[0] != "the-model" {
+				t.Fatalf("the local reply names the model %q", model)
 			}
 			if len(p.headers) != 1 || len(p.bodies) != 1 {
 				t.Fatalf("phases saw %d header sets and %d bodies, want the request's only", len(p.headers), len(p.bodies))
@@ -749,6 +763,67 @@ func TestHandlerKeepsBodylessResponsesBodyless(t *testing.T) {
 			newTestHandler(t, p, u).ServeHTTP(rec, req)
 			if rec.Code == 599 || rec.Body.String() == "body phase ran" {
 				t.Fatalf("bodyless response entered the body phase: %d %q", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// bodylessWriteWatcher records every body write a handler attempts, so a test
+// can tell "stopped at the status" apart from "wrote and was refused". A
+// ResponseRecorder keeps the status written before a refused write, so the
+// status and body alone cannot distinguish the two. See issue #7899.
+type bodylessWriteWatcher struct {
+	*httptest.ResponseRecorder
+	writes int
+	err    error
+}
+
+func (w *bodylessWriteWatcher) Write(p []byte) (int, error) {
+	w.writes++
+	n, err := w.ResponseRecorder.Write(p)
+	if err != nil && w.err == nil {
+		w.err = err
+	}
+	return n, err
+}
+
+// A bodyless upstream status must reach the client as itself, with the handler
+// stopping at the status. Go refuses a write after 204 or 304, so a handler
+// that writes the empty body anyway ends the exchange as a failure after the
+// headers went out and aborts the stream instead of answering. See #7899.
+func TestHandlerDeliversABodylessStatusAsItself(t *testing.T) {
+	for name, tc := range map[string]struct {
+		method string
+		status int
+	}{
+		"204": {method: http.MethodPost, status: http.StatusNoContent},
+		"304": {method: http.MethodPost, status: http.StatusNotModified},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &fakeProcessor{}
+			u := &fakeUpstream{resp: func() *upstream.Response {
+				return &upstream.Response{
+					StatusCode: tc.status,
+					Header:     http.Header{"Content-Length": {"0"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+				}
+			}}
+			rec := &bodylessWriteWatcher{ResponseRecorder: httptest.NewRecorder()}
+			req := httptest.NewRequest(tc.method, "/v1/chat/completions", strings.NewReader("{}"))
+			// ServeHTTP panics with http.ErrAbortHandler when the exchange fails
+			// after the headers went out, which is the regression this pins.
+			newTestHandler(t, p, u).ServeHTTP(rec, req)
+
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
+			}
+			if got := rec.Body.String(); got != "" {
+				t.Fatalf("body = %q, want no body", got)
+			}
+			// The handler must not attempt a body write at all: a write here is
+			// refused by Go and is what aborted the exchange before the fix.
+			if rec.writes != 0 || rec.err != nil {
+				t.Fatalf("bodyless status attempted %d body write(s), err = %v; want none", rec.writes, rec.err)
 			}
 		})
 	}

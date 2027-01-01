@@ -105,7 +105,13 @@ class ContainerBackend:
             take_over_waiting=take_over_waiting,
         )
 
-    def logs(self, service: str, follow: bool = False) -> None:
+    def logs(
+        self,
+        service: str,
+        follow: bool = False,
+        max_log_requests: int | None = None,
+    ) -> None:
+        # max_log_requests bounds kubectl's streams; it has no meaning here.
         show_logs(service, follow=follow)
 
     def status(self, service: str = "all") -> None:

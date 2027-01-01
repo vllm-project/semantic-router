@@ -99,7 +99,7 @@ func TestResponseMemoryClientOptOutSurvivesProviderMaterialization(t *testing.T)
 		MemoryExtractor:   memory.NewMemoryChunkStore(store),
 		memoryPersistence: runner,
 	}
-	state, err := (*ResponseAPIFilter)(nil).PrepareObjectState(t.Context(), *ctx.SemanticRequest, nil)
+	state, err := (&OpenAIRouter{}).prepareResponseObjectState(ctx, *ctx.SemanticRequest, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

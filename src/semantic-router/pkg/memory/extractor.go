@@ -121,6 +121,21 @@ const DefaultSessionWindowSize = 5
 // boundaries still appear together in at least one chunk.
 const DefaultSessionStride = 3
 
+// A stored turn reads "Q: <user>\nA: <assistant>", and a session chunk joins
+// its turns with sessionTurnSeparator.
+const (
+	turnQuestionPrefix   = "Q: "
+	turnAnswerPrefix     = "A: "
+	sessionTurnSeparator = "\n---\n"
+	turnChunkSource      = "conversation"
+	// Windows stored as "session_window" predate escaped turn boundaries.
+	sessionChunkSource         = "session_window_v2"
+	answerEscapedTurnSource    = "conversation_v2"
+	answerEscapedSessionSource = "session_window_v3"
+	escapedTurnSource          = "conversation_v3"
+	escapedSessionSource       = "session_window_v4"
+)
+
 // MemoryExtractor stores conversation turns directly in the vector store.
 // No LLM extraction is performed -- the original user question and assistant
 // response (with think tags stripped) are embedded and stored as-is, preserving
@@ -204,6 +219,8 @@ func (e *MemoryExtractor) ProcessResponseWithHistory(
 // ProcessResponseWithHistoryCount stores the current conversation turn directly in
 // the vector store (Q: ... / A: ...) and, every N turns, a session-level
 // rolling window chunk that concatenates recent turns for multi-hop retrieval.
+// assistantResponse is raw prose. Use StoreAssistantTurn for a structured answer
+// whose prose has already been cleaned separately from its tool arguments.
 //
 // The session chunk is built from the conversation history (obtained from the
 // Response API's previous_response_id chain) plus the current turn. This gives
@@ -222,6 +239,26 @@ func (e *MemoryExtractor) ProcessResponseWithHistoryCount(
 	assistantResponse string,
 	history []openai.ChatCompletionMessageParamUnion,
 ) (int, error) {
+	return e.storeAssistantTurn(ctx, userID, userMessage, history, func() string {
+		return StripThinkTags(assistantResponse)
+	})
+}
+
+// StoreAssistantTurn stores a rendered current answer, including literal tool
+// arguments. The caller has already stripped inline reasoning from its prose.
+func (e *MemoryExtractor) StoreAssistantTurn(
+	ctx context.Context, userID, userMessage, assistantResponse string,
+	history []openai.ChatCompletionMessageParamUnion,
+) (int, error) {
+	return e.storeAssistantTurn(ctx, userID, userMessage, history, func() string {
+		return assistantResponse
+	})
+}
+
+func (e *MemoryExtractor) storeAssistantTurn(
+	ctx context.Context, userID, userMessage string,
+	history []openai.ChatCompletionMessageParamUnion, prepareAnswer func() string,
+) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -230,8 +267,7 @@ func (e *MemoryExtractor) ProcessResponseWithHistoryCount(
 		return 0, nil
 	}
 
-	assistantResponse = StripThinkTags(assistantResponse)
-
+	assistantResponse := prepareAnswer()
 	if userMessage == "" && assistantResponse == "" {
 		logging.Debugf("Memory chunk store: SKIPPED - empty turn")
 		return 0, nil
@@ -288,7 +324,7 @@ func (e *MemoryExtractor) storeTurnChunk(ctx context.Context, userMessage, assis
 		Type:       MemoryTypeEpisodic,
 		Content:    sanitized,
 		UserID:     userID,
-		Source:     "conversation",
+		Source:     storedChunkSource(sanitized, turnChunkSource, escapedTurnSource),
 		CreatedAt:  time.Now(),
 		Importance: 0.5,
 	}
@@ -357,7 +393,7 @@ func (e *MemoryExtractor) maybeStoreSessionChunk(
 		Type:       MemoryTypeEpisodic,
 		Content:    sanitized,
 		UserID:     userID,
-		Source:     "session_window",
+		Source:     storedChunkSource(sanitized, sessionChunkSource, escapedSessionSource),
 		CreatedAt:  time.Now(),
 		Importance: 0.7,
 	}
@@ -385,21 +421,26 @@ func countTurns(history []openai.ChatCompletionMessageParamUnion) int {
 	return n
 }
 
-// buildSessionChunk concatenates the last windowSize turns from history plus
-// the current turn into a single multi-turn context chunk.
+// buildSessionChunk keeps the newest complete turns that fit with the current
+// turn. If the current turn alone is oversized, sanitization bounds that turn.
 func buildSessionChunk(history []openai.ChatCompletionMessageParamUnion, userMsg, assistantResp string, windowSize int) string {
-	var pairs []string
+	pairs := []string{formatTurnChunk(userMsg, assistantResp)}
+	size := len(pairs[0])
 	turnEnd := len(history)
-	for i := len(history) - 1; i >= 0 && len(pairs) < windowSize-1; i-- {
+	for i := len(history) - 1; i >= 0 && len(pairs) < windowSize; i-- {
 		if history[i].OfUser != nil {
 			answer := historicalTurnAnswer(history[i+1 : turnEnd])
-			pairs = append(pairs, formatTurnChunk(SDKMessageContent(history[i]), answer))
+			turn := formatTurnChunk(SDKMessageContent(history[i]), answer)
+			size += len(sessionTurnSeparator) + len(turn)
+			if size > maxMemoryContentBytes {
+				break
+			}
+			pairs = append(pairs, turn)
 			turnEnd = i
 		}
 	}
 	slices.Reverse(pairs)
-	pairs = append(pairs, formatTurnChunk(userMsg, assistantResp))
-	return strings.Join(pairs, "\n---\n")
+	return strings.Join(pairs, sessionTurnSeparator)
 }
 
 // Plain turns use the reply immediately following the user. A tool exchange
@@ -428,12 +469,87 @@ func historicalTurnAnswer(messages []openai.ChatCompletionMessageParamUnion) str
 func formatTurnChunk(userMessage, assistantResponse string) string {
 	var parts []string
 	if userMessage != "" {
-		parts = append(parts, "Q: "+userMessage)
+		parts = append(parts, turnQuestionPrefix+lineEscapes.encode(userMessage))
 	}
 	if assistantResponse != "" {
-		parts = append(parts, "A: "+assistantResponse)
+		parts = append(parts, turnAnswerPrefix+lineEscapes.encode(assistantResponse))
 	}
 	return strings.Join(parts, "\n")
+}
+
+var (
+	turnLineEscaper = strings.NewReplacer(
+		"\n\\", "\n\\\\",
+		"\n"+turnQuestionPrefix, "\n\\"+turnQuestionPrefix,
+		"\n"+turnAnswerPrefix, "\n\\"+turnAnswerPrefix,
+		"\n---", "\n\\---",
+	)
+	literalAnswerLine = regexp.MustCompile(`\n(\\*A: )`)
+	escapedAnswerLine = regexp.MustCompile(`\n\\(\\*A: )`)
+)
+
+type turnEscapes uint8
+
+const (
+	noEscapes turnEscapes = iota
+	answerEscapes
+	lineEscapes
+)
+
+func (e turnEscapes) encode(text string) string {
+	switch e {
+	case lineEscapes:
+		return turnLineEscaper.Replace(text)
+	case answerEscapes:
+		return literalAnswerLine.ReplaceAllString(text, "\n"+`\${1}`)
+	default:
+		return text
+	}
+}
+
+func (e turnEscapes) decode(text string) string {
+	switch e {
+	case lineEscapes:
+		// The encoder escapes a literal leading backslash too. Removing exactly
+		// one therefore restores every payload line without touching framing.
+		return strings.ReplaceAll(text, "\n\\", "\n")
+	case answerEscapes:
+		return escapedAnswerLine.ReplaceAllString(text, "\n${1}")
+	default:
+		return text
+	}
+}
+
+func (m *Memory) turnEscapes() turnEscapes {
+	switch m.Source {
+	case escapedTurnSource, escapedSessionSource:
+		return lineEscapes
+	case answerEscapedTurnSource, answerEscapedSessionSource:
+		return answerEscapes
+	default:
+		return noEscapes
+	}
+}
+
+func storedChunkSource(content, plain, escaped string) string {
+	if strings.Contains(content, "\n\\") {
+		return escaped
+	}
+	return plain
+}
+
+func isTurnChunk(source string) bool {
+	return source == turnChunkSource || source == answerEscapedTurnSource || source == escapedTurnSource
+}
+
+func isTrustedWindow(source string) bool {
+	return source == sessionChunkSource || source == answerEscapedSessionSource || source == escapedSessionSource
+}
+
+// PromptContent restores payload lines according to the stored format. Older
+// formats did not distinguish a literal question escape from a backslash.
+func (m *Memory) PromptContent() string {
+	return m.turnEscapes().decode(m.Content)
 }
 
 // =============================================================================

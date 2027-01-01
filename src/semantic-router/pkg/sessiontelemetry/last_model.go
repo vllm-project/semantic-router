@@ -21,9 +21,17 @@ var maxLastModelSessions = 50_000
 // stores in this package.
 const evictionSampleSize = 10
 
+// maxWarmModelsPerSession bounds the models remembered per session; an agent
+// that interleaves models typically uses two or three.
+const maxWarmModelsPerSession = 8
+
 type lastModelState struct {
 	model    string
 	lastSeen time.Time
+	// warm holds every model that served the session within ttl, with the
+	// time it last did, so a call to another model does not erase a prefix
+	// still warm on the first one.
+	warm map[string]time.Time
 }
 
 // lastModelStore remembers the most recent model used per session so the next
@@ -66,6 +74,71 @@ func RecordLastModel(sessionID, model string) {
 	}
 	st.model = model
 	st.lastSeen = now
+	st.recordWarm(model, now)
+}
+
+func (st *lastModelState) recordWarm(model string, now time.Time) {
+	if st.warm == nil {
+		st.warm = make(map[string]time.Time, 2)
+	}
+	for m, seen := range st.warm {
+		if now.Sub(seen) > ttl {
+			delete(st.warm, m)
+		}
+	}
+	st.warm[model] = now
+	for len(st.warm) > maxWarmModelsPerSession {
+		var oldest string
+		for m, seen := range st.warm {
+			if oldest == "" || seen.Before(st.warm[oldest]) {
+				oldest = m
+			}
+		}
+		delete(st.warm, oldest)
+	}
+}
+
+// GetWarmModels returns every model that served sessionID within the TTL,
+// with its idle age. Passing a zero now uses the store clock. Nil when none.
+func GetWarmModels(sessionID string, now time.Time) map[string]time.Duration {
+	return warmModels(sessionID, now, true)
+}
+
+// PeekWarmModels is GetWarmModels for read-only preview: it leaves expired
+// entries untouched.
+func PeekWarmModels(sessionID string, now time.Time) map[string]time.Duration {
+	return warmModels(sessionID, now, false)
+}
+
+func warmModels(sessionID string, now time.Time, mutate bool) map[string]time.Duration {
+	if sessionID == "" {
+		return nil
+	}
+	s := globalLastModelStore
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.sessions[sessionID]
+	if st == nil {
+		return nil
+	}
+	if now.IsZero() {
+		now = s.nowFn()
+	}
+	var out map[string]time.Duration
+	for m, seen := range st.warm {
+		idle := max(now.Sub(seen), 0)
+		if idle > ttl {
+			if mutate {
+				delete(st.warm, m)
+			}
+			continue
+		}
+		if out == nil {
+			out = make(map[string]time.Duration, len(st.warm))
+		}
+		out[m] = idle
+	}
+	return out
 }
 
 // GetLastModel returns the most recent model recorded for sessionID and whether
@@ -114,8 +187,9 @@ func lastModelInfo(sessionID string, now time.Time, mutate bool) (string, time.D
 }
 
 // evictExpiredLocked is throttled to one full sweep per evictInterval, like
-// evictLocked. RecordLastModel overwrites every field, so an expired entry
-// reused before the next sweep carries nothing stale. Callers must hold s.mu.
+// evictLocked. RecordLastModel overwrites the last model and prunes warm models
+// older than ttl, so an expired entry reused before the next sweep carries
+// nothing stale. Callers must hold s.mu.
 func (s *lastModelStore) evictExpiredLocked(t time.Time) {
 	if !s.lastEvict.IsZero() && t.Sub(s.lastEvict) < evictInterval {
 		return

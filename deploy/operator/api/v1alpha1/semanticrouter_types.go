@@ -180,7 +180,10 @@ type ServiceAccountSpec struct {
 	// +optional
 	Create *bool `json:"create,omitempty"`
 
-	// Name of the service account to use
+	// Name of the service account the pods run as. When empty, the pods use the
+	// service account the operator creates, which is named after the
+	// SemanticRouter, or the namespace's default service account when create
+	// is false.
 	// +optional
 	Name string `json:"name,omitempty"`
 
@@ -247,8 +250,8 @@ type PersistenceSpec struct {
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// StorageClassName is the storage class name
-	// +kubebuilder:default="standard"
+	// StorageClassName is the storage class name. Leave it empty to use the
+	// cluster's default StorageClass.
 	// +optional
 	StorageClassName string `json:"storageClassName,omitempty"`
 
@@ -530,10 +533,6 @@ type SemanticCacheConfig struct {
 	// width of its vectors.
 	// +optional
 	Embedding *EmbeddingBinding `json:"embedding,omitempty"`
-
-	// HNSW configuration for hybrid/in-memory backends
-	// +optional
-	HNSW *HNSWCacheConfig `json:"hnsw,omitempty"`
 }
 
 // RedisCacheConfig defines Redis cache backend configuration.
@@ -1109,32 +1108,6 @@ type MilvusCacheDevelopment struct {
 	// +kubebuilder:default=true
 	// +optional
 	AutoCreateCollection *bool `json:"auto_create_collection,omitempty"`
-}
-
-// HNSWCacheConfig defines HNSW index configuration for hybrid/in-memory backends.
-type HNSWCacheConfig struct {
-	// UseHNSW enables HNSW indexing for faster similarity search
-	// +kubebuilder:default=false
-	// +optional
-	UseHNSW bool `json:"use_hnsw,omitempty"`
-
-	// M is the number of bi-directional links per node
-	// +kubebuilder:default=16
-	// +kubebuilder:validation:Minimum=2
-	// +optional
-	M int `json:"hnsw_m,omitempty"`
-
-	// EfConstruction is the size of dynamic candidate list during construction
-	// +kubebuilder:default=200
-	// +kubebuilder:validation:Minimum=1
-	// +optional
-	EfConstruction int `json:"hnsw_ef_construction,omitempty"`
-
-	// MaxMemoryEntries limits in-memory entries for hybrid backend
-	// +kubebuilder:default=1000
-	// +kubebuilder:validation:Minimum=0
-	// +optional
-	MaxMemoryEntries *int `json:"max_memory_entries,omitempty"`
 }
 
 // EmbeddingBinding names the deployment that embeds a store's vectors, and

@@ -91,7 +91,7 @@ global:
 | `replicas` | Workers of one logical deployment: each a `device`, or an `endpoint` and `model` of a worker started elsewhere |
 | `outlier_detection` | When a replica's exchanges run out of their deadline `consecutive_timeouts` times in a row (default 3; 0 turns it off), it leaves dispatch for `base_ejection_ms` (30000), twice as long each time in a row up to `max_ejection_ms` (ten times the base); at most `max_ejection_percent` (50) of the replicas are out at once. See [Eject a replica that keeps timing out](../model-runtime/deploy/placement-and-scaling.md#eject-a-replica-that-keeps-timing-out) |
 | `public_name` | The deployment's name on the inference API |
-| `max_num_seqs`, `max_num_batched_tokens`, `batch_window_ms`, `dtype`, `enable_shared_context`, `max_model_len` | Engine arguments; see [engine arguments](../model-runtime/deploy/engine-args.md) |
+| `max_num_seqs`, `max_num_batched_tokens`, `batch_window_ms`, `dtype`, `enable_shared_context`, `max_model_len`, `batch_invariant` | Engine arguments; see [engine arguments](../model-runtime/deploy/engine-args.md) |
 
 ### Connection block
 
@@ -105,7 +105,7 @@ deployment with `endpoint`) and every remote provider.
 | `auth` | `header` (default `Authorization`), `prefix` (default `Bearer`; `""` sends the bare key), and exactly one of `api_key_env` or `api_key_file` (an absolute path, read on each call so a rotated key applies), or `credential: delegated`: each call made for a client request carries the credential the authenticator issued that user ([Security Hardening](security-hardening#delegate-the-users-credential-to-an-upstream)). An Anthropic or OpenAI provider backend can also take `credential: caller`, the login the client itself sent ([Security Hardening](security-hardening#send-the-clients-own-login-to-its-provider)) | A key is never written in the configuration; `credential: delegated` takes no key, and not on `model_runtime` |
 | `headers` | Further non-secret headers | `Authorization`, `Proxy-Authorization`, `X-Api-Key`, `Api-Key`, `Ocp-Apim-Subscription-Key`, `Cookie` and the `auth` header are refused |
 | `forward_request_headers` | Client request headers each call made for a client request copies; see [Forward client headers](#forward-client-headers) | `systemone`, `openai_chat` and `openai_embeddings` only; credential, framing and identity headers, the `auth` header and the Router's own are refused |
-| `timeout_ms` | Bound of one attempt | systemone ≤ 60000; others ≤ 300000 |
+| `timeout_ms` | Bound of one attempt; also allowed on a worker the Router starts, where it bounds each decision failover attempt | systemone ≤ 60000; others ≤ 300000 |
 | `max_retries` | Transport retries after the first attempt, within the caller's deadline | 0–10; not on an attached runtime |
 | `tls` | `ca_file`, `server_name`, `cert_file` and `key_file` (a client certificate), `insecure_skip_verify` | `https` only; files are absolute paths |
 | `limits` | `max_request_bytes`, `max_response_bytes` | Not on an attached runtime |

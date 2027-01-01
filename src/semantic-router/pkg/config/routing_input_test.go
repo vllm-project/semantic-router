@@ -99,6 +99,14 @@ func TestRoutingInputRejectsInvalidSettings(t *testing.T) {
 			block: tooMany,
 			want:  "at most 32 patterns are allowed",
 		},
+		"strip pattern that does not compile": {
+			block: "      strip_matching: ['(unclosed']\n",
+			want:  "strip_matching[0]: invalid RE2 pattern",
+		},
+		"strip pattern that matches empty text": {
+			block: "      strip_matching: ['^\\s*']\n",
+			want:  "strip_matching[0]: pattern matches empty text",
+		},
 		"empty start marker": {
 			block: "      strip_blocks:\n        - start: ''\n          end: '</m>'\n",
 			want:  "strip_blocks[0].start: marker must not be empty",

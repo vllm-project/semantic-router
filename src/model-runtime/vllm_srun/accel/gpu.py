@@ -16,6 +16,7 @@ import inspect
 import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
+from functools import partial
 from typing import Any
 
 import torch
@@ -229,16 +230,16 @@ def _cgroup_limit_bytes(
     return min(remaining)
 
 
-def _integrated_free_bytes(
+def host_free_bytes(
     total: int | None,
     cgroup_root: str | None = None,
     proc_path: str | None = None,
     meminfo_path: str | None = None,
 ) -> int | None:
-    """Usable bytes on an integrated GPU, which shares memory with the CPU.
+    """Usable bytes of host memory: a CPU's, and an integrated GPU's, which shares it.
 
-    ``torch.cuda.mem_get_info`` stays low there while reclaimable page cache
-    shows as used, so this reads the host's ``MemAvailable`` instead, capped
+    ``torch.cuda.mem_get_info`` and the free page count stay low while reclaimable
+    page cache shows as used, so this reads the host's ``MemAvailable`` instead, capped
     by the container's remaining (limit minus usage where present) and by the
     device size. ``MemAvailable`` already excludes unreclaimable memory.
     """
@@ -370,7 +371,7 @@ class GPUAccelerator(Accelerator):
             # placement check below then reads host MemAvailable instead.
             # getattr guards older PyTorch without the is_integrated flag.
             if getattr(properties, "is_integrated", False):
-                integrated = _integrated_free_bytes(properties.total_memory)
+                integrated = host_free_bytes(properties.total_memory)
                 if integrated is not None:
                     free = integrated
             devices.append(
@@ -556,25 +557,21 @@ def _static_delta() -> Any:
         return out.to(q.dtype), final
 
     delta.chunk_indexed = True  # type: ignore[attr-defined]
-    delta.regions = _static_regions(l2norm_fwd)  # type: ignore[attr-defined]
+    stages = _delta_stages()
+    if stages is not None:
+        delta.regions = _static_regions(l2norm_fwd, *stages)  # type: ignore[attr-defined]
+        delta.finals = _static_finals(l2norm_fwd, *stages[:3])  # type: ignore[attr-defined]
     return delta
 
 
-def _static_regions(l2norm_fwd: Any) -> Any:
-    """``chunk_gated_delta_rule_static`` over a static layout's two regions, the second continuing the first.
-
-    FLA's gate cumulative sum and intra-chunk solve treat every chunk alone, so
-    they run once over both regions' chunks (the layout's combined offsets and
-    chunk index); the recurrence runs per region, the second from the first's
-    final states of each segment's ``owner``, and the output per region. Every
-    chunk computes what the region's own call computes. None where this FLA's
-    forward has other stages.
-    """
+def _delta_stages() -> tuple[Any, Any, Any, Any] | None:
+    """The stages of FLA's chunked forward: the gate's cumulative sum, the solve within a chunk, the recurrence and the
+    output. None where this FLA's forward has other stages."""
     try:
         from fla.ops.gated_delta_rule import chunk as fla_chunk
     except Exception:
         return None
-    stages = (
+    names = (
         "chunk_local_cumsum",
         "chunk_gated_delta_rule_fwd_intra",
         "chunk_gated_delta_rule_fwd_h",
@@ -583,27 +580,67 @@ def _static_regions(l2norm_fwd: Any) -> Any:
     if not hasattr(fla_chunk, "RCP_LN2") or not all(
         "chunk_indices"
         in inspect.signature(getattr(fla_chunk, name, lambda: None)).parameters
-        for name in stages
+        for name in names
     ):
         return None
-    cumsum, intra, recurrence, output = (getattr(fla_chunk, name) for name in stages)
     source = inspect.getsource(fla_chunk.chunk_gated_delta_rule_fwd)
-    if any(f"{name}(" not in source for name in stages):
+    if any(f"{name}(" not in source for name in names):
         return None
+    cumsum, intra, recurrence, output = (getattr(fla_chunk, name) for name in names)
+    return partial(cumsum, scale=fla_chunk.RCP_LN2), intra, recurrence, output
 
-    def regions(query, key, value, g, beta, split, combined, first, second, owner):
-        q, _ = l2norm_fwd(query.contiguous())
+
+def _static_finals(l2norm_fwd: Any, cumsum: Any, intra: Any, recurrence: Any) -> Any:
+    """The final recurrent state of every sequence of a chunk index run from zeros, without the outputs."""
+
+    def finals(key, value, g, beta, cu_seqlens, chunk_indices):
+        where = {
+            "chunk_size": CHUNK,
+            "cu_seqlens": cu_seqlens,
+            "chunk_indices": chunk_indices,
+        }
         k, _ = l2norm_fwd(key.contiguous())
+        g = cumsum(g.contiguous(), **where)
+        w, u, _ = intra(k=k, v=value.contiguous(), g=g, beta=beta.contiguous(), **where)
+        return recurrence(
+            k=k, w=w, u=u, g=g, initial_state=None, output_final_state=True, **where
+        )[2]
+
+    return finals
+
+
+def _static_regions(
+    l2norm_fwd: Any, cumsum: Any, intra: Any, recurrence: Any, output: Any
+) -> Any:
+    """``chunk_gated_delta_rule_static`` over a static layout's two regions, the second continuing the first.
+
+    FLA's gate cumulative sum and intra-chunk solve treat every chunk alone, so
+    they run once over both regions' chunks (the layout's combined offsets and
+    chunk index). The query and key L2 norms run per region, since FLA tunes
+    them per row count; so do the recurrence, the second region's from the
+    first's final states of each segment's ``owner``, and the output. Every
+    chunk computes what the region's own call computes. ``before`` holds the
+    state each segment of the first region starts from (None: zeros). Returns
+    the output and the state each segment of the second region started from.
+    """
+
+    def regions(
+        query, key, value, g, beta, split, combined, first, second, owner, before=None
+    ):
+        # FLA's l2norm autotunes per bucket of its row count, so one call over both
+        # regions can take another configuration, and summation order, than either.
+        halves = (slice(0, split), slice(split, None))
+        q = torch.cat([l2norm_fwd(query[:, r].contiguous())[0] for r in halves], 1)
+        k = torch.cat([l2norm_fwd(key[:, r].contiguous())[0] for r in halves], 1)
         v = value.contiguous()
         g = cumsum(
-            g.contiguous(), chunk_size=CHUNK, scale=fla_chunk.RCP_LN2,
-            cu_seqlens=combined[0], chunk_indices=combined[1],
+            g.contiguous(), chunk_size=CHUNK, cu_seqlens=combined[0], chunk_indices=combined[1],
         )  # fmt: skip
         w, u, _ = intra(
             k=k, v=v, g=g, beta=beta.contiguous(),
             cu_seqlens=combined[0], chunk_size=CHUNK, chunk_indices=combined[1],
         )  # fmt: skip
-        outputs, initial = [], None
+        outputs, initial = [], before
         for rows, (offsets, chunks), last in (
             (slice(0, split), first, False),
             (slice(split, None), second, True),
@@ -619,7 +656,7 @@ def _static_regions(l2norm_fwd: Any) -> Any:
             ))  # fmt: skip
             if not last:
                 initial = final[owner].contiguous()
-        return torch.cat(outputs, dim=1).to(q.dtype)
+        return torch.cat(outputs, dim=1).to(q.dtype), initial
 
     return regions
 

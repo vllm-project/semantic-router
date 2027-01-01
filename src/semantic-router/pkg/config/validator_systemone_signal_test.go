@@ -135,6 +135,17 @@ func TestSystemOneRuleFieldErrors(t *testing.T) {
 		"turn left out with nothing else": {func(cfg *RouterConfig) {
 			cfg.SystemOneRules[0].Input.Request = new(bool)
 		}, "the rule reads input.history or input.tool_results"},
+		"history turns above 32": {func(cfg *RouterConfig) { cfg.SystemOneRules[0].Input.HistoryTurns = 33 }, "input.history_turns must be within [0, 32]"},
+		"unknown render":         {func(cfg *RouterConfig) { cfg.SystemOneRules[0].Input.Render = "json" }, "input.render must be parts or text"},
+		"text render at the response stage": {func(cfg *RouterConfig) {
+			cfg.SystemOneRules[0].Stage, cfg.SystemOneRules[0].Input = SystemOneStageResponse, SystemOneInput{Answer: true, Render: SystemOneRenderText}
+		}, "input.render: text applies to a request-stage rule"},
+		"text render with tool results": {func(cfg *RouterConfig) {
+			cfg.SystemOneRules[0].Input = SystemOneInput{HistoryTurns: 1, ToolResults: true, Render: SystemOneRenderText}
+		}, "never tool results; drop input.tool_results"},
+		"text render on a span question": {func(cfg *RouterConfig) {
+			cfg.SystemOneRules[4].Input.Render = SystemOneRenderText
+		}, "labels the text a span question locates its spans in"},
 		"turn left out at the response stage": {func(cfg *RouterConfig) {
 			cfg.SystemOneRules[0].Stage, cfg.SystemOneRules[0].Input = SystemOneStageResponse, SystemOneInput{ToolResults: true, Request: new(bool)}
 		}, "input.request: false applies to a request-stage rule"},
@@ -164,7 +175,9 @@ func TestSystemOneRuleFieldErrors(t *testing.T) {
 	accepted.SystemOneRules[0].Coverage, accepted.SystemOneRules[0].OnUnscanned = SystemOneCoverageFull, SystemOneUnscannedNoMatch
 	accepted.SystemOneRules[2].Input = SystemOneInput{History: true, ToolResults: true, Request: new(bool)}
 	accepted.SystemOneRules[1].Labels = []string{"math"}
+	accepted.SystemOneRules[1].Input = SystemOneInput{HistoryTurns: MaxSystemOneHistoryTurns, Render: SystemOneRenderText}
 	accepted.SystemOneRules[3].IgnoreLabels = []string{"shipping"}
+	accepted.SystemOneRules[3].Input = SystemOneInput{HistoryTurns: 1, Request: new(bool), Render: SystemOneRenderParts}
 	if err := validateSystemOneContracts(accepted); err != nil {
 		t.Fatalf("every field within its limits: %v", err)
 	}
@@ -332,6 +345,7 @@ func TestSystemOneAnswererLoadChecks(t *testing.T) {
 		"kai":      {Provider: ModelRuntimeProvider, Artifact: "vllm-sr/Decision-2.0-Kai-0.6B"},
 		"vela2":    {Provider: ModelRuntimeProvider, Artifact: "vllm-sr/Vela-2.0-0.3B"},
 		"fast":     {Provider: ModelRuntimeProvider, Artifact: "vllm-sr/vela3-fast"},
+		"vision":   {Provider: ModelRuntimeProvider, Artifact: "vllm-sr/vela3-fast-vision"},
 		"lite":     {Provider: ModelRuntimeProvider, Artifact: "vllm-sr/vela3-lite"},
 		"d3":       {Provider: ModelRuntimeProvider, Artifact: "vllm-sr/d3"},
 		"attached": {Provider: ModelRuntimeProvider, Endpoint: "http://runtime:8100"},
@@ -349,11 +363,13 @@ func TestSystemOneAnswererLoadChecks(t *testing.T) {
 		{span, "remote", "span_required"},
 		{span, "vela2", ""},
 		{span, "fast", ""},
+		{span, "vision", "span_required"},
 		{span, "lite", ""},
 		{span, "attached", ""},
 		{span, "custom", ""},
 		{span, "silent", ""},
 		{image, "fast", "input_modality_unsupported"},
+		{image, "vision", ""},
 		{image, "kai", "input_modality_unsupported"},
 		{image, "d3", ""},
 		{image, "lite", ""},
@@ -361,6 +377,7 @@ func TestSystemOneAnswererLoadChecks(t *testing.T) {
 		{image, "silent", ""},
 		{video, "d3", ""},
 		{video, "remote", "input_modality_unsupported"},
+		{video, "vision", "input_modality_unsupported"},
 		{audio, "d3", "input_modality_unsupported"},
 		{audio, "remote", "input_modality_unsupported"},
 		{audio, "attached", "input_modality_unsupported"},
@@ -542,5 +559,24 @@ func TestSystemOneRuleRefusesInputAudio(t *testing.T) {
 	want := `recipes[default].signals.systemone[q]: input_modality_unsupported: input.audio resolves to deployment "attached", which does not read audio input; no System One decisions request carries an audio part (rule deployment)`
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
+	}
+}
+
+// The catalog lists MOBIUS-1: a deployment of it answers the family's System
+// One types about text, images and video, and has no span head a pii or
+// hallucination rule could ask.
+func TestMobiusDeploymentsAnswerWhatTheCatalogLists(t *testing.T) {
+	for _, artifact := range []string{"vllm-sr/mobius-1"} {
+		cfg := &RouterConfig{}
+		cfg.ModelDeployments = map[string]ModelDeployment{"mobius": {Provider: ModelRuntimeProvider, Artifact: artifact}}
+		if types := cfg.DeploymentQuestionTypes("mobius"); !slices.Equal(types, []string{"choice", "noul", "score", "set"}) {
+			t.Fatalf("%s answers %v", artifact, types)
+		}
+		if modalities := cfg.DeploymentModalities("mobius"); !slices.Equal(modalities, []string{"text", "image", "video"}) {
+			t.Fatalf("%s reads %v", artifact, modalities)
+		}
+		if heads := cfg.deploymentSpanHeads("mobius"); heads != nil {
+			t.Fatalf("%s has span heads %v", artifact, heads)
+		}
 	}
 }
