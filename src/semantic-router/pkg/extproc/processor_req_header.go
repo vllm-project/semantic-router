@@ -36,6 +36,7 @@ func (r *OpenAIRouter) handleRequestHeaders(v *ext_proc.ProcessingRequest_Reques
 	if r.Config != nil {
 		ctx.sessionIDHeaders = r.Config.Headers.SessionIDHeaderNames()
 		ctx.identity = r.Config.Authz.Identity
+		ctx.protection = r.Config.RouterLearning.Protection
 	}
 	r.gateDebugHeaders(ctx)
 	// A request without trace context joins its agent run's trace.

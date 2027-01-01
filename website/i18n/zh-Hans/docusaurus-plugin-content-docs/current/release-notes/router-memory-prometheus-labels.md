@@ -1,4 +1,6 @@
 ---
+title: 发布说明：Router Memory Prometheus 标签集
+description: 某个版本改变了两个 Router Memory 指标的标签集，引用旧标签的仪表盘、录制规则和告警需要更新。
 translation:
   source_commit: "9649d02f2582471642196bde2e086c34ccb9c88c"
   source_file: "docs/release-notes/router-memory-prometheus-labels.md"

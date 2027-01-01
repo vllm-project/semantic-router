@@ -19,7 +19,7 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:aionlabs
   monogram: Ai
   monochrome: true
 conformance:

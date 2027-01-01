@@ -189,6 +189,13 @@ successful automatic receipts from the same repository PR workflow run only
 when the head, merge revision, base, and contract digest match; missing, failed,
 or invalid evidence runs again.
 
+Model Runtime can reuse the type check and CPU tests from a successful job
+without reinstalling the Transformers reference environment. The worker still
+runs `make model-runtime-fresh-check` in a new environment without Transformers,
+including the CPU suite and the latest-tokenizers check, before publishing a
+receipt. If the handoff is unavailable or the worker cannot reproduce the
+receipt digest, it runs all three Make targets.
+
 Command feedback uses 👀 for receipt, 🚀 after the rerun API succeeds, and 😕
 with an actionable bot reply for rejected requests or a trigger that could not
 be confirmed. Feedback starts when the command-handler job gets a runner. A
@@ -272,7 +279,7 @@ traces core assertions, replacement coverage, and remaining weak test oracles.
 | Local Stack memory contracts | `USE_DETERMINISTIC_MEMORY_EMBEDDINGS=0 make memory-test-integration` | Vela embedding, persistent retrieval, injection, user isolation, and persistence failure behavior. |
 | Kubernetes | `make verify PROFILE=envoy-ai-gateway` | Deployment and routed requests through the selected profile. |
 | E2E framework units | `make test-e2e-unit` | Collected Go helper and profile assertions, without starting a cluster. |
-| Recipes | `make recipe-conformance-static`; `make recipe-conformance-live-cpu-all` | Authored contracts and live CPU Preview probes for all maintained sources. |
+| Recipes | `make recipe-conformance-static`; `make recipe-conformance-live-cpu-all` | Authored contracts and live CPU Preview probes for all maintained sources. A pull request that changes only files no recipe bundle reads (decision model facts, harnesses, the site) keeps the static checks and starts no Preview. |
 | Performance | `make perf-check PERF_BASE_REF=<base-commit>` | Complete benchmark inventory and a paired comparison using identical model artifacts. |
 
 Use the prerequisites in the corresponding reusable workflow when reproducing

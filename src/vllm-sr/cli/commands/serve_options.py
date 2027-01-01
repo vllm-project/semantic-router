@@ -47,6 +47,7 @@ SERVE_OPTION_GROUPS = (
             "batch_window_ms",
             "dtype",
             "enable_shared_context",
+            "batch_invariant",
         ),
     ),
     OptionGroup(
@@ -79,6 +80,7 @@ SERVE_OPTION_GROUPS = (
             "dashboard_image",
             "with_dashboard",
             "with_observability",
+            "recipe_reference",
             "replace_active_config",
             "recipe_env_names",
             "device_ids",

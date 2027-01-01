@@ -9,6 +9,7 @@ from cli.commands.runtime_management_credentials import (
     management_credential_env_names,
 )
 from cli.commands.runtime_paths import _runtime_config_filename, resolve_state_root_dir
+from cli.commands.runtime_recipe import log_recipe_setup
 from cli.consts import HEALTH_CHECK_TIMEOUT
 from cli.container_cli import (
     container_logs,
@@ -43,6 +44,7 @@ from cli.recipe_activation_recovery import (
     recover_pending_recipe_activation_for_stack,
 )
 from cli.recipe_directory import resolve_active_recipe_directory
+from cli.recipe_setup import read_marker
 from cli.recipe_topology_contract import MANAGEMENT_CREDENTIAL_ENV
 from cli.runtime_config_coordination import runtime_config_lock_scope
 from cli.runtime_config_lock import RuntimeConfigLock
@@ -395,6 +397,10 @@ def _start_vllm_sr_locked(
         )
         if not setup_mode:
             clear_pending_activation(runtime_config_file)
+    recipe_setup = read_marker(runtime_config_file)
+    if recipe_setup is not None:
+        log_recipe_setup(recipe_setup, stack_layout)
+        return
     log_runtime_summary(
         listeners,
         stack_layout,
@@ -590,6 +596,22 @@ def stop_vllm_sr():
     stack_layout = resolve_runtime_stack()
     container_statuses = _managed_container_statuses(stack_layout)
     containers_absent = _all_containers_absent(container_statuses)
+    unknown = [
+        name
+        for name, status in container_statuses.items()
+        if status
+        not in {
+            "running",
+            "paused",
+            "restarting",
+            "created",
+            "exited",
+            "dead",
+            "not found",
+        }
+    ]
+    if unknown:
+        raise RuntimeError("Cannot determine container state: " + ", ".join(unknown))
 
     network_name = stack_layout.network_name
     stack_network_names = (network_name, stack_layout.data_network_name)
@@ -685,7 +707,11 @@ def _stop_managed_container(
         return True
     if stop_message and container_status == "running":
         log.info(stop_message)
-    if container_status == "running" and not container_stop_container(container_name):
+    if container_status in {
+        "running",
+        "paused",
+        "restarting",
+    } and not container_stop_container(container_name):
         return False
     if preserve_unadopted_data and not storage_data_volume_is_recorded(container_name):
         log.info(

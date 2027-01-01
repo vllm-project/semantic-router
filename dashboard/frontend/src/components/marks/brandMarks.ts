@@ -7,14 +7,18 @@ import antigravitySvg from '@lobehub/icons-static-svg/icons/antigravity.svg?raw'
 import claudeSvg from '@lobehub/icons-static-svg/icons/claude-color.svg?raw'
 import claudeCodeSvg from '@lobehub/icons-static-svg/icons/claudecode-color.svg?raw'
 import codexSvg from '@lobehub/icons-static-svg/icons/codex-color.svg?raw'
+import deepSeekSvg from '@lobehub/icons-static-svg/icons/deepseek-color.svg?raw'
 import geminiSvg from '@lobehub/icons-static-svg/icons/gemini-color.svg?raw'
 import gemmaSvg from '@lobehub/icons-static-svg/icons/gemma-color.svg?raw'
+import githubCopilotSvg from '@lobehub/icons-static-svg/icons/githubcopilot.svg?raw'
 import kimiSvg from '@lobehub/icons-static-svg/icons/kimi-color.svg?raw'
 import moonshotSvg from '@lobehub/icons-static-svg/icons/moonshot.svg?raw'
 import openAiSvg from '@lobehub/icons-static-svg/icons/openai.svg?raw'
 import openClawSvg from '@lobehub/icons-static-svg/icons/openclaw-color.svg?raw'
 import openCodeSvg from '@lobehub/icons-static-svg/icons/opencode.svg?raw'
 
+// Pi's own mark, which LobeHub Icons lacks (assets/harness-logos/SOURCES.json).
+import piSvg from '../../assets/harness-logos/pi-logo.svg?raw'
 import { API_CLIENT_LABEL, harnessInfo, normalizeHarnessId } from '../../pages/insightsHarness'
 
 export interface MarkNode {
@@ -103,13 +107,16 @@ export type MarkId =
   | 'claude'
   | 'claude_code'
   | 'codex'
+  | 'deepseek'
   | 'gemini'
   | 'gemma'
+  | 'github_copilot'
   | 'kimi'
   | 'moonshot'
   | 'openai'
   | 'openclaw'
   | 'opencode'
+  | 'pi'
 
 export const MARKS: Record<MarkId, Mark> = {
   anthropic: parseMark(anthropicSvg),
@@ -117,13 +124,16 @@ export const MARKS: Record<MarkId, Mark> = {
   claude: parseMark(claudeSvg),
   claude_code: parseMark(claudeCodeSvg),
   codex: parseMark(codexSvg),
+  deepseek: parseMark(deepSeekSvg),
   gemini: parseMark(geminiSvg),
   gemma: parseMark(gemmaSvg),
+  github_copilot: parseMark(githubCopilotSvg),
   kimi: parseMark(kimiSvg),
   moonshot: parseMark(moonshotSvg),
   openai: parseMark(openAiSvg),
   openclaw: parseMark(openClawSvg),
   opencode: parseMark(openCodeSvg),
+  pi: parseMark(piSvg),
 }
 
 /** Marks shown on a tile of their own, as their owners show them: Kimi's white letter on black. */
@@ -184,6 +194,9 @@ const HARNESS_MARKS: Record<string, MarkId> = {
   opencode: 'opencode',
   openclaw: 'openclaw',
   antigravity: 'antigravity',
+  deepseek_harness: 'deepseek',
+  pi: 'pi',
+  copilot_cli: 'github_copilot',
 }
 
 export function harnessMark(harness: string | null | undefined): MarkId | null {

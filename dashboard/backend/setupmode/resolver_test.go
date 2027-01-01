@@ -86,8 +86,8 @@ func freezeMTime(t *testing.T, path, content string) {
 	if err != nil {
 		t.Fatalf("re-stat %s: %v", path, err)
 	}
-	if statKey(after) != statKey(before) {
-		t.Fatalf("file identity changed despite same size and restored mtime: %+v -> %+v", statKey(before), statKey(after))
+	if statKey(after, nil) != statKey(before, nil) {
+		t.Fatalf("file identity changed despite same size and restored mtime: %+v -> %+v", statKey(before, nil), statKey(after, nil))
 	}
 }
 

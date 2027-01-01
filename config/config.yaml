@@ -237,6 +237,20 @@ providers:
         completion_per_1m: 3.4
       external_model_ids:
         internal: qwen3-32b
+      # A Messages request whose client marked no prompt-cache breakpoint, as
+      # a Chat Completions or Responses client never does, gets the Router's:
+      # the end of the tools and system prompt, the end of the conversation
+      # and the end of the previous user turn. ttl is 5m (the default) or 1h.
+      prompt_cache:
+        automatic: true
+        ttl: 5m
+        # While the client runs tools, read the prompt again shortly before
+        # the provider drops it, up to max_reads times after one answer (4 by
+        # default), when at least min_prompt_tokens of it are cached (20000).
+        keep_warm:
+          enabled: true
+          max_reads: 4
+          min_prompt_tokens: 20000
       backend_refs:
         - name: large-primary
           provider: anthropic-compatible
@@ -269,9 +283,38 @@ providers:
       # sampling_seed, sampling_top_k, sampling_penalties and
       # repetition_penalty are declared the same way; a sampling control the
       # model's API cannot carry is left out without a declaration.
+      # So are the options no answer depends on, for a backend that refuses a
+      # request with one it doesn't define: end_user_id (user),
+      # participant_names (name of a message), request_metadata,
+      # request_storage (store), prompt_cache_key, prompt_cache_retention,
+      # cache_isolation (cache_salt), text_verbosity and chat_template_kwargs.
       # developer_role, for a model that drops developer messages as DeepSeek V4
-      # does, sends them to it as system messages instead.
+      # does, sends them to it as system messages instead. provider: mistral
+      # sets what its API lacks by itself.
       unsupported_capabilities: [sampling_min_p, sampling_logit_bias]
+      # What the backends do with the reasoning of earlier replies, which a
+      # client sends back in reasoning_content: accepted, refused (a 400, as
+      # Groq answers: the Router leaves it out) or required (a 400 without it,
+      # as DeepSeek answers: the Router sends a space for a reply that has
+      # none). Omitted, the provider's catalog entry says it, else accepted.
+      reasoning_history: accepted
+      # What the backends do with a system message that is not the first message:
+      # anywhere (followed where it stands, as OpenAI does) or first (only one is
+      # read, as by Gemini's OpenAI endpoint: the Router sends one, first, and
+      # the later ones as user text). Omitted, the provider's catalog entry says
+      # it, else messages[].role in allow_lossy_translation decides.
+      system_messages: first
+      # The only efforts the backends take, of none, minimal, low, medium, high,
+      # xhigh and max: any other becomes the nearest one, the higher of two, and
+      # none the lowest. A gateway in front of DeepSeek V4 refuses medium. Needs no
+      # reasoning family. Omitted, any effort goes out as it is.
+      reasoning_efforts: [none, low, medium, high]
+      # The client APIs whose clients carry the model's reasoning for it, so that
+      # it comes back in the next step of a tool loop. messages: Claude Code, for a
+      # GPT, in the signature of a thinking block. chat: OpenCode and Pi, for a GPT
+      # or a Claude, in reasoning_details. responses: Codex, for a Claude or an open
+      # model, in the encrypted_content of a reasoning item. Omitted, none does.
+      sealed_reasoning: [messages, chat, responses]
       # The most tools the backends accept in one request, as Gemini on
       # Vertex AI takes 512 function declarations. Auto routing passes the
       # model over for a request that declares more, and a request that
@@ -326,7 +369,7 @@ providers:
       tags: [multimodal, image]
     # Catalog-backed models do not need a handwritten routing.modelCards entry.
     - name: built-in-catalog-example
-      catalog: vllm-sr/mom-v1-lite
+      catalog: vllm-sr/private-assistant
 
     # A native alias names a deployment instead of a second endpoint and key:
     # a model_runtime deployment, or a systemone deployment whose remote API
@@ -385,15 +428,35 @@ entrypoints:
     recipe: privacy-first
     # Clients of this entrypoint keep the reasoning effort they set.
     reasoning_effort_policy: when_client_unset
+  - model_names: ["vllm-sr/exhaustive-canary"]
+    targets:
+      - recipe: default
+        weight: 90
+      - recipe: privacy-first
+        weight: 10
   - api: systemone
     model_names: ["vllm-sr/auto"]
     recipe: native-handwritten
 
 recipes:
   - name: default
+    # Recipes with one session_namespace share the state of their sessions, as
+    # the versions of one recipe should. Unset, it is the recipe's name.
+    session_namespace: default
     strategy: priority
     # Replaces global.router.hosted_tool_executors for this recipe's decisions.
     hosted_tool_executors: [qwen3-32b]
+    # An instruction whose request_kind the decision model could not read (its
+    # call failed, or no option reached the threshold) keeps the session's
+    # model and effort instead of the catch-all decision; a session that holds
+    # none starts on this step of static_business_route.
+    no_reading:
+      action: hold
+      rules: [request_kind]
+      start: {decision: static_business_route, model: qwen3-32b, reasoning_effort: low}
+    # A provider's refusal goes once to the decision's next candidate from
+    # another vendor; a decision can set its own.
+    on_refusal: switch_vendor
 
     signals:
       keywords:
@@ -742,6 +805,29 @@ recipes:
             type: count
             source:
               type: tool_definition
+          predicate:
+            gte: 1
+        - name: last_turn_read_only
+          description: The latest assistant turn called a read-only tool.
+          feature:
+            type: count
+            source:
+              type: last_tool_call
+              tools: [Read, Grep, Glob]
+          predicate:
+            gte: 1
+        - name: last_turn_changed_something
+          description: The latest assistant turn made a call that is not a read, judged by tool name and, for shell tools, by the command.
+          feature:
+            type: count
+            source:
+              type: last_tool_call
+              calls:
+                - tools: [Read, Grep, Glob]
+                - tools: [Bash]
+                  argument: command
+                  pattern: '^[ \t]*(ls|cat|head|tail|wc|file|stat|rg|grep|tree|pwd|git (status|log|show))([ \t][^;&|<>\n`$]*)?$'
+              match: no_match
           predicate:
             gte: 1
         - name: requires_tool_execution
@@ -1134,6 +1220,8 @@ recipes:
         description: Static fallback for standard business traffic.
         priority: 200
         tier: 2
+        # Business answers keep a provider's refusal as it was sent.
+        on_refusal: pass
         output_contract: Preserve any explicit user-requested output format exactly.
         annotations:
           policy_class: business
@@ -2252,6 +2340,15 @@ recipes:
             rung: 1
         retention:
           move: up
+        # Once two tool turns of the instruction's loop have edited the work
+        # and something ran since, the rest of the loop goes to a cheaper model
+        # of the decision, no sooner than after_tool_turns tool turns, and comes
+        # back once when return_after_failures results in a row fail there (0
+        # never returns).
+        handoff:
+          to: qwen3-8b
+          after_tool_turns: 10
+          return_after_failures: 3
         # What an instruction this decision matches is worth to the session
         # policy when solved first time; without it, the policy's value_usd.
         # fresh_gate turns the session policy's fresh gate on for the
@@ -2543,14 +2640,17 @@ global:
     # messages as one system message and those inside the conversation as user
     # text, for chat templates that accept one system message, only first; an
     # in-conversation system or developer message reaches Responses backends
-    # as user text too. content.file sends each file in the
+    # as user text too. It applies to models whose system_messages neither they
+    # nor their provider set. content.file sends each file in the
     # conversation as a short note to a model whose capabilities leave out
     # file_input.
     # tools.defer_loading sends tools that a coding agent marks for tool search
-    # in full, for every backend format.
+    # in full, to every backend but those that take them so, as Anthropic's API
+    # does.
     # reasoning.signature drops the signature an Anthropic backend puts on its
-    # thinking, which Chat and Responses clients cannot carry, and the one a
-    # Messages client sends back to a Chat or Responses backend. store sends a
+    # thinking, and thinking it redacted, which Chat and Responses clients
+    # cannot carry, and what of it a Messages client sends back to a Chat or
+    # Responses backend. store sends a
     # request's store: true without it to a backend that keeps no completions,
     # such as a Messages backend; store: false needs no entry. tools.web_search
     # sends a request without its web search tool, OpenAI's hosted one that
@@ -2559,8 +2659,12 @@ global:
     # Responses backend of the openai provider or of a model whose capabilities
     # list server_tools, and a Messages backend of an Anthropic provider, run
     # either. A request whose only tool is the search goes to a model that runs
-    # it and is never sent without it. Empty keeps every lossy translation
-    # failing closed.
+    # it and is never sent without it. tools.custom.format sends a Messages
+    # backend a custom tool with a grammar, such as Codex's apply_patch, as a
+    # function with one string input, the grammar in that input's description,
+    # which the model reads but Messages cannot enforce; a custom tool without
+    # a grammar needs no entry. Empty keeps every lossy translation failing
+    # closed.
     allow_lossy_translation: []
     allow_request_extension_fields: []
     # The models, in order of preference, that answer a request made for a
@@ -2573,16 +2677,17 @@ global:
     # before routing with the count and the limit. Defaults to 512, the fewest
     # a major provider takes (Gemini on Vertex AI); at most 4096.
     max_tools_per_request: 512
-    # The user text that routing reads. A user message whose text matches a
-    # skip pattern (RE2) is never routing text, each strip block cuts its
-    # literal start...end spans from the routing text, and each strip pattern
-    # (RE2) then cuts its matches, such as a client's timestamp. Jailbreak,
-    # PII and content-safety signals still scan all of it; the request sent to
-    # the model is unchanged. Empty lists route on the last user message that
-    # has text.
+    # The user text that routing reads: the last user message that has text
+    # and that the agent's harness did not write itself, such as a reminder or
+    # a subagent's report, which the Router knows by their form. A user
+    # message whose text matches a skip pattern (RE2) is never routing text
+    # either, each strip block cuts its literal start...end spans from the
+    # routing text, and each strip pattern (RE2) then cuts its matches, such as
+    # a client's timestamp. Jailbreak, PII and content-safety signals still
+    # scan all of it; the request sent to the model is unchanged.
     routing_input:
       skip_user_messages_matching:
-        - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
+        - '^\[build status\]'
       strip_blocks:
         - start: '<relevant-memories>'
           end: '</relevant-memories>'
@@ -3348,6 +3453,7 @@ global:
         dtype: auto
         enable_shared_context: true
         max_model_len: 4096
+        batch_invariant: false
       # An attached model runtime: endpoint connects to a runtime started
       # elsewhere (`vllm-srun serve <hf-model>`) instead of starting one, and
       # model selects its served model. An attached runtime takes the

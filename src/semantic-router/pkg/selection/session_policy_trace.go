@@ -35,6 +35,9 @@ type SessionPolicyTrace struct {
 	HasNonPortableContext    bool
 	NonPortableContextReason string
 	DecisionDrift            bool
+	// LoopRelease is why a tool loop was let go of the candidate its session
+	// held (a LoopRelease constant), empty while it holds it.
+	LoopRelease string
 
 	HardLocked     bool
 	HardLockReason string
@@ -202,6 +205,9 @@ func (t *SessionPolicyTrace) ToMap() map[string]interface{} {
 			candidates[model] = candidate
 		}
 		out["candidate_traces"] = candidates
+	}
+	if t.LoopRelease != "" {
+		out["loop_release"] = t.LoopRelease
 	}
 	if t.CacheEconomics != nil {
 		out["cache_economics"] = t.CacheEconomics.ToMap()
