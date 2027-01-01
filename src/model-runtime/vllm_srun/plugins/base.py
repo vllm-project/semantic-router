@@ -427,7 +427,11 @@ class ModelSpec:
 
 @dataclass(frozen=True)
 class DeviceInfo:
-    """One device an accelerator offers. ``bf16``: the device computes BF16 natively."""
+    """One device an accelerator offers.
+
+    ``bf16``: the device computes BF16 natively. ``integrated``: a CUDA or ROCm GPU
+    that shares the host's memory.
+    """
 
     accelerator: str
     index: int | None
@@ -436,6 +440,7 @@ class DeviceInfo:
     free_memory: int | None = None
     bf16: bool = False
     arch: str | None = None
+    integrated: bool = False
 
     @property
     def label(self) -> str:
