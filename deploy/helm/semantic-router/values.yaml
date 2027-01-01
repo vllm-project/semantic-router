@@ -13,11 +13,11 @@ global:
 replicaCount: 1
 
 # -- Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a
-# ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing
-# claim detected with persistence.accessMode auto and not also ReadWriteMany) on a single
-# replica (autoscaling off, or maxReplicas 1), uses Recreate, and anything else Kubernetes'
-# default rolling update. A Recreate strategy given here without rollingUpdate also clears
-# server-defaulted rolling parameters.
+# ReadWriteOncePod model or data claim, or a ReadWriteOnce model claim
+# (chart-created, or an existing claim detected with persistence.accessMode auto and not
+# also ReadWriteMany) on a single replica (autoscaling off, or maxReplicas 1), uses
+# Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy
+# given here without rollingUpdate also clears server-defaulted rolling parameters.
 strategy: {}
 # How client traffic reaches the Router
 gateway:
