@@ -54,6 +54,22 @@ func TestToolWorkOfAShellCommand(t *testing.T) {
 		"docker compose up -d":                                       runs,
 		"python -c \"import json; json.dump({}, open('a.json', 'w'))\" && ls -la": makes,
 
+		// Invoking pip through Python still installs packages.
+		"python -m pip install pytest":                               looks,
+		"python3 -m pip install -r requirements.txt":                 looks,
+		"timeout 60 .venv/bin/python3.12 -I -m pip install -q numpy": looks,
+		"python -m pip install pytest && python -m pytest":           runs,
+		"python -m pytest -q":                                        runs,
+		"python check.py -m pip":                                     runs,
+		"python -m pip_check":                                        runs,
+		"python -c 'print(1)' -m pip":                                runs,
+		"sed -i 's/a/b/' a.py && python -m pip install pytest":       makes,
+		"python3 -mpip install pytest":                               looks,
+		"python3 -X dev -m pip install pytest":                       looks,
+		"python -m pytest -m pip":                                    runs,
+		"python -- -m pip":                                           runs,
+		"python-tool -m pip":                                         runs,
+
 		// Setting the work up, or tidying it, is not the work.
 		"git checkout -b feat/x && cat src/index.ts":   looks,
 		"mkdir -p src/new && touch src/new/a.ts":       looks,
