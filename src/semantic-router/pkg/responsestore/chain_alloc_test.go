@@ -10,9 +10,9 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
-// storeResponseChain stores length linked responses, numbered resp_<name>_0000
-// through fmt.Sprintf("resp_%s_%04d", name, length-1), and returns the ID of
-// the newest response.
+// storeResponseChain stores length linked responses, named resp_<name>_0000,
+// resp_<name>_0001, ... (the zero-based index in decimal), and returns the ID
+// of the newest response.
 func storeResponseChain(t *testing.T, store ResponseStore, name string, length int) string {
 	t.Helper()
 
