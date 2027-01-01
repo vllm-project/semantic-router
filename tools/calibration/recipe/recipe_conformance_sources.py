@@ -12,17 +12,14 @@ from typing import Any, Generic, Protocol, TypeVar
 # the repository root, and where their reports go.
 RECIPE_BUNDLES_SUBDIR = Path(".agent-harness") / "recipes" / "bundles"
 RECIPES_REPORT_SUBDIR = Path("recipes")
-# No live CPU job holds two recipes: one recipe's probes take 15 to 80 minutes on a
-# 4-vCPU hosted runner. evaluation.shards in its probes.yaml splits them further, so
-# that a job ends within 40 minutes on the slowest runners too: past 48 minutes, a
-# third of these jobs lost their runner (#9825).
+# One live CPU job per recipe: a routing recipe's probes take about 40 minutes on a
+# 4-vCPU hosted runner, so two recipes would not fit one 90-minute job.
 CI_SHARDS_PER_SOURCE: int | None = None
 MAX_PROBE_SHARDS = 16
 # A routing question reads at most its model's first 16,384 tokens, so a longer
-# text costs about as much as one of this size: on hosted runners, four times as
-# much as a short one.
+# text costs about as much as one of this size.
 ROUTING_READ_BYTES = 65_536
-PROBE_COST_BYTES = 20_480
+PROBE_COST_BYTES = 4_096
 
 
 class RecipeLike(Protocol):

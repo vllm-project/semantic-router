@@ -731,7 +731,7 @@ class RecipeConformanceTest(unittest.TestCase):
             self.assertFalse(report["summary"]["passed"])
 
     def test_probe_shards_spread_long_reads_and_keep_manifest_order(self) -> None:
-        costs = [("a", 1), ("b", 4), ("c", 1), ("d", 4), ("e", 1), ("f", 1)]
+        costs = [("a", 1), ("b", 17), ("c", 1), ("d", 17), ("e", 1), ("f", 1)]
 
         shards = recipe_sources.partition_probes(costs, 2)
 
@@ -741,7 +741,7 @@ class RecipeConformanceTest(unittest.TestCase):
         order = [probe_id for probe_id, _cost in costs]
         for shard in shards:
             self.assertEqual(shard, sorted(shard, key=order.index))
-        self.assertEqual(recipe_sources.probe_cost(10_000_000), 4)
+        self.assertEqual(recipe_sources.probe_cost(10_000_000), 17)
 
     def test_probe_shard_settings_are_validated(self) -> None:
         self.assertEqual(recipe_sources.probe_shard_count({}), 1)

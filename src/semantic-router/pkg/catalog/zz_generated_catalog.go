@@ -193299,7 +193299,7 @@ const builtInCatalogJSON = `{
         "hr"
       ],
       "verification": {
-        "asset_sha256": "sha256:0335eafb7c7a0dbdbf5d502868a4ca92dde97e6c24c2356cd8af599c33603f39",
+        "asset_sha256": "sha256:4dbfea233d2f9bb6fe53c11f120d3665354882d0e7ab34fef7420c267c544ea1",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193483,7 +193483,7 @@ const builtInCatalogJSON = `{
         "rtl"
       ],
       "verification": {
-        "asset_sha256": "sha256:ce0240b17e557543c12492d480e60a225b610735c56913de755b50d05bf02538",
+        "asset_sha256": "sha256:c348f8be4bfc35e1044a79324abd9390c28e9f7e54402b0ac90cb1000146a29b",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193655,7 +193655,7 @@ const builtInCatalogJSON = `{
         "operations"
       ],
       "verification": {
-        "asset_sha256": "sha256:e8979fce6c1e71dd393de43d622a2aa90abab0342d33df96e0e2f9785d10ad19",
+        "asset_sha256": "sha256:d942de6956b9cda9ddc516b0a09512bd26f0926a61fadeb84472cfecb53132f1",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -193839,7 +193839,7 @@ const builtInCatalogJSON = `{
         "spreadsheets"
       ],
       "verification": {
-        "asset_sha256": "sha256:462eef34e4a2878a5a2c26fde1cc1487cfb2f2b46643ef8758ff6239aecd3074",
+        "asset_sha256": "sha256:cc3fb9c2a3fc02ec3e1fffd47da73a7dde36caea9f87cac707deb5f121ace592",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194024,7 +194024,7 @@ const builtInCatalogJSON = `{
         "sovereign"
       ],
       "verification": {
-        "asset_sha256": "sha256:ae5b230e923e5495048d0debc8906ceda4c007c7f399405a84ef5a1ce0b701e0",
+        "asset_sha256": "sha256:738adfb83090654ce9f909d90ba2f5f0e9f3dfd1c289d02ec3641de98c1834dc",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194208,7 +194208,7 @@ const builtInCatalogJSON = `{
         "experiments"
       ],
       "verification": {
-        "asset_sha256": "sha256:8b72a0a2c1f87761a3706ad8a5a84803bfd2f05ac2ae2113e0c71fe4ff4e4acd",
+        "asset_sha256": "sha256:044e1cc1ad42984cc09044e1dbcb4364a695badf9c8488fcb190f6bd9e90d3dd",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194368,7 +194368,7 @@ const builtInCatalogJSON = `{
         "marketing"
       ],
       "verification": {
-        "asset_sha256": "sha256:0bc0060d704391871711d13737253c72b4c9ecd91ac58cc526336d804b90abf0",
+        "asset_sha256": "sha256:b525506fad7cfe43c27b147817763679611f6740b12a7150ad9e18caf84b1562",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194552,7 +194552,7 @@ const builtInCatalogJSON = `{
         "debugging"
       ],
       "verification": {
-        "asset_sha256": "sha256:ded71576fe92d0b3dce679bfd5ad14b37ec413ce0fa7ff7163d189bd168dbd0f",
+        "asset_sha256": "sha256:8960fd4bcf10703787a8e08511b16202efd996b9be5b4ae1af6b61477127db7a",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }
@@ -194723,7 +194723,7 @@ const builtInCatalogJSON = `{
         "customer-engineering"
       ],
       "verification": {
-        "asset_sha256": "sha256:2be38dc68cc22f9510d3da741405dbccb93e127571236435e1e5ea17134d3dc5",
+        "asset_sha256": "sha256:3ef9dcfe34104e7a8e500cb24d737a325ba8401b5ba97659787f163d4ec6c5ca",
         "authority": "vllm-sr-maintainers",
         "status": "claimed"
       }

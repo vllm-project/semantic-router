@@ -100,9 +100,9 @@ jobs:
         # 16 GB; without swap the kernel kills it while it loads or answers.
         if: runner.environment == 'github-hosted'
         run: |
-          # Runners on AWS keep their disk on a device-mapper snapshot, which allocates memory for every block
-          # that is written for the first time. Swapping to such blocks while memory is out stops the machine
-          # (#9825), so there the file is written once before it is used.
+          # The runners on AWS keep / on a device-mapper snapshot, which allocates memory for each block written
+          # for the first time. Swapping to such blocks while memory is out stopped about half of them (#9825),
+          # so there every block of the file is written before it is used.
           if [[ "$(findmnt -no SOURCE -T /mnt)" == /dev/mapper/* ]]; then
             sudo dd if=/dev/zero of=/mnt/recipe-conformance.swap bs=1M count=16384 status=none
           else
@@ -141,20 +141,6 @@ jobs:
       - name: Compose the recipes tree's bundles
         run: python recipes/tools/build.py bundles
 
-      # Temporary (#9825): where the recorder sends its samples.
-      - uses: actions/github-script@v7
-        with:
-          script: |
-            for (const name of ["ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL"]) {
-              core.exportVariable(name, process.env[name]);
-            }
-      - name: Record the first minutes
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: |
-          mkdir -p /tmp/first-minutes && cp e2e/testing/first_minutes.mjs /tmp/first-minutes/
-          cd /tmp/first-minutes && npm install --no-audit --no-fund @actions/artifact@2.3.2
-          nohup node first_minutes.mjs > /tmp/first-minutes/out.txt 2>&1 &
       - name: Run maintained recipe probes
         env:
           RECIPE_CONFORMANCE_RECIPES: ${{ matrix.recipes }}
@@ -163,12 +149,11 @@ jobs:
           RECIPE_CONFORMANCE_REPORT_DIR: >-
             ${{ github.workspace }}/.agent-harness/recipe-conformance/${{ matrix.report_dir }}
         run: |
-          timeout 330 make recipe-conformance-live-cpu \
+          make recipe-conformance-live-cpu \
             RECIPE_CONFORMANCE_RECIPES="$RECIPE_CONFORMANCE_RECIPES" \
             RECIPE_CONFORMANCE_PROBE_SHARD="$RECIPE_CONFORMANCE_PROBE_SHARD" \
             RECIPE_CONFORMANCE_RECIPES_ROOT="$RECIPE_CONFORMANCE_RECIPES_ROOT" \
-            RECIPE_CONFORMANCE_REPORT_DIR="$RECIPE_CONFORMANCE_REPORT_DIR" || true
-          tail -5 /tmp/first-minutes/out.txt
+            RECIPE_CONFORMANCE_REPORT_DIR="$RECIPE_CONFORMANCE_REPORT_DIR"
 
       - name: Preserve consumed image identity
         if: inputs.prebuilt-images && always()
