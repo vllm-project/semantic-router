@@ -296,9 +296,8 @@ func recordLooperIntermediateRejectedUsage(
 ) {
 	reported := ev.usage.PromptTokens > 0 || ev.usage.CompletionTokens > 0
 	if !reported || (ev.usage.Unreported && ctx.sessionTokens != nil) {
-		// When a call that answered left its usage out, the hold stands in for
-		// all of them.
-		endSessionHold(ctx, ev.usage.Unreported)
+		// A call that answered and left its usage out is charged with the hold.
+		endLooperHold(ctx, ev.usage, ev.usage.Unreported)
 	} else {
 		recordSessionTurn(ctx, responseUsageMetrics{
 			promptTokens:     int(ev.usage.PromptTokens),

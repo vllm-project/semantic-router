@@ -83,6 +83,10 @@ type StoredResponse struct {
 	// it is never a client-visible member of the stored record itself.
 	RequestEcho json.RawMessage `json:"router_request_echo,omitempty"`
 
+	// InChainSession records that the turn ran in the session its continuations
+	// share, so that session has counted its usage. Private to the Router.
+	InChainSession bool `json:"router_in_chain_session,omitempty"`
+
 	// Metadata from the request
 	Metadata map[string]string `json:"metadata,omitempty"`
 

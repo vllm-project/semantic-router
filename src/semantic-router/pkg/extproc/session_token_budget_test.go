@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -101,6 +102,15 @@ func TestSessionTokenBudgetCountsEveryLooperCall(t *testing.T) {
 	requireSessionBudgetRefusal(t, h.chat("LOOPER question", "loop"), "4200 has 0 left")
 }
 
+// One model of an escalation leaves its usage out. The session is charged the
+// 2100 tokens of the other one, not the 127 that the turn held.
+func TestSessionTokenBudgetKeepsWhatTheOtherLooperCallsReported(t *testing.T) {
+	h := newSessionTokenRoute(t, 2150)
+	response := h.chat("LOOPER PARTLY question", "loop")
+	require.Equal(t, http.StatusOK, response.Status, string(response.Body))
+	requireSessionBudgetRefusal(t, h.chat("question", "loop"), "2150 has 50 left")
+}
+
 // The entrypoint a Looper request names has no output limit, so the turn holds
 // the most one of its models may write: 1000 tokens here, and 4096 without a
 // limit.
@@ -117,22 +127,25 @@ func TestSessionTokenBudgetHoldsTheLargestLooperCall(t *testing.T) {
 	require.Equal(t, "big", router.largestLooperCall(run, &llmprotocol.Request{Model: "vllm-sr/auto"}))
 }
 
-// A stored Responses chain is one session from its first turn, though that turn
-// ran before the chain had its key.
+// A stored Responses chain is one session from its first turn. That turn runs in
+// the chain's session only when its request sets store itself, and counts once
+// either way.
 func TestSessionTokenBudgetCoversAResponsesChainFromItsFirstTurn(t *testing.T) {
 	for _, test := range []struct {
 		limit, turns int
-		left         string
+		store, left  string
 	}{
-		{4300, 2, "4300 has 100 left"},
-		{2000, 1, "2000 has 0 left"}, // the first turn alone used more
+		{4300, 2, "", "4300 has 100 left"},
+		{4300, 2, `"store":true,`, "4300 has 100 left"},
+		{2000, 1, "", "2000 has 0 left"}, // the first turn alone used more
+		{2000, 1, `"store":true,`, "2000 has 0 left"},
 	} {
-		t.Run(fmt.Sprint(test.limit), func(t *testing.T) {
+		t.Run(fmt.Sprint(test.limit, test.store), func(t *testing.T) {
 			h := newSessionTokenRoute(t, test.limit)
 			previous := ""
 			turn := func() *routing.Response {
 				response := h.send("/v1/responses", fmt.Sprintf(
-					`{"model":"vllm-sr/auto","max_output_tokens":100,"input":"question","previous_response_id":%q}`, previous), nil)
+					`{"model":"vllm-sr/auto",%s"max_output_tokens":100,"input":"question","previous_response_id":%q}`, test.store, previous), nil)
 				var answer struct{ ID string }
 				require.NoError(t, json.Unmarshal(response.Body, &answer))
 				previous = answer.ID
@@ -203,6 +216,21 @@ func TestSessionTokenHoldEndsWithTheUsageItsTurnReports(t *testing.T) {
 			ctx.UpstreamStatusCode = http.StatusOK
 			r.reportSemanticStreamingUsage(ctx, time.Second, invalidResponseTerminalUsage("authoritative_usage_missing"))
 		}, true},
+		{"a streamed Looper run with one call that left usage out", func(r *OpenAIRouter, ctx *RequestContext) {
+			ctx.UpstreamStatusCode, ctx.LooperStreamingActive = http.StatusOK, true
+			ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 5, CompletionTokens: 5, TotalTokens: 10, Unreported: true}
+			r.reportSemanticStreamingUsage(ctx, time.Second, responseUsageMetrics{promptTokens: 10, completionTokens: 10})
+		}, true},
+		{"a streamed Looper run that was cut short", func(r *OpenAIRouter, ctx *RequestContext) {
+			ctx.UpstreamStatusCode, ctx.LooperStreamingActive = http.StatusOK, true
+			ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 5, CompletionTokens: 5, TotalTokens: 10}
+			r.settleAbortedLooperStreamingUsage(ctx, context.Canceled)
+		}, true},
+		{"a streamed Looper run whose calls all reported", func(r *OpenAIRouter, ctx *RequestContext) {
+			ctx.UpstreamStatusCode, ctx.LooperStreamingActive = http.StatusOK, true
+			ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 5, CompletionTokens: 5, TotalTokens: 10}
+			r.reportSemanticStreamingUsage(ctx, time.Second, responseUsageMetrics{promptTokens: 10, completionTokens: 10})
+		}, false},
 		{"a failed Looper run whose calls left usage out", func(_ *OpenAIRouter, ctx *RequestContext) {
 			recordLooperIntermediateRejectedUsage(ctx, "", "", looperFailureEvidence{usage: looper.TokenUsage{Unreported: true}})
 		}, true},

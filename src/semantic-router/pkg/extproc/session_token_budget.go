@@ -64,16 +64,17 @@ func (r *OpenAIRouter) reserveSessionTokens(ctx *RequestContext, model string, r
 	return nil
 }
 
-// chainRootTokens is what the first turn of a stored Responses chain used. The
-// chain's session is named after that turn's response, so the turn itself ran
-// in a session of its own, and its usage is read from the stored response.
+// chainRootTokens is what the first turn of a stored Responses chain used
+// outside the chain's session, read from the stored response. The session is
+// named after that turn's response, and the turn itself runs in it only when
+// its request sets store to true and names no session.
 func chainRootTokens(ctx *RequestContext) int64 {
 	state := ctx.ResponseObjectState
 	if ctx.SessionProvenance != SessionProvenanceResponseAPI || state == nil || len(state.ConversationHistory) == 0 {
 		return 0
 	}
 	root := state.ConversationHistory[0]
-	if root == nil || root.Usage == nil {
+	if root == nil || root.Usage == nil || root.InChainSession {
 		return 0
 	}
 	return int64(root.Usage.InputTokens) + int64(root.Usage.OutputTokens)
@@ -122,10 +123,17 @@ func (r *OpenAIRouter) respondSessionTokensRefused(ctx *RequestContext, requeste
 }
 
 // takeSessionReservation hands the turn's hold to the usage that settles it;
-// zero without one.
-func (ctx *RequestContext) takeSessionReservation() uint64 {
+// zero without one. The usage of a streamed Looper run that was cut short or
+// whose calls left usage out does not settle it: the turn keeps what that usage
+// leaves of its hold, and its end charges the rest.
+func (ctx *RequestContext) takeSessionReservation(usage responseUsageMetrics) uint64 {
 	hold := ctx.sessionTokens
 	if hold == nil {
+		return 0
+	}
+	if ctx.LooperStreamingActive && (ctx.StreamingAborted || ctx.LooperIntermediateUsage.Unreported) {
+		hold.prompt = max(hold.prompt-usage.promptTokens, 0)
+		hold.output = max(hold.output-usage.completionTokens, 0)
 		return 0
 	}
 	ctx.sessionTokens = nil
@@ -139,6 +147,17 @@ func finishSessionTokens(ctx *RequestContext) {
 	if ctx != nil {
 		endSessionHold(ctx, ctx.UpstreamStatusCode >= http.StatusOK && ctx.UpstreamStatusCode < http.StatusMultipleChoices)
 	}
+}
+
+// endLooperHold ends the hold of a Looper run that no usage settled. When a call
+// that answered left its usage out, the session is charged the hold, or what the
+// other calls reported where that is more.
+func endLooperHold(ctx *RequestContext, usage looper.TokenUsage, charge bool) {
+	if hold := ctx.sessionTokens; hold != nil {
+		hold.prompt = max(hold.prompt, int(usage.PromptTokens))
+		hold.output = max(hold.output, int(usage.CompletionTokens))
+	}
+	endSessionHold(ctx, charge)
 }
 
 // endSessionHold ends the turn's hold, if it still has one: the session is
