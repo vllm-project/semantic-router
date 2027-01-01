@@ -97,3 +97,41 @@ func TestRouterSessionMemoryKeepsTheLatestCacheReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestASumOfCallsReachesTheTotalsAndItsLastCallTheReceipt(t *testing.T) {
+	ResetRouterSessionMemoryForTesting()
+	t.Cleanup(ResetRouterSessionMemoryForTesting)
+	at := time.Unix(1_800_000_000, 0)
+	last := CallUsage{
+		Usage:          modelpricing.Usage{PromptTokens: 20000, CachedInputTokens: 18000, CompletionTokens: 500},
+		CacheReported:  true,
+		CacheReadsOnly: true,
+	}
+	record := func(call CallUsage, at time.Time) RouterSessionSnapshot {
+		RecordSessionUsage(SessionUsageParams{
+			SessionID: "sess-sum", Model: "premium", PromptTokens: 80000, CachedPromptTokens: 72000, CacheWriteTokens: 3000,
+			CompletionTokens: 2000, CacheReported: true, LastCall: &call, Timestamp: at,
+		})
+		snapshot, ok := PeekRouterSessionSnapshot("sess-sum", at)
+		if !ok || snapshot.LastCacheReceipt == nil {
+			t.Fatalf("no receipt: %+v", snapshot)
+		}
+		return snapshot
+	}
+
+	snapshot := record(last, at)
+	if snapshot.CumulativePromptTokens != 80000 || snapshot.CumulativeCachedTokens != 72000 ||
+		snapshot.CumulativeCacheWriteTokens != 3000 || snapshot.CumulativeCompletionTokens != 2000 {
+		t.Fatalf("the totals lost the sum: %+v", snapshot)
+	}
+	want := modelpricing.Receipt{Model: "premium", Usage: last.Usage, CacheReported: true, CacheReadsOnly: true, At: at}
+	if *snapshot.LastCacheReceipt != want {
+		t.Fatalf("last cache receipt = %+v, want %+v", *snapshot.LastCacheReceipt, want)
+	}
+
+	// A last call that is not known leaves a receipt without cache counts.
+	at = at.Add(time.Second)
+	if got := *record(CallUsage{}, at).LastCacheReceipt; got != (modelpricing.Receipt{Model: "premium", At: at}) {
+		t.Fatalf("unknown last call: receipt = %+v", got)
+	}
+}

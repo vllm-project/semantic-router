@@ -92,6 +92,13 @@ type SessionDecisionParams struct {
 	Timestamp      time.Time
 }
 
+// CallUsage is the usage of one model call as a cache receipt keeps it.
+type CallUsage struct {
+	Usage          modelpricing.Usage
+	CacheReported  bool
+	CacheReadsOnly bool
+}
+
 // SessionUsageParams records response-side usage into router-owned session
 // memory. Costs are in the pricing currency selected by the router config.
 type SessionUsageParams struct {
@@ -114,6 +121,11 @@ type SessionUsageParams struct {
 	// keeps it only once the backend has shown that it caches (see
 	// showsCacheReads).
 	CacheReadsOnly bool
+	// LastCall, when set, is the usage of the call that gave the answer, for a
+	// turn whose counts sum several calls, such as a Looper's. The session's
+	// totals take the sum; its cache receipt takes this call, because the next
+	// turn does not send the earlier calls' prompts to the model.
+	LastCall *CallUsage
 	// Apart marks the usage of a request held under a key of its own in the
 	// session, such as a side request's. It counts in the session's usage but
 	// neither sets the session's model nor replaces its receipt.
@@ -325,33 +337,46 @@ func RecordSessionUsage(p SessionUsageParams) {
 	}
 	// Responses can complete out of order; the latest one describes the cache.
 	if !p.Apart && (st.lastCacheReceipt == nil || !now.Before(st.lastCacheReceipt.At)) {
+		call := p.receiptCall()
 		st.lastCacheReceipt = &modelpricing.Receipt{
-			Model: p.Model,
-			Usage: modelpricing.Usage{
-				PromptTokens:       p.PromptTokens,
-				CachedInputTokens:  p.CachedPromptTokens,
-				CacheWriteTokens:   p.CacheWriteTokens,
-				CacheWrite5mTokens: p.CacheWrite5mTokens,
-				CacheWrite1hTokens: p.CacheWrite1hTokens,
-				CompletionTokens:   p.CompletionTokens,
-			},
-			CacheReported:  p.CacheReported,
-			CacheReadsOnly: p.CacheReported && p.CacheReadsOnly && showsCacheReads(st.lastCacheReceipt, p),
+			Model:          p.Model,
+			Usage:          call.Usage,
+			CacheReported:  call.CacheReported,
+			CacheReadsOnly: call.CacheReported && call.CacheReadsOnly && showsCacheReads(st.lastCacheReceipt, p.Model, call),
 			At:             now,
 		}
 	}
 }
 
-// showsCacheReads reports whether the backend serving p has shown that it
+// receiptCall is the call the turn's cache receipt describes.
+func (p SessionUsageParams) receiptCall() CallUsage {
+	if p.LastCall != nil {
+		return *p.LastCall
+	}
+	return CallUsage{
+		Usage: modelpricing.Usage{
+			PromptTokens:       p.PromptTokens,
+			CachedInputTokens:  p.CachedPromptTokens,
+			CacheWriteTokens:   p.CacheWriteTokens,
+			CacheWrite5mTokens: p.CacheWrite5mTokens,
+			CacheWrite1hTokens: p.CacheWrite1hTokens,
+			CompletionTokens:   p.CompletionTokens,
+		},
+		CacheReported:  p.CacheReported,
+		CacheReadsOnly: p.CacheReadsOnly,
+	}
+}
+
+// showsCacheReads reports whether the backend serving call has shown that it
 // caches: this response read from its cache, or the session's previous
 // receipt on the same model did, or was itself reads-only. A backend that
 // reports a read count with caching off (always 0) never qualifies, so its
 // receipts are not taken to have cached the prompt.
-func showsCacheReads(previous *modelpricing.Receipt, p SessionUsageParams) bool {
-	if p.CachedPromptTokens > 0 {
+func showsCacheReads(previous *modelpricing.Receipt, model string, call CallUsage) bool {
+	if call.Usage.CachedInputTokens > 0 {
 		return true
 	}
-	return previous != nil && previous.Model == p.Model &&
+	return previous != nil && previous.Model == model &&
 		(previous.CacheReadsOnly || previous.Usage.CachedInputTokens > 0)
 }
 

@@ -195,6 +195,7 @@ func (l *RatingsLooper) formatRatingsJSONResponse(responses []*ModelResponse, mo
 	return &Response{
 		Body: body, ContentType: "application/json", Model: modelsUsed[len(modelsUsed)-1],
 		ModelsUsed: modelsUsed, Iterations: iterations, AlgorithmType: "ratings", Usage: SumUsage(responses...),
+		FinalCallUsage: responses[len(responses)-1].Usage,
 	}, nil
 }
 
@@ -329,13 +330,14 @@ func (l *RatingsLooper) formatRatingsStreamingResponse(responses []*ModelRespons
 	}
 
 	return &Response{
-		Body:          []byte(strings.Join(sseChunks, "")),
-		BufferedBody:  bufferedBody,
-		ContentType:   "text/event-stream",
-		Model:         modelsUsed[len(modelsUsed)-1],
-		ModelsUsed:    modelsUsed,
-		Iterations:    iterations,
-		AlgorithmType: "ratings",
-		Usage:         SumUsage(responses...),
+		Body:           []byte(strings.Join(sseChunks, "")),
+		BufferedBody:   bufferedBody,
+		ContentType:    "text/event-stream",
+		Model:          modelsUsed[len(modelsUsed)-1],
+		ModelsUsed:     modelsUsed,
+		Iterations:     iterations,
+		AlgorithmType:  "ratings",
+		Usage:          SumUsage(responses...),
+		FinalCallUsage: responses[len(responses)-1].Usage,
 	}, nil
 }

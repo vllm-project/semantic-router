@@ -215,6 +215,15 @@ func (agg *AggregatedResponse) finishReason() string {
 	return backendFinishReason(agg.Responses[len(agg.Responses)-1])
 }
 
+// finalCallUsage is the usage of the last response, whose answer the aggregate
+// ends with.
+func (agg *AggregatedResponse) finalCallUsage() TokenUsage {
+	if len(agg.Responses) == 0 {
+		return TokenUsage{}
+	}
+	return agg.Responses[len(agg.Responses)-1].Usage
+}
+
 func aggregatedUsageResponses(agg *AggregatedResponse) []*ModelResponse {
 	if agg != nil && agg.UsageResponses != nil {
 		return agg.UsageResponses
@@ -245,13 +254,14 @@ func (l *BaseLooper) formatJSONResponse(agg *AggregatedResponse, modelsUsed []st
 				body, err := json.Marshal(raw)
 				if err == nil {
 					return &Response{
-						Body:          body,
-						ContentType:   "application/json",
-						Model:         agg.FinalModel,
-						ModelsUsed:    modelsUsed,
-						Iterations:    iterations,
-						AlgorithmType: "simple",
-						Usage:         usage,
+						Body:           body,
+						ContentType:    "application/json",
+						Model:          agg.FinalModel,
+						ModelsUsed:     modelsUsed,
+						Iterations:     iterations,
+						AlgorithmType:  "simple",
+						Usage:          usage,
+						FinalCallUsage: agg.finalCallUsage(),
 					}, nil
 				}
 			}
@@ -266,13 +276,14 @@ func (l *BaseLooper) formatJSONResponse(agg *AggregatedResponse, modelsUsed []st
 		last := agg.Responses[len(agg.Responses)-1]
 		if body, ok := rewriteTaggedToolCallResponse(last.Raw, agg.FinalModel, usage); ok {
 			return &Response{
-				Body:          body,
-				ContentType:   "application/json",
-				Model:         agg.FinalModel,
-				ModelsUsed:    modelsUsed,
-				Iterations:    iterations,
-				AlgorithmType: "simple",
-				Usage:         usage,
+				Body:           body,
+				ContentType:    "application/json",
+				Model:          agg.FinalModel,
+				ModelsUsed:     modelsUsed,
+				Iterations:     iterations,
+				AlgorithmType:  "simple",
+				Usage:          usage,
+				FinalCallUsage: agg.finalCallUsage(),
 			}, nil
 		}
 	}
@@ -301,13 +312,14 @@ func (l *BaseLooper) formatJSONResponse(agg *AggregatedResponse, modelsUsed []st
 	}
 
 	return &Response{
-		Body:          body,
-		ContentType:   "application/json",
-		Model:         agg.FinalModel,
-		ModelsUsed:    modelsUsed,
-		Iterations:    iterations,
-		AlgorithmType: "simple",
-		Usage:         usage,
+		Body:           body,
+		ContentType:    "application/json",
+		Model:          agg.FinalModel,
+		ModelsUsed:     modelsUsed,
+		Iterations:     iterations,
+		AlgorithmType:  "simple",
+		Usage:          usage,
+		FinalCallUsage: agg.finalCallUsage(),
 	}, nil
 }
 
@@ -413,6 +425,7 @@ func (l *BaseLooper) formatStreamingResponse(agg *AggregatedResponse, modelsUsed
 		body := concatModelSSEStreams(agg.Responses)
 		resp := streamingLooperResponse(body, agg.FinalModel, modelsUsed, iterations, "simple")
 		resp.Usage = usage
+		resp.FinalCallUsage = agg.finalCallUsage()
 		return resp, nil
 	}
 
@@ -428,6 +441,7 @@ func (l *BaseLooper) formatStreamingResponse(agg *AggregatedResponse, modelsUsed
 	)
 	resp := streamingLooperResponse(sseBody, agg.FinalModel, modelsUsed, iterations, "simple")
 	resp.Usage = usage
+	resp.FinalCallUsage = agg.finalCallUsage()
 	return resp, nil
 }
 

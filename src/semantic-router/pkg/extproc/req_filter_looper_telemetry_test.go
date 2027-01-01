@@ -1,6 +1,8 @@
 package extproc
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,10 +14,12 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelpricing"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	replaystore "github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
@@ -296,7 +300,7 @@ func TestUpdateLooperReplayUsageSkipsIncompleteAggregates(t *testing.T) {
 	assert.Nil(t, record.CacheWriteTokens)
 }
 
-func TestLooperStreamingUsageIsNotPricedAsReadsOnly(t *testing.T) {
+func TestLooperStreamingSumIsNotReadsOnlyButItsLastCallIs(t *testing.T) {
 	sessiontelemetry.ResetForTesting()
 	sessiontelemetry.ResetLastModelForTesting()
 	t.Cleanup(sessiontelemetry.ResetForTesting)
@@ -336,6 +340,123 @@ func TestLooperStreamingUsageIsNotPricedAsReadsOnly(t *testing.T) {
 	snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(routingSessionStateKey(reqCtx), time.Now())
 	require.True(t, ok)
 	require.NotNil(t, snapshot.LastCacheReceipt)
-	assert.False(t, snapshot.LastCacheReceipt.CacheReadsOnly)
+	// The receipt holds the final call alone, which did report reads only.
+	assert.True(t, snapshot.LastCacheReceipt.CacheReadsOnly)
+	assert.Equal(t, 1000, snapshot.LastCacheReceipt.Usage.PromptTokens)
 	assert.Equal(t, 500, snapshot.LastCacheReceipt.Usage.CachedInputTokens)
+}
+
+// The session's receipt prices a switch away from the model that answered, so
+// calls the Looper made before it must not change the decision.
+func TestLooperReceiptHoldsOnlyTheLastCall(t *testing.T) {
+	const prompt, read, written, output = 20000, 18000, 1000, 500
+	usageBody := func(details string) looper.TokenUsage {
+		var usage looper.TokenUsage
+		require.NoError(t, json.Unmarshal([]byte(`{"prompt_tokens":20000,"completion_tokens":500,"total_tokens":20500`+details+`}`), &usage))
+		return usage
+	}
+	reported := usageBody(`,"prompt_tokens_details":{"cached_tokens":18000,"cache_write_tokens":1000}`)
+	readsOnly := usageBody(`,"prompt_tokens_details":{"cached_tokens":18000}`)
+	silentPanel := looper.TokenUsage{PromptTokens: 3 * prompt, CompletionTokens: 3 * output, TotalTokens: 3 * (prompt + output)}
+	cachedPanel := silentPanel
+	cachedPanel.CachedInputTokens, cachedPanel.CacheWriteTokens = 3*read, 3*written
+
+	for _, tt := range []struct {
+		name               string
+		panel, last        looper.TokenUsage
+		reported, readOnly bool
+		prefix             int
+		decision           string
+	}{
+		{"panel without cache counts", silentPanel, reported, true, false, 19000, selection.CacheEconomicsHold},
+		{"panel with cache counts", cachedPanel, reported, true, false, 19000, selection.CacheEconomicsHold},
+		{"last call reports reads only", cachedPanel, readsOnly, true, true, 20000, selection.CacheEconomicsHold},
+		{"last call reports no cache counts", cachedPanel, usageBody(``), false, false, 0, selection.CacheEconomicsFallback},
+	} {
+		for _, streamed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, streamed %v", tt.name, streamed), func(t *testing.T) {
+				sessiontelemetry.ResetForTesting()
+				sessiontelemetry.ResetLastModelForTesting()
+				t.Cleanup(sessiontelemetry.ResetForTesting)
+				t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
+
+				ctx := &RequestContext{RequestID: "req-last-call", SessionID: "session-last-call", RequestModel: "current"}
+				sum := tt.panel.Add(&looper.ModelResponse{Usage: tt.last})
+				router := &OpenAIRouter{Config: &config.RouterConfig{}}
+				if streamed {
+					ctx.LooperStreamingActive, ctx.LooperIntermediateUsage = true, tt.panel
+					ctx.SemanticResponse = &llmprotocol.Response{Usage: semanticUsageOfCall(tt.last)}
+					recordSessionTurn(ctx, router.takeNeutralResponseUsage(ctx), sessiontelemetry.TurnPricing{})
+				} else {
+					router.recordSuccessfulLooperExecution(&looper.Response{Model: "current", Usage: sum, FinalCallUsage: tt.last},
+						"vllm-sr/auto", &config.Decision{Name: "panel"}, ctx, nil)
+				}
+
+				snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(routingSessionStateKey(ctx), time.Now())
+				require.True(t, ok)
+				assert.Equal(t, sum.PromptTokens, snapshot.CumulativePromptTokens, "the totals keep the sum")
+				assert.Equal(t, sum.CachedInputTokens, snapshot.CumulativeCachedTokens)
+				assert.Equal(t, sum.CompletionTokens, snapshot.CumulativeCompletionTokens)
+
+				receipt := snapshot.LastCacheReceipt
+				require.NotNil(t, receipt)
+				assert.Equal(t, prompt, receipt.Usage.PromptTokens)
+				assert.Equal(t, tt.reported, receipt.CacheReported)
+				assert.Equal(t, tt.readOnly, receipt.CacheReadsOnly)
+
+				got := selection.EvaluateCacheSwitch(lastCallSwitch(receipt))
+				assert.Equal(t, tt.decision, got.Decision, got.Reason)
+				assert.Equal(t, tt.prefix, got.CachedPrefixTokens)
+			})
+		}
+	}
+}
+
+func TestLooperReceiptHasNoCacheCountsWhenTheLastCallIsUnknown(t *testing.T) {
+	sessiontelemetry.ResetForTesting()
+	sessiontelemetry.ResetLastModelForTesting()
+	t.Cleanup(sessiontelemetry.ResetForTesting)
+	t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
+
+	ctx := &RequestContext{RequestID: "req-unknown-call", SessionID: "session-unknown-call", RequestModel: "current"}
+	(&OpenAIRouter{Config: &config.RouterConfig{}}).recordSuccessfulLooperExecution(&looper.Response{
+		Model: "current",
+		Usage: looper.TokenUsage{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 120, CachedInputTokens: 40, CacheWriteTokens: 10},
+	}, "vllm-sr/auto", &config.Decision{Name: "panel"}, ctx, nil)
+
+	snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot(routingSessionStateKey(ctx), time.Now())
+	require.True(t, ok)
+	require.NotNil(t, snapshot.LastCacheReceipt)
+	assert.Equal(t, int64(40), snapshot.CumulativeCachedTokens)
+	assert.Equal(t, selection.CacheReasonCacheNotReported, selection.EvaluateCacheSwitch(lastCallSwitch(snapshot.LastCacheReceipt)).Reason)
+}
+
+// lastCallSwitch asks for a switch to a model at 90% of the current one's prices.
+func lastCallSwitch(receipt *modelpricing.Receipt) selection.CacheSwitchInput {
+	rates := func(share float64) modelpricing.Rates {
+		read, write := 0.30*share, 3.75*share
+		return modelpricing.Rates{Currency: "USD", PromptPer1M: 3 * share, CachedInputPer1M: &read, CacheWritePer1M: &write, CompletionPer1M: 15 * share}
+	}
+	return selection.CacheSwitchInput{
+		Config:  config.CacheEconomicsConfig{CacheTTLSeconds: 300, DefaultRemainingTurns: 3},
+		Current: "current", Proposed: "proposed", Receipt: receipt, ReceiptAge: time.Minute,
+		Rates: map[string]modelpricing.Rates{"current": rates(1), "proposed": rates(0.9)},
+	}
+}
+
+func semanticUsageOfCall(usage looper.TokenUsage) llmprotocol.Usage {
+	count := func(v int64) llmprotocol.TokenCount {
+		return llmprotocol.TokenCount{Value: replayInt64Ptr(v), Provenance: llmprotocol.UsageAuthoritative}
+	}
+	out := llmprotocol.Usage{
+		State: llmprotocol.UsageAvailable, InputTotal: count(usage.PromptTokens),
+		OutputTotal: count(usage.CompletionTokens), Total: count(usage.TotalTokens),
+	}
+	if usage.CacheReadReported() {
+		out.InputCacheRead = count(usage.CachedInputTokens)
+	}
+	if usage.CacheWriteReported() {
+		out.InputCacheWrite = count(usage.CacheWriteTokens)
+	}
+	return out
 }

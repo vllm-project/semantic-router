@@ -867,7 +867,9 @@ func (r *OpenAIRouter) recordSuccessfulLooperExecution(
 	// Looper usage is an aggregate across potentially differently priced
 	// calls. Preserve continuity, cache buckets, and completeness without
 	// charging the whole cascade at the final response model's price.
-	recordSessionTurn(reqCtx, looperResponseUsageMetrics(resp.Usage), sessiontelemetry.TurnPricing{})
+	usage := looperResponseUsageMetrics(resp.Usage)
+	usage.lastCall = looperFinalCallUsageMetrics(resp.FinalCallUsage)
+	recordSessionTurn(reqCtx, usage, sessiontelemetry.TurnPricing{})
 
 	// Update router replay with success status (looper returns immediate response with 200)
 	r.updateRouterReplayStatus(reqCtx, 200, false)
@@ -916,6 +918,20 @@ func (r *OpenAIRouter) updateLooperReplayUsage(ctx *RequestContext, usage looper
 			RouterCalls: []store.RouterCallCost{looperRouterCalls(ctx.VSRLooperDiagnostics, usage, calls)},
 		},
 	})
+}
+
+// looperFinalCallUsageMetrics is the usage of the call that gave a Looper's
+// answer, or nil when it is not known. One call, unlike the sum, tells a
+// reported zero from an omitted cache field.
+func looperFinalCallUsageMetrics(usage looper.TokenUsage) *responseUsageMetrics {
+	if !usage.Complete() {
+		return nil
+	}
+	metrics := looperResponseUsageMetrics(usage)
+	metrics.cachedPromptTokensReported = usage.CacheReadReported()
+	metrics.cacheWriteTokensReported = usage.CacheWriteReported()
+	metrics.cacheCountsAggregated = false
+	return &metrics
 }
 
 func looperResponseUsageMetrics(usage looper.TokenUsage) responseUsageMetrics {

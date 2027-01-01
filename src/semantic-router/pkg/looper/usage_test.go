@@ -99,7 +99,7 @@ func TestTokenUsageMap(t *testing.T) {
 		if err := json.Unmarshal(body, &decoded); err != nil {
 			t.Fatalf("unmarshal usage map: %v", err)
 		}
-		if decoded != u {
+		if decoded = SumUsage(&ModelResponse{Usage: decoded}); decoded != u {
 			t.Errorf("usage map round-trip = %+v, want %+v", decoded, u)
 		}
 	}
@@ -160,5 +160,84 @@ func TestBaseLooper_FormatJSONResponse_AggregatesUsage(t *testing.T) {
 	}
 	if parsed.Usage != wantUsage {
 		t.Errorf("body usage = %+v, want %+v", parsed.Usage, wantUsage)
+	}
+}
+
+func TestOneCallsUsageTellsAReportedZeroFromAnOmittedCacheCount(t *testing.T) {
+	for _, tt := range []struct {
+		name, details string
+		read, write   bool
+	}{
+		{"no cache counts", ``, false, false},
+		{"reads only", `,"prompt_tokens_details":{"cached_tokens":0}`, true, false},
+		{"reads and writes", `,"prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":0}`, true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			usage := parseResponseUsage([]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12` + tt.details + `}}`))
+			if usage.CacheReadReported() != tt.read || usage.CacheWriteReported() != tt.write {
+				t.Fatalf("read reported %v, write reported %v", usage.CacheReadReported(), usage.CacheWriteReported())
+			}
+			sum := usage.Add(&ModelResponse{Usage: usage})
+			if sum.CacheReadReported() || sum.CacheWriteReported() {
+				t.Fatal("a sum of calls must not say which cache counts were reported")
+			}
+		})
+	}
+}
+
+func TestEveryLooperResponseCarriesItsFinalCallsUsage(t *testing.T) {
+	call := func(model string, prompt int64) *ModelResponse {
+		return &ModelResponse{
+			Model: model, Content: "answer from " + model,
+			Usage: TokenUsage{PromptTokens: prompt, CompletionTokens: 2, TotalTokens: prompt + 2, CachedInputTokens: prompt / 2, cacheReadReported: true},
+		}
+	}
+	first, final := call("panel", 10), call("final", 30)
+	sum, models := SumUsage(first, final), []string{"panel", "final"}
+	agg := &AggregatedResponse{Models: models, Responses: []*ModelResponse{first, final}, CombinedContent: "answer", FinalModel: "final"}
+	round := []RoundResponse{{Round: 1, Breadth: 1}}
+	last := IntermediateResp{Model: final.Model, Content: final.Content, Usage: final.Usage}
+	base, ratings, fusion, remom, escalate := &BaseLooper{}, &RatingsLooper{}, &FusionLooper{}, &ReMoMLooper{}, &EscalateLooper{BaseLooper: &BaseLooper{}}
+
+	for name, format := range map[string]func() (*Response, error){
+		"base":        func() (*Response, error) { return base.formatJSONResponse(agg, models, 2) },
+		"base stream": func() (*Response, error) { return base.formatStreamingResponse(agg, models, 2) },
+		"escalate":    func() (*Response, error) { return escalate.formatEscalateJSONResponse(agg, models, 2) },
+		"escalate stream": func() (*Response, error) {
+			return escalate.formatEscalateStreamingResponse(agg, models, 2, true)
+		},
+		"ratings":        func() (*Response, error) { return ratings.formatRatingsJSONResponse(agg.Responses, models, 2) },
+		"ratings stream": func() (*Response, error) { return ratings.formatRatingsStreamingResponse(agg.Responses, models, 2) },
+		"fusion": func() (*Response, error) {
+			return fusion.formatFusionJSONResponse(final, models, 2, fusionExecutionConfig{}, nil, sum)
+		},
+		"fusion stream": func() (*Response, error) {
+			return fusion.formatFusionStreamingResponse(final, models, 2, fusionExecutionConfig{}, nil, sum)
+		},
+		"workflows": func() (*Response, error) {
+			return formatWorkflowJSONResponse(final, models, 2, nil, sum, workflowsExecutionConfig{})
+		},
+		"workflows stream": func() (*Response, error) {
+			return formatWorkflowStreamingResponse(final, models, 2, nil, sum, workflowsExecutionConfig{})
+		},
+		"remom": func() (*Response, error) {
+			return remom.formatReMoMJSONResponse(last, round, models, 2, sum, &config.ReMoMAlgorithmConfig{})
+		},
+		"remom stream": func() (*Response, error) {
+			return remom.formatReMoMStreamingResponse(last, round, models, 2, sum, &config.ReMoMAlgorithmConfig{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			response, err := format()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.FinalCallUsage != final.Usage {
+				t.Errorf("final call usage = %+v, want %+v", response.FinalCallUsage, final.Usage)
+			}
+			if response.Usage != sum {
+				t.Errorf("usage = %+v, want the sum %+v", response.Usage, sum)
+			}
+		})
 	}
 }

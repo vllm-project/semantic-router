@@ -906,7 +906,7 @@ missing, the switch guard decides as before and replay records why:
 | --- | --- |
 | `no_receipt` | No response has been recorded on the key yet. |
 | `receipt_other_model` | The last response came from another model. |
-| `cache_not_reported` | The backend reported no cache reads or writes. |
+| `cache_not_reported` | The backend reported no cache reads or writes. After a Looper turn, this is the call that gave the answer: the Looper's earlier calls count in the session's totals, not here. |
 | `no_cache_price` | A model has no `pricing`, or neither `cached_input_per_1m` nor `cache_write_per_1m`. |
 | `currency_mismatch` | The two models are priced in different currencies. |
 

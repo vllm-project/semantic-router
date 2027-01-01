@@ -575,6 +575,7 @@ func (l *FusionLooper) formatFusionJSONResponse(
 		AlgorithmType:         "fusion",
 		IntermediateResponses: trace,
 		Usage:                 usage,
+		FinalCallUsage:        finalResp.Usage,
 	}, cfg, trace)
 }
 
@@ -607,6 +608,7 @@ func (l *FusionLooper) formatFusionToolCallJSONResponse(
 		AlgorithmType:         "fusion",
 		IntermediateResponses: trace,
 		Usage:                 usage,
+		FinalCallUsage:        finalResp.Usage,
 	}, cfg, trace)
 }
 
@@ -635,6 +637,7 @@ func (l *FusionLooper) formatFusionStreamingResponse(
 	resp := streamingLooperResponse(body, finalResp.Model, modelsUsed, iterations, "fusion")
 	resp.IntermediateResponses = trace
 	resp.Usage = usage
+	resp.FinalCallUsage = finalResp.Usage
 	return withFusionExtension(resp, cfg, trace)
 }
 

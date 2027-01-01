@@ -224,6 +224,7 @@ func recordRouterSessionUsageFromContext(
 		CacheAccountingSource:       accounting.source,
 		CacheReported:               usageReportsCache(usage),
 		CacheReadsOnly:              usageReportsCacheReadsOnly(usage),
+		LastCall:                    lastCallUsage(usage),
 		Apart:                       ctx.protectionKeyApart,
 		Timestamp:                   time.Now(),
 	})
@@ -258,8 +259,34 @@ func recordRouterLearningUsageFromContext(
 		CacheAccountingSource:       accounting.source,
 		CacheReported:               usageReportsCache(usage),
 		CacheReadsOnly:              usageReportsCacheReadsOnly(usage),
+		LastCall:                    lastCallUsage(usage),
 		Timestamp:                   time.Now(),
 	})
+}
+
+// lastCallUsage is what the turn's cache receipt holds when its counts sum
+// several calls: the last call's usage, or no cache counts when that is not
+// known. It is nil for a turn of one call, whose own counts the receipt holds.
+func lastCallUsage(usage responseUsageMetrics) *sessiontelemetry.CallUsage {
+	if !usage.cacheCountsAggregated {
+		return nil
+	}
+	if usage.lastCall == nil {
+		return &sessiontelemetry.CallUsage{}
+	}
+	call := *usage.lastCall
+	return &sessiontelemetry.CallUsage{
+		Usage: modelpricing.Usage{
+			PromptTokens:       call.promptTokens,
+			CachedInputTokens:  call.cachedPromptTokens,
+			CacheWriteTokens:   call.cacheWriteTokens,
+			CacheWrite5mTokens: call.cacheWrite5mTokens,
+			CacheWrite1hTokens: call.cacheWrite1hTokens,
+			CompletionTokens:   call.completionTokens,
+		},
+		CacheReported:  usageReportsCache(call),
+		CacheReadsOnly: usageReportsCacheReadsOnly(call),
+	}
 }
 
 // usageReportsCache is true when the backend counted cache reads or writes,
