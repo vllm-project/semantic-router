@@ -17,7 +17,12 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
 
 from check_cli_wheel import check_wheel  # noqa: E402
-from prepare_dev_package import prepare_version, record_source_revision  # noqa: E402
+from prepare_dev_package import (  # noqa: E402
+    development_epoch,
+    prepare_version,
+    record_checkout_revision,
+    record_source_revision,
+)
 from validate_workflows import load_workflows, needs  # noqa: E402
 from workflow_policy_validation import validate_main_publishers  # noqa: E402
 
@@ -44,6 +49,40 @@ class DevelopmentVersionTests(unittest.TestCase):
         self.assertEqual(versions[0], "0.3.0.dev20260914000000")
         self.assertEqual(versions[0], versions[1])
         self.assertLess(versions[1], versions[2])
+
+    def test_each_main_commit_sorts_after_its_parent(self) -> None:
+        start = int(datetime(2026, 11, 10, tzinfo=timezone.utc).timestamp())
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*args: str, offset: int = 0) -> None:
+                subprocess.run(
+                    ["git", *args],
+                    cwd=root,
+                    env={
+                        **os.environ,
+                        "GIT_AUTHOR_NAME": "ci",
+                        "GIT_AUTHOR_EMAIL": "ci@example.com",
+                        "GIT_COMMITTER_NAME": "ci",
+                        "GIT_COMMITTER_EMAIL": "ci@example.com",
+                        "GIT_COMMITTER_DATE": f"{start + offset} +0000",
+                        "GIT_CONFIG_GLOBAL": os.devnull,
+                        "GIT_CONFIG_NOSYSTEM": "1",
+                    },
+                    check=True,
+                    capture_output=True,
+                )
+
+            git("init", "-q", "-b", "main")
+            epochs = []
+            # Two merges in one second, a clock one minute behind, then normal time.
+            for offset in (100, 100, 40, 200):
+                git("commit", "-q", "--allow-empty", "-m", str(offset), offset=offset)
+                epochs.append(development_epoch(cwd=root))
+            self.assertEqual([epoch - start for epoch in epochs], [100, 101, 102, 200])
+            git("clone", "-q", "--depth=1", f"file://{root}", "shallow")
+            with self.assertRaisesRegex(ValueError, "complete commit history"):
+                development_epoch(cwd=root / "shallow")
 
     def test_rejects_non_release_base_without_editing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -75,6 +114,108 @@ class DevelopmentVersionTests(unittest.TestCase):
                 record_source_revision(project, COMMIT)
 
 
+class SourceInstallRevisionTests(unittest.TestCase):
+    """A non-editable install from a git checkout runs that commit's images."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.build_lib = self.root / "build"
+        (self.build_lib / "cli").mkdir(parents=True)
+        self.module = self.build_lib / "cli" / "source_revision.py"
+        shutil.copy(REPO_ROOT / "src/vllm-sr/cli/source_revision.py", self.module)
+        self.source = self.module.read_text(encoding="utf-8")
+
+    def checkout(self) -> tuple[Path, str]:
+        repository = self.root / "checkout"
+        repository.mkdir()
+        source_module = repository / "src/vllm-sr/cli/source_revision.py"
+        source_module.parent.mkdir(parents=True)
+        source_module.write_text(self.source, encoding="utf-8")
+
+        def git(*args: str) -> str:
+            return subprocess.run(
+                ["git", *args],
+                capture_output=True,
+                check=True,
+                cwd=repository,
+                text=True,
+            ).stdout.strip()
+
+        git("init", "-q")
+        (repository / "README.md").write_text("checkout\n", encoding="utf-8")
+        git("add", ".")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", ".")
+        return repository, git("rev-parse", "HEAD")
+
+    def test_records_the_checked_out_commit_in_the_build_output(self) -> None:
+        repository, commit = self.checkout()
+        checkout_module = REPO_ROOT / "src/vllm-sr/cli/source_revision.py"
+        before = checkout_module.read_text(encoding="utf-8")
+
+        record_checkout_revision(self.build_lib, repository, repository / "src/vllm-sr")
+
+        self.assertEqual(
+            self.module.read_text(encoding="utf-8"),
+            self.source.replace(
+                'SOURCE_REVISION = ""', f'SOURCE_REVISION = "{commit}"'
+            ),
+        )
+        self.assertEqual(checkout_module.read_text(encoding="utf-8"), before)
+
+    def test_a_tree_without_git_metadata_records_nothing(self) -> None:
+        source_project = self.root / "sdist"
+        source_module = source_project / "cli/source_revision.py"
+        source_module.parent.mkdir(parents=True)
+        source_module.write_text(self.source, encoding="utf-8")
+        record_checkout_revision(self.build_lib, source_project, source_project)
+
+        self.assertEqual(self.module.read_text(encoding="utf-8"), self.source)
+
+    def test_keeps_the_commit_a_package_build_already_recorded(self) -> None:
+        repository, _ = self.checkout()
+        source_project = repository / "src/vllm-sr"
+        record_source_revision(source_project, COMMIT)
+        record_source_revision(self.build_lib, COMMIT)
+        recorded = self.module.read_text(encoding="utf-8")
+
+        record_checkout_revision(self.build_lib, repository, source_project)
+
+        self.assertEqual(self.module.read_text(encoding="utf-8"), recorded)
+
+    def test_reused_build_output_records_the_new_checkout_commit(self) -> None:
+        repository, first = self.checkout()
+        source_project = repository / "src/vllm-sr"
+        record_checkout_revision(self.build_lib, repository, source_project)
+        self.assertIn(first, self.module.read_text(encoding="utf-8"))
+
+        (repository / "README.md").write_text("next commit\n", encoding="utf-8")
+        subprocess.run(["git", "add", "README.md"], cwd=repository, check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qm",
+                "next",
+            ],
+            cwd=repository,
+            check=True,
+        )
+        second = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repository, text=True
+        ).strip()
+        record_checkout_revision(self.build_lib, repository, source_project)
+
+        self.assertNotEqual(first, second)
+        self.assertIn(second, self.module.read_text(encoding="utf-8"))
+        self.assertNotIn(first, self.module.read_text(encoding="utf-8"))
+
+
 class PythonPublisherContractTests(unittest.TestCase):
     def setUp(self) -> None:
         errors: list[str] = []
@@ -87,7 +228,7 @@ class PythonPublisherContractTests(unittest.TestCase):
         publisher = main.jobs["pypi"]
         self.assertEqual(publisher["uses"], "./.github/workflows/pypi-publish.yml")
         self.assertEqual(publisher["with"]["channel"], "dev")
-        for job_name in ("pypi", "images", "helm"):
+        for job_name in ("pypi", "images", "latest", "helm"):
             job = main.jobs[job_name]
             self.assertIn("ci", needs(job))
             self.assertIn("!cancelled()", job["if"])
@@ -137,7 +278,7 @@ class PythonPublisherContractTests(unittest.TestCase):
         self.assertIn("github.repository == 'vllm-project/semantic-router'", condition)
         self.assertIn("github.event_name == 'push'", condition)
         self.assertIn(
-            "inputs.channel == 'dev' && inputs.prebuilt-dist && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+            "inputs.channel == 'dev' && inputs.prebuilt-dist && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
             condition,
         )
         self.assertIn(

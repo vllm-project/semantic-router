@@ -236,8 +236,8 @@ global:
 
 专题教程见 [Projections](../tutorials/projection/overview)。端到端维护示例：
 
-- [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/config.yaml)
-- [`config/recipes/balance/recipe.dsl`](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/balance/recipe.dsl)
+- [`config/recipes/balance/config.yaml`](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/balance/config.yaml)
+- [`config/recipes/balance/recipe.dsl`](https://github.com/vllm-project/semantic-router/blob/v0.5.0/config/recipes/balance/recipe.dsl)
 
 ## 如何使用
 

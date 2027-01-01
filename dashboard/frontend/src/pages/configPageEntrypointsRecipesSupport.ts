@@ -1,3 +1,4 @@
+import { entrypointTargetRecipes } from '../utils/routingScopes'
 import type {
   ConfigData,
   DecisionConfig,
@@ -12,8 +13,19 @@ export const DEFAULT_RECIPE_NAME = 'default'
 
 export interface EntrypointFormState {
   modelNames: string
+  reviewModel?: string
+  memoryModel?: string
   recipe: string
 }
+
+/** The bindings that send an agent's reviews or memory calls to another entrypoint. */
+const DELEGATES = [
+  { key: 'review_model', field: 'reviewModel', label: 'Reviews go to', noun: 'review' },
+  { key: 'memory_model', field: 'memoryModel', label: 'Memories go to', noun: 'memory' },
+] as const
+
+/** Whether an entrypoint sends reviews or memory calls on, so it cannot take them. */
+export const delegatesCalls = (entry: EntrypointConfig) => DELEGATES.some(({ key }) => entry[key])
 
 export interface RecipeFormState {
   name: string
@@ -118,7 +130,7 @@ export function countRecipeEntrypoints(
   recipeName: string,
 ): number {
   return entrypoints
-    .filter((entrypoint) => entrypoint.recipe === recipeName)
+    .filter((entrypoint) => entrypointTargetRecipes(entrypoint).includes(recipeName))
     .reduce((count, entrypoint) => count + entrypoint.model_names.length, 0)
 }
 
@@ -147,7 +159,8 @@ export function validateEntrypointForm(
     ),
   )
   const defaultDeclared = (config.entrypoints ?? []).some(
-    (entrypoint, index) => index !== originalIndex && entrypoint.recipe === DEFAULT_RECIPE_NAME,
+    (entrypoint, index) =>
+      index !== originalIndex && entrypointTargetRecipes(entrypoint).includes(DEFAULT_RECIPE_NAME),
   )
   if (!defaultDeclared && recipe !== DEFAULT_RECIPE_NAME) claimedNames.add('vllm-sr/auto')
   for (const modelName of modelNames) {
@@ -159,7 +172,57 @@ export function validateEntrypointForm(
     }
   }
 
-  return { model_names: modelNames, recipe }
+  const api = originalIndex === null ? 'chat' : (config.entrypoints?.[originalIndex]?.api ?? 'chat')
+  const delegates = DELEGATES.map((delegate) => ({
+    ...delegate,
+    name: form[delegate.field]?.trim(),
+  }))
+  for (const { label, noun, name } of delegates) {
+    if (!name) continue
+    if (modelNames.includes(name)) {
+      throw new Error(`${label} must name another entrypoint.`)
+    }
+    const target = (config.entrypoints ?? []).find(
+      (entry, index) =>
+        index !== originalIndex &&
+        (entry.api ?? 'chat') === api &&
+        entry.model_names.includes(name),
+    )
+    if (!target) throw new Error(`The ${noun} entrypoint "${name}" does not exist.`)
+    if (delegatesCalls(target)) {
+      throw new Error(`A ${noun} entrypoint cannot have its own review_model or memory_model.`)
+    }
+  }
+  const originalNames =
+    originalIndex === null ? [] : (config.entrypoints?.[originalIndex]?.model_names ?? [])
+  for (const entry of config.entrypoints ?? []) {
+    if ((entry.api ?? 'chat') !== api) continue
+    for (const { key, noun } of DELEGATES) {
+      const used = entry[key]
+      if (!used || !originalNames.includes(used)) continue
+      if (!modelNames.includes(used)) {
+        throw new Error(`Keep ${noun} model name "${used}" while another entrypoint uses it.`)
+      }
+      if (delegates.some(({ name }) => name)) {
+        throw new Error(
+          `An entrypoint used as a ${noun} model cannot have its own review_model or memory_model.`,
+        )
+      }
+    }
+  }
+  const original = originalIndex === null ? undefined : config.entrypoints?.[originalIndex]
+  const result: EntrypointConfig = {
+    ...original,
+    model_names: modelNames,
+    recipe,
+  }
+  delete result.targets
+  if (original?.recipe !== recipe) delete result.default
+  for (const { key, name } of delegates) {
+    delete result[key]
+    if (name) result[key] = name
+  }
+  return result
 }
 
 export function validateRecipeForm(

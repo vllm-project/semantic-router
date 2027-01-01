@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +26,7 @@ const DefaultBundleTasks = 64
 type Client struct {
 	endpoint   string
 	base       string
+	transport  *http.Transport
 	httpClient api.HttpRequestDoer
 	api        *api.ClientWithResponses
 	// bundleTasks is the most tasks one /v1/bundle request to this runtime carries.
@@ -56,8 +58,9 @@ func NewAttachedClient(endpoint string, connection config.ModelDeployment) (*Cli
 	if err != nil {
 		return nil, err
 	}
+	transport, _ := httpClient.Transport.(*http.Transport)
 	if connection.Auth != nil || len(connection.Headers) > 0 {
-		httpClient.Transport = authorizingTransport{next: httpClient.Transport, authorize: connector.DeploymentAuthorizer(connection.Auth, connection.Headers)}
+		httpClient.Transport = authorizingTransport{next: httpClient.Transport, authorize: connector.DeploymentAuthorizer(connection.Auth, connection.Headers, nil)}
 	}
 	if connection.TimeoutMs > 0 {
 		httpClient.Timeout = time.Duration(connection.TimeoutMs) * time.Millisecond
@@ -68,13 +71,22 @@ func NewAttachedClient(endpoint string, connection config.ModelDeployment) (*Cli
 	if err != nil {
 		return nil, err
 	}
-	client := &Client{endpoint: endpoint, base: base, httpClient: physical, api: generated}
+	client := &Client{endpoint: endpoint, base: base, transport: transport, httpClient: physical, api: generated}
 	client.bundleTasks.Store(DefaultBundleTasks)
 	return client, nil
 }
 
 // Endpoint is the address the client calls.
 func (c *Client) Endpoint() string { return c.endpoint }
+
+// Close releases idle connections owned by this client. In-flight requests
+// remain governed by their contexts.
+func (c *Client) Close() error {
+	if c != nil && c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+	return nil
+}
 
 // Ready reports whether the runtime answers /health with 200.
 func (c *Client) Ready(ctx context.Context) (bool, string, error) {
@@ -211,6 +223,14 @@ func encodeDecisionRequest(ctx context.Context, request Request) (api.DecisionRe
 		Questions: make(map[string]api.Question, len(request.Questions)),
 		Options:   &api.RequestOptions{DeadlineMs: deadline},
 	}
+	if len(request.Images) > 0 {
+		images := slices.Clone(request.Images)
+		body.Images = &images
+	}
+	if len(request.Videos) > 0 {
+		videos := slices.Clone(request.Videos)
+		body.Videos = &videos
+	}
 	if request.MaxTokens > 0 {
 		body.Options.MaxTokens = &request.MaxTokens
 	}
@@ -271,6 +291,10 @@ func encodeQuestion(question Question) api.Question {
 	if question.RequireFullInput {
 		required := true
 		encoded.RequireFullInput = &required
+	}
+	if question.DecisionAdapter {
+		adapter := true
+		encoded.DecisionAdapter = &adapter
 	}
 	if len(question.Labels) > 0 {
 		var criteria interface{} = labelCriteria(question.Labels)

@@ -4,7 +4,7 @@ title: Milvus 向量库
 sidebar_label: Milvus 向量库
 description: 将 Milvus 用作响应缓存和其他 Router 存储功能的持久向量后端。
 translation:
-  source_commit: "e56591a9cb24f073bf159927e87116ba6d278741"
+  source_commit: "ef4a437acbded2fd2931fd4e5aea1e1522902a4d"
   source_file: "docs/installation/milvus.md"
   outdated: false
 ---
@@ -55,18 +55,15 @@ kubectl wait --for=condition=Ready pod \
 
 ## 配置响应缓存
 
-使用 canonical `response_cache` 键。`semantic_cache` 是仅保留用于迁移兼容性的已弃用输入别名。
+使用 `response_cache` 键。仍写 `semantic_cache` 的配置无法加载；`vllm-sr config migrate` 会将其改名。store 只提供后端，[`response_cache` 插件](../tutorials/plugin/response-cache)负责开启缓存并设置召回的 `min_similarity`。
 
 ```yaml
 global:
   stores:
     response_cache:
-      enabled: true
       backend_type: milvus
-      similarity_threshold: 0.86
       max_entries: 50000
       ttl_seconds: 7200
-      embedding_model: mmbert
       milvus:
         connection:
           host: milvus.milvus.svc.cluster.local
@@ -95,27 +92,29 @@ global:
           auto_create_collection: true
 ```
 
-将 `dimension` 设置为 `embedding_model` 的输出维度。不匹配会导致插入或搜索失败。
+将 `dimension` 设置为缓存嵌入出的向量大小：用 `embeddings.default` 指定的 Vela Embedding 时是 768；库指定了别的部署时，就是它的 `embedding.dimension`。不匹配会导致插入或搜索失败。
 
 在可能读取或填充缓存的决策上启用路由插件：
 
 ```yaml
-routing:
-  decisions:
-    - name: general-chat
-      description: General requests that may use response cache.
-      priority: 100
-      rules:
-        operator: AND
-        conditions: []
-      modelRefs:
-        - model: local/general
-      plugins:
-        - type: response_cache
-          configuration:
-            enabled: true
-            semantic:
-              similarity_threshold: 0.86
+recipes:
+  - name: default
+    decisions:
+      - name: general-chat
+        description: General requests that may use response cache.
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: local/general
+        plugins:
+          - type: response_cache
+            configuration:
+              enabled: true
+              semantic:
+                match:
+                  recall: {top_k: 3, min_similarity: 0.86}
 ```
 
 在发布前运行配置校验：
@@ -161,6 +160,20 @@ vllm-sr config validate --config config.yaml
 
 对持久 collection 使用 Milvus 项目支持的备份工具，并在隔离环境中测试恢复。将 Milvus 版本、collection schema、嵌入模型和维度与备份一起记录。
 
+## 跨副本更新 Router 记忆
+
+每次调用 `MilvusStore.Update` 时，Router 都会解析一次配置的 collection 名称或别名。即使更新期间别名指向了其他 collection，本次读写仍在同一个物理 collection 上完成。下一次更新会使用新的绑定。
+
+Router 会在同一个 Milvus 数据库中为每个物理 collection 创建或加载独立的 `sr_memory_updates_<collection ID>`，用于存放写入声明（claim）。每个写入方都需要查看记忆 collection 元数据的权限，以及创建和加载声明 collection、建立索引、插入、查询和删除声明的权限。启用并发更新前，请先升级共享该记忆 collection 的所有写入方。
+
+每次更新会先为记忆 ID 登记一条唯一的写入声明，再读取记忆。如果已有其他声明，调用方会收到 `memory.ErrMemoryUpdateConflict`，可以在退避等待后重试原始修改。声明只协调 `Update` 调用。直接写入 Milvus 或从其他副本删除记忆仍可能与更新冲突。
+
+Router 只发送一次合并后的整行数据。如果写入超时或回复丢失，写入仍可能完成，因此 Router 会保留声明。封装 Milvus SDK 的自定义 Go 客户端需要实现 `memory.MilvusUpdateWriter`，确保每次更新最多发起一次写入。
+
+对于配置为会话一致性的 collection，Router 记忆使用强一致性读取，确保写入方能读到自己的修改。其他 collection 的默认一致性设置保持不变。
+
+写入方暂停后可能恢复执行，因此声明不会自动过期。写入方崩溃、写入结果不明或清理失败，都可能留下阻塞该记忆 ID 后续更新的声明。如果冲突持续，请暂停向该 collection 写入的所有客户端，确认在途写入已经结束。使用强一致性读取受影响的记忆，按 `claim_id` 从声明 collection 中删除遗留的声明，再恢复写入。
+
 ## 故障排查
 
 ### `milvus configuration is required`
@@ -170,6 +183,10 @@ vllm-sr config validate --config config.yaml
 ### Collection 不存在
 
 对于开发，设置 `development.auto_create_collection: true`。在受控生产环境中，预先创建 collection 并禁用自动创建。确保 schema 和向量维度与 Router 配置匹配。
+
+### 现有 collection 的向量维度不匹配
+
+启动时，响应缓存和 Router Memory 会检查现有 collection 的向量字段维度是否与实际使用的嵌入维度一致。不一致时，错误会指出 collection 名称、当前维度和预期维度。请为新维度使用新的 collection，或迁移现有数据并重新生成嵌入。此检查不会修改 collection。
 
 ### 连接超时
 

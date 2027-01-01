@@ -7,7 +7,7 @@ The benchmark:
 1. Discovers available models from /v1/models endpoint
 2. Sends requests with tool context through the router
 3. Collects hallucination detection results from response headers
-4. Calculates precision/recall metrics
+4. Reports detection counts, latency, and pre-filter efficiency
 
 Usage:
     # Discover models and run quick test
@@ -25,10 +25,11 @@ import json
 import sys
 import time
 from dataclasses import asdict, dataclass
+from http import HTTPStatus
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import requests
+from router_trace import routing_headers, warning_codes
 
 from .datasets import HallucinationSample, get_dataset
 
@@ -44,19 +45,15 @@ class DetectionResult:
     model_used: str
 
     # Hallucination detection results (from response headers)
-    hallucination_detected: Optional[bool] = None
-    hallucination_spans: Optional[str] = None
+    hallucination_detected: bool | None = None
 
     # Efficiency metrics (from response headers)
-    fact_check_needed: Optional[bool] = None  # Was fact-check classification triggered?
+    fact_check_needed: bool | None = None  # Was fact-check classification triggered?
     detection_skipped: bool = False  # Was detection skipped due to non-factual query?
 
-    # Ground truth (if available)
-    gt_is_faithful: Optional[bool] = None
-
     # Metrics
-    latency_ms: Optional[float] = None
-    error: Optional[str] = None
+    latency_ms: float | None = None
+    error: str | None = None
 
 
 @dataclass
@@ -73,16 +70,9 @@ class BenchmarkResults:
     # Detection metrics
     total_hallucinations_detected: int
 
-    # Accuracy (when ground truth available)
-    true_positives: int  # Correctly detected hallucinations
-    false_positives: int  # Incorrectly flagged as hallucination
-    true_negatives: int  # Correctly identified faithful responses
-    false_negatives: int  # Missed hallucinations
-
-    precision: float
-    recall: float
-    f1_score: float
-    accuracy: float
+    # No precision/recall/F1/accuracy here: the router judges the answer the
+    # model generates, and a dataset label describes the dataset's stored
+    # answer. evaluate_detectors.py scores detectors against labels.
 
     # Latency
     avg_latency_ms: float
@@ -90,7 +80,7 @@ class BenchmarkResults:
     p99_latency_ms: float
 
     # Individual results
-    results: List[dict] = None  # type: ignore  # Initialized in __post_init__
+    results: list[dict] = None  # type: ignore  # Initialized in __post_init__
 
     # Efficiency metrics (two-stage pipeline savings)
     fact_check_needed_count: int = 0  # Queries that needed fact-checking
@@ -116,14 +106,14 @@ class HallucinationBenchmark:
     ):
         self.endpoint = endpoint.rstrip("/")
         self.timeout = timeout
-        self.results: List[DetectionResult] = []
-        self.available_models: List[str] = []
+        self.results: list[DetectionResult] = []
+        self.available_models: list[str] = []
 
-    def discover_models(self) -> List[str]:
+    def discover_models(self) -> list[str]:
         """Discover available models from /v1/models endpoint."""
         try:
             resp = requests.get(f"{self.endpoint}/v1/models", timeout=10)
-            if resp.status_code != 200:
+            if resp.status_code != HTTPStatus.OK:
                 print(f"❌ Failed to get models: HTTP {resp.status_code}")
                 return []
 
@@ -147,7 +137,7 @@ class HallucinationBenchmark:
         try:
             # Try /v1/models as health check
             resp = requests.get(f"{self.endpoint}/v1/models", timeout=10)
-            if resp.status_code == 200:
+            if resp.status_code == HTTPStatus.OK:
                 print(f"✓ Endpoint {self.endpoint} is healthy")
                 return True
             else:
@@ -172,7 +162,6 @@ class HallucinationBenchmark:
             context_length=len(sample.context),
             response_length=0,
             model_used=model,
-            gt_is_faithful=sample.is_faithful,
         )
 
         try:
@@ -198,37 +187,34 @@ class HallucinationBenchmark:
                     "max_tokens": 512,
                     "temperature": 0.7,
                 },
+                headers={"X-VSR-Debug": "true"},
                 timeout=self.timeout,
             )
 
             latency_ms = (time.time() - start_time) * 1000
             result.latency_ms = latency_ms
 
-            if response.status_code != 200:
+            if response.status_code != HTTPStatus.OK:
                 result.error = f"HTTP {response.status_code}: {response.text[:200]}"
                 return result
 
             # Parse response
             data = response.json()
-            if "choices" in data and data["choices"]:
+            if data.get("choices"):
                 content = data["choices"][0].get("message", {}).get("content", "")
                 result.response_length = len(content)
 
-            # Extract hallucination detection headers
-            headers = response.headers
-            result.hallucination_detected = (
-                headers.get("x-vsr-hallucination-detected", "").lower() == "true"
-            )
-            result.hallucination_spans = headers.get("x-vsr-hallucination-spans", "")
-
-            # Extract efficiency-related headers
-            result.fact_check_needed = (
-                headers.get("x-vsr-fact-check-needed", "").lower() == "true"
-            )
+            # The Router reports a detected hallucination and an unverified
+            # factual answer as x-vsr-warnings codes, and the fact-check signal
+            # it matched in x-vsr-trace.
+            headers = routing_headers(response.headers)
+            warnings = warning_codes(headers.get("x-vsr-warnings"))
+            result.hallucination_detected = "hallucination" in warnings
+            result.fact_check_needed = "needs_fact_check" in headers.get(
+                "matched_fact_check", ""
+            ).split(",")
             # Detection is skipped if fact-check says not needed, or if unverified (no context)
-            unverified = (
-                headers.get("x-vsr-unverified-factual-response", "").lower() == "true"
-            )
+            unverified = "unverified_factual" in warnings
             result.detection_skipped = not result.fact_check_needed or unverified
 
         except requests.exceptions.Timeout:
@@ -242,15 +228,15 @@ class HallucinationBenchmark:
 
     def run_benchmark(
         self,
-        samples: List[HallucinationSample],
+        samples: list[HallucinationSample],
         model: str,
         include_context: bool = True,
         verbose: bool = True,
     ) -> BenchmarkResults:
         """Run the benchmark on a list of samples."""
-        from tqdm import tqdm
+        from tqdm import tqdm  # noqa: PLC0415
 
-        print(f"\nRunning hallucination detection benchmark...")
+        print("\nRunning hallucination detection benchmark...")
         print(f"  Endpoint: {self.endpoint}")
         print(f"  Model: {model}")
         print(f"  Samples: {len(samples)}")
@@ -282,18 +268,6 @@ class HallucinationBenchmark:
                 tqdm.write("")
                 tqdm.write(f"🚨 HALLUCINATION DETECTED [{detected_count}]")
                 tqdm.write(f"   Question: {result.question[:80]}...")
-                if result.hallucination_spans:
-                    spans_preview = result.hallucination_spans[:150]
-                    tqdm.write(
-                        f"   Spans: {spans_preview}{'...' if len(result.hallucination_spans) > 150 else ''}"
-                    )
-                if result.gt_is_faithful is not None:
-                    gt_label = (
-                        "✅ Correct"
-                        if not result.gt_is_faithful
-                        else "❌ False Positive"
-                    )
-                    tqdm.write(f"   Ground Truth: {gt_label}")
                 tqdm.write(f"   Latency: {result.latency_ms:.0f}ms")
                 tqdm.write("")
 
@@ -313,67 +287,6 @@ class HallucinationBenchmark:
 
         # Detection counts
         hallucinations_detected = sum(1 for r in successful if r.hallucination_detected)
-
-        # Accuracy metrics (when ground truth available)
-        tp = fp = tn = fn = 0
-        for r in successful:
-            if r.gt_is_faithful is not None:
-                detected = r.hallucination_detected or False
-                is_hallucination = not r.gt_is_faithful
-
-                if detected and is_hallucination:
-                    tp += 1
-                elif detected and not is_hallucination:
-                    fp += 1
-                elif not detected and not is_hallucination:
-                    tn += 1
-                elif not detected and is_hallucination:
-                    fn += 1
-
-        total_with_gt = tp + fp + tn + fn
-        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-        f1 = (
-            2 * precision * recall / (precision + recall)
-            if (precision + recall) > 0
-            else 0.0
-        )
-        accuracy = (tp + tn) / total_with_gt if total_with_gt > 0 else 0.0
-
-        # False positive rates and specificity
-        false_positive_rate = fp / (fp + tn) if (fp + tn) > 0 else 0.0
-        specificity = tn / (tn + fp) if (tn + fp) > 0 else 0.0
-
-        if fp > 0:
-            print(f"\n⚠️  False Positives Detected: {fp}")
-            false_positive_samples = []
-            for r in successful:
-                if (
-                    r.gt_is_faithful is not None
-                    and r.hallucination_detected
-                    and r.gt_is_faithful
-                ):
-                    false_positive_samples.append(
-                        {
-                            "sample_id": r.sample_id,
-                            "question": r.question[:100],
-                            "spans": r.hallucination_spans,
-                        }
-                    )
-
-                if false_positive_samples:
-                    print("\nFalse Positive Examples:")
-                    for i, fp_sample in enumerate(
-                        false_positive_samples[:5], 1
-                    ):  # Show first 5
-                        print(f"\n  {i}. Sample ID: {fp_sample['sample_id']}")
-                        print(f"     Question: {fp_sample['question']}...")
-                        print(f"     Flagged spans: {fp_sample['spans']}")
-
-                    if len(false_positive_samples) > 5:
-                        print(
-                            f"\n  ... and {len(false_positive_samples) - 5} more false positives"
-                        )
 
         # Latency metrics
         latencies = [r.latency_ms for r in successful if r.latency_ms is not None]
@@ -398,17 +311,14 @@ class HallucinationBenchmark:
         # - Fact-check classifier (ModernBERT-base): ~12ms (prompt only)
         # - LettuceDetect-large: ~45ms base + ~0.02ms per character
         # These are empirical measurements on CPU; GPU would be faster
-        CLASSIFIER_TIME_MS = (
-            12.0  # Fact-check classifier time (ModernBERT-base, prompt only)
-        )
-        DETECTION_BASE_MS = 45.0  # Base detection time (ModernBERT-large)
-        DETECTION_PER_CHAR_MS = 0.02  # Additional time per character (large model)
+        detection_base_ms = 45.0  # Base detection time (ModernBERT-large)
+        detection_per_char_ms = 0.02  # Additional time per character (large model)
 
         estimated_detection_times = []
         actual_detection_times = []
         for r in successful:
             # Estimated time if we ran detection on everything
-            est_time = DETECTION_BASE_MS + (r.context_length * DETECTION_PER_CHAR_MS)
+            est_time = detection_base_ms + (r.context_length * detection_per_char_ms)
             estimated_detection_times.append(est_time)
 
             # Actual time (0 if skipped, otherwise estimated)
@@ -432,14 +342,6 @@ class HallucinationBenchmark:
             successful_requests=len(successful),
             failed_requests=len(failed),
             total_hallucinations_detected=hallucinations_detected,
-            true_positives=tp,
-            false_positives=fp,
-            true_negatives=tn,
-            false_negatives=fn,
-            precision=precision,
-            recall=recall,
-            f1_score=f1,
-            accuracy=accuracy,
             avg_latency_ms=avg_latency,
             p50_latency_ms=p50,
             p99_latency_ms=p99,
@@ -455,56 +357,49 @@ class HallucinationBenchmark:
         )
 
 
+def save_results_summary(results: BenchmarkResults, path: Path) -> None:
+    """Write the summary JSON (no accuracy metrics: the router path has no labels)."""
+    # Don't include individual results in JSON to keep file small
+    summary = asdict(results)
+    summary["results"] = summary["results"][:10]  # Only first 10 for summary
+    with open(path, "w") as f:
+        json.dump(summary, f, indent=2)
+
+
 def print_results(results: BenchmarkResults):
     """Print benchmark results."""
     print("\n" + "=" * 60)
-    print(f"HALLUCINATION DETECTION BENCHMARK")
+    print("HALLUCINATION DETECTION BENCHMARK")
     print("=" * 60)
 
-    print(f"\n📌 Configuration:")
+    print("\n📌 Configuration:")
     print("-" * 40)
     print(f"  Dataset:  {results.dataset_name}")
     print(f"  Endpoint: {results.endpoint}")
     print(f"  Model:    {results.model}")
 
-    print(f"\n📊 Request Statistics:")
+    print("\n📊 Request Statistics:")
     print("-" * 40)
     print(f"  Total samples:  {results.total_samples}")
     print(f"  Successful:     {results.successful_requests}")
     print(f"  Failed:         {results.failed_requests}")
 
-    print(f"\n📋 Detection Results:")
+    print("\n📋 Detection Results:")
     print("-" * 40)
     print(f"  Hallucinations detected: {results.total_hallucinations_detected}")
 
-    total_gt = (
-        results.true_positives
-        + results.false_positives
-        + results.true_negatives
-        + results.false_negatives
-    )
-    if total_gt > 0:
-        print(f"\n🎯 Accuracy Metrics (vs ground truth):")
-        print("-" * 40)
-        print(f"  True Positives:  {results.true_positives}")
-        print(f"  False Positives: {results.false_positives}")
-        print(f"  True Negatives:  {results.true_negatives}")
-        print(f"  False Negatives: {results.false_negatives}")
-        print(f"  Precision: {results.precision:.4f}")
-        print(f"  Recall:    {results.recall:.4f}")
-        print(f"  F1 Score:  {results.f1_score:.4f}")
-        print(f"  Accuracy:  {results.accuracy:.4f}")
-    else:
-        print(f"\n⚠️ No ground truth labels available for accuracy metrics")
+    print("\n⚠️ No accuracy metrics: the router judged generated answers,")
+    print("   which carry no labels.")
+    print("   Use evaluate_detectors.py for accuracy against labels.")
 
-    print(f"\n⏱️ Latency:")
+    print("\n⏱️ Latency:")
     print("-" * 40)
     print(f"  Average: {results.avg_latency_ms:.2f} ms")
     print(f"  P50:     {results.p50_latency_ms:.2f} ms")
     print(f"  P99:     {results.p99_latency_ms:.2f} ms")
 
     # Efficiency metrics - two-stage pipeline savings
-    print(f"\n⚡ Two-Stage Pipeline Efficiency:")
+    print("\n⚡ Two-Stage Pipeline Efficiency:")
     print("-" * 40)
     print(
         f"  Fact-check needed:     {results.fact_check_needed_count}/{results.successful_requests} queries"
@@ -526,16 +421,11 @@ def print_results(results: BenchmarkResults):
         print(f"     saving {results.time_saved_ms:.0f}ms of detection compute.")
 
     # Show sample results
-    print(f"\n🔍 Sample Results (first 5):")
+    print("\n🔍 Sample Results (first 5):")
     print("-" * 60)
     for r in results.results[:5]:
         detected = "🚨" if r.get("hallucination_detected") else "✅"
-        gt = (
-            "HAL"
-            if r.get("gt_is_faithful") is False
-            else ("OK" if r.get("gt_is_faithful") else "?")
-        )
-        print(f"  {detected} GT:{gt} | {r.get('question', '')[:50]}...")
+        print(f"  {detected} | {r.get('question', '')[:50]}...")
 
     print("=" * 60)
 
@@ -647,11 +537,7 @@ def main():
 
     timestamp = time.strftime("%Y%m%d_%H%M%S")
     results_file = output_dir / f"results_{args.dataset}_{timestamp}.json"
-    with open(results_file, "w") as f:
-        # Don't include individual results in JSON to keep file small
-        summary = asdict(results)
-        summary["results"] = summary["results"][:10]  # Only first 10 for summary
-        json.dump(summary, f, indent=2)
+    save_results_summary(results, results_file)
     print(f"\n📁 Results saved to {results_file}")
 
 

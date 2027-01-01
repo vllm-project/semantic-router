@@ -7,6 +7,10 @@
 //
 // The config file decides. The legacy flag is read only so a disagreement can be
 // reported.
+//
+// A recipe set up after `vllm-sr serve --recipe` is setup mode too. Its Router
+// runs, and the Router refuses a setup block, so that state is the recipe-setup
+// marker beside the config instead (see package recipesetup).
 package setupmode
 
 import (
@@ -19,6 +23,8 @@ import (
 	"sync"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/recipesetup"
 )
 
 // Source identifies which input produced an active setup state.
@@ -27,6 +33,9 @@ type Source string
 const (
 	// SourceConfig means the config file's setup.mode block is active.
 	SourceConfig Source = "config"
+
+	// SourceRecipe means a recipe-setup marker sits beside the config.
+	SourceRecipe Source = "recipe"
 
 	// SourceNone means setup mode is off.
 	SourceNone Source = "none"
@@ -52,6 +61,9 @@ type Resolution struct {
 	// was clean. It is served from a public endpoint, so it never carries config
 	// contents or the absolute config path.
 	Reason string
+
+	// Recipe is the selection being set up when Source is SourceRecipe.
+	Recipe *recipesetup.Selection
 }
 
 // setupBlock is the only part of the router config this package decodes.
@@ -63,15 +75,25 @@ type setupBlock struct {
 	} `yaml:"setup"`
 }
 
-// cacheKey identifies the config file well enough to skip a re-read. Unix nanos
-// rather than a time.Time so the struct stays comparable with ==.
+// cacheKey identifies the config file and the recipe-setup marker well enough
+// to skip a re-read. Unix nanos rather than a time.Time so the struct stays
+// comparable with ==.
 type cacheKey struct {
-	modTimeUnixNano int64
-	size            int64
+	modTimeUnixNano       int64
+	size                  int64
+	markerModTimeUnixNano int64
+	markerSize            int64
+	marker                bool
 }
 
-func statKey(info os.FileInfo) cacheKey {
-	return cacheKey{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+func statKey(info os.FileInfo, marker os.FileInfo) cacheKey {
+	key := cacheKey{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+	if marker != nil {
+		key.marker = true
+		key.markerModTimeUnixNano = marker.ModTime().UnixNano()
+		key.markerSize = marker.Size()
+	}
+	return key
 }
 
 // Resolver answers setup-mode questions from the config file on disk.
@@ -150,7 +172,11 @@ func (r *Resolver) Resolve() Resolution {
 	if err != nil {
 		return r.failClosed(fmt.Sprintf("config file %s is unreadable (%s)", r.configName, errDetail(err)))
 	}
-	key := statKey(info)
+	markerInfo, err := os.Stat(recipesetup.MarkerPath(r.configPath))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return r.failClosed(fmt.Sprintf("the recipe setup marker beside %s is unreadable (%s)", r.configName, errDetail(err)))
+	}
+	key := statKey(info, markerInfo)
 
 	r.mu.RLock()
 	if r.valid && r.cachedAt == key {
@@ -174,6 +200,17 @@ func (r *Resolver) Resolve() Resolution {
 	}
 
 	resolution := r.resolve(block.Setup != nil && block.Setup.Mode)
+	if markerInfo != nil && !resolution.Active {
+		selection, markerErr := recipesetup.ReadMarker(r.configPath)
+		if markerErr != nil {
+			return r.failClosed(fmt.Sprintf("the recipe setup marker beside %s is invalid (%s)", r.configName, errDetail(markerErr)))
+		}
+		if selection != nil {
+			// A legacy flag set to true agrees with setup mode now, and an unset
+			// one is not about recipe setup, which never sets it.
+			resolution = Resolution{Active: true, Source: SourceRecipe, LegacyFlag: r.legacyFlag, Recipe: selection}
+		}
+	}
 	r.logTransition(resolution)
 
 	r.mu.Lock()

@@ -2,6 +2,7 @@ package selection
 
 import (
 	"math"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -26,6 +27,13 @@ type CacheAffinityContext struct {
 	// PromptCacheKey is the client's prompt_cache_key. Like PreviousResponseID,
 	// it is an explicit continuation signal from the client.
 	PromptCacheKey string
+
+	// WarmModels maps every model that served this session or PromptCacheKey
+	// within the cache TTL to its idle age. A model here finds the prefix it
+	// served still warm, so it earns the same-model signal even when another
+	// model served the latest call (an agent's side call to a smaller model).
+	// PreviousModel keeps naming the latest one.
+	WarmModels map[string]time.Duration
 
 	// HistoryTokens estimates the token count of prior conversation state,
 	// excluding the current user turn.
@@ -166,12 +174,13 @@ func ComputeCacheAffinityAdjustments(
 	// Per-candidate: signed affinity A_m, evidence confidence C_m, and the
 	// bounded additive adjustment.
 	result.Adjustments = make(map[string]float64, len(candidates))
-	hasPrev := boolToFloat64(ctx.PreviousModel != "")
+	hasPrevious := ctx.PreviousModel != "" || len(ctx.WarmModels) > 0
+	hasPrev := boolToFloat64(hasPrevious)
 
 	for _, candidate := range candidates {
 		name := candidate.Model
 
-		sameModel := boolToFloat64(ctx.PreviousModel != "" && name == ctx.PreviousModel)
+		sameModel := boolToFloat64(ctx.isWarm(name))
 		windowSize := ctx.ModelContextWindows[name]
 		fitM := computeFitM(ctx.ContextTokens, windowSize)
 
@@ -195,7 +204,7 @@ func ComputeCacheAffinityAdjustments(
 			0, 1,
 		)
 		cM := cRaw
-		if ctx.PreviousModel == "" {
+		if !hasPrevious {
 			cM = cmNoPrevScale * cRaw
 		}
 
@@ -204,12 +213,25 @@ func ComputeCacheAffinityAdjustments(
 
 	logging.Debugf(
 		"[CacheAffinity] W_req=%.3f gap12=%.4f ambiguity=%.3f lambda=%.4f "+
-			"(turn=%d history=%d ctx=%d prev=%q)",
+			"(turn=%d history=%d ctx=%d prev=%q warm=%d)",
 		wReq, gap12, ambiguity, lambdaReq,
-		ctx.TurnIndex, ctx.HistoryTokens, ctx.ContextTokens, ctx.PreviousModel,
+		ctx.TurnIndex, ctx.HistoryTokens, ctx.ContextTokens, ctx.PreviousModel, len(ctx.WarmModels),
 	)
 
 	return result
+}
+
+// isWarm reports whether model served this session or prompt cache key within
+// the cache TTL: it is the latest model, or among the warm ones.
+func (ctx *CacheAffinityContext) isWarm(model string) bool {
+	if model == "" {
+		return false
+	}
+	if model == ctx.PreviousModel {
+		return true
+	}
+	_, ok := ctx.WarmModels[model]
+	return ok
 }
 
 // computeFitM returns a per-candidate context-window fit in {0.0, 0.3, 0.7, 1.0}.
@@ -264,4 +286,26 @@ func boolToFloat64(b bool) float64 {
 // clampF restricts a float to the closed interval [lo, hi].
 func clampF(v, lo, hi float64) float64 {
 	return math.Max(lo, math.Min(v, hi))
+}
+
+// applyCacheAffinity adds the cache-affinity adjustments to candidate scores.
+// Cache observations remain model-level: each model's best score projects to
+// the estimator, and its adjustment applies to all of that model's exact
+// candidates.
+func applyCacheAffinity(scores CandidateScores, affinityCtx *CacheAffinityContext) {
+	modelScores := make(map[string]float64)
+	var refs []config.ModelRef
+	for _, row := range scores {
+		previous, exists := modelScores[row.Candidate.Model]
+		if !exists {
+			refs = append(refs, row.Candidate)
+		}
+		if !exists || row.Score > previous {
+			modelScores[row.Candidate.Model] = row.Score
+		}
+	}
+	affinity := ComputeCacheAffinityAdjustments(affinityCtx, refs, modelScores)
+	for i := range scores {
+		scores[i].Score += affinity.Adjustments[scores[i].Candidate.Model]
+	}
 }

@@ -21,7 +21,7 @@ func TestRecipeLifecycleRequiresFreshETagAndProtectsReferences(t *testing.T) {
 
 	createBody := recipeMutationRequest{
 		Description: stringPointer("Managed test recipe"),
-		Routing:     managedTestRouting("managed_route"),
+		Profile:     managedTestProfile("managed_route"),
 		Entrypoints: stringSlicePointer([]string{"vllm-sr/managed"}),
 	}
 	missingPrecondition := executeRecipePut(t, server, "managed", createBody, "")
@@ -97,6 +97,9 @@ func requireManagedRecipeConfig(t *testing.T, configPath string) {
 	if recipe, ok := parsed.RecipeForRequestModel("vllm-sr/managed"); !ok || recipe.Name != "managed" {
 		t.Fatalf("managed entrypoint was not created: %+v", recipe)
 	}
+	if recipe, ok := parsed.RecipeForRequestModel(config.DefaultEntrypointModel); !ok || recipe.Name != "default" || parsed.DefaultRecipe().Name != "default" {
+		t.Fatalf("the first recipe stopped being the default once a second joined it: %+v", recipe)
+	}
 }
 
 func requireRecipeAbsent(t *testing.T, configPath, recipeName string) {
@@ -118,7 +121,7 @@ func TestValidateRecipeDoesNotWriteConfig(t *testing.T) {
 	body := recipeMutationRequest{
 		Name:        "preview",
 		Description: stringPointer("Preview recipe"),
-		Routing:     managedTestRouting("preview_route"),
+		Profile:     managedTestProfile("preview_route"),
 		Entrypoints: stringSlicePointer([]string{"vllm-sr/preview"}),
 	}
 	payload, err := json.Marshal(body)
@@ -143,7 +146,7 @@ func TestValidateRecipeRejectsUnknownFields(t *testing.T) {
 	req := httptest.NewRequest(
 		http.MethodPost,
 		"/api/v1/config/recipes/validate",
-		bytes.NewBufferString(`{"name":"preview","routing":{"strategy":"priority","decisions":[]},"legacy":true}`),
+		bytes.NewBufferString(`{"name":"preview","profile":{"strategy":"priority","decisions":[]},"legacy":true}`),
 	)
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
@@ -212,7 +215,7 @@ func executeRecipeDelete(
 	return rr
 }
 
-func managedTestRouting(decisionName string) map[string]any {
+func managedTestProfile(decisionName string) map[string]any {
 	return map[string]any{
 		"strategy": "priority",
 		"decisions": []any{
@@ -244,12 +247,14 @@ func mustReadFile(t *testing.T, path string) []byte {
 }
 
 func TestDefaultRecipeEntrypointsOverrideAndReset(t *testing.T) {
-	doc := map[string]any{"routing": managedTestRouting("default-route")}
+	recipe := managedTestProfile("default-route")
+	recipe["name"] = "default"
+	doc := map[string]any{"recipes": []any{recipe}}
 	original := collectManagedRecipes(doc)[0]
 	if original.EntrypointSource != config.EntrypointBuiltin || len(original.Entrypoints) != 1 || original.Entrypoints[0] != config.DefaultEntrypointModel {
 		t.Fatalf("builtin default=%+v", original)
 	}
-	_, err := applyRecipeMutation(doc, "default", recipeMutationRequest{Routing: managedTestRouting("default-route"), Entrypoints: stringSlicePointer([]string{"our/route", "MoM"})})
+	_, err := applyRecipeMutation(doc, "default", recipeMutationRequest{Profile: managedTestProfile("default-route"), Entrypoints: stringSlicePointer([]string{"our/route", "MoM"})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +262,7 @@ func TestDefaultRecipeEntrypointsOverrideAndReset(t *testing.T) {
 	if changed.EntrypointSource != config.EntrypointExplicit || len(changed.Entrypoints) != 2 || changed.Entrypoints[0] != "our/route" {
 		t.Fatalf("override=%+v", changed)
 	}
-	_, err = applyRecipeMutation(doc, "default", recipeMutationRequest{Routing: managedTestRouting("default-route"), Entrypoints: stringSlicePointer([]string{})})
+	_, err = applyRecipeMutation(doc, "default", recipeMutationRequest{Profile: managedTestProfile("default-route"), Entrypoints: stringSlicePointer([]string{})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,5 +272,208 @@ func TestDefaultRecipeEntrypointsOverrideAndReset(t *testing.T) {
 	}
 	if len(sequenceValue(doc["entrypoints"])) != 0 {
 		t.Fatal("reset persisted the builtin mapping as user configuration")
+	}
+}
+
+func TestWeightedEntrypointRecipeListingAndDeleteProtection(t *testing.T) {
+	configPath := writeDeployTestBaseConfig(t)
+	// Replace single-recipe config with two recipes served via a weighted default entrypoint.
+	weightedYAML := `version: v0.5
+providers:
+  defaults:
+    model: qwen-test
+  models:
+    - name: qwen-test
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+          provider: vllm
+recipes:
+  - name: rsi
+    strategy: priority
+    decisions:
+      - name: base_route
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen-test
+        algorithm:
+          type: static
+  - name: rsi~canary
+    strategy: priority
+    decisions:
+      - name: canary_route
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen-test
+        algorithm:
+          type: static
+entrypoints:
+  - model_names: ["vllm-sr/auto"]
+    default: true
+    targets:
+      - recipe: rsi
+        weight: 90
+      - recipe: rsi~canary
+        weight: 10
+`
+	if err := os.WriteFile(configPath, []byte(weightedYAML), 0o600); err != nil {
+		t.Fatalf("write weighted config: %v", err)
+	}
+	server := &ClassificationAPIServer{configPath: configPath}
+
+	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/config/recipes", nil)
+	listRR := httptest.NewRecorder()
+	server.handleListRecipes(listRR, listReq)
+	requireRecipeResponseCode(t, listRR, http.StatusOK, "list weighted recipes")
+
+	etag := listRR.Header().Get("ETag")
+	var collection recipeCollectionResponse
+	if err := json.Unmarshal(listRR.Body.Bytes(), &collection); err != nil {
+		t.Fatalf("decode collection: %v", err)
+	}
+	byName := map[string]managedRecipeRecord{}
+	for _, r := range collection.Recipes {
+		byName[r.Name] = r
+	}
+	if !byName["rsi"].Default || byName["rsi"].Deletable {
+		t.Fatalf("expected rsi to be default and non-deletable, got %+v", byName["rsi"])
+	}
+	if len(byName["rsi"].Entrypoints) != 1 || byName["rsi"].Entrypoints[0] != "vllm-sr/auto" {
+		t.Fatalf("rsi entrypoints = %v, want [vllm-sr/auto]", byName["rsi"].Entrypoints)
+	}
+	if byName["rsi~canary"].Default || len(byName["rsi~canary"].Entrypoints) != 1 || byName["rsi~canary"].Entrypoints[0] != "vllm-sr/auto" {
+		t.Fatalf("unexpected rsi~canary record: %+v", byName["rsi~canary"])
+	}
+
+	// Deleting primary default recipe must fail with DEFAULT_RECIPE_REQUIRED.
+	delDefault := executeRecipeDelete(t, server, "rsi", etag)
+	requireRecipeResponseCode(t, delDefault, http.StatusConflict, "delete weighted default recipe")
+	if !strings.Contains(delDefault.Body.String(), "DEFAULT_RECIPE_REQUIRED") {
+		t.Fatalf("expected DEFAULT_RECIPE_REQUIRED, got %s", delDefault.Body.String())
+	}
+
+	// Deleting canary target while referenced must fail with RECIPE_IN_USE.
+	delCanary := executeRecipeDelete(t, server, "rsi~canary", etag)
+	requireRecipeResponseCode(t, delCanary, http.StatusConflict, "delete weighted canary recipe")
+	if !strings.Contains(delCanary.Body.String(), "RECIPE_IN_USE") {
+		t.Fatalf("expected RECIPE_IN_USE, got %s", delCanary.Body.String())
+	}
+
+	// Detaching canary target collapses weighted entrypoint back to rsi and lets canary delete succeed.
+	detach := executeRecipePut(t, server, "rsi~canary", recipeMutationRequest{
+		Profile:     managedTestProfile("canary_route"),
+		Entrypoints: stringSlicePointer([]string{}),
+	}, etag)
+	requireRecipeResponseCode(t, detach, http.StatusOK, "detach canary recipe")
+
+	deleted := executeRecipeDelete(t, server, "rsi~canary", detach.Header().Get("ETag"))
+	requireRecipeResponseCode(t, deleted, http.StatusOK, "delete detached canary recipe")
+	requireRecipeAbsent(t, configPath, "rsi~canary")
+}
+
+func TestWeightedEntrypointRecipePutRejectsRenameAndPreservesOptions(t *testing.T) {
+	configPath := writeDeployTestBaseConfig(t)
+	weightedYAML := `version: v0.5
+providers:
+  defaults:
+    model: qwen-test
+  models:
+    - name: qwen-test
+      backend_refs:
+        - endpoint: 127.0.0.1:8000
+          provider: vllm
+recipes:
+  - name: rsi
+    strategy: priority
+    decisions:
+      - name: base_route
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen-test
+        algorithm:
+          type: static
+  - name: rsi~canary
+    strategy: priority
+    decisions:
+      - name: canary_route
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: qwen-test
+        algorithm:
+          type: static
+entrypoints:
+  - model_names: ["vllm-sr/auto"]
+    default: true
+    reasoning_effort_policy: never
+    allow_lossy_translation: []
+    targets:
+      - recipe: rsi
+        weight: 90
+      - recipe: rsi~canary
+        weight: 10
+`
+	if err := os.WriteFile(configPath, []byte(weightedYAML), 0o600); err != nil {
+		t.Fatalf("write weighted config: %v", err)
+	}
+	server := &ClassificationAPIServer{configPath: configPath}
+
+	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/config/recipes", nil)
+	listRR := httptest.NewRecorder()
+	server.handleListRecipes(listRR, listReq)
+	requireRecipeResponseCode(t, listRR, http.StatusOK, "list weighted recipes")
+	etag := listRR.Header().Get("ETag")
+
+	// Renaming either weighted target via recipe PUT must be rejected without
+	// dropping entrypoint options or mutating the weighted mapping on disk.
+	for _, tc := range []struct {
+		recipeName   string
+		decisionName string
+	}{
+		{recipeName: "rsi", decisionName: "base_route"},
+		{recipeName: "rsi~canary", decisionName: "canary_route"},
+	} {
+		rr := executeRecipePut(t, server, tc.recipeName, recipeMutationRequest{
+			Profile:     managedTestProfile(tc.decisionName),
+			Entrypoints: stringSlicePointer([]string{"vllm-sr/new"}),
+		}, etag)
+		requireRecipeResponseCode(t, rr, http.StatusBadRequest, "rename weighted target "+tc.recipeName)
+		if !strings.Contains(rr.Body.String(), "weighted entrypoint") {
+			t.Fatalf("rename %s: expected weighted entrypoint error, got %s", tc.recipeName, rr.Body.String())
+		}
+
+		parsed, err := config.Parse(configPath)
+		if err != nil {
+			t.Fatalf("parse config after rejected rename of %s: %v", tc.recipeName, err)
+		}
+		ep, ok := parsed.ResolveEntrypoint(config.ChatAPI, "vllm-sr/auto")
+		if !ok || len(ep.Targets) != 2 || ep.ReasoningEffortPolicy != config.ReasoningEffortNever || ep.AllowLossyTranslation == nil || len(*ep.AllowLossyTranslation) != 0 {
+			t.Fatalf("rejected rename of %s mutated entrypoint: %+v (ok=%v)", tc.recipeName, ep, ok)
+		}
+	}
+
+	// Same-names PUT succeeds and keeps weighted targets and all options intact.
+	sameNames := executeRecipePut(t, server, "rsi", recipeMutationRequest{
+		Profile:     managedTestProfile("base_route"),
+		Entrypoints: stringSlicePointer([]string{"vllm-sr/auto"}),
+	}, etag)
+	requireRecipeResponseCode(t, sameNames, http.StatusOK, "same-names PUT on weighted target")
+	parsed, err := config.Parse(configPath)
+	if err != nil {
+		t.Fatalf("parse config after same-names PUT: %v", err)
+	}
+	ep, ok := parsed.ResolveEntrypoint(config.ChatAPI, "vllm-sr/auto")
+	if !ok || len(ep.Targets) != 2 || ep.ReasoningEffortPolicy != config.ReasoningEffortNever || ep.AllowLossyTranslation == nil || len(*ep.AllowLossyTranslation) != 0 {
+		t.Fatalf("same-names PUT lost weighted entrypoint options: %+v (ok=%v)", ep, ok)
 	}
 }

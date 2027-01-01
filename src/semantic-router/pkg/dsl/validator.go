@@ -3,6 +3,7 @@ package dsl
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v2"
@@ -92,6 +93,25 @@ type SymbolTable struct {
 	Routes  []string     `json:"routes"`
 }
 
+// parseErrorPosition reads the line and column participle puts at the front of
+// its message ("4:13: ..."), so a diagnostic carries the position it names.
+func parseErrorPosition(message string) Position {
+	prefix, _, found := strings.Cut(message, ": ")
+	if !found {
+		return Position{}
+	}
+	line, column, found := strings.Cut(prefix, ":")
+	if !found {
+		return Position{}
+	}
+	l, lineErr := strconv.Atoi(line)
+	c, columnErr := strconv.Atoi(column)
+	if lineErr != nil || columnErr != nil {
+		return Position{}
+	}
+	return Position{Line: l, Column: c}
+}
+
 // Validate performs 3-level validation on a DSL source string.
 // It first parses the input; Level 1 errors come from the parser.
 // Then it runs Level 2 (reference checks) and Level 3 (constraint checks) on the AST.
@@ -106,19 +126,16 @@ func Validate(input string) ([]Diagnostic, []error) {
 // successfully parsed declarations still appear in the AST.
 func ValidateWithSymbols(input string) ([]Diagnostic, *SymbolTable, []error) {
 	prog, parseErrors := Parse(input)
-	if len(parseErrors) > 0 {
+	if len(parseErrors) > 0 && prog == nil {
 		var diags []Diagnostic
 		for _, e := range parseErrors {
 			diags = append(diags, Diagnostic{
 				Level:   DiagError,
 				Message: e.Error(),
-				Pos:     Position{},
+				Pos:     parseErrorPosition(e.Error()),
 			})
 		}
-		// Still try to build symbol table from partial AST if available
-		if prog == nil {
-			return diags, &SymbolTable{}, parseErrors
-		}
+		return diags, &SymbolTable{}, parseErrors
 	}
 
 	v := newValidator(prog)
@@ -128,7 +145,7 @@ func ValidateWithSymbols(input string) ([]Diagnostic, *SymbolTable, []error) {
 		v.diagnostics = append(v.diagnostics, Diagnostic{
 			Level:   DiagError,
 			Message: e.Error(),
-			Pos:     Position{},
+			Pos:     parseErrorPosition(e.Error()),
 		})
 	}
 
@@ -442,7 +459,7 @@ var (
 var constraintRules = []constraintRule{
 	{field: "threshold", min: &floatZero, max: &floatOne},
 	{field: "similarity_threshold", min: &floatZero, max: &floatOne},
-	{field: "bm25_threshold", min: &floatZero, max: &floatOne},
+	{field: "bm25_threshold", min: &floatZero},
 	{field: "ngram_threshold", min: &floatZero, max: &floatOne},
 	{field: "verification_threshold", min: &floatZero, max: &floatOne},
 	{field: "exploration_rate", min: &floatZero, max: &floatOne},
@@ -484,11 +501,6 @@ func (v *Validator) checkSignalConstraints(s *SignalDecl) {
 
 	// Check field constraints
 	v.checkFieldConstraints(s.Fields, s.Pos, context)
-	if s.SignalType == "embedding" || s.SignalType == "complexity" {
-		if _, err := prototypeScoringFromSignal(s); err != nil {
-			v.addDiag(DiagConstraint, s.Pos, fmt.Sprintf("%s: %v", context, err), nil)
-		}
-	}
 
 	// Signal-type-specific required fields
 	switch s.SignalType {
@@ -499,25 +511,11 @@ func (v *Validator) checkSignalConstraints(s *SignalDecl) {
 				nil,
 			)
 		}
-	case "embedding":
-		if _, ok := s.Fields["threshold"]; !ok {
-			v.addDiag(DiagConstraint, s.Pos,
-				fmt.Sprintf("%s: 'threshold' field is recommended", context),
-				nil,
-			)
-		}
-		if _, ok := s.Fields["candidates"]; !ok && s.Fields["image_candidates"] == nil {
-			v.addDiag(DiagConstraint, s.Pos,
-				fmt.Sprintf("%s: 'candidates' field is recommended", context),
-				nil,
-			)
-		}
+		v.checkKeywordSignalConstraints(s, context)
 	case "domain":
 		v.checkDomainSignalConstraints(s, context)
 	case "context":
 		v.checkContextSignalConstraints(s, context)
-	case "structure":
-		v.checkStructureSignalConstraints(s)
 	case "conversation":
 		v.checkConversationSignalConstraints(s)
 	}
@@ -533,30 +531,29 @@ func (v *Validator) checkContextSignalConstraints(s *SignalDecl, context string)
 	}
 }
 
-func (v *Validator) checkStructureSignalConstraints(s *SignalDecl) {
+func (v *Validator) checkKeywordSignalConstraints(s *SignalDecl, context string) {
 	payload := dslFieldObjectFromValues(s.Fields)
 	payload.setString("name", s.Name)
 
 	raw, err := payload.marshalYAML()
 	if err != nil {
 		v.addDiag(DiagConstraint, s.Pos,
-			fmt.Sprintf("failed to encode structure signal %q: %v", s.Name, err),
+			fmt.Sprintf("failed to encode keyword signal %q: %v", s.Name, err),
 			nil,
 		)
 		return
 	}
 
-	var rule config.StructureRule
+	var rule config.KeywordRule
 	if err := yaml.Unmarshal(raw, &rule); err != nil {
 		v.addDiag(DiagConstraint, s.Pos,
-			fmt.Sprintf("failed to decode structure signal %q: %v", s.Name, err),
+			fmt.Sprintf("failed to decode keyword signal %q: %v", s.Name, err),
 			nil,
 		)
 		return
 	}
-	rule.Name = s.Name
-	if err := config.ValidateStructureRuleContract(rule); err != nil {
-		v.addDiag(DiagConstraint, s.Pos, err.Error(), nil)
+	if err := config.ValidateKeywordRuleContract(rule); err != nil {
+		v.addDiag(DiagConstraint, s.Pos, fmt.Sprintf("%s: %v", context, err), nil)
 	}
 }
 
@@ -623,7 +620,8 @@ func (v *Validator) checkRouteConstraints(r *RouteDecl) {
 		v.checkCandidateIterationConstraints(r, iter, context)
 	}
 
-	v.checkRouteEmits(r)
+	v.checkRouteRetention(r)
+	v.checkRouteOutput(r)
 }
 
 func (v *Validator) checkAlgorithmConstraints(algo *AlgoSpec, parentContext string) {

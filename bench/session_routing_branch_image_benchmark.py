@@ -80,9 +80,9 @@ DEFAULT_REQUIRED_HEADERS = (
     "x-vsr-selected-model",
     "x-vsr-selected-decision",
     "x-vsr-replay-id",
-    "x-vsr-session-phase",
-    "x-vsr-selected-confidence",
-    "x-vsr-context-token-count",
+    "session_phase",
+    "confidence",
+    "context_tokens",
 )
 FULL_BRANCH_IMAGE_KIND = "full-branch-image-benchmark"
 EVIDENCE_REF_KEYS = ("evidence_ref", "ref")
@@ -518,7 +518,11 @@ def evaluate_agent_task_summary(
     failures: list[str] = []
     add_evidence_identity_failures(failures, args, data, None, "agent task")
     add_numeric_failure(
-        failures, "agent task success_rate", data.get("success_rate"), ">=", 1.0
+        failures,
+        "agent task success_rate",
+        data.get("success_rate"),
+        ">=",
+        args.min_agent_task_success_rate,
     )
     add_numeric_failure(
         failures,

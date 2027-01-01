@@ -129,6 +129,9 @@ func BuildSearchQuery(ctx context.Context, history []ConversationMessage, query 
 
 	rewrittenQuery = strings.TrimSpace(rewrittenQuery)
 	rewrittenQuery = strings.Trim(rewrittenQuery, "\"'")
+	if strings.TrimSpace(rewrittenQuery) == "" {
+		return query, nil
+	}
 
 	logging.Debugf("Memory: query rewrite: result=%s", logging.ContentDescriptor(rewrittenQuery))
 
@@ -181,8 +184,6 @@ func resolveMemoryRewriteServiceConfig(routerCfg *config.RouterConfig) *memoryRe
 		if generation.Temperature != nil {
 			resolved.Temperature = *generation.Temperature
 		}
-	} else if external := deployment.LegacyExternal(); external != nil {
-		resolved.MaxTokens, resolved.Temperature = external.MaxTokens, external.Temperature
 	}
 	return resolved
 }

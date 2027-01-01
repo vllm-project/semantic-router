@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 )
 
@@ -124,9 +125,9 @@ func (p *RetryPolicy) decide(resp *Response, failure *Error, sent bool) retryDec
 			return retryWithBackOff
 		}
 	case KindTimeout:
-		// A per-try timeout is a reset in Envoy's terms; the total timeout ends
-		// the call.
-		if noResponse && (failure.Stage == StagePerTry || failure.Stage == StageFirstByte) {
+		// A per-try timeout is a reset in Envoy's terms, and so is a whole answer that
+		// stops halfway; the total timeout ends the call.
+		if noResponse && failure.Stage != StageTotal {
 			return retryWithBackOff
 		}
 	}
@@ -134,7 +135,7 @@ func (p *RetryPolicy) decide(resp *Response, failure *Error, sent bool) retryDec
 }
 
 func (p *RetryPolicy) decideResponse(resp *Response) retryDecision {
-	if resp.Header.Get("X-Envoy-Ratelimited") != "" {
+	if resp.Header.Get(headers.EnvoyRateLimited) != "" {
 		if p.On&RetryEnvoyRateLimited != 0 {
 			return retryWithBackOff
 		}
@@ -161,7 +162,13 @@ func (p *RetryPolicy) retryAfter(resp *Response, rnd Rand) (time.Duration, bool)
 		return 0, false
 	}
 	seconds, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After")))
-	if err != nil || seconds < 0 || time.Duration(seconds)*time.Second > p.RetryAfterMax {
+	if err != nil || seconds < 0 {
+		return 0, false
+	}
+	// Compare in whole seconds before converting: a Retry-After above the
+	// duration range overflows time.Duration, and the wrapped value can land
+	// below RetryAfterMax instead of being rejected.
+	if int64(seconds) > int64(p.RetryAfterMax/time.Second) {
 		return 0, false
 	}
 	wait := time.Duration(seconds) * time.Second

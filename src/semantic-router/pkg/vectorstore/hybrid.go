@@ -17,7 +17,9 @@ limitations under the License.
 package vectorstore
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -35,6 +37,22 @@ type HybridSearcher interface {
 		filter map[string]interface{},
 		config *HybridSearchConfig,
 	) ([]SearchResult, error)
+}
+
+// LexicalSearcher is an optional interface of a backend that keeps a BM25
+// index of its chunks and searches it without a query embedding, for a
+// local knowledge base that recalls by bm25.
+type LexicalSearcher interface {
+	LexicalSearch(ctx context.Context, vectorStoreID, query string,
+		topK int, threshold float32, filter map[string]interface{},
+	) ([]SearchResult, error)
+}
+
+// ChunkLister is an optional interface of a backend that lists a
+// collection's chunks, most recently inserted first, with how many it holds,
+// for a judge that reads a small knowledge base whole.
+type ChunkLister interface {
+	ListChunks(ctx context.Context, vectorStoreID string, limit int, filter map[string]interface{}) ([]SearchResult, int, error)
 }
 
 // HybridSearchConfig configures hybrid search behavior.
@@ -57,7 +75,45 @@ type HybridSearchConfig struct {
 
 	// NgramSize is the character n-gram size for Jaccard similarity (default 3).
 	NgramSize int `json:"ngram_size,omitempty"`
+
+	// bm25K1Explicit and bm25BExplicit record whether bm25_k1 and bm25_b
+	// were present in the decoded request. Zero is a valid value for both
+	// (k1 = 0 ignores term frequency, b = 0 turns off length normalization),
+	// so applyDefaults must not replace an explicit zero with the default.
+	bm25K1Explicit bool
+	bm25BExplicit  bool
 }
+
+// UnmarshalJSON records whether bm25_k1 and bm25_b were given, so that an
+// explicit zero is kept instead of being treated as an omitted field.
+func (c *HybridSearchConfig) UnmarshalJSON(data []byte) error {
+	type plain HybridSearchConfig
+	var wire struct {
+		plain
+		BM25K1 *float64 `json:"bm25_k1"`
+		BM25B  *float64 `json:"bm25_b"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+
+	*c = HybridSearchConfig(wire.plain)
+	c.bm25K1Explicit = wire.BM25K1 != nil
+	c.bm25BExplicit = wire.BM25B != nil
+	if wire.BM25K1 != nil {
+		c.BM25K1 = *wire.BM25K1
+	}
+	if wire.BM25B != nil {
+		c.BM25B = *wire.BM25B
+	}
+	return nil
+}
+
+// The BM25 parameters a query is scored with when its search sets none.
+const (
+	DefaultBM25K1 = 1.2
+	DefaultBM25B  = 0.75
+)
 
 func (c *HybridSearchConfig) applyDefaults() {
 	if c.Mode == "" {
@@ -71,11 +127,11 @@ func (c *HybridSearchConfig) applyDefaults() {
 	if c.RRFConstant <= 0 {
 		c.RRFConstant = 60
 	}
-	if c.BM25K1 == 0 {
-		c.BM25K1 = 1.2
+	if c.BM25K1 == 0 && !c.bm25K1Explicit {
+		c.BM25K1 = DefaultBM25K1
 	}
-	if c.BM25B == 0 {
-		c.BM25B = 0.75
+	if c.BM25B == 0 && !c.bm25BExplicit {
+		c.BM25B = DefaultBM25B
 	}
 	if c.NgramSize <= 0 {
 		c.NgramSize = 3
@@ -323,10 +379,18 @@ type FusedChunk struct {
 
 // FuseScores combines scores from vector, BM25, and n-gram retrievers
 // using either weighted combination or Reciprocal Rank Fusion (RRF).
-// Returns fused results sorted by finalScore descending.
+// Results are ordered by descending final score, then ascending chunk ID.
 func FuseScores(
 	vectorScores, bm25Scores, ngramScores map[string]float64,
 	config *HybridSearchConfig,
+) []FusedChunk {
+	return fuseScoresWithTieBreak(vectorScores, bm25Scores, ngramScores, config, cmp.Less[string])
+}
+
+func fuseScoresWithTieBreak(
+	vectorScores, bm25Scores, ngramScores map[string]float64,
+	config *HybridSearchConfig,
+	lessOnTie func(a, b string) bool,
 ) []FusedChunk {
 	config.applyDefaults()
 
@@ -360,48 +424,35 @@ func FuseScores(
 		results = append(results, *fc)
 	}
 	sort.Slice(results, func(i, j int) bool {
+		if results[i].FinalScore == results[j].FinalScore {
+			return lessOnTie(results[i].ChunkID, results[j].ChunkID)
+		}
 		return results[i].FinalScore > results[j].FinalScore
 	})
 	return results
 }
 
-// fuseWeighted computes weighted sum with min-max normalization for BM25.
+// fuseWeighted computes weighted sum with BM25 scores scaled by the best one.
 // Vector scores (cosine) and n-gram scores (Jaccard) are already in [0,1].
 func fuseWeighted(all map[string]*FusedChunk, config *HybridSearchConfig) {
 	wV, wB, wN := config.normalizedWeights()
 
-	// Min-max normalize BM25 scores (they are unbounded).
-	var bm25Min, bm25Max float64
-	first := true
+	// BM25 scores are unbounded. Scale positive scores by the highest one so
+	// they fall in (0, 1]. Min-max normalization would map the weakest match
+	// to 0, the same value a candidate without any lexical match gets.
+	var bm25Max float64
 	for _, fc := range all {
-		if fc.BM25Score == 0 {
-			continue
-		}
-		if first {
-			bm25Min, bm25Max = fc.BM25Score, fc.BM25Score
-			first = false
-		} else {
-			if fc.BM25Score < bm25Min {
-				bm25Min = fc.BM25Score
-			}
-			if fc.BM25Score > bm25Max {
-				bm25Max = fc.BM25Score
-			}
+		if fc.BM25Score > bm25Max {
+			bm25Max = fc.BM25Score
 		}
 	}
-	bm25Range := bm25Max - bm25Min
 
 	for _, fc := range all {
 		normBM25 := 0.0
 		// A zero BM25 score means this candidate had no lexical match. Keep
-		// that missing signal at zero instead of applying the min-max formula
-		// to it, which would make it negative when bm25Min is positive.
+		// that missing signal at zero.
 		if fc.BM25Score > 0 {
-			if bm25Range > 0 {
-				normBM25 = (fc.BM25Score - bm25Min) / bm25Range
-			} else {
-				normBM25 = 1.0
-			}
+			normBM25 = fc.BM25Score / bm25Max
 		}
 		fc.FinalScore = wV*fc.VectorScore + wB*normBM25 + wN*fc.NgramScore
 	}
@@ -430,9 +481,14 @@ func fuseRRF(
 		sort.Slice(sorted, func(i, j int) bool {
 			return sorted[i].score > sorted[j].score
 		})
-		for rank, e := range sorted {
+		// Equal scores share the first position in their group (1, 1, 3).
+		rank := 1
+		for i, e := range sorted {
+			if i > 0 && e.score != sorted[i-1].score {
+				rank = i + 1
+			}
 			if fc, ok := all[e.id]; ok {
-				fc.FinalScore += 1.0 / (kf + float64(rank+1))
+				fc.FinalScore += 1.0 / (kf + float64(rank))
 			}
 		}
 	}
@@ -497,15 +553,14 @@ func GenericHybridRerank(
 		return vectorResults, nil
 	}
 
-	// Build pseudo-chunks keyed by a stable index ID so the BM25 / n-gram
-	// indexes can reference the same candidates as the vector results.
+	// Synthetic keys keep duplicate hits distinct but depend on the backend's order.
 	pseudoChunks := make(map[string]EmbeddedChunk, len(vectorResults))
 	vectorScores := make(map[string]float64, len(vectorResults))
-	idxToKey := make([]string, len(vectorResults))
+	keyToIdx := make(map[string]int, len(vectorResults))
 
 	for i, r := range vectorResults {
 		key := fmt.Sprintf("_rr_%d", i)
-		idxToKey[i] = key
+		keyToIdx[key] = i
 		pseudoChunks[key] = EmbeddedChunk{ID: key, Content: r.Content}
 		vectorScores[key] = r.Score
 	}
@@ -518,14 +573,20 @@ func GenericHybridRerank(
 	ngramIdx := NewNgramIndex(pseudoChunks, config.NgramSize)
 	ngramScores := ngramIdx.Score(query)
 
-	// Fuse.
-	fused := FuseScores(vectorScores, bm25Scores, ngramScores, config)
-
-	// Map fused chunk keys back to original results.
-	keyToIdx := make(map[string]int, len(idxToKey))
-	for i, k := range idxToKey {
-		keyToIdx[k] = i
-	}
+	// Some backends omit chunk indices. Use content to distinguish their hits.
+	fused := fuseScoresWithTieBreak(vectorScores, bm25Scores, ngramScores, config, func(a, b string) bool {
+		left, right := vectorResults[keyToIdx[a]], vectorResults[keyToIdx[b]]
+		if left.FileID != right.FileID {
+			return left.FileID < right.FileID
+		}
+		if left.ChunkIndex != right.ChunkIndex {
+			return left.ChunkIndex < right.ChunkIndex
+		}
+		if left.Content != right.Content {
+			return left.Content < right.Content
+		}
+		return left.Filename < right.Filename
+	})
 
 	resultCapacity := topK
 	if resultCapacity < 0 {

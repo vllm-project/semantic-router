@@ -282,3 +282,183 @@ later ones (graphs, FlashInfer): 3 and 5 of 150 train requests did. Processes
 that time their own tiles answered 144 of 150 alike; with an autotune cache
 (`--autotune-cache`) the first process records each shape's tiles there and
 later ones load them untimed, and three processes answered all 150 alike.
+
+## Long rows without the key mask
+
+With approximate kernels on CUDA, a noncausal forward whose rows are unpadded
+and hold more than `MAX_GRAPH_TOKENS` (4,096) tokens each passes no key mask
+to the full-attention layers (`ALL_KEYS`, #5900): SDPA then takes flash
+attention with GQA in the kernel, where the mask kept the memory-efficient
+kernel on keys and values repeated to every head. Graph-captured shapes,
+padded batches, exact kernels only and BF16 packages keep the mask.
+
+One NVIDIA GB10 (compute capability 12.1; PyTorch 2.10.0+cu130), each package
+loaded once at `--dtype auto` and every request answered with the mask and
+without it in the same process. The weights are those of the revisions above.
+The requests are one question each, so one unpadded row: the 34 test requests
+of more than about 4,000 tokens, and test requests of under 2,000 tokens with
+the states of other test requests put before their own until they reach 8K,
+16K, 32K and 64K tokens (40, 30, 15 and 6 of them). Two of these were refused
+as malformed (an empty option name) and are left out.
+
+| Rows | Requests | Tokens | NVFP4 largest probability change | NVFP4 changes over 0.05 | AWQ int4 largest probability change |
+| --- | --- | --- | --- | --- | --- |
+| Test requests | 34 | 4,057 to 23,572 | 0.201 | 3 | 0.015 |
+| 8K | 40 | 8,248 to 15,115 | 0.114 | 4 | 0.007 |
+| 16K | 28 | 16,416 to 28,561 | 0.307 | 9 | 0.027 |
+| 32K | 15 | 32,709 to 38,675 | 0.260 | 3 | 0.007 |
+| 64K | 6 | 65,417 to 68,403 | 0.054 | 1 | 0.002 |
+
+No answer's top choice (or Noul side) changed in either package. Each of the
+20 NVFP4 requests over 0.05, answered twice more with the mask and twice
+without, gave the same probabilities every time within a setting, so on one
+autotune cache the changes come from the kernel and not from run-to-run
+variation. NVFP4 quantizes the activations of every projection to FP4, which
+carries the attention's rounding difference into the layers after it; the AWQ
+package keeps its activations in BF16.
+
+The NVFP4 package has no recorded kernel choices (`kernel_choices.json`), so
+FLA's gated-delta kernels run the configurations its autotune cache holds, and
+two caches can round differently. The table above ran on one cache (A). A later
+cache (B) moved a probability by at most 0.201 over the same requests, and
+cache A again reproduced every NVFP4 number above. With the mask, as every row
+ran before, the two caches alone moved a probability by up to 0.227 (19
+answers over 0.05) and changed no top choice.
+
+Against the BF16 package the NVFP4 package was made from (`vllm-sr/d3` at
+`093cffba`, exact kernels, the mask), the same 123 requests on both caches:
+
+| NVFP4 against BF16 | Cache | Top choice changed | Largest probability change | Mean largest change |
+| --- | --- | --- | --- | --- |
+| With the mask | A | 3 of 123 | 0.267 | 0.032 |
+| Without the mask | A | the same 3 | 0.309 | 0.035 |
+| With the mask | B | the same 3 | 0.269 | 0.029 |
+| Without the mask | B | the same 3 | 0.301 | 0.033 |
+
+Without the mask, 63 answers moved closer to BF16 and 59 further on cache A,
+and 47 closer and 75 further on cache B (one unchanged on each). The mask's
+change is of the size of the package's spread between autotune caches, and
+changes no top choice.
+
+Median of six answers of one request, three per setting in two alternating
+runs:
+
+| Tokens | NVFP4 with the mask | NVFP4 without | AWQ int4 with the mask | AWQ int4 without |
+| --- | --- | --- | --- | --- |
+| 4,908 | 2.16 s | 1.89 s | 4.03 s | 3.76 s |
+| 8,964 | 5.08 s | 4.23 s | 7.76 s | 6.93 s |
+| 17,088 | 12.05 s | 8.83 s | 16.58 s | 13.43 s |
+| 33,671 | 33.81 s | 20.08 s | 42.24 s | 28.85 s |
+| 65,745 | 100.82 s | 49.07 s | 116.88 s | 65.34 s |
+
+Device memory peaked at 31.7 GB (NVFP4) and 31.0 GB (AWQ) over these
+requests.
+
+## d3-turbo: Box and Track next to the typed decisions
+
+The packages above were made from `d3`. The `d3-turbo` packages are scored
+here on the typed decisions and on Box and Track, since Box and Track are the
+readouts quantization moves first. Only `d3-turbo` is scored here; the older
+`d3` packages above stay as they are.
+
+Every row is **card-reported**: it is copied from the package's Hugging Face
+card at the revision named below. The FP8 and INT4 numbers were measured with
+`vllm-srun serve` on one MI300X, as confirmed in review on issue #9200. The
+NVFP4 row is from its own card, on a different device, and is not the #8361
+run; keep its device and provenance with it. Card numbers are enough for this
+record.
+
+### Provenance
+
+- **Baseline:** `vllm-sr/d3-turbo` v1.1. The FP8 and INT4 cards name revision
+  `17a01e22`; the NVFP4 card names `689b3af1`, the built-in revision. The public
+  commit [`17a01e22`](https://huggingface.co/vllm-sr/d3-turbo/commit/17a01e225d5e37d649b95f329512c7805bf32ed0)
+  has `689b3af1` as its parent and adds only the Typed Decisions
+  evaluation-results file, so the weight files did not change. That is a
+  metadata and diff check, not a fresh inference run or a hash of downloaded
+  weights. Both revisions are kept in the rows below.
+- **Typed decisions:** the test split of `tasksource/tasksource-jev-typed-decisions`
+  at revision `28c39125`, 14,031 requests.
+- **Box:** d3-turbo's own BoxSet-test, 5,836 items. **Track:** 96 TrackSet-test
+  clips of at most 60 s (2,690 moments at 1 update per second, 5,377 at 2).
+- **Source: unavailable.** The Box and Track test sets are not public, so there
+  is no dataset revision to pin. `vllm-sr/d3-perf-bench` is a private fixed set
+  for timing; whether it overlaps the Box and Track sets is not established, so
+  it is not cited as their source. The package and card revisions below are
+  pinned instead.
+
+| Package | Repository | Card revision | Baseline | Recipe | Weights file |
+| --- | --- | --- | --- | --- | --- |
+| FP8 | `vllm-sr/d3-turbo-FP8` | `9e4aa526` | `17a01e22` | W8A8 E4M3, per output channel, no calibration | 31.9 GB |
+| INT4 | `vllm-sr/d3-turbo-INT4` | `00ef9f54` | `17a01e22` | W4A16, AWQ smoothing then GPTQ, asymmetric, group 64 | 16.6 GB |
+| NVFP4 | `vllm-sr/d3-turbo-NVFP4` | `e2ba8520` | `689b3af1` | W4A4, AWQ smoothing then GPTQ, FP4 E2M1 in groups of 16 with E4M3 block scales under an FP32 global scale; calibrated on 384 requests | 17.2 GB |
+
+### FP8 and INT4 on an MI300X
+
+One AMD Instinct MI300X, ROCm 7.2, PyTorch 2.12; each package against BF16 on
+the same card.
+
+Typed decisions:
+
+| Package | Choice accuracy | Yes / No accuracy | Score accuracy | Agreement |
+| --- | --- | --- | --- | --- |
+| BF16 | 82.35% | 88.53% | 73.01% | |
+| FP8 | 82.37% | 88.62% | 73.01% | 98.83% (164 changed) |
+| INT4 | 82.29% | 88.48% | 73.75% | Choice 97.36%, Yes / No 98.10%, Score 95.96% |
+
+Box:
+
+| Package | Accuracy at IoU 0.5 | Accuracy at IoU 0.75 | Mean IoU | Confidence AUROC |
+| --- | --- | --- | --- | --- |
+| BF16 | 0.8962 | 0.7939 | 0.8152 | 0.9610 |
+| FP8 | 0.8948 | 0.7887 | 0.8113 | 0.9621 |
+| INT4 | 0.8852 | 0.7546 | 0.7929 | 0.9628 |
+
+Track, as success AUC / accuracy at IoU 0.5 at the time asked / presence F1:
+
+| Package | 1 update per second | 2 updates per second |
+| --- | --- | --- |
+| BF16 | 0.796 / 0.893 / 0.969 | 0.807 / 0.902 / 0.966 |
+| FP8 | 0.792 / 0.894 / 0.969 | 0.804 / 0.901 / 0.965 |
+| INT4 | 0.778 / 0.881 / 0.967 | 0.782 / 0.881 / 0.963 |
+
+### NVFP4 on a Blackwell GPU
+
+NVFP4 needs a Blackwell GPU, so its card measured it, with its own BF16
+baseline, on one NVIDIA RTX PRO 6000 Blackwell Workstation Edition (driver
+595.99.02, PyTorch 2.14.1+cu130, the model runtime from main at `e38f1fe7`,
+measured 2026-10-22). Its BF16 numbers differ slightly from the MI300X ones
+above, so rows are compared only within their own device.
+
+Typed decisions (overall 547 of 14,031 answers changed, 96.10% agreement):
+
+| Type | Requests | Agreement | Changed | BF16 accuracy | NVFP4 accuracy |
+| --- | --- | --- | --- | --- | --- |
+| Choice | 11,033 | 96.06% | 435 | 82.29% | 82.19% |
+| Yes / No | 2,057 | 97.47% | 52 | 88.38% | 88.09% |
+| Score | 941 | 93.62% | 60 | 73.01% | 73.75% |
+
+Box:
+
+| Package | Accuracy at IoU 0.5 | Accuracy at IoU 0.75 | Mean IoU | Confidence AUROC |
+| --- | --- | --- | --- | --- |
+| BF16 | 0.8965 | 0.7959 | 0.8155 | 0.9597 |
+| NVFP4 | 0.8806 | 0.7443 | 0.7856 | 0.9590 |
+
+Track, as success AUC / accuracy at IoU 0.5 at the time asked / presence F1
+(clips sent as 4 fps JPEG frames muxed into Matroska without re-encoding):
+
+| Package | 1 update per second | 2 updates per second |
+| --- | --- | --- |
+| BF16 | 0.792 / 0.887 / 0.966 | 0.807 / 0.899 / 0.966 |
+| NVFP4 | 0.773 / 0.882 / 0.969 | 0.790 / 0.892 / 0.969 |
+
+### Notes
+
+- **Source unavailable:** the Box and Track test sets are not public, so these
+  rows cannot be reproduced from a pinned dataset revision. The package and
+  card revisions in the table are the pins.
+- **October INT4 package:** the 0.436 Box accuracy at IoU 0.5 for INT4 at
+  group 128, against 0.896 for BF16, is from the first upload, revision
+  `d6ca3e12`, which the group-64 package above replaced. It is not a row of
+  this record.

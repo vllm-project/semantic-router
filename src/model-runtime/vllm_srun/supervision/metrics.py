@@ -87,6 +87,11 @@ class RuntimeMetrics:
             "Questions not run because their deadline passed in the queue.",
             registry=self.registry,
         )
+        self.layer_yields = Counter(
+            "vllm_srun_layer_yields",
+            "Pauses of a forward between its layers that ran waiting batches (--layer-yield-tokens).",
+            registry=self.registry,
+        )
         self.result_cache = Counter(
             "vllm_srun_result_cache",
             "Cacheable item lookups by model and outcome (hit or miss).",
@@ -107,6 +112,18 @@ class RuntimeMetrics:
         self.ready = Gauge(
             "vllm_srun_ready",
             "1 when the model passed its golden check.",
+            registry=self.registry,
+        )
+        self.live = Gauge(
+            "vllm_srun_live",
+            "0 while a forward has run longer than --forward-timeout-seconds.",
+            registry=self.registry,
+        )
+        self.live.set(1)
+        self.stalled_forwards = Counter(
+            "vllm_srun_stalled_forwards",
+            "Forwards that ran longer than --forward-timeout-seconds, by model.",
+            ["model"],
             registry=self.registry,
         )
         self.model_memory = Gauge(
@@ -140,6 +157,8 @@ class RuntimeMetrics:
             self.batch_tokens.observe(values["tokens"])
         elif event == "deadline":
             self.deadline_drops.inc(values["questions"])
+        elif event == "yield":
+            self.layer_yields.inc()
 
     def render(self) -> bytes:
         return generate_latest(self.registry)

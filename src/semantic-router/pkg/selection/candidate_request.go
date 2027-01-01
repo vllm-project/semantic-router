@@ -23,13 +23,25 @@ func EffectiveCandidateRequest(request *llmprotocol.Request, decision *config.De
 	for i := range view.Messages {
 		view.Messages[i].Content = cloneCandidateContents(request.Messages[i].Content)
 	}
+	return CandidateView(&view, decision)
+}
+
+// CandidateView is EffectiveCandidateRequest to be read and not edited: what the decision
+// leaves as it is, it shares with request, which for a long conversation is nearly all.
+func CandidateView(request *llmprotocol.Request, decision *config.Decision) (*llmprotocol.Request, error) {
+	if request == nil {
+		return nil, nil
+	}
+	view := *request
+	view.Instructions = append([]llmprotocol.InstructionBlock(nil), request.Instructions...)
 	if decision != nil {
 		if prompt := decision.GetSystemPromptConfig(); prompt != nil && decision.IsSystemPromptEnabled() {
 			llmprotocol.SetSystemInstruction(&view, prompt.SystemPrompt, decision.GetSystemPromptMode())
 		}
-		if tools := decision.GetToolsConfig(); tools != nil && tools.Enabled && tools.EffectiveMode() == config.ToolsPluginModeNone {
-			llmprotocol.StripTools(&view, tools.StripToolHistory)
+		if policy := decision.GetToolsConfig().ActivePolicy(); policy.EffectiveMode() == config.ToolsPolicyModeNone {
+			llmprotocol.StripTools(&view, policy.StripToolHistory)
 		}
+		ApplyDecisionOutput(&view, decision)
 		if params := decision.GetRequestParamsConfig(); params != nil {
 			for _, field := range params.BlockedParams {
 				if _, err := llmprotocol.BlockRequestField(&view, strings.TrimSpace(field)); err != nil {

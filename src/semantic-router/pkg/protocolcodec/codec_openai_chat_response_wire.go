@@ -15,27 +15,34 @@ type chatResponseWire struct {
 	Model   string `json:"model"`
 	// OpenRouter names the upstream that served the request. It is metadata,
 	// not part of the model's answer.
-	Provider            *string                   `json:"provider,omitempty"`
-	Choices             []chatChoiceWire          `json:"choices"`
-	Usage               *chatUsageWire            `json:"usage,omitempty"`
-	Metadata            map[string]string         `json:"metadata,omitempty"`
-	Moderation          json.RawMessage           `json:"moderation,omitempty"`
-	Error               *chatErrorWire            `json:"error,omitempty"`
-	ServiceTier         *chatServiceTierWire      `json:"service_tier,omitempty"`
-	SystemFingerprint   *string                   `json:"system_fingerprint,omitempty"`
-	PromptLogprobs      *chatNullOnlyWire         `json:"prompt_logprobs,omitempty"`
-	PromptTokenIDs      []int64                   `json:"prompt_token_ids,omitempty"`
-	PromptText          *chatNullOnlyWire         `json:"prompt_text,omitempty"`
-	PromptRoutedExperts *chatNullOnlyWire         `json:"prompt_routed_experts,omitempty"`
-	KVTransferParams    *chatKVTransferParamsWire `json:"kv_transfer_params,omitempty"`
-	ECTransferParams    *chatNullOnlyWire         `json:"ec_transfer_params,omitempty"`
-	Metrics             *chatNullOnlyWire         `json:"metrics,omitempty"`
-	DoRemoteDecode      *bool                     `json:"do_remote_decode,omitempty"`
-	DoRemotePrefill     *bool                     `json:"do_remote_prefill,omitempty"`
-	RemoteBlockIDs      []int64                   `json:"remote_block_ids,omitempty"`
-	RemoteEngineID      *string                   `json:"remote_engine_id,omitempty"`
-	RemoteHost          *string                   `json:"remote_host,omitempty"`
-	RemotePort          *int64                    `json:"remote_port,omitempty"`
+	Provider          *string              `json:"provider,omitempty"`
+	Choices           []chatChoiceWire     `json:"choices"`
+	Usage             *chatUsageWire       `json:"usage,omitempty"`
+	Metadata          json.RawMessage      `json:"metadata,omitempty"`
+	Moderation        json.RawMessage      `json:"moderation,omitempty"`
+	Error             *chatErrorWire       `json:"error,omitempty"`
+	ServiceTier       *chatServiceTierWire `json:"service_tier,omitempty"`
+	SystemFingerprint *string              `json:"system_fingerprint,omitempty"`
+	PromptTokenIDs    []int64              `json:"prompt_token_ids,omitempty"`
+	// vLLM's serving metadata: prompt logprobs and text, routed experts, the
+	// KV and encoder-cache transfer handshakes and per-request metrics. Each
+	// is opaque and not model output, whatever its value, and no client
+	// receives it.
+	PromptLogprobs      json.RawMessage `json:"prompt_logprobs,omitempty"`
+	PromptText          json.RawMessage `json:"prompt_text,omitempty"`
+	PromptRoutedExperts json.RawMessage `json:"prompt_routed_experts,omitempty"`
+	KVTransferParams    json.RawMessage `json:"kv_transfer_params,omitempty"`
+	ECTransferParams    json.RawMessage `json:"ec_transfer_params,omitempty"`
+	Metrics             json.RawMessage `json:"metrics,omitempty"`
+	DoRemoteDecode      *bool           `json:"do_remote_decode,omitempty"`
+	DoRemotePrefill     *bool           `json:"do_remote_prefill,omitempty"`
+	RemoteBlockIDs      []int64         `json:"remote_block_ids,omitempty"`
+	RemoteEngineID      *string         `json:"remote_engine_id,omitempty"`
+	RemoteHost          *string         `json:"remote_host,omitempty"`
+	RemotePort          *int64          `json:"remote_port,omitempty"`
+	// LM Studio reports generation statistics here, and an empty object on its
+	// OpenAI-compatible API. They are serving metadata, like vLLM's metrics.
+	Stats json.RawMessage `json:"stats,omitempty"`
 	// Groq attaches its request id here; it is provider metadata, not output.
 	XGroq json.RawMessage `json:"x_groq,omitempty"`
 	// Groq reports per-model usage for compound requests and null otherwise.
@@ -50,39 +57,10 @@ type chatResponseWire struct {
 	SearchResults json.RawMessage `json:"search_results,omitempty"`
 }
 
-// hasTimeInfo reports Cerebras's top-level serving timing metadata.
-func (wire chatResponseWire) hasTimeInfo() bool {
-	return len(wire.TimeInfo) > 0 && !bytes.Equal(bytes.TrimSpace(wire.TimeInfo), []byte("null"))
-}
-
-// hasUsageBreakdown reports Groq's per-model usage, which has no neutral slot.
-func (wire chatResponseWire) hasUsageBreakdown() bool {
-	return jsonFieldPresent(wire.UsageBreakdown)
-}
-
 // jsonFieldPresent reports a raw JSON field that carries a value rather than
 // being absent or null.
 func jsonFieldPresent(raw json.RawMessage) bool {
 	return len(raw) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
-}
-
-// hasCitations reports Perplexity's top-level source citations.
-func (wire chatResponseWire) hasCitations() bool {
-	return jsonFieldPresent(wire.Citations)
-}
-
-// hasSearchResults reports Perplexity's top-level search results.
-func (wire chatResponseWire) hasSearchResults() bool {
-	return jsonFieldPresent(wire.SearchResults)
-}
-
-// hasLegacyKVTransferMetadata recognizes the flat KV-transfer response
-// metadata emitted by older vLLM-compatible servers. Newer servers place the
-// handshake under kv_transfer_params, but both shapes remain in deployed
-// provider fleets. The fields stay typed so strict decoding remains intact.
-func (wire chatResponseWire) hasLegacyKVTransferMetadata() bool {
-	return wire.DoRemoteDecode != nil || wire.DoRemotePrefill != nil || wire.RemoteBlockIDs != nil ||
-		wire.RemoteEngineID != nil || wire.RemoteHost != nil || wire.RemotePort != nil
 }
 
 type chatChoiceWire struct {
@@ -97,7 +75,10 @@ type chatChoiceWire struct {
 	ProviderSpecificFields json.RawMessage     `json:"provider_specific_fields,omitempty"`
 	StopReason             *chatStopReasonWire `json:"stop_reason,omitempty"`
 	TokenIDs               []int64             `json:"token_ids,omitempty"`
-	RoutedExperts          *chatNullOnlyWire   `json:"routed_experts,omitempty"`
+	// vLLM's per-token expert routing and the weight versions that sampled
+	// the output: opaque serving metadata, like the top-level members above.
+	RoutedExperts  json.RawMessage `json:"routed_experts,omitempty"`
+	WeightVersions json.RawMessage `json:"weight_versions,omitempty"`
 }
 
 type chatServiceTierWire string
@@ -109,29 +90,14 @@ func (tier *chatServiceTierWire) UnmarshalJSON(raw []byte) error {
 	}
 	switch value {
 	// on_demand and performance are Groq's tiers on its OpenAI-compatible API.
-	case "auto", "default", "flex", "priority", "scale", "on_demand", "performance":
+	// standard is MiniMax's default tier on its OpenAI-compatible API.
+	case "auto", "default", "flex", "priority", "scale", "on_demand", "performance", "standard":
 		*tier = chatServiceTierWire(value)
 		return nil
 	default:
 		return fmt.Errorf("unsupported chat service tier")
 	}
 }
-
-// chatNullOnlyWire closes provider fields which this protocol version only
-// observes as null. A future non-null representation must be modeled before it
-// can cross the strict provider boundary.
-type chatNullOnlyWire struct{}
-
-func (*chatNullOnlyWire) UnmarshalJSON(raw []byte) error {
-	if !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return fmt.Errorf("chat execution field must be null")
-	}
-	return nil
-}
-
-// An empty object is the complete supported kv-transfer marker. Provider
-// additions fail decode under DisallowUnknownFields.
-type chatKVTransferParamsWire struct{}
 
 type chatStopReasonWire struct {
 	Text    *string
@@ -217,6 +183,13 @@ type chatUsageWire struct {
 	IsBYOK        *bool                            `json:"is_byok,omitempty"`
 	CostDetails   *chatOpenRouterCostDetailsWire   `json:"cost_details,omitempty"`
 	ServerToolUse *chatOpenRouterServerToolUseWire `json:"server_tool_use,omitempty"`
+	// DeepSeek caching extensions report cache hits and misses directly on the
+	// usage object.
+	PromptCacheHitTokens  *int64 `json:"prompt_cache_hit_tokens,omitempty"`
+	PromptCacheMissTokens *int64 `json:"prompt_cache_miss_tokens,omitempty"`
+	// A gateway that bills per call reports its charge for the call; the
+	// Router carries it as the call's billed cost on every protocol.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type chatOpenRouterCostDetailsWire struct {
@@ -287,6 +260,29 @@ func validateChatChunkChoiceExtensions(choice chatChunkChoiceWire) error {
 		)
 	}
 	return validateChatOutputExtensions(choice.Delta.Audio, choice.Delta.LegacyFunctionCall)
+}
+
+// validateChatChunkModality admits vLLM-Omni's text chunks only. An audio or
+// other media chunk carries encoded media in delta.content, which must not be
+// read as answer text.
+func validateChatChunkModality(modality *string) error {
+	if modality == nil || *modality == "text" {
+		return nil
+	}
+	if *modality == "audio" {
+		return llmprotocol.NewError(
+			llmprotocol.ErrorUpstreamUnavailable,
+			"unsupported_upstream_audio",
+			"upstream Chat output audio is unsupported",
+			nil,
+		)
+	}
+	return llmprotocol.NewError(
+		llmprotocol.ErrorUpstreamUnavailable,
+		"unsupported_upstream_modality",
+		"upstream Chat output modality is unsupported",
+		nil,
+	)
 }
 
 func validateChatOutputExtensions(

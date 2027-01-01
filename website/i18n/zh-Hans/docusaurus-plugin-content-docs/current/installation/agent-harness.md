@@ -1,108 +1,155 @@
 ---
 is_mtpe: false
-title: 接入 Agent Harness
-description: 将 Agent Harness 接入稳定的模型 API，并明确路由策略、模型限制与会话连续性。
+title: 接入你的 agent
+sidebar_label: 接入你的 agent
+sidebar_position: 3
+description: 用一条 vllm-sr connect 命令把 Claude Code、Codex、Pi、OpenCode、OpenClaw、DeepSeek Harness 或 Antigravity 接到 Router，检查连接，也可以撤销。
 translation:
-  source_commit: "7f1b814c97035e96a3780a3b8780ea5d3b6a6b24"
+  source_commit: "0638639a4a6eeb7241d2d0ebfffe9a221aef169c"
   source_file: "docs/installation/agent-harness.md"
   outdated: false
 ---
 
-# 接入 Agent Harness
+# 接入你的 agent {#connect-your-agent}
 
-将 Harness 连接到 `vllm-sr/auto` 等 Router 入口。Harness 管理 Agent 循环、工具和
-任务状态；Router 按策略选择模型或执行有界多模型工作流，推理后端执行模型调用。
+Agent harness 仍然负责自己的 agent 循环、工具和任务状态；Router 为它的每次调用选择模型。`vllm-sr connect <harness>` 用一条命令把 harness 指向 Router 的入口 `vllm-sr/auto`：先展示要改动的 harness 设置，经你同意后写入，还可以检查连接、撤销改动。
 
-先[安装 Router](/docs/installation)，或[让 Agent 安装](agent)。
+**开始之前，** 需要一个正在运行、每个决策都已绑定模型的 Router，也就是完成[快速开始：Router 模式](quickstart.md)后的状态。如果 Router 的 listener 需要 API 密钥，先导出它：
 
-## 选择推理连接 {#choose-the-inference-connection}
+```bash
+export VLLM_SR_API_KEY=<the listener's API key>
+```
 
-配置 Harness 的模型提供方；配置项名称以安装版本为准。
+## 从配方开始 {#start-from-a-recipe}
 
-| 设置 | 使用什么 |
-| --- | --- |
-| 推理地址 | 公开推理监听器或网关。本地快速开始使用 `http://localhost:8899`；管理 API 和控制面板使用不同地址。 |
-| 客户端协议 | 根据 Harness 实际发送的请求，选择 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages。 |
-| 公开模型 ID | 默认策略使用 `vllm-sr/auto`，也可选择 `GET /v1/models` 返回的已发布入口。 |
-| 身份验证 | 推理监听器或网关要求的凭据。后端提供方凭据由运维人员单独配置。 |
-| 模型限制与能力 | 所选配方能够支持的上下文、输出、工具、视觉和推理设置。 |
+```bash
+vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=closed-models'
+# 在 Dashboard 中为每个决策绑定模型，然后激活
+vllm-sr connect claude-code --check
+```
 
-客户端可能自行添加 `/v1`。请检查最终路径：
+路由配方的配置已经包含每个受支持 harness 对 Router 的需要：会话头、上限，以及它可以接受的协议损失。一个从配方启动的 Router 可以同时服务 Claude Code、Codex 和其他 harness。如果使用自己写的配置，`vllm-sr connect` 会报告其中缺少的设置；完整列表见 [Agent harness 的 Router 设置](agent-harness-router)。
 
-| 客户端 API | 最终请求路径 | 要求 |
+## 受支持的 harness {#supported-harnesses}
+
+| Harness | 接入 | 然后启动 |
 | --- | --- | --- |
-| Chat Completions | `POST /v1/chat/completions` | 发送 Chat Completions 请求格式。 |
-| Responses | `POST /v1/responses` | Router 的 `global.services.response_api` 及其存储必须可用。 |
-| Messages | `POST /v1/messages` | 发送 Messages 请求格式和合适的 `anthropic-version` 请求头。 |
+| [Claude Code](#claude-code-and-codex-cli) | `vllm-sr connect claude-code` | `claude` |
+| [Codex CLI](#claude-code-and-codex-cli) | `vllm-sr connect codex` | `codex --profile vllm-sr` |
+| [Pi](#pi) | `vllm-sr connect pi` | `pi --provider vllm-sr --model vllm-sr/auto` |
+| [OpenCode](#opencode) | `vllm-sr connect opencode` | `opencode` |
+| [OpenClaw](#openclaw) | `vllm-sr connect openclaw` | `openclaw gateway restart` |
+| [DeepSeek Harness](#deepseek-harness) | `vllm-sr connect deepseek-harness` | `dsh web` |
+| [Antigravity](#antigravity) | `vllm-sr connect antigravity` | `agy` |
 
-客户端与后端可在[兼容性矩阵](protocol-compatibility)范围内使用不同协议。自由格式的
-custom tools 无法转到 Messages 后端；Codex CLI 的额外限制也列在该页。凭据使用
-Harness 支持的密钥存储或环境绑定。
+以上都是 **Supported**：它们通过了 [Agent harness 支持](agent-harness-support)中的十二项检查，从接入一直到在 CI 中回放一段真实会话的录制。[VS Code 和 Copilot CLI](#vs-code-and-copilot-cli) 需要手动接入。
 
-## 验证公开模型 {#verify-the-public-model}
+## `vllm-sr connect` 做了什么 {#what-vllm-sr-connect-does}
 
-在本地栈中配置至少一个后端后，列出公开模型：
+- **先检查 Router。** 它读取当前目录中的配置（`--config` 可指定其他文件），否则读取本地 Router 当前使用的配置。只要某个决策没有能应答的模型，它就拒绝写入并指出是哪个决策。随后它用 harness 自己的协议，经 Router 发出一次普通回复和一次流式工具调用循环。
+- **先展示改动，再写入。** 只改它负责的键，harness 的其他设置保持不变。它把 harness 的上下文窗口设为入口可达模型中最小的那个窗口。
+- **`--check`** 还会经 Router 真正运行一次 harness，执行一个需要调用工具的小任务。
+- **`--dry-run`** 只展示将写入的内容，不写任何东西。
+- **`--launch`** 经 Router 启动 harness 的一次会话，不写入设置（Pi 和 OpenClaw 除外）。
+- **`--undo`** 把每项设置恢复成原来的值。
+- **`vllm-sr connect status`** 列出每个连接，以及它的网关现在是否应答。
+
+所有选项和每个 harness 文件中的内容，见 [`vllm-sr connect` 参考](agent-harness-connect)。
+
+## Claude Code 和 Codex CLI {#claude-code-and-codex-cli}
+
+<a id="claude-code"></a><a id="codex"></a>
 
 ```bash
-curl -sS http://localhost:8899/v1/models
+vllm-sr connect claude-code --check
+vllm-sr connect codex --check
+codex --profile vllm-sr
 ```
 
-使用[虚拟入口](../tutorials/global/entrypoints)应用路由策略。具体提供方模型名会绕过
-配方路由。
+- **Claude Code** 写入 `~/.claude/settings.json` 的 `env` 块；`--scope project` 改为写入 `.claude/settings.local.json`。
+- **Codex** 得到一个自己的 profile `~/.codex/vllm-sr.config.toml`，只有用 `--profile vllm-sr` 启动时才走 Router。`--app` 则把 Router 设为 Codex 的默认，供 Codex 应用使用。
 
-发送最小请求并显示响应头：
+项目自己的设置可能会覆盖 connect 写入的内容，例如设置了模型的 `.claude/settings.json`，或受信任项目的 `.codex/config.toml`。connect 会就此给出警告；在该目录运行 `vllm-sr connect status` 会列出它们。
+
+**Claude Code 和 Codex 的更多功能：**
+
+- <a id="approve-for-me-reviews"></a>**Approve for me 审查：** Codex 的审批审查可以交给单独的模型。见 [Approve for me 审查](agent-harness-features#approve-for-me-reviews)。
+- <a id="codex-memories"></a>**Codex 记忆：** 把写记忆的调用交给一个小型本地模型。见 [Codex 记忆](agent-harness-features#codex-memories)。
+- <a id="one-gateway-for-claude-code-and-codex"></a>**一个网关服务两者：** 在同一个 Router 上为每个 harness 各设一个入口。见[一个网关服务 Claude Code 和 Codex](agent-harness-router#one-gateway-for-claude-code-and-codex)。
+- **使用它们自己的登录：** 订阅 Claude 的 Claude Code 和使用 ChatGPT 登录的 Codex 可以不用 API 密钥就经过 Router。见[使用 harness 自己的登录](agent-harness-router#use-the-harnesss-own-login)。
+- **vSR 插件：** 在 harness 中提供 guard、redact 和 shield，同时由 Router 选择模型。见 [vSR 插件](agent-harness-features#the-vsr-plugin)，包括 <a id="tool-timing-in-the-run-view"></a>[运行视图中的工具耗时](agent-harness-features#tool-timing-in-the-run-view)和 <a id="rules-of-your-own-for-guard-and-redact"></a>[为 guard 和 redact 自定义规则](agent-harness-features#rules-of-your-own-for-guard-and-redact)。
+- **在两者之间交接任务：** `--delegate` 让两个客户端互相交接任务。见[在 Claude Code 和 Codex 之间交接任务](agent-harness-features#hand-work-between-claude-code-and-codex)。
+
+## Pi {#pi}
 
 ```bash
-curl -sS -i http://localhost:8899/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "vllm-sr/auto",
-    "messages": [{"role": "user", "content": "Hello!"}]
-  }'
+vllm-sr connect pi --check
+pi --provider vllm-sr --model vllm-sr/auto
 ```
 
-其他部署请使用对应的推理地址和身份验证。检查回答及 `x-vsr-selected-recipe`、
-`x-vsr-selected-model`；HTTP 成功不代表输出有效或路由正确。详见
-[路由回执](../troubleshooting/vsr-headers)和 [CLI 预览与探测](../api/cli)。
+connect 在 Pi 的 `models.json`（位于 `~/.pi/agent`）中添加一个 `vllm-sr` provider，与你已有的 provider 并列。它不会成为 Pi 的默认：像上面那样指定 provider，或用 `/model` 选择。Pi 每次都从 `VLLM_SR_API_KEY` 读取密钥；如果 Pi 在 `auth.json` 里为 `vllm-sr` 存了自己的密钥，那个密钥会优先，所以只要它存在，connect 就拒绝接入。
 
-## 运行任务前设置预算 {#set-budgets-before-running-a-task}
+## OpenCode {#opencode}
 
-`GET /v1/models` 提供虚拟名称和路由元数据，不公布它们的上下文窗口或输出上限。
-请在 Harness 中配置这些值。若要让每个候选模型都可用，应取配方可选择的所有模型
-（包括配置的默认模型）的最小上下文窗口和输出上限，并仅启用它们共有的能力。
-
-对于异构模型池，配方级 `candidate_requirements` 可以在评分前检查输出预算以及
-声明的工具、推理和结构化输出能力，但它不会配置 Harness 自身的上下文管理。
-示例和具体候选资格行为见[虚拟模型：Agent 客户端的限制](../tutorials/global/entrypoints-and-recipes#limits-for-agent-clients)。
-
-## 保持工具与对话连续性 {#preserve-tool-and-conversation-continuity}
-
-运行一次真实工具循环：模型请求工具 → Harness 执行 → 下次调用携带匹配结果。
-流式请求还需检查完整工具参数、终止事件和最终回答。协议兼容不代表模型与 Harness
-已通过端到端验证。
-
-配置 Router Learning 保护时，需要提供显式身份。默认 `scope: conversation` 要求
-相关调用同时携带两个请求头：
-
-```http
-x-session-id: harness-demo-session
-x-conversation-id: harness-demo-conversation
+```bash
+vllm-sr connect opencode --check
+opencode
 ```
 
-这些只是示例值。由 Harness 或受信任网关为实际 session 和 conversation 提供各自
-稳定的标识符。`scope: session` 只要求配置中的 session 请求头。缺少必需身份时，
-请求仍可路由，但保护不会保持模型。Responses 历史（包括 `previous_response_id`）
-不能替代这些请求头。身份优先级和隐私边界见[会话标识](../api/session-identification)。
+connect 在 `opencode.json`（位于 `~/.config/opencode`）中添加一个 `vllm-sr` provider，并把 `vllm-sr/auto` 设为默认模型。项目中设置了 `model` 的 `opencode.json` 会在该项目里优先生效，connect 会提示这一点。
 
-检查工具后续调用和用户追问选中的模型。工具权限、任务状态和外层循环由 Harness
-管理；配方不会配置委派 Agent。
+## OpenClaw {#openclaw}
 
-## 编程入口背后的策略 {#program-the-policy-behind-the-entrypoint}
+```bash
+vllm-sr connect openclaw --check
+openclaw gateway restart
+```
 
-在同一入口背后[连接模型并发布配方](../tutorials/global/models-entrypoints-serving)。
-信号、决策和算法定义哪些模型可用，以及如何执行。
+connect 在 `openclaw.json`（位于 `~/.openclaw`）中添加一个 `vllm-sr` provider，并设为默认模型。OpenClaw 的 gateway 重启后才会加载这个 provider。文件中保存的是 `${VLLM_SR_API_KEY}`，而不是密钥本身。
 
-[Agent Routing 配方](https://github.com/vllm-project/semantic-router/tree/main/config/recipes/agent)
-可作为本地、专家和前沿模型路径的起点。使用前请检查模型绑定、分类器要求和回放保留
-策略；仓库中的配置会记录请求和响应数据。采用策略变更前，使用
-[配方评估工作流](../benchmarking/agent-evaluation-loop)测试代表性任务。
+## DeepSeek Harness {#deepseek-harness}
+
+```bash
+dsh web    # 先运行一次，让 dsh 创建 web profile
+vllm-sr connect deepseek-harness --check
+dsh web
+```
+
+connect 把 `vllm-sr` provider 写入 `web` profile 的补丁文件 `~/.dsh/profiles/web/cordis.patch.yml`；`--profile headless` 则接入 `dsh headless`。dsh 必须有密钥，所以如果 listener 不需要密钥，把 `VLLM_SR_API_KEY` 设为任意值即可。
+
+## Antigravity {#antigravity}
+
+```bash
+vllm-sr connect antigravity --check
+agy
+```
+
+connect 在 `~/.gemini/config/config.json` 中打开 Antigravity 的网关模式，这样 `agy`、Antigravity 应用及其 IDE 扩展都会把每次模型调用发给 Router，无需登录 Google。它还会添加一个 hook，关闭依赖 Google 搜索的 `search_web`。使用明文 `http://` 时，Router 必须在回环地址上；远程 Router 请使用 HTTPS。
+
+## VS Code 和 Copilot CLI {#vs-code-and-copilot-cli}
+
+<a id="vs-code"></a><a id="copilot-cli"></a>
+
+这两者需要手动接入，处于 **Preview** 阶段：
+
+- **VS Code：** [vLLM-SR 扩展](https://github.com/vllm-project/semantic-router/tree/main/src/agent-harness/vscode)把 Router 的入口放进聊天模型选择器。把 `vllm-sr.gatewayUrl` 设为 Router 的地址。
+- **Copilot CLI：** 在 `~/.copilot/providers.json` 中把 Router 添加为自带密钥的 provider，然后运行 `copilot --model vllm-sr/auto`。见[手动设置](agent-harness-connect#settings-by-hand)。
+
+## 故障排查 {#troubleshooting}
+
+| 你看到的情况 | 解决方法 |
+| --- | --- |
+| `401`，或 "missing or invalid API key" | 把 listener 当前的密钥导出为 `VLLM_SR_API_KEY`，再运行一次 connect。`vllm-sr connect status` 会说明网关是否接受这个密钥。 |
+| "Connection refused"，或 Codex 一直显示 "Reconnecting" | 启动 Router（`vllm-sr serve`），或用正确的 `--config`、`--base-url` 重新接入。 |
+| `404 model_not_found` | harness 请求了 Router 没有发布的模型，常见原因是项目自己的设置。见 [harness 自行选择的模型名](agent-harness-router#model-names-the-harness-picks-itself)。 |
+| "Prompt is too long"，或 `context_length_exceeded` | 配方的模型变化后重新运行 connect，或传入 `--context-window`。 |
+| `vllm-sr connect` 拒绝写入 | 某个决策没有能应答的模型。在 Dashboard 中为它绑定模型并激活。 |
+
+[完整的故障排查表](agent-harness-connect#troubleshooting)还涵盖用命令获取密钥、登录和花费预算等情况。
+
+## 下一步 {#next}
+
+- [Agent harness 的 Router 设置](agent-harness-router)：会话、上限、超时，以及使用 harness 自己的登录。
+- [Codex 和 Claude Code 功能](agent-harness-features)：审查、记忆、任务交接和 vSR 插件。
+- [Agent harness 支持](agent-harness-support)：每个 harness 如何被检查。
+- [快速开始：Engine 模式](../model-runtime/get-started/quickstart.md)：单独运行一个决策模型。

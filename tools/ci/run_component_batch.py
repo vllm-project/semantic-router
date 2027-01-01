@@ -17,7 +17,7 @@ from execution_targets import execution_observation
 from python_test_evidence import summarize
 from verification_catalog import load_catalog
 from worker_process import run_command as run_isolated_command
-from workflow_evidence import go_cases, junit_cases
+from workflow_evidence import go_cases, junit_cases, plugin_test_cases
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -47,7 +47,9 @@ def validate_batch(batch: dict) -> None:
     validate_component_batch(batch, catalog["component_workers"])
 
 
-def commands(target: str, output: Path) -> list[list[str]]:
+def commands(
+    target: str, output: Path, *, reuse_model_runtime: bool = False
+) -> list[list[str]]:
     """Keep the maintained Make entrypoints as the owners of discovery."""
     python = str(ROOT / ".venv-agent/bin/python")
     if target == "test-learning-tools":
@@ -66,8 +68,24 @@ def commands(target: str, output: Path) -> list[list[str]]:
         ]
     if target == "test-e2e-unit":
         return [["make", target, f"E2E_UNIT_REPORT_DIR={output}"]]
+    if target == "agent-plugins-test":
+        return [
+            ["make", target, f"AGENT_PLUGINS_TEST_REPORT={output / 'plugin-tests.log'}"]
+        ]
+    if target == "test-client-matrix":
+        return [
+            ["make", target, f"CLIENT_MATRIX_REPORT={output / 'client-matrix.json'}"]
+        ]
     if target == "model-runtime-test":
-        return [["make", "model-runtime-install"], ["make", target]]
+        # Resolve dependencies independently of the reference install on every run.
+        fresh = ["make", "model-runtime-fresh-check"]
+        if reuse_model_runtime:
+            return [fresh]
+        return [["make", "model-runtime-install"], ["make", target], fresh]
+    if target == "recipes-site-test":
+        # A change that starts no recipe preview still has its probes' readers,
+        # references and compositions checked here.
+        return [["make", "recipes-check"], ["make", target]]
     if target in {
         "vllm-sr-test",
         "harness-check",
@@ -118,7 +136,48 @@ def contract_evidence(record: dict, output: Path) -> dict:
             "expected_cases": expected,
             "cases": cases,
         }
-    return summarize(output / "python-events.jsonl")
+    evidence = summarize(output / "python-events.jsonl")
+    if record["target"] == "agent-plugins-test":
+        # The plugin engine's own cases count beside the plugins' Python tests.
+        engine = plugin_test_cases(output / "plugin-tests.log")
+        names = [case["id"] for case in engine]
+        evidence["expected_cases"] = [*evidence["expected_cases"], *names]
+        evidence["discovered_cases"] = [*evidence["discovered_cases"], *names]
+        evidence["cases"] = [*evidence["cases"], *engine]
+    return evidence
+
+
+def model_runtime_receipt(record: dict, source: str, env: dict) -> dict | None:
+    """Bind the downloaded evidence to Plan's receipt and this worker's observation."""
+    expected = env.get("CI_MODEL_RUNTIME_RECEIPT_SHA256")
+    if (
+        not expected
+        or record["id"] != "model-runtime"
+        or record["target"] != "model-runtime-test"
+        or record["execution"] != "automatic"
+        or record["images"]
+    ):
+        return None
+    try:
+        path = Path(env["RUNNER_TEMP"]) / "model-runtime-reuse/evidence.json"
+        receipt = make_receipt(
+            record,
+            json.loads(path.read_text()),
+            source_sha=source,
+            execution_platform=actual_platform(),
+            environ=env,
+        )
+        if receipt["result"] == "success" and digest(receipt) == expected:
+            print(
+                "Reusing Model Runtime test evidence. Running the fresh-install check."
+            )
+            return receipt
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    print(
+        "::notice::Model Runtime evidence unavailable or invalid. Running all checks."
+    )
+    return None
 
 
 def run_batch(batch: dict, output: Path) -> bool:
@@ -183,11 +242,14 @@ def run_batch(batch: dict, output: Path) -> bool:
                 )
             if target == "test-training-contracts":
                 test_env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-            for command in commands(target, raw):
+            reused = model_runtime_receipt(record, source, env)
+            for command in commands(
+                target, raw, reuse_model_runtime=reused is not None
+            ):
                 run_command(command, test_env, log, deadline)
-            evidence = contract_evidence(record, raw)
+            evidence = reused["evidence"] if reused else contract_evidence(record, raw)
             (raw / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-            receipt = make_receipt(
+            receipt = reused or make_receipt(
                 record,
                 evidence,
                 source_sha=source,

@@ -68,9 +68,9 @@ Safety 默认标签为 `safe` 和 `unsafe`。信号匹配后选择配置的处�
 
 需要按类别制定策略时，加入 Hazard。它为暴力、犯罪活动、性内容、儿童剥削、仇恨、骚扰、受管制物质、武器、自伤、隐私、专业建议和错误信息提供独立分数。
 
-Vela 参考配置通过绑定模型产物的 `operating_point` 使用 Hazard 发布的分类别阈值与窗口策略。从 [Vela 配置](../../tutorials/global/vela-models.md#configuration)或 [AMD 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/config.yaml)复制完整 binding，选择策略需要的类别。更换引擎或模型时，保留配套的运行设置。
+Vela 参考配置通过绑定模型产物的 `operating_point` 使用 Hazard 发布的分类别阈值与窗口策略。从 [Vela 配置](../../tutorials/global/vela-models.md#configuration)或 [AMD 配方](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/config.yaml)复制完整 binding，选择策略需要的类别。更换引擎或模型时，保留配套的运行设置。
 
-自定义分类头也可以在 Safety 规则中设置 `hazard` 条件和经过校准的阈值。Safety 先执行，只有其有害内容条件匹配后才执行 Hazard。详见 [Safety 信号指南](/zh-Hans/docs/tutorials/signal/learned/safety)。
+自定义分类头也可以在 Safety 规则中设置 `hazard` 条件和经过校准的阈值。Safety 先执行，只有其有害内容条件匹配后才执行 Hazard。详见 [Safety 信号指南](/docs/v0.4/tutorials/signal/learned/safety)。
 
 ## 查看实际信号 {#inspect-the-signals}
 

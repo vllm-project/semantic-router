@@ -17,7 +17,7 @@ const deployment: ModelRuntimeDeployment = {
 }
 
 describe('decision model deployment management', () => {
-  it.each(['restart_required', 'persisted'] as const)(
+  it.each(['restart_required', 'persisted', 'pending'] as const)(
     'keeps a 202 %s result distinct from an applied configuration',
     async (status) => {
       const result = await readDecisionModelApplyResult(
@@ -36,9 +36,9 @@ describe('decision model deployment management', () => {
 
   it('keeps the Router warnings a save reports', async () => {
     const warning = {
-      code: 'deprecated_model_field',
-      field: 'global.model_catalog.system.pii_classifier',
-      message: 'model paths are deprecated; read as bindings.pii: vela-pii',
+      code: 'uncalibrated_preset',
+      field: 'recipes[default].signals.jailbreak[attack]',
+      message: 'resolves to deployment "d3-remote", whose model has no calibrated threshold',
     }
     const result = await readDecisionModelApplyResult(
       new Response(JSON.stringify({ status: 'success', warnings: [warning, { code: 'empty' }] }), {

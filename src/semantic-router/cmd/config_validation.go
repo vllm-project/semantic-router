@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/upstream"
 )
 
 // configValidationReport is what -validate-config prints: the verdict of the
@@ -18,12 +22,13 @@ type configValidationReport struct {
 	Valid    bool                   `json:"valid"`
 	Error    string                 `json:"error,omitempty"`
 	Warnings []config.ConfigWarning `json:"warnings"`
-	// Migrated is the file with its deprecated model fields in the forms
-	// that replace them (-migrate-config); Kept are its notes: the deprecated
-	// fields that have no replacement and stay, and what an operator must do
-	// (migration_action); MigrationError is why it could not be written.
+	// Migrated is the file with its removed and renamed forms in the forms
+	// that replace them (-migrate-config), whether or not the file itself
+	// loads; Notes say what migrate rewrote (migration_change) and what an
+	// operator must do (migration_action); MigrationError is why it could not
+	// be written.
 	Migrated       string                 `json:"migrated,omitempty"`
-	Kept           []config.ConfigWarning `json:"kept,omitempty"`
+	Notes          []config.ConfigWarning `json:"notes,omitempty"`
 	MigrationError string                 `json:"migration_error,omitempty"`
 }
 
@@ -41,7 +46,7 @@ func validateConfigFile(path string, gateway config.GatewayMode, migrate bool, o
 		report.Error = err.Error()
 	}
 	report.Valid = err == nil
-	if migrate && report.Valid {
+	if migrate && data != nil {
 		migrateConfigInto(&report, data)
 	}
 	encoded, encodeErr := json.Marshal(report)
@@ -58,12 +63,12 @@ func validateConfigFile(path string, gateway config.GatewayMode, migrate bool, o
 
 // migrateConfigInto writes the file's migration into the report.
 func migrateConfigInto(report *configValidationReport, data []byte) {
-	migrated, kept, err := config.MigrateModelResources(data)
+	migrated, notes, err := config.MigrateConfig(data)
 	if err != nil {
 		report.MigrationError = err.Error()
 		return
 	}
-	report.Migrated, report.Kept = string(migrated), kept
+	report.Migrated, report.Notes = string(migrated), notes
 }
 
 func validateConfigInto(report *configValidationReport, data []byte, gateway config.GatewayMode) error {
@@ -76,5 +81,80 @@ func validateConfigInto(report *configValidationReport, data []byte, gateway con
 		return err
 	}
 	report.Warnings = append(report.Warnings, config.Warnings(cfg)...)
+	if err := validateGatewayConfig(cfg, mode); err != nil {
+		return err
+	}
+	if err := validateRecipeKeywordRules(cfg); err != nil {
+		return err
+	}
+	// A standalone Router refuses to start when its upstream topology does
+	// not compile; in ext_proc mode Envoy carries the traffic and the Router
+	// only logs it. See upstreamPart.
+	if mode == config.GatewayStandalone && cfg.RoutingEnabled() {
+		if _, err := upstream.Compile(withoutEnvironmentReferences(cfg)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateRecipeKeywordRules compiles every recipe's keyword rules with the
+// same classifier constructor startup uses, so -validate-config refuses any
+// rule that BuildRecipeClassifiers would reject.
+func validateRecipeKeywordRules(cfg *config.RouterConfig) error {
+	if len(cfg.Recipes) == 0 {
+		if len(cfg.KeywordRules) == 0 {
+			return nil
+		}
+		if _, err := classification.NewKeywordClassifier(cfg.KeywordRules); err != nil {
+			return fmt.Errorf("recipes[%s]: %w", cfg.DefaultRecipe().Name, err)
+		}
+		return nil
+	}
+	for i := range cfg.Recipes {
+		recipe := &cfg.Recipes[i]
+		if len(recipe.Profile.Signals.KeywordRules) == 0 {
+			continue
+		}
+		if _, err := classification.NewKeywordClassifier(recipe.Profile.Signals.KeywordRules); err != nil {
+			return fmt.Errorf("recipes[%s]: %w", recipe.Name, err)
+		}
+	}
+	return nil
+}
+
+// validateGatewayConfig refuses what the gateway mode cannot serve, the same
+// way at start and for -validate-config.
+func validateGatewayConfig(cfg *config.RouterConfig, mode config.GatewayMode) error {
+	if mode == config.GatewayStandalone && len(cfg.Listeners) == 0 {
+		return errStandaloneNeedsListener
+	}
 	return config.ValidateGatewayCapabilities(cfg, mode)
+}
+
+// withoutEnvironmentReferences is cfg for the upstream compiler, without the
+// values validation keeps as written that the serving Router resolves first:
+// a listener timeout and a backend base URL that hold an environment
+// reference. The timeout takes the default and the base URL adds no path
+// prefix; the endpoint itself, and every other value, is checked as written.
+func withoutEnvironmentReferences(cfg *config.RouterConfig) *config.RouterConfig {
+	deferred := *cfg
+	deferred.Listeners = slices.Clone(cfg.Listeners)
+	for i := range deferred.Listeners {
+		if holdsEnvironmentReference(deferred.Listeners[i].Timeout) {
+			deferred.Listeners[i].Timeout = ""
+		}
+	}
+	deferred.ProviderProfiles = maps.Clone(cfg.ProviderProfiles)
+	for name, profile := range deferred.ProviderProfiles {
+		if holdsEnvironmentReference(profile.BaseURL) {
+			profile.BaseURL = ""
+			deferred.ProviderProfiles[name] = profile
+		}
+	}
+	return &deferred
+}
+
+func holdsEnvironmentReference(value string) bool {
+	return len(config.EnvironmentReferenceNames(value)) > 0
 }

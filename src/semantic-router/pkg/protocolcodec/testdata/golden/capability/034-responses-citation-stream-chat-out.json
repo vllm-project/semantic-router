@@ -101,15 +101,5 @@
         "event": ""
       }
     ]
-  },
-  "diagnostics": [
-    {
-      "field": "stream.logprobs",
-      "action": "dropped"
-    },
-    {
-      "field": "stream.logprobs",
-      "action": "dropped"
-    }
-  ]
+  }
 }

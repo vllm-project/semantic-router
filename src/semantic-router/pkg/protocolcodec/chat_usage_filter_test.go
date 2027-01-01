@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -46,6 +47,26 @@ func TestChatUsageStreamFilterPreservesExtensionsAndArbitraryChunking(t *testing
 	}
 }
 
+func TestChatPublicStreamFilterRewritesModel(t *testing.T) {
+	filter := NewChatPublicStreamFilter(1<<20, true)
+	filter.SetPublicModel("gpt-4o")
+
+	frame := []byte("data: {\"id\":\"chunk_1\",\"model\":\"qwen2.5-7b-synthesis\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"model qwen2.5-7b-synthesis is fast\"}}]}\n\n")
+	output, err := filter.Push(frame)
+	if err != nil {
+		t.Fatalf("push failed: %v", err)
+	}
+
+	outputStr := string(output)
+	if !strings.Contains(outputStr, `"model":"gpt-4o"`) {
+		t.Fatalf("model was not rewritten: %s", outputStr)
+	}
+	// Verify that text inside delta.content was NOT rewritten
+	if !strings.Contains(outputStr, `"content":"model qwen2.5-7b-synthesis is fast"`) {
+		t.Fatalf("content was improperly modified: %s", outputStr)
+	}
+}
+
 func TestChatPublicStreamFilterReplaysUndecoratedFramesByteForByte(t *testing.T) {
 	frame := []byte("data: { \"id\" : \"chunk_1\", \"choices\" : [{\"index\":0,\"delta\":{\"content\":\"hello\"}}], \"usage\" : {\"total_tokens\":3} }\n\n")
 	filter := NewChatPublicStreamFilter(1<<20, true)
@@ -72,8 +93,8 @@ func TestChatPublicStreamFilterOmitsOnlyRepeatedContentFreeFinish(t *testing.T) 
 	withContent := []byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"late\"},\"finish_reason\":\"stop\"}]}\n\n")
 	for _, frame := range [][]byte{first, other, withContent} {
 		output, err := filter.Push(frame)
-		if err != nil || !bytes.Equal(output, frame) {
-			t.Fatalf("nonduplicate finish changed: output=%q want=%q err=%v", output, frame, err)
+		if err != nil || !bytes.Equal(output, withNullUsage(frame)) {
+			t.Fatalf("nonduplicate finish changed: output=%q want=%q err=%v", output, withNullUsage(frame), err)
 		}
 	}
 	if output, err := filter.Push(repeated); err != nil || len(output) != 0 {
@@ -160,7 +181,7 @@ func TestChatPublicStreamFilterDropsProviderErrorEvent(t *testing.T) {
 				t.Fatalf("finalize failed: %v", err)
 			}
 			output = append(output, out...)
-			if !bytes.Equal(output, content) {
+			if !bytes.Equal(output, withNullUsage(content)) {
 				t.Fatalf("want only the content frame, got %q", output)
 			}
 			if !filter.UpstreamFailed() {
@@ -187,7 +208,7 @@ func TestChatPublicStreamFilterRejectsAnErrorEventAfterTerminal(t *testing.T) {
 func TestChatPublicStreamFilterTreatsNullErrorAsData(t *testing.T) {
 	frame := []byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}],\"error\":null}\n\n")
 	filter := NewChatPublicStreamFilter(1<<20, true)
-	if output, err := filter.Push(frame); err != nil || !bytes.Equal(output, frame) || filter.UpstreamFailed() {
+	if output, err := filter.Push(frame); err != nil || !bytes.Equal(output, withNullUsage(frame)) || filter.UpstreamFailed() {
 		t.Fatalf("null error changed the stream: output=%q err=%v failed=%v", output, err, filter.UpstreamFailed())
 	}
 	var missing *ChatUsageStreamFilter

@@ -176,6 +176,7 @@ func applyReplayProtectionDecision(out *routerreplay.LearningProtectionDiagnosti
 	out.HasNonPortableContext = trace.HasNonPortableContext
 	out.NonPortableContextReason = strings.TrimSpace(trace.NonPortableContextReason)
 	out.DecisionDrift = trace.DecisionDrift
+	out.LoopRelease = trace.LoopRelease
 	out.HardLocked = trace.HardLocked
 	out.HardLockReason = strings.TrimSpace(trace.HardLockReason)
 	out.DecisionReason = strings.TrimSpace(trace.DecisionReason)

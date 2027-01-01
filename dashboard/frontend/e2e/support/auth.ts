@@ -40,11 +40,13 @@ const defaultUser: SessionUser = {
     'evaluation.run',
     'evaluation.write',
     'feedback.submit',
+    'inference.run',
     'logs.read',
     'mcp.manage',
     'mcp.read',
     'mlpipeline.manage',
     'replay.read',
+    'routing.preview',
     'tools.use',
     'topology.read',
     'users.manage',
@@ -71,13 +73,14 @@ const defaultSettings = {
   platform: '',
   envoyUrl: '',
   routerEvalEndpoint: '',
+  hostMemoryBytes: 0,
 }
 
 export const dashboardSettingsResponse = (
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> => ({ ...defaultSettings, ...overrides })
 
-const capabilityIDs = ['setup', 'config', 'evaluation', 'mlPipeline', 'mcp']
+const capabilityIDs = ['setup', 'config', 'evaluation', 'mcp']
 
 /** Every capability available unless overridden, e.g. `{ evaluation: unavailableCapability(...) }`. */
 export const dashboardCapabilitiesResponse = (

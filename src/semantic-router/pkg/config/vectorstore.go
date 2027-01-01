@@ -38,13 +38,9 @@ type VectorStoreConfig struct {
 	// Default: 50
 	MaxFileSizeMB int `json:"max_file_size_mb,omitempty" yaml:"max_file_size_mb,omitempty"`
 
-	// EmbeddingModel specifies the model for document embeddings.
-	// Options: "mmbert" (default), "qwen3", "multimodal"
-	EmbeddingModel string `json:"embedding_model,omitempty" yaml:"embedding_model,omitempty"`
-
-	// EmbeddingDimension is the dimensionality of the embedding vectors.
-	// Default: 0 (the prepared model's native output dimension).
-	EmbeddingDimension int `json:"embedding_dimension,omitempty" yaml:"embedding_dimension,omitempty"`
+	// Embedding names the deployment that embeds documents and queries, and
+	// the width of their vectors (default: the model's full output).
+	Embedding *EmbeddingBinding `json:"embedding,omitempty" yaml:"embedding,omitempty"`
 
 	// IngestionWorkers is the number of concurrent ingestion pipeline workers.
 	// Default: 2
@@ -139,7 +135,8 @@ type LlamaStackVectorStoreConfig struct {
 
 	// SearchType controls the search strategy used by Llama Stack.
 	// Options: "vector" (default, semantic only) or "hybrid" (vector + keyword
-	// with Reciprocal Rank Fusion). Hybrid requires the Milvus vector_io provider.
+	// with Reciprocal Rank Fusion). Hybrid requires a vector_io provider with
+	// keyword search, such as sqlite-vec or Milvus.
 	SearchType string `json:"search_type,omitempty" yaml:"search_type,omitempty"`
 }
 
@@ -197,19 +194,36 @@ type QdrantVectorStoreConfig struct {
 
 // Validate checks the vector store configuration for errors.
 func (c *VectorStoreConfig) Validate() error {
+	return c.validate(false)
+}
+
+// deferVectorStoreReference applies only to unexpanded values during preflight.
+func deferVectorStoreReference(value string, preflight bool) bool {
+	return preflight && len(EnvironmentReferenceNames(value)) > 0
+}
+
+func (c *VectorStoreConfig) validate(preflight bool) error {
 	if !c.Enabled {
 		return nil
 	}
-	if err := validateVectorStoreBackendType(c.BackendType); err != nil {
+	deferBackend := deferVectorStoreReference(c.BackendType, preflight)
+	if !deferBackend {
+		if err := validateVectorStoreBackendType(c.BackendType); err != nil {
+			return err
+		}
+	}
+	if !deferVectorStoreReference(c.MetadataStore, preflight) {
+		if err := validateVectorStoreMetadataStore(c); err != nil {
+			return err
+		}
+	}
+	if err := validateVectorStoreSupportedFormats(c.SupportedFormats, preflight); err != nil {
 		return err
 	}
-	if err := validateVectorStoreMetadataStore(c); err != nil {
-		return err
+	if deferBackend {
+		return nil
 	}
-	if err := validateVectorStoreSupportedFormats(c.SupportedFormats); err != nil {
-		return err
-	}
-	return validateVectorStoreBackendConfig(c)
+	return validateVectorStoreBackendConfig(c, preflight)
 }
 
 // VectorStoreFormatExtension normalizes a supported_formats entry to a
@@ -226,8 +240,11 @@ func VectorStoreFormatExtension(format string) string {
 // vectorstore.ExtractText can read.
 var VectorStoreTextFormats = []string{".txt", ".md", ".json", ".csv", ".html", ".htm"}
 
-func validateVectorStoreSupportedFormats(formats []string) error {
+func validateVectorStoreSupportedFormats(formats []string, preflight bool) error {
 	for _, format := range formats {
+		if deferVectorStoreReference(format, preflight) {
+			continue
+		}
 		if !slices.Contains(VectorStoreTextFormats, VectorStoreFormatExtension(format)) {
 			return fmt.Errorf(
 				"vector_store.supported_formats must contain only '%s', got '%s'",
@@ -253,14 +270,14 @@ func validateVectorStoreBackendType(backendType string) error {
 	}
 }
 
-func validateVectorStoreBackendConfig(c *VectorStoreConfig) error {
+func validateVectorStoreBackendConfig(c *VectorStoreConfig, preflight bool) error {
 	switch c.BackendType {
 	case "milvus":
 		return validateMilvusVectorStoreConfig(c)
 	case "valkey":
 		return validateValkeyVectorStoreConfig(c)
 	case "llama_stack":
-		return validateLlamaStackVectorStoreConfig(c)
+		return validateLlamaStackVectorStoreConfig(c, preflight)
 	case "qdrant":
 		return validateQdrantVectorStoreConfig(c)
 	default:
@@ -295,12 +312,15 @@ func validateValkeyVectorStoreConfig(c *VectorStoreConfig) error {
 	return nil
 }
 
-func validateLlamaStackVectorStoreConfig(c *VectorStoreConfig) error {
+func validateLlamaStackVectorStoreConfig(c *VectorStoreConfig, preflight bool) error {
 	if c.LlamaStack == nil {
 		return fmt.Errorf("vector_store.llama_stack configuration is required when backend_type is 'llama_stack'")
 	}
 	if c.LlamaStack.Endpoint == "" {
 		return fmt.Errorf("vector_store.llama_stack.endpoint is required")
+	}
+	if deferVectorStoreReference(c.LlamaStack.SearchType, preflight) {
+		return nil
 	}
 	return validateLlamaStackVectorStoreSearchType(c.LlamaStack.SearchType)
 }
@@ -333,9 +353,6 @@ func (c *VectorStoreConfig) ApplyDefaults() {
 	}
 	if c.MaxFileSizeMB <= 0 {
 		c.MaxFileSizeMB = 50
-	}
-	if c.EmbeddingModel == "" {
-		c.EmbeddingModel = DefaultEmbeddingModel
 	}
 	if c.IngestionWorkers <= 0 {
 		c.IngestionWorkers = 2

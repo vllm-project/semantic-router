@@ -1,9 +1,14 @@
+---
+title: Context Signal
+description: context detects requests that need a larger effective context window. Define context rules under recipes[].signals.context.
+---
+
 # Context Signal
 
 ## Overview
 
 `context` detects requests that need a larger effective context window. Define
-context rules under `routing.signals.context`.
+context rules under `recipes[].signals.context`.
 
 This family is heuristic: it routes from token-window requirements rather than classifier inference.
 
@@ -32,13 +37,14 @@ Use `context` when:
 ## Configuration
 
 ```yaml
-routing:
-  signals:
-    context:
-      - name: long_context
-        min_tokens: 32K
-        max_tokens: 256K
-        description: Requests that need a larger effective context window.
+recipes:
+  - name: default
+    signals:
+      context:
+        - name: long_context
+          min_tokens: 32K
+          max_tokens: 256K
+          description: Requests that need a larger effective context window.
 ```
 
 Use `context` when the router should switch candidates based on prompt length or expected context demand.
@@ -56,7 +62,7 @@ Each rule is an inclusive token band: it matches when
 - Setting `min_tokens` equal to `max_tokens` is an exact-match band for that
   one token count.
 - Every matching rule is reported, in configuration order. Overlapping bands
-  are allowed and both names appear in `x-vsr-matched-context`.
+  are allowed and both appear in the `signals` member of `x-vsr-trace` as `context:<name>`.
 - Gaps and overlaps between bands are logged as warnings when the config
   loads. Requests inside a gap match no context rule.
 - Validation rejects a rule with neither limit, unparsable, negative, or
@@ -77,18 +83,19 @@ Router expands it when the config loads, so the CLI accepts that band with a
 warning instead of checking it.
 
 ```yaml
-routing:
-  signals:
-    context:
-      - name: short_context
-        min_tokens: 0
-        max_tokens: 8K
-      - name: medium_context
-        min_tokens: 8001
-        max_tokens: 64K
-      - name: long_context
-        min_tokens: 64001
-        description: Open-ended band; matches everything above 64K tokens.
+recipes:
+  - name: default
+    signals:
+      context:
+        - name: short_context
+          min_tokens: 0
+          max_tokens: 8K
+        - name: medium_context
+          min_tokens: 8001
+          max_tokens: 64K
+        - name: long_context
+          min_tokens: 64001
+          description: Open-ended band; matches everything above 64K tokens.
 ```
 
 Context bands are routing signals only. They do not change model
@@ -99,8 +106,23 @@ filters candidates.
 
 Token estimates depend on the request representation and are not a guarantee
 that a backend accepts the resulting prompt. Prose starts at about four bytes
-per token. The Router then learns the ratio from provider-reported prompt
-usage, but only for requests with at least 4 KiB of text. On shorter requests
+per token. An image sent inline as base64 PNG, JPEG, GIF or WebP counts about
+one token per 28 by 28 pixels of its size, at least 4 and at most 16,384,
+which is close to what the vision encoders of open models read; an image the
+Router cannot size (a link, a file ID, another format) counts 8,192. A PDF sent
+inline counts 3,000 tokens a page, for the page's text and its picture, and a
+text file about one per four bytes; any other file, and a PDF whose pages the
+Router cannot count, one per 16 bytes, at most 300,000. Encrypted reasoning,
+which Codex sends back with every request, counts one per 12 bytes. A Claude's
+signed thinking, which Claude Code sends back, counts one per 2.4 bytes of its
+signature above 800: Anthropic counts the whole thought, however little of it
+is shown. Both count whichever model gets the request, though only the one that
+thought it can read them. The
+Router then learns the ratio from provider-reported prompt
+usage, but only from plain text: requests that reach the backend with at least
+4 KiB of it, and without tools, tool results, media, such reasoning or an output
+schema. An agent's compaction, which writes its session out as text, teaches
+nothing either. On shorter requests
 the chat-template overhead dominates the reported count. Keep model-card context windows
 accurate and allow room for generated output. Before selection, the Router
 removes decision candidates whose configured, positive context window is

@@ -1,6 +1,8 @@
 package extproc
 
 import (
+	"slices"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
@@ -26,19 +28,16 @@ func prepareNativeLooperStream(
 	if err != nil {
 		return nil, nil, err
 	}
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
-	if !streamUsageRequestedByClient(ctx) {
-		filter := engine.NewChatUsageStreamFilter()
-		body, err = filter.Push(body)
-		if err != nil {
-			return nil, nil, err
-		}
-		final, finalErr := filter.Finalize()
-		if finalErr != nil {
-			return nil, nil, finalErr
-		}
-		body = append(body, final...)
+	ctx.replyLosses = slices.Concat(translated.Diagnostics, diagnostics)
+	filter := engine.NewChatPublicStreamFilter(streamUsageRequestedByClient(ctx))
+	body, err = filter.Push(body)
+	if err != nil {
+		return nil, nil, err
 	}
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, translated.Diagnostics...)
+	final, err := filter.Finalize()
+	if err != nil {
+		return nil, nil, err
+	}
+	body = append(body, final...)
 	return semantic, body, nil
 }

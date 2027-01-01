@@ -12,6 +12,8 @@ from http import HTTPStatus
 
 import requests
 
+from cli.vsr_trace import TRACE_HEADER, parse_trace
+
 MAX_RENDER_BYTES = 32 * 1024 * 1024
 MAX_RENDER_SECONDS = 30
 MAX_TOKEN_HEADER_DIGITS = 20
@@ -124,48 +126,58 @@ def validate_recipes(manifest, provenance):
         if target["kind"] != "mom":
             continue
         snapshot = snapshots.get(target["id"], {})
-        matches = [
-            row.get("recipe")
-            for row in snapshot.get("entrypoints", [])
-            if target["model"] in row.get("model_names", [])
-        ]
+        matches: list[str | None] = []
+        for row in snapshot.get("entrypoints", []):
+            if target["model"] not in row.get("model_names", []):
+                continue
+            targets = row.get("targets")
+            if isinstance(targets, list) and targets:
+                matches.extend(
+                    t.get("recipe")
+                    for t in targets
+                    if isinstance(t, dict) and t.get("recipe")
+                )
+            else:
+                matches.append(row.get("recipe"))
         recipes = [
             row for row in snapshot.get("recipes", []) if row.get("name") in matches
         ]
         if (
-            len(matches) != 1
-            or len(recipes) != 1
+            not matches
+            or any(m is None for m in matches)
+            or len(recipes) != len(set(matches))
             or snapshot.get("config_hash") != target["config_hash"]
         ):
             raise NativeOutputError(
                 "Native MoM requires its captured entrypoint and active recipe"
             )
-        decisions = recipes[0].get("routing", {}).get("decisions", [])
-        if not decisions:
-            raise NativeOutputError(
-                "Native MoM recipe has no automatic-output decisions"
-            )
-        for decision in decisions:
-            refs = decision.get("modelRefs", [])
-            if not refs or any(
-                ref.get("model") not in target["native_limits"] for ref in refs
-            ):
+        for recipe_row in recipes:
+            decisions = recipe_row.get("decisions", [])
+            if not decisions:
                 raise NativeOutputError(
-                    "Native MoM limits must cover every configured physical candidate; alias mapping is unsupported"
+                    "Native MoM recipe has no automatic-output decisions"
                 )
-            params = [
-                plugin.get("configuration", {})
-                for plugin in decision.get("plugins", [])
-                if plugin.get("type") == "request_params"
-            ]
-            if (
-                len(params) != 1
-                or params[0].get("default_max_tokens") != "auto"
-                or params[0].get("max_tokens_limit") is not None
-            ):
-                raise NativeOutputError(
-                    "Native MoM requires auto output without a configured output clip on every decision"
-                )
+            for decision in decisions:
+                refs = decision.get("modelRefs", [])
+                if not refs or any(
+                    ref.get("model") not in target["native_limits"] for ref in refs
+                ):
+                    raise NativeOutputError(
+                        "Native MoM limits must cover every configured physical candidate; alias mapping is unsupported"
+                    )
+                params = [
+                    plugin.get("configuration", {})
+                    for plugin in decision.get("plugins", [])
+                    if plugin.get("type") == "request_params"
+                ]
+                if (
+                    len(params) != 1
+                    or params[0].get("default_max_tokens") != "auto"
+                    or params[0].get("max_tokens_limit") is not None
+                ):
+                    raise NativeOutputError(
+                        "Native MoM requires auto output without a configured output clip on every decision"
+                    )
 
 
 def _evidence(target, model, input_tokens, max_tokens, source):
@@ -291,9 +303,13 @@ def _render_json(url, body, headers, limits, cancelled, deadline):
 
 def from_headers(target, headers):
     model = headers.get("x-vsr-selected-model")
+    receipts = {
+        name: member.value
+        for name, member in parse_trace(headers.get(TRACE_HEADER)).items()
+    }
     values = []
-    for name in ("x-vsr-effective-input-tokens", "x-vsr-effective-max-output-tokens"):
-        value = headers.get(name, "")
+    for name in ("effective_input_tokens", "effective_max_output_tokens"):
+        value = receipts.get(name, "")
         if (
             not isinstance(value, str)
             or not value.isascii()
@@ -304,11 +320,9 @@ def from_headers(target, headers):
                 "Native MoM effective token acknowledgement is missing or invalid"
             )
         values.append(int(value))
-    if headers.get("x-sr-bench-config-hash") != target.get(
-        "config_hash"
-    ) and headers.get("x-vsr-config-hash") != target.get("config_hash"):
+    if receipts.get("config_hash") != target.get("config_hash"):
         raise NativeOutputError("Native MoM configuration acknowledgement mismatched")
-    if headers.get("x-vsr-inference-call-count") != "1":
+    if receipts.get("inference_calls") != "1":
         raise NativeOutputError("Native MoM requires an acknowledged single dispatch")
     return _evidence(target, model, *values, "router_dispatch")
 

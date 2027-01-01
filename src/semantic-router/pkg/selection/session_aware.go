@@ -13,7 +13,6 @@ import (
 
 // SessionAwareConfig configures agentic session-aware model selection.
 type SessionAwareConfig struct {
-	BaseMethod                   SelectionMethod
 	IdleTimeoutSeconds           int
 	MinTurnsBeforeSwitch         int
 	SwitchMargin                 float64
@@ -31,12 +30,15 @@ type SessionAwareConfig struct {
 	RemainingTurnPriorWeight     float64
 	RemainingTurnPriorHorizon    int
 	MinRemainingTurnPriorSamples int
+
+	// CacheEconomics prices a switch from the session's cache receipts in
+	// place of the heuristic prefix-cache terms. Off unless protection sets it.
+	CacheEconomics config.CacheEconomicsConfig
 }
 
 // DefaultSessionAwareConfig returns the production-oriented default policy.
 func DefaultSessionAwareConfig() *SessionAwareConfig {
 	return &SessionAwareConfig{
-		BaseMethod:                   MethodHybrid,
 		IdleTimeoutSeconds:           300,
 		MinTurnsBeforeSwitch:         1,
 		SwitchMargin:                 0.05,
@@ -79,7 +81,6 @@ func NewSessionAwareSelector(cfg *SessionAwareConfig) *SessionAwareSelector {
 
 func normalizeSessionAwareConfig(cfg SessionAwareConfig) *SessionAwareConfig {
 	defaults := DefaultSessionAwareConfig()
-	cfg.BaseMethod = defaultSessionAwareBaseMethod(cfg.BaseMethod, defaults.BaseMethod)
 	cfg.IdleTimeoutSeconds = defaultNonNegativeInt(cfg.IdleTimeoutSeconds, defaults.IdleTimeoutSeconds)
 	cfg.MinTurnsBeforeSwitch = defaultNonNegativeInt(cfg.MinTurnsBeforeSwitch, defaults.MinTurnsBeforeSwitch)
 	cfg.SwitchMargin = defaultNonNegativeFloat(cfg.SwitchMargin, defaults.SwitchMargin)
@@ -95,13 +96,6 @@ func normalizeSessionAwareConfig(cfg SessionAwareConfig) *SessionAwareConfig {
 	cfg.RemainingTurnPriorHorizon = defaultPositiveInt(cfg.RemainingTurnPriorHorizon, defaults.RemainingTurnPriorHorizon)
 	cfg.MinRemainingTurnPriorSamples = defaultNonNegativeInt(cfg.MinRemainingTurnPriorSamples, defaults.MinRemainingTurnPriorSamples)
 	return &cfg
-}
-
-func defaultSessionAwareBaseMethod(method, defaultMethod SelectionMethod) SelectionMethod {
-	if method == "" || method == MethodSessionAware {
-		return defaultMethod
-	}
-	return method
 }
 
 func defaultNonNegativeInt(value, defaultValue int) int {
@@ -139,10 +133,6 @@ func defaultAtLeastFloat(value, defaultValue, minimum float64) float64 {
 	return value
 }
 
-func (s *SessionAwareSelector) Method() SelectionMethod {
-	return MethodSessionAware
-}
-
 func (s *SessionAwareSelector) SetBaseSelector(selector Selector) {
 	s.baseSelector = selector
 }
@@ -178,16 +168,25 @@ func (s *SessionAwareSelector) Select(ctx context.Context, selCtx *SelectionCont
 	driftDetected := s.decisionDriftDetected(selCtx, session)
 	trace := s.newPolicyTrace(selCtx, base, session, current, false, driftDetected)
 	owner := CurrentSessionCandidate(selCtx, base, current)
-	// A tool-loop lock binds a turn to the decision state that admitted it.
-	// Decision drift is itself a continuity boundary: the drifted decision
-	// releases the lock (traced as decision_drift) and routes from its own
-	// candidate set instead of rejecting every candidate and deadlocking the
-	// loop. Opaque provider state keeps the stricter rule: it stays physically
-	// bound to the model that created it.
-	toolLoopLocked := session.ActiveToolLoop && s.config.ToolLoopHardLock && !driftDetected
-	portabilityLocked := session.HasNonPortableContext && s.config.ContextPortabilityHardLock
-	if current != "" && owner == nil && (toolLoopLocked || portabilityLocked) {
+	// Opaque provider state is physically bound to the model that created it.
+	// A tool loop is not: its client sends the whole conversation with every
+	// request. So the loop keeps its candidate while the decision admits it and
+	// its model while the decision admits that at another reasoning setting,
+	// and goes on with the base selection when the model is gone, instead of
+	// rejecting every candidate and deadlocking. The trace says why it was let
+	// go (loop_release).
+	if current != "" && owner == nil && session.HasNonPortableContext && s.config.ContextPortabilityHardLock {
 		return nil, fmt.Errorf("%w: excluded exact session owner %q", ErrNoEligibleCandidates, current)
+	}
+	if current != "" && owner == nil && session.ActiveToolLoop && s.config.ToolLoopHardLock {
+		ref := sameModelCandidate(selCtx, base, current)
+		// A session that recorded only its model has no other candidate to lose.
+		if ref == nil || session.PreviousCandidate != nil {
+			trace.LoopRelease = loopRelease(session, driftDetected)
+		}
+		if ref != nil {
+			return s.forceCurrent(selCtx, base, ref, "hard_lock=tool_loop", trace), nil
+		}
 	}
 	if signal, reason := currentModelIssue(selCtx.CandidateModels, current); signal != "" {
 		trace.MissingSignals = append(trace.MissingSignals, signal)
@@ -205,7 +204,7 @@ func (s *SessionAwareSelector) Select(ctx context.Context, selCtx *SelectionCont
 	trace.ExplicitRelease = session.ReleaseHonored
 	continuityReset := idleExpired || driftDetected || session.ReleaseHonored
 	if reason := s.sessionHardLockReason(session, continuityReset); reason != "" {
-		return s.forceCurrent(selCtx, base, current, reason, trace)
+		return s.forceCurrent(selCtx, base, owner, reason, trace), nil
 	}
 
 	adjusted, candidateTraces := s.adjustScores(selCtx, base, session, current, continuityReset)
@@ -214,9 +213,15 @@ func (s *SessionAwareSelector) Select(ctx context.Context, selCtx *SelectionCont
 		trace.MissingSignals = append(trace.MissingSignals, "adjusted_scores")
 		return s.wrapBaseSelection(base, "missing_adjusted_scores", trace), nil
 	}
+	scoreBest, proposal := adjusted[best].Candidate.Model, adjusted[best].Candidate.Model
+	if proposal == current {
+		proposal = base.SelectedModel
+	}
+	paying := withoutUnpaidSwitches(adjusted, candidateTraces)
+	best = paying.Best(HigherIsBetter, false)
 
-	bestRef, bestScore := &adjusted[best].Candidate, adjusted[best].Score
-	confidence := candidateScoreConfidence(best, adjusted)
+	bestRef, bestScore := &paying[best].Candidate, paying[best].Score
+	confidence := candidateScoreConfidence(best, paying)
 	reason := fmt.Sprintf(
 		"session_aware: base=%s current=%s selected=%s idle_expired=%t active_tool_loop=%t",
 		base.Method, current, bestRef.Model, idleExpired, session.ActiveToolLoop,
@@ -228,6 +233,7 @@ func (s *SessionAwareSelector) Select(ctx context.Context, selCtx *SelectionCont
 	if bestRef.Model == current {
 		trace.DecisionReason = "stay_has_best_adjusted_score"
 	}
+	recordCacheEconomics(trace, candidateTraces, proposal, scoreBest, bestRef.Model)
 	logging.Infof("[SessionAwareSelector] %s score=%.4f confidence=%.2f", reason, bestScore, confidence)
 	return &SelectionResult{
 		SelectedModel:     bestRef.Model,
@@ -292,7 +298,7 @@ func (s *SessionAwareSelector) decisionDriftDetected(selCtx *SelectionContext, s
 	if selCtx.DecisionName == "" || session.LastDecisionName == "" {
 		return false
 	}
-	return selCtx.ScopedRoutingName(selCtx.DecisionName) != session.LastDecisionName
+	return selCtx.SessionDecisionKey() != session.LastDecisionName
 }
 
 func (s *SessionAwareSelector) selectBase(ctx context.Context, selCtx *SelectionContext) (*SelectionResult, error) {
@@ -338,12 +344,10 @@ func (s *SessionAwareSelector) wrapBaseSelection(base *SelectionResult, reason s
 	return &wrapped
 }
 
-func (s *SessionAwareSelector) forceCurrent(selCtx *SelectionContext, base *SelectionResult, current, reason string, trace *SessionPolicyTrace) (*SelectionResult, error) {
+// forceCurrent selects ref, a candidate that runs the session's current model.
+func (s *SessionAwareSelector) forceCurrent(selCtx *SelectionContext, base *SelectionResult, ref *config.ModelRef, reason string, trace *SessionPolicyTrace) *SelectionResult {
 	scores := base.ScoresFor(selCtx.CandidateModels)
-	ref := CurrentSessionCandidate(selCtx, base, current)
-	if ref == nil {
-		return nil, fmt.Errorf("%w: missing exact session candidate %q", ErrNoEligibleCandidates, current)
-	}
+	current := strings.TrimSpace(selCtx.AgenticSession.PreviousModel)
 	currentScore, _ := scores.Get(*ref)
 	allScores := scores.Diagnostics()
 	loRA := ref.LoRAName
@@ -361,7 +365,7 @@ func (s *SessionAwareSelector) forceCurrent(selCtx *SelectionContext, base *Sele
 			},
 		}
 	}
-	result := &SelectionResult{
+	return &SelectionResult{
 		SelectedModel:     current,
 		SelectedCandidate: ref,
 		CandidateScores:   scores,
@@ -374,7 +378,54 @@ func (s *SessionAwareSelector) forceCurrent(selCtx *SelectionContext, base *Sele
 		AllScores:         allScores,
 		SessionPolicy:     trace,
 	}
-	return result, nil
+}
+
+// Why a tool loop is let go of the candidate its session holds.
+const (
+	// LoopReleaseDecisionDrift: another decision than the loop's routes the
+	// request.
+	LoopReleaseDecisionDrift = "decision_drift"
+	// LoopReleaseNotListed: the loop's decision no longer lists the candidate,
+	// as after a change of its recipe.
+	LoopReleaseNotListed = "candidate_not_listed"
+	// LoopReleaseNotAdmitted: the decision lists the candidate, but it cannot
+	// serve this request.
+	LoopReleaseNotAdmitted = "candidate_not_admitted"
+)
+
+func loopRelease(session *AgenticSessionContext, drifted bool) string {
+	switch {
+	case drifted:
+		return LoopReleaseDecisionDrift
+	case !session.PreviousListed:
+		return LoopReleaseNotListed
+	}
+	return LoopReleaseNotAdmitted
+}
+
+// sameModelCandidate is the candidate that runs the session's current model
+// when its own candidate is not among them: the same model and adapter at
+// another reasoning setting, the best by the base selection's scores. It is
+// nil when no candidate runs the model.
+func sameModelCandidate(selCtx *SelectionContext, base *SelectionResult, current string) *config.ModelRef {
+	held := config.ModelRef{Model: current}
+	if previous := selCtx.AgenticSession.PreviousCandidate; previous != nil && previous.Model == current {
+		held.LoRAName = previous.LoRAName
+	}
+	var same []config.ModelRef
+	for _, ref := range selCtx.CandidateModels {
+		if ref.Model == held.Model && ref.LoRAName == held.LoRAName {
+			same = append(same, ref)
+		}
+	}
+	if len(same) == 0 {
+		return nil
+	}
+	scores := base.ScoresFor(same)
+	if best := scores.Best(HigherIsBetter, false); best >= 0 {
+		return &scores[best].Candidate
+	}
+	return &same[0]
 }
 
 func (s *SessionAwareSelector) newPolicyTrace(
@@ -438,22 +489,4 @@ func (s *SessionAwareSelector) newPolicyTrace(
 		trace.SessionID = selCtx.SessionID
 	}
 	return trace
-}
-
-func (s *SessionAwareSelector) UpdateFeedback(ctx context.Context, feedback *Feedback) error {
-	if s.baseSelector == nil {
-		return nil
-	}
-	return s.baseSelector.UpdateFeedback(ctx, feedback)
-}
-
-func (s *SessionAwareSelector) Tier() AlgorithmTier {
-	return TierSupported
-}
-
-func (s *SessionAwareSelector) ExternalDependencies() []Dependency {
-	if s.baseSelector == nil {
-		return nil
-	}
-	return s.baseSelector.ExternalDependencies()
 }

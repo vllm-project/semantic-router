@@ -1,5 +1,6 @@
 ---
 title: Restricted Network Environments
+description: "Run the Router where network access is restricted: find which layer fails, then set mirrors or proxies for images, model downloads and providers."
 sidebar_label: Restricted Networks
 ---
 
@@ -8,7 +9,7 @@ sidebar_label: Restricted Networks
 Semantic Router may need network access for three different reasons:
 
 1. the container runtime pulls Router, Dashboard and supporting images (plus Envoy for `--gateway extproc`);
-2. the Router downloads classifier or embedding artifacts; and
+2. the model runtime downloads the decision and embedding model artifacts; and
 3. routed requests call your configured model providers.
 
 Identify which layer is failing before changing mirrors or proxy settings. A
@@ -80,6 +81,11 @@ vllm-sr serve --config config.yaml
 
 Keep tokens in the environment or an external secret manager. The CLI masks
 sensitive passthrough values in its logs.
+
+A Kubernetes deployment sets the same endpoint through the chart value
+`modelDownload.hfEndpoint`, or through the custom resource's `spec.env` for an
+Operator-managed Router; see
+[Kubernetes deployment](../installation/k8s/operator#model-download-without-direct-hub-access).
 
 For an offline deployment, download the required artifacts in advance and put
 them in the workspace model directory:

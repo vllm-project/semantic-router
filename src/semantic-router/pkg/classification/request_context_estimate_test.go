@@ -1,9 +1,15 @@
 package classification
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 func TestEstimateOpenAIRequestContextPlainTextPreservesColdStartHeuristic(t *testing.T) {
@@ -104,6 +110,8 @@ func TestEstimateOpenAIRequestContextToolArgumentsKeepExactRawJSONString(t *test
 	}
 }
 
+// An image whose size the estimate cannot read keeps the private reserve,
+// whatever its payload: the payload's bytes never reach the estimate.
 func TestEstimateOpenAIRequestContextImageUsesFixedPrivateBudget(t *testing.T) {
 	makeBody := func(payload string) []byte {
 		return []byte(fmt.Sprintf(`{
@@ -126,6 +134,34 @@ func TestEstimateOpenAIRequestContextImageUsesFixedPrivateBudget(t *testing.T) {
 		2 + RequestContextMessageFramingTokens
 	if small.TokenFloor != wantFloor {
 		t.Fatalf("token floor = %d, want %d", small.TokenFloor, wantFloor)
+	}
+}
+
+// An inline image is estimated from its size alone, in a Chat data URL, a
+// Responses input_image and an Anthropic base64 source alike: a 100 by 60
+// picture costs 12 tokens, not the 8K reserve.
+func TestRequestContextEstimatesInlineImagesFromTheirSize(t *testing.T) {
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewGray(image.Rect(0, 0, 100, 60))); err != nil {
+		t.Fatal(err)
+	}
+	data := base64.StdEncoding.EncodeToString(picture.Bytes())
+	for name, estimate := range map[string]RequestContextEstimate{
+		"chat": EstimateOpenAIRequestContext([]byte(`{"messages":[{"role":"user","content":[` +
+			`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + data + `"}}]}]}`)),
+		"responses part": EstimateOpenAIRequestContext([]byte(`{"messages":[{"role":"user","content":[` +
+			`{"type":"input_image","image_url":"data:image/png;base64,` + data + `"}]}]}`)),
+		"anthropic": EstimateAnthropicRequestContext([]byte(`{"max_tokens":1,"messages":[{"role":"user","content":[` +
+			`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + data + `"}}]}]}`)),
+	} {
+		if estimate.ImageCount != 1 || estimate.ImageTokens != 12 {
+			t.Errorf("%s: %d images estimated at %d tokens, want one at 12", name, estimate.ImageCount, estimate.ImageTokens)
+		}
+	}
+	link := EstimateOpenAIRequestContext([]byte(`{"messages":[{"role":"user","content":[` +
+		`{"type":"image_url","image_url":{"url":"https://example.invalid/a.png"}}]}]}`))
+	if link.ImageTokens != RequestContextImageTokenBudget {
+		t.Fatalf("a linked image is estimated at %d tokens, want the reserve", link.ImageTokens)
 	}
 }
 
@@ -226,8 +262,37 @@ func TestRequestContextReservesFollowTheInputEstimate(t *testing.T) {
 		{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}},` + document + `]}]}`))
 	// The tool input keeps a quarter at the text rate; the image and the
 	// document are wholly reserve.
-	want := len(input) - (len(input)+3)/4 + RequestContextImageTokenBudget + len(document)
+	want := len(input) - (len(input)+3)/4 + RequestContextImageTokenBudget + 750/llmprotocol.InputFileBytesPerToken
 	if estimate.ReserveTokens != want {
 		t.Fatalf("reserve = %d, want %d (estimate %+v)", estimate.ReserveTokens, want, estimate)
+	}
+}
+
+// An inline file counts as in llmprotocol.InputEstimate, in each API's form. One
+// the Router has no bytes of, or that is not base64, keeps its JSON as reserve.
+func TestRequestContextCountsAnInlineFileByItsPages(t *testing.T) {
+	pdf := base64.StdEncoding.EncodeToString([]byte("%PDF-1.4\n2 0 obj<</Type/Pages/Count 12>>endobj\n" + strings.Repeat("\x00", 750_000)))
+	pages := 12 * llmprotocol.InputFilePageTokens
+	linked := `{"type":"file","file":{"file_id":"file-1"}}`
+	plain := `{"type":"document","source":{"type":"text","media_type":"text/plain","data":"notes"}}`
+	for name, tc := range map[string]struct {
+		part          string
+		files, tokens int
+	}{
+		"messages":            {`{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + pdf + `"}}`, pages, pages},
+		"chat":                {`{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,` + pdf + `"}}`, pages, pages},
+		"responses":           {`{"type":"input_file","filename":"a.pdf","file_data":"` + pdf + `"}`, pages, pages},
+		"a file ID":           {linked, 0, len(linked)},
+		"a plain text source": {plain, 0, len(plain)},
+	} {
+		body := func(parts string) []byte {
+			return []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"read it"}` + parts + `]}]}`)
+		}
+		for api, estimate := range map[string]func([]byte) RequestContextEstimate{"chat": EstimateOpenAIRequestContext, "messages": EstimateAnthropicRequestContext} {
+			bare, with := estimate(body("")), estimate(body(","+tc.part))
+			if with.FileTokens != tc.files || with.TokenFloor-bare.TokenFloor != tc.tokens || with.ReserveTokens-bare.ReserveTokens != tc.tokens || !with.HasNonText {
+				t.Errorf("%s in a %s body: estimate = %+v, without it %+v, want %d more tokens", name, api, with, bare, tc.tokens)
+			}
+		}
 	}
 }

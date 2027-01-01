@@ -43,9 +43,20 @@ type IntentRequest struct {
 // PreviewContext supplies routing identity, never credentials or a state update.
 // A sampling seed reproduces this preview's draw, not a later live request.
 type PreviewContext struct {
-	SessionID      string `json:"session_id,omitempty"`
-	ConversationID string `json:"conversation_id,omitempty"`
-	SamplingSeed   *int64 `json:"sampling_seed,omitempty"`
+	SessionID      string        `json:"session_id,omitempty"`
+	ConversationID string        `json:"conversation_id,omitempty"`
+	SamplingSeed   *int64        `json:"sampling_seed,omitempty"`
+	Agent          *PreviewAgent `json:"agent,omitempty"`
+}
+
+// PreviewAgent is the agent a previewed request belongs to, as a harness's
+// headers and built-in prompts name it on a live request: the agent signal
+// reads it. Like those headers, it is a routing hint, never an authorization.
+type PreviewAgent struct {
+	Harness      string `json:"harness,omitempty"`
+	Role         string `json:"role,omitempty"`
+	Type         string `json:"type,omitempty"`
+	RequestClass string `json:"request_class,omitempty"`
 }
 
 // SelectionProvenance distinguishes a stateless route from an observation of
@@ -72,29 +83,23 @@ type IntentOptions struct {
 // MatchedSignals represents all matched signals from signal evaluation.
 type MatchedSignals struct {
 	Keywords      []string `json:"keywords,omitempty"`
-	Embeddings    []string `json:"embeddings,omitempty"`
 	Domains       []string `json:"domains,omitempty"`
 	FactCheck     []string `json:"fact_check,omitempty"`
 	UserFeedback  []string `json:"user_feedback,omitempty"`
-	Reask         []string `json:"reask,omitempty"`
-	Preferences   []string `json:"preferences,omitempty"`
+	TurnRelation  []string `json:"turn_relation,omitempty"`
 	Language      []string `json:"language,omitempty"`
 	Context       []string `json:"context,omitempty"`
-	Structure     []string `json:"structure,omitempty"`
 	Complexity    []string `json:"complexity,omitempty"`
 	Modality      []string `json:"modality,omitempty"`
 	Authz         []string `json:"authz,omitempty"`
 	Jailbreak     []string `json:"jailbreak,omitempty"`
 	Safety        []string `json:"safety,omitempty"`
 	PII           []string `json:"pii,omitempty"`
-	KB            []string `json:"kb,omitempty"`
 	Conversation  []string `json:"conversation,omitempty"`
-	Event         []string `json:"event,omitempty"`
 	Metadata      []string `json:"metadata,omitempty"`
-	Classifier    []string `json:"classifier,omitempty"`
 	InputModality []string `json:"input_modality,omitempty"`
-	Action        []string `json:"action,omitempty"`
-	Decision      []string `json:"decision,omitempty"`
+	Agent         []string `json:"agent,omitempty"`
+	SystemOne     []string `json:"systemone,omitempty"`
 	Projection    []string `json:"projection,omitempty"`
 }
 
@@ -137,6 +142,7 @@ type EvalResponse struct {
 	SignalConfidences      map[string]float64                      `json:"signal_confidences,omitempty"` // Real ML confidence scores per signal, e.g. "domain:economics" -> 0.81
 	SignalValues           map[string]float64                      `json:"signal_values,omitempty"`      // Raw signal values per signal when exposed, e.g. "structure:many_questions" -> 4
 	SignalErrors           map[string]string                       `json:"signal_errors,omitempty"`
+	ScanCoverage           map[string]string                       `json:"scan_coverage,omitempty"` // How much of their input the guard rules that read it in windows read
 	AppliedUnknownPolicies map[string]string                       `json:"applied_unknown_policies,omitempty"`
 	DecisionRanking        *decision.RankingTrace                  `json:"decision_ranking,omitempty"` // How selection ordered the matched decisions
 	DecisionError          string                                  `json:"decision_error,omitempty"`

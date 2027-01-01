@@ -51,6 +51,7 @@ type modelEntry struct {
 	Dtype               string   `json:"dtype,omitempty"`
 	EnableSharedContext *bool    `json:"enable_shared_context,omitempty"`
 	MaxModelLen         *int     `json:"max_model_len,omitempty"`
+	BatchInvariant      *bool    `json:"batch_invariant,omitempty"`
 }
 
 // planProcesses assigns every logical deployment worker its own process. The
@@ -72,7 +73,7 @@ func planProcesses(deployments map[string]config.ModelDeployment, command []stri
 			if len(deployment.Replicas) > 0 {
 				memberName += "\x00" + id
 			}
-			servedName := placement.ServedName
+			servedName := placement.Model
 			if servedName == "" {
 				servedName = name
 			}
@@ -91,6 +92,7 @@ func planProcesses(deployments map[string]config.ModelDeployment, command []stri
 					Model: deployment.Artifact, Revision: deployment.Revision, Name: name, Device: device,
 					MaxNumSeqs: deployment.MaxNumSeqs, MaxNumBatchedTokens: deployment.MaxNumBatchedTokens, BatchWindowMS: deployment.BatchWindowMS,
 					Dtype: deployment.Dtype, EnableSharedContext: deployment.EnableSharedContext, MaxModelLen: deployment.MaxModelLen,
+					BatchInvariant: deployment.BatchInvariant,
 				}}
 				if device == "cpu" {
 					plan.threads = cpuThreads(cores)

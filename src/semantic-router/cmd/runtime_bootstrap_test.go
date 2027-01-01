@@ -9,17 +9,26 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelservice/runtimetest"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/startupstatus"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/vectorstore"
 )
 
 func TestBoolFlagOverrideOnlyWhenExplicitlySet(t *testing.T) {
@@ -185,15 +194,57 @@ func nonEphemeralPorts() (low, high int) {
 	return 32768, 49151
 }
 
-func TestRunShutdownHooksCompletesInRegistrationOrder(t *testing.T) {
+func TestInitializeRuntimeDependenciesReportsInitializedOnlyAfterSuccess(t *testing.T) {
+	previous := modelservice.DefaultManager()
+	t.Cleanup(func() { modelservice.SetDefault(previous) })
+	const initialized = "Runtime dependencies initialized. Starting router services..."
+
+	for _, tc := range []struct {
+		name        string
+		vectorStore *config.VectorStoreConfig
+		wantErr     bool
+	}{
+		{name: "success"},
+		{name: "vector store failure", vectorStore: &config.VectorStoreConfig{Enabled: true}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.RouterConfig{VectorStore: tc.vectorStore}
+			hooks := make([]func(context.Context) error, 0)
+			t.Cleanup(func() {
+				if err := runShutdownHooks(context.Background(), &hooks); err != nil {
+					t.Errorf("shutdown runtime dependencies: %v", err)
+				}
+			})
+			log := &stateLog{}
+
+			err := initializeRuntimeDependencies(cfg, log, &hooks, routerruntime.NewRegistry(cfg))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("initializeRuntimeDependencies() error = %v, wantErr %v", err, tc.wantErr)
+			}
+			states := log.snapshot()
+			if len(states) == 0 {
+				t.Fatal("no startup state written")
+			}
+			reported := slices.ContainsFunc(states, func(state startupstatus.State) bool { return state.Message == initialized })
+			if reported == tc.wantErr {
+				t.Fatalf("initialized status reported = %v with error %v: %+v", reported, err, states)
+			}
+			if !tc.wantErr && states[len(states)-1].Message != initialized {
+				t.Fatalf("last state = %+v, want the initialized status", states[len(states)-1])
+			}
+		})
+	}
+}
+
+func TestRunShutdownHooksCompletesInReverseRegistrationOrder(t *testing.T) {
 	completed := make([]string, 0, 2)
 	hooks := []func(context.Context) error{
 		func(context.Context) error {
-			completed = append(completed, "replay-and-vector-stores")
+			completed = append(completed, "model-runtime")
 			return nil
 		},
 		func(context.Context) error {
-			completed = append(completed, "runtime-resources")
+			completed = append(completed, "vector-store")
 			return nil
 		},
 	}
@@ -202,9 +253,202 @@ func TestRunShutdownHooksCompletesInRegistrationOrder(t *testing.T) {
 		t.Fatalf("runShutdownHooks() error = %v", err)
 	}
 
-	want := []string{"replay-and-vector-stores", "runtime-resources"}
+	want := []string{"vector-store", "model-runtime"}
 	if !reflect.DeepEqual(completed, want) {
 		t.Fatalf("shutdown hook order = %v, want %v", completed, want)
+	}
+}
+
+func TestRunShutdownHooksJoinsFailures(t *testing.T) {
+	modelErr := errors.New("model shutdown")
+	storeErr := errors.New("store shutdown")
+	hooks := []func(context.Context) error{
+		func(context.Context) error { return modelErr },
+		func(context.Context) error { return nil },
+		func(context.Context) error { return storeErr },
+	}
+	err := runShutdownHooks(t.Context(), &hooks)
+	if !errors.Is(err, storeErr) || !errors.Is(err, modelErr) {
+		t.Fatalf("expected both failures, got %v", err)
+	}
+}
+
+func TestRunShutdownHooksStopsAfterDeadlineExceeded(t *testing.T) {
+	earlierRan := false
+	hooks := []func(context.Context) error{
+		func(context.Context) error {
+			earlierRan = true
+			return nil
+		},
+		func(context.Context) error {
+			return fmt.Errorf("drain timed out: %w", context.DeadlineExceeded)
+		},
+	}
+	err := runShutdownHooks(t.Context(), &hooks)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+	if earlierRan {
+		t.Fatal("earlier hook ran after later hook timed out")
+	}
+}
+
+func TestComposedRuntimeShutdownKeepsEmbeddingRuntimeAvailable(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		expectTimeout bool
+	}{
+		{name: "graceful drain"},
+		{name: "drain deadline expires", expectTimeout: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := modelservice.DefaultManager()
+			t.Cleanup(func() { modelservice.SetDefault(previous) })
+
+			fake := runtimetest.New(runtimetest.Model{
+				ID:        "served",
+				Embedding: &runtimetest.Embedder{Dimensions: []int{3}},
+			})
+			embedStarted := make(chan struct{})
+			releaseEmbed := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(releaseEmbed) })
+			var gateArmed atomic.Bool
+			var gateOnce sync.Once
+			worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/embeddings" && gateArmed.Load() {
+					gateOnce.Do(func() {
+						close(embedStarted)
+						<-releaseEmbed
+					})
+				}
+				fake.Handler().ServeHTTP(w, r)
+			}))
+			t.Cleanup(func() {
+				unblock()
+				worker.Close()
+			})
+
+			cfg := &config.RouterConfig{
+				VectorStore: &config.VectorStoreConfig{
+					Enabled:                      true,
+					BackendType:                  "memory",
+					MetadataStore:                "memory",
+					FileStorageDir:               t.TempDir(),
+					Embedding:                    &config.EmbeddingBinding{Dimension: 3},
+					IngestionWorkers:             1,
+					IngestionDrainTimeoutSeconds: 5,
+				},
+			}
+			cfg.EmbeddingDeployment = "embed"
+			cfg.ModelDeployments = map[string]config.ModelDeployment{
+				"embed": {
+					Provider: config.ModelRuntimeProvider,
+					Artifact: "example/embed",
+					Endpoint: worker.URL,
+					Model:    "served",
+				},
+			}
+
+			registry := routerruntime.NewRegistry(cfg)
+			hooks := make([]func(context.Context) error, 0)
+			if err := initializeRuntimeDependencies(cfg, &stateLog{}, &hooks, registry); err != nil {
+				t.Fatalf("initializeRuntimeDependencies() error = %v", err)
+			}
+			t.Cleanup(func() {
+				unblock()
+				_ = runShutdownHooks(context.Background(), &hooks)
+			})
+
+			rt := registry.VectorStoreRuntime()
+			if rt == nil {
+				t.Fatal("VectorStoreRuntime() = nil")
+			}
+			vs, err := rt.Manager.CreateStore(t.Context(), vectorstore.CreateStoreRequest{Name: tc.name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := rt.FileStore.Save("notes.txt", fmt.Appendf(nil, "composed shutdown test %s %d", tc.name, time.Now().UnixNano()), "assistants")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gateArmed.Store(true)
+			vsf, err := rt.Pipeline.AttachFile(vs.ID, file.ID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-embedStarted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("accepted ingestion job never reached embedding runtime")
+			}
+
+			tracingStopped := false
+			stopTracing := func(context.Context) error {
+				tracingStopped = true
+				return nil
+			}
+
+			if tc.expectTimeout {
+				shortCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+				defer cancel()
+				if timeoutErr := shutdownRouterComponents(shortCtx, nil, nil, &hooks, stopTracing); !errors.Is(timeoutErr, context.DeadlineExceeded) {
+					t.Fatalf("shutdownRouterComponents() error = %v, want DeadlineExceeded", timeoutErr)
+				}
+				mgr := modelservice.DefaultManager()
+				if mgr == nil || mgr.Published() == nil {
+					t.Fatal("embedding runtime was shut down despite drain deadline expiration")
+				}
+				if _, cardErr := mgr.Published().Card(t.Context(), "embed"); cardErr != nil {
+					t.Fatalf("embedding runtime became unavailable after drain timeout: %v", cardErr)
+				}
+				unblock()
+				retryCtx, retryCancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer retryCancel()
+				if retryErr := shutdownRouterComponents(retryCtx, nil, nil, &hooks, stopTracing); retryErr != nil {
+					t.Fatalf("retry shutdownRouterComponents() error = %v", retryErr)
+				}
+				if mgr.Published() != nil {
+					t.Fatalf("retry did not finish closing embedding runtime: published=%v", mgr.Published())
+				}
+				return
+			}
+
+			shutdownDone := make(chan error, 1)
+			drainCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			go func() {
+				shutdownDone <- shutdownRouterComponents(drainCtx, nil, nil, &hooks, stopTracing)
+			}()
+			select {
+			case drainErr := <-shutdownDone:
+				t.Fatalf("shutdown completed while ingestion job was still blocked: %v", drainErr)
+			case <-time.After(50 * time.Millisecond):
+			}
+			mgr := modelservice.DefaultManager()
+			if mgr == nil || mgr.Published() == nil {
+				t.Fatal("embedding runtime was shut down before accepted ingestion work drained")
+			}
+			if _, cardErr := mgr.Published().Card(t.Context(), "embed"); cardErr != nil {
+				t.Fatalf("embedding runtime unavailable while ingestion job still active: %v", cardErr)
+			}
+
+			unblock()
+			select {
+			case drainErr := <-shutdownDone:
+				if drainErr != nil {
+					t.Fatalf("shutdownRouterComponents() error = %v", drainErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("shutdownRouterComponents() did not finish after work released")
+			}
+			got, err := rt.Pipeline.GetFileStatus(vsf.ID)
+			if err != nil || got.Status != "completed" {
+				t.Fatalf("attachment status after graceful drain = %+v, %v", got, err)
+			}
+			if mgr.Published() != nil || !tracingStopped {
+				t.Fatalf("graceful shutdown did not close remaining dependencies: published=%v tracingStopped=%v", mgr.Published(), tracingStopped)
+			}
+		})
 	}
 }
 
@@ -226,14 +470,14 @@ func TestStartupRejectsInvalidKubernetesGlobals(t *testing.T) {
 		global string
 		want   string
 	}{
-		{"cache", "  stores: {response_cache: {enabled: true, similarity_threshold: 1.5}}", "similarity_threshold"},
+		{"cache", "  plugins: [{type: response_cache, configuration: {enabled: true, semantic: {match: {recall: {top_k: 1, min_similarity: 1.5}}}}}]", "min_similarity"},
 		{"memory", "  stores: {memory: {default_similarity_threshold: 1.5}}", "default_similarity_threshold"},
-		{"admission", "  model_catalog: {admission: {prompt_guard: {max_concurrency: 1, max_queue: -1}}}", "max_queue"},
+		{"admission", "  model_catalog: {admission: {primary: {max_concurrency: 1, max_queue: -1}}}", "max_queue"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
-			raw := "version: v0.3\nglobal:\n  router: {config_source: kubernetes}\n" + tc.global + "\n"
+			raw := "version: v0.5\nglobal:\n  router: {config_source: kubernetes}\n" + tc.global + "\n"
 			if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 				t.Fatal(err)
 			}

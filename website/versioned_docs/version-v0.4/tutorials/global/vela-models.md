@@ -178,7 +178,7 @@ Use the same deployment and consumer-binding structure for other classifiers.
 PII returns `token_spans.v1`. Embedding uses the `mmbert` adapter and
 `embedding.v1`; Reranker uses `vela_reranker` and `relevance_scores.v1`. These
 adapter names describe inference architectures and are independent of release
-names. See [in-process inference](/docs/installation/runtime/in-process) for the full contract.
+names. See [in-process inference](/docs/v0.4/installation/runtime/in-process) for the full contract.
 
 For Hazard, bind the independent classifier contract `label_scores.v1` and pin
 `operating_point.json` with its SHA-256. The policy binds the weights, tokenizer,
@@ -197,7 +197,7 @@ Native Vela artifacts run through Candle. CPU execution is validated, including
 measured on the target hardware.
 
 ONNX is the portable inference format for the ORT provider. The
-[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)
+[Vela AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)
 explicitly binds all ten task models to AMD GPU execution: CK FlashAttention
 through ROCm for Embedding and Reranker, a fixed 8K ROCm graph for Guard, and
 MIGraphX for the other classifiers. It pins
@@ -244,7 +244,7 @@ start it with the AMD image. Connect an existing vLLM backend served as
 
 ```bash
 curl --fail --location --output vela-amd.yaml \
-  https://raw.githubusercontent.com/vllm-project/semantic-router/main/config/recipes/vela-amd/config.yaml
+  https://raw.githubusercontent.com/vllm-project/semantic-router/v0.4.0/config/recipes/vela-amd/config.yaml
 vllm-sr config validate --config vela-amd.yaml
 vllm-sr serve --platform amd --config vela-amd.yaml
 ```
@@ -264,7 +264,7 @@ sending requests and inspect the returned signal values and evaluation trace.
 
 Reranking executes inside the vectorstore RAG plugin after routing. Bind
 `rag.reranker` and enable `rerank` as described in
-[neural reranking](/docs/tutorials/plugin/rag#neural-reranking). Verify it through
+[neural reranking](/docs/v0.4/tutorials/plugin/rag#neural-reranking). Verify it through
 a real chat request with indexed documents. Its request trace records candidate
 count, reranker identity, relevance scores and reranking latency; routing Preview
 does not execute the RAG plugin.

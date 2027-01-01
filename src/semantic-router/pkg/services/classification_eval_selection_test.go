@@ -84,6 +84,29 @@ func TestPopulateEvalModelSelectionReturnsConcreteRuntimeChoice(t *testing.T) {
 	}
 }
 
+// Preview passes the selector the domain rule name for a label condition
+// ("domain:stem:physics") and for a mixed-case type ("Domain:math"), as the
+// live router does.
+func TestPopulateEvalModelSelectionPassesDomainRuleNameAsCategory(t *testing.T) {
+	for rule, want := range map[string]string{"domain:stem:physics": "stem", "Domain:math": "math"} {
+		selector := &evalModelSelectorStub{}
+		service := &ClassificationService{}
+		service.SetEvalModelSelector(selector)
+		service.populateEvalModelSelection(
+			&EvalResponse{},
+			intentSignalInput{requestFacts: classification.RequestFacts{Context: t.Context()}},
+			&decision.DecisionResult{
+				Decision:     &config.Decision{Name: "route", ModelRefs: []config.ModelRef{{Model: "model-a"}, {Model: "model-b"}}},
+				MatchedRules: []string{rule},
+			},
+			nil,
+		)
+		if selector.input.Category != want {
+			t.Errorf("matched rule %q -> category %q, want %q", rule, selector.input.Category, want)
+		}
+	}
+}
+
 func TestPopulateEvalModelSelectionDoesNotInventFirstRecommendedModel(t *testing.T) {
 	response := &EvalResponse{Recipe: "accuracy"}
 	service := &ClassificationService{}
@@ -141,7 +164,7 @@ func TestEvalCancellationAfterSelectionCannotReturnLateSuccess(t *testing.T) {
 		Signals:   config.Signals{ContextRules: []config.ContextRule{{Name: "short", MinTokens: "0", MaxTokens: "10K"}}},
 		Decisions: []config.Decision{{Name: "short", Rules: config.RuleNode{Type: config.SignalTypeContext, Name: "short"}, ModelRefs: []config.ModelRef{{Model: "late-model"}}}},
 	}}
-	classifier, err := classification.NewClassifier(cfg, nil, nil, nil)
+	classifier, err := classification.NewClassifier(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +184,73 @@ func TestEvalCancellationAfterSelectionCannotReturnLateSuccess(t *testing.T) {
 	}
 	if selector.sawContext != ctx {
 		t.Fatal("selector lost HTTP request context")
+	}
+}
+
+func TestClassifyIntentForEvalReportsDefaultModelWhenNoDecisionMatches(t *testing.T) {
+	cfg := &config.RouterConfig{IntelligentRouting: config.IntelligentRouting{
+		Signals:   config.Signals{ContextRules: []config.ContextRule{{Name: "long", MinTokens: "100K", MaxTokens: "200K"}}},
+		Decisions: []config.Decision{{Name: "long", Rules: config.RuleNode{Type: config.SignalTypeContext, Name: "long"}, ModelRefs: []config.ModelRef{{Model: "long-model"}}}},
+	}}
+	cfg.DefaultModel = "default-model"
+	classifier, err := classification.NewClassifier(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewClassificationService(classifier, cfg)
+	t.Cleanup(func() {
+		if closeErr := service.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	response, err := service.ClassifyIntentForEval(t.Context(), IntentRequest{Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.DecisionResult != nil && response.DecisionResult.DecisionName != "" {
+		t.Fatalf("expected no matched decision, got %q", response.DecisionResult.DecisionName)
+	}
+	if response.SelectedModel != "default-model" ||
+		response.SelectionStatus != EvalSelectionFallback ||
+		response.SelectionMethod != "default" {
+		t.Fatalf("unmatched preview = model %q status %q method %q; want default-model fallback default",
+			response.SelectedModel, response.SelectionStatus, response.SelectionMethod)
+	}
+}
+
+func TestPopulateEvalModelSelectionLeavesUnmatchedEmptyWithoutConfig(t *testing.T) {
+	service := &ClassificationService{}
+	response := &EvalResponse{}
+	service.populateEvalModelSelection(response, intentSignalInput{}, &decision.DecisionResult{}, nil)
+	if response.SelectedModel != "" || response.SelectionStatus != "" {
+		t.Fatalf("no config: got model %q status %q, want both empty", response.SelectedModel, response.SelectionStatus)
+	}
+}
+
+func TestClassifyIntentForEvalSelectsNothingWithoutRoutingDecisions(t *testing.T) {
+	// The live router stops before decision evaluation when no recipe declares
+	// decisions and answers no route (HTTP 400), so Preview must not advertise
+	// providers.defaults.model for that request.
+	cfg := &config.RouterConfig{}
+	cfg.DefaultModel = "default-model"
+	classifier, err := classification.NewClassifier(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewClassificationService(classifier, cfg)
+	t.Cleanup(func() {
+		if closeErr := service.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	response, err := service.ClassifyIntentForEval(t.Context(), IntentRequest{Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.SelectedModel != "" || response.SelectionStatus != "" {
+		t.Fatalf("no routing decisions: got model %q status %q, want both empty",
+			response.SelectedModel, response.SelectionStatus)
 	}
 }

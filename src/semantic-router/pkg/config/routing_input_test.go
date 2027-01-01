@@ -8,7 +8,7 @@ import (
 
 func routingInputConfig(block string) []byte {
 	return []byte(`
-version: v0.3
+version: v0.5
 listeners:
   - name: http
     address: 0.0.0.0
@@ -21,17 +21,16 @@ providers:
       backend_refs:
         - endpoint: 127.0.0.1:8000
           provider: vllm
-routing:
-  modelCards:
-    - name: cheap
-  decisions:
-    - name: route
-      priority: 1
-      rules:
-        operator: AND
-        conditions: []
-      modelRefs:
-        - model: cheap
+recipes:
+  - name: default
+    decisions:
+      - name: route
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: cheap
 global:
   router:
     routing_input:
@@ -99,6 +98,14 @@ func TestRoutingInputRejectsInvalidSettings(t *testing.T) {
 		"too many patterns": {
 			block: tooMany,
 			want:  "at most 32 patterns are allowed",
+		},
+		"strip pattern that does not compile": {
+			block: "      strip_matching: ['(unclosed']\n",
+			want:  "strip_matching[0]: invalid RE2 pattern",
+		},
+		"strip pattern that matches empty text": {
+			block: "      strip_matching: ['^\\s*']\n",
+			want:  "strip_matching[0]: pattern matches empty text",
 		},
 		"empty start marker": {
 			block: "      strip_blocks:\n        - start: ''\n          end: '</m>'\n",

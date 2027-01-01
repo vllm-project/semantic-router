@@ -9,15 +9,25 @@ from collections.abc import Collection
 from datetime import datetime
 from fractions import Fraction
 from itertools import pairwise
-from statistics import mean
+from statistics import fmean, mean
 from typing import Any
 
 from . import VERSION
 from .accounting import cache_neutral_cost, correction_metadata, effective_calls
 from .contracts import BENCHMARK_WEIGHTS, STATELESS, planned_cells
 from .failures import first_saved_failure
+from .grading import (
+    BINARY_RESULT,
+    TOKEN_COVERAGE_RESULT,
+    WEIGHTED_RUBRIC_RESULT,
+    ResultKind,
+    frozen_result_kind,
+    require_binary_results,
+    validate_result,
+)
 from .native_output import model_limits
 from .target_contracts import effective_auxiliary_targets, target_inventory
+from .transport import TOOL_LOOP_PHASE
 
 BUCKETS = ("input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens")
 COMPARABLE_STATUSES = frozenset({"completed", "failed"})
@@ -101,9 +111,11 @@ def output_diagnostics(results, subject_calls, total):
     }
 
 
-def _observed_model(call: dict) -> str | None:
+def _observed_model(call: dict[str, Any]) -> str | None:
     if call.get("selected_model"):
         return call["selected_model"]
+    if call.get("provider_model_observed") is False:
+        return None
     return call.get("model") if call.get("status") == "completed" else None
 
 
@@ -141,7 +153,11 @@ def continuity(
         if len(requests) < MIN_CONTINUITY_REQUESTS:
             continue
         # One request with several inference calls hides its own model sequence.
-        if any((c.get("inference_call_count") or 0) > 1 for c in requests):
+        # An incomplete trace has no count, but its listed calls are a lower bound.
+        if any(
+            (c.get("inference_call_count") or len(c.get("model_usage") or ())) > 1
+            for c in requests
+        ):
             multi_inference += 1
             continue
         known_requests = []
@@ -241,6 +257,154 @@ def cache_read_metrics(subject_calls: list[dict]) -> dict:
     }
 
 
+def fault_summary(
+    results,
+    subject_calls,
+    total=None,
+    *,
+    planned_case_ids=None,
+    binary_grades: bool = True,
+):
+    """Separate faulted and unfaulted tasks, reporting Router decisions, models, and outcomes."""
+    execution_calls: dict[tuple[Any, str], list[dict]] = {}
+    for call in subject_calls:
+        cid = call.get("case_id")
+        if cid:
+            tid = call.get("target_id")
+            execution_calls.setdefault((tid, cid), []).append(call)
+
+    results_by_execution: dict[tuple[Any, str], dict] = {}
+    for r in results:
+        cid = r.get("case_id")
+        if cid:
+            tid = r.get("target_id")
+            results_by_execution[(tid, cid)] = r
+
+    if planned_case_ids:
+        tid = next((r.get("target_id") for r in results if r.get("target_id")), None)
+        if tid is None:
+            tid = next(
+                (c.get("target_id") for c in subject_calls if c.get("target_id")),
+                None,
+            )
+        all_executions = [(tid, cid) for cid in sorted(planned_case_ids)]
+    else:
+        seen = set()
+        all_executions = []
+        for r in results:
+            cid = r.get("case_id")
+            if cid:
+                key = (r.get("target_id"), cid)
+                if key not in seen:
+                    seen.add(key)
+                    all_executions.append(key)
+        for key in execution_calls:
+            if key not in seen:
+                seen.add(key)
+                all_executions.append(key)
+
+    faulted_task_records = []
+    unfaulted_executions = []
+
+    for tid, case_id in all_executions:
+        c_calls = execution_calls.get((tid, case_id), [])
+        c_res = results_by_execution.get((tid, case_id), {})
+
+        faulted_calls = []
+        for idx, call in enumerate(c_calls):
+            is_fault = call.get("fault_injected") is True
+            if is_fault:
+                fault_info = call.get("injected_fault")
+                if fault_info is None:
+                    fault_info = {
+                        "status": call.get("response_status"),
+                        "injected": True,
+                    }
+                selected_model = _observed_model(call)
+                faulted_calls.append(
+                    {
+                        "call_id": call.get("id"),
+                        "call_index": call.get("call_index", idx),
+                        "injected_fault": fault_info,
+                        "selected_model": selected_model,
+                        "router_response": {
+                            "status": call.get("response_status"),
+                            "call_status": call.get("status"),
+                            "decision": call.get("decision"),
+                            "error": call.get("error") or call.get("failure"),
+                        },
+                    }
+                )
+
+        if faulted_calls:
+            record = {
+                "case_id": case_id,
+                "outcome": c_res.get("status", "unknown"),
+                "status": c_res.get("status", "unknown"),
+                "correct": c_res.get("correct"),
+                "error": c_res.get("error") or c_res.get("failure"),
+                "quality_failure": c_res.get("quality_failure"),
+                "latency_s": c_res.get("latency_s"),
+                "total_calls": len(c_calls),
+                "fault_count": len(faulted_calls),
+                "faulted_calls": faulted_calls,
+            }
+            if tid is not None:
+                record["target_id"] = tid
+            faulted_task_records.append(record)
+        else:
+            unfaulted_executions.append((tid, case_id))
+
+    unfaulted_results = [
+        results_by_execution[key]
+        for key in unfaulted_executions
+        if key in results_by_execution
+    ]
+    unfaulted_completed = [
+        r for r in unfaulted_results if r.get("status") == "completed"
+    ]
+    unfaulted_correct = sum(1 for r in unfaulted_completed if r.get("correct") is True)
+    faulted_completed = sum(
+        1 for t in faulted_task_records if t.get("outcome") == "completed"
+    )
+    faulted_correct = sum(1 for t in faulted_task_records if t.get("correct") is True)
+    faulted_total = len(faulted_task_records)
+    unfaulted_total = (
+        max(0, total - faulted_total)
+        if total is not None and total >= faulted_total
+        else len(unfaulted_executions)
+    )
+
+    unfaulted_case_ids = [cid for _, cid in unfaulted_executions]
+
+    return {
+        "faulted_tasks": {
+            "total": faulted_total,
+            "completed": faulted_completed,
+            "failed": faulted_total - faulted_completed,
+            "correct": faulted_correct if binary_grades else None,
+            "accuracy": (
+                faulted_correct / faulted_total
+                if binary_grades and faulted_total
+                else None
+            ),
+            "tasks": faulted_task_records,
+        },
+        "unfaulted_tasks": {
+            "total": unfaulted_total,
+            "completed": len(unfaulted_completed),
+            "failed": unfaulted_total - len(unfaulted_completed),
+            "correct": unfaulted_correct if binary_grades else None,
+            "accuracy": (
+                unfaulted_correct / unfaulted_total
+                if binary_grades and unfaulted_total
+                else None
+            ),
+            "case_ids": unfaulted_case_ids,
+        },
+    }
+
+
 def metric(
     target_id: str,
     results: list[dict[str, Any]],
@@ -249,10 +413,21 @@ def metric(
     *,
     planned_case_ids: Collection[str] | None = None,
     session_mode: str = STATELESS,
+    result_kinds: dict[str, ResultKind] | None = None,
+    preview: bool = False,
 ) -> dict[str, Any]:
+    result_kinds = {} if preview else (result_kinds or {})
+    non_binary = any(kind != BINARY_RESULT for kind in result_kinds.values())
     completed = [r for r in results if r["status"] == "completed"]
-    scored = [r for r in completed if isinstance(r.get("correct"), bool)]
-    correct = sum(r["correct"] for r in scored)
+    scored: list[dict[str, Any]] = []
+    for row in completed:
+        kind = result_kinds.get(row.get("benchmark", ""), BINARY_RESULT)
+        if kind != BINARY_RESULT:
+            validate_result(kind=kind, result=row)
+            scored.append(row)
+        elif isinstance(row.get("correct"), bool):
+            scored.append(row)
+    correct = None if non_binary else sum(r["correct"] for r in scored)
     subject = [c for c in calls if c["role"] == "subject"]
     overhead = [c for c in calls if c["role"] != "subject"]
     receipted_cases = {c["case_id"] for c in subject if c.get("case_id")}
@@ -279,12 +454,15 @@ def metric(
         else None
     )
     latencies = [
-        r.get("subject_latency_s", r["latency_s"])
+        value
         for r in completed
-        if r.get("latency_s") is not None
+        for value in [
+            r["subject_latency_s"] if "subject_latency_s" in r else r.get("latency_s")
+        ]
+        if value is not None
     ]
     known = sum(c["cost_usd"] for c in subject if _known_cost(c.get("cost_usd")))
-    return {
+    result = {
         "id": target_id,
         "total": total,
         "completed": len(completed),
@@ -292,11 +470,15 @@ def metric(
         "pending": total - len(results),
         "scored": len(scored),
         "correct": correct,
-        "accuracy": correct / total if total else None,
-        "accuracy_denominator": "all_planned_cases; failures and unanswered count as incorrect",
+        "accuracy": correct / total if not non_binary and total else None,
+        "accuracy_denominator": (
+            "binary accuracy is unavailable for non-binary or mixed cohorts"
+            if non_binary
+            else "all_planned_cases; failures and unanswered count as incorrect"
+        ),
         "complete": len(completed) == total and len(scored) == total,
         "output_diagnostics": output_diagnostics(results, subject, total),
-        "accuracy_ci95": wilson(correct, total),
+        "accuracy_ci95": None if non_binary else wilson(correct, total),
         "cost_usd": sum_cost(subject) if cost_complete else None,
         "cache_neutral_cost_usd": (
             sum(c["cache_neutral_cost_usd"] for c in subject)
@@ -329,6 +511,13 @@ def metric(
         ),
         "decisions": dict(Counter(c["decision"] for c in subject if c.get("decision"))),
         "continuity": continuity(results, subject, session_mode),
+        "fault_summary": fault_summary(
+            results,
+            subject,
+            total,
+            planned_case_ids=planned_case_ids,
+            binary_grades=not preview and not non_binary,
+        ),
         "queue_wait_p50_s": percentile(
             [r["queue_wait_s"] for r in results if r.get("queue_wait_s") is not None],
             0.5,
@@ -347,6 +536,185 @@ def metric(
             [c["ttft_s"] for c in subject if c.get("ttft_s") is not None], 0.5
         ),
         "request_time_sum_s": sum(c.get("latency_s", 0) for c in subject),
+    }
+    if non_binary:
+        result["result_kind"] = (
+            "mixed"
+            if len(set(result_kinds.values())) > 1
+            else next(iter(result_kinds.values()))
+        )
+        result["continuity"]["switched_accuracy"] = None
+        result["continuity"]["unswitched_accuracy"] = None
+    return result
+
+
+def _rubric_cohort(
+    cases: list[dict[str, Any]], results: list[dict[str, Any]]
+) -> dict[str, Any]:
+    planned = {case["id"] for case in cases}
+    rows = [row for row in results if row["case_id"] in planned]
+    graded = [row for row in rows if row["status"] == "completed"]
+    for row in graded:
+        validate_result(kind=WEIGHTED_RUBRIC_RESULT, result=row)
+    complete = bool(planned) and len(graded) == len(planned)
+    return {
+        "planned": len(planned),
+        "graded": len(graded),
+        "failed": sum(row["status"] == "failed" for row in rows),
+        "cancelled": sum(row["status"] in {"cancelled", "interrupted"} for row in rows),
+        "pending": len(planned)
+        - len(rows)
+        + sum(row["status"] in {"queued", "running"} for row in rows),
+        "complete": complete,
+        "mean_normalized": mean(row["score"] for row in graded) if complete else None,
+        **{
+            "mean_"
+            + key: (
+                mean(row["details"]["rubric"][key] for row in graded)
+                if complete
+                else None
+            )
+            for key in ("total", "positive_earned", "negative_penalty")
+        },
+        "frac_with_any_penalty": (
+            mean(row["details"]["rubric"]["n_negative_triggered"] > 0 for row in graded)
+            if complete
+            else None
+        ),
+    }
+
+
+def weighted_rubric_report(
+    cases: list[dict[str, Any]], results: list[dict[str, Any]]
+) -> dict[str, Any]:
+    domains: dict[str, list[dict[str, Any]]] = {}
+    case_domains: dict[str, str] = {}
+    domain_results: dict[str, list[dict[str, Any]]] = {}
+    for case in cases:
+        domain = str(case.get("metadata", {}).get("stratum", "unknown"))
+        domains.setdefault(domain, []).append(case)
+        case_domains[case["id"]] = domain
+    for result in results:
+        if result["case_id"] in case_domains:
+            domain_results.setdefault(case_domains[result["case_id"]], []).append(
+                result
+            )
+    return {
+        "version": WEIGHTED_RUBRIC_RESULT,
+        "denominator": "all_planned_cases; incomplete cohorts have no aggregate quality",
+        **_rubric_cohort(cases=cases, results=results),
+        "per_domain": {
+            domain: _rubric_cohort(cases=group, results=domain_results.get(domain, []))
+            for domain, group in sorted(domains.items())
+        },
+    }
+
+
+def token_coverage_report(
+    cases: list[dict[str, Any]],
+    results: list[dict[str, Any]],
+    calls: list[dict[str, Any]],
+) -> dict[str, Any]:
+    planned = {case["id"] for case in cases}
+    rows = [row for row in results if row["case_id"] in planned]
+    graded = [row for row in rows if row["status"] == "completed"]
+    for row in graded:
+        validate_result(kind=TOKEN_COVERAGE_RESULT, result=row)
+    complete = bool(planned) and len(graded) == len(planned)
+    full_credit = sum(row["details"]["token_coverage"]["full_credit"] for row in graded)
+    return {
+        "version": TOKEN_COVERAGE_RESULT,
+        "denominator": "all_planned_tasks; incomplete cohorts have no mean credit",
+        "planned": len(planned),
+        "graded": len(graded),
+        "failed": sum(row["status"] == "failed" for row in rows),
+        "cancelled": sum(row["status"] in {"cancelled", "interrupted"} for row in rows),
+        "pending": len(planned)
+        - len(rows)
+        + sum(row["status"] in {"queued", "running"} for row in rows),
+        "complete": complete,
+        "mean_credit": (
+            round(fmean(row["score"] for row in graded), 4) if complete else None
+        ),
+        "full_credit_tasks": full_credit,
+        "full_completion_rate": (
+            round(full_credit / len(planned), 4) if planned else None
+        ),
+        "full_completion_rate_denominator": (
+            "all_planned_tasks; incomplete cohorts report an observed lower bound"
+        ),
+        **_scripted_task_evidence(cases=cases, calls=calls),
+    }
+
+
+def _scripted_task_evidence(
+    cases: list[dict[str, Any]], calls: list[dict[str, Any]]
+) -> dict[str, Any]:
+    by_case: dict[str, list[dict[str, Any]]] = {}
+    for call in calls:
+        if call["role"] == "subject":
+            by_case.setdefault(call["case_id"], []).append(call)
+    turns: list[dict[str, Any]] = []
+    tool_loop_switches = 0
+    for case in cases:
+        metadata = case["metadata"]
+        task = metadata["scripted_task"]
+        requests = by_case.get(case["id"], [])
+        if len(requests) > len(task["turns"]):
+            raise ValueError("Agent task receipts exceed the frozen scripted turns")
+        previous_model: str | None = None
+        for index, turn in enumerate(task["turns"]):
+            call = requests[index] if index < len(requests) else {}
+            model = _observed_model(call)
+            if (
+                previous_model
+                and model
+                and previous_model != model
+                and turn["phase"] == TOOL_LOOP_PHASE
+            ):
+                tool_loop_switches += 1
+            if model:
+                previous_model = model
+            turns.append(
+                {
+                    "case_id": case["id"],
+                    "task": task["name"],
+                    "task_suite": task["suite"],
+                    "task_repetition": metadata["task_repetition"],
+                    "turn": index,
+                    "scripted_phase": turn["phase"],
+                    "call_id": call.get("id"),
+                    "status": call.get("status", "unattempted"),
+                    "session_id": call.get("session_id"),
+                    "selected_model": model,
+                    "observed_phase": (
+                        call.get("phase")
+                        if call.get("phase_source") == "router"
+                        else None
+                    ),
+                    "request_phase": (
+                        call.get("phase")
+                        if call.get("phase_source") == "request"
+                        else None
+                    ),
+                    "phase_source": call.get("phase_source"),
+                    "finish_reason": call.get("finish_reason"),
+                    "error": call.get("error"),
+                }
+            )
+    return {
+        "task_count": len({turn["task"] for turn in turns}),
+        "scripted_phase_counts": dict(
+            Counter(turn["scripted_phase"] for turn in turns)
+        ),
+        "observed_router_phase_counts": dict(
+            Counter(turn["observed_phase"] for turn in turns if turn["observed_phase"])
+        ),
+        "derived_request_phase_counts": dict(
+            Counter(turn["request_phase"] for turn in turns if turn["request_phase"])
+        ),
+        "scripted_tool_loop_switches": tool_loop_switches,
+        "turns": turns,
     }
 
 
@@ -368,6 +736,13 @@ def make_report(store, run_id):
         }
         rows = [r for r in results if r["target_id"] == target["id"]]
         tcalls = [c for c in calls if c["target_id"] == target["id"]]
+        kinds = {
+            c["benchmark"]: frozen_result_kind(
+                manifest=manifest, benchmark=c["benchmark"]
+            )
+            for c in manifest["cases"]
+            if c["id"] in selected_ids
+        }
         session_mode: str = (
             target.get("session_mode", STATELESS)
             if manifest["mode"] == "live"
@@ -381,6 +756,8 @@ def make_report(store, run_id):
                 len(selected_ids),
                 planned_case_ids=selected_ids,
                 session_mode=session_mode,
+                result_kinds=kinds,
+                preview=manifest["mode"] == "preview",
             )
         )
         for benchmark in sorted({c["benchmark"] for c in manifest["cases"]}):
@@ -402,9 +779,32 @@ def make_report(store, run_id):
                         len(ids),
                         planned_case_ids=ids,
                         session_mode=session_mode,
+                        result_kinds={benchmark: kinds[benchmark]},
+                        preview=manifest["mode"] == "preview",
                     ),
                 }
             )
+            if (
+                kinds[benchmark] == WEIGHTED_RUBRIC_RESULT
+                and manifest["mode"] != "preview"
+            ):
+                benchmarks[-1]["weighted_rubric"] = weighted_rubric_report(
+                    cases=[c for c in manifest["cases"] if c["id"] in ids],
+                    results=rows,
+                )
+                if len(kinds) == 1:
+                    metrics[-1]["weighted_rubric"] = benchmarks[-1]["weighted_rubric"]
+            if (
+                kinds[benchmark] == TOKEN_COVERAGE_RESULT
+                and manifest["mode"] != "preview"
+            ):
+                benchmarks[-1]["token_coverage"] = token_coverage_report(
+                    cases=[c for c in manifest["cases"] if c["id"] in ids],
+                    results=rows,
+                    calls=tcalls,
+                )
+                if len(kinds) == 1:
+                    metrics[-1]["token_coverage"] = benchmarks[-1]["token_coverage"]
     selected_ids = {cell["case_id"] for cell in cells}
     present = {c["benchmark"] for c in manifest["cases"] if c["id"] in selected_ids}
     weights = manifest["benchmark_weights"]
@@ -420,6 +820,8 @@ def make_report(store, run_id):
         macro = (
             sum(weights[row["benchmark"]] * row["accuracy"] for row in rows)
             / weight_sum
+            if all(row["accuracy"] is not None for row in rows)
+            else None
         )
         item["macro_accuracy"] = macro
         item["sr_bench_score"] = (
@@ -429,12 +831,20 @@ def make_report(store, run_id):
         )
         item["score_scope"] = (
             (
-                "full sr-bench 1.0"
-                if target_full_suite
+                "token-coverage diagnostic; no combined accuracy"
+                if any("token_coverage" in row for row in rows)
                 else (
-                    "extension diagnostic; normalized adapter weights"
-                    if extension_subset
-                    else "selected benchmark subset; renormalized fixed weights"
+                    "weighted-rubric diagnostic; no combined accuracy"
+                    if any("weighted_rubric" in row for row in rows)
+                    else (
+                        "full sr-bench 1.0"
+                        if target_full_suite
+                        else (
+                            "extension diagnostic; normalized adapter weights"
+                            if extension_subset
+                            else "selected benchmark subset; renormalized fixed weights"
+                        )
+                    )
                 )
             )
             + f"; profile={manifest['profile']}"
@@ -512,6 +922,10 @@ def make_report(store, run_id):
         "Self-hosted token-equivalent cost is not a measured hardware invoice.",
         "Wilson intervals describe case uncertainty; they do not account for source contamination or tuning selection.",
     ]
+    if any("weighted_rubric" in benchmark for benchmark in benchmarks):
+        limitations.append(
+            "Weighted rubric diagnostics retain signed totals and penalties. Missing or failed grades are not zero; aggregate quality requires every planned grade. Binary accuracy, Wilson intervals and a combined sr-bench score do not describe these cohorts."
+        )
     if manifest["mode"] == "replay":
         limitations.append(
             "Offline single-selection replay reuses saved answers, token counts and latencies. It makes zero model requests and is not a formal live score or measured routing performance."
@@ -579,6 +993,16 @@ def make_report(store, run_id):
         datetime.fromisoformat(run["updated_at"])
         - datetime.fromisoformat(run["created_at"])
     ).total_seconds()
+    overall_faults = (
+        metrics[0]["fault_summary"]
+        if len(metrics) == 1
+        else fault_summary(
+            results,
+            [c for c in calls if c["role"] == "subject"],
+            len(cells),
+            binary_grades=all(item["correct"] is not None for item in metrics),
+        )
+    )
     return {
         "version": VERSION,
         "run_id": run_id,
@@ -607,7 +1031,9 @@ def make_report(store, run_id):
                     else None
                 )
             ),
+            "fault_summary": overall_faults,
         },
+        "fault_summary": overall_faults,
         "benchmarks": benchmarks,
         "limitations": limitations,
         "provenance": {
@@ -618,6 +1044,11 @@ def make_report(store, run_id):
             "dataset": manifest.get("dataset"),
             "sampling": manifest["sampling"],
             "adapter_versions": manifest.get("adapter_versions", {}),
+            **(
+                {"result_kinds": manifest["result_kinds"]}
+                if manifest.get("result_kinds")
+                else {}
+            ),
             "custom_subset": custom_subset,
             "target_profiles": [
                 {
@@ -635,7 +1066,7 @@ def make_report(store, run_id):
     }
 
 
-def _comparison_protocol(baseline, candidate):
+def _comparison_protocol(baseline: dict[str, Any], candidate: dict[str, Any]) -> None:
     if baseline.get("output_policy", "bounded") != candidate.get(
         "output_policy", "bounded"
     ):
@@ -650,11 +1081,17 @@ def _comparison_protocol(baseline, candidate):
         "benchmark_options",
         "benchmark_weights",
         "adapter_versions",
+        "result_kinds",
         "mode",
         "limits",
     ):
         if baseline.get(key) != candidate.get(key):
             raise ValueError(f"Cannot compare different {key}")
+
+    if (baseline.get("fault_schedules") or {}) != (
+        candidate.get("fault_schedules") or {}
+    ):
+        raise ValueError("Cannot compare different fault_schedules")
 
     if effective_auxiliary_targets(baseline) != effective_auxiliary_targets(candidate):
         raise ValueError("Cannot compare changed effective judge/simulator targets")
@@ -726,6 +1163,7 @@ class ComparisonValidator:
         self.store = store
         self.baseline = baseline
         bm = baseline["manifest"]
+        require_binary_results(manifest=bm, operation="Comparison")
         if baseline["status"] not in COMPARABLE_STATUSES or bm["mode"] != "live":
             raise ValueError("Baseline must be a completed or failed live run")
         self.singles = [t for t in bm["targets"] if t["kind"] == "single"]
@@ -778,6 +1216,7 @@ class ComparisonValidator:
         return by_target
 
     def validate(self, candidate):
+        require_binary_results(manifest=candidate["manifest"], operation="Comparison")
         if self.baseline["id"] == candidate["id"]:
             raise ValueError("Choose two distinct runs for comparison")
         _comparison_protocol(self.baseline["manifest"], candidate["manifest"])

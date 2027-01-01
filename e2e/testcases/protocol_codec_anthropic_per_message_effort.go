@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"k8s.io/client-go/kubernetes"
@@ -16,7 +18,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("protocol-codec-anthropic-per-message-effort", pkgtestcases.TestCase{
-		Description: "Claude per-message effort is explicitly dropped for Chat and Responses backends",
+		Description: "The last per-message effort of a Claude client is the request's own effort for Chat and Responses backends",
 		Tags:        []string{"protocol-codec", "anthropic", "response-api", "agents"},
 		Fn:          testProtocolCodecAnthropicPerMessageEffort,
 	})
@@ -113,10 +115,9 @@ func runProtocolCodecAnthropicPerMessageEffort(
 		if inspectErr := assertPerMessageEffortProjection(upstream, check.format, check.userText); inspectErr != nil {
 			return fmt.Errorf("%s: %w", check.format, inspectErr)
 		}
-		warnings := result.Headers.Get("x-vsr-protocol-warnings")
-		warned := hasProtocolFieldDiagnostic(warnings, "dropped", "messages[].output_config.effort")
-		if warned != (check.format != "anthropic.messages.v1") {
-			return fmt.Errorf("%s per-message effort warning = %t", check.format, warned)
+		warnings := result.Headers.Get(warningsHeader)
+		if hasProtocolFieldDiagnostic(warnings, "dropped", "messages[].output_config.effort") {
+			return fmt.Errorf("%s reported the per-message effort as dropped: %q", check.format, warnings)
 		}
 		if moved := hasProtocolFieldDiagnostic(warnings, "approximated", "messages[].role"); moved != check.userText {
 			return fmt.Errorf("%s system turn as user text warning = %t", check.format, moved)
@@ -142,8 +143,13 @@ func assertPerMessageEffortProjection(raw []byte, format string, userText bool) 
 		return fmt.Errorf("decode provider %s: %w", key, err)
 	}
 	if format == "anthropic.messages.v1" {
-		if observation.Headers["anthropic-beta"] != "per-turn-control-2026-07-01" {
-			return fmt.Errorf("messages backend lost the per-turn-control beta header")
+		// The Router adds the beta that Anthropic wants for an effort in the
+		// conversation to the client's own.
+		betas := strings.Split(observation.Headers["anthropic-beta"], ",")
+		for _, beta := range []string{"per-turn-control-2026-07-01", "mid-conversation-output-config-2026-07-01"} {
+			if !slices.Contains(betas, beta) {
+				return fmt.Errorf("messages backend received no %s beta: %q", beta, betas)
+			}
 		}
 		if len(messages) != 4 {
 			return fmt.Errorf("messages backend lost the effort-only system turn: %s", truncateString(string(raw), 500))
@@ -178,5 +184,21 @@ func assertPerMessageEffortProjection(raw []byte, format string, userText bool) 
 			return fmt.Errorf("%s forwarded per-message output_config: %s", format, truncateString(string(raw), 500))
 		}
 	}
+	if effort := requestEffort(observation.Body); effort != "low" {
+		return fmt.Errorf("%s received effort %q instead of the conversation's last one: %s", format, effort, truncateString(string(raw), 500))
+	}
 	return nil
+}
+
+// requestEffort is the reasoning effort a Chat or Responses request asks for.
+func requestEffort(body map[string]json.RawMessage) string {
+	var chat string
+	if json.Unmarshal(body["reasoning_effort"], &chat) == nil {
+		return chat
+	}
+	var responses struct {
+		Effort string `json:"effort"`
+	}
+	_ = json.Unmarshal(body["reasoning"], &responses)
+	return responses.Effort
 }

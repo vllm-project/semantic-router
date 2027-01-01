@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -229,12 +230,12 @@ func TestDecodeResponseReportsUnknownFieldsAsDiagnostics(t *testing.T) {
 		"prompt_filter_results",
 		"routing",
 		"choices[].content_filter_results",
-		"usage.latency_checkpoint",
 	} {
 		if !dropped[field] {
 			t.Errorf("no dropped diagnostic for %q; diagnostics = %+v", field, diagnostics)
 		}
 	}
+	assertNotReported(t, diagnostics, "usage.latency_checkpoint")
 }
 
 // Error envelopes follow the same contract as successful responses.
@@ -295,7 +296,7 @@ func TestChatStreamErrorReportsUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame := []byte("data: {\"error\":{\"type\":\"server_error\",\"code\":\"blocked\",\"message\":\"blocked\"},\"gateway_trace\":{}}\n\n")
+	frame := []byte("data: {\"error\":{\"type\":\"server_error\",\"code\":\"blocked\",\"message\":\"blocked\"},\"gateway_trace\":{\"id\":\"t1\"}}\n\n")
 	_, events, diagnostics, err := stream.Push(frame)
 	if err != nil {
 		t.Fatal(err)
@@ -341,27 +342,107 @@ func TestChatStreamReportsAnUnknownFieldOncePerStream(t *testing.T) {
 	}
 }
 
-// A caller that persists a response needs to know the bytes it holds are not
-// canonical. This predicate is that signal.
-func TestDiagnosticsDroppedUnknownFields(t *testing.T) {
-	_, _, decorated, err := OpenAIChatCodec{}.DecodeResponse([]byte(decoratedChatCompletion), llmprotocol.DefaultPolicy())
-	if err != nil {
-		t.Fatalf("DecodeResponse() error = %v, want nil", err)
+// A reply with one of the names the Router gives its own evidence is refused,
+// also when the member is empty: a client of the same format would take it for
+// the Router's.
+func TestAReplyWithARouterExtensionIsRefused(t *testing.T) {
+	for _, member := range []string{`"fusion":{"judge":"m"}`, `"fusion":null`, `"flow":{}`} {
+		body := strings.Replace(decoratedChatCompletion, "{", "{"+member+",", 1)
+		_, _, _, err := OpenAIChatCodec{}.DecodeResponse([]byte(body), llmprotocol.DefaultPolicy())
+		assertProtocolError(t, err, llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_json")
 	}
-	if !DiagnosticsDroppedUnknownFields(decorated) {
-		t.Errorf("DiagnosticsDroppedUnknownFields() = false for %+v, want true", decorated)
-	}
+}
 
-	if DiagnosticsDroppedUnknownFields(nil) {
-		t.Error("DiagnosticsDroppedUnknownFields(nil) = true, want false")
+// A caller that persists a response needs to know the bytes it holds are not
+// canonical, also when what they carry beyond the contract is no loss.
+func TestAReplySaysWhetherItCarriesUndeclaredMembers(t *testing.T) {
+	replies := map[llmprotocol.WireFormat]string{
+		llmprotocol.OpenAIChatV1:        `{"id":"1","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+		llmprotocol.OpenAIResponsesV1:   `{"id":"1","object":"response","created_at":1,"status":"completed","model":"m","output":[{"type":"message","id":"2","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok","annotations":[]}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`,
+		llmprotocol.AnthropicMessagesV1: `{"id":"1","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}`,
 	}
-	unrelated := llmprotocol.Diagnostics{{
-		Action: llmprotocol.DiagnosticDropped,
-		Field:  "metadata",
-		Reason: "response request metadata is not model output",
-	}}
-	if DiagnosticsDroppedUnknownFields(unrelated) {
-		t.Error("DiagnosticsDroppedUnknownFields() = true for an unrelated drop, want false")
+	for name, test := range map[string]struct {
+		at, added            string
+		undeclared, reported bool
+	}{
+		"a gateway's own":             {`"model":"m"`, `,"gateway_trace":{"id":"t1"}`, true, true},
+		"one of the usage":            {`"output_tokens":1`, `,"gateway_cost":0.1`, true, false},
+		"one that carries nothing":    {`"model":"m"`, `,"gateway_trace":{"id":null,"tags":[]}`, false, false},
+		"none that is not documented": {"", "", false, false},
+	} {
+		for format, reply := range replies {
+			at := test.at
+			if format == llmprotocol.OpenAIChatV1 {
+				at = strings.Replace(at, "output_tokens", "completion_tokens", 1)
+			}
+			_, envelope, diagnostics, err := NewBuiltinEngine().DecodeResponse(format, []byte(strings.Replace(reply, at, at+test.added, 1)))
+			if err != nil {
+				t.Fatalf("%s, %s: %v", format, name, err)
+			}
+			if envelope.UndeclaredMembers != test.undeclared || len(diagnostics) > 0 != test.reported {
+				t.Errorf("%s, %s: undeclared = %t with %+v, want %t, reported %t", format, name, envelope.UndeclaredMembers, diagnostics, test.undeclared, test.reported)
+			}
+		}
+	}
+}
+
+// An undeclared counter is no loss in a stream either, where the usage stands in
+// an event's message or response.
+func TestAStreamsUndeclaredCounterIsNoLoss(t *testing.T) {
+	for format, event := range map[llmprotocol.WireFormat]string{
+		llmprotocol.AnthropicMessagesV1: "event: message_start\ndata: " + `{"type":"message_start","message":{"id":"1","type":"message","role":"assistant","model":"m","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0,"gateway_credits":3}}}` + "\n\n",
+		llmprotocol.OpenAIResponsesV1:   "event: response.created\ndata: " + `{"type":"response.created","sequence_number":0,"response":{"id":"1","object":"response","created_at":1,"status":"in_progress","model":"m","output":[],"usage":{"input_tokens":1,"output_tokens":0,"total_tokens":1,"gateway_credits":3}}}` + "\n\n",
+	} {
+		stream, err := NewBuiltinEngine().NewStream(format, llmprotocol.OpenAIChatV1, llmprotocol.StreamContext{Context: t.Context(), PublicModel: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, diagnostics, err := stream.Push([]byte(event)); err != nil || len(diagnostics) != 0 {
+			t.Errorf("%s: diagnostics = %+v, want none (%v)", format, diagnostics, err)
+		}
+	}
+}
+
+// Log probabilities come with every delta and are one loss, so that they don't
+// use up the diagnostics of a read that holds the whole stream.
+func TestAStreamsLogProbabilitiesAreOneLoss(t *testing.T) {
+	stream, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1, llmprotocol.StreamContext{Context: t.Context(), PublicModel: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	for number, event := range []string{
+		`"response.created","response":{"id":"1","object":"response","created_at":1,"status":"in_progress","model":"m","output":[]}`,
+		`"response.output_item.added","output_index":0,"item":{"type":"message","id":"2","role":"assistant","status":"in_progress","content":[]}`,
+		`"response.content_part.added","item_id":"2","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}`,
+		`"response.output_text.delta","item_id":"2","output_index":0,"content_index":0,"delta":"a","logprobs":[{"token":"a","logprob":-0.1}]`,
+		`"response.output_text.delta","item_id":"2","output_index":0,"content_index":0,"delta":"b","logprobs":[{"token":"b","logprob":-0.1}]`,
+	} {
+		fmt.Fprintf(&body, "data: {\"type\":%s,\"sequence_number\":%d}\n\n", event, number)
+	}
+	_, _, diagnostics, err := stream.Push([]byte(body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDiagnosticFields(t, diagnostics, "stream.logprobs")
+}
+
+// Sources and a moderation result that a provider names and leaves empty were
+// not there.
+func TestEmptyExtrasOfAnAnswerAreNoLoss(t *testing.T) {
+	const extras = `"moderation":null,"citations":[],"search_results":[]`
+	reply := `{"id":"1","object":"chat.completion","created":1,"model":"m",` + extras + `,"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
+	_, _, diagnostics, err := NewBuiltinEngine().DecodeResponse(llmprotocol.OpenAIChatV1, []byte(reply))
+	if err != nil || len(diagnostics) != 0 {
+		t.Errorf("diagnostics = %+v, want none (%v)", diagnostics, err)
+	}
+	stream, err := NewBuiltinEngine().NewStream(llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, llmprotocol.StreamContext{Context: t.Context(), PublicModel: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := `data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m",` + extras + `,"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}` + "\n\n"
+	if _, _, diagnostics, err = stream.Push([]byte(chunk)); err != nil || len(diagnostics) != 0 {
+		t.Errorf("streamed: diagnostics = %+v, want none (%v)", diagnostics, err)
 	}
 }
 
@@ -514,21 +595,20 @@ func TestUnknownUsageMembersNeverReachAccounting(t *testing.T) {
 		`"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"hi"}}],` +
 		`"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":4}}}`
 	decorated := strings.Replace(plain, `"prompt_tokens_details":{"cached_tokens":4}`,
-		`"prompt_tokens_details":{"cached_tokens":4,"gateway_cached_tokens":9},"total_cost":0.25,"credits_used":7`, 1)
+		`"prompt_tokens_details":{"cached_tokens":4,"gateway_cached_tokens":9},"credits_used":7`, 1)
 	want, _, _, err := OpenAIChatCodec{}.DecodeResponse([]byte(plain), llmprotocol.DefaultPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, diagnostics, err := OpenAIChatCodec{}.DecodeResponse([]byte(decorated), llmprotocol.DefaultPolicy())
+	got, envelope, diagnostics, err := OpenAIChatCodec{}.DecodeResponse([]byte(decorated), llmprotocol.DefaultPolicy())
 	if err != nil {
 		t.Fatalf("DecodeResponse(decorated) error = %v", err)
 	}
 	if !reflect.DeepEqual(got.Usage, want.Usage) {
 		t.Fatalf("usage = %+v, want %+v", got.Usage, want.Usage)
 	}
-	for _, field := range []string{"usage.credits_used", "usage.prompt_tokens_details.gateway_cached_tokens", "usage.total_cost"} {
-		if !hasDiagnostic(diagnostics, field, llmprotocol.DiagnosticDropped) {
-			t.Errorf("no dropped diagnostic for %s: %+v", field, diagnostics)
-		}
+	assertNotReported(t, diagnostics, "usage.credits_used", "usage.prompt_tokens_details.gateway_cached_tokens")
+	if !envelope.UndeclaredMembers {
+		t.Error("the reply's bytes carry the gateway's counts")
 	}
 }

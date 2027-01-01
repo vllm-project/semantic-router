@@ -44,10 +44,8 @@ redis.call("HSET", KEYS[1], "__store_operation_id", operationID, unpack(ARGV, 2)
 return "stored"
 `
 
-// valkeyNewStoreOperationID returns a random token reused across retries of one
-// Store call. It is persisted with the hash to distinguish retries from new
-// attempts to create an existing memory ID.
-func valkeyNewStoreOperationID() (string, error) {
+// valkeyNewOperationID returns a random token reused across retries of a write.
+func valkeyNewOperationID() (string, error) {
 	var operationID [16]byte
 	if _, err := rand.Read(operationID[:]); err != nil {
 		return "", err
@@ -56,13 +54,16 @@ func valkeyNewStoreOperationID() (string, error) {
 }
 
 func valkeyBuildAtomicStoreCommand(key string, fields map[string]string, operationID string) []string {
+	return appendValkeyHashFields([]string{"EVAL", valkeyAtomicStoreScript, "1", key, operationID}, fields)
+}
+
+func appendValkeyHashFields(command []string, fields map[string]string) []string {
 	fieldNames := make([]string, 0, len(fields))
 	for field := range fields {
 		fieldNames = append(fieldNames, field)
 	}
 	sort.Strings(fieldNames)
 
-	command := []string{"EVAL", valkeyAtomicStoreScript, "1", key, operationID}
 	for _, field := range fieldNames {
 		command = append(command, field, fields[field])
 	}
@@ -456,6 +457,7 @@ func valkeyBuildHashFields(memory *Memory, embedding []float32) (map[string]stri
 		"importance":    memory.Importance,
 		"last_accessed": memory.LastAccessed.Unix(),
 	}
+	putProvenanceMetadata(metadata, memory)
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal metadata: %w", err)
@@ -538,6 +540,7 @@ func valkeyApplyMetadata(mem *Memory, metadata map[string]interface{}) {
 	if lastAccessed, ok := metadata["last_accessed"].(float64); ok {
 		mem.LastAccessed = time.Unix(int64(lastAccessed), 0)
 	}
+	applyProvenanceMetadata(mem, metadata)
 }
 
 // valkeyParseMetadata unmarshals a metadata JSON string and applies it to the Memory.

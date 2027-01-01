@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ..plugins.base import LoadedModel, WorkItem
+    from ..plugins.base import WorkItem
+    from ..plugins.execution import BatchPolicy
 
 
 def padded(length: int) -> int:
@@ -13,9 +14,15 @@ def padded(length: int) -> int:
 
 
 def cost(item: WorkItem) -> int:
-    """Tokens an item costs a forward: its token IDs, or the ``cost`` its family sets (images, audio)."""
+    """Tokens an item costs a forward: its token IDs, or the ``cost`` its family sets (images, audio).
+
+    A family's declared cost can be genuinely zero (a question whose share of
+    a shared state and own block both come out to zero), so only an unset
+    cost falls back to the token IDs; ``0 or len(item.ids)`` would silently
+    replace that declared zero.
+    """
     declared: int | None = getattr(item, "cost", None)
-    return declared or len(item.ids)
+    return declared if declared is not None else len(item.ids)
 
 
 def length_class(length: int) -> int:
@@ -39,14 +46,20 @@ def micro_batches(lengths: list[int], budget: int | None) -> list[list[int]]:
         raise ValueError("a single question exceeds the forward token budget")
     groups: list[list[int]] = []
     while order:
-        rows = budget // padded(lengths[order[0]])
+        padded_length = padded(lengths[order[0]])
+        if padded_length == 0:
+            # A zero cost adds nothing to the budget check below, and every
+            # row still in `order` is zero cost too (sorted longest first).
+            groups.append(sorted(order))
+            break
+        rows = budget // padded_length
         groups.append(sorted(order[:rows]))
         order = order[rows:]
     return groups
 
 
 def exact_split(
-    model: LoadedModel[Any, Any] | None, items: list[WorkItem], budget: int | None
+    model: BatchPolicy[Any] | None, items: list[WorkItem], budget: int | None
 ) -> list[list[int]]:
     """One request's exact forwards: the model's released split (``exact_batches``), else ``micro_batches``."""
     split = model.exact_batches(items) if model is not None else None

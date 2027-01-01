@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -215,7 +216,8 @@ func TestWorkflowsParallelStepReturnsAfterQuorum(t *testing.T) {
 		OriginalRequest: workflowTestRequest(),
 		ModelRefs:       []config.ModelRef{{Model: "worker-a"}, {Model: "worker-b"}},
 		Algorithm: &config.AlgorithmConfig{
-			Type: "workflows",
+			Type:    "workflows",
+			OnError: config.WorkflowOnErrorSkip,
 			Workflows: &config.WorkflowsAlgorithmConfig{
 				Mode: config.WorkflowModeDynamic,
 				Planner: config.WorkflowPlannerConfig{
@@ -226,7 +228,6 @@ func TestWorkflowsParallelStepReturnsAfterQuorum(t *testing.T) {
 				MaxParallel:            2,
 				RoundTimeoutSeconds:    1,
 				MinSuccessfulResponses: 1,
-				OnError:                config.WorkflowOnErrorSkip,
 			},
 		},
 		DecisionName: "flow-quorum-test",
@@ -239,6 +240,73 @@ func TestWorkflowsParallelStepReturnsAfterQuorum(t *testing.T) {
 	}
 	if !strings.Contains(string(resp.Body), "fast answer") {
 		t.Fatalf("response missing fast worker answer: %s", string(resp.Body))
+	}
+}
+
+func TestWorkflowsQuorumCancelsSlowWorkerWithoutRoundTimeout(t *testing.T) {
+	slowStarted := make(chan struct{})
+	slowCancelled := make(chan struct{})
+	releaseSlow := make(chan struct{})
+	var closeStarted sync.Once
+	var closeCancelled sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload := decodeWorkflowRequestPayload(t, r)
+		w.Header().Set("Content-Type", "application/json")
+		switch payload.Model {
+		case "qwen-coordinator":
+			_, _ = w.Write(workflowChatCompletion("qwen-coordinator", `{"steps":[{"id":"solve","role":"worker","models":["worker-fast","worker-slow"],"prompt":"solve"}],"final":{"model":"worker-fast","prompt":"merge"}}`))
+		case "worker-fast":
+			select {
+			case <-slowStarted:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = w.Write(workflowChatCompletion("worker-fast", "fast answer"))
+		case "worker-slow":
+			closeStarted.Do(func() { close(slowStarted) })
+			select {
+			case <-r.Context().Done():
+				closeCancelled.Do(func() { close(slowCancelled) })
+			case <-releaseSlow:
+				_, _ = w.Write(workflowChatCompletion("worker-slow", "slow answer"))
+			}
+		default:
+			t.Errorf("unexpected model call: %s", payload.Model)
+		}
+	}))
+	defer func() {
+		close(releaseSlow)
+		server.Close()
+	}()
+
+	resp, err := workflowsHopsTo(server.URL).Execute(context.Background(), &Request{
+		OriginalRequest: workflowTestRequest(),
+		ModelRefs:       []config.ModelRef{{Model: "worker-fast"}, {Model: "worker-slow"}},
+		Algorithm: &config.AlgorithmConfig{
+			Type:    "workflows",
+			OnError: config.WorkflowOnErrorSkip,
+			Workflows: &config.WorkflowsAlgorithmConfig{
+				Mode:                   config.WorkflowModeDynamic,
+				Planner:                config.WorkflowPlannerConfig{Model: "qwen-coordinator"},
+				Final:                  config.WorkflowFinalConfig{Model: "worker-fast"},
+				MaxSteps:               2,
+				MaxParallel:            2,
+				MinSuccessfulResponses: 1,
+			},
+		},
+		DecisionName: "flow-quorum-cancel-test",
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if !strings.Contains(string(resp.Body), "fast answer") {
+		t.Fatalf("response missing fast worker answer: %s", string(resp.Body))
+	}
+	select {
+	case <-slowCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow worker request was not cancelled after quorum without round_timeout_seconds")
 	}
 }
 
@@ -270,7 +338,8 @@ func TestWorkflowsFinalTimeoutFallsBackToWorkerResponse(t *testing.T) {
 		OutputContractSpec: singleChoiceOutputContractSpecForTest(),
 		ModelRefs:          []config.ModelRef{{Model: "worker-a"}, {Model: "gpt-final"}},
 		Algorithm: &config.AlgorithmConfig{
-			Type: "workflows",
+			Type:    "workflows",
+			OnError: config.WorkflowOnErrorSkip,
 			Workflows: &config.WorkflowsAlgorithmConfig{
 				Mode: config.WorkflowModeDynamic,
 				Planner: config.WorkflowPlannerConfig{
@@ -279,7 +348,6 @@ func TestWorkflowsFinalTimeoutFallsBackToWorkerResponse(t *testing.T) {
 				MaxSteps:            2,
 				MaxParallel:         1,
 				RoundTimeoutSeconds: 1,
-				OnError:             config.WorkflowOnErrorSkip,
 			},
 		},
 		DecisionName: "flow-final-timeout-test",
@@ -329,7 +397,8 @@ func TestWorkflowsFinalTimeoutUsesSingleChoiceMajorityFallback(t *testing.T) {
 			{Model: "gpt-final"},
 		},
 		Algorithm: &config.AlgorithmConfig{
-			Type: "workflows",
+			Type:    "workflows",
+			OnError: config.WorkflowOnErrorSkip,
 			Workflows: &config.WorkflowsAlgorithmConfig{
 				Mode: config.WorkflowModeDynamic,
 				Planner: config.WorkflowPlannerConfig{
@@ -339,7 +408,6 @@ func TestWorkflowsFinalTimeoutUsesSingleChoiceMajorityFallback(t *testing.T) {
 				MaxParallel:            3,
 				RoundTimeoutSeconds:    1,
 				MinSuccessfulResponses: 3,
-				OnError:                config.WorkflowOnErrorSkip,
 			},
 		},
 		DecisionName: "flow-final-timeout-majority-test",
@@ -453,7 +521,8 @@ func TestWorkflowsDynamicFallsBackWhenPlannerJSONInvalidAndOnErrorSkip(t *testin
 			{Model: "worker-b"},
 		},
 		Algorithm: &config.AlgorithmConfig{
-			Type: "workflows",
+			Type:    "workflows",
+			OnError: config.WorkflowOnErrorSkip,
 			Workflows: &config.WorkflowsAlgorithmConfig{
 				Mode: config.WorkflowModeDynamic,
 				Planner: config.WorkflowPlannerConfig{
@@ -461,7 +530,6 @@ func TestWorkflowsDynamicFallsBackWhenPlannerJSONInvalidAndOnErrorSkip(t *testin
 				},
 				MaxSteps:    3,
 				MaxParallel: 2,
-				OnError:     config.WorkflowOnErrorSkip,
 			},
 		},
 		DecisionName: "flow-test",

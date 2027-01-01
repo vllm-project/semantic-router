@@ -22,7 +22,35 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
+
+var (
+	ErrFileAlreadyAttached     = errors.New("file is already attached to vector store")
+	ErrVectorStoreFileNotFound = errors.New("vector store file not found")
+	ErrIngestionQueueFull      = errors.New("ingestion queue is full")
+	ErrPipelineNotRunning      = errors.New("ingestion pipeline is not running")
+)
+
+type storeFileKey struct {
+	storeID, fileID string
+}
+
+type jobControl struct {
+	cancel     context.CancelFunc
+	cancelled  bool
+	done       chan struct{}
+	publishing bool
+}
+
+func (ctrl *jobControl) stop() chan struct{} {
+	ctrl.cancelled = true
+	if ctrl.cancel != nil {
+		ctrl.cancel()
+	}
+	return ctrl.done
+}
 
 // Embedder generates vector embeddings from text. Implementations
 // wrap the actual embedding model (e.g. a model runtime deployment). Embed takes a
@@ -41,10 +69,12 @@ type IngestionJob struct {
 	ChunkingStrategy  *ChunkingStrategy
 }
 
-// defaultStopTimeout bounds a Stop call from a shutdown path that does not
-// supply its own deadline. It keeps process shutdown responsive even when a
-// backend or embedder is wedged.
-const defaultStopTimeout = 25 * time.Second
+const (
+	defaultStopTimeout        = 25 * time.Second
+	defaultIngestionBatchSize = 128
+	cleanupPendingErrorCode   = "cleanup_pending"
+	cleanupRecoveredErrorCode = "cleanup_recovered"
+)
 
 type lifecycleState uint8
 
@@ -67,23 +97,29 @@ type pipelineGeneration struct {
 // It reads files, extracts text, chunks, embeds, and stores the
 // resulting vectors in the backend.
 type IngestionPipeline struct {
+	registry     VectorStoreFileRegistry
+	byStoreFile  map[storeFileKey]string
 	backend      VectorStoreBackend
 	fileStore    *FileStore
 	manager      *Manager
 	embedder     Embedder
 	workers      int
 	queueSize    int
+	batchSize    int
 	lifecycleMu  sync.Mutex
 	mu           sync.RWMutex
-	fileStatuses map[string]*VectorStoreFile // vsf_id -> status
+	jobs         map[string]*jobControl
+	fileStatuses map[string]*VectorStoreFile
 	state        lifecycleState
 	generation   *pipelineGeneration
 }
 
 // PipelineConfig holds configuration for the ingestion pipeline.
 type PipelineConfig struct {
-	Workers   int // number of concurrent workers (default 2)
-	QueueSize int // job queue buffer size (default 100)
+	Registry  VectorStoreFileRegistry
+	Workers   int
+	QueueSize int
+	BatchSize int
 }
 
 // NewIngestionPipeline creates a new ingestion pipeline.
@@ -96,17 +132,146 @@ func NewIngestionPipeline(backend VectorStoreBackend, fileStore *FileStore, mana
 	if queueSize <= 0 {
 		queueSize = 100
 	}
+	batchSize := cfg.BatchSize
+	if batchSize <= 0 {
+		batchSize = defaultIngestionBatchSize
+	}
 
-	return &IngestionPipeline{
+	if cfg.Registry == nil {
+		cfg.Registry = NewMemoryMetadataRegistry()
+	}
+	p := &IngestionPipeline{
+		registry:     cfg.Registry,
+		byStoreFile:  make(map[storeFileKey]string),
 		backend:      backend,
 		fileStore:    fileStore,
 		manager:      manager,
 		embedder:     embedder,
 		workers:      workers,
 		queueSize:    queueSize,
+		batchSize:    batchSize,
+		jobs:         make(map[string]*jobControl),
 		fileStatuses: make(map[string]*VectorStoreFile),
 		state:        stateStopped,
 	}
+	manager.registerLifecycleHooks(p.cancelStoreJobs, p.registry.DeleteVectorStoreFilesByStore, p.removeStoreFiles)
+	return p
+}
+
+func (p *IngestionPipeline) cancelStoreJobs(ctx context.Context, id string) error {
+	p.mu.Lock()
+	var pending []chan struct{}
+	for vsfID, ctrl := range p.jobs {
+		if vsf := p.fileStatuses[vsfID]; vsf != nil && vsf.VectorStoreID == id {
+			if done := ctrl.stop(); done != nil && !ctrl.publishing {
+				pending = append(pending, done)
+			}
+		}
+	}
+	p.mu.Unlock()
+	if len(pending) == 0 {
+		return ctx.Err()
+	}
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (p *IngestionPipeline) removeStoreFiles(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, vsf := range p.fileStatuses {
+		if vsf.VectorStoreID == id {
+			p.removeFileLocked(vsf)
+		}
+	}
+}
+
+func (p *IngestionPipeline) removeFileLocked(vsf *VectorStoreFile) {
+	delete(p.fileStatuses, vsf.ID)
+	delete(p.byStoreFile, storeFileKey{vsf.VectorStoreID, vsf.FileID})
+	delete(p.jobs, vsf.ID)
+}
+
+// LoadFromRegistry restores attachments and reconciles interrupted jobs before Start.
+func (p *IngestionPipeline) LoadFromRegistry(ctx context.Context) error {
+	files, err := p.registry.ListVectorStoreFiles(ctx)
+	if err != nil {
+		return fmt.Errorf("load vector store attachments: %w", err)
+	}
+	statuses := make(map[string]*VectorStoreFile, len(files))
+	byStoreFile := make(map[storeFileKey]string, len(files))
+	countsByStore := make(map[string]FileCounts)
+	for _, vsf := range files {
+		if _, err := p.manager.GetStore(vsf.VectorStoreID); err != nil {
+			if err := p.registry.DeleteVectorStoreFile(ctx, vsf.ID); err != nil {
+				return fmt.Errorf("delete orphan attachment %s: %w", vsf.ID, err)
+			}
+			continue
+		}
+		if needsStartupCleanup(vsf) {
+			if err := p.reconcilePendingAttachment(ctx, vsf); err != nil {
+				return err
+			}
+		}
+		counts := countsByStore[vsf.VectorStoreID]
+		switch vsf.Status {
+		case "completed":
+			counts.Completed++
+		case "failed":
+			counts.Failed++
+		default:
+			return fmt.Errorf("attachment %s has unknown status %q", vsf.ID, vsf.Status)
+		}
+		counts.Total++
+		countsByStore[vsf.VectorStoreID] = counts
+		statuses[vsf.ID] = cloneVectorStoreFile(vsf)
+		byStoreFile[storeFileKey{vsf.VectorStoreID, vsf.FileID}] = vsf.ID
+	}
+	if err := p.manager.reconcileFileCounts(ctx, countsByStore); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.fileStatuses = statuses
+	p.byStoreFile = byStoreFile
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *IngestionPipeline) deleteChunksAllowMissingCollection(ctx context.Context, vectorStoreID, fileID string) error {
+	if err := p.backend.DeleteByFileID(ctx, vectorStoreID, fileID); err != nil {
+		exists, checkErr := p.backend.CollectionExists(ctx, vectorStoreID)
+		if checkErr != nil || exists {
+			return errors.Join(err, checkErr)
+		}
+	}
+	return nil
+}
+
+func needsStartupCleanup(vsf *VectorStoreFile) bool {
+	return vsf.Status == "in_progress" ||
+		(vsf.Status == "failed" && vsf.LastError != nil && vsf.LastError.Code == cleanupPendingErrorCode)
+}
+
+func (p *IngestionPipeline) reconcilePendingAttachment(ctx context.Context, vsf *VectorStoreFile) error {
+	if err := p.deleteChunksAllowMissingCollection(ctx, vsf.VectorStoreID, vsf.FileID); err != nil {
+		return fmt.Errorf("clean up interrupted attachment %s: %w", vsf.ID, err)
+	}
+	if vsf.Status == "in_progress" {
+		vsf.Status = "failed"
+		vsf.LastError = &FileError{Code: "interrupted", Message: "ingestion interrupted by router restart"}
+	} else {
+		vsf.LastError = &FileError{Code: cleanupRecoveredErrorCode, Message: "partial chunks cleaned up after router restart"}
+	}
+	if err := p.registry.SaveVectorStoreFile(ctx, cloneVectorStoreFile(vsf)); err != nil {
+		return fmt.Errorf("persist interrupted attachment %s: %w", vsf.ID, err)
+	}
+	return nil
 }
 
 // Start launches the worker goroutines.
@@ -197,11 +362,9 @@ func (p *IngestionPipeline) Stop(ctx context.Context) error {
 		}
 	}
 	p.lifecycleMu.Unlock()
-	// Persistence is best effort, as it was for individual job failures. The
-	// in-memory status/count transition is applied for every drained job before
-	// this bounded persistence attempt, so a registry error cannot leave jobs
-	// stuck in progress or prevent the worker generation from shutting down.
-	_ = p.failQueuedJobs(ctx, queued)
+	if err := p.failQueuedJobs(ctx, queued); err != nil {
+		logging.Warnf("Failed to persist queued ingestion failures: %v", err)
+	}
 	if err := ctx.Err(); err != nil {
 		gen.rootCancel()
 		return err
@@ -224,15 +387,26 @@ func (p *IngestionPipeline) Stop(ctx context.Context) error {
 
 // AttachFile queues a file for processing and returns the VectorStoreFile status.
 func (p *IngestionPipeline) AttachFile(vectorStoreID, fileID string, strategy *ChunkingStrategy) (*VectorStoreFile, error) {
-	// Verify the file exists.
-	_, err := p.fileStore.Get(fileID)
+	return p.AttachFileContext(context.Background(), vectorStoreID, fileID, strategy)
+}
+
+// AttachFileContext uses ctx for admission. Accepted jobs belong to the pipeline.
+func (p *IngestionPipeline) AttachFileContext(ctx context.Context, vectorStoreID, fileID string, strategy *ChunkingStrategy) (*VectorStoreFile, error) {
+	record, err := p.fileStore.Get(fileID)
 	if err != nil {
-		return nil, fmt.Errorf("file not found: %w", err)
+		return nil, err
+	}
+	if record.Purpose == "vision" || !SupportsTextExtraction(record.Filename) {
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedFileFormat, record.Filename)
 	}
 
-	// Verify the vector store exists.
-	err = p.manager.CheckEmbeddingCompatibility(vectorStoreID)
-	if err != nil {
+	p.manager.writeMu.Lock()
+	defer p.manager.writeMu.Unlock()
+	if err := p.manager.CheckEmbeddingCompatibility(vectorStoreID); err != nil {
+		return nil, err
+	}
+	key := storeFileKey{vectorStoreID, fileID}
+	if err := p.checkAttachAdmissionLocked(key); err != nil {
 		return nil, err
 	}
 
@@ -243,73 +417,130 @@ func (p *IngestionPipeline) AttachFile(vectorStoreID, fileID string, strategy *C
 		VectorStoreID:    vectorStoreID,
 		FileID:           fileID,
 		Status:           "in_progress",
-		ChunkingStrategy: strategy,
+		ChunkingStrategy: cloneChunkingStrategy(strategy),
 		CreatedAt:        time.Now().Unix(),
+	}
+
+	saveCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := saveCtx.Err(); err != nil {
+		return nil, err
+	}
+	if err := p.registry.SaveVectorStoreFile(saveCtx, cloneVectorStoreFile(vsf)); err != nil {
+		return nil, fmt.Errorf("persist attachment %s: %w", vsfID, err)
+	}
+	if err := p.manager.persistFileCountsLocked(saveCtx, vectorStoreID, func(fc *FileCounts) {
+		fc.InProgress++
+		fc.Total++
+	}); err != nil {
+		rollbackErr := p.rollbackAttachment(ctx, vsfID)
+		if rollbackErr != nil {
+			p.retainFailedAttachmentLocked(vsf, key, err, false)
+		}
+		return nil, errors.Join(err, rollbackErr)
 	}
 
 	job := IngestionJob{
 		VectorStoreFileID: vsfID,
 		VectorStoreID:     vectorStoreID,
 		FileID:            fileID,
-		ChunkingStrategy:  strategy,
+		ChunkingStrategy:  vsf.ChunkingStrategy,
 	}
 
-	// Snapshot before enqueuing so the caller always sees "in_progress",
-	// even if the worker completes the job before we return.
 	snapshot := cloneVectorStoreFile(vsf)
-	if !p.isRunning() {
-		return nil, fmt.Errorf("ingestion pipeline is not running")
+	if err := p.enqueueJob(vsf, key, job); err != nil {
+		if deleteErr := p.rollbackAttachment(ctx, vsfID); deleteErr != nil {
+			p.retainFailedAttachmentLocked(vsf, key, err, true)
+			return nil, errors.Join(err, deleteErr)
+		}
+		compCtx, compCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer compCancel()
+		countErr := p.manager.updateFileCountsLocked(compCtx, vectorStoreID, func(fc *FileCounts) bool {
+			fc.InProgress--
+			fc.Total--
+			return true
+		})
+		return nil, errors.Join(err, countErr)
 	}
-	countCtx, countCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = p.manager.UpdateFileCounts(countCtx, vectorStoreID, func(fc *FileCounts) {
-		fc.InProgress++
-		fc.Total++
-	})
-	countCancel()
+	return snapshot, nil
+}
 
+func (p *IngestionPipeline) retainFailedAttachmentLocked(vsf *VectorStoreFile, key storeFileKey, cause error, countedInProgress bool) {
+	vsf.Status = "failed"
+	vsf.LastError = &FileError{
+		Code:    "attach_failed",
+		Message: cause.Error(),
+	}
+	_, _ = p.manager.applyFileCountsLocked(vsf.VectorStoreID, func(fc *FileCounts) bool {
+		if countedInProgress {
+			fc.InProgress--
+		} else {
+			fc.Total++
+		}
+		fc.Failed++
+		p.mu.Lock()
+		p.fileStatuses[vsf.ID] = vsf
+		p.byStoreFile[key] = vsf.ID
+		p.mu.Unlock()
+		return true
+	})
+}
+
+func (p *IngestionPipeline) checkAttachAdmissionLocked(key storeFileKey) error {
 	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
 	p.mu.RLock()
 	gen := p.generation
 	running := p.state == stateRunning
+	existing := p.fileStatuses[p.byStoreFile[key]]
+	var existingStatus string
+	if existing != nil {
+		existingStatus = existing.Status
+	}
 	p.mu.RUnlock()
 	if !running || gen == nil {
-		p.lifecycleMu.Unlock()
-		compCtx, compCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = p.manager.UpdateFileCounts(compCtx, vectorStoreID, func(fc *FileCounts) {
-			fc.InProgress--
-			fc.Total--
-		})
-		compCancel()
-		return nil, fmt.Errorf("ingestion pipeline is not running")
+		return ErrPipelineNotRunning
 	}
+	if existingStatus != "" {
+		return fmt.Errorf("%w: file %s in store %s (status: %s)", ErrFileAlreadyAttached, key.fileID, key.storeID, existingStatus)
+	}
+	if len(gen.jobQueue) >= cap(gen.jobQueue) {
+		return ErrIngestionQueueFull
+	}
+	return nil
+}
+
+func (p *IngestionPipeline) enqueueJob(vsf *VectorStoreFile, key storeFileKey, job IngestionJob) error {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
 	p.mu.Lock()
-	p.fileStatuses[vsfID] = cloneVectorStoreFile(vsf)
+	gen := p.generation
+	if p.state != stateRunning || gen == nil {
+		p.mu.Unlock()
+		return ErrPipelineNotRunning
+	}
+	p.fileStatuses[vsf.ID] = vsf
+	p.byStoreFile[key] = vsf.ID
+	p.jobs[vsf.ID] = &jobControl{}
 	p.mu.Unlock()
 	select {
 	case gen.jobQueue <- job:
-		p.lifecycleMu.Unlock()
-		return snapshot, nil
+		return nil
 	default:
-		p.setFileStatus(vsfID, "failed", &FileError{Code: "queue_full", Message: "ingestion queue is full, try again later"})
-		failCtx, failCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = p.manager.UpdateFileCounts(failCtx, vectorStoreID, func(fc *FileCounts) {
-			fc.InProgress--
-			fc.Failed++
-		})
-		failCancel()
-		p.lifecycleMu.Unlock()
-		status, err := p.GetFileStatus(vsfID)
-		if err != nil {
-			return cloneVectorStoreFile(vsf), nil
-		}
-		return status, nil
+		p.mu.Lock()
+		p.removeFileLocked(vsf)
+		p.mu.Unlock()
+		return ErrIngestionQueueFull
 	}
 }
 
-func (p *IngestionPipeline) isRunning() bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.state == stateRunning
+func (p *IngestionPipeline) rollbackAttachment(ctx context.Context, id string) error {
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := p.registry.DeleteVectorStoreFile(rollbackCtx, id); err != nil && !errors.Is(err, ErrVectorStoreFileNotFound) {
+		return fmt.Errorf("roll back attachment %s: %w", id, err)
+	}
+	return nil
 }
 
 // GetFileStatus returns the current status of a vector store file.
@@ -319,7 +550,7 @@ func (p *IngestionPipeline) GetFileStatus(vsfID string) (*VectorStoreFile, error
 
 	vsf, ok := p.fileStatuses[vsfID]
 	if !ok {
-		return nil, fmt.Errorf("vector store file not found: %s", vsfID)
+		return nil, fmt.Errorf("%w: %s", ErrVectorStoreFileNotFound, vsfID)
 	}
 	return cloneVectorStoreFile(vsf), nil
 }
@@ -329,7 +560,7 @@ func (p *IngestionPipeline) ListFileStatuses(vectorStoreID string) []*VectorStor
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	var result []*VectorStoreFile
+	result := []*VectorStoreFile{}
 	for _, vsf := range p.fileStatuses {
 		if vsf.VectorStoreID == vectorStoreID {
 			result = append(result, cloneVectorStoreFile(vsf))
@@ -338,40 +569,106 @@ func (p *IngestionPipeline) ListFileStatuses(vectorStoreID string) []*VectorStor
 	return result
 }
 
-// DetachFile removes a file's chunks from the backend and updates status.
+// DetachFile removes a file's chunks from the backend and updates status. The
+// attachment and its count stay until the chunks are gone, so a failed detach
+// can be retried.
 func (p *IngestionPipeline) DetachFile(ctx context.Context, vectorStoreID, vsfID string) error {
 	p.mu.Lock()
 	vsf, ok := p.fileStatuses[vsfID]
-	if !ok {
+	if !ok || vsf.VectorStoreID != vectorStoreID {
 		p.mu.Unlock()
-		return fmt.Errorf("vector store file not found: %s", vsfID)
-	}
-	if vsf.VectorStoreID != vectorStoreID {
-		p.mu.Unlock()
-		return fmt.Errorf("vector store file %s does not belong to store %s", vsfID, vectorStoreID)
+		return fmt.Errorf("%w: %s", ErrVectorStoreFileNotFound, vsfID)
 	}
 	fileID := vsf.FileID
-	status := vsf.Status
-	delete(p.fileStatuses, vsfID)
+	var done chan struct{}
+	if ctrl := p.jobs[vsfID]; ctrl != nil {
+		if ctrl.publishing {
+			done = ctrl.done
+		} else {
+			done = ctrl.stop()
+		}
+	}
 	p.mu.Unlock()
 
-	if err := p.backend.DeleteByFileID(ctx, vectorStoreID, fileID); err != nil {
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if err := p.deleteChunksAllowMissingCollection(ctx, vectorStoreID, fileID); err != nil {
 		return fmt.Errorf("failed to delete chunks: %w", err)
 	}
 
-	_ = p.manager.UpdateFileCounts(context.Background(), vectorStoreID, func(fc *FileCounts) {
-		switch status {
-		case "completed":
-			fc.Completed--
-		case "in_progress":
-			fc.InProgress--
-		case "failed":
-			fc.Failed--
-		}
-		fc.Total--
-	})
+	p.manager.writeMu.Lock()
+	defer p.manager.writeMu.Unlock()
+	p.mu.RLock()
+	_, ok = p.fileStatuses[vsfID]
+	p.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+	if err := p.registry.DeleteVectorStoreFile(ctx, vsfID); err != nil && !errors.Is(err, ErrVectorStoreFileNotFound) {
+		return fmt.Errorf("delete attachment %s: %w", vsfID, err)
+	}
 
+	remove := func(fc *FileCounts) bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		vsf := p.fileStatuses[vsfID]
+		if vsf == nil {
+			return false
+		}
+		if fc != nil {
+			switch vsf.Status {
+			case "completed":
+				fc.Completed--
+			case "in_progress":
+				fc.InProgress--
+			case "failed":
+				fc.Failed--
+			}
+			fc.Total--
+		}
+		p.removeFileLocked(vsf)
+		return true
+	}
+
+	countCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := p.manager.updateFileCountsLocked(countCtx, vectorStoreID, remove)
+	if errors.Is(err, ErrStoreNotFound) {
+		remove(nil)
+	} else if err != nil {
+		logging.Warnf("Failed to persist file counts after detaching %s from %s: %v", vsfID, vectorStoreID, err)
+	}
 	return nil
+}
+
+// DeleteFile detaches a file from every vector store that holds it and then
+// deletes it, so its chunks stop answering searches. When a detach fails the
+// file and the attachment are kept and the error returned. Attachments to a
+// store that was deleted are dropped.
+func (p *IngestionPipeline) DeleteFile(ctx context.Context, fileID string) error {
+	p.mu.Lock()
+	var attached []*VectorStoreFile
+	for _, vsf := range p.fileStatuses {
+		if vsf.FileID == fileID {
+			attached = append(attached, cloneVectorStoreFile(vsf))
+			if ctrl := p.jobs[vsf.ID]; ctrl != nil && !ctrl.publishing {
+				ctrl.stop()
+			}
+		}
+	}
+	p.mu.Unlock()
+
+	for _, vsf := range attached {
+		if err := p.DetachFile(ctx, vsf.VectorStoreID, vsf.ID); err != nil && !errors.Is(err, ErrVectorStoreFileNotFound) {
+			return err
+		}
+	}
+	return p.fileStore.DeleteContext(ctx, fileID)
 }
 
 // worker is the background goroutine that processes ingestion jobs.
@@ -398,6 +695,60 @@ func (p *IngestionPipeline) worker(gen *pipelineGeneration) {
 // cancels the lifecycle context aborts the job promptly instead of running to
 // completion.
 func (p *IngestionPipeline) processJob(ctx context.Context, job IngestionJob) {
+	p.mu.Lock()
+	ctrl := p.jobs[job.VectorStoreFileID]
+	if ctrl == nil || ctrl.cancelled {
+		delete(p.jobs, job.VectorStoreFileID)
+		p.mu.Unlock()
+		return
+	}
+	jobCtx, jobCancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	ctrl.cancel = jobCancel
+	ctrl.done = done
+	p.mu.Unlock()
+	defer func() {
+		jobCancel()
+		p.mu.Lock()
+		delete(p.jobs, job.VectorStoreFileID)
+		close(done)
+		p.mu.Unlock()
+	}()
+	p.ingest(jobCtx, job)
+}
+
+type ingestFailure struct {
+	fileErr *FileError
+}
+
+func (e *ingestFailure) Error() string {
+	return e.fileErr.Message
+}
+
+func (p *IngestionPipeline) isJobCancelled(vsfID string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	ctrl := p.jobs[vsfID]
+	return ctrl == nil || ctrl.cancelled
+}
+
+func (p *IngestionPipeline) readAndExtractText(fileID string) (string, string, *FileError) {
+	content, err := p.fileStore.Read(fileID)
+	if err != nil {
+		return "", "", &FileError{Code: "read_error", Message: fmt.Sprintf("failed to read file: %v", err)}
+	}
+	record, err := p.fileStore.Get(fileID)
+	if err != nil {
+		return "", "", &FileError{Code: "metadata_error", Message: fmt.Sprintf("failed to get file metadata: %v", err)}
+	}
+	text, err := ExtractText(content, record.Filename)
+	if err != nil {
+		return "", "", &FileError{Code: "parse_error", Message: fmt.Sprintf("failed to extract text: %v", err)}
+	}
+	return record.Filename, text, nil
+}
+
+func (p *IngestionPipeline) ingest(ctx context.Context, job IngestionJob) {
 	if err := ctx.Err(); err != nil {
 		p.failJob(ctx, job, "cancelled", "ingestion cancelled before start")
 		return
@@ -407,24 +758,9 @@ func (p *IngestionPipeline) processJob(ctx context.Context, job IngestionJob) {
 		return
 	}
 
-	// Step 1: Read file content.
-	content, err := p.fileStore.Read(job.FileID)
-	if err != nil {
-		p.failJob(ctx, job, "read_error", fmt.Sprintf("failed to read file: %v", err))
-		return
-	}
-
-	// Step 2: Get filename for parser.
-	record, err := p.fileStore.Get(job.FileID)
-	if err != nil {
-		p.failJob(ctx, job, "metadata_error", fmt.Sprintf("failed to get file metadata: %v", err))
-		return
-	}
-
-	// Step 3: Extract text.
-	text, err := ExtractText(content, record.Filename)
-	if err != nil {
-		p.failJob(ctx, job, "parse_error", fmt.Sprintf("failed to extract text: %v", err))
+	filename, text, extractFailure := p.readAndExtractText(job.FileID)
+	if extractFailure != nil {
+		p.finishJob(ctx, job, extractFailure)
 		return
 	}
 
@@ -433,71 +769,66 @@ func (p *IngestionPipeline) processJob(ctx context.Context, job IngestionJob) {
 		return
 	}
 
-	// Step 4: Chunk text.
-	chunks := ChunkText(text, job.ChunkingStrategy)
-	if len(chunks) == 0 {
-		p.failJob(ctx, job, "empty_content", "file produced no text chunks")
+	failure, insertAttempted := p.ingestTextBatches(ctx, job, filename, text)
+	if failure != nil {
+		p.failIngest(ctx, job, failure, insertAttempted)
 		return
 	}
 
-	// Step 5: Embed each chunk.
-	embeddedChunks, ok := p.embedChunks(ctx, job, record.Filename, chunks)
-	if !ok {
-		return
-	}
-
-	if err := ctx.Err(); err != nil {
-		p.failJob(ctx, job, "cancelled", "ingestion cancelled before storage")
-		return
-	}
-
-	// Step 6: Insert into backend.
-	if err := p.manager.InsertChunks(ctx, job.VectorStoreID, embeddedChunks); err != nil {
-		code := "storage_error"
-		if ctx.Err() != nil {
-			code = "cancelled"
-		}
-		p.failJob(ctx, job, code, fmt.Sprintf("failed to store chunks: %v", err))
-		return
-	}
-
-	// Mark as completed.
-	p.setFileStatus(job.VectorStoreFileID, "completed", nil)
-	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	_ = p.manager.UpdateFileCounts(persistCtx, job.VectorStoreID, func(fc *FileCounts) {
-		fc.InProgress--
-		fc.Completed++
-	})
+	p.finishJob(ctx, job, nil)
 }
 
-// embedChunks embeds each chunk, checking ctx before each embedding call so a
-// cancelled lifecycle context aborts promptly. On any error it fails the job
-// and returns ok=false; the caller should stop processing.
-func (p *IngestionPipeline) embedChunks(ctx context.Context, job IngestionJob, filename string, chunks []TextChunk) ([]EmbeddedChunk, bool) {
-	embeddedChunks := make([]EmbeddedChunk, 0, len(chunks))
-	for _, chunk := range chunks {
+func (p *IngestionPipeline) ingestTextBatches(ctx context.Context, job IngestionJob, filename, text string) (*FileError, bool) {
+	var batch []EmbeddedChunk
+	chunkCount := 0
+	insertAttempted := false
+
+	flushBatch := func() *FileError {
+		if len(batch) == 0 {
+			return nil
+		}
 		if err := ctx.Err(); err != nil {
-			p.failJob(ctx, job, "cancelled", fmt.Sprintf("ingestion cancelled before embedding chunk %d", chunk.ChunkIndex))
-			return nil, false
+			return &FileError{Code: "cancelled", Message: "ingestion cancelled before storage"}
 		}
-
-		embedding, err := p.embedder.Embed(ctx, chunk.Content)
-		if err != nil {
-			// A cooperative embedder returns context.Canceled/DeadlineExceeded
-			// when the lifecycle root is cancelled during shutdown. That is an
-			// intentional termination, not a backend fault, so record it with
-			// the "cancelled" code rather than misclassifying it as an
-			// embedding error in status/metrics.
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				p.failJob(ctx, job, "cancelled", fmt.Sprintf("ingestion cancelled while embedding chunk %d: %v", chunk.ChunkIndex, err))
-				return nil, false
+		insertAttempted = true
+		if err := p.manager.insertChunkBatch(ctx, job.VectorStoreID, batch); err != nil {
+			code := "storage_error"
+			if ctx.Err() != nil {
+				code = "cancelled"
 			}
-			p.failJob(ctx, job, "embedding_error", fmt.Sprintf("failed to embed chunk %d: %v", chunk.ChunkIndex, err))
-			return nil, false
+			return &FileError{Code: code, Message: fmt.Sprintf("failed to store chunks: %v", err)}
+		}
+		batch = nil
+		return nil
+	}
+
+	err := forEachChunk(text, job.ChunkingStrategy, func(chunk TextChunk) error {
+		chunkCount++
+		if err := ctx.Err(); err != nil {
+			return &ingestFailure{fileErr: &FileError{
+				Code:    "cancelled",
+				Message: fmt.Sprintf("ingestion cancelled before embedding chunk %d", chunk.ChunkIndex),
+			}}
 		}
 
-		embeddedChunks = append(embeddedChunks, EmbeddedChunk{
+		embedding, embedErr := p.embedder.Embed(ctx, chunk.Content)
+		if embedErr != nil {
+			if errors.Is(embedErr, context.Canceled) || errors.Is(embedErr, context.DeadlineExceeded) {
+				return &ingestFailure{fileErr: &FileError{
+					Code:    "cancelled",
+					Message: fmt.Sprintf("ingestion cancelled while embedding chunk %d: %v", chunk.ChunkIndex, embedErr),
+				}}
+			}
+			return &ingestFailure{fileErr: &FileError{
+				Code:    "embedding_error",
+				Message: fmt.Sprintf("failed to embed chunk %d: %v", chunk.ChunkIndex, embedErr),
+			}}
+		}
+
+		if batch == nil {
+			batch = make([]EmbeddedChunk, 0, p.batchSize)
+		}
+		batch = append(batch, EmbeddedChunk{
 			ID:            fmt.Sprintf("%s_chunk_%d", job.FileID, chunk.ChunkIndex),
 			FileID:        job.FileID,
 			Filename:      filename,
@@ -506,61 +837,149 @@ func (p *IngestionPipeline) embedChunks(ctx context.Context, job IngestionJob, f
 			ChunkIndex:    chunk.ChunkIndex,
 			VectorStoreID: job.VectorStoreID,
 		})
+		if len(batch) >= p.batchSize {
+			if failure := flushBatch(); failure != nil {
+				return &ingestFailure{fileErr: failure}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		var failed *ingestFailure
+		if errors.As(err, &failed) {
+			return failed.fileErr, insertAttempted
+		}
+		return &FileError{Code: "ingestion_error", Message: err.Error()}, insertAttempted
 	}
-	return embeddedChunks, true
+	if chunkCount == 0 {
+		return &FileError{Code: "empty_content", Message: "file produced no text chunks"}, false
+	}
+	if failure := flushBatch(); failure != nil {
+		return failure, insertAttempted
+	}
+	if err := ctx.Err(); err != nil {
+		return &FileError{Code: "cancelled", Message: "ingestion cancelled before flush"}, insertAttempted
+	}
+	if err := p.manager.flushChunkBatches(ctx, job.VectorStoreID); err != nil {
+		code := "storage_error"
+		if ctx.Err() != nil {
+			code = "cancelled"
+		}
+		return &FileError{Code: code, Message: fmt.Sprintf("failed to flush chunks: %v", err)}, insertAttempted
+	}
+	return nil, insertAttempted
 }
 
-// failJob marks a job as failed and updates file counts.
+func (p *IngestionPipeline) failIngest(ctx context.Context, job IngestionJob, failure *FileError, insertAttempted bool) {
+	if p.isJobCancelled(job.VectorStoreFileID) {
+		return
+	}
+	if insertAttempted {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := p.deleteChunksAllowMissingCollection(cleanupCtx, job.VectorStoreID, job.FileID); err != nil {
+			logging.Warnf("Failed to clean up partial chunks for %s in %s: %v", job.FileID, job.VectorStoreID, err)
+			failure = &FileError{
+				Code:    cleanupPendingErrorCode,
+				Message: fmt.Sprintf("%s (partial cleanup failed: %v)", failure.Message, err),
+			}
+		}
+	}
+	p.finishJob(ctx, job, failure)
+}
+
 func (p *IngestionPipeline) failJob(ctx context.Context, job IngestionJob, code, message string) {
-	// Count updates use a background context: even when the job context is
-	// cancelled, the in-memory counts and durable metadata must stay consistent
-	// with the file status we just wrote.
+	p.finishJob(ctx, job, &FileError{Code: code, Message: message})
+}
+
+func (p *IngestionPipeline) finishJob(ctx context.Context, job IngestionJob, failure *FileError) {
+	p.mu.Lock()
+	ctrl := p.jobs[job.VectorStoreFileID]
+	if ctrl == nil || ctrl.cancelled {
+		p.mu.Unlock()
+		return
+	}
+	ctrl.publishing = true
+	p.mu.Unlock()
+
+	p.manager.writeMu.Lock()
+	defer p.manager.writeMu.Unlock()
+	var snapshot *VectorStoreFile
+	store, err := p.manager.applyFileCountsLocked(job.VectorStoreID, func(fc *FileCounts) bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		vsf := p.fileStatuses[job.VectorStoreFileID]
+		if ctrl.cancelled || vsf == nil {
+			return false
+		}
+		fc.InProgress--
+		vsf.LastError = failure
+		if failure != nil {
+			fc.Failed++
+			vsf.Status = "failed"
+		} else {
+			fc.Completed++
+			vsf.Status = "completed"
+		}
+		snapshot = cloneVectorStoreFile(vsf)
+		return true
+	})
+	if err != nil || store == nil || snapshot == nil {
+		return
+	}
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	p.failJobWithPersistContext(persistCtx, job, code, message)
-}
-
-// failJobWithPersistContext marks a job as failed while keeping persistence
-// within the caller's budget. Stop uses this for queued jobs so the entire
-// cleanup shares its shutdown deadline instead of receiving a fresh timeout
-// for every job.
-func (p *IngestionPipeline) failJobWithPersistContext(ctx context.Context, job IngestionJob, code, message string) {
-	p.setFileStatus(job.VectorStoreFileID, "failed", &FileError{
-		Code:    code,
-		Message: message,
-	})
-	_ = p.manager.UpdateFileCounts(ctx, job.VectorStoreID, func(fc *FileCounts) {
-		fc.InProgress--
-		fc.Failed++
-	})
-}
-
-// failQueuedJobs marks every job removed from the generation queue before
-// attempting bounded metadata persistence. This ordering keeps queued jobs
-// from becoming permanently invisible when the shutdown context expires
-// during a registry write.
-func (p *IngestionPipeline) failQueuedJobs(ctx context.Context, queued []IngestionJob) error {
-	failedByStore := make(map[string]int)
-	for _, job := range queued {
-		p.setFileStatus(job.VectorStoreFileID, "failed", &FileError{
-			Code:    "pipeline_stopped",
-			Message: "ingestion pipeline stopped before processing job",
-		})
-		failedByStore[job.VectorStoreID]++
+	if err := p.registry.SaveVectorStoreFile(persistCtx, snapshot); err != nil {
+		logging.Warnf("Failed to persist attachment %s: %v", snapshot.ID, err)
 	}
-	if len(failedByStore) == 0 {
+	if err := p.manager.registry.SaveStore(persistCtx, store); err != nil {
+		logging.Warnf("Failed to persist file counts for %s: %v", store.ID, err)
+	}
+}
+
+func (p *IngestionPipeline) failQueuedJobs(ctx context.Context, queued []IngestionJob) error {
+	if len(queued) == 0 {
 		return nil
 	}
-	return p.manager.failQueuedFileCounts(ctx, failedByStore)
-}
-
-// setFileStatus updates the status and error of a vector store file.
-func (p *IngestionPipeline) setFileStatus(vsfID, status string, lastError *FileError) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if vsf, ok := p.fileStatuses[vsfID]; ok {
-		vsf.Status = status
-		vsf.LastError = cloneFileError(lastError)
+	p.manager.writeMu.Lock()
+	defer p.manager.writeMu.Unlock()
+	failed := make([]*VectorStoreFile, 0, len(queued))
+	stores, applyErr := p.manager.applyQueuedFileCountsLocked(func() map[string]int {
+		failedByStore := make(map[string]int)
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, job := range queued {
+			ctrl := p.jobs[job.VectorStoreFileID]
+			delete(p.jobs, job.VectorStoreFileID)
+			vsf := p.fileStatuses[job.VectorStoreFileID]
+			if ctrl == nil || ctrl.cancelled || vsf == nil {
+				continue
+			}
+			vsf.Status = "failed"
+			vsf.LastError = &FileError{
+				Code:    "pipeline_stopped",
+				Message: "ingestion pipeline stopped before processing job",
+			}
+			failedByStore[job.VectorStoreID]++
+			failed = append(failed, cloneVectorStoreFile(vsf))
+		}
+		return failedByStore
+	})
+	if len(failed) == 0 {
+		return applyErr
 	}
+	var errs []error
+	if applyErr != nil {
+		errs = append(errs, applyErr)
+	}
+	for _, vsf := range failed {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
+		if err := p.registry.SaveVectorStoreFile(ctx, vsf); err != nil {
+			errs = append(errs, fmt.Errorf("persist queued attachment %s: %w", vsf.ID, err))
+		}
+	}
+	return errors.Join(errors.Join(errs...), p.manager.persistStoresLocked(ctx, stores))
 }

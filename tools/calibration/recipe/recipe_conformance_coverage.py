@@ -3,34 +3,33 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 from router_calibration_probe import Probe
-from router_calibration_signal_values import signal_value_reference
+from router_calibration_signal_values import (
+    LABELLED_TYPES,
+    VALUE_RESPONSE_TYPES,
+    signal_value_reference,
+)
 
 SIGNAL_RESPONSE_TYPES = {
     "keywords": "keywords",
-    "embeddings": "embeddings",
     "domains": "domains",
     "fact_check": "fact_check",
     "user_feedbacks": "user_feedback",
-    "reasks": "reask",
-    "preferences": "preferences",
     "language": "language",
     "context": "context",
-    "structure": "structure",
     "complexity": "complexity",
     "modality": "modality",
     "role_bindings": "authz",
     "jailbreak": "jailbreak",
     "pii": "pii",
-    "kb": "kb",
     "conversation": "conversation",
-    "events": "event",
     "metadata": "metadata",
-    "classifiers": "classifier",
     "input_modality": "input_modality",
 }
+LABELLED_FAMILIES = {VALUE_RESPONSE_TYPES.get(name, name) for name in LABELLED_TYPES}
 TAG_CATEGORIES = (
     "language",
     "negative",
@@ -46,6 +45,8 @@ PERCENT_POLICY_FIELDS = {
     "algorithms": "min_algorithm_assertion_percent",
     "plugins": "min_plugin_assertion_percent",
 }
+SignalKey = tuple[str, str, str]
+CoverageKey = TypeVar("CoverageKey")
 
 
 def configured_signal_names(profile: dict[str, Any]) -> dict[str, set[str]]:
@@ -91,7 +92,7 @@ def collect_coverage(
         if not _sequence(_mapping(decision.get("rules")).get("conditions"))
     }
 
-    asserted_signals: set[str] = set()
+    asserted_signals: set[SignalKey] = set()
     asserted_decisions: set[str] = set()
     asserted_algorithms: set[str] = set()
     asserted_plugins: set[str] = set()
@@ -104,13 +105,13 @@ def collect_coverage(
         # Runtime evaluation separately requires the observed finite value.
         local_signals = configured_signal_names(profiles.get(recipe, {}))
         asserted_signals.update(
-            _signal_key(*signal_value_reference(key, local_signals))
+            _signal_key(recipe, *signal_value_reference(key, local_signals))
             for key in probe.expected_signal_values
         )
         decision_key = _decision_key(recipe, probe.expected_decision)
         asserted_decisions.add(decision_key)
         asserted_signals.update(
-            _signal_key(signal_type, name)
+            _signal_key(recipe, signal_type, name)
             for signal_type, name in (
                 *probe.expected_signals,
                 *probe.forbidden_signals,
@@ -138,19 +139,17 @@ def collect_coverage(
             categories.add("tools")
         tag_counts.update(categories)
 
-    signal_record = _coverage_record(configured_signals, asserted_signals)
-    projection_configured = {
-        key for key in configured_signals if key.startswith("projection:")
-    }
-    projection_asserted = {
-        key for key in asserted_signals if key.startswith("projection:")
-    }
+    signal_record = _coverage_record(
+        configured_signals, asserted_signals, render_key=":".join
+    )
     records = {
         "signals": {
             **signal_record,
             "by_family": _signal_family_records(configured_signals, asserted_signals),
         },
-        "projections": _coverage_record(projection_configured, projection_asserted),
+        "projections": _signal_family_record(
+            "projection", configured_signals, asserted_signals
+        ),
         "decisions": _coverage_record(configured_decisions, asserted_decisions),
         "entrypoints": _coverage_record(set(entrypoints), asserted_entrypoints),
         "fallbacks": _coverage_record(configured_fallbacks, asserted_decisions),
@@ -282,10 +281,10 @@ def tag_categories(tags: tuple[str, ...]) -> set[str]:
 
 def _configured_signals(
     profiles: dict[str, dict[str, Any]],
-) -> set[str]:
+) -> set[SignalKey]:
     return {
-        _signal_key(signal_type, name)
-        for profile in profiles.values()
+        _signal_key(recipe, signal_type, name)
+        for recipe, profile in profiles.items()
         for signal_type, names in configured_signal_names(profile).items()
         for name in names
     }
@@ -325,26 +324,37 @@ def _configured_plugins(
 
 
 def _signal_family_records(
-    configured: set[str], asserted: set[str]
+    configured: set[SignalKey], asserted: set[SignalKey]
 ) -> dict[str, dict[str, Any]]:
-    families = sorted(key.split(":", 1)[0] for key in configured)
     return {
-        family: _coverage_record(
-            {key for key in configured if key.startswith(f"{family}:")},
-            {key for key in asserted if key.startswith(f"{family}:")},
-        )
-        for family in dict.fromkeys(families)
+        family: _signal_family_record(family, configured, asserted)
+        for family in sorted({family for _, family, _ in configured})
     }
 
 
-def _coverage_record(configured: set[str], asserted: set[str]) -> dict[str, Any]:
+def _signal_family_record(
+    family: str, configured: set[SignalKey], asserted: set[SignalKey]
+) -> dict[str, Any]:
+    return _coverage_record(
+        {key for key in configured if key[1] == family},
+        {key for key in asserted if key[1] == family},
+        render_key=":".join,
+    )
+
+
+def _coverage_record(
+    configured: set[CoverageKey],
+    asserted: set[CoverageKey],
+    *,
+    render_key: Callable[[CoverageKey], str] = str,
+) -> dict[str, Any]:
     covered = configured & asserted
     total = len(configured)
     percent = round((len(covered) / total) * 100, 1) if total else 100.0
     return {
-        "configured": sorted(configured),
-        "asserted": sorted(covered),
-        "uncovered": sorted(configured - covered),
+        "configured": sorted(map(render_key, configured)),
+        "asserted": sorted(map(render_key, covered)),
+        "uncovered": sorted(map(render_key, configured - covered)),
         "covered": len(covered),
         "total": total,
         "percent": percent,
@@ -373,12 +383,12 @@ def _decision_surface_key(recipe: str, decision: str, surface: str) -> str:
     return f"{recipe}:{decision}:{surface}"
 
 
-def _signal_key(signal_type: str, name: str) -> str:
-    # Complexity and independent classifier outcomes carry a label suffix;
-    # coverage counts the configured rule. Outcome matching stays label-exact.
-    if signal_type in {"complexity", "classifier"}:
+def _signal_key(recipe: str, signal_type: str, name: str) -> SignalKey:
+    # A System One rule's outcomes carry a label suffix; coverage counts the
+    # configured rule. Outcome matching stays label-exact.
+    if signal_type in LABELLED_FAMILIES:
         name = name.split(":", 1)[0]
-    return f"{signal_type}:{name}"
+    return recipe, signal_type, name
 
 
 def _mapping(value: Any) -> dict[str, Any]:

@@ -5,13 +5,12 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 )
-
-const defaultContextCompressionControlHeader = "x-vsr-compression-control"
 
 func applyContextCompressionRequestControls(
 	ctx *RequestContext,
-	plugin *config.ContextCompressionPluginConfig,
+	plugin *config.ContextCompressConfig,
 ) {
 	if ctx == nil || plugin == nil {
 		return
@@ -30,12 +29,30 @@ func applyContextCompressionRequestControls(
 	}
 }
 
+// decisionCompressesRequest reports that decision's context compression runs on
+// the request: the plugin compresses, and the request does not bypass it with
+// the controls the plugin allows. They are applied to a context of their own,
+// since the request may still be dispatched by another decision, which need not
+// allow them.
+func decisionCompressesRequest(ctx *RequestContext, decision *config.Decision) bool {
+	if ctx == nil || decision == nil {
+		return false
+	}
+	plugin := contextCompression(decision.Plugins)
+	if plugin == nil {
+		return false
+	}
+	controlled := &RequestContext{Headers: ctx.Headers}
+	applyContextCompressionRequestControls(controlled, plugin.Compress)
+	return controlled.ContextCompressionSkipReason != "request_bypass"
+}
+
 func contextCompressionControlHeader(
 	controls *config.ContextCompressionRequestControlsConfig,
 ) string {
 	header := strings.TrimSpace(controls.Header)
 	if header == "" {
-		return defaultContextCompressionControlHeader
+		return headers.VSRCompressionControl
 	}
 	return header
 }

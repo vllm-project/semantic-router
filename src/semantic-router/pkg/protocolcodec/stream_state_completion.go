@@ -1,8 +1,10 @@
 package protocolcodec
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 
@@ -118,6 +120,22 @@ func (state *streamState) mergeStreamToolIdentity(current, incoming llmprotocol.
 		}
 		current.Name = incoming.Name
 	}
+	// A Responses client learns a call's namespace with its name, which a Chat
+	// stream may send after the call's first fragment.
+	if incoming.Namespace != "" {
+		if current.Namespace != "" && current.Namespace != incoming.Namespace {
+			return llmprotocol.ToolCall{}, llmprotocol.NewError(
+				llmprotocol.ErrorUpstreamUnavailable,
+				"stream_tool_identity_mismatch",
+				"upstream stream changed a tool namespace",
+				nil,
+			)
+		}
+		current.Namespace = incoming.Namespace
+	}
+	if incoming.HasExtraContent() && !current.HasExtraContent() {
+		current.ExtraContent = incoming.ExtraContent
+	}
 	return current, nil
 }
 
@@ -138,7 +156,7 @@ func (state *streamState) claimStreamToolCallID(itemIndex int, callID string) er
 }
 
 func (state *streamState) validateStreamToolIdentity(call llmprotocol.ToolCall, required bool) error {
-	if len(call.ID) > state.policy.Limits.IdentifierBytes || len(call.Name) > state.policy.Limits.ToolNameBytes {
+	if len(call.ID) > state.policy.Limits.ToolCallIDBytes || len(call.Name) > state.policy.Limits.ToolNameBytes {
 		return llmprotocol.NewError(
 			llmprotocol.ErrorUpstreamUnavailable,
 			"stream_tool_identity_limit",
@@ -180,15 +198,83 @@ func (state *streamState) finalToolArguments(event llmprotocol.Event, kind llmpr
 		if err := state.validateStreamToolArgumentAppend(nil, event.ToolCall.Arguments); err != nil {
 			return nil, err
 		}
+		if state.normalizesEmptyChatToolArguments(event, kind) && strings.TrimSpace(string(arguments)) == "" && event.ToolCall.Arguments == "{}" {
+			// The decoder normalized held whitespace; the encoder still has the
+			// original fragments, none of which it exposed as argument deltas.
+			arguments = nil
+		}
 		if len(arguments) > 0 && string(arguments) != event.ToolCall.Arguments {
 			return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_tool_arguments_mismatch", "upstream final tool arguments do not match streamed arguments", nil)
 		}
 		arguments = []byte(event.ToolCall.Arguments)
 	}
+	// Only Chat-to-Responses completed function calls have this wire policy.
+	// The Chat decoder supplies the confirmed stop after any trailing usage,
+	// so an output-limit cut never becomes a successful empty-object call.
+	if state.normalizesEmptyChatToolArguments(event, kind) && strings.TrimSpace(string(arguments)) == "" {
+		if err := state.validateStreamToolArgumentAppend(nil, "{}"); err != nil {
+			return nil, err
+		}
+		return []byte("{}"), nil
+	}
 	if kind == "" && !isJSONObject(arguments, state.policy.Limits.JSONDepth) {
-		return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_stream_tool_arguments", "upstream streamed tool arguments are not a JSON object", nil)
+		if !isTruncatedJSONObject(arguments, state.policy.Limits.JSONDepth) {
+			return nil, nonObjectToolArgumentsErrorWithShape(arguments)
+		}
+		// The output limit can cut a call mid-arguments, and Anthropic and OpenAI
+		// then send the partial call with a max_tokens or length stop. Its stop
+		// reason arrives after the item ends, so the terminal event decides.
+		state.cutToolArguments = true
+		state.cutToolArgumentsEvidence = toolArgumentsEvidence(arguments)
 	}
 	return arguments, nil
+}
+
+func (state *streamState) normalizesEmptyChatToolArguments(event llmprotocol.Event, kind llmprotocol.ToolKind) bool {
+	return state.context.Source == llmprotocol.OpenAIChatV1 && state.context.Target == llmprotocol.OpenAIResponsesV1 && kind == "" &&
+		(event.StopReason == llmprotocol.StopToolCall || event.StopReason == llmprotocol.StopEndTurn || event.StopReason == llmprotocol.StopSequence)
+}
+
+// nonObjectToolArgumentsErrorWithCause rejects a completed tool call whose
+// arguments are not a JSON object. The cause never reaches the client frame;
+// it is the diagnostic the stream-failure log keeps.
+func nonObjectToolArgumentsErrorWithCause(cause error) error {
+	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_stream_tool_arguments", "upstream streamed tool arguments are not a JSON object", cause)
+}
+
+// nonObjectToolArgumentsErrorWithShape describes what was rejected without
+// recording it: tool arguments can carry file contents, commands or user data
+// headed to a tool, so the failure keeps their length and shape only, matching
+// the stream-failure logging contract that keeps payloads out of the log. The
+// cause never reaches the client frame; it tells a model-generation anomaly
+// (prose, leaked markup) from a codec splice one (a JSON fragment).
+func nonObjectToolArgumentsErrorWithShape(arguments []byte) error {
+	return nonObjectToolArgumentsErrorWithCause(toolArgumentsEvidence(arguments))
+}
+
+// toolArgumentsEvidence names rejected arguments by length and shape only.
+func toolArgumentsEvidence(arguments []byte) error {
+	return llmprotocol.ErrorDiagnostic(fmt.Sprintf("arguments length %d, shape %s", len(arguments), toolArgumentsShape(arguments)))
+}
+
+// toolArgumentsShape classifies the first non-space byte of the rejected
+// arguments, which separates the likely origins without retaining the text.
+func toolArgumentsShape(arguments []byte) string {
+	trimmed := bytes.TrimLeft(arguments, " \t\r\n")
+	if len(trimmed) == 0 {
+		return "empty"
+	}
+	switch trimmed[0] {
+	case '{':
+		return "object fragment"
+	case '[':
+		return "array fragment"
+	case '"', '\'':
+		return "quoted text"
+	case '<':
+		return "markup"
+	}
+	return "plain text"
 }
 
 func (state *streamState) markItemComplete(itemIndex int) {
@@ -236,6 +322,9 @@ func (state *streamState) applyUsageEvidence(event llmprotocol.Event) (llmprotoc
 func (state *streamState) applyTerminalEvent(event llmprotocol.Event) (llmprotocol.Event, error) {
 	var err error
 	if event.Type == llmprotocol.EventResponseCompleted {
+		if llmprotocol.ToolCallStopAtOutputLimit(event.StopReason, state.usage, state.policy.RequestOutputLimit) {
+			event.StopReason, state.stop = llmprotocol.StopMaxTokens, llmprotocol.StopMaxTokens
+		}
 		event, err = state.validateCompletedEvent(event)
 	} else {
 		if event.Usage == nil && state.usage.State == llmprotocol.UsageAvailable {
@@ -255,6 +344,9 @@ func (state *streamState) validateCompletedEvent(event llmprotocol.Event) (llmpr
 	if err := state.validateCompletedLifecycle(event); err != nil {
 		return llmprotocol.Event{}, err
 	}
+	if state.cutToolArguments && !llmprotocol.StopsAtOutputLimit(state.stop) {
+		return llmprotocol.Event{}, nonObjectToolArgumentsErrorWithCause(state.cutToolArgumentsEvidence)
+	}
 	event, err := validateCompletedStopReason(event)
 	if err != nil {
 		return llmprotocol.Event{}, err
@@ -273,7 +365,7 @@ func (state *streamState) validateCompletedLifecycle(event llmprotocol.Event) er
 	if !state.started {
 		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_start_missing", "upstream stream completed before response start", nil)
 	}
-	if len(state.items) == 0 && event.StopReason != llmprotocol.StopContentFilter {
+	if len(state.items) == 0 && !llmprotocol.StopAllowsEmptyOutput(event.StopReason) {
 		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_output_missing", "upstream stream completed without output", nil)
 	}
 	for itemIndex := range state.items {
@@ -369,6 +461,11 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 		merged[index] = value
 	}
 	result := usageFromCounts(mergedUsageState(current.State, update.State), merged)
+	// A provider reports its charge once the call is done; the latest stands.
+	result.BilledCost = update.BilledCost
+	if result.BilledCost == nil {
+		result.BilledCost = current.BilledCost
+	}
 	if result.InputCacheWrite.Value != nil &&
 		result.InputCacheWrite5m.Value != nil && result.InputCacheWrite1h.Value != nil {
 		if *result.InputCacheWrite5m.Value+*result.InputCacheWrite1h.Value != *result.InputCacheWrite.Value {
@@ -494,7 +591,7 @@ func (state *streamState) finalize(reason error) ([]llmprotocol.Event, error) {
 	if reason == nil {
 		reason = errors.New("upstream stream ended without a terminal event")
 	}
-	protocolError := streamFinalizationError(reason, "upstream stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	event, err := state.next(llmprotocol.Event{Type: llmprotocol.EventResponseFailed, Error: protocolError, StopReason: llmprotocol.StopError})
 	if err != nil {
 		return nil, err
@@ -502,12 +599,17 @@ func (state *streamState) finalize(reason error) ([]llmprotocol.Event, error) {
 	return []llmprotocol.Event{event}, nil
 }
 
-func streamFinalizationError(reason error, incompleteMessage string) *llmprotocol.ProtocolError {
+// streamIncomplete is what a client reads of a stream that ended before its answer did.
+// The second sentence is OpenAI's: some clients go by an error's words whether they ask
+// again, such as the coding agent Pi.
+const streamIncomplete = "The upstream stream ended before completion. You can retry your request."
+
+func streamFinalizationError(reason error) *llmprotocol.ProtocolError {
 	var protocolError *llmprotocol.ProtocolError
 	if errors.As(reason, &protocolError) {
 		return protocolError
 	}
-	protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete", incompleteMessage, reason)
+	protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete", streamIncomplete, reason)
 	switch {
 	case errors.Is(reason, context.Canceled):
 		protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_canceled", "stream was canceled", reason)

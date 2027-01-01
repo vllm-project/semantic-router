@@ -34,7 +34,7 @@ func NewService() *Service {
 func (s *Service) Capabilities(recoveryAvailable bool) Capabilities {
 	return Capabilities{
 		Strategies:             []string{"extractive", "recoverable", "truncate"},
-		ScoringMethods:         []string{"bm25", "embedding", "hybrid"},
+		ScoringMethods:         []string{"lexical", "bm25", "judge"},
 		Targets:                []string{"tool_output", "history", "rag", "memory", "current_user"},
 		Recovery:               recoveryAvailable,
 		JSONStructurePreserved: true,
@@ -258,6 +258,15 @@ func (s *Service) plan(
 		plan.SkipReason = SkipBelowTrigger
 		return plan, nil, nil
 	}
+	for index := range candidates {
+		if candidates[index].plan.Kind != TargetCurrentUser && candidates[index].block.JSON {
+			candidates[index].plan.TargetTokens = jsonTargetAboveSkeleton(
+				candidates[index].block.Text,
+				candidates[index].plan.OriginalTokens,
+				candidates[index].plan.TargetTokens,
+			)
+		}
+	}
 	if request.Policy.Mode == ModeAlways {
 		plan.TriggerReason = "always"
 	} else if available > 0 && originalTokens > available {
@@ -266,11 +275,8 @@ func (s *Service) plan(
 		plan.TriggerReason = "item_threshold"
 	}
 	if err := scoreCandidates(ctx, request, candidates); err != nil {
-		if request.Policy.Scoring.Method == "embedding" {
-			plan.SkipReason = SkipScoringUnavailable
-			return plan, nil, err
-		}
-		plan.FallbackReason = "embedding_unavailable"
+		plan.SkipReason = SkipScoringUnavailable
+		return plan, nil, err
 	}
 	sort.SliceStable(candidates, func(left, right int) bool {
 		if (candidates[left].plan.Kind == TargetCurrentUser) != (candidates[right].plan.Kind == TargetCurrentUser) {
@@ -353,42 +359,50 @@ func candidateForBlock(
 	}, true
 }
 
+// jsonTargetAboveSkeleton lifts a JSON block's target above its skeleton,
+// which string-leaf compression cannot shrink. The lifted target comes from
+// the block and its policy, never from the request budget.
+func jsonTargetAboveSkeleton(text string, requestTokens int, target int) int {
+	value, ok := decodeJSONContainer(text)
+	if !ok {
+		return target
+	}
+	skeleton, ok := jsonSkeletonTokens(value)
+	if !ok {
+		return target
+	}
+	estimated := EstimateTokens(text)
+	engineTarget := engineTokens(target, estimated, requestTokens)
+	if skeleton < engineTarget {
+		return target
+	}
+	engineTarget = skeleton + max(1, min(engineTarget, (estimated-skeleton)/2))
+	return int(math.Ceil(float64(engineTarget) * float64(requestTokens) / float64(max(1, estimated))))
+}
+
+// scoreCandidates replaces the targets' lexical scores with the request's
+// scorer's, which reads each of them against the latest user message.
 func scoreCandidates(
 	ctx context.Context,
 	request Request,
 	candidates []plannedCandidate,
 ) error {
-	if request.Policy.Scoring.Method == "" || request.Policy.Scoring.Method == "bm25" {
+	if request.Scorer == nil || len(candidates) == 0 {
 		return nil
 	}
-	if request.Scorer == nil {
-		return fmt.Errorf("embedding scorer is unavailable")
-	}
 	texts := make([]string, len(candidates))
-	queryParts := make([]string, 0, len(candidates))
 	for index, candidate := range candidates {
 		texts[index] = candidate.block.Text
-		queryParts = append(queryParts, candidate.plan.Query)
 	}
-	scores, err := request.Scorer.Score(
-		ctx,
-		request.Policy.Scoring.EmbeddingModelRef,
-		strings.Join(queryParts, "\n"),
-		texts,
-	)
+	scores, err := request.Scorer.Score(ctx, request.Request.LastUser, texts)
 	if err != nil {
 		return err
 	}
 	if len(scores) != len(candidates) {
-		return fmt.Errorf("embedding scorer returned %d scores for %d targets", len(scores), len(candidates))
+		return fmt.Errorf("relevance scorer returned %d scores for %d targets", len(scores), len(candidates))
 	}
 	for index, score := range scores {
-		switch request.Policy.Scoring.Method {
-		case "embedding":
-			candidates[index].plan.Score = score
-		case "hybrid":
-			candidates[index].plan.Score = 0.4*candidates[index].plan.Score + 0.6*score
-		}
+		candidates[index].plan.Score = score
 	}
 	return nil
 }
@@ -586,7 +600,7 @@ func allocateGlobalBudget(
 			continue
 		}
 		potential := max(0, candidates[index].plan.OriginalTokens-candidates[index].plan.TargetTokens)
-		if potential > needed {
+		if potential > needed && candidates[index].plan.Kind == TargetCurrentUser {
 			candidates[index].plan.TargetTokens = max(
 				candidates[index].plan.TargetTokens,
 				candidates[index].plan.OriginalTokens-needed,

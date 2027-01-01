@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "recipe-lab"
+version = "0.1.0"
+description = "recipe-lab: closed-loop experiments for semantic-router routing recipes (RSI workbench)"
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+rsi-real = ["numpy>=1.24", "scikit-learn>=1.3", "pandas>=2.0", "pymoo>=0.6"]
+
+[project.scripts]
+recipe-lab = "recipe_lab.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["recipe_lab*"]
+
+[tool.setuptools.package-data]
+"recipe_lab.search" = ["control_map.yaml", "cases.json", "locales/*/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: real-component tests (V2); need RECIPE_LAB_ROUTER_BIN (and RECIPE_LAB_SRBENCH_URL for verify)",
+]

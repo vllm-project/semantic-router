@@ -2,6 +2,7 @@ package tracing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -84,6 +85,7 @@ func InitTracing(ctx context.Context, cfg TracingConfig) error {
 		sdktrace.WithResource(res),
 		sdktrace.WithBatcher(observedExporter{exporter}),
 		sdktrace.WithSampler(sampler),
+		sdktrace.WithIDGenerator(RunIDGenerator()),
 	)
 
 	// Set global tracer provider
@@ -110,7 +112,17 @@ func DefaultPropagator() propagation.TextMapPropagator {
 	)
 }
 
+// samplerFromConfig is the sampler InitTracing installs. A request that
+// arrives with W3C trace context keeps its caller's sampling decision, so a
+// trace the gateway sampled is complete in the Router and one it dropped
+// does not reappear as orphan Router spans. Spans the Router parents under
+// its own run spans, and spans with no parent, take the configured sampler.
 func samplerFromConfig(cfg TracingConfig) sdktrace.Sampler {
+	root := rootSamplerFromConfig(cfg)
+	return runAwareSampler{root: root, parentBased: sdktrace.ParentBased(root)}
+}
+
+func rootSamplerFromConfig(cfg TracingConfig) sdktrace.Sampler {
 	switch samplingType := strings.ToLower(strings.TrimSpace(cfg.SamplingType)); samplingType {
 	case "always_on":
 		return sdktrace.AlwaysSample()
@@ -148,12 +160,28 @@ func createOTLPExporter(ctx context.Context, cfg TracingConfig) (sdktrace.SpanEx
 	return otlptracegrpc.New(ctxWithTimeout, opts...)
 }
 
-// ShutdownTracing gracefully shuts down the tracing provider
+// shutdownFlushTimeout bounds the export of the spans still queued at
+// shutdown. The exporter retries an unreachable collector for 10 s per batch,
+// which would otherwise hold a stopping Router that has drained its requests.
+const shutdownFlushTimeout = 2 * time.Second
+
+// ShutdownTracing flushes the queued spans for at most shutdownFlushTimeout
+// and shuts the tracing provider down; spans that could not be sent by then
+// are dropped with a warning.
 func ShutdownTracing(ctx context.Context) error {
-	if tracerProvider != nil {
-		return tracerProvider.Shutdown(ctx)
+	if tracerProvider == nil {
+		return nil
 	}
-	return nil
+	flushCtx, cancel := context.WithTimeout(ctx, shutdownFlushTimeout)
+	defer cancel()
+	err := tracerProvider.Shutdown(flushCtx)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		logging.ComponentWarnEvent("tracing", "tracing_flush_abandoned", map[string]interface{}{
+			"timeout_ms": shutdownFlushTimeout.Milliseconds(),
+		})
+		return nil
+	}
+	return err
 }
 
 // GetTracer returns the global tracer instance
@@ -317,6 +345,8 @@ const (
 	AttrCacheLookupTimeMs       = "cache.lookup_time_ms"
 	AttrCacheNegationGuard      = "cache.negation_guard"
 	AttrCacheWriteSkippedReason = "cache.write_skipped_reason"
+	AttrResponseGuardOutcome    = "response_guard.outcome"
+	AttrResponseGuardBuffered   = "response_guard.buffered"
 )
 
 // Current runtime phase spans; plugin and looper spans carry inherited recipe identity.

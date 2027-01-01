@@ -37,8 +37,7 @@ def _split_runtime_topology(monkeypatch):
 def _minimal_stack_config(tmp_path):
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        "version: v0.3\nlisteners:\n  - name: http-8899\n"
-        "    address: 0.0.0.0\n    port: 8899\n"
+        "version: v0.5\nlisteners:\n  - name: http-8899\n    address: 0.0.0.0\n    port: 8899\n"
     )
     return config_path
 
@@ -98,6 +97,7 @@ def test_serve_creates_both_stack_networks_before_provisioning_storage(
 ):
     created_networks = []
     provisioned = []
+    monkeypatch.setattr(core, "get_runtime_images", lambda **_: {})
 
     monkeypatch.setenv("VLLM_SR_STATE_ROOT_DIR", str(tmp_path))
     monkeypatch.setattr(core, "ensure_clean_runtime_container", lambda _name: None)

@@ -220,10 +220,17 @@ def test_rerank_plan_uses_the_pair_template_once_per_query(reranker):
     assert plan.state.slots == [0, "invalid_input", "max_length_exceeded"]
     with pytest.raises(ValueError, match="served pair scorer"):
         surface.plan(request("rerank", {**body, "layer": 3}), "sha", 24)
-    with pytest.raises(ValueError, match="rejects over-long"):
-        surface.plan(
-            request("rerank", {**body, "options": {"overflow": "truncate"}}), "sha", 24
-        )
+    explicit = surface.plan(
+        request("rerank", {**body, "options": {"overflow": "reject"}}), "sha", 24
+    )
+    assert explicit.items == plan.items
+    for overflow in ("truncate", "window"):
+        with pytest.raises(ValueError, match="rejects over-long"):
+            surface.plan(
+                request("rerank", {**body, "options": {"overflow": overflow}}),
+                "sha",
+                24,
+            )
     other = surface.plan(
         request("rerank", {**body, "layer": 2, "dimensions": 32}), "sha", 24
     )

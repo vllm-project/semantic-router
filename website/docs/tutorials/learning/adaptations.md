@@ -1,3 +1,8 @@
+---
+title: Adaptation
+description: Adaptation is online model-choice learning. It runs after the matched decision and base selector, then proposes a model from an allowed candidate set.
+---
+
 # Adaptation
 
 ## Overview
@@ -62,6 +67,10 @@ The resolved candidate set is a hard boundary. Protection does not reintroduce
 a previous session model that is outside it, and candidates with a known
 insufficient context window are removed before adaptation. This keeps learned
 continuity from overriding the matched decision or a model capability contract.
+A turn of a tool loop cannot change its model once it is chosen, so there a
+candidate's window has to hold the client's output limit beside its input too.
+A session that protection binds keeps its decision's model and its own as
+candidates either way.
 
 ## Routing Sampling
 
@@ -83,12 +92,10 @@ clear the switch guard before it becomes the final model.
 
 ## Diagnostics
 
-Headers stay compact:
+The `learning` member of `x-vsr-trace` stays compact:
 
 ```http
-x-vsr-learning-methods: adaptation,protection
-x-vsr-learning-actions: adaptation=keep_base,protection=hold_current
-x-vsr-learning-reasons: adaptation=base_best,protection=cache_cost_high
+x-vsr-trace: learning=(adaptation;action=keep_base;reason=base_best protection;action=hold_current;reason=cache_cost_high)
 ```
 
 Router Replay stores candidate scores, posterior mean, sampled value, base
