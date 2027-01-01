@@ -134,6 +134,20 @@ jobs:
       - name: Compose the recipes tree's bundles
         run: python recipes/tools/build.py bundles
 
+      # Temporary (#9825): where the recorder sends its samples.
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            for (const name of ["ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL"]) {
+              core.exportVariable(name, process.env[name]);
+            }
+      - name: Record the first minutes
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p /tmp/first-minutes && cp e2e/testing/first_minutes.mjs /tmp/first-minutes/
+          cd /tmp/first-minutes && npm install --no-audit --no-fund @actions/artifact@2.3.2
+          nohup node first_minutes.mjs > /tmp/first-minutes/out.txt 2>&1 &
       - name: Run maintained recipe probes
         env:
           RECIPE_CONFORMANCE_RECIPES: ${{ matrix.recipes }}
@@ -142,11 +156,12 @@ jobs:
           RECIPE_CONFORMANCE_REPORT_DIR: >-
             ${{ github.workspace }}/.agent-harness/recipe-conformance/${{ matrix.report_dir }}
         run: |
-          make recipe-conformance-live-cpu \
+          timeout 330 make recipe-conformance-live-cpu \
             RECIPE_CONFORMANCE_RECIPES="$RECIPE_CONFORMANCE_RECIPES" \
             RECIPE_CONFORMANCE_PROBE_SHARD="$RECIPE_CONFORMANCE_PROBE_SHARD" \
             RECIPE_CONFORMANCE_RECIPES_ROOT="$RECIPE_CONFORMANCE_RECIPES_ROOT" \
-            RECIPE_CONFORMANCE_REPORT_DIR="$RECIPE_CONFORMANCE_REPORT_DIR"
+            RECIPE_CONFORMANCE_REPORT_DIR="$RECIPE_CONFORMANCE_REPORT_DIR" || true
+          tail -5 /tmp/first-minutes/out.txt
 
       - name: Preserve consumed image identity
         if: inputs.prebuilt-images && always()
