@@ -8,6 +8,8 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
 func TestEstimateOpenAIRequestContextPlainTextPreservesColdStartHeuristic(t *testing.T) {
@@ -260,8 +262,37 @@ func TestRequestContextReservesFollowTheInputEstimate(t *testing.T) {
 		{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}},` + document + `]}]}`))
 	// The tool input keeps a quarter at the text rate; the image and the
 	// document are wholly reserve.
-	want := len(input) - (len(input)+3)/4 + RequestContextImageTokenBudget + len(document)
+	want := len(input) - (len(input)+3)/4 + RequestContextImageTokenBudget + 750/llmprotocol.InputFileBytesPerToken
 	if estimate.ReserveTokens != want {
 		t.Fatalf("reserve = %d, want %d (estimate %+v)", estimate.ReserveTokens, want, estimate)
+	}
+}
+
+// An inline file counts as in llmprotocol.InputEstimate, in each API's form. One
+// the Router has no bytes of, or that is not base64, keeps its JSON as reserve.
+func TestRequestContextCountsAnInlineFileByItsPages(t *testing.T) {
+	pdf := base64.StdEncoding.EncodeToString([]byte("%PDF-1.4\n2 0 obj<</Type/Pages/Count 12>>endobj\n" + strings.Repeat("\x00", 750_000)))
+	pages := 12 * llmprotocol.InputFilePageTokens
+	linked := `{"type":"file","file":{"file_id":"file-1"}}`
+	plain := `{"type":"document","source":{"type":"text","media_type":"text/plain","data":"notes"}}`
+	for name, tc := range map[string]struct {
+		part          string
+		files, tokens int
+	}{
+		"messages":            {`{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + pdf + `"}}`, pages, pages},
+		"chat":                {`{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,` + pdf + `"}}`, pages, pages},
+		"responses":           {`{"type":"input_file","filename":"a.pdf","file_data":"` + pdf + `"}`, pages, pages},
+		"a file ID":           {linked, 0, len(linked)},
+		"a plain text source": {plain, 0, len(plain)},
+	} {
+		body := func(parts string) []byte {
+			return []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"read it"}` + parts + `]}]}`)
+		}
+		for api, estimate := range map[string]func([]byte) RequestContextEstimate{"chat": EstimateOpenAIRequestContext, "messages": EstimateAnthropicRequestContext} {
+			bare, with := estimate(body("")), estimate(body(","+tc.part))
+			if with.FileTokens != tc.files || with.TokenFloor-bare.TokenFloor != tc.tokens || with.ReserveTokens-bare.ReserveTokens != tc.tokens || !with.HasNonText {
+				t.Errorf("%s in a %s body: estimate = %+v, without it %+v, want %d more tokens", name, api, with, bare, tc.tokens)
+			}
+		}
 	}
 }

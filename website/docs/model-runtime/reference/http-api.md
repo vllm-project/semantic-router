@@ -190,6 +190,10 @@ Span offsets count Unicode code points, end exclusive.
 model declares them. With `return_meta`, `meta.representation` identifies the
 vector space, so you can keep vectors of different settings apart.
 
+Images are base64 PNG, JPEG or WebP data URLs; animated images are refused. A
+URL without `;base64` fails the request with 400; undecodable content gets
+`invalid_input` in its own `data` entry.
+
 ## Rerank
 
 Start a worker with the reranker under the name used by the request:
@@ -432,7 +436,7 @@ state once: its images, videos and text form one state block, and every
 question branches from it. Asking more questions about one state then costs
 only their own tokens, and `usage.input_tokens` counts the state once and each
 question's block. Its answers are those of each question asked alone, up to
-rounding. `vllm-sr/d3-turbo` is such a package.
+rounding. `vllm-sr/d3-turbo`, `d3-ultra` and `d3.1-nano` qualify.
 
 Two more `decision_config.json` fields change how a package reads a request,
 and its identity covers both. With `prompt_layout` `header-v1`, a text-only

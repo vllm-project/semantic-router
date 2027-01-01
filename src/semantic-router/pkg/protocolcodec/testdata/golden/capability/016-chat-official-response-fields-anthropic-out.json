@@ -214,13 +214,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -261,13 +255,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -441,13 +429,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "metadata",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -822,13 +804,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "provider",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -869,13 +845,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -916,13 +886,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -963,13 +927,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1010,13 +968,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "kv_transfer",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1098,13 +1050,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "stats",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1186,13 +1132,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "time_info",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1233,13 +1173,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "usage.cache_creation",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1321,13 +1255,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "x_groq",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     }
   ]

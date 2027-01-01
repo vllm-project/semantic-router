@@ -91,8 +91,9 @@ func testProtocolCodecAzureIngress(ctx context.Context, client *kubernetes.Clien
 			if err := assertResponsesBody(result.Body, `"protocol":"chat_completions"`); err != nil {
 				return fmt.Errorf("%s response: %w", check.name, err)
 			}
-			if warnings := result.Headers.Get(warningsHeader); !hasProtocolFieldDiagnostic(warnings, "dropped", "reasoning.summary") {
-				return fmt.Errorf("%s did not report the dropped reasoning summary: %q", check.name, warnings)
+			// A Chat backend shows its reasoning without being asked, so nothing is lost.
+			if warnings := result.Headers.Get(warningsHeader); hasProtocolFieldDiagnostic(warnings, "dropped", "reasoning.summary") {
+				return fmt.Errorf("%s reported a dropped reasoning summary: %q", check.name, warnings)
 			}
 		} else if err := assertChatCompletionBody(result.Body, `"protocol":"chat_completions"`); err != nil {
 			return fmt.Errorf("%s response: %w", check.name, err)
@@ -223,8 +224,9 @@ func testProtocolCodecAgentClientFields(ctx context.Context, client *kubernetes.
 			if err := assertResponsesBody(result.Body, `"protocol":"chat_completions"`); err != nil {
 				return fmt.Errorf("%s response: %w", check.name, err)
 			}
-			if warnings := result.Headers.Get(warningsHeader); !hasProtocolFieldDiagnostic(warnings, "dropped", "reasoning.summary") {
-				return fmt.Errorf("%s did not report the dropped reasoning summary: %q", check.name, warnings)
+			// A Chat backend shows its reasoning without being asked, so nothing is lost.
+			if warnings := result.Headers.Get(warningsHeader); hasProtocolFieldDiagnostic(warnings, "dropped", "reasoning.summary") {
+				return fmt.Errorf("%s reported a dropped reasoning summary: %q", check.name, warnings)
 			}
 		} else if err := assertChatCompletionBody(result.Body, `"protocol":"chat_completions"`); err != nil {
 			return fmt.Errorf("%s response: %w", check.name, err)

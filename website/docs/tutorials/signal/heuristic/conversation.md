@@ -221,7 +221,9 @@ count as it is:
 the current user turn, in order. A failed result adds one, two successes with
 no failure between them reset it to zero, a result that is neither changes
 nothing, and a user message that is not sent with tool results starts a new
-turn at zero. With `gte: 2`, two failures escalate,
+turn at zero. So does what the user wrote while Claude Code worked, or after
+interrupting a tool call, which it does send with tool results.
+With `gte: 2`, two failures escalate,
 the escalation holds through one success, and the request after the second
 success in a row matches the normal decision again. A failure between single
 successes keeps counting, so alternating results escalate once and stay there
@@ -309,8 +311,8 @@ task description, is no summary, and a bare `FAIL` line is not go's. The text
 is read whatever the tool, so a CI log an agent fetches counts when it ends
 with a runner's summary. The count runs over the test runs of the current user
 turn: a failing run adds one, a passing run resets it to zero, a result with
-no summary changes nothing, and a user message that is not sent with tool
-results starts a new turn at zero.
+no summary changes nothing, and a new user turn starts at zero, as it does for
+the count of failures.
 
 **Interrupts.** Claude Code writes `[Request interrupted by user]`, or
 `[Request interrupted by user for tool use]`, as user text when the user stops
@@ -322,7 +324,8 @@ tool loop no longer reads it.
 instruction with the ones right before it, ignoring case, spacing and
 punctuation, and counts those that say the same, up to 16.
 User text sent with tool results continues the turn and is no instruction,
-and neither is an interrupt marker. It holds through the instruction's tool
+unless the user wrote it while the agent worked or after interrupting a tool
+call, and neither is an interrupt marker. It holds through the instruction's tool
 loop. A reworded instruction is not a repeat; to read those, ask the decision
 model, as the `feedback` question in
 [`config/fragments/signal/systemone/feedback.yaml`](https://github.com/vllm-project/semantic-router/blob/main/config/fragments/signal/systemone/feedback.yaml)

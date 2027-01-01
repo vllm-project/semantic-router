@@ -43,7 +43,7 @@ func PlaceCacheBreakpoints(request Request, directive CacheDirective) (Request, 
 
 // markPrefixBreakpoint marks the last text of the system instructions, which
 // Messages sends after the tools, so the breakpoint covers both; without
-// instruction text it marks the last tool.
+// instruction text it marks the last tool that can carry one.
 func markPrefixBreakpoint(request *Request, directive CacheDirective) bool {
 	for index := len(request.Instructions) - 1; index >= 0; index-- {
 		contents := request.Instructions[index].Content
@@ -57,12 +57,24 @@ func markPrefixBreakpoint(request *Request, directive CacheDirective) bool {
 			return true
 		}
 	}
-	if len(request.Tools) == 0 {
-		return false
+	return MarkLastCacheableTool(request, directive)
+}
+
+// MarkLastCacheableTool puts a breakpoint on the last tool that has none and can
+// carry one, and reports whether there is such a tool. Messages refuses one on a
+// tool that waits to be named, and a tool that a message defines
+// (Request.ToolChanges) stands behind the prefix the tools begin:
+// https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool#prompt-caching
+func MarkLastCacheableTool(request *Request, directive CacheDirective) bool {
+	for index := len(request.Tools) - 1; index >= 0; index-- {
+		if tool := request.Tools[index]; tool.Cache != nil || tool.DeferLoading || request.ToolChanges.defines(tool.Name) {
+			continue
+		}
+		request.Tools = slices.Clone(request.Tools)
+		request.Tools[index].Cache = &CacheDirective{Type: directive.Type, TTL: directive.TTL}
+		return true
 	}
-	request.Tools = slices.Clone(request.Tools)
-	request.Tools[len(request.Tools)-1].Cache = &CacheDirective{Type: directive.Type, TTL: directive.TTL}
-	return true
+	return false
 }
 
 // blockPosition is a block of a message: its message and its place there.

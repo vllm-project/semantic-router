@@ -12,23 +12,12 @@ from ...plugins.base import EngineModel
 from . import extensions as ext
 from . import mobius_boxes as boxes
 from . import planning
-from .answers import tempered
+from .answers import Temperature, temperature_of, tempered
 from .planning import Readout
 
 # A core question's option probabilities; a text extension branch's, with its pointer's token probabilities; a box
 # or track branch's distribution per readout (a box's four edges in ``mobius_boxes.EDGES`` order).
 Read = list[float] | tuple[list[float], list[float] | None] | list[torch.Tensor] | None
-# Option-count buckets of a calibrated temperature, as the release's engines name them.
-BUCKETS = (("2", 2, 2), ("3-4", 3, 4), ("5-9", 5, 9), ("10+", 10, None))
-Temperature = float | dict[str, float]
-
-
-def _bucket(options: int) -> str:
-    """A question's option-count bucket; one option falls in the first (its probability is 1 at any temperature)."""
-    for name, low, high in BUCKETS:
-        if options >= low and (high is None or options <= high):
-            return name
-    return BUCKETS[0][0]
 
 
 def _check_readouts(
@@ -195,7 +184,4 @@ class MobiusRunner:
 
     def temperature(self, task_type: str, options: int) -> float:
         """The package's temperature for this question's type, or its option-count bucket's."""
-        value = self.temperatures[task_type]
-        if not isinstance(value, dict):
-            return value
-        return value.get(_bucket(options), value.get("default", 1.0))
+        return temperature_of(self.temperatures, task_type, options)

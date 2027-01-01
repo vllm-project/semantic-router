@@ -116,6 +116,7 @@ from the serving router generation. Exactly one of the `closed`, `open` and
 appears only after its first admission attempt, so a deployment that has never
 been tried has no series. After the cooldown elapses the circuit stays `open`
 until a request claims the probe, and `half_open` means that probe is in flight.
+A configuration reload keeps the circuit of a deployment that it leaves as it is.
 
 `sr_systemone_signal_breaker_skips_total{deployment}` counts fused exchanges
 denied at breaker admission during cooldown or while a probe is in flight. A
