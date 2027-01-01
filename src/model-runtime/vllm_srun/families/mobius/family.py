@@ -52,7 +52,6 @@ from ...errors import MediaError as RuntimeMediaError
 from ...plugins.base import (
     BackboneSpec,
     BranchAdapterSpec,
-    BranchBatch,
     DtypePolicy,
     EngineModel,
     Expired,
@@ -61,7 +60,6 @@ from ...plugins.base import (
     ModelInfo,
     ModelSpec,
     PackageRef,
-    SegmentBatch,
     SurfacePlan,
     SurfaceRequest,
     UnsupportedSurfaceError,
@@ -81,18 +79,13 @@ from . import extensions as ext
 from . import mobius_box_release as BX
 from . import mobius_boxes as boxes
 from . import mobius_media as media
-from .answers import (
-    CORE_TYPES,
-    Temperature,
-    answer,
-    read_temperatures,
-    temperature_of,
-    tempered,
-)
+from . import planning
+from .answers import CORE_TYPES, Temperature, answer, read_temperatures
 from .bases import BASES, Base, Encoder, Images, QuestionList
 from .prompt import Rows, describe, options, set_branches
 from .qwen_images import QwenImageProcessor, Zoom
 from .qwen_prompt import MARKS, QwenPromptEncoder
+from .runner import MobiusRunner, Read
 
 __all__ = ["MobiusFamily", "MobiusModel"]
 
@@ -719,52 +712,6 @@ class MobiusItem:
         return [*self.state.ids, *front, *self.block]
 
 
-@dataclass
-class Tree:
-    """The segments of a forward as they are added (``SegmentBatch``)."""
-
-    ids: list[list[int]] = field(default_factory=list)
-    parents: list[int | None] = field(default_factory=list)
-    reads: list[tuple[int, ...]] = field(default_factory=list)
-    adapters: list[tuple[str, int] | None] = field(default_factory=list)
-    media: list[ImageInputs | None] = field(default_factory=list)
-    keys: list[Hashable | None] = field(default_factory=list)
-
-    def add(
-        self,
-        ids: Sequence[int],
-        reads: Sequence[int],
-        adapter: tuple[str, int] | None,
-        parent: int | None = None,
-        media: ImageInputs | None = None,
-        key: Hashable | None = None,
-    ) -> int:
-        """One more segment; its number, for the segments that continue from it."""
-        self.ids.append(list(ids))
-        self.parents.append(parent)
-        self.reads.append(tuple(reads))
-        self.adapters.append(adapter)
-        self.media.append(media)
-        self.keys.append(key)
-        return len(self.ids) - 1
-
-    def batch(self) -> SegmentBatch:
-        shown = any(entry is not None for entry in self.media)
-        return SegmentBatch(
-            self.ids,
-            self.parents,
-            self.reads,
-            self.adapters,
-            self.media if shown else None,
-            self.keys,
-        )
-
-
-# A core question's option probabilities; a text extension branch's, with its pointer's token probabilities; a box
-# or track branch's distribution per readout (a box's four edges in ``mobius_boxes.EDGES`` order).
-Read = list[float] | tuple[list[float], list[float] | None] | list[torch.Tensor] | None
-
-
 class MobiusModel(DecisionModel[MobiusItem, Read]):
     # ``run`` encodes each state of a batch once, so the batcher packs whole requests into forwards (Decision
     # 3.0's state-once batching). Rows lie back to back, so a forward costs the sum of its rows. A request past
@@ -798,12 +745,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         zoom: Zoom | None = None,
     ) -> None:
         self.info = info
-        self.engine_model = engine_model
-        self.readout = readout
-        self.multiplier = multiplier
-        self.softcap = softcap
         self.encoder = encoder
-        self.temperatures = temperatures
         self.control_tokens = control_tokens
         self.extensions = dict(extensions or {})
         self.images = images
@@ -816,7 +758,57 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         self.zoom = zoom or Zoom()
         # Whether the packages say themselves where their rows stand (``d4-ext/2``, ``extension_layout.py``).
         self.segmented = any(e.package.design for e in self.extensions.values())
+        self.runner = MobiusRunner(
+            engine_model,
+            readout,
+            multiplier,
+            softcap,
+            temperatures,
+            {name: entry.heads for name, entry in self.extensions.items()},
+        )
         self.batch_invariant = False
+
+    # Existing local callers can inspect or replace these attributes. Keep a
+    # single binding so planning, execution and close always see the same engine.
+    @property
+    def engine_model(self) -> EngineModel:
+        return self.runner.engine_model
+
+    @engine_model.setter
+    def engine_model(self, value: EngineModel) -> None:
+        self.runner.engine_model = value
+
+    @property
+    def readout(self) -> torch.Tensor:
+        return self.runner.readout
+
+    @readout.setter
+    def readout(self, value: torch.Tensor) -> None:
+        self.runner.readout = value
+
+    @property
+    def multiplier(self) -> float:
+        return self.runner.multiplier
+
+    @multiplier.setter
+    def multiplier(self, value: float) -> None:
+        self.runner.multiplier = value
+
+    @property
+    def softcap(self) -> float | None:
+        return self.runner.softcap
+
+    @softcap.setter
+    def softcap(self, value: float | None) -> None:
+        self.runner.softcap = value
+
+    @property
+    def temperatures(self) -> dict[str, Temperature]:
+        return self.runner.temperatures
+
+    @temperatures.setter
+    def temperatures(self, value: dict[str, Temperature]) -> None:
+        self.runner.temperatures = value
 
     def forward_token_budget(self) -> int | None:
         return self.engine_model.max_forward_tokens()
@@ -1840,12 +1832,22 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                 body["thresholds"][qid] = threshold
         return body
 
-    def run(self, items: list[MobiusItem]) -> list[Read]:
-        out: list[Read] = [None] * len(items)
+    def forwards(
+        self, items: list[MobiusItem]
+    ) -> Iterator[planning.Branches | planning.Segments]:
         limit = min(self.forward_token_budget() or RUN_TOKENS, RUN_TOKENS)
         split = self.context_split(items, limit) or [(list(range(len(items))), 0)]
-        for indices, _ in split:
-            self._forward(items, indices, out)
+        return planning.forwards(
+            items,
+            split,
+            segmented=self.segmented,
+            supports_segments=self.engine_model.supports_segments,
+        )
+
+    def run(self, items: list[MobiusItem]) -> list[Read]:
+        out: list[Read] = [None] * len(items)
+        for step in self.forwards(items):
+            self.runner.run_into(step, out)
         return out
 
     def run_shared(self, items: list[MobiusItem], shared_prefix: int) -> list[Read]:
@@ -1858,273 +1860,26 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
     def context_split(
         self, items: list[MobiusItem], token_budget: int
     ) -> list[tuple[list[int], int]] | None:
-        """The items and tokens of each forward when ``items`` take more than ``token_budget`` tokens: in order, each
-        within the budget, a state counted in the forward that reads it first and kept for the others. A state
-        larger than the budget goes with its first block.
-
-        On a backbone with segments, whose first forward over a state is its
-        fastest, a state that fits a forward with all its blocks gets one.
-        """
         if not self.engine_model.keeps_contexts:
             return None
-        whole: Counter[Hashable] = Counter()
-        if self.engine_model.supports_segments:
-            whole.update(_tokens_by_state(items))
-        forwards: list[tuple[list[int], int]] = []
-        members: list[int] = []
-        seen: set[Hashable] = set()
-        fronts: set[tuple[Hashable, Preamble]] = set()
-        size = 0
-        for index, item in enumerate(items):
-            key, front = item.state.key, item.preamble
-            own = len(item.block) + (0 if key in seen else len(item.state.ids))
-            behind = 0 if front is None or (key, front) in fronts else len(front.ids)
-            tokens = own + behind
-            if key not in seen and whole[key] <= token_budget:
-                tokens = max(tokens, whole[key])
-            if members and size + tokens > token_budget:
-                forwards.append((members, size))
-                members, size = [], 0
-                fronts.clear()
-                behind = 0 if front is None else len(front.ids)
-            members.append(index)
-            seen.add(key)
-            if front is not None:
-                fronts.add((key, front))
-            size += own + behind
-        forwards.append((members, size))
-        return forwards if len(forwards) > 1 else None
+        return planning.context_split(
+            items, token_budget, supports_segments=self.engine_model.supports_segments
+        )
 
     def packing_key(self, item: MobiusItem) -> Hashable | None:
         """The state's key, which ``run`` groups on: over-budget rows pack together only when it encodes their
         state once."""
         return item.state.key
 
-    def _forward(
-        self, items: list[MobiusItem], indices: Sequence[int], out: list[Read]
-    ) -> None:
-        """One forward over the items at ``indices``, grouped by state; their reads go to ``out``."""
-        groups = self._groups(items, indices)
-        if self.segmented and any(items[i].extension is not None for i in indices):
-            self._segmented(items, groups, out)
-            return
-        picked = [index for members in groups.values() for index in members]
-        states = [items[members[0]].state for members in groups.values()]
-        batch = BranchBatch(
-            [list(state.ids) for state in states],
-            [items[index].block for index in picked],
-            [owner for owner, members in enumerate(groups.values()) for _ in members],
-        )
-        if any(state.media is not None for state in states):
-            batch.media = [state.media for state in states]
-        # A state whose blocks are not all here has others in another forward: the engine keeps it for them.
-        batch.keys = [
-            self._kept_key(state) if len(members) < state.blocks else None
-            for members, state in zip(groups.values(), states, strict=True)
-        ]
-        # Each block's readouts, its last token last: a box branch's four edges, any other block its last token.
-        readouts = [(*items[i].readouts, 0) for i in picked]
-        boxed = any(len(offsets) > 1 for offsets in readouts)
-        if boxed:
-            batch.readouts = readouts
-        reads: list[torch.Tensor | None] = [None] * len(states)
-        if any(items[i].adapter is not None for i in picked) or any(
-            state.reads or state.fork for state in states
-        ):
-            batch.adapters = [items[i].adapter for i in picked]
-            batch.forks = [state.fork for state in states]
-            batch.state_reads = [state.reads or None for state in states]
-            got = self.engine_model.branch_reads(batch)
-            hidden, reads = got.blocks, got.states
-        else:
-            hidden = self.engine_model.branch(batch)
-        edges = hidden
-        ends = list(itertools.accumulate(len(offsets) for offsets in readouts))
-        if boxed:
-            hidden = edges[torch.tensor([end - 1 for end in ends], device=edges.device)]
-        core = [k for k, i in enumerate(picked) if items[i].extension is None]
-        if core:
-            rows = hidden if len(core) == len(picked) else hidden[core]
-            for k, probabilities in zip(
-                core,
-                self.probabilities(rows, [items[picked[k]] for k in core]),
-                strict=True,
-            ):
-                out[picked[k]] = probabilities
-        for k, index in enumerate(picked):
-            item = items[index]
-            if item.extension is None:
-                continue
-            heads = self.extensions[item.extension].heads
-            if item.extension in ext.BOXES:
-                count = len(readouts[k])
-                rows = edges[ends[k] - count : ends[k]] if boxed else hidden[k : k + 1]
-                codes = [boxes.BINS] * count if item.readouts else [len(item.keys)]
-                out[index] = heads.distributions(rows, codes)
-                continue
-            tokens = None
-            found = reads[batch.owners[k]]
-            if item.pointer and found is not None and found.shape[0]:
-                tokens = heads.pointer(found, hidden[k])
-            out[index] = (heads.probabilities(hidden[k], len(item.keys)), tokens)
-
-    def _groups(
-        self, items: Sequence[MobiusItem], indices: Sequence[int]
-    ) -> dict[Hashable, list[int]]:
-        """The items at ``indices`` by the encoding of a state they share. A request whose blocks are not all here shares
-        its state with no other: the engine keeps it for the rest under a key of the request's own (``_kept_key``).
-        """
-        here = Counter(items[index].state.serial for index in indices)
-        groups: dict[Hashable, list[int]] = {}
-        for index in indices:
-            state = items[index].state
-            whole = here[state.serial] >= state.blocks
-            key = state.key if whole else self._kept_key(state)
-            groups.setdefault(key, []).append(index)
-        return groups
-
-    def _kept_key(self, state: MobiusState) -> Hashable:
-        """What the engine keeps a state under between the forwards of a request. Rows behind a kept state run as
-        segments on a backbone that has those, which rounds otherwise than the state's own forward: its key is the
-        request's alone there, so that asking twice gives the same bits."""
-        return state.serial if self.engine_model.supports_segments else state.key
-
-    def _segmented(
-        self,
-        items: list[MobiusItem],
-        groups: Mapping[Hashable, list[int]],
-        out: list[Read],
-    ) -> None:
-        """The core questions in a forward of their own, as if no extension question were there, then every
-        extension branch in segments behind the states that forward left with the engine, or behind states of
-        their own (``EngineModel.segments``)."""
-        core = [
-            i for members in groups.values() for i in members if not items[i].extension
-        ]
-        if core:
-            self._forward(items, core, out)
-        tree = Tree()
-        reads: list[tuple[int, int, int | None]] = []
-        for members in groups.values():
-            mine = [i for i in members if items[i].extension]
-            if not mine:
-                continue
-            state = items[mine[0]].state
-            root = tree.add(
-                state.ids,
-                state.reads,
-                state.fork,
-                media=state.media,
-                key=self._kept_key(state) if len(mine) < state.blocks else None,
-            )
-            fronts: dict[Preamble, int] = {}
-            for i in mine:
-                item = items[i]
-                parent, text = root, root if state.reads else None
-                front = item.preamble
-                if front is not None:
-                    if front not in fronts:
-                        fronts[front] = tree.add(
-                            front.ids,
-                            front.reads,
-                            None if front.adapter is None else (front.adapter, 0),
-                            root,
-                        )
-                    parent = fronts[front]
-                    text = parent if front.reads else text
-                last = len(item.block) - 1
-                own = tree.add(
-                    item.block,
-                    [last - offset for offset in (*item.readouts, 0)],
-                    None if item.adapter is None else (item.adapter, 0),
-                    parent,
-                )
-                reads.append((i, own, text))
-        found = self.engine_model.segments(tree.batch())
-        # A state whose blocks all ran here has none left to wait for.
-        states = [items[members[0]].state for members in groups.values()]
-        self.engine_model.release(
-            [
-                self._kept_key(state)
-                for state, members in zip(states, groups.values(), strict=True)
-                if len(members) >= state.blocks
-            ]
-        )
-        by_kind: dict[str, list[tuple[int, int, int | None]]] = {}
-        for entry in reads:
-            by_kind.setdefault(cast(str, items[entry[0]].extension), []).append(entry)
-        for kind, entries in by_kind.items():
-            self._read_branches(kind, items, entries, found, out)
-
-    def _read_branches(
-        self,
-        kind: str,
-        items: Sequence[MobiusItem],
-        entries: Sequence[tuple[int, int, int | None]],
-        found: Sequence[torch.Tensor],
-        out: list[Read],
-    ) -> None:
-        """What one type's branches answer, from the hidden states ``found`` of the segments: ``entries`` name an item,
-        its branch's segment and the one its pointer reads. The type's heads read them together.
-        """
-        heads = self.extensions[kind].heads
-        rows = [found[own] for _, own, _ in entries]
-        if kind in ext.BOXES:
-            codes = []
-            for (i, _, _), read in zip(entries, rows, strict=True):
-                item = items[i]
-                plain = [boxes.BINS] * len(read) if item.readouts else [len(item.keys)]
-                codes.append(list(item.codes or plain))
-            together = heads.read(torch.cat(rows), [n for own in codes for n in own])
-            start = 0
-            for (i, _, _), own in zip(entries, codes, strict=True):
-                out[i] = [together[start + k, :n] for k, n in enumerate(own)]
-                start += len(own)
-            return
-        lasts = torch.stack([read[-1] for read in rows])
-        counts = [len(items[i].keys) for i, _, _ in entries]
-        options = heads.read(lasts, counts).tolist()
-        tokens: dict[int, list[float]] = {}
-        by_text: dict[int, list[int]] = {}
-        for k, (i, _, text) in enumerate(entries):
-            if items[i].pointer and text is not None:
-                by_text.setdefault(text, []).append(k)
-        for text, members in by_text.items():
-            together = lasts if len(members) == len(entries) else lasts[members]
-            scores = heads.points(found[text], together)
-            tokens |= dict(zip(members, scores, strict=True))
-        for k, (i, _, _) in enumerate(entries):
-            out[i] = (options[k][: counts[k]], tokens.get(k))
-
     def probabilities(
         self, hidden: torch.Tensor, items: Sequence[MobiusItem]
     ) -> list[list[float]]:
-        """Each question's option probabilities from its last token's hidden state (the FP32 readout).
-
-        Questions with as many options take one softmax, and the host reads them all at once.
-        """
-        counts = [len(item.keys) for item in items]
-        with torch.inference_mode():
-            logits = torch.nn.functional.linear(hidden.float(), self.readout)
-            if self.multiplier != 1.0:
-                logits = logits * self.multiplier
-            if self.softcap:
-                logits = torch.tanh(logits / self.softcap) * self.softcap
-            by_count: dict[int, list[int]] = {}
-            for row, count in enumerate(counts):
-                by_count.setdefault(count, []).append(row)
-            for count, members in by_count.items():
-                at = torch.tensor(members, device=logits.device)
-                logits[at, :count] = torch.softmax(logits[at, :count], -1)
-            rows = logits.double().cpu().tolist()
-        return [
-            tempered(row[:count], self.temperature(item))
-            for row, count, item in zip(rows, counts, items, strict=True)
-        ]
+        return self.runner.probabilities(
+            hidden, [planning.readout(i, item) for i, item in enumerate(items)]
+        )
 
     def temperature(self, item: MobiusItem) -> float:
-        """The package's temperature for this question's type, or its option-count bucket's."""
-        return temperature_of(self.temperatures, item.task_type, len(item.keys))
+        return self.runner.temperature(item.task_type, len(item.keys))
 
     def answer(self, item: Any, logits: Read) -> dict[str, Any]:
         if logits is None or not isinstance(logits, list):
@@ -2189,21 +1944,6 @@ def _counted(items: Sequence[MobiusItem]) -> list[MobiusItem]:
         for key, state in states.items()
     }
     return [replace(item, state=states[item.state.key]) for item in items]
-
-
-def _tokens_by_state(items: Sequence[MobiusItem]) -> Counter[Hashable]:
-    """The tokens each state takes in a forward that holds all its blocks."""
-    tokens: Counter[Hashable] = Counter()
-    seen: set[tuple[Hashable, Preamble | None]] = set()
-    for item in items:
-        key, front = item.state.key, item.preamble
-        tokens[key] += len(item.block)
-        if (key, None) not in seen:
-            tokens[key] += len(item.state.ids)
-        if front is not None and (key, front) not in seen:
-            tokens[key] += len(front.ids)
-        seen |= {(key, None), (key, front)}
-    return tokens
 
 
 def _fits(rows: Rows) -> bool:
