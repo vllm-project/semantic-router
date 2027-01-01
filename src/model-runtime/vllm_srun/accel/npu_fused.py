@@ -5,9 +5,13 @@ device and not on another (``triton_gfx942`` is exact on ROCm, approximate on
 CUDA), so exactness is a per-op, per-device measurement. On the Ascend 950DT
 the fused rotate-half op reproduces the reference's compute-in-FP32-cast-back
 rounding at fp32 and bf16 (measured, ``docs/records/npu-fused-ascend950dt.md``),
-so it registers as an exact kernel there; other Ascend SoCs run the reference
-kernels until measured, and the fused attention, RMSNorm and SwiGLU ops
-measured inexact against their eager references and stay unregistered.
+so it registers as an exact kernel there. The fused RMSNorm op rounds its
+output once where the reference normalizes in FP32 and casts after, so its slot
+registers approximate only, on the SoCs measured for it, behind an explicit
+opt-in (the fla-npu chunk's precedent, ``accel/npu_fla.py``).
+
+Other Ascend SoCs run the reference kernels until measured, and a torch_npu
+without the op keeps the reference in every slot.
 """
 
 from __future__ import annotations
@@ -17,12 +21,13 @@ from typing import Any
 
 import torch
 
-from .kernels import rotary_half_ref, sdpa_ref
+from .kernels import rms_norm_ref, rotary_half_ref, sdpa_ref
 
 # The wrappers below, and the torch_npu op each one needs.
 WRAPPERS: dict[str, tuple[str, ...]] = {
     # wrapper name -> torch_npu ops it requires
     "rotary_half": ("npu_rotary_mul",),
+    "rms_norm": ("npu_rms_norm",),
 }
 
 # SoCs the exactness of these wrappers was measured on (the rocm.py precedent:
@@ -31,10 +36,24 @@ WRAPPERS: dict[str, tuple[str, ...]] = {
 # ``soc_name`` is the label/reference key, not a gate.
 MEASURED_EXACT = frozenset({"ascend950dt"})
 
+# The slots that measured approximate against their eager references, and the
+# SoCs they were measured on. They register only behind ``NPU_FUSED_APPROXIMATE``
+# on top of the family's ``DtypePolicy.approximate_kernels`` consent, because
+# they change answers (the engine-argument rule of the model runtime's
+# AGENTS.md).
+APPROXIMATE_SLOTS = frozenset({"rms_norm"})
+MEASURED_APPROXIMATE_SLOTS = frozenset({"ascend910_93"})
+_OPT_IN = "NPU_FUSED_APPROXIMATE"
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+# npu_rms_norm reads a row in aligned blocks; widths off the multiple fall back.
+RMS_NORM_ALIGN = 16
 # npu_rotary_mul's documented operating limits (its doc: B*N < 1000 rows*heads,
 # D < 896 and even); beyond them the wrapper falls back to the reference.
 MAX_ROTARY_ROWS_HEADS = 1000
 MAX_ROTARY_HEAD_DIM = 896
+
+_ONES: dict[tuple[str, torch.dtype, int], torch.Tensor] = {}
 
 
 # The fused attention candidate: measured inexact against the eager reference (a
@@ -165,16 +184,84 @@ def _torch_npu() -> Any:
     return sys.modules.get("torch_npu")
 
 
+def _wrappers() -> dict[str, Any]:
+    return {"rotary_half": rotary_half, "rms_norm": rms_norm}
+
+
 def available_wrappers() -> dict[str, Any]:
     """The wrappers whose torch_npu ops this install ships, by wrapper name."""
     module = _torch_npu()
     if module is None:
         return {}
+    wrappers = _wrappers()
     return {
-        name: rotary_half
+        name: wrappers[name]
         for name, ops in WRAPPERS.items()
         if all(hasattr(module, op) for op in ops)
     }
+
+
+def fused_approximate_opted_in() -> bool:
+    """Whether the measured-approximate fused slots are explicitly opted in (off by default)."""
+    return os.environ.get(_OPT_IN, "").strip().lower() in _TRUTHY
+
+
+def approximate(soc: str | None) -> dict[str, Any]:
+    """The fused wrappers to register approximate on ``soc``: measured there and opted in."""
+    if (
+        soc is None
+        or soc not in MEASURED_APPROXIMATE_SLOTS
+        or not fused_approximate_opted_in()
+    ):
+        return {}
+    return {
+        name: fn
+        for name, fn in available_wrappers().items()
+        if name in APPROXIMATE_SLOTS
+    }
+
+
+def _ones_gamma(x: torch.Tensor) -> torch.Tensor:
+    """A cached all-ones gamma of ``x``'s row width: the slot normalizes, the module scales."""
+    key = (str(x.device), x.dtype, x.shape[-1])
+    gamma = _ONES.get(key)
+    if gamma is None:
+        gamma = _ONES[key] = torch.ones(x.shape[-1], dtype=x.dtype, device=x.device)
+    return gamma
+
+
+def _usable(module: Any, x: torch.Tensor) -> bool:
+    """Whether the fused RMSNorm op can run on ``x`` here (device, dtype, row width)."""
+    return (
+        module is not None
+        and x.device.type == "npu"
+        and x.dtype in (torch.bfloat16, torch.float16)
+        and x.shape[-1] % RMS_NORM_ALIGN == 0
+    )
+
+
+def _fused_rms_norm(module: Any, x: torch.Tensor, eps: float) -> torch.Tensor:
+    """The op call alone: the normalized value in ``x``'s dtype (its second output is the rstd)."""
+    return module.npu_rms_norm(x, _ones_gamma(x), eps)[0]
+
+
+def rms_norm(x: torch.Tensor, eps: float) -> torch.Tensor:
+    """The fused RMSNorm op: ``x * rsqrt(mean(x ** 2) + eps)`` in ``x``'s dtype.
+
+    The slot's contract (``kernels.rms_norm_ref``) is the normalized value; the
+    modules multiply their weight afterwards, so the gamma passed is ones.
+    ``npu_rms_norm`` rounds once to ``x``'s dtype where the reference keeps FP32
+    until the module's cast, so the slot registers approximate, not exact.
+    Off the NPU, on other dtypes, or off the op's row alignment the reference runs.
+    A strided view (a slice of a packed projection, such as q's half of the
+    query/gate split) is made contiguous once, cheaper than the reference chain.
+    """
+    module = _torch_npu()
+    if not _usable(module, x):
+        return rms_norm_ref(x, eps)
+    if not x.is_contiguous():
+        x = x.contiguous()
+    return _fused_rms_norm(module, x, eps)
 
 
 def rotary_half(
