@@ -760,6 +760,7 @@ func (h *RSIHandler) writeIntentYAML(intent RSIIntentDTO) error {
 	}
 	if h.opts.RouterAPIURL != "" {
 		bindings["router_mgmt_url"] = h.opts.RouterAPIURL
+		bindings["actuator"] = "management"
 	}
 	if h.opts.RoutingURL != "" {
 		bindings["router_url"] = h.opts.RoutingURL
@@ -779,14 +780,10 @@ func (h *RSIHandler) writeIntentYAML(intent RSIIntentDTO) error {
 		}
 	}
 
+	// Turning the live canary off keeps the graduation requirements: an auto or
+	// canary intent still needs its shadow days and canary successes.
 	autonomyBlock := map[string]any{
 		"mode": intent.AutonomyMode,
-	}
-	if !intent.LiveCanary && (intent.AutonomyMode == "auto" || intent.AutonomyMode == "canary") {
-		autonomyBlock["graduation"] = map[string]any{
-			"require_shadow_days":      0,
-			"require_canary_successes": 0,
-		}
 	}
 
 	doc := map[string]any{

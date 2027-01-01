@@ -6,8 +6,8 @@ requires-python = ">=3.11"
 dependencies = [
     # Lower bounds are the ones in requirements.txt; upper bounds stop at the next major.
     "accelerate>=0.34.0,<2",
-    # Pinned: download_data.py uses the datasets 2.x audio API (trust_remote_code and Audio).
-    "datasets==2.21.0",
+    # download_data.py decodes audio with soundfile and librosa, so datasets needs no torchcodec.
+    "datasets>=5.0.1,<6",
     "librosa>=0.10.0,<1",
     "numpy>=1.26.0,<3",
     "pillow>=13.0.0,<14",

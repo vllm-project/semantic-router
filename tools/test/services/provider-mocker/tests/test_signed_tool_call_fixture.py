@@ -116,9 +116,15 @@ async def test_extra_content_must_come_back_with_the_call(streamed):
         assert EXTRA_CONTENT_ID in first.text
         assert EXTRA_CONTENT["google"]["thought_signature"] in first.text
 
-        history = follow_up(markers, EXTRA_CONTENT_ID)
-        assert (await send(history)).status_code == 400
-        history[1]["tool_calls"][0]["extra_content"] = EXTRA_CONTENT
-        kept = await send(history)
-        assert kept.status_code == 200
-        assert ANSWER in kept.text
+        # The id a Chat client holds, and one the Router gives a Messages client.
+        for call_id in (EXTRA_CONTENT_ID, "toolu_4f1c0d6a92be7385fe014c2d"):
+            history = follow_up(markers, call_id)
+            assert (await send(history)).status_code == 400
+            history[1]["tool_calls"][0]["extra_content"] = EXTRA_CONTENT
+            kept = await send(history)
+            assert kept.status_code == 200
+            assert ANSWER in kept.text
+            history[2]["tool_call_id"] = "call_of_nobody"
+            assert (await send(history)).status_code == 400
+            history[1]["tool_calls"][0]["id"] = history[2]["tool_call_id"] = None
+            assert (await send(history)).status_code == 400
