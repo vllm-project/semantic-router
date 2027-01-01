@@ -42,7 +42,7 @@ const (
 	chartEnvoyGateway       = "oci://docker.io/envoyproxy/gateway-helm"
 	chartAIGatewayCRD       = "oci://docker.io/envoyproxy/ai-gateway-crds-helm"
 	chartAIGateway          = "oci://docker.io/envoyproxy/ai-gateway-helm"
-	envoyGatewayValuesURL   = "https://raw.githubusercontent.com/envoyproxy/ai-gateway/v0.4.0/manifests/envoy-gateway-values.yaml"
+	envoyGatewayValuesURL   = "https://raw.githubusercontent.com/envoyproxy/ai-gateway/v1.0.0/manifests/envoy-gateway-values.yaml"
 
 	// File path constants
 	valuesFile         = "e2e/profiles/authz-rbac/values.yaml"
@@ -224,7 +224,7 @@ func (p *Profile) deployEnvoyGateway(ctx context.Context, deployer *helm.Deploye
 		ReleaseName: releaseEnvoyGateway,
 		Chart:       chartEnvoyGateway,
 		Namespace:   namespaceEnvoyGateway,
-		Version:     "v1.6.0",
+		Version:     "v1.8.6",
 		ValuesFiles: []string{envoyGatewayValuesURL},
 		Wait:        true,
 		Timeout:     timeoutHelmInstall,
@@ -242,7 +242,7 @@ func (p *Profile) deployEnvoyAIGateway(ctx context.Context, deployer *helm.Deplo
 		ReleaseName: releaseAIGatewayCRD,
 		Chart:       chartAIGatewayCRD,
 		Namespace:   namespaceAIGateway,
-		Version:     "v0.4.0",
+		Version:     "v1.0.0",
 		Wait:        true,
 		Timeout:     timeoutHelmInstall,
 	}
@@ -255,7 +255,7 @@ func (p *Profile) deployEnvoyAIGateway(ctx context.Context, deployer *helm.Deplo
 		ReleaseName: releaseAIGateway,
 		Chart:       chartAIGateway,
 		Namespace:   namespaceAIGateway,
-		Version:     "v0.4.0",
+		Version:     "v1.0.0",
 		Wait:        true,
 		Timeout:     timeoutHelmInstall,
 	}

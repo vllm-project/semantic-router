@@ -160,8 +160,8 @@ func (p *Profile) deployEnvoyGateway(ctx context.Context, deployer *helm.Deploye
 		ReleaseName: "eg",
 		Chart:       "oci://docker.io/envoyproxy/gateway-helm",
 		Namespace:   "envoy-gateway-system",
-		Version:     "v1.6.0",
-		ValuesFiles: []string{"https://raw.githubusercontent.com/envoyproxy/ai-gateway/v0.4.0/manifests/envoy-gateway-values.yaml"},
+		Version:     "v1.8.6",
+		ValuesFiles: []string{"https://raw.githubusercontent.com/envoyproxy/ai-gateway/v1.0.0/manifests/envoy-gateway-values.yaml"},
 		Wait:        true,
 		Timeout:     "10m",
 	}
@@ -179,7 +179,7 @@ func (p *Profile) deployEnvoyAIGateway(ctx context.Context, deployer *helm.Deplo
 		ReleaseName: "aieg-crd",
 		Chart:       "oci://docker.io/envoyproxy/ai-gateway-crds-helm",
 		Namespace:   "envoy-ai-gateway-system",
-		Version:     "v0.4.0",
+		Version:     "v1.0.0",
 		Wait:        true,
 		Timeout:     "10m",
 	}
@@ -192,7 +192,7 @@ func (p *Profile) deployEnvoyAIGateway(ctx context.Context, deployer *helm.Deplo
 		ReleaseName: "envoy-ai-gateway",
 		Chart:       "oci://docker.io/envoyproxy/ai-gateway-helm",
 		Namespace:   "envoy-ai-gateway-system",
-		Version:     "v0.4.0",
+		Version:     "v1.0.0",
 		Wait:        true,
 		Timeout:     "10m",
 	}
