@@ -1,4 +1,4 @@
-"""Helm render assertions for Router rollouts and rollout strategy."""
+"""Helm render assertions for Router rollouts, rollout strategy, and config upgrades."""
 
 from __future__ import annotations
 
@@ -355,6 +355,246 @@ class ModelClaimRolloutTest(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, FORBIDDEN),
             ):
                 render_spec(values, "--dry-run=server", "--kubeconfig", str(config))
+
+
+PRIMARY_DEPLOYMENT = {
+    "provider": "model_runtime",
+    "artifact": "vllm-sr/Decision-2.0-Kai-0.6B",
+    "device": "auto",
+}
+CANARY_DEPLOYMENT = {
+    "provider": "model_runtime",
+    "artifact": "vllm-sr/vela3-fast",
+    "device": "cpu",
+}
+LIVE_PRIMARY_DEPLOYMENT = {
+    "provider": "model_runtime",
+    "artifact": "vllm-sr/live-primary",
+    "device": "cpu",
+}
+
+
+def canonical_config(deployments: dict, decision_model: str = "primary") -> dict:
+    return {
+        "version": "v0.5",
+        "listeners": [{"name": "http-8899", "address": "0.0.0.0", "port": 8899}],
+        "providers": {
+            "defaults": {"model": "live-edited-model"},
+            "models": [],
+        },
+        "recipes": [{"name": "default"}],
+        "global": {
+            "model_catalog": {
+                "deployments": deployments,
+                "system": {"decision_model": {"deployment": decision_model}},
+            }
+        },
+    }
+
+
+def live_config_map(config: dict, decision_model: str = "primary") -> dict:
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": f"{RELEASE}-semantic-router-config",
+            "namespace": "default",
+            "annotations": {
+                "semantic-router.vllm.ai/chart-config-revision": "r1",
+                "semantic-router.vllm.ai/decision-model": decision_model,
+            },
+        },
+        "data": {
+            "config.yaml": yaml.safe_dump(config),
+            "tools_db.json": "[]\n",
+        },
+    }
+
+
+class DecisionModelUpgradeTest(unittest.TestCase):
+    def upgrade_config_map(self, values: dict, live_config: dict) -> dict:
+        with (
+            TemporaryDirectory() as directory,
+            lookup_kubeconfig(
+                Path(directory), config_map=live_config_map(live_config)
+            ) as kubeconfig,
+        ):
+            docs = render(
+                values,
+                "--is-upgrade",
+                "--dry-run=server",
+                "--kubeconfig",
+                str(kubeconfig),
+                templates=("configmap.yaml",),
+            )
+        return next(doc for doc in docs if doc["kind"] == "ConfigMap")
+
+    def test_changed_reference_carries_over_the_values_deployment(self) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        values = {
+            "configMap": {"applyValuesRevision": "r1"},
+            "decisionModel": {"deployment": "canary"},
+            "config": {
+                "global": {
+                    "model_catalog": {
+                        "deployments": {
+                            "primary": PRIMARY_DEPLOYMENT,
+                            "canary": CANARY_DEPLOYMENT,
+                        }
+                    }
+                }
+            },
+        }
+        config_map = self.upgrade_config_map(values, live)
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        catalog = rendered["global"]["model_catalog"]
+        self.assertEqual(catalog["system"]["decision_model"], {"deployment": "canary"})
+        self.assertEqual(
+            catalog["deployments"],
+            {
+                "primary": LIVE_PRIMARY_DEPLOYMENT,
+                "canary": CANARY_DEPLOYMENT,
+            },
+        )
+        self.assertEqual(
+            rendered["providers"]["defaults"]["model"], "live-edited-model"
+        )
+        annotations = config_map["metadata"]["annotations"]
+        self.assertEqual(
+            annotations["semantic-router.vllm.ai/decision-model"], "canary"
+        )
+        self.assertEqual(
+            annotations["semantic-router.vllm.ai/chart-config-revision"], "r1"
+        )
+
+    def test_changed_reference_carries_over_a_config_override_deployment(self) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        values = {
+            "configMap": {"applyValuesRevision": "r1"},
+            "decisionModel": {"deployment": "canary"},
+            "configOverride": canonical_config(
+                {"primary": PRIMARY_DEPLOYMENT, "canary": CANARY_DEPLOYMENT}
+            ),
+        }
+        config_map = self.upgrade_config_map(values, live)
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        catalog = rendered["global"]["model_catalog"]
+        self.assertEqual(catalog["system"]["decision_model"], {"deployment": "canary"})
+        self.assertEqual(
+            catalog["deployments"],
+            {
+                "primary": LIVE_PRIMARY_DEPLOYMENT,
+                "canary": CANARY_DEPLOYMENT,
+            },
+        )
+        self.assertEqual(
+            rendered["providers"]["defaults"]["model"], "live-edited-model"
+        )
+
+    def test_unchanged_reference_preserves_the_live_config(self) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        values = {
+            "configMap": {"applyValuesRevision": "r1"},
+            "decisionModel": {"deployment": "primary"},
+            "config": {
+                "global": {
+                    "model_catalog": {
+                        "deployments": {
+                            "primary": PRIMARY_DEPLOYMENT,
+                            "canary": CANARY_DEPLOYMENT,
+                        }
+                    }
+                }
+            },
+        }
+        config_map = self.upgrade_config_map(values, live)
+        self.assertEqual(config_map["data"]["config.yaml"], yaml.safe_dump(live))
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        self.assertEqual(
+            rendered["global"]["model_catalog"]["deployments"],
+            {"primary": LIVE_PRIMARY_DEPLOYMENT},
+        )
+
+    def test_missing_target_deployment_fails_the_render(self) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        for revision in ("r1", "r2"):
+            with self.subTest(revision=revision):
+                values = {
+                    "configMap": {"applyValuesRevision": revision},
+                    "decisionModel": {"deployment": "canary"},
+                    "config": {
+                        "global": {
+                            "model_catalog": {
+                                "deployments": {"primary": PRIMARY_DEPLOYMENT},
+                            }
+                        }
+                    },
+                }
+                with self.assertRaises(AssertionError) as failure:
+                    self.upgrade_config_map(values, live)
+                message = str(failure.exception)
+                self.assertIn("decisionModel.deployment", message)
+                self.assertIn("canary", message)
+                self.assertIn("config.global.model_catalog.deployments", message)
+
+    def test_revision_change_replaces_the_live_config_with_the_declared_catalog(
+        self,
+    ) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        values = {
+            "configMap": {"applyValuesRevision": "r2"},
+            "decisionModel": {"deployment": "canary"},
+            "config": {
+                "global": {
+                    "model_catalog": {
+                        "deployments": {
+                            "primary": PRIMARY_DEPLOYMENT,
+                            "canary": CANARY_DEPLOYMENT,
+                        }
+                    }
+                }
+            },
+        }
+        config_map = self.upgrade_config_map(values, live)
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        catalog = rendered["global"]["model_catalog"]
+        self.assertEqual(catalog["system"]["decision_model"], {"deployment": "canary"})
+        self.assertEqual(
+            catalog["deployments"],
+            {
+                "primary": PRIMARY_DEPLOYMENT,
+                "canary": CANARY_DEPLOYMENT,
+            },
+        )
+
+    def test_reference_resolves_from_the_live_catalog_when_values_omit_it(
+        self,
+    ) -> None:
+        live = canonical_config(
+            {"primary": LIVE_PRIMARY_DEPLOYMENT, "canary": CANARY_DEPLOYMENT}
+        )
+        values = {
+            "configMap": {"applyValuesRevision": "r1"},
+            "decisionModel": {"deployment": "canary"},
+            "config": {
+                "global": {
+                    "model_catalog": {
+                        "deployments": {"primary": PRIMARY_DEPLOYMENT},
+                    }
+                }
+            },
+        }
+        config_map = self.upgrade_config_map(values, live)
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        catalog = rendered["global"]["model_catalog"]
+        self.assertEqual(catalog["system"]["decision_model"], {"deployment": "canary"})
+        self.assertEqual(
+            catalog["deployments"],
+            {
+                "primary": LIVE_PRIMARY_DEPLOYMENT,
+                "canary": CANARY_DEPLOYMENT,
+            },
+        )
 
 
 class ConfigMapRolloutTest(unittest.TestCase):
