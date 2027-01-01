@@ -60,6 +60,11 @@ The oracle is an upper bound on every policy over the two models at every budget
   Within task compares failed and solved attempts of the same task only, so a
   score that only knows which tasks are hard gets 0.5 there.
 
+Cross-validation requires at least two folds (`--folds` defaults to 5) and at
+least two distinct tasks after filtering for the requested models and scores.
+When there are fewer tasks than folds, each task is held out in turn. Without
+`--scores` or `--boundary-scores`, a single task is enough.
+
 ## Terminal-Bench 2.0
 
 `prepare_terminal_bench.py` builds rows from the public leaderboard
