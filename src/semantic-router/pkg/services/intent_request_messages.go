@@ -412,6 +412,7 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 		},
 	}
 	previousWasToolResult := false
+	previousTurnRole := ""
 	toolFailures := intentToolFailures{calls: map[string]*llmprotocol.ToolCall{}}
 
 	for index, msg := range messages {
@@ -445,6 +446,12 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 				history.inputModality.TextContentCount++
 			}
 		}
+		if role == "assistant" {
+			observeIntentLastToolCalls(&history.conversationFacts, previousTurnRole != "assistant" || previousWasToolResult, msg.ToolCalls)
+		}
+		if role != "system" && role != "developer" {
+			previousTurnRole = role
+		}
 		previousWasToolResult = observeIntentConversationMessage(
 			&history.conversationFacts,
 			role,
@@ -468,6 +475,47 @@ func extractIntentConversationHistory(messages []IntentMessage, toolDefinitionCo
 	return history
 }
 
+// observeIntentLastToolCalls keeps the calls of the latest assistant turn, as
+// live routing does: consecutive assistant messages are one turn, and a turn
+// keeps each call's name and raw arguments.
+func observeIntentLastToolCalls(facts *classification.ConversationFacts, newTurn bool, toolCalls []json.RawMessage) {
+	if newTurn {
+		facts.LastAssistantToolNames, facts.LastAssistantToolArgs = nil, nil
+	}
+	for _, raw := range toolCalls {
+		if call := intentToolCall(raw); call != nil && call.Name != "" {
+			facts.LastAssistantToolNames = append(facts.LastAssistantToolNames, call.Name)
+			facts.LastAssistantToolArgs = append(facts.LastAssistantToolArgs, call.Arguments)
+		}
+	}
+}
+
+// intentToolCall reads a Chat Completions tool call, or nil when it is
+// malformed. A custom call, such as Codex's apply_patch, nests its name and
+// free-form input under "custom".
+func intentToolCall(raw json.RawMessage) *llmprotocol.ToolCall {
+	var wire struct {
+		ID       string `json:"id"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+		Custom *struct {
+			Name  string `json:"name"`
+			Input string `json:"input"`
+		} `json:"custom"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return nil
+	}
+	if wire.Custom != nil {
+		return &llmprotocol.ToolCall{
+			Kind: llmprotocol.ToolKindCustom, ID: wire.ID, Name: wire.Custom.Name, Arguments: wire.Custom.Input,
+		}
+	}
+	return &llmprotocol.ToolCall{ID: wire.ID, Name: wire.Function.Name, Arguments: wire.Function.Arguments}
+}
+
 // intentToolFailures counts failed tool results, and reads the turn's
 // outcome, as live routing does in a Chat Completions request: a user message
 // starts a new turn, and a tool message is read with the call it answers.
@@ -485,14 +533,8 @@ func (f *intentToolFailures) observe(role string, msg IntentMessage, text string
 	case "assistant":
 		f.outcomes.Assistant()
 		for _, raw := range msg.ToolCalls {
-			var call struct {
-				ID       string `json:"id"`
-				Function struct {
-					Name string `json:"name"`
-				} `json:"function"`
-			}
-			if json.Unmarshal(raw, &call) == nil {
-				f.calls[call.ID] = &llmprotocol.ToolCall{ID: call.ID, Name: call.Function.Name}
+			if call := intentToolCall(raw); call != nil {
+				f.calls[call.ID] = call
 			}
 		}
 	case "tool":

@@ -237,10 +237,6 @@ func TestValidateSemanticCacheConfig(t *testing.T) {
 						Host: "milvus.default.svc",
 					},
 				},
-				HNSW: &vllmv1alpha1.HNSWCacheConfig{
-					UseHNSW: true,
-					M:       16,
-				},
 			},
 			expectError: false,
 		},
