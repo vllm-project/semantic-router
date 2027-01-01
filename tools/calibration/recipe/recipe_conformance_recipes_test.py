@@ -115,6 +115,22 @@ class RoutingRecipeConformanceTest(unittest.TestCase):
             [("recipes", self.recipes_root, "recipes")],
         )
 
+    def test_no_live_job_holds_more_than_forty_minutes_of_probes(self):
+        # A probe takes 3 to 3.4 minutes per unit of cost on the slowest hosted runners,
+        # and a job 7 to 11 more. evaluation.shards splits a recipe that needs longer.
+        for recipe in conformance.discover_inventory(self.recipes_root):
+            _, probes = conformance.load_probe_manifest(
+                self.recipes_root / recipe.name / "probes.yaml"
+            )
+            costs = {
+                probe.probe_id: sources.probe_cost(conformance.probe_text_bytes(probe))
+                for probe in probes
+            }
+            shards = max(1, len(recipe.probe_shard_sizes))
+            for shard in conformance.shard_probes(probes, shards):
+                with self.subTest(recipe=recipe.name, shard=shard):
+                    self.assertLessEqual(sum(costs[probe] for probe in shard), 9)
+
     def test_cpu_plan_runs_each_eligible_recipe_by_source(self):
         with tempfile.TemporaryDirectory() as directory:
             args = argparse.Namespace(
