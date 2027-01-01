@@ -110,8 +110,8 @@ def create_app(runtime: Runtime, systemone_schema: str | None = None) -> Starlet
                 if decisions:
                     try:
                         read = schemas.read(schema, endpoint, body, request.headers)
-                    except schemas.ReadError as exc:
-                        raise RuntimeServiceError("invalid_request", str(exc)) from exc
+                    except (schemas.ReadError, RequestError) as exc:
+                        raise RuntimeServiceError.invalid(exc) from exc
                     body = read.body
                 timing.parse = time.perf_counter() - started
                 outcome = await until_disconnect(
