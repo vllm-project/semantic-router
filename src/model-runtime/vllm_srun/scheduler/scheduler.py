@@ -133,6 +133,8 @@ class _Pending:
     lanes: dict[str, int] = field(default_factory=dict)
     results: list[Any] = field(default_factory=list)
     remaining: int = 0
+    # Items whose forward started, finished or not: they left the queue.
+    launched: int = 0
     finish: float = 0.0
     started: bool = False
     timing: RunTiming | None = None
@@ -727,7 +729,8 @@ class Scheduler:
         items = batch.items()
         tokens = sum(cost(item) for item in items)
         started = time.monotonic()
-        for pending in members:
+        for pending, (_, indices) in zip(members, batch.parts, strict=True):
+            pending.launched += len(indices)
             if not pending.started:
                 pending.started = True
                 self.observe("queue", {"seconds": started - pending.job.enqueued})
@@ -814,7 +817,9 @@ class Scheduler:
 
     def _expire(self, pending: _Pending) -> None:
         _resolve(pending.future, DEADLINE)
-        self.observe("deadline", {"questions": len(pending.job.items)})
+        self.observe(
+            "deadline", {"questions": len(pending.job.items) - pending.launched}
+        )
 
     def _abandon(self) -> None:
         """Answer every queued or planned job once the scheduler stops."""

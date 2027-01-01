@@ -31,6 +31,7 @@ from vllm_srun.scheduler.scheduler import (
     Scheduler,
     SchedulerLimits,
 )
+from vllm_srun.supervision.metrics import RuntimeMetrics
 from vllm_srun.timing import RunTiming
 
 ALONE = EngineArgs(max_num_seqs=1)
@@ -1332,6 +1333,111 @@ def test_a_job_whose_deadline_passes_during_its_last_forward_is_answered_deadlin
         scheduler.stop()
 
 
+def dropped_questions(metrics):
+    return metrics.registry.get_sample_value(
+        "vllm_srun_deadline_dropped_questions_total"
+    )
+
+
+@pytest.mark.parametrize(
+    ("names", "calls", "dropped"),
+    [
+        (["only"], [["only"]], 0),
+        (["first", "second"], [["first"]], 1),
+        (["first", "second", "third"], [["first"]], 2),
+    ],
+)
+def test_questions_whose_forward_finished_late_are_not_queue_drops(
+    names, calls, dropped
+):
+    gate = threading.Event()
+    model = GatedModel(budget=64, gates={names[0]: gate})
+    metrics = RuntimeMetrics()
+    scheduler = started(model)
+    scheduler.observe = metrics.observe
+    try:
+        deadline = time.monotonic() + 0.2
+        future = scheduler.submit([item(name, 64) for name in names], deadline=deadline)
+        assert model.entered.wait(5)
+        leave("past its deadline", future, deadline)
+        gate.set()
+        assert future.result(timeout=5) is DEADLINE
+        # The worker counts after it answers.
+        assert scheduler.stop()
+        assert model.calls == calls
+        assert dropped_questions(metrics) == dropped
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+def test_a_late_forward_shared_with_another_job_counts_only_the_late_jobs_rows():
+    gate = threading.Event()
+    model = GatedModel(gates={"late0": gate})
+    metrics = RuntimeMetrics()
+    scheduler = Scheduler(
+        model,
+        batcher(model, EngineArgs(max_num_batched_tokens=24)),
+        observe=metrics.observe,
+    )
+    scheduler.start()
+    try:
+        deadline = time.monotonic() + 0.2
+        late, other = scheduler.submit_group(
+            [
+                [item("late0", 8), item("late1", 8), item("late2", 24)],
+                [item("other", 8)],
+            ],
+            deadlines=[deadline, None],
+        )
+        assert model.entered.wait(5)
+        leave("past its deadline", late, deadline)
+        gate.set()
+        assert late.result(timeout=5) is DEADLINE
+        assert other.result(timeout=5) == [[0.0, 8.0]]
+        assert scheduler.stop()
+        assert [sorted(call) for call in model.calls] == [["late0", "late1", "other"]]
+        assert dropped_questions(metrics) == 1
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+@pytest.mark.parametrize("names", [["a"], ["a", "b"]])
+@pytest.mark.parametrize("planned", [False, True])
+def test_questions_that_expire_before_their_first_forward_are_queue_drops(
+    names, planned
+):
+    """Whether the deadline passes before the job is planned or while its batches wait."""
+    gate = threading.Event()
+    model = GatedModel(budget=64, gates={"blocker": gate})
+    metrics = RuntimeMetrics()
+    scheduler = started(model)
+    scheduler.observe = metrics.observe
+    try:
+        deadline = time.monotonic() + 0.2
+        items = [item(name, 64) for name in names]
+        if planned:
+            # One group is planned at once; the blocker's batch runs first.
+            _, late = scheduler.submit_group(
+                [[item("blocker", 8)], items], deadlines=[None, deadline]
+            )
+            assert model.entered.wait(5)
+        else:
+            scheduler.submit([item("blocker", 8)], deadline=None)
+            assert model.entered.wait(5)
+            late = scheduler.submit(items, deadline=deadline)
+        leave("past its deadline", late, deadline)
+        gate.set()
+        assert late.result(timeout=5) is DEADLINE
+        assert scheduler.stop()
+        assert model.calls == [["blocker"]]
+        assert dropped_questions(metrics) == len(names)
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
 class Layer(torch.nn.Module):
     """A layer of ``LayeredModel``: records that it ran; the first waits for the model's gate."""
 
@@ -1377,9 +1483,13 @@ def leave(leaves, future, deadline):
 def test_a_forward_no_job_wants_stops_at_its_next_layer(leaves):
     model = LayeredModel()
     events = []
-    scheduler = Scheduler(
-        model, batcher(model), observe=lambda event, values: events.append(event)
-    )
+    metrics = RuntimeMetrics()
+
+    def observe(event, values):
+        events.append(event)
+        metrics.observe(event, values)
+
+    scheduler = Scheduler(model, batcher(model), observe=observe)
     scheduler.start()
     try:
         deadline = time.monotonic() + 0.2
@@ -1397,6 +1507,8 @@ def test_a_forward_no_job_wants_stops_at_its_next_layer(leaves):
         assert scheduler.failure is None and scheduler._token_cost == {}
         assert "forward" not in events
         assert events.count("deadline") == (leaves != "cancelled")
+        # Its question had left the queue.
+        assert dropped_questions(metrics) == 0
         after = scheduler.submit([item("after", 8)], deadline=None)
         assert after.result(timeout=5) == [[0.0, 8.0]]
         assert model.layers_run == [0, 0, 1, 2, 3] and model.calls == [["after"]]
