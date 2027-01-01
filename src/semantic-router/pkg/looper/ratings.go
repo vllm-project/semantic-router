@@ -134,7 +134,6 @@ func (l *RatingsLooper) Execute(ctx context.Context, req *Request) (*Response, e
 					Mode:         responseMode(req.IsStreaming),
 				},
 			)
-
 			if err != nil {
 				recordRatingsFailure(req.DecisionName, modelName, idx, err, &mu, errors)
 				return
