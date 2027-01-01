@@ -4,6 +4,7 @@ The estimator only predicts. It does not select models, admit requests, or
 collect harness traces. Callers supply normalized request and label records.
 """
 
+from cli.estimate.behavior import ForecastEstimator
 from cli.estimate.catalog import catalog, spec_by_name
 from cli.estimate.export import export_observe
 from cli.estimate.labels import (
@@ -12,11 +13,11 @@ from cli.estimate.labels import (
     tool_features_from_replay_record,
 )
 from cli.estimate.predictor import ObserveEstimator
-from cli.estimate.remaining import RemainingEstimator, remaining_labels_from_replay
+from cli.estimate.remaining import remaining_labels_from_replay
 
 __all__ = [
+    "ForecastEstimator",
     "ObserveEstimator",
-    "RemainingEstimator",
     "catalog",
     "export_observe",
     "labels_from_plugin_batch",

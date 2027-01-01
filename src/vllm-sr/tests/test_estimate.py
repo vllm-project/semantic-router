@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from cli.estimate.behavior import ForecastEstimator, score_exported_head
 from cli.estimate.catalog import catalog, spec_by_name
 from cli.estimate.export import export_observe
 from cli.estimate.labels import (
@@ -18,7 +19,6 @@ from cli.estimate.labels import (
 )
 from cli.estimate.predictor import ObserveEstimator
 from cli.estimate.remaining import (
-    RemainingEstimator,
     remaining_labels_from_replay,
     remaining_steps_from_history,
 )
@@ -393,29 +393,38 @@ def test_remaining_labels_keep_turns_steps_and_subagents_separate():
 
 
 def test_remaining_estimator_stays_observe_and_derives_tokens():
-    labels = remaining_labels_from_replay(
-        [
-            {
-                "id": "a1",
-                "session_id": "sess",
-                "category": "coding",
-                "turn_index": 0,
-                "completion_tokens": 10,
-            },
-            {
-                "id": "a2",
-                "session_id": "sess",
-                "category": "coding",
-                "turn_index": 1,
-                "completion_tokens": 4,
-            },
-        ]
-    )
+    replay = [
+        {
+            "id": "a1",
+            "session_id": "sess",
+            "category": "coding",
+            "turn_index": 0,
+            "completion_tokens": 10,
+        },
+        {
+            "id": "a2",
+            "session_id": "sess",
+            "category": "coding",
+            "turn_index": 1,
+            "completion_tokens": 4,
+        },
+    ]
+    labels = remaining_labels_from_replay(replay)
+    llm = [
+        {
+            **row,
+            "record_id": row["id"],
+            "prompt_tokens": 20,
+            "harness": "codex",
+            "model": "backend-a",
+        }
+        for row in replay
+    ]
     estimate = (
-        RemainingEstimator()
-        .fit(labels)
+        ForecastEstimator()
+        .fit(llm, remaining_rows=labels)
         .predict(
-            labels[0],
+            {**llm[0], **labels[0]},
             instruction_request_counts=[2, 2],
             next_output_tokens=100,
         )
@@ -423,6 +432,44 @@ def test_remaining_estimator_stays_observe_and_derives_tokens():
     assert estimate["mode"] == "observe"
     assert estimate["remaining_steps"] == remaining_steps_from_history([2, 2])
     assert estimate["remaining_tokens"] == estimate["remaining_steps"] * 100
+
+
+def test_forecast_estimator_exports_gbm_heads_that_match_python_scores():
+    rows = []
+    remaining = []
+    for index in range(40):
+        rows.append(
+            {
+                "record_id": f"r{index}",
+                "session_id": f"s{index}",
+                "harness": "codex" if index % 2 == 0 else "claude",
+                "model": "m",
+                "request_class": "agent",
+                "completion_tokens": 40 + index,
+                "prompt_tokens": 100 + index,
+                "duration_ms": 200 + index,
+                "turn_index": index % 3,
+                "had_tool_call": index % 2 == 0,
+                "in_tool_loop": index % 2 == 0,
+            }
+        )
+        remaining.append(
+            {
+                "record_id": f"r{index}",
+                "remaining_steps": 1 + (index % 5),
+                "remaining_turns": index % 4,
+                "category": "coding",
+            }
+        )
+    estimator = ForecastEstimator().fit(rows, remaining_rows=remaining)
+    model = estimator.export_model()
+    assert "next_output_tokens" in model["heads"]
+    features = __import__(
+        "cli.estimate.features", fromlist=["feature_row"]
+    ).feature_row(rows[0], estimator.maps)
+    exported = score_exported_head(model["heads"]["next_output_tokens"], features)
+    predicted = estimator.predict(rows[0])["output_length"]
+    assert abs(exported - predicted) < 1.0
 
 
 def test_estimate_catalog_command_prints_the_four_questions():

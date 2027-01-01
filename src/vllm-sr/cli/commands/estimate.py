@@ -7,6 +7,7 @@ from pathlib import Path
 
 import click
 
+from cli.estimate.behavior import ForecastEstimator
 from cli.estimate.catalog import catalog
 from cli.estimate.eval_open import (
     evaluate_open_data,
@@ -14,7 +15,7 @@ from cli.estimate.eval_open import (
     load_jsonl_raw,
 )
 from cli.estimate.labels import acquire_labels
-from cli.estimate.remaining import RemainingEstimator, remaining_labels_from_replay
+from cli.estimate.remaining import remaining_labels_from_replay
 
 
 def _load_json(path: Path):
@@ -97,11 +98,23 @@ def labels(replay: Path | None, plugin_events: Path | None, as_json: bool) -> No
 @click.option("--json", "as_json", is_flag=True, help="Print remaining labels as JSON.")
 def remaining(replay: Path, as_json: bool) -> None:
     """Label remaining turns, steps, and tokens. Results stay in observe mode."""
-    labels = remaining_labels_from_replay(_load_json(replay))
-    estimator = RemainingEstimator().fit(labels) if labels else None
+    replay_rows = _load_json(replay)
+    labels = remaining_labels_from_replay(replay_rows)
+    acquired = acquire_labels(replay_rows, [])
+    estimator = None
+    if acquired["llm"] or labels:
+        estimator = ForecastEstimator().fit(acquired["llm"], remaining_rows=labels)
+    llm_by_id = {
+        str(row.get("record_id")): row
+        for row in acquired["llm"]
+        if row.get("record_id") is not None
+    }
     predictions = []
     if estimator is not None:
-        predictions = [estimator.predict(row) for row in labels]
+        for row in labels:
+            joined = dict(llm_by_id.get(str(row.get("record_id")), {}))
+            joined.update(row)
+            predictions.append(estimator.predict(joined))
     payload = {
         "mode": "observe",
         "remaining_labels": len(labels),
@@ -112,6 +125,29 @@ def remaining(replay: Path, as_json: bool) -> None:
         click.echo(json.dumps(payload, ensure_ascii=False))
         return
     click.echo(f"remaining={len(labels)} mode=observe")
+
+
+@estimate.command("fit")
+@click.option(
+    "--replay",
+    type=click.Path(path_type=Path, exists=True),
+    required=True,
+    help="Replay records JSON or JSONL.",
+)
+@click.option(
+    "--out",
+    type=click.Path(path_type=Path),
+    required=True,
+    help="Write the exported HistGBM forecast model here.",
+)
+def fit(replay: Path, out: Path) -> None:
+    """Fit the unified behavior model and export it for live Forecast."""
+    replay_rows = _load_json(replay)
+    acquired = acquire_labels(replay_rows, [])
+    remaining = remaining_labels_from_replay(replay_rows)
+    estimator = ForecastEstimator().fit(acquired["llm"], remaining_rows=remaining)
+    estimator.save_model(out)
+    click.echo(f"wrote {out} heads={sorted(estimator.export_model()['heads'])}")
 
 
 @estimate.command("eval")

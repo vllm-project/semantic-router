@@ -1,13 +1,13 @@
-"""Observe-only remaining-trajectory labels and estimators.
+"""Remaining-trajectory labels and the cold-start step fallback.
 
-Remaining turns and remaining steps stay separate. Main-agent and subagent
-sessions stay separate. Results are recorded and never written as live routing
-inputs.
+The live remaining-turn and remaining-step predictions come from
+ForecastEstimator. This module only labels Replay and keeps the session-history
+fallback used before a GBM head has enough rows.
 """
 
 from __future__ import annotations
 
-from statistics import mean, median
+from statistics import median
 
 DEFAULT_REMAINING_TURNS = 3.0
 DEFAULT_REMAINING_STEPS = 5.0
@@ -157,72 +157,3 @@ def remaining_steps_from_history(
     return (default_remain * weight + median(survivors) * len(survivors)) / (
         weight + len(survivors)
     )
-
-
-class RemainingEstimator:
-    """Fit remaining-turn and remaining-step priors. Mode stays observe."""
-
-    def __init__(self) -> None:
-        self.fitted = False
-        self.turn_table: dict[str, float] = {}
-        self.turn_default = DEFAULT_REMAINING_TURNS
-        self.step_table: dict[str, float] = {}
-        self.step_default = DEFAULT_REMAINING_STEPS
-
-    def fit(self, labels: list[dict]) -> RemainingEstimator:
-        turns: dict[str, list[float]] = {}
-        steps: dict[str, list[float]] = {}
-        all_turns = []
-        all_steps = []
-        for row in labels:
-            category = _text(row.get("category")) or "*"
-            if row.get("remaining_turns") is not None:
-                value = float(row["remaining_turns"])
-                turns.setdefault(category, []).append(value)
-                all_turns.append(value)
-            if row.get("remaining_steps") is not None:
-                value = float(row["remaining_steps"])
-                steps.setdefault(category, []).append(value)
-                all_steps.append(value)
-        self.turn_table = {key: mean(values) for key, values in turns.items() if values}
-        self.step_table = {key: mean(values) for key, values in steps.items() if values}
-        if all_turns:
-            self.turn_default = mean(all_turns)
-        if all_steps:
-            self.step_default = mean(all_steps)
-        self.fitted = True
-        return self
-
-    def predict(
-        self,
-        row: dict,
-        instruction_request_counts: list[float] | None = None,
-        next_output_tokens: float | None = None,
-    ) -> dict:
-        if not self.fitted:
-            raise RuntimeError("RemainingEstimator is not fitted")
-        category = _text(row.get("category")) or "*"
-        turn_source = "category_prior" if category in self.turn_table else "default"
-        remaining_turns = self.turn_table.get(category, self.turn_default)
-        if instruction_request_counts:
-            remaining_steps = remaining_steps_from_history(instruction_request_counts)
-            step_source = "session_history"
-        elif category in self.step_table:
-            remaining_steps = self.step_table[category]
-            step_source = "category_prior"
-        else:
-            remaining_steps = self.step_default
-            step_source = "default"
-        remaining_tokens = None
-        if next_output_tokens is not None:
-            remaining_tokens = remaining_steps * float(next_output_tokens)
-        return {
-            "mode": "observe",
-            "source": "vllm-sr",
-            "remaining_turns": remaining_turns,
-            "remaining_turns_source": turn_source,
-            "remaining_steps": remaining_steps,
-            "remaining_steps_source": step_source,
-            "remaining_tokens": remaining_tokens,
-            "remaining_tokens_source": None if remaining_tokens is None else "derived",
-        }

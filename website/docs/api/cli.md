@@ -85,6 +85,7 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr estimate catalog`](#vllm-sr-estimate-catalog) | Show what is predicted, the algorithm, whether routing uses it, and how. |
 | [`vllm-sr estimate eval`](#vllm-sr-estimate-eval) | Evaluate observe estimates on the two open agent traces. |
 | [`vllm-sr estimate eval-plugin`](#vllm-sr-estimate-eval-plugin) | Check the estimator on plugin-backed Codex or Claude Code traces. |
+| [`vllm-sr estimate fit`](#vllm-sr-estimate-fit) | Fit the unified behavior model and export it for live Forecast. |
 | [`vllm-sr estimate labels`](#vllm-sr-estimate-labels) | Collect LLM labels from replay and tool labels from harness plugins. |
 | [`vllm-sr estimate remaining`](#vllm-sr-estimate-remaining) | Label remaining turns, steps, and tokens. Results stay in observe mode. |
 | [`vllm-sr instance`](#vllm-sr-instance) | Inspect the serving state of an existing local instance. |
@@ -1333,6 +1334,20 @@ Check the estimator on plugin-backed Codex or Claude Code traces.
 | `--tools PATH` | May be repeated. |
 | `--plugin-events PATH` | — |
 | `--out PATH` | Write the report JSON here. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate fit` {#vllm-sr-estimate-fit}
+
+```text
+Usage: vllm-sr estimate fit [OPTIONS]
+```
+
+Fit the unified behavior model and export it for live Forecast.
+
+| Parameter | Description |
+| --- | --- |
+| `--replay PATH` | Replay records JSON or JSONL.  [required] |
+| `--out PATH` | Write the exported HistGBM forecast model here.  [required] |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr estimate labels` {#vllm-sr-estimate-labels}

@@ -21,9 +21,10 @@ CATALOG = [
         "predicts": "Output tokens of the current model call.",
         "algorithm": (
             "Use the decision-model output_length bands when candidate estimates "
-            "are present. Otherwise use the session median of output tokens per "
-            "request. Otherwise use the configured expected_output_tokens cost "
-            "forecast. The CLI HistGBM estimator stays observe-only."
+            "are present. Otherwise use the unified HistGBM behavior model when "
+            "it is loaded. Cold start falls back to the session median of output "
+            "tokens per request, then the configured expected_output_tokens cost "
+            "forecast."
         ),
         "apply": "when_configured_or_estimates_apply",
         "use": (
@@ -40,8 +41,8 @@ CATALOG = [
             "one is already known."
         ),
         "algorithm": (
-            "CLI ObserveEstimator: harness/model medians, or HistGradientBoosting "
-            "when at least 30 labeled rows exist."
+            "Unified HistGBM behavior model on request-visible features, or "
+            "harness/model medians when fewer than 30 labeled rows exist."
         ),
         "apply": "never",
         "use": "Record in Replay and CLI eval. Live routing does not wait on this estimate.",
@@ -55,9 +56,9 @@ CATALOG = [
             "most likely."
         ),
         "algorithm": (
-            "Observe-only. p_tool is 1 when a tool row or had_tool_call is already "
-            "known, else 0. A known tool row may time that tool. This is not a "
-            "predicted probability."
+            "If a tool call is already known, p_tool is 1. Otherwise the unified "
+            "HistGBM classifier predicts the probability when at least 30 labeled "
+            "rows exist. Live routing does not switch models from this quantity."
         ),
         "apply": "never",
         "use": "Record for later evaluation. Do not switch models from this quantity.",
@@ -71,11 +72,8 @@ CATALOG = [
             "its tool loop."
         ),
         "algorithm": (
-            "Among the session's last eight completed instructions that already "
-            "reached the requests spent in this instruction, take the median "
-            "remaining requests and shrink toward the default remaining, default "
-            "5 with weight 4. If every observed instruction ended by now, "
-            "remaining is 1."
+            "Unified HistGBM behavior model when at least 30 remaining-step labels "
+            "exist. Cold start uses the session-history remaining-step fallback."
         ),
         "apply": "when_session_policy_apply",
         "use": (
@@ -90,13 +88,9 @@ CATALOG = [
         "horizon": "task",
         "predicts": "How many user turns remain in the current task.",
         "algorithm": (
-            "Replay prior groups by session and agent scope and counts user turns "
-            "rather than tool-loop requests. It stores the expected total user "
-            "turns and, for each turn index, the mean remaining turns among "
-            "sessions that reached that turn. Live remaining uses the "
-            "turn-conditioned prior when it has enough samples; otherwise it "
-            "subtracts the current user-turn number from the expected total. If "
-            "no accepted prior exists, use default_remaining_turns (3)."
+            "Unified HistGBM behavior model when at least 30 remaining-turn labels "
+            "exist. Cold start uses the turn-conditioned Replay prior, then "
+            "default_remaining_turns (3)."
         ),
         "apply": "always_for_cache_economics",
         "use": (

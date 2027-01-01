@@ -1,8 +1,14 @@
 package extproc
 
 import (
+	"os"
+	"strings"
+	"sync"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
@@ -12,6 +18,26 @@ func (r *OpenAIRouter) refreshForecast(ctx *RequestContext, selectedModel string
 		return
 	}
 	ctx.Forecast = forecast.Predict(r.forecastEvidence(ctx, selectedModel))
+}
+
+var (
+	forecastModelMu   sync.Mutex
+	forecastModel     *forecast.Model
+	forecastModelPath string
+	forecastModelSet  bool
+)
+
+func loadedForecastModel() *forecast.Model {
+	path := os.Getenv("VLLM_SR_FORECAST_MODEL")
+	forecastModelMu.Lock()
+	defer forecastModelMu.Unlock()
+	if forecastModelSet && path == forecastModelPath {
+		return forecastModel
+	}
+	forecastModelSet = true
+	forecastModelPath = path
+	forecastModel = forecast.LoadModelFromEnv()
+	return forecastModel
 }
 
 func forecastFromContext(ctx *RequestContext, selectedModel string) *forecast.Snapshot {
@@ -53,6 +79,9 @@ func forecastEvidenceFromContext(
 		InputTokens:           ctx.VSRContextTokenCount,
 		TurnIndex:             ctx.TurnIndex,
 		DefaultRemainingTurns: defaultTurns,
+		Model:                 loadedForecastModel(),
+		ModelName:             selectedModel,
+		RequestClass:          forecastScope(ctx),
 	}
 	if ctx.VSRSelectedDecision != nil && ctx.VSRSelectedDecision.Algorithm != nil &&
 		ctx.VSRSelectedDecision.Algorithm.MultiFactor != nil {
@@ -77,7 +106,92 @@ func forecastEvidenceFromContext(
 		in.SessionPolicyApply = ctx.routingMemory.policy.Mode == config.DecisionAdaptationModeApply ||
 			ctx.routingMemory.policy.Mode == "apply"
 	}
+	fillForecastRequestFeatures(ctx, &in)
 	return in
+}
+
+func fillForecastRequestFeatures(ctx *RequestContext, in *forecast.Evidence) {
+	if ctx == nil || in == nil {
+		return
+	}
+	in.Harness = requestHarness(ctx)
+	in.TurnKind = ctx.turnKind()
+	in.InToolLoop = in.TurnKind == headers.TurnKindTool || in.SpentInstructionRequests > 0
+	in.ReasoningEffort = ctx.clientReasoningEffort
+	if ctx.SemanticRequest != nil && ctx.SemanticRequest.ReasoningEffort != "" {
+		in.ReasoningEffort = ctx.SemanticRequest.ReasoningEffort
+	} else if in.ReasoningEffort == "" {
+		in.ReasoningEffort = ctx.dispatchReasoningEffort
+	}
+	if ctx.UserContent != "" {
+		in.UserLen = float64(len(ctx.UserContent))
+		in.TextLen = in.UserLen
+	}
+	req := ctx.SemanticRequest
+	if req == nil {
+		return
+	}
+	in.NMessages = len(req.Messages)
+	in.NOfferedTools = len(req.Tools)
+	var promptChars, textLen, lastLen, lastToolChars float64
+	nUser, nToolResults, nTrace := 0, 0, 0
+	lastTool := ""
+	for _, message := range req.Messages {
+		text := forecastMessageText(message)
+		promptChars += float64(len(text))
+		textLen += float64(len(text))
+		lastLen = float64(len(text))
+		if message.Role == llmprotocol.RoleUser && !message.WithToolResults && !message.ToolResultMedia {
+			nUser++
+			if text != "" {
+				in.UserLen = float64(len(text))
+			}
+		}
+		if message.Role == llmprotocol.RoleAssistant {
+			nTrace++
+		}
+		for _, content := range message.Content {
+			if content.Kind == llmprotocol.ContentToolCall && content.ToolCall != nil {
+				lastTool = content.ToolCall.Name
+				nTrace++
+			}
+			if content.Kind == llmprotocol.ContentToolResult && content.ToolResult != nil {
+				nToolResults++
+				lastToolChars = float64(len(forecastToolResultText(*content.ToolResult)))
+			}
+		}
+	}
+	in.PromptChars = promptChars
+	in.TextLen = textLen
+	in.LastLen = lastLen
+	in.NUserMessages = nUser
+	in.NToolResults = nToolResults
+	in.LastToolName = lastTool
+	in.LastToolChars = lastToolChars
+	in.NTraceSteps = nTrace
+}
+
+func forecastMessageText(message llmprotocol.Message) string {
+	var b strings.Builder
+	for _, content := range message.Content {
+		if content.Text != "" {
+			b.WriteString(content.Text)
+		}
+		if content.ToolResult != nil {
+			b.WriteString(forecastToolResultText(*content.ToolResult))
+		}
+	}
+	return b.String()
+}
+
+func forecastToolResultText(result llmprotocol.ToolResult) string {
+	var b strings.Builder
+	for _, content := range result.Content {
+		if content.Text != "" {
+			b.WriteString(content.Text)
+		}
+	}
+	return b.String()
 }
 
 func forecastScope(ctx *RequestContext) string {
