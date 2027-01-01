@@ -176,6 +176,7 @@ type PostgresStore struct {
 	db          *sql.DB
 	tableName   string
 	ttl         time.Duration
+	cleanup     postgresCleanup
 	asyncWrites bool
 	asyncChan   chan asyncOp
 	done        chan struct{}
@@ -759,25 +760,6 @@ func (p *PostgresStore) UpdateToolTrace(ctx context.Context, id string, trace To
 	return fn()
 }
 
-// cleanupOldRecords removes records older than the TTL. It compares timestamp,
-// which holds UTC, with a UTC cutoff: created_at holds the session's local time
-// on rows written before it defaulted to UTC.
-func (p *PostgresStore) cleanupOldRecords(ctx context.Context) error {
-	if p.ttl == 0 {
-		return nil
-	}
-
-	//nolint:gosec // tableName is validated during store creation
-	query := fmt.Sprintf(postgresCleanupQueryTemplate, p.tableName)
-	_, err := p.db.ExecContext(ctx, query, time.Now().UTC().Add(-p.ttl))
-	return err
-}
-
-const postgresCleanupQueryTemplate = `
-		DELETE FROM %s
-		WHERE timestamp < $1
-	`
-
 // Close closes the PostgreSQL connection and stops async writer.
 func (p *PostgresStore) Close() error {
 	return p.lifecycle.close(func() error {
@@ -790,20 +772,4 @@ func (p *PostgresStore) Close() error {
 
 func (p *PostgresStore) runAsyncAndWait(ctx context.Context, fn func() error) error {
 	return runAsyncOp(ctx, p.asyncChan, fn)
-}
-
-func (p *PostgresStore) schedulePostgresCleanup() {
-	if p.ttl == 0 {
-		return
-	}
-	go func() {
-		release, err := p.lifecycle.beginMutation()
-		if err != nil {
-			return
-		}
-		defer release()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = p.cleanupOldRecords(ctx)
-	}()
 }

@@ -76,6 +76,10 @@ memory, answers with a `replay_store_reset` warning that those records are
 lost. Use PostgreSQL or Redis for records that keep text or that several
 Routers share. Set retention for the data you intend to keep.
 
+On PostgreSQL, the Router removes records older than `ttl_seconds` in the
+background while requests arrive, in batches and at most once a minute. After
+a shorter `ttl_seconds`, a large table takes several minutes to shrink.
+
 ### Set shared capture defaults
 
 ```yaml
