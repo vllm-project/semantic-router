@@ -37,7 +37,19 @@ func ParseRoutingYAMLBytes(data []byte) (*RouterConfig, error) {
 	if err := yaml.Unmarshal(data, doc); err != nil {
 		return nil, fmt.Errorf("failed to parse routing fragment: %w", err)
 	}
+	if err := validateCanonicalVersion(doc); err != nil {
+		return nil, err
+	}
+	if err := validateCanonicalTag(doc.Tag); err != nil {
+		return nil, err
+	}
+	if err := validateCanonicalStreamedBody(doc.Global); err != nil {
+		return nil, err
+	}
 	if err := validateCanonicalFallback(doc); err != nil {
+		return nil, err
+	}
+	if err := validateCanonicalProviderDefaults(doc.Providers.Defaults); err != nil {
 		return nil, err
 	}
 	cfg := DefaultGlobalConfig()

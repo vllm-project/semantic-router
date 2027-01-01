@@ -238,9 +238,8 @@ func validateCanonicalContract(canonical *CanonicalConfig) error {
 	if err := validateCanonicalDelegatedBackends(canonical); err != nil {
 		return err
 	}
-	if global := canonical.Global; global != nil && global.Router.StreamedBody.Enabled && global.Router.StreamedBody.MaxBytes <= 0 {
-		// The handler accumulates without a bound until this names a ceiling.
-		return fmt.Errorf("global.router.streamed_body.max_bytes: an enabled streamed body needs a positive max_bytes")
+	if err := validateCanonicalStreamedBody(canonical.Global); err != nil {
+		return err
 	}
 	cards, err := canonicalModelCardIndex(canonical.Providers.Models)
 	if err != nil {
@@ -250,13 +249,25 @@ func validateCanonicalContract(canonical *CanonicalConfig) error {
 	if err != nil {
 		return err
 	}
-	if canonical.Providers.Defaults.ReasoningMinOutputTokens < 0 {
-		return fmt.Errorf("providers.defaults.reasoning_min_output_tokens must not be negative")
-	}
-	if err := validateReasoningEffortPolicy("providers.defaults.reasoning_effort_policy", canonical.Providers.Defaults.ReasoningEffortPolicy); err != nil {
+	if err := validateCanonicalProviderDefaults(canonical.Providers.Defaults); err != nil {
 		return err
 	}
 	return validateCanonicalDefaultModel(canonical.Providers, aliases, cards)
+}
+
+func validateCanonicalStreamedBody(global *CanonicalGlobal) error {
+	if global != nil && global.Router.StreamedBody.Enabled && global.Router.StreamedBody.MaxBytes <= 0 {
+		// The handler accumulates without a bound until this names a ceiling.
+		return fmt.Errorf("global.router.streamed_body.max_bytes: an enabled streamed body needs a positive max_bytes")
+	}
+	return nil
+}
+
+func validateCanonicalProviderDefaults(defaults CanonicalProviderDefaults) error {
+	if defaults.ReasoningMinOutputTokens < 0 {
+		return fmt.Errorf("providers.defaults.reasoning_min_output_tokens must not be negative")
+	}
+	return validateReasoningEffortPolicy("providers.defaults.reasoning_effort_policy", defaults.ReasoningEffortPolicy)
 }
 
 func validateReasoningEffortPolicy(path, policy string) error {
