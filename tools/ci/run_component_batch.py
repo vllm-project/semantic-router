@@ -82,6 +82,10 @@ def commands(
         if reuse_model_runtime:
             return [fresh]
         return [["make", "model-runtime-install"], ["make", target], fresh]
+    if target == "recipes-site-test":
+        # A change that starts no recipe preview still has its probes' readers,
+        # references and compositions checked here.
+        return [["make", "recipes-check"], ["make", target]]
     if target in {
         "vllm-sr-test",
         "harness-check",
@@ -89,7 +93,6 @@ def commands(
         "test-training-contracts",
         "test-provider-mocker",
         "test-bench-tools",
-        "recipes-site-test",
     }:
         return [["make", target]]
     raise ValueError(f"unknown component target: {target}")
