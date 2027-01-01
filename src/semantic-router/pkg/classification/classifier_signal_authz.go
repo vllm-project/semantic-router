@@ -31,18 +31,41 @@ type SignalEvaluationInput struct {
 	SkipCompressionSignals   map[string]bool
 	ConversationFacts        ConversationFacts
 	RequestFacts             RequestFacts
+	// Choice, when set, is what the signals are for; the questions it does not
+	// depend on are left out.
+	Choice *DecisionChoice
+	// rules, when set, are the only rules evaluated, by "type:name".
+	rules map[string]bool
 }
 
 // EvaluateAllSignalsWithHeaders evaluates the selected recipe's signals,
 // including authz role bindings. Authz errors are returned to the caller so a
 // missing identity cannot silently bypass policy. The roles are known before
-// the projections run, so a projection reads them like any other signal.
+// a model is asked, so a request without an identity asks nothing, and a
+// projection reads them like any other signal.
 func (c *Classifier) EvaluateAllSignalsWithHeaders(input SignalEvaluationInput) (*SignalResults, error) {
-	results := c.evaluateBaseSignals(input, nil, false)
+	results := newSignalResults()
 	if err := c.appendAuthzFromHeaders(results, input.Headers, input.ForceEvaluateAll); err != nil {
 		return nil, err
 	}
+	c.evaluateBaseSignals(results, input, nil, false)
 	return c.applyProjections(c.applySignalGroups(results)), nil
+}
+
+// EvaluateToolTurnSignals evaluates signals alone, on what input gives them,
+// without authz, partitions or projections: a tool turn that holds its
+// decision reads the profile's ToolResultGuards and the decision's
+// ResponseGuardSignals.
+func (c *Classifier) EvaluateToolTurnSignals(input SignalEvaluationInput, signals map[string]bool) *SignalResults {
+	input.rules = signals
+	return c.evaluateBaseSignals(newSignalResults(), input, nil, false)
+}
+
+// CheckAuthzFromHeaders evaluates the profile's authz role bindings alone.
+// A request that reuses an earlier decision instead of evaluating its
+// signals still fails when its identity does.
+func (c *Classifier) CheckAuthzFromHeaders(headers map[string]string) error {
+	return c.appendAuthzFromHeaders(&SignalResults{Metrics: &SignalMetricsCollection{}}, headers, false)
 }
 
 func (c *Classifier) appendAuthzFromHeaders(results *SignalResults, headers map[string]string, forceEvaluateAll bool) error {

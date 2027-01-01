@@ -56,7 +56,7 @@ as the model's answer and every other part as context.
 
 | Part | Holds | Asked by |
 | --- | --- | --- |
-| `request` | The current user turn: the routing text, after `global.router.routing_input` removes what it is told to | Every request-stage question |
+| `request` | The current user turn: [the routing text](../../tutorials/signal/overview#choose-the-user-text-signals-read), past what the agent's harness wrote itself and without what `global.router.routing_input` removes | Every request-stage question |
 | `history` | The earlier user turns | Rules with `input.history` |
 | `previous_turns` | The last N turns, user and assistant, as a transcript | Rules with `input.previous_turns`; `turn_relation` reads 4 by default |
 | `previous_answer` | The assistant answer the current turn replies to | `user_feedbacks` (the `feedback` preset) |
@@ -161,7 +161,8 @@ recipes[default].signals.pii[personal_data]: span_required: resolves to deployme
 ## Media inputs
 
 A rule reads every image the request carries with `input.image` and the
-current turn's videos with `input.video`. The answering deployment must declare that it reads the medium,
+current turn's videos with `input.video`. A deployment whose card limits the
+images of a request (`limits.max_images`) gets the newest that many. The answering deployment must declare that it reads the medium,
 or the configuration fails to load with `input_modality_unsupported`.
 
 - The d3 family and the Vela 3.0 d3 sizes read images.

@@ -24,11 +24,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/shopspring/decimal"
+
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 )
 
@@ -36,17 +39,20 @@ import (
 // quality / latency / cost / load signals with either a weighted or ordered
 // objective. Optional hard ceilings prune candidates before optimization.
 type MultiFactorConfig struct {
-	ExpectedOutputTokens *int
-	Objective            MultiFactorObjective
-	Weights              MultiFactorWeights
-	SLO                  MultiFactorSLO
-	QualityIndex         string
-	QualityOnMissing     string
-	QualityMinCoverage   float64
-	QualityMinScore      *float64
-	LatencyPercentile    int
-	LatencyMetric        string
-	OnNoCandidates       string
+	RuntimeMetrics        runtimemetrics.Source
+	RuntimeMetricsOnError string
+	RuntimeModelIDs       map[string]string
+	ExpectedOutputTokens  *int
+	Objective             MultiFactorObjective
+	Weights               MultiFactorWeights
+	SLO                   MultiFactorSLO
+	QualityIndex          string
+	QualityOnMissing      string
+	QualityMinCoverage    float64
+	QualityMinScore       *float64
+	LatencyPercentile     int
+	LatencyMetric         string
+	OnNoCandidates        string
 	// Estimates, when set, asks for per-request candidate estimates: in
 	// observe mode they are recorded, in apply mode the objective reads them.
 	Estimates *MultiFactorEstimates
@@ -72,13 +78,19 @@ type MultiFactorPriority struct {
 
 // MultiFactorWeights are the per-signal weights in the scoring formula
 // score = wQ*quality + wL*latency + wC*cost + wLoad*load.
-// All values default to 0.25 (equal weighting). Negative values are clamped
-// to zero. Weights are normalized to sum to 1 at selector construction.
+// KVPressure, Headroom, Queue and CacheAffinity are retained for config
+// compatibility but are ignored by scoring: capacity evidence feeds Admit
+// instead of the weighted objective. Negative values are clamped to zero.
+// Active weights are normalized to sum to 1 at selector construction.
 type MultiFactorWeights struct {
-	Quality float64
-	Latency float64
-	Cost    float64
-	Load    float64
+	Quality       float64
+	Latency       float64
+	Cost          float64
+	Load          float64
+	KVPressure    float64
+	Headroom      float64
+	Queue         float64
+	CacheAffinity float64
 }
 
 // MultiFactorSLO sets hard ceilings: any candidate exceeding a non-zero
@@ -125,8 +137,12 @@ type MultiFactorSelector struct {
 
 	// Injectable for tests; production points at the real package globals.
 	getInflight func(model string) int
+	getLoad     func(model string) float64
 	getTPOT     func(model string, percentile int) (float64, bool)
 	getTTFT     func(model string, percentile int) (float64, bool)
+
+	runtimeLoadUnknown         func(model string) bool
+	runtimeLoadRankingDisabled bool
 }
 
 // NewMultiFactorSelector builds a selector with the given config and the
@@ -179,6 +195,12 @@ func (s *MultiFactorSelector) InitializeFromConfig(modelConfig map[string]config
 // objective would choose with them are recorded in the trace. In apply mode
 // it asks first, and the objective chooses with them.
 func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionContext) (*SelectionResult, error) {
+	if err := ValidateSelectionContext(selCtx); err != nil {
+		return nil, err
+	}
+	if s.config.RuntimeMetrics != nil {
+		return s.selectWithRuntimeMetrics(ctx, selCtx)
+	}
 	if len(selCtx.CandidateDemands) > 0 && s.config.ExpectedOutputTokens == nil {
 		return nil, fmt.Errorf("automatic output requires multi_factor.expected_output_tokens as a cost forecast")
 	}
@@ -247,6 +269,8 @@ func (s *MultiFactorSelector) selectWithinSLO(
 	if len(kept) == 0 {
 		return noCandidates(selCtx, "quality_evidence", qualityExcluded)
 	}
+	restoreRuntimeLoadRanking := s.applyRuntimeLoadRanking(kept)
+	defer restoreRuntimeLoadRanking()
 	applied := estimated != nil
 	if applied {
 		applyEstimatedSignals(signals, estimated)
@@ -358,6 +382,9 @@ func (s *MultiFactorSelector) gatherSignals(candidates []config.ModelRef, selCtx
 			sig.latencyMetric = metric
 		}
 		sig.load = float64(s.getInflight(c.Model))
+		if s.getLoad != nil {
+			sig.load = s.getLoad(c.Model)
+		}
 		out = append(out, sig)
 	}
 	return out
@@ -460,6 +487,10 @@ func (s *MultiFactorSelector) CandidateEligible(selCtx *SelectionContext, candid
 	if selCtx == nil {
 		return false
 	}
+	if s.config.RuntimeMetrics != nil {
+		view, input, _, err := s.runtimeMetricsView(context.Background(), selCtx)
+		return err == nil && view.CandidateEligible(input, candidate)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	kept, _ := s.applySLOFilter(selCtx.CandidateModels, selCtx)
@@ -501,8 +532,8 @@ func (s *MultiFactorSelector) exceedsSLO(model string, selCtx *SelectionContext)
 	}
 	if slo.MaxCostPer1M > 0 {
 		if params, ok := s.modelParams[model]; ok {
-			if rate, available := effectiveCostPer1M(params.Pricing, s.costContext(model, selCtx)); available && rate > slo.MaxCostPer1M {
-				return fmt.Sprintf("cost=$%.2f>$%.2f per 1M", rate, slo.MaxCostPer1M), true
+			if reason, over := exceedsCostPer1M(params.Pricing, s.costContext(model, selCtx), slo.MaxCostPer1M); over {
+				return reason, true
 			}
 		}
 	}
@@ -589,22 +620,38 @@ func estimatedRequestCost(pricing config.ModelPricing, selCtx *SelectionContext)
 	return 0, true
 }
 
-func effectiveCostPer1M(pricing config.ModelPricing, selCtx *SelectionContext) (float64, bool) {
+// Compare the weighted sum with the cost of the same tokens at the ceiling.
+// Decimal prices such as 0.10 and 0.40 can otherwise average to just above
+// 0.20 in binary. Rounding to cents would admit genuinely higher rates.
+func exceedsCostPer1M(pricing config.ModelPricing, selCtx *SelectionContext, ceiling float64) (string, bool) {
 	if !modelPricingConfigured(pricing) {
-		return 0, false
+		return "", false
 	}
-	inputTokens, outputTokens := selectionTokenCounts(selCtx)
-	if total := inputTokens + outputTokens; total > 0 {
-		rate := (float64(inputTokens)*pricing.PromptPer1M +
-			float64(outputTokens)*pricing.CompletionPer1M) / float64(total)
-		return rate, true
+	input, output := selectionTokenCounts(selCtx)
+	total := input + output
+	if total == 0 {
+		rate, _ := estimatedRequestCost(pricing, nil)
+		if rate > ceiling {
+			return fmt.Sprintf("cost=$%g>$%g per 1M", rate, ceiling), true
+		}
+		return "", false
 	}
-	return estimatedRequestCost(pricing, nil)
+	if pricing.PromptPer1M <= ceiling && pricing.CompletionPer1M <= ceiling {
+		return "", false
+	}
+	prompt := decimal.NewFromFloat(pricing.PromptPer1M).Mul(decimal.NewFromInt(int64(input)))
+	completion := decimal.NewFromFloat(pricing.CompletionPer1M).Mul(decimal.NewFromInt(int64(output)))
+	cost := prompt.Add(completion)
+	tokens := decimal.NewFromInt(int64(total))
+	if cost.GreaterThan(decimal.NewFromFloat(ceiling).Mul(tokens)) {
+		return fmt.Sprintf("cost=$%s/%d>$%g per 1M", cost, total, ceiling), true
+	}
+	return "", false
 }
 
 func modelPricingConfigured(pricing config.ModelPricing) bool {
 	return strings.TrimSpace(pricing.Currency) != "" || pricing.PromptPer1M != 0 ||
-		pricing.CompletionPer1M != 0 || pricing.CachedInputPer1M != 0 || pricing.CacheWritePer1M != nil ||
+		pricing.CompletionPer1M != 0 || pricing.CachedInputPer1M != nil || pricing.CacheWritePer1M != nil ||
 		pricing.CacheWrite1hPer1M != nil
 }
 
@@ -669,7 +716,8 @@ func updateOptionalExtrema(min, max *float64, hasMin, hasMax *bool, v float64, o
 
 // scoreCandidate computes the weighted score. Each component is normalized to
 // [0, 1] across the surviving candidate set. Latency / cost / load are
-// inverted because lower-is-better; quality is direct.
+// inverted because lower-is-better; quality is direct. Capacity evidence is
+// not scored here; Admit already removed infeasible pools.
 func (s *MultiFactorSelector) scoreCandidate(sig signalSet, mins, maxs extrema) float64 {
 	w := s.config.Weights
 	score := 0.0
@@ -721,28 +769,26 @@ func normalizeInverted(v, min, max float64, ok bool) float64 {
 	return 1.0 - (v-min)/(max-min)
 }
 
-// normalizeWeights clamps negative weights to zero and rescales so the sum is
-// 1. If all weights are zero, sets equal weights as a recoverable default.
+// normalizeWeights clamps negative weights to zero and rescales the four
+// ranking factors so their sum is 1. Capacity-compat fields are zeroed so a
+// config that still lists them cannot pull scoring away from Admit.
 func normalizeWeights(w *MultiFactorWeights) {
-	if w.Quality < 0 {
-		w.Quality = 0
+	w.KVPressure, w.Headroom, w.Queue, w.CacheAffinity = 0, 0, 0, 0
+	weights := []*float64{&w.Quality, &w.Latency, &w.Cost, &w.Load}
+	for _, weight := range weights {
+		if *weight < 0 {
+			*weight = 0
+		}
 	}
-	if w.Latency < 0 {
-		w.Latency = 0
+	sum := 0.0
+	for _, weight := range weights {
+		sum += *weight
 	}
-	if w.Cost < 0 {
-		w.Cost = 0
-	}
-	if w.Load < 0 {
-		w.Load = 0
-	}
-	sum := w.Quality + w.Latency + w.Cost + w.Load
 	if sum <= 0 {
 		w.Quality, w.Latency, w.Cost, w.Load = 0.25, 0.25, 0.25, 0.25
 		return
 	}
-	w.Quality /= sum
-	w.Latency /= sum
-	w.Cost /= sum
-	w.Load /= sum
+	for _, weight := range weights {
+		*weight /= sum
+	}
 }

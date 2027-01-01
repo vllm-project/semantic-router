@@ -56,9 +56,12 @@ Two probes (dual-run bypass and injection, 3,072 calls each across the
 
 **Consent verdict under the current family policy**: 93.3% row agreement <
 the "no decision changed, >=99% per answer type" bar → the released BF16 d3
-packages keep exact kernels; this slot stays dormant without consent (the
-consent-off serve measures 2,914 ms). A quantized d3 package — validated as
-its own model — is the long-term path.
+packages keep exact kernels on this SoC; this slot stays dormant without
+consent (the consent-off serve measures 2,914 ms). The consent is scoped per
+SoC: the ascend910_93 round's BF16 label-diff met the bar
+(`npu-fla-chunk-ascend910_93.md`), so the decision3 family consents there
+alone. A quantized d3 package — validated as its own model — is the long-term
+path.
 
 ## Registration
 
@@ -71,8 +74,8 @@ its own model — is the long-term path.
   combination — so registration additionally requires the explicit
   `FLA_NPU_APPROXIMATE` opt-in. The default flips only when the quantized d3
   accuracy record lands (the quantized package is validated as its own model).
-- The released BF16 packages are unchanged (receipt shows the reference
-  kernels); an opted-in, consenting package gets the full win.
+- On this SoC the released BF16 packages are unchanged (receipt shows the
+  reference kernels); an opted-in, consenting package gets the full win.
 - The tree, branch and packed layouts keep the per-segment padded path: the
   bound kernel takes no `cu_seqlens` (the fla-npu wrapper's varlen support is
   unmeasured), so only the layout these measurements ran is affected.

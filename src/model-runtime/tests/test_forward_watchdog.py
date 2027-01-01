@@ -363,3 +363,135 @@ def test_a_hung_forward_fails_liveness_and_sigterm_still_ends_the_process(
         if process.poll() is None:
             process.kill()
             process.wait(timeout=30)
+
+
+def test_served_model_stop_does_not_close_the_model_twice():
+    class FakeScheduler:
+        def stop(self, timeout):
+            return True
+
+    class FakeModel:
+        def __init__(self):
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+
+    served = object.__new__(runtime_module.ServedModel)
+    served.scheduler = FakeScheduler()
+    served.model = FakeModel()
+    served._stop_lock = threading.Lock()
+    model = served.model
+
+    served.stop(0)
+    served.stop(0)
+
+    assert model.close_calls == 1
+    assert served.model is None
+
+
+def test_served_model_stop_does_not_close_again_if_close_raises():
+    class FakeScheduler:
+        def stop(self, timeout):
+            return True
+
+    class FakeModel:
+        def __init__(self):
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+            raise RuntimeError("close failed after releasing resources")
+
+    served = object.__new__(runtime_module.ServedModel)
+    served.scheduler = FakeScheduler()
+    served.model = FakeModel()
+    served._stop_lock = threading.Lock()
+    model = served.model
+
+    with pytest.raises(
+        RuntimeError,
+        match="close failed after releasing resources",
+    ):
+        served.stop(0)
+
+    assert model.close_calls == 1
+    assert served.model is None
+
+    assert served.stop(0) is None
+    assert model.close_calls == 1
+
+
+def test_server_shutdown_closes_model_twice_through_duplicate_cleanup(
+    monkeypatch,
+):
+    import asyncio
+
+    class FakeScheduler:
+        def stop(self, timeout):
+            return True
+
+    class FakeModel:
+        def __init__(self):
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+
+    served = object.__new__(runtime_module.ServedModel)
+    served.scheduler = FakeScheduler()
+    served.model = FakeModel()
+    served._stop_lock = threading.Lock()
+    model = served.model
+
+    class FakeRuntime:
+        def __init__(self, config):
+            self.served = [served]
+            self.stop_calls = 0
+
+        def start(self, background=False):
+            pass
+
+        def stop(self, timeout):
+            self.stop_calls += 1
+            for model in self.served:
+                model.stop(timeout)
+            return []
+
+    class FakeUvicornServer:
+        def __init__(self, config):
+            pass
+
+        async def shutdown(self, sockets=None):
+            pass
+
+        def run(self):
+            asyncio.run(self.shutdown())
+
+    class FakeUvicornConfig:
+        def __init__(self, app, **options):
+            pass
+
+    monkeypatch.setattr(server, "Runtime", FakeRuntime)
+    monkeypatch.setattr(server, "create_app", lambda runtime: object())
+    monkeypatch.setitem(
+        sys.modules,
+        "uvicorn",
+        SimpleNamespace(
+            Server=FakeUvicornServer,
+            Config=FakeUvicornConfig,
+        ),
+    )
+
+    config = SimpleNamespace(
+        uds=None,
+        shutdown_grace_seconds=1.0,
+        log_level="warning",
+        host="127.0.0.1",
+        port=8000,
+    )
+
+    server.serve(config)
+
+    assert model.close_calls == 1
+    assert served.model is None

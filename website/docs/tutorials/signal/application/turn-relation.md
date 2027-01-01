@@ -1,3 +1,8 @@
+---
+title: Turn Relation Signal
+description: turn_relation asks the decision model how the current user turn relates to the conversation before it.
+---
+
 # Turn Relation Signal
 
 ## Overview
@@ -62,6 +67,9 @@ recipes:
 | `description` | What the rule detects |
 | `labels` | The relations the rule matches, among `continue`, `reask`, `shift` and `return`; a rule without `labels` matches nothing itself, and its conditions name one with `label` |
 | `input.previous_turns` | How many turns before the current one the question reads, user and assistant (default 4, at most 32) |
+| `input.history_turns` | Reads the last N earlier user instructions (at most 32) in place of the default previous turns; with `render: text`, beside the answer the current turn replies to |
+| `input.render` | `text` sends what the question reads as one labelled text, for a deployment that takes only text states; see [Send the conversation as one text](../systemone#send-the-conversation-as-one-text) |
+| `input.max_state_bytes` | Caps each turn the question reads to N bytes: an earlier turn keeps its last N, the current turn its head and tail (default whole) |
 | `deployment` | The deployment that answers the rule; else the `turn_relation` binding, else the decision model |
 | `timeout_ms` | The answer's deadline |
 

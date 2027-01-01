@@ -9,6 +9,15 @@ protocols:
 - openai/responses@1
 - openai/images@1
 default_protocol: openai/chat-completions@1
+# no field of its messages: https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+reasoning_history: refused
+# "append a new developer message at the end": https://developers.openai.com/api/docs/guides/keep-prefix-unchanged
+system_messages: anywhere
+# https://developers.openai.com/api/docs/guides/keep-prefix-unchanged
+# https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation
+capabilities:
+- additional_tools
+- mid_conversation_effort
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models

@@ -59,6 +59,7 @@ func cloneCatalogBindingPointer(value *CatalogModelBinding) *CatalogModelBinding
 	result := *value
 	result.Protocols = append([]string(nil), value.Protocols...)
 	result.Restrictions = cloneArbitraryMap(value.Restrictions)
+	result.Pricing.CachedInputPer1M = cloneFloatPointer(value.Pricing.CachedInputPer1M)
 	result.Pricing.CacheWritePer1M = cloneFloatPointer(value.Pricing.CacheWritePer1M)
 	result.Pricing.CacheWrite1hPer1M = cloneFloatPointer(value.Pricing.CacheWrite1hPer1M)
 	return &result

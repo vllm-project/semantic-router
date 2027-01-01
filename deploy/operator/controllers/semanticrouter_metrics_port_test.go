@@ -425,7 +425,7 @@ func TestMetricsPortConflictPreservesExistingDeployment(t *testing.T) {
 			if err := r.Create(ctx, serviceBefore); err != nil {
 				t.Fatal(err)
 			}
-			err := r.reconcileOwnedResources(ctx, sr, logr.Discard())
+			_, err := r.reconcileOwnedResources(ctx, sr, logr.Discard())
 			if err == nil || !strings.Contains(err.Error(), "metrics port 8080 conflicts with management API") {
 				t.Errorf("expected management API port conflict, got %v", err)
 			}
@@ -445,7 +445,7 @@ func TestMetricsPortConflictPreservesExistingDeployment(t *testing.T) {
 				t.Fatal("port conflict must leave the existing Service unchanged")
 			}
 			sr.Spec.Service.Metrics.TargetPort = 19291
-			if err := r.reconcileOwnedResources(ctx, sr, logr.Discard()); err != nil {
+			if _, err := r.reconcileOwnedResources(ctx, sr, logr.Discard()); err != nil {
 				t.Fatalf("corrected configuration must reconcile: %v", err)
 			}
 			if err := r.Get(ctx, key, after); err != nil {

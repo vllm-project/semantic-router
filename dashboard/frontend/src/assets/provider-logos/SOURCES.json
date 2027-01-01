@@ -1,0 +1,82 @@
+{
+  "note": "Provider marks that LobeHub Icons doesn't carry, each taken from the provider's own site, its GitHub organization or its repository, and byte-identical to that source. Every mark belongs to its owner and is shown only to name the provider in the Dashboard's provider list; it implies no partnership or endorsement. Retrieved 2026-12-21.",
+  "marks": {
+    "apodex.png": {
+      "provider": "apodex",
+      "name": "Apodex AI",
+      "source": "https://apodex.ai/apple-touch-icon.png (the site's own icon)",
+      "license": "No license granted; Apodex AI's trademark, used to name the provider",
+      "sha256": "731ba3b84070e6b744efba03f822c5883a6a2fdd73d35163a1aa5ced91a3a749"
+    },
+    "celeris.png": {
+      "provider": "celeris",
+      "name": "Celeris",
+      "source": "https://celeris.ai/favicon-48.png (the site's own icon)",
+      "license": "No license granted; Celeris's trademark, used to name the provider",
+      "sha256": "b5bc617a58a080ed049cf27e5b8a254769b869952f433ef308856a9d26588ac6"
+    },
+    "compactifai.svg": {
+      "provider": "compactifai",
+      "name": "CompactifAI (Multiverse Computing)",
+      "source": "https://multiversecomputing.com/images/light/products/compactifai/mark.svg (the CompactifAI product page's mark; compactif.ai redirects there)",
+      "license": "No license granted; Multiverse Computing's trademark, used to name the provider",
+      "sha256": "eb84d17c621fa95dfcbeebfb4095ef3e32ca6eeecc6866f336da7ae4eaa9ad92"
+    },
+    "docker.png": {
+      "provider": "docker-model-runner",
+      "name": "Docker",
+      "source": "https://avatars.githubusercontent.com/u/5429470?v=4&s=256 (the avatar of github.com/docker, whose profile links https://www.docker.com)",
+      "license": "No license granted; Docker's trademark, used to name the provider under Docker's trademark guidelines",
+      "sha256": "ba54ee2d752dee8cb1d0b26107a0a016792aa05c8f231e6e534b1b2a75280821"
+    },
+    "lemonade.png": {
+      "provider": "lemonade",
+      "name": "Lemonade",
+      "source": "https://raw.githubusercontent.com/lemonade-sdk/lemonade/46bc819ab605333490ecbed3fd05a6950e320f32/docs/assets/logo.png",
+      "license": "Apache-2.0 (the lemonade-sdk/lemonade repository); the mark is its owner's",
+      "sha256": "9a86496ccda46031cfdfaf7a7c8bebb9438690f493851cf4a93b77dd6187321a"
+    },
+    "reflection.svg": {
+      "provider": "reflection",
+      "name": "Reflection",
+      "source": "https://reflection.ai/icon.svg (the site's own icon)",
+      "license": "No license granted; Reflection AI's trademark, used to name the provider",
+      "sha256": "af3e2b9fbb0cc8ab7fd73db677df7ad7cf4b8aed3022949308ebadbd49d68ba8"
+    },
+    "reka.jpg": {
+      "provider": "reka",
+      "name": "Reka AI",
+      "source": "https://avatars.githubusercontent.com/u/109515370?v=4&s=256 (the avatar of github.com/reka-ai, whose profile links reka.ai)",
+      "license": "No license granted; Reka AI's trademark, used to name the provider",
+      "sha256": "8d6cd8cb85456ff46537f395696c091f52803644e99c712489c61f80983bde26"
+    },
+    "sakana.png": {
+      "provider": "sakana",
+      "name": "Sakana AI",
+      "source": "https://avatars.githubusercontent.com/u/140988036?v=4&s=256 (the avatar of github.com/SakanaAI, whose profile links https://sakana.ai/)",
+      "license": "No license granted; Sakana AI's trademark, used to name the provider",
+      "sha256": "6cad46952c657c18ee4fa8ce54b4245e3f201e50d6449effd5c1fd5fffeee4c2"
+    },
+    "sarvam.png": {
+      "provider": "sarvam",
+      "name": "Sarvam AI",
+      "source": "https://avatars.githubusercontent.com/u/139587482?v=4&s=256 (the avatar of github.com/sarvamai, whose profile links https://sarvam.ai)",
+      "license": "No license granted; Sarvam AI's trademark, used to name the provider",
+      "sha256": "716d49d28a8f7b3e093c0589dbc3d9a228d1c6c4a0c3f40799f8e1d954c68034"
+    },
+    "sglang.svg": {
+      "provider": "sglang",
+      "name": "SGLang",
+      "source": "https://raw.githubusercontent.com/sgl-project/sglang/ec3f5b307922a24ee7208314aa126e8c93e5566c/assets/logo_square.svg",
+      "license": "Apache-2.0 (the sgl-project/sglang repository); the mark is its owner's",
+      "sha256": "09ccea391ea4da9d896d6fae0f31e5a52a456bfe837f266a99a69c2242d95fe3"
+    },
+    "writer.png": {
+      "provider": "writer",
+      "name": "Writer",
+      "source": "https://avatars.githubusercontent.com/u/8090724?v=4&s=256 (the avatar of github.com/writer, whose profile links https://writer.com)",
+      "license": "No license granted; Writer's trademark, used to name the provider",
+      "sha256": "e1a6ae7989c816ddc54aa2d15d6cf145dd41882b552005e97e6eb198c6e1716f"
+    }
+  }
+}

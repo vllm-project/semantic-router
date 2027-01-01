@@ -1,8 +1,8 @@
 """System One ``assets``: images a request names by reference and places anywhere text can go.
 
 A request's top-level ``assets`` maps each reference string to an image
-(``data_base64``, or a multipart part the wire layer has already attached as
-bytes). Every reference is replaced wherever it occurs in the strings of the
+(``data_base64``, written by the wire layer when the asset named a multipart
+part). Every reference is replaced wherever it occurs in the strings of the
 state, of a question's ``instructions`` and of its options (criteria values,
 ``choices`` / ``labels`` descriptions, ``levels``), in the request and in
 every ``states`` entry; a string equal to a reference is that image, and a
@@ -34,7 +34,7 @@ from .errors import MediaError, RequestError
 MAX_ASSET_BYTES = 16 << 20
 MAX_REFERENCE_BYTES = 1024
 MAX_REFERENCES_BYTES = 65536
-ASSET_FIELDS = frozenset({"type", "format", "data_base64", "part", "data"})
+ASSET_FIELDS = frozenset({"type", "format", "data_base64", "part"})
 FORMATS = ("png", "jpg", "jpeg")
 # Option fields whose values (or descriptions) may hold references.
 OPTION_FIELDS = ("criteria", "choices", "levels", "labels")
@@ -183,27 +183,22 @@ def _asset(reference: str, entry: Any) -> Asset:
         raise RequestError(
             "asset_malformed", f"{where}: format must be png, jpg or jpeg"
         )
-    text = None
-    data = entry.get("data")
-    if data is not None and not isinstance(data, bytes):
-        raise RequestError("asset_malformed", f"{where}: unknown field data")
-    if data is None:
-        if "part" in entry:
-            raise RequestError(
-                "multipart_malformed",
-                f"{where} names a part, which needs a multipart/form-data body",
-            )
-        text = entry.get("data_base64")
-        if not isinstance(text, str) or not text:
-            raise RequestError(
-                "asset_malformed", f"{where} needs data_base64 or a multipart part"
-            )
-        try:
-            data = base64.b64decode(text, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise MediaError(
-                "image_malformed", f"{where}: data_base64 is not base64"
-            ) from exc
+    if "part" in entry:
+        raise RequestError(
+            "multipart_malformed",
+            f"{where} names a part, which needs a multipart/form-data body",
+        )
+    text = entry.get("data_base64")
+    if not isinstance(text, str) or not text:
+        raise RequestError(
+            "asset_malformed", f"{where} needs data_base64 or a multipart part"
+        )
+    try:
+        data = base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise MediaError(
+            "image_malformed", f"{where}: data_base64 is not base64"
+        ) from exc
     if len(data) > MAX_ASSET_BYTES:
         raise MediaError(
             "image_too_large",
@@ -216,17 +211,28 @@ def _asset(reference: str, entry: Any) -> Asset:
     )
 
 
+def animated(data: bytes) -> str | None:
+    """The format (PNG or WebP) of an animated image file, from its bytes without decoding it; None for any other file."""
+    if _png(data) and _png_animated(data):
+        return "PNG"
+    if (
+        data[:4] == b"RIFF"
+        and data[8:16] == b"WEBPVP8X"
+        and len(data) >= WEBP_VP8_HEADER
+        and data[20] & 0x02
+    ):
+        return "WebP"
+    return None
+
+
 def sniff(data: bytes, where: str) -> tuple[str, int, int]:
     """The format (from the bytes) and size of an image file, without decoding it; animated images are refused."""
-    if (
-        data.startswith(b"\x89PNG\r\n\x1a\n")
-        and len(data) >= PNG_HEADER
-        and data[12:16] == b"IHDR"
-    ):
-        if _png_animated(data):
-            raise MediaError(
-                "image_format", f"{where} is an animated PNG; send one frame"
-            )
+    kind = animated(data)
+    if kind:
+        raise MediaError(
+            "image_format", f"{where} is an animated {kind}; send one frame"
+        )
+    if _png(data):
         return (
             "png",
             int.from_bytes(data[16:20], "big"),
@@ -236,15 +242,19 @@ def sniff(data: bytes, where: str) -> tuple[str, int, int]:
         width, height = _jpeg_size(data, where)
         return "jpeg", width, height
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        width, height, animated = _webp_size(data, where)
-        if animated:
-            raise MediaError(
-                "image_format", f"{where} is an animated WebP; send one frame"
-            )
+        width, height = _webp_size(data, where)
         return "webp", width, height
     raise MediaError(
         "image_format",
         f"{where} is not a PNG, JPEG or WebP image (detected from its bytes)",
+    )
+
+
+def _png(data: bytes) -> bool:
+    return (
+        data.startswith(b"\x89PNG\r\n\x1a\n")
+        and len(data) >= PNG_HEADER
+        and data[12:16] == b"IHDR"
     )
 
 
@@ -282,22 +292,20 @@ def _jpeg_size(data: bytes, where: str) -> tuple[int, int]:
     raise MediaError("image_malformed", f"{where} is a JPEG without a frame header")
 
 
-def _webp_size(data: bytes, where: str) -> tuple[int, int, bool]:
+def _webp_size(data: bytes, where: str) -> tuple[int, int]:
     chunk = data[12:16]
     if chunk == b"VP8X" and len(data) >= WEBP_VP8_HEADER:
-        animated = bool(data[20] & 0x02)
         width = 1 + int.from_bytes(data[24:27], "little")
         height = 1 + int.from_bytes(data[27:30], "little")
-        return width, height, animated
+        return width, height
     if chunk == b"VP8 " and len(data) >= WEBP_VP8_HEADER:
         return (
             int.from_bytes(data[26:28], "little") & 0x3FFF,
             int.from_bytes(data[28:30], "little") & 0x3FFF,
-            False,
         )
     if chunk == b"VP8L" and len(data) >= WEBP_VP8L_HEADER:
         bits = int.from_bytes(data[21:25], "little")
-        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1, False
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
     raise MediaError("image_malformed", f"{where} is a WebP without a size header")
 
 

@@ -16,7 +16,7 @@ func TestStateCapsOversizedParts(t *testing.T) {
 	}
 	rule := config.SystemOneRule{Input: config.SystemOneInput{PreviousTurns: 2, ToolResults: true, MaxStateBytes: 3072}}
 	req := reading.state(rule)
-	for _, part := range []string{"request", "previous_turns", "tool_results"} {
+	for _, part := range []string{"previous_turns", "tool_results"} {
 		got := req.Parts[part]
 		if len(got) != len("[state truncated] ")+3072 {
 			t.Fatalf("%s len = %d, want marker + %d", part, len(got), 3072)
@@ -24,6 +24,10 @@ func TestStateCapsOversizedParts(t *testing.T) {
 	}
 	if !strings.HasSuffix(req.Parts["tool_results"], "pytest: all passed") {
 		t.Fatalf("tail of tool results lost")
+	}
+	// The current turn keeps its head and its tail within the cap.
+	if got := req.Parts["request"]; len(got) > 3072 || !strings.HasPrefix(got, "rrr") || !strings.HasSuffix(got, "rrr") || !strings.Contains(got, " tokens omitted ...]") {
+		t.Fatalf("request = %d bytes, want its head and tail within %d: %.80q", len(got), 3072, got)
 	}
 }
 

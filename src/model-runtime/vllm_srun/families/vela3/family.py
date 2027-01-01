@@ -14,6 +14,7 @@ module only dispatches it to ``vision_model``.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,8 +47,15 @@ from ..vela2.layout import Row, SchemaTooLongError, fail_unscanned, read_parts
 from ..vela2.raw import RawRow
 from ..vela2.request import Plan as PartsPlan
 from ..vela3_answers import Answerer
-from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item
-from ..vela3_shared import PRESETS, decision_state, layout, text, tokens
+from ..vela3_calls import DECISION_BUDGET, Call, Output, Vela3Item, key_calls
+from ..vela3_shared import (
+    PRESETS,
+    decision_state,
+    isolate_strict,
+    layout,
+    text,
+    tokens,
+)
 from . import vision_model
 from .network import Networks
 from .package import (
@@ -332,6 +340,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
         items: list[Vela3Item] = []
         self._plan_decisions(request, plan, items)
         self._plan_rows(request, plan, items, scan)
+        key_calls(items)
         plan.items = items
         plan.input_tokens = sum(len(item.ids) for item in items)
         return plan
@@ -430,7 +439,9 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                 key = ("span", question.id)
             groups.setdefault(key, []).append(entry)
         turns: dict[tuple[str, int], int] = {}
-        for key, members in groups.items():
+        pending = deque(groups.values())
+        while pending:
+            members = pending.popleft()
             first = members[0]
             layout = self._layout_of(first)
             row = Row([entry.question for entry in members], parts)
@@ -444,7 +455,7 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                     )
                     for part in parts
                 ]
-            if key[0] == ROUTER:
+            if first.path == ROUTER:
                 assert first.router is not None
                 _, adapters = self.router.router_adapters(first.router.id)
                 budget_tokens = SPAN_BUDGET
@@ -457,11 +468,17 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
                     row, self.tokens, in_windows=not first.question.truncate
                 )
             except SchemaTooLongError:
-                for question in row.questions:
-                    plan.errors[question.id] = {
-                        "type": question.kind,
-                        "error": MAX_LENGTH_EXCEEDED,
-                    }
+                # The released row stays while it fits. One that fails its
+                # full-input proof is planned again with each strict question
+                # alone, so the proof fails only the question that asked for it.
+                alone = isolate_strict(members)
+                pending.extend(alone)
+                if not alone:
+                    for question in row.questions:
+                        plan.errors[question.id] = {
+                            "type": question.kind,
+                            "error": MAX_LENGTH_EXCEEDED,
+                        }
                 continue
             placed = Placed(row, layout, [])
             for adapter in adapters:
@@ -489,13 +506,21 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
     def finish_surface(
         self, plan: SurfacePlan[Vela3Item], results: Any
     ) -> dict[str, Any]:
-        state: Vela3Plan = plan.state
+        """Answers in request order: each question's error, its deadline, or its readout.
+
+        The plan's ``question_ids`` and ``errors`` include the questions
+        ``plan_surface`` failed itself; a request none of whose questions
+        reached this model has a plain plan, answered by the base.
+        """
+        state = plan.state
+        if not isinstance(state, Vela3Plan):
+            return super().finish_surface(plan, results)
         request = state.request
         assert request is not None
         answers: dict[str, Any] = {}
         by_id = {asked.question.id: asked for asked in request.asked}
         if results is DEADLINE:
-            for question_id in request.question_ids:
+            for question_id in state.question_ids:
                 asked = by_id.get(question_id)
                 answers[question_id] = state.errors.get(question_id) or {
                     "type": asked.question.kind if asked else None,
@@ -507,11 +532,23 @@ class Vela3Model(DecisionModel[Vela3Item, Output]):
             }
         response: dict[str, Any] = {"answers": answers}
         raws: dict[int, RawRow] = {}
-        for question_id in request.question_ids:
+        for question_id in state.question_ids:
             if question_id in state.errors:
                 answers[question_id] = state.errors[question_id]
                 continue
             asked = by_id[question_id]
+            needed = (
+                [state.decisions[question_id]]
+                if question_id in state.decisions
+                else [i for call in state.rows[question_id].calls for i in call]
+            )
+            # Cached items keep their values when the rest of the plan expires.
+            if any(results[index] is DEADLINE for index in needed):
+                answers[question_id] = {
+                    "type": asked.question.kind,
+                    "error": DEADLINE_EXCEEDED,
+                }
+                continue
             if question_id in state.decisions:
                 logits = results[state.decisions[question_id]][0][0]
                 self.answerer.answer(asked, logits, None, request.state, response)

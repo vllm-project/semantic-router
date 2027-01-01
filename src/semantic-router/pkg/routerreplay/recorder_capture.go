@@ -17,6 +17,10 @@ const (
 	ToolTraceSourceStream   = "stream"
 )
 
+// ToolTraceStepAssistantToolCall is the type of a step that holds a tool call
+// the model asked for.
+const ToolTraceStepAssistantToolCall = "assistant_tool_call"
+
 // fallbackExecutionRecordKey is the outcome metadata entry that holds a
 // fallback execution record, whose failed attempts carry provider replies.
 const fallbackExecutionRecordKey = "execution_record"
@@ -127,6 +131,9 @@ func omitUncapturedReplies(outcome Outcome, policy recorderPolicy) Outcome {
 		if execution.Attempts[i].ErrorMessage != "" {
 			execution.Attempts[i].ErrorMessage = fmt.Sprintf("upstream returned status %d", execution.Attempts[i].StatusCode)
 		}
+	}
+	for i := range execution.Skipped {
+		execution.Skipped[i].ErrorMessage = ""
 	}
 	if encoded, err := json.Marshal(execution); err == nil {
 		outcome.Metadata[fallbackExecutionRecordKey] = string(encoded)

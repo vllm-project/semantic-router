@@ -49,6 +49,7 @@ type Event struct {
 	Content             *Content
 	GeneratedImage      *GeneratedImage
 	StopReason          StopReason
+	SourceStopReason    string
 	MatchedStopSequence string
 	Usage               *Usage
 	Error               *ProtocolError
@@ -57,6 +58,12 @@ type Event struct {
 	// CreatedAt is the response's creation time, on the first event of a
 	// stream whose source reports one.
 	CreatedAt time.Time
+	// Reported is what a decoded stream has said so far about who answered
+	// it, as Response.Reported. Model is the name the client reads, which can
+	// be the public model instead.
+	Reported ReportedIdentity
+	// Phase is the message label an item start carries, as OutputItem.Phase.
+	Phase MessagePhase
 }
 
 type StreamContext struct {
@@ -75,6 +82,9 @@ type StreamContext struct {
 	// tokens, which an encoder that reports input usage before the provider
 	// does reports instead, as Messages message_start does. 0 reports none.
 	EstimatedInputTokens int64
+	// EncryptReasoning gives a Responses client the encrypted_content of a
+	// reasoning item that has words alone. It may return "".
+	EncryptReasoning func(words string) string
 }
 
 type StreamDecoder interface {

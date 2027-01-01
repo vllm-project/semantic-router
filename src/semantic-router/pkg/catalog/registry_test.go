@@ -94,7 +94,7 @@ func TestBuiltInAnthropicAndOpenAIBindingsCarryListPrices(t *testing.T) {
 				continue
 			}
 			price := binding.Pricing
-			if price.Currency != "USD" || price.PromptPer1M <= 0 || price.CompletionPer1M <= 0 || price.CachedInputPer1M <= 0 {
+			if price.Currency != "USD" || price.PromptPer1M <= 0 || price.CompletionPer1M <= 0 || price.CachedInputPer1M == nil || *price.CachedInputPer1M <= 0 {
 				t.Errorf("%s %s pricing = %+v, want USD input, output and cache-read rates", providerID, binding.ID, price)
 			}
 			if providerID == "anthropic" && (price.CacheWritePer1M == nil || price.CacheWrite1hPer1M == nil) {
@@ -102,7 +102,7 @@ func TestBuiltInAnthropicAndOpenAIBindingsCarryListPrices(t *testing.T) {
 			}
 		}
 		for _, entry := range provider.PriceList {
-			if price := entry.Pricing; price.Currency != "USD" || price.PromptPer1M <= 0 || price.CompletionPer1M <= 0 || price.CachedInputPer1M <= 0 {
+			if price := entry.Pricing; price.Currency != "USD" || price.PromptPer1M <= 0 || price.CompletionPer1M <= 0 || price.CachedInputPer1M == nil || *price.CachedInputPer1M <= 0 {
 				t.Errorf("%s price list %s = %+v, want USD input, output and cache-read rates", providerID, entry.ID, price)
 			}
 		}
@@ -110,5 +110,45 @@ func TestBuiltInAnthropicAndOpenAIBindingsCarryListPrices(t *testing.T) {
 	openai, _ := registry.Provider("openai")
 	if listed := len(openai.PriceList); listed == 0 {
 		t.Fatal("openai lists no price for a model without a card")
+	}
+}
+
+func TestCatalogLookupsCopyCacheReadRates(t *testing.T) {
+	registry, err := BuiltIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective, err := registry.Compile(CompileInput{
+		Providers: []ProviderInstance{{Name: "openai", Catalog: "openai"}},
+		Models: []ModelAlias{{
+			Name: "gpt", Catalog: "openai/gpt-5.5",
+			Providers: []ModelProviderBinding{{Name: "openai", ModelID: "gpt-5.5"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rate := range map[string]func() *float64{
+		"provider model": func() *float64 {
+			provider, _ := registry.Provider("openai")
+			return provider.Models[0].Pricing.CachedInputPer1M
+		},
+		"provider price list": func() *float64 {
+			provider, _ := registry.Provider("openai")
+			return provider.PriceList[0].Pricing.CachedInputPer1M
+		},
+		"compiled binding": func() *float64 {
+			model, _ := effective.Model("gpt")
+			return model.Providers[0].CatalogBinding.Pricing.CachedInputPer1M
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := rate()
+			want := *first
+			*first = want + 1
+			if got := *rate(); got != want {
+				t.Fatalf("cache-read rate = %v after a caller changed its copy, want %v", got, want)
+			}
+		})
 	}
 }

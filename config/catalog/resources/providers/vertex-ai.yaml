@@ -6,6 +6,9 @@ support_tier: native
 protocols:
 - openai/chat-completions@1
 default_protocol: openai/chat-completions@1
+# https://ai.google.dev/gemini-api/docs/thought-signatures
+capabilities:
+- thought_signatures
 supported_operations:
 - openai/chat-completions@1#create
 path_overrides:
@@ -16,7 +19,7 @@ auth:
   prefix: Bearer
   injected_header: x-user-vertex-ai-key
 presentation:
-  logo: package:gemini
+  logo: package:vertexai
   monogram: V
   monochrome: false
   featured: true

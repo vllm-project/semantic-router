@@ -178,7 +178,14 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request, x *exchan
 	}
 	defer release()
 	r = withAPIPath(r, serving.APIPath)
-	listing := r.Method == http.MethodGet && r.URL.Path == "/v1/models"
+	// A trailing slash names the same path everywhere else in the request
+	// path, so the listing is not sent to the listener's API gate as an
+	// unknown path.
+	listing := isModelsListing(r.Method, r.URL.Path)
+	if listing {
+		// Both the routing core and System One must see the canonical listing path.
+		r = withAPIPath(r, func(string) string { return "/v1/models" })
+	}
 	models := serving.Models
 	if serving.Gate != nil && !listing {
 		allowed, detail, served := serving.Gate(r.URL.Path)
@@ -228,6 +235,12 @@ func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request, x *exchan
 	h.serveRouted(w, r, serving, x, models, route)
 }
 
+// isModelsListing reports whether the request asks for the model list, with
+// or without the trailing slash a base URL may contribute.
+func isModelsListing(method, path string) bool {
+	return method == http.MethodGet && strings.TrimSuffix(path, "/") == "/v1/models"
+}
+
 // isSystemOnePath reports whether a path is one of the System One API's.
 func isSystemOnePath(path string) bool {
 	switch path {
@@ -265,6 +278,7 @@ func (h *Handler) serveListing(w http.ResponseWriter, r *http.Request, serving S
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
@@ -277,7 +291,7 @@ func (h *Handler) serveRouted(w http.ResponseWriter, r *http.Request, serving Se
 	x.record.RequestID = r.Header.Get(headers.RequestID)
 	body, err := readBody(r, h.opts.MaxRequestBodyBytes)
 	if err != nil {
-		writeBodyReadError(w, err)
+		writeBodyReadError(w, r, err)
 		return
 	}
 	var strip map[string]bool
@@ -302,11 +316,27 @@ func (h *Handler) serveRouted(w http.ResponseWriter, r *http.Request, serving Se
 
 var errResponseStarted = errors.New("the response failed after it started")
 
+// writeEarlyHints sends hints as a 103 Early Hints response, then takes them
+// off the header map the final response starts from.
+func writeEarlyHints(w http.ResponseWriter, hints routing.Header) {
+	header := w.Header()
+	for _, field := range hints {
+		header.Add(field.Name, field.Value)
+	}
+	w.WriteHeader(http.StatusEarlyHints)
+	for _, field := range hints {
+		header.Del(field.Name)
+	}
+}
+
 // serve answers a plan and returns why the exchange ended early, the local
 // reply it answered with, or nil.
 func (h *Handler) serve(ctx context.Context, w http.ResponseWriter, serving Serving, plan *routing.Plan, x *exchange) error {
 	if plan.Immediate != nil {
 		return transportError(ctx, writeResponse(w, plan.Immediate))
+	}
+	if len(plan.EarlyHints) > 0 {
+		writeEarlyHints(w, plan.EarlyHints)
 	}
 	resp, closeBody, err := h.forward(ctx, serving, plan, x)
 	if err != nil {
@@ -330,8 +360,8 @@ func (h *Handler) serve(ctx context.Context, w http.ResponseWriter, serving Serv
 //
 // A local reply skips the response phases: Envoy's ext_proc ends processing
 // on Envoy's own local replies, so behind Envoy the client gets the reply as
-// it is. The session then ends with the reply, as x.local, so it knows what
-// the client got.
+// it is. Here the session names the model in its header. It then ends with the
+// reply, as x.local, so it knows what the client got.
 func (h *Handler) forward(ctx context.Context, serving Serving, plan *routing.Plan, x *exchange) (*routing.Response, func(), error) {
 	sent := time.Now()
 	result, err := serving.Upstream.Execute(ctx, plan.Call, h.opts.Listener)
@@ -342,7 +372,7 @@ func (h *Handler) forward(ctx context.Context, serving Serving, plan *routing.Pl
 		x.record.UpstreamServiceTime = time.Since(sent)
 		reply := localReply(err)
 		x.local = &routing.LocalReply{Status: reply.StatusCode, Failure: string(upstream.KindOf(err))}
-		return verbatim(reply), func() {}, nil
+		return verbatim(reply, plan), func() {}, nil
 	}
 	x.record.UpstreamServiceTime = time.Since(sent)
 	if result.Immediate != nil {
@@ -356,7 +386,7 @@ func (h *Handler) forward(ctx context.Context, serving Serving, plan *routing.Pl
 	closeBody := func() { _ = resp.Body.Close() }
 	if resp.Local != nil {
 		x.local = &routing.LocalReply{Status: resp.StatusCode, Failure: string(resp.Local.Kind)}
-		return verbatim(resp), closeBody, nil
+		return verbatim(resp, plan), closeBody, nil
 	}
 	out, err := serving.Engine.Respond(ctx, plan, &routing.UpstreamResponse{
 		Status:   resp.StatusCode,
@@ -403,11 +433,11 @@ func localReply(err error) *upstream.Response {
 }
 
 // verbatim is a local reply as the client receives it, with no response
-// phase applied. Local replies are short plain text, so the body is read
-// whole.
-func verbatim(resp *upstream.Response) *routing.Response {
+// phase applied but what the plan's session says of it in the header. Local
+// replies are short plain text, so the body is read whole.
+func verbatim(resp *upstream.Response, plan *routing.Plan) *routing.Response {
 	body, _ := io.ReadAll(resp.Body)
-	return &routing.Response{Status: resp.StatusCode, Header: routingHeader(resp.Header), Body: body}
+	return &routing.Response{Status: resp.StatusCode, Header: append(routingHeader(resp.Header), plan.LocalReplyHeader()...), Body: body}
 }
 
 func routingHeader(h http.Header) routing.Header {
@@ -438,6 +468,13 @@ func writeResponse(w http.ResponseWriter, resp *routing.Response) error {
 	}
 	w.WriteHeader(resp.Status)
 	if resp.Stream == nil {
+		// Go refuses any write after a status that carries no body, and wraps
+		// the refusal as a failure after the headers went out. A 204 or 304
+		// has no body to send, so stop at the status rather than reporting the
+		// refusal as a broken response.
+		if !statusAllowsBody(resp.Status) {
+			return nil
+		}
 		if _, err := w.Write(resp.Body); err != nil {
 			return errors.Join(errResponseStarted, err)
 		}
@@ -464,6 +501,13 @@ func writeResponse(w http.ResponseWriter, resp *routing.Response) error {
 	}
 }
 
+// statusAllowsBody reports whether a response status may carry a body. Go's
+// ResponseWriter rejects a write after 204 and 304, so writeResponse must stop
+// at the status for those rather than treat the refusal as a broken response.
+func statusAllowsBody(status int) bool {
+	return status != http.StatusNoContent && status != http.StatusNotModified
+}
+
 // transportError reports why the exchange ended early: the client's
 // cancellation or deadline wins over the write error it caused.
 func transportError(ctx context.Context, err error) error {
@@ -478,9 +522,10 @@ func transportError(ctx context.Context, err error) error {
 
 var errBodyTooLarge = errors.New("request body too large")
 
-// writeBodyReadError is shared by normal ingress and the h2c adapter, which
-// must consume the initial Upgrade body before it can enter the Handler.
-func writeBodyReadError(w http.ResponseWriter, err error) {
+func writeBodyReadError(w http.ResponseWriter, r *http.Request, err error) {
+	if r != nil && r.ProtoMajor == 1 {
+		w.Header().Set("Connection", "close")
+	}
 	var sizeErr *http.MaxBytesError
 	switch {
 	case errors.Is(err, errBodyTooLarge), errors.As(err, &sizeErr):
@@ -495,6 +540,9 @@ func writeBodyReadError(w http.ResponseWriter, err error) {
 func readBody(r *http.Request, limit int64) ([]byte, error) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return nil, nil
+	}
+	if r.ContentLength > limit {
+		return nil, errBodyTooLarge
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {

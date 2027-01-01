@@ -49,15 +49,15 @@ type responseGuardHold struct {
 }
 
 // holdStreamedAnswer asks the gateway to buffer a streamed answer whose
-// response_guard can refuse or rewrite it, or whose structured output pass
-// can replace it, so that no byte reaches the client before the Router has
-// read the whole answer. A gateway that streams the body anyway still sends
-// the client nothing early: the Router holds every part itself.
+// response_guard enforces or has opted into holding, or whose structured
+// output pass can replace it, so that no byte reaches the client before the
+// Router has read the whole answer. A gateway that streams the body anyway
+// still sends the client nothing early: the Router holds every part itself.
 func holdStreamedAnswer(ctx *RequestContext, response *ext_proc.ProcessingResponse) {
 	if ctx == nil || !ctx.IsStreamingResponse {
 		return
 	}
-	guarded := requestResponseGuard(ctx).Enforces()
+	guarded := requestResponseGuard(ctx).HoldsStream()
 	if !guarded && ctx.structuredOutputPass == nil {
 		return
 	}
@@ -119,6 +119,7 @@ func (r *OpenAIRouter) handleHeldStreamBody(body []byte, endOfStream bool, ctx *
 		return r.endUnreadStream(ctx, responseGuardIncomplete, heldStreamFailure(ctx, buffers.streamErr), heldStreamFailureReason(ctx, clean))
 	}
 	if passErr == nil && ctx.structuredOutputPass != nil && ctx.structuredOutputPass.answered {
+		appendReplyLosses(ctx, ctx.replyLosses)
 		hold.frames, passErr = r.encodeClientStream(ctx, *semanticResponse)
 	}
 	if passErr != nil {
@@ -249,9 +250,9 @@ func (r *OpenAIRouter) refuseHeldStream(ctx *RequestContext, protocolError *llmp
 }
 
 // responseGuardRefusal is the error a client receives for an answer a rule
-// blocked: a buffered answer's 400 and a stream's error event. It is the
-// invalid request a blocking fast_response gives, not a permission error,
-// which Claude Code reads as a failed login and retries.
+// blocked when it did not stream: the invalid request a blocking
+// fast_response gives, not a permission error, which Claude Code reads as a
+// failed login and retries.
 func responseGuardRefusal(rule *responseGuardRuleRun) *llmprotocol.ProtocolError {
 	return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "response_blocked", responseGuardBlockMessage(rule), nil)
 }
@@ -265,13 +266,26 @@ func (r *OpenAIRouter) streamedFallbackRefusal(ctx *RequestContext, refusal *llm
 
 // encodeStreamRefusal renders protocolError as a stream of the client's
 // protocol that fails at once: a Chat error chunk, a Responses response.failed
-// event or a Messages error event. It is empty when the refusal cannot be
-// encoded, so the answer stays refused.
+// event or a Messages error event. A block instead ends the stream as a
+// finished answer whose text is its message: agent harnesses re-send a
+// request whose stream fails, and Claude Code merges the next prompt into a
+// turn that has no answer, so a block would refuse that prompt too. The
+// answer reports the usage of the model call it replaces, which was made and
+// paid for and which harnesses count in their cost and context, and it is
+// stored as the turn's Responses object in place of the refused one. It is
+// empty when the refusal cannot be encoded, so the answer stays refused.
 func (r *OpenAIRouter) encodeStreamRefusal(ctx *RequestContext, protocolError *llmprotocol.ProtocolError) []byte {
-	body, err := r.encodeClientStream(ctx, llmprotocol.Response{
+	response := llmprotocol.Response{
 		Generation: 1, ID: heldStreamResponseID(ctx), CreatedAt: time.Now().UTC(),
 		Model: ctx.RequestModel, StopReason: llmprotocol.StopError, Error: protocolError,
-	})
+	}
+	if ctx.ResponsePath == headers.ResponsePathBlocked {
+		response = *syntheticTextResponse(ctx, protocolError.Message)
+		if answered := ctx.SemanticResponse; answered != nil && answered.Usage.State == llmprotocol.UsageAvailable {
+			response.Usage = answered.Usage
+		}
+	}
+	body, err := r.encodeClientStream(ctx, response)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "response_guard_refusal_encode_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
@@ -279,6 +293,11 @@ func (r *OpenAIRouter) encodeStreamRefusal(ctx *RequestContext, protocolError *l
 			"error":      err.Error(),
 		})
 		return nil
+	}
+	if ctx.ResponsePath == headers.ResponsePathBlocked {
+		// A Responses client with store on continues from the block's answer,
+		// also when a fallback answer was blocked and recorded as a 400.
+		r.persistResponse(ctx, &response, false)
 	}
 	return body
 }
@@ -302,7 +321,7 @@ func (r *OpenAIRouter) encodeClientStream(ctx *RequestContext, response llmproto
 		Context: ctx.TraceContext, Source: format, Target: format,
 		Options: clientStreamOptions(ctx), ResponseRender: responseObjectRender(ctx),
 	})
-	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostics...)
+	appendReplyLosses(ctx, diagnostics)
 	return body, err
 }
 
@@ -329,7 +348,7 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 		return protocolError
 	}
 	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete",
-		"the model's stream ended before the answer was complete", streamErr)
+		"The model's stream ended before the answer was complete. You can retry your request.", streamErr)
 }
 
 // heldStreamFailureReason is why the record of a held stream that ended
@@ -339,6 +358,9 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 func heldStreamFailureReason(ctx *RequestContext, clean bool) string {
 	state := ctx.SemanticStreamState
 	switch {
+	case ctx.streamCut != nil:
+		reason, _ := brokenStream(ctx.streamCut)
+		return reason
 	case state != nil && state.failed != nil:
 		return "upstream_error_response"
 	case clean && state.delivered():

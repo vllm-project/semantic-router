@@ -153,8 +153,15 @@ func preparePostgresInsertRecord(record Record) (Record, error) {
 		}
 		record.ID = id
 	}
+	// The zone-less columns keep a time's wall clock and drop its zone, so
+	// every time is written as UTC.
 	if record.Timestamp.IsZero() {
-		record.Timestamp = time.Now().UTC()
+		record.Timestamp = time.Now()
+	}
+	record.Timestamp = record.Timestamp.UTC()
+	if record.EndedAt != nil {
+		endedAt := record.EndedAt.UTC()
+		record.EndedAt = &endedAt
 	}
 	if record.LifecycleState == "" {
 		record.LifecycleState = LifecycleInProgress
@@ -184,12 +191,12 @@ func (record postgresInsertRecord) args() []interface{} {
 		record.projectionScoresJSON,
 		record.signalConfidencesJSON,
 		record.signalValuesJSON,
-		record.toolTraceJSON,
-		record.projectionTraceJSON,
-		record.sessionPolicyJSON,
-		record.routeDiagnosticsJSON,
-		record.learningJSON,
-		record.outcomesJSON,
+		nullableJSONArg(record.toolTraceJSON),
+		nullableJSONArg(record.projectionTraceJSON),
+		nullableJSONArg(record.sessionPolicyJSON),
+		nullableJSONArg(record.routeDiagnosticsJSON),
+		nullableJSONArg(record.learningJSON),
+		nullableJSONArg(record.outcomesJSON),
 		record.record.RequestBody,
 		record.record.ResponseBody,
 		record.record.ResponseStatus,
@@ -236,18 +243,18 @@ func (record postgresInsertRecord) args() []interface{} {
 		emptyStringSQL(record.record.Recipe),
 		record.safetyEvidenceJSON,
 		record.routingMetadataJSON,
-		record.providerCacheJSON,
+		nullableJSONArg(record.providerCacheJSON),
 		record.record.PromptOriginalBytes,
 		emptyStringSQL(record.record.PromptOriginalSHA256),
 		emptyStringSQL(string(record.record.RequestKind)),
-		record.reviewJSON,
+		nullableJSONArg(record.reviewJSON),
 		emptyStringSQL(reviewStatus(record.record.Review)),
 		emptyStringSQL(record.record.Review.Outcome()),
 		emptyStringSQL(record.record.Review.RiskLevel()),
 		emptyStringSQL(record.record.ThreadID),
 		emptyStringSQL(record.record.TurnID),
 		emptyStringSQL(record.record.ParentTurnID),
-		record.costAccountingJSON,
+		nullableJSONArg(record.costAccountingJSON),
 	}
 }
 

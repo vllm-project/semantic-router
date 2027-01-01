@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from ...text import bounds
-from ..decision3.prompt import PromptEncoder, render
+from ..decision3.prompt import GENERATION, PromptEncoder, opening
 from ..vela2.words import words_of
 
 WINDOW, STRIDE, MAX_TARGET = 1800, 1536, 2048
@@ -91,42 +91,68 @@ class Renderer:
         labels: list[tuple[str, str]],
         text: str,
         shift: int,
+        cache: dict[Any, Any] | None = None,
     ) -> Window:
         state, start = self.state(parts, target, text)
+        prefix_key = ("prefix", state, text, start)
+        cached_prefix = cache.get(prefix_key) if cache is not None else None
+        if cached_prefix is None:
+            open_parts = opening()
+            text_start = sum(len(p) for p in open_parts) + len("State:\n") + start
+            prefix_enc = (
+                cache.get(("prefix_enc", id(self.prompts), state))
+                if cache is not None and state
+                else None
+            )
+            if prefix_enc is None:
+                prefix_prompt = [
+                    *open_parts,
+                    f"State:\n{state if state else '(empty)'}\n\n",
+                ]
+                prefix_enc = self.prompts.encode(prefix_prompt)
+            p_offsets = np.asarray(prefix_enc.offsets, dtype=np.int32).reshape(-1, 2)
+            words = words_of(text, p_offsets - text_start)
+            cached_prefix = (
+                tuple(prefix_enc.ids),
+                tuple(int(t) for t in words.first),
+                tuple((int(a), int(b)) for a, b in words.offsets),
+            )
+            if cache is not None:
+                cache[prefix_key] = cached_prefix
+        prefix_ids, word_tokens, base_word_offsets = cached_prefix
+        prefix_len = len(prefix_ids)
+
         options = [
             f"{code}: {name if not description else name + ': ' + description}"
             for code, (name, description) in zip(self.codes, labels, strict=False)
         ]
-        head = [
-            "State:",
-            state if state else "(empty)",
-            "",
+        q_head = [
             "Question:",
             question,
             "",
             "Options:",
         ]
-        user = "\n".join(
-            head + options + ["", "Reply with only the code of the best option."]
+        suffix_text = "\n".join(
+            q_head + options + ["", "Reply with only the code of the best option."]
         )
-        rendered = render(user)
-        user_start = "".join(rendered).index(user)
-        text_start = user_start + len("State:\n") + start
-        encoding = self.prompts.encode(rendered)
-        offsets = np.asarray(encoding.offsets, dtype=np.int32).reshape(-1, 2)
-        words = words_of(text, offsets - text_start)
-        spans, firsts = words.offsets, words.first
-        position = user_start + len("\n".join(head)) + 1
+        suffix_enc = self.prompts.encode([suffix_text, *GENERATION])
+        s_offsets = np.asarray(suffix_enc.offsets, dtype=np.int32).reshape(-1, 2)
+        position = len("\n".join(q_head)) + 1
         ranges = []
-        begins, ends = offsets[:, 0], offsets[:, 1]
+        begins, ends = s_offsets[:, 0], s_offsets[:, 1]
         for line in options:
             inside = np.nonzero((begins < position + len(line)) & (ends > position))[0]
-            ranges.append((int(inside[0]), int(inside[-1])))
+            ranges.append((prefix_len + int(inside[0]), prefix_len + int(inside[-1])))
             position += len(line) + 1
+        word_offsets = (
+            base_word_offsets
+            if shift == 0
+            else tuple((a + shift, b + shift) for a, b in base_word_offsets)
+        )
         return Window(
-            ids=tuple(encoding.ids),
-            word_tokens=tuple(int(t) for t in firsts),
-            word_offsets=tuple((int(a) + shift, int(b) + shift) for a, b in spans),
+            ids=prefix_ids + tuple(suffix_enc.ids),
+            word_tokens=word_tokens,
+            word_offsets=word_offsets,
             option_ranges=tuple(ranges),
         )
 
@@ -152,6 +178,7 @@ class Renderer:
         question: str,
         labels: list[tuple[str, str]],
         budget: int | None = None,
+        cache: dict[Any, Any] | None = None,
     ) -> tuple[list[Window], int] | None:
         """The question's windows and its target's token count.
 
@@ -159,18 +186,36 @@ class Renderer:
         rendered.
         """
         text = dict(parts)[target]
-        encoding = self.read(text, budget)
+        read_key = ("read", text, budget)
+        if cache is not None and read_key in cache:
+            encoding = cache[read_key]
+        else:
+            encoding = self.read(text, budget)
+            if cache is not None:
+                cache[read_key] = encoding
         if encoding is None:
             return None
         count = len(encoding.ids)
         if count <= MAX_TARGET:
-            return [self.window(parts, target, question, labels, text, 0)], count
-        offsets = np.asarray(encoding.offsets, dtype=np.int32).reshape(-1, 2)
-        firsts = words_of(text, offsets).first
-        out = []
-        for a, b in windows(firsts, count):
-            start, end = int(offsets[a][0]), int(offsets[b - 1][1])
-            out.append(
-                self.window(parts, target, question, labels, text[start:end], start)
+            return [
+                self.window(parts, target, question, labels, text, 0, cache=cache)
+            ], count
+        slices_key = ("slices", text, budget)
+        if cache is not None and slices_key in cache:
+            slices = cache[slices_key]
+        else:
+            offsets = np.asarray(encoding.offsets, dtype=np.int32).reshape(-1, 2)
+            firsts = words_of(text, offsets).first
+            slices = [
+                (int(offsets[a][0]), int(offsets[b - 1][1]))
+                for a, b in windows(firsts, count)
+            ]
+            if cache is not None:
+                cache[slices_key] = slices
+        out = [
+            self.window(
+                parts, target, question, labels, text[start:end], start, cache=cache
             )
+            for start, end in slices
+        ]
         return out, count

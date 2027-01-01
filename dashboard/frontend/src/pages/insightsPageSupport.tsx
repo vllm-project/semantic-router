@@ -30,6 +30,7 @@ import {
   describeRouterCalls,
   isLooperRecord,
 } from './insightsCostAccounting'
+import { withBasePath } from '../utils/basePath'
 
 export { filterInsightsRecords } from './insightsPageFilters'
 export { collectSignals } from './insightsRecordSignals'
@@ -304,7 +305,7 @@ export function buildInsightsRecordSections(
         label: 'Current pricing',
         value: (
           <>
-            <a className="text-primary hover:underline" href="/models/backends">
+            <a className="text-primary hover:underline" href={withBasePath('/models/backends')}>
               View current configured model rates
             </a>
             . Current rates may differ from this record; historical records are not repriced.
@@ -495,9 +496,7 @@ function buildRequestResponseFields(
   if (fields.length === 0 && !canViewBodies) {
     fields.push({
       label: 'Request and response bodies',
-      value: renderLockedBody(
-        'Hidden for your role: captured bodies and tool payloads need the config.write permission.',
-      ),
+      value: renderLockedBody('Content hidden'),
       fullWidth: true,
     })
   }

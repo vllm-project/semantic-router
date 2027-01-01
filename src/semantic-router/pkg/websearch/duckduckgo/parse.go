@@ -11,8 +11,12 @@ import (
 // DuckDuckGo serves today; parseSimpleResults is the fallback when the
 // primary patterns stop matching.
 var (
-	linkPattern            = regexp.MustCompile(`<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([^<]*)</a>`)
-	snippetPattern         = regexp.MustCompile(`<a[^>]*class="result__snippet"[^>]*>([^<]*(?:<[^>]*>[^<]*</[^>]*>)*[^<]*)</a>`)
+	linkPattern = regexp.MustCompile(`<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([^<]*)</a>`)
+	// The snippet body is text interleaved with inline tags (DuckDuckGo
+	// bolds every query term, so text usually sits between <b> runs). The
+	// tag alternative excludes the closing </a> so the body cannot run
+	// past the end of the snippet into the following results.
+	snippetPattern         = regexp.MustCompile(`<a[^>]*class="result__snippet"[^>]*>([^<]*(?:<(?:[^>/][^>]*|/(?:[^a>]|a[^>])[^>]*)>[^<]*)*)</a>`)
 	snippetAltPattern      = regexp.MustCompile(`class="result__snippet"[^>]*>([^<]+)`)
 	uddgPattern            = regexp.MustCompile(`uddg=([^&"]+)`)
 	titlePattern           = regexp.MustCompile(`result__a[^>]*>([^<]+)`)
@@ -33,7 +37,7 @@ func parseResults(page string, maxResults int, logf func(string, ...any)) []Resu
 		snippetMatches = snippetAltPattern.FindAllStringSubmatch(page, -1)
 	}
 
-	for i := 0; i < len(linkMatches) && i < maxResults; i++ {
+	for i := 0; i < len(linkMatches) && len(results) < maxResults; i++ {
 		if len(linkMatches[i]) < 3 {
 			continue
 		}
@@ -77,8 +81,11 @@ func parseSimpleResults(page string, maxResults int) []Result {
 
 	blocks := strings.Split(page, "result__body")
 	for i, block := range blocks {
-		if i == 0 || i > maxResults {
+		if i == 0 {
 			continue
+		}
+		if len(results) >= maxResults {
+			break
 		}
 
 		urlMatch := uddgPattern.FindStringSubmatch(block)
@@ -156,8 +163,12 @@ func extractDomain(raw string) string {
 	return parsed.Host
 }
 
+// cleanHTMLTags removes inline tags without inserting spaces, so a bold
+// run inside a word or next to punctuation stays joined to its neighbours
+// ("<b>regexp</b>.Compile" -> "regexp.Compile"). Surrounding whitespace in
+// the source already separates words; cleanExtraWhitespace collapses it.
 func cleanHTMLTags(s string) string {
-	return strings.TrimSpace(htmlTagPattern.ReplaceAllString(s, " "))
+	return strings.TrimSpace(htmlTagPattern.ReplaceAllString(s, ""))
 }
 
 func cleanExtraWhitespace(s string) string {

@@ -30,7 +30,11 @@ func (decoder *responsesStreamDecoder) decodeResponsesLifecycleEvent(
 	case "response.content_part.added", "response.content_part.done",
 		"response.output_text.done", "response.refusal.done",
 		"response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
-		"response.reasoning_summary_text.done", "response.reasoning_text.done":
+		"response.reasoning_summary_text.done", "response.reasoning_text.done",
+		// A web search's progress carries nothing but its item: the item's
+		// added and done events hold it, and a Responses client gets the
+		// progress again around them.
+		"response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
 		return nil, nil, nil
 	case "response.metadata":
 		// ChatGPT's Codex backend reports moderation results mid-stream. The
@@ -114,6 +118,9 @@ func (decoder *responsesStreamDecoder) applyResponsesItemStart(event *llmprotoco
 	decoder.itemTypes[responsesWireOutputIndex(wire)] = item.Type
 	event.Role = llmprotocol.RoleAssistant
 	switch item.Type {
+	case "message":
+		// messagePhaseDiagnostics reports a label this leaves unset.
+		event.Phase, _, _ = decodeResponsesPhase(item.Phase)
 	case "function_call", "custom_tool_call":
 		call := llmprotocol.ToolCall{ID: item.CallID, Name: item.Name, Arguments: item.Arguments, Namespace: item.Namespace}
 		if item.Type == "custom_tool_call" {
@@ -127,6 +134,9 @@ func (decoder *responsesStreamDecoder) applyResponsesItemStart(event *llmprotoco
 			Kind:           llmprotocol.ContentGeneratedImage,
 			GeneratedImage: decodeResponsesGeneratedImage(item),
 		}
+	case "web_search_call":
+		content := responsesHostedToolContent(item)
+		event.Content = &content
 	}
 	return nil
 }
@@ -269,7 +279,12 @@ func (decoder *responsesStreamDecoder) validateCompletedResponseItem(wire respon
 			"stream_item_status_mismatch", "Responses image generation item done event requires completed or failed status",
 		)
 	}
-	if item.Type != "image_generation_call" && item.Status != "" && item.Status != "completed" && item.Status != "incomplete" {
+	if item.Type == "web_search_call" && item.Status != "completed" && item.Status != "failed" {
+		return responsesItemWire{}, invalidProviderResponse(
+			"stream_item_status_mismatch", "Responses web search item done event requires completed or failed status",
+		)
+	}
+	if item.Type != "image_generation_call" && item.Type != "web_search_call" && item.Status != "" && item.Status != "completed" && item.Status != "incomplete" {
 		return responsesItemWire{}, invalidProviderResponse(
 			"stream_item_status_mismatch", "Responses output item done event requires completed or incomplete status",
 		)
@@ -296,6 +311,9 @@ func (decoder *responsesStreamDecoder) applyCompletedResponseItemKind(
 		if decoder.itemKinds[responsesWireOutputIndex(wire)] == llmprotocol.ContentToolCall {
 			return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_item_kind_mismatch", "upstream completed a tool item as a message", nil)
 		}
+		// A backend may label a message only when it completes, and a label it
+		// changes there is the one the item completed with, so it wins.
+		event.Phase, _, _ = decodeResponsesPhase(item.Phase)
 	case "reasoning":
 		event.Content = &llmprotocol.Content{Kind: llmprotocol.ContentReasoning}
 		encrypted, err := decodeResponsesEncryptedReasoning(item, decoder.policy, true)
@@ -310,6 +328,9 @@ func (decoder *responsesStreamDecoder) applyCompletedResponseItemKind(
 			Kind:           llmprotocol.ContentGeneratedImage,
 			GeneratedImage: decodeResponsesGeneratedImage(item),
 		}
+	case "web_search_call":
+		content := responsesHostedToolContent(item)
+		event.Content = &content
 	default:
 		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_output_item", "Responses completed an unsupported output item", nil)
 	}
@@ -368,8 +389,7 @@ func (decoder *responsesStreamDecoder) Finalize(reason error) ([]llmprotocol.Eve
 	if frameErr != nil {
 		return events, diagnostics, frameErr
 	}
-	terminalEvents, finalizeDiagnostics, err := decoder.finalize(reason)
+	terminalEvents, err := decoder.finalize(reason)
 	events = append(events, terminalEvents...)
-	diagnostics = appendDiagnostics(diagnostics, finalizeDiagnostics, decoder.policy.Limits.Diagnostics)
 	return events, diagnostics, err
 }

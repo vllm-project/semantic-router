@@ -123,6 +123,44 @@ func TestRoutingPoliciesRejectInvalidDSL(t *testing.T) {
 	}
 }
 
+func TestMultiFactorRuntimeMetricsRoundTrip(t *testing.T) {
+	source := `ROUTE choose {
+ PRIORITY 1
+ MODEL "a", "b"
+ ALGORITHM multi_factor {
+  runtime_metrics: {type: "vllm_router", endpoint: "http://router:8000", bearer_token_env: "FLEET_TOKEN", on_error: local, timeout_millis: 250, refresh_millis: 1000, scheduling_endpoints: {a: "http://sched-a:8100"}, model_ids: {a: "served-a"}}
+  weights: {quality: 0.4, latency: 0.2, cost: 0.2, load: 0.1, kv_pressure: 0.05, headroom: 0.05}
+  on_no_candidates: fail
+ }
+}`
+	cfg, errs := Compile(source)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	want := cfg.Decisions[0].Algorithm
+	metrics := want.MultiFactor.RuntimeMetrics
+	if metrics == nil || metrics.Type != "vllm_router" || metrics.Endpoint != "http://router:8000" ||
+		metrics.BearerTokenEnv != "FLEET_TOKEN" || metrics.OnError != "local" ||
+		metrics.TimeoutMillis != 250 || metrics.RefreshMillis != 1000 ||
+		metrics.SchedulingEndpoints["a"] != "http://sched-a:8100" || metrics.ModelIDs["a"] != "served-a" {
+		t.Fatalf("compile lost runtime_metrics: %+v", metrics)
+	}
+	if want.MultiFactor.Weights == nil || want.MultiFactor.Weights.KVPressure != 0.05 || want.MultiFactor.Weights.Headroom != 0.05 {
+		t.Fatalf("compile lost capacity weights: %+v", want.MultiFactor.Weights)
+	}
+	output, err := DecompileConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, errs := Compile(output)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if !reflect.DeepEqual(want, again.Decisions[0].Algorithm) {
+		t.Fatalf("algorithm changed:\n%s", output)
+	}
+}
+
 func TestMultiFactorObjectiveAndQualityRoundTrip(t *testing.T) {
 	source := `ROUTE choose {
  PRIORITY 1

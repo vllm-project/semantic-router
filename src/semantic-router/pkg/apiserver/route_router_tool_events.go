@@ -83,6 +83,10 @@ func (s *ClassificationAPIServer) handleRouterToolEvents(w http.ResponseWriter, 
 	}
 	runtime, release := s.currentReplayRuntime()
 	defer release()
+	if runtime == nil {
+		s.writeReplayUnavailableResponse(w)
+		return
+	}
 	recorder, ok := runtime.(toolEventRecorder)
 	if !ok {
 		s.writeErrorResponse(w, http.StatusNotFound, "REPLAY_UNAVAILABLE", "router replay is disabled or unavailable")

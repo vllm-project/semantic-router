@@ -15,7 +15,7 @@ capability, and residency constraints that are unsafe to infer from prompt text
 alone. The Router must use that information when selecting a **logical model**
 without becoming an agent orchestrator.
 
-The [Agent Routing recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md)
+The [Agent Routing recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/agent/README.md)
 routes agentic **workloads to model lanes**. [Router Flow](./router-flow-workflows)
 orchestrates bounded multi-**model** workflows. [Session-aware selection](https://github.com/vllm-project/semantic-router/blob/main/src/semantic-router/pkg/selection/session_aware.go) already
 applies tool-loop and handoff policy during model switches. None of these define
@@ -248,4 +248,4 @@ them silently:
 - [Unified Config Contract v0.3](./unified-config-contract-v0-3)
 - [Router Flow Workflows](./router-flow-workflows)
 - [Model Execution Fallback](./model-execution-fallback)
-- [Agent Routing recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/agent/README.md)
+- [Agent Routing recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/agent/README.md)

@@ -28,6 +28,9 @@ func validateDecisionContracts(cfg *RouterConfig) error {
 	if err := validateDecisionRetentionContracts(cfg); err != nil {
 		return err
 	}
+	if err := validateDecisionHandoffContracts(cfg); err != nil {
+		return err
+	}
 	reportAmbiguousConfidencePools(cfg)
 	return validateDecisionPluginContracts(cfg)
 }
@@ -651,6 +654,9 @@ func validateDecisionMultiFactorAlgorithm(decisionName string, cfg *MultiFactorS
 		return fmt.Errorf("decision '%s': algorithm.type=multi_factor requires algorithm.multi_factor configuration", decisionName)
 	}
 	path := fmt.Sprintf("decision '%s', algorithm.multi_factor", decisionName)
+	if err := validateRuntimeMetrics(cfg.RuntimeMetrics, path+".runtime_metrics"); err != nil {
+		return err
+	}
 	if cfg.ExpectedOutputTokens != nil && *cfg.ExpectedOutputTokens <= 0 {
 		return fmt.Errorf("%s.expected_output_tokens must be positive", path)
 	}
@@ -747,8 +753,23 @@ func validateMultiFactorEstimateReaders(cfg *MultiFactorSelectionConfig, path st
 }
 
 func validateMultiFactorObjective(cfg *MultiFactorSelectionConfig, path string) error {
-	if cfg.SLO != nil && (cfg.SLO.MaxEstimatedCost < 0 || math.IsNaN(cfg.SLO.MaxEstimatedCost) || math.IsInf(cfg.SLO.MaxEstimatedCost, 0)) {
-		return fmt.Errorf("%s.slo.max_estimated_cost must be a finite, non-negative cost", path)
+	if cfg.SLO != nil {
+		for _, ceiling := range []struct {
+			name  string
+			value float64
+		}{
+			{"max_tpot_ms", cfg.SLO.MaxTPOTMs},
+			{"max_ttft_ms", cfg.SLO.MaxTTFTMs},
+			{"max_cost_per_1m", cfg.SLO.MaxCostPer1M},
+			{"max_estimated_cost", cfg.SLO.MaxEstimatedCost},
+		} {
+			if ceiling.value < 0 || math.IsNaN(ceiling.value) || math.IsInf(ceiling.value, 0) {
+				return fmt.Errorf("%s.slo.%s must be a finite, non-negative value", path, ceiling.name)
+			}
+		}
+		if cfg.SLO.MaxInflight < 0 {
+			return fmt.Errorf("%s.slo.max_inflight must be non-negative", path)
+		}
 	}
 	if cfg.Objective != nil && cfg.Objective.Strategy != MultiFactorObjectiveUtility && cfg.Objective.ValuePerSuccess != 0 {
 		return fmt.Errorf("%s.objective.value_per_success requires strategy=%q", path, MultiFactorObjectiveUtility)
@@ -801,10 +822,14 @@ func validateMultiFactorWeights(weights *MultiFactorWeightsConfig, path string) 
 		return nil
 	}
 	for name, value := range map[string]float64{
-		"quality": weights.Quality,
-		"latency": weights.Latency,
-		"cost":    weights.Cost,
-		"load":    weights.Load,
+		"quality":        weights.Quality,
+		"latency":        weights.Latency,
+		"cost":           weights.Cost,
+		"load":           weights.Load,
+		"kv_pressure":    weights.KVPressure,
+		"headroom":       weights.Headroom,
+		"queue":          weights.Queue,
+		"cache_affinity": weights.CacheAffinity,
 	} {
 		if value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 			return fmt.Errorf("%s.%s must be finite and non-negative", path, name)

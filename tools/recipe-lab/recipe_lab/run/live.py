@@ -1275,6 +1275,7 @@ def verify_live(
     baseline_replay_rows: Sequence[dict[str, Any]] | None = None,
     candidate_management_endpoint: str | None = None,
     baseline_management_endpoint: str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Drive sr-bench for one candidate and decide the live verdict (I).
 
@@ -1298,11 +1299,12 @@ def verify_live(
     M4: when the spec declares `references`, each reference arm runs once
     as a single-model run on the frozen protocol (the baseline manifest
     with its targets replaced by the registry document); run ids are
-    cached by (dataset hash, protocol hash, alias) in `run_cache` so
-    several candidates reuse the same reference runs. The arms' values
-    anchor ref-bound constraints, and a Pareto table (accuracy with its
-    interval, measured-or-assumed cost, latency percentiles) lands in
-    `pareto` for the report.
+    cached by (dataset hash, protocol hash, alias, registry document) in
+    `run_cache` so several candidates reuse the same reference runs; a
+    changed target definition is new evidence, and `force` bypasses the
+    cache. The arms' values anchor ref-bound constraints, and a Pareto
+    table (accuracy with its interval, measured-or-assumed cost, latency
+    percentiles) lands in `pareto` for the report.
 
     `targets` are the registered sr-bench MoM target ids the router is
     serving the candidate config on. Each must be registered with a frozen
@@ -1702,15 +1704,26 @@ def verify_live(
         cache_dirty = False
         for role in ("strong", "weak"):
             alias = getattr(spec.references, role)
-            key = f"{actual}:{manifest_hash}:{alias}"
-            run_id = cache.get(key)
+            registry_doc = next(
+                (entry for entry in cli.targets() if entry.get("id") == alias),
+                None,
+            )
+            # M4: the cache key includes the registry document - the same
+            # alias with a different endpoint/model is different evidence.
+            identity = (
+                hashlib.sha256(
+                    json.dumps(
+                        registry_doc, sort_keys=True, ensure_ascii=False
+                    ).encode()
+                ).hexdigest()
+                if registry_doc is not None
+                else "unregistered"
+            )
+            key = f"{actual}:{manifest_hash}:{alias}:{identity}"
+            run_id = None if force else cache.get(key)
             cached = run_id is not None
             completed = cached
             if not cached:
-                registry_doc = next(
-                    (entry for entry in cli.targets() if entry.get("id") == alias),
-                    None,
-                )
                 if registry_doc is None:
                     incomplete.append(
                         f"reference arm {role!r}: target {alias!r} is not "

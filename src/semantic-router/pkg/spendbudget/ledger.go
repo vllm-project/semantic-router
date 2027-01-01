@@ -125,6 +125,7 @@ func formatAmount(amount float64) string {
 
 type account struct {
 	spent, reserved float64
+	holds           int
 	start, end      time.Time
 	used            time.Time
 	idle            time.Duration
@@ -173,7 +174,9 @@ func (l *Ledger) Reserve(limits []Limit, estimate float64) (*Hold, *Refusal) {
 		return nil, refusal
 	}
 	for _, limit := range limits {
-		l.account(limit).reserved += estimate
+		acct := l.account(limit)
+		acct.reserved += estimate
+		acct.holds++
 	}
 	return &Hold{ledger: l, limits: limits, estimate: estimate}, nil
 }
@@ -265,6 +268,10 @@ func (h *Hold) finish(actual float64) {
 	for _, limit := range h.limits {
 		acct := l.account(limit)
 		acct.reserved = max(acct.reserved-h.estimate, 0)
+		acct.holds--
+		if acct.holds == 0 {
+			acct.reserved = 0
+		}
 		acct.spent += actual
 	}
 }
@@ -313,7 +320,7 @@ func (l *Ledger) prune(now time.Time) {
 // expired reports an account nothing holds a reservation on whose window
 // has ended, or that has been idle too long.
 func (a *account) expired(now time.Time) bool {
-	if a.reserved != 0 {
+	if a.holds != 0 {
 		return false
 	}
 	if !a.end.IsZero() {

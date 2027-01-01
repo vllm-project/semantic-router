@@ -2,6 +2,7 @@ package gatewayparity
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"maps"
@@ -75,10 +76,21 @@ recipes:
 
 const fallbackRequest = `{"model":"vllm-sr/auto","messages":[{"role":"user","content":"Hello there."}]}`
 
-// scriptedBackend answers every request with one status and body, and counts
-// the requests it saw.
+// withFailover, after fallbackConfig, turns the session policy's failover on.
+const withFailover = `
+global:
+  router:
+    learning:
+      enabled: true
+      adaptation: {enabled: false}
+      protection: {enabled: true, scope: session, session_policy: {enabled: true, failover: {enabled: true}}}
+`
+
+// scriptedBackend answers every request with one status, header and body, and
+// counts the requests it saw.
 type scriptedBackend struct {
 	status int
+	header map[string]string
 	body   string
 	hits   atomic.Int32
 	// seen is the header of the last request.
@@ -91,6 +103,9 @@ func (b *scriptedBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.seen.Store(&header)
 	_, _ = io.Copy(io.Discard, r.Body)
 	w.Header().Set("Content-Type", "application/json")
+	for name, value := range b.header {
+		w.Header().Set(name, value)
+	}
 	w.WriteHeader(b.status)
 	_, _ = io.WriteString(w, b.body)
 }
@@ -260,6 +275,34 @@ func TestFallbackServesTheCandidateInBothModes(t *testing.T) {
 	}
 }
 
+// Under the session policy's failover the primary is asked once more after a
+// 500, in both modes, unless its reply says not to, or not soon.
+func TestAFailoverAsksOnceMoreAfterA500InBothModes(t *testing.T) {
+	configYAML := strings.Replace(fallbackConfig, "[502, 503, 504]", "[500, 502, 503, 504]", 1) + withFailover
+	for _, tc := range []struct {
+		says  map[string]string
+		asked int32
+		wait  time.Duration
+	}{
+		{nil, 2, 0},
+		{map[string]string{"X-Should-Retry": "true", "Retry-After-Ms": "600"}, 2, 600 * time.Millisecond},
+		{map[string]string{"X-Should-Retry": "false"}, 1, 0},
+		{map[string]string{"Retry-After": "3"}, 1, 0},
+	} {
+		for _, native := range []bool{true, false} {
+			primary := &scriptedBackend{status: http.StatusInternalServerError, header: tc.says, body: openAIError("failed")}
+			secondary := &scriptedBackend{status: http.StatusOK, body: chatCompletion("from the fallback model")}
+			frontend := gatewayOver(t, configYAML, map[string]http.Handler{"PRIMARY": primary, "SECONDARY": secondary}, native)
+			started := time.Now()
+			got := postChatWithHeaders(t, frontend, map[string]string{"x-claude-code-session-id": rand.Text()}) // a session of an earlier run keeps off the primary
+			if got.status != http.StatusOK || primary.hits.Load() != tc.asked || secondary.hits.Load() != 1 || time.Since(started) < tc.wait {
+				t.Fatalf("native=%t, %v: %s after %d primary and %d secondary calls in %v, want %d and 1 in at least %v",
+					native, tc.says, got, primary.hits.Load(), secondary.hits.Load(), time.Since(started), tc.asked, tc.wait)
+			}
+		}
+	}
+}
+
 func TestNativeFallbackDeadlineCoversProviderRetries(t *testing.T) {
 	for _, tc := range []struct {
 		name, total, perAttempt string
@@ -305,6 +348,94 @@ func TestNativeFallbackDeadlineCoversProviderRetries(t *testing.T) {
 				t.Fatalf("response = %s after %d candidate calls, want HTTP 504 and at most %d calls", got, calls.Load(), tc.maxCalls)
 			}
 		})
+	}
+}
+
+func TestNativeFallbackDispatchesBeforePrimaryErrorBodyFinishes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		prefix   string
+		failover bool
+		status   int
+		primary  int32 // how often the primary is asked
+		total    string
+	}{
+		{"headers only", "", false, http.StatusServiceUnavailable, 1, "1s"},
+		{"partial error body", `{"error":`, false, http.StatusServiceUnavailable, 1, "1s"},
+		{"failover headers only", "", true, http.StatusGatewayTimeout, 1, "1s"},
+		{"failover partial error body", `{"error":{"message":"timed out"`, true, http.StatusGatewayTimeout, 1, "1s"},
+		{"failover after a retry of a 500", `{"error":{"message":"failed"`, true, http.StatusInternalServerError, 2, "3s"},
+		{"failover after a retry", `{"error":{"message":"overloaded"`, true, http.StatusServiceUnavailable, 2, "3s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			maxAttempts := "2"
+			if tc.failover {
+				maxAttempts = "3"
+			}
+			configYAML := strings.NewReplacer(
+				"    - name: primary-model\n", "    - name: primary-model\n      reliability:\n        first_byte_timeout: 5s\n",
+				"      max_attempts: 3\n", "      max_attempts: "+maxAttempts+"\n      total_timeout: "+tc.total+"\n      per_attempt_timeout: 500ms\n",
+				"retryable_status_codes: [502, 503, 504]", "retryable_status_codes: [500, 502, 503, 504]",
+			).Replace(fallbackConfig)
+			if tc.failover {
+				configYAML += withFailover
+			}
+			backupStarted := make(chan struct{})
+			var primaryHits, secondaryHits atomic.Int32
+			primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				primaryHits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.prefix)
+				w.(http.Flusher).Flush()
+				select {
+				case <-backupStarted:
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+			})
+			secondary := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if secondaryHits.Add(1) == 1 {
+					close(backupStarted)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, `data: {"id":"chatcmpl-backup","object":"chat.completion.chunk","created":1,"model":"fallback-model","choices":[{"index":0,"delta":{"role":"assistant","content":"from backup"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+			})
+			frontend := gatewayOver(t, configYAML, map[string]http.Handler{"PRIMARY": primary, "SECONDARY": secondary}, true)
+			payload := strings.Replace(fallbackRequest, "{", `{"stream":true,`, 1)
+			req, err := http.NewRequest(http.MethodPost, frontend.URL+"/v1/chat/completions", strings.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			if tc.failover {
+				req.Header.Set("x-claude-code-session-id", rand.Text()) // a session of an earlier run keeps off the primary
+			}
+			resp, err := frontend.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "from backup") || !strings.Contains(string(body), "data: [DONE]") {
+				t.Fatalf("status=%d primary=%d secondary=%d body=%q err=%v, want the backup stream",
+					resp.StatusCode, primaryHits.Load(), secondaryHits.Load(), body, err)
+			}
+			if primaryHits.Load() != tc.primary || secondaryHits.Load() != 1 {
+				t.Fatalf("hits primary=%d secondary=%d, want %d primary and 1 secondary call",
+					primaryHits.Load(), secondaryHits.Load(), tc.primary)
+			}
+		})
+	}
+}
+
+func TestNativeFallbackPreservesPrimaryBodyWhenNoRetryIsSent(t *testing.T) {
+	configYAML := strings.Replace(fallbackConfig, "max_attempts: 3", "max_attempts: 1", 1)
+	primary := &scriptedBackend{status: http.StatusServiceUnavailable, body: openAIError("primary diagnostic")}
+	secondary := &scriptedBackend{status: http.StatusOK, body: chatCompletion("unused")}
+	got := postChat(t, gatewayOver(t, configYAML, map[string]http.Handler{"PRIMARY": primary, "SECONDARY": secondary}, true))
+	if got.status != http.StatusServiceUnavailable || !strings.Contains(got.body, "primary diagnostic") || secondary.hits.Load() != 0 {
+		t.Fatalf("response = %s after %d backup calls, want the primary error", got, secondary.hits.Load())
 	}
 }
 
@@ -410,6 +541,40 @@ func TestARefusedPrimaryFallsBackOnlyInNativeMode(t *testing.T) {
 		if secondary.hits.Load() != 0 {
 			t.Fatalf("envoy: the candidate got %d calls, want none", secondary.hits.Load())
 		}
+	}
+}
+
+// The gateway's own words for a call that no backend answered are Envoy's and name nobody.
+// The header says which model it waited for.
+func TestALocalReplyNamesItsModel(t *testing.T) {
+	stalls := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	})
+	alone := strings.Replace(fallbackConfig, "          - model: fallback-model\n            use_reasoning: false\n", "", 1)
+	for name, tc := range map[string]struct {
+		config, says string
+		status       int
+	}{
+		"a model that stalls": {
+			strings.Replace(alone, "    - name: primary-model\n", "    - name: primary-model\n      reliability: {first_byte_timeout: 100ms, retry_count: 0}\n", 1),
+			"upstream request timeout", http.StatusGatewayTimeout,
+		},
+		"a model that refuses the connection": {
+			strings.Replace(alone, "PRIMARY", resetListener(t), 1),
+			"upstream connect error or disconnect/reset before headers", http.StatusServiceUnavailable,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := postChat(t, gatewayOver(t, tc.config, map[string]http.Handler{"PRIMARY": stalls, "SECONDARY": stalls}, true))
+			if got.status != tc.status || got.header["content-type"] != "text/plain" || !strings.HasPrefix(got.body, tc.says) {
+				t.Fatalf("response = %s, want Envoy's local reply", got)
+			}
+			if got.header[headers.VSRSelectedModel] != "primary-model" || got.header[headers.VSRSelectedDecision] != "default_route" ||
+				got.header[headers.VSRResponsePath] != headers.ResponsePathError || got.header[headers.RouterReplayID] == "" {
+				t.Fatalf("header = %v, want the model, its decision and the record", got.header)
+			}
+		})
 	}
 }
 

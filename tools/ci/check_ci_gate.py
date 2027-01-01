@@ -126,6 +126,8 @@ def evaluate_gate(
     ):
         errors.append("plan records do not exactly match expected verification IDs")
     reused = plan.get("reused_verification_ids", [])
+    if isinstance(reused, list) and "model-runtime" in reused:
+        errors.append("model-runtime must run its fresh-install check on this attempt")
     if not valid_inventory(reused) or any(
         name not in planned
         or planned[name].get("execution") != "automatic"
@@ -450,9 +452,10 @@ def main() -> int:
             tuple(deferred) if valid_inventory(deferred) else (),
             tuple(deferred_images) if valid_inventory(deferred_images) else (),
         )
+    report = gate_report(plan, verdict)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(gate_report(plan, verdict), indent=2) + "\n")
+        args.output.write_text(json.dumps(report, indent=2) + "\n")
     if path := os.environ.get("GITHUB_OUTPUT"):
         outputs = {
             "status": verdict.status,
@@ -461,6 +464,21 @@ def main() -> int:
             "deferred_verification_count": str(len(verdict.deferred_verifications)),
             "deferred_image_count": str(len(verdict.deferred_images)),
         }
+        pr_head = os.environ.get("PR_HEAD_SHA")
+        run_identity = f"{report['run_id']}:{report['run_attempt']}"
+        # A job-only rerun can keep the original Plan job's outputs and artifacts.
+        if (
+            pr_head
+            and plan.get("draft") is False
+            and (
+                verdict.passed
+                or (args.allow_deferred and verdict.status == "awaiting-approval")
+            )
+            and os.environ.get("CI_PLAN_RUN") == run_identity
+        ):
+            outputs["reconciled_revision"] = (
+                f"{pr_head}:{report['source_sha']}:{run_identity}"
+            )
         with Path(path).open("a") as stream:
             stream.writelines(f"{key}={value}\n" for key, value in outputs.items())
     summary = render_summary(verdict)

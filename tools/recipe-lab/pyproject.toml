@@ -11,6 +11,7 @@ dependencies = ["PyYAML>=6.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+rsi-real = ["numpy>=1.24", "scikit-learn>=1.3", "pandas>=2.0", "pymoo>=0.6"]
 
 [project.scripts]
 recipe-lab = "recipe_lab.cli:main"
@@ -19,7 +20,7 @@ recipe-lab = "recipe_lab.cli:main"
 include = ["recipe_lab*"]
 
 [tool.setuptools.package-data]
-"recipe_lab.search" = ["cases.json", "locales/*/*.json"]
+"recipe_lab.search" = ["control_map.yaml", "cases.json", "locales/*/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

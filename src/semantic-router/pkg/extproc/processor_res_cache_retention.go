@@ -28,9 +28,10 @@ const retentionDropReason = "retention.drop"
 //   - `ttl_turns` is consumed separately as a per-entry TTL bound
 //     (applyRetentionTTLOverride), not as a skip; `drop` and `ttl_turns` are
 //     mutually exclusive by validation.
-//   - `keep_current_model` is only observed and reported in x-vsr-trace; no
-//     runtime path reads it. `prefer_prefix_retention` is emitted to the pool
-//     as a response header.
+//   - `keep_current_model` makes protection keep the model its key holds
+//     (heldModelProtectedResult), and `move` routes from it along the
+//     decision's ladder (applicableDecisions). `prefer_prefix_retention` is
+//     emitted to the pool as a response header.
 //   - This gate does NOT affect cache reads; read-side gating lives in
 //     req_filter_cache.go.
 func ShouldSkipCacheWrite(ctx *RequestContext) (bool, string) {
@@ -125,6 +126,12 @@ func observeDecisionRetention(ctx *RequestContext) {
 			span.SetAttributes(attribute.Bool("vsr.retention.prefer_prefix_retention", *r.PreferPrefixRetention))
 		}
 	}
+	if r.Move != "" {
+		fields["vsr.retention.move"] = r.Move
+		if span.IsRecording() {
+			span.SetAttributes(attribute.String("vsr.retention.move", r.Move))
+		}
+	}
 	if ctx.RetentionOutcome != nil {
 		fields["vsr.retention.status"] = string(ctx.RetentionOutcome.Status)
 		fields["vsr.retention.reason"] = ctx.RetentionOutcome.Reason
@@ -171,6 +178,7 @@ func applyDecisionRetention(decision *config.Decision, ctx *RequestContext) *con
 		TTLTurns:              cloneIntPtr(source.TTLTurns),
 		KeepCurrentModel:      cloneBoolPtr(source.KeepCurrentModel),
 		PreferPrefixRetention: cloneBoolPtr(source.PreferPrefixRetention),
+		Move:                  source.Move,
 	}
 	outcome := retention.Resolve(contextForRetention(ctx), ctx.Retention, nil)
 	ctx.RetentionOutcome = &outcome

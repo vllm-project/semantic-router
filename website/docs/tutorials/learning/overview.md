@@ -1,3 +1,8 @@
+---
+title: Router Learning
+description: Router Learning adjusts the model a decision proposes using what earlier requests showed, such as session protection and adaptation.
+---
+
 # Router Learning
 
 ## Overview
@@ -60,11 +65,9 @@ When configuration omits a setting, the defaults are:
 | `protection.scope` | `conversation` |
 | Protection identity headers | The session the request pins, else Codex's `session-id`; `x-conversation-id`; the agent Claude Code (`x-claude-code-agent-id`) or Codex (`thread-id`) sends. See [session identification](../../api/session-identification#choose-the-identity-you-need). |
 
-Initializing a built-in recipe with `vllm-sr recipe builtin init` enables
-conversation protection and leaves online adaptation off unless your base
-configuration already sets these values. Existing settings, including explicit
-`false` values, custom identity headers, and tuning, are preserved. These are
-configuration-wide defaults; decision-level `bypass` controls still apply.
+The routing recipes enable conversation protection (scope `conversation`,
+holding the decision on tool turns) and leave online adaptation off. These are
+configuration-wide settings; decision-level `bypass` controls still apply.
 
 Clients must send a stable session identity for protection to retain a model;
 under `scope: conversation`, a request without a conversation identity is held
@@ -105,9 +108,45 @@ global:
           key_prefix: "vsr:router-session:v1:"
 ```
 
+### Shared state {#shared-state}
+
 The shared store is optional. Request-time reads use a strict timeout and fail
 open to the bounded local store. Response-side updates write the same snapshot
 to Redis so another replica can recover conversation protection state.
+
+A request makes many calls to the store, so a store that is down is left alone:
+after three calls in a row without an answer the Router works from its own
+memory, and logs `session_state_store_rests`. It asks every second whether the
+store is back, and logs `session_state_store_answers` when it is.
+
+The shared store also keeps what a Router remembers of the replies it handed a
+session's client: the provider id behind each short tool-call id, the
+`extra_content` of each tool call, the model that signed each block of
+reasoning, the tool loop each call belongs to, a held turn's failover, the model
+that last served each `prompt_cache_key`, and the conversation a rewritten start
+continues. Every Router writes these through, so a session's next request can
+reach any replica.
+
+- What never changes once written, an id's provider id or a block's signer, a
+  Router reads from its own copy, and from the store on a miss.
+- What changes or goes during the session, a Router reads from the store: a
+  held turn's failover, which the next instruction drops on whichever Router
+  serves it, and the model that last served a `prompt_cache_key`. Its own copy
+  stands in only when the store doesn't answer.
+- The conversation in flight, which a compaction continues, is whichever of
+  the store's and the Router's own copy the later request left.
+
+A tool can run for hours, or wait overnight for a person to approve it. So a
+Router keeps what a tool loop needs for a day after its last use: the decision
+and model the loop is held on, and the notes above, which live as long as
+`idle_timeout_seconds` when that is longer. The model of a `prompt_cache_key`
+keeps for an hour. In the shared store `ttl_seconds` sets the time of the
+decision and model, a day when unset. Set it lower, and a loop whose tool runs
+longer is decided again when another Router serves its next turn.
+
+`address` may be left to the shared connection,
+[`global.stores.redis`](../global/stores-and-tools.md#shared-redis-connection),
+which can follow a Sentinel primary.
 
 After an upgrade from an older Redis snapshot format, each session establishes
 a new protection baseline on its next routed request. Use a durable Replay

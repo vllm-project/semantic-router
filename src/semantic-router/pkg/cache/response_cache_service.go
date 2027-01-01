@@ -389,6 +389,15 @@ func (s *ResponseCacheService) Stats(ctx context.Context) (CacheStats, error) {
 	stats.L1HitCount = s.l1Hits.Load()
 	stats.L2HitCount = s.l2Hits.Load()
 	stats.MissCount = s.misses.Load()
+	// The totals come from the same counters as the breakdown above. The
+	// store's own hit counters only see its similarity search: they miss
+	// every exact hit, whichever tier serves it, and count a recall as a hit
+	// even when none of its candidates is served.
+	stats.HitCount = stats.ExactHitCount + stats.SemanticHitCount
+	stats.HitRatio = 0
+	if lookups := stats.HitCount + stats.MissCount; lookups > 0 {
+		stats.HitRatio = float64(stats.HitCount) / float64(lookups)
+	}
 	stats.SingleflightWaiters = s.singleflightWaiters.Load()
 	stats.InvalidationCount = s.invalidations.Load()
 	stats.StaleMissCount = s.staleMisses.Load()

@@ -1,3 +1,8 @@
+---
+title: Keyword Signal
+description: keyword matches explicit words and phrases in the request. Define keyword rules under recipes[].signals.keywords.
+---
+
 # Keyword Signal
 
 ## Overview
@@ -162,6 +167,10 @@ recipes:
           on_unscanned: match
 ```
 
+A rule that reads both also reads what the agent's harness
+[wrote itself after the instruction](../overview#choose-the-user-text-signals-read),
+such as a subagent's report, as a text of its own.
+
 Each tool result is matched on its own: an `AND` rule needs all of its
 keywords inside the same tool result, and a `NOR` rule matches only when
 every text it reads is free of its keywords. A request without tool results
@@ -176,6 +185,13 @@ when no tool result holds text (strict for an `OR` or `AND` rule), and
 `no_match` does not match the rule (strict for a `NOR` rule, which otherwise
 decides on the text it read and takes the unread tool result for clean). A
 `NOR` rule with no text to read does not match under `best_effort`.
+
+On a recipe with
+[`hold_decision_on_tool_turns`](../../learning/protection.md#hold-the-decision-on-tool-turns),
+a rule with `input.tool_results` that decisions read only by whether it
+matches runs on each held tool turn, and a turn it flags is evaluated in full,
+as any request is. A rule a projection reads routes by the tool results, and
+the recipe evaluates every tool turn.
 
 The `x-vsr-trace` debug header and Router Replay name a matched rule
 (`keyword:credential_cloud_keys`), and the matched keywords in logs are the

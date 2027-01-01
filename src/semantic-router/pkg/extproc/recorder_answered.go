@@ -3,8 +3,28 @@ package extproc
 import (
 	"net/http"
 
+	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 )
+
+// recordFastResponse opens the record of a request a fast_response answered
+// with response. The message as the answer completes the record. A block
+// fails it with request_rejected, under the 200 a streamed block answers. A
+// block's 400, or a fast response that could not be encoded, is an error,
+// which ends the record when requestBodyReply sends it.
+func (r *OpenAIRouter) recordFastResponse(ctx *RequestContext, response *ext_proc.ProcessingResponse, originalModel, selectedModel, decisionName string) {
+	r.startRouterReplay(ctx, originalModel, selectedModel, decisionName)
+	immediate := response.GetImmediateResponse()
+	status := int(immediate.GetStatus().GetCode())
+	r.updateRouterReplayStatus(ctx, status, false)
+	if status < http.StatusBadRequest && ctx.ResponsePath == headers.ResponsePathBlocked {
+		r.failStreamedRouterReplay(ctx, immediate.GetBody(), "request_rejected")
+		return
+	}
+	r.attachRouterReplayResponse(ctx, immediate.GetBody(), status < http.StatusBadRequest)
+}
 
 // openRoutedRouterReplay opens the record of a request the Router answers
 // itself after routing it, before any dispatch opened one: a refusal of the
@@ -12,7 +32,7 @@ import (
 // decision, such as a rate limit. A request answered before routing has no
 // route to record.
 func (r *OpenAIRouter) openRoutedRouterReplay(ctx *RequestContext) {
-	if ctx == nil || ctx.VSRSelectedDecision == nil && ctx.VSRSelectedModel == "" {
+	if ctx == nil || ctx.refusedBeforeRouting || ctx.VSRSelectedDecision == nil && ctx.VSRSelectedModel == "" {
 		return
 	}
 	decisionName := ctx.VSRSelectedDecisionName
@@ -60,13 +80,16 @@ func requestAnswerReason(ctx *RequestContext, status int) string {
 }
 
 // endStreamRouterReplay ends the record of a stream whose answer the Router
-// did not keep: failed when the stream carried the upstream's error event,
+// did not keep: failed when the upstream broke it off or sent its error event,
 // and complete when it reached its terminal event and the Router read it
 // cleanly, since its client then has the whole stream. Any other stream
 // ended early and stays an abort.
 func (r *OpenAIRouter) endStreamRouterReplay(ctx *RequestContext, clean bool) {
 	state := ctx.SemanticStreamState
 	switch {
+	case ctx.streamCut != nil:
+		reason, _ := brokenStream(ctx.streamCut)
+		r.failStreamedRouterReplay(ctx, nil, reason)
 	case state != nil && state.failed != nil:
 		r.failStreamedRouterReplay(ctx, nil, "upstream_error_response")
 	case clean && state.delivered() && r.routerReplayInProgress(ctx):

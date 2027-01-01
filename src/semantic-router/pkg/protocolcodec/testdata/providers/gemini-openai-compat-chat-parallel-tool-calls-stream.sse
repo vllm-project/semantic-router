@@ -1,0 +1,8 @@
+data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"extra_content":{"google":{"thought_signature":"EqQBCqEBAVjVB3s7Asl1GDnPwrtAZKNkri8rDTEdh+BeM+3xN2RhgTWFOXS/+15WMYEltWx+Q7YEgh/8Uc96WiJEnGvbh+Cy2HeY1nlkrTEbi9gb/V/+ig9J4s4BoHuVJ8lXOM4LeBjNbl9yrWTEoA5RXZ0hPqrUz71MQ0Tso3ll+2hmQ7y5lkoJ8WA0fSO35vz/wCXyY7oSXHm7f9RGNtiZs34OyzU="}},"function":{"arguments":"{\"city\":\"Paris\"}","name":"get_weather"},"id":"call_5051723961708335007","type":"function"}]},"index":0}],"created":1796707129,"id":"OJMXa9O1Kbzd4-EP67iKIA","model":"gemini-2.5-flash","object":"chat.completion.chunk","usage":{"completion_tokens":16,"prompt_tokens":65,"total_tokens":81}}
+
+data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"function":{"arguments":"{\"city\":\"Tokyo\"}","name":"get_weather"},"id":"call_5051723961708331786","type":"function"}]},"index":0}],"created":1796707129,"id":"OJMXa9O1Kbzd4-EP67iKIA","model":"gemini-2.5-flash","object":"chat.completion.chunk","usage":{"completion_tokens":32,"prompt_tokens":65,"total_tokens":97}}
+
+data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop","index":0}],"created":1796707129,"id":"OJMXa9O1Kbzd4-EP67iKIA","model":"gemini-2.5-flash","object":"chat.completion.chunk","usage":{"completion_tokens":32,"prompt_tokens":65,"total_tokens":97}}
+
+data: [DONE]
+

@@ -96,8 +96,8 @@ func TestEntrypointClientAuthValidation(t *testing.T) {
 		wantErr string
 		secret  string
 	}{
-		{"missing type", `{api_key_envs: [FAST_KEY]}`, `client_auth.type must be "bearer_api_key", got ""`, ""},
-		{"unsupported type", `{type: basic, api_key_envs: [FAST_KEY]}`, `client_auth.type must be "bearer_api_key", got "basic"`, ""},
+		{"missing type", `{api_key_envs: [FAST_KEY]}`, `client_auth.type must be "bearer_api_key"`, ""},
+		{"unsupported type", `{type: pasted-key, api_key_envs: [FAST_KEY]}`, `client_auth.type must be "bearer_api_key"`, "pasted-key"},
 		{"no variables", `{type: bearer_api_key}`, "client_auth.api_key_envs must name at least one environment variable", ""},
 		{"empty variables", `{type: bearer_api_key, api_key_envs: []}`, "client_auth.api_key_envs must name at least one environment variable", ""},
 		{"key written as a name", `{type: bearer_api_key, api_key_envs: [FAST_KEY, sk-live-secret]}`, "client_auth.api_key_envs[1] must be an environment variable name", "sk-live-secret"},
@@ -130,6 +130,8 @@ func TestNullClientAuthIsPublicOnceAvailable(t *testing.T) {
 
 func TestEntrypointClientAuthKeepsDeclarationsIndependent(t *testing.T) {
 	allowClientAuth(t)
+	const secret = "entrypoint-round-trip-fixture"
+	t.Setenv("FAST_KEY_CURRENT", secret)
 	cfg, err := ParseYAMLBytes([]byte(recipeTestBaseYAML + clientAuthRecipeYAML + `
 entrypoints:
   - model_names: [vllm-sr/default-alias]
@@ -163,6 +165,9 @@ entrypoints:
 	exported, err := yaml.Marshal(CanonicalConfigFromRouterConfig(cfg))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(string(exported), secret) {
+		t.Fatal("canonical export included an environment value")
 	}
 	again, err := ParseYAMLBytes(exported)
 	if err != nil {

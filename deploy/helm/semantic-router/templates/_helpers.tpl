@@ -42,6 +42,48 @@ Call it with (dict "root" . "suffix" "metrics").
 {{- end }}
 
 {{/*
+Create a release-unique name for the cluster-scoped RBAC objects.
+
+ClusterRoles and ClusterRoleBindings live outside any namespace, so a name
+that ignores the install would make every release claim the same objects and
+Helm would reject all but the first one. Two different release names can
+share a Helm namespace, and two releases that share fullnameOverride target
+different namespaces while rendering the same fullname, so the name carries
+the fullname, the release name and the release namespace: Helm keeps release
+names unique inside a namespace, so that triple addresses one install. Both
+a fullnameOverride and a release name are DNS subdomains, so either of them
+may carry a dot; the hash below covers a length-prefixed encoding of the
+three parts, which tells "a.b" + "c" from "a" + "b.c" instead of hashing a
+joined string that both pairs spell the same way.
+
+The verbatim form joins the three parts with dots and is used when it fits in
+63 characters and no part contains a dot itself. Namespaces never carry one,
+so the verbatim form always keeps its separators and its parts can be read
+back unambiguously; short installs keep readable names that stay the same on
+upgrade. Anything else takes the shortened form, which replaces dots inside
+the parts, truncates each one and appends 8 characters of the sha256 of the
+length-prefixed triple. That form never contains a dot, so it can never land
+on a verbatim name, and the hash keeps installs distinct inside it.
+*/}}
+{{- define "semantic-router.clusterRBACName" -}}
+{{- $fullname := include "semantic-router.fullname" . -}}
+{{- $release := .Release.Name -}}
+{{- $namespace := .Release.Namespace -}}
+{{- $display := printf "%s.%s.%s" $fullname $release $namespace -}}
+{{- $key := printf "%d:%s.%d:%s.%d:%s" (len $fullname) $fullname (len $release) $release (len $namespace) $namespace -}}
+{{- $plain := and (not (contains "." $fullname)) (not (contains "." $release)) -}}
+{{- if and $plain (le (len $display) 63) -}}
+{{- $display -}}
+{{- else -}}
+{{- $hash := sha256sum $key | trunc 8 -}}
+{{- $base := $fullname | replace "." "-" | trunc 22 | trimSuffix "-" -}}
+{{- $releasePart := $release | replace "." "-" | trunc 14 | trimSuffix "-" -}}
+{{- $namespacePart := $namespace | replace "." "-" | trunc 8 | trimSuffix "-" -}}
+{{- printf "%s-%s-%s-%s" $base $releasePart $namespacePart $hash -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "semantic-router.chart" -}}
@@ -177,6 +219,20 @@ Get the Router data directory PVC name
 {{- end }}
 
 {{/*
+"true" when extraVolumeMounts supplies the Router's model directory, which then
+replaces the chart's model volume.
+*/}}
+{{- define "semantic-router.customModelsMount" -}}
+{{- $custom := false -}}
+{{- range .Values.extraVolumeMounts -}}
+{{- if eq (trimSuffix "/" (.mountPath | default "")) "/app/models" -}}
+{{- $custom = true -}}
+{{- end -}}
+{{- end -}}
+{{- $custom -}}
+{{- end }}
+
+{{/*
 "true" when extraVolumeMounts supplies the Router's data directory, which then
 replaces the chart's data volume.
 */}}
@@ -246,8 +302,12 @@ Get the dashboard local-state PVC name
 {{- if .Values.dashboard.persistence.existingClaim }}
 {{- .Values.dashboard.persistence.existingClaim }}
 {{- else }}
-{{- printf "%s-dashboard-data" (include "semantic-router.fullname" .) }}
+{{- include "semantic-router.dashboardManagedPvcName" . }}
 {{- end }}
+{{- end }}
+
+{{- define "semantic-router.dashboardManagedPvcName" -}}
+{{- printf "%s-dashboard-data" (include "semantic-router.fullname" .) -}}
 {{- end }}
 
 {{/*
@@ -273,6 +333,109 @@ Resolve semantic cache Milvus host for dependency-based deployments.
 {{- end }}
 
 {{/*
+Resolve the response_cache plugin fields an effective plugin list produces,
+layering enabled and mode over the fields passed in.
+*/}}
+{{- define "semantic-router.responseCachePluginFields" -}}
+{{- $enabled := .enabled -}}
+{{- $mode := .mode -}}
+{{- range $plugin := (.plugins | default (list)) -}}
+{{-   $type := ((get $plugin "type") | default "" | toString | lower) -}}
+{{-   if has $type (list "response_cache" "response-cache" "semantic-cache" "semantic_cache") -}}
+{{-     $configuration := (get $plugin "configuration") | default (dict) -}}
+{{-     if kindIs "map" $configuration -}}
+{{-       if hasKey $configuration "enabled" -}}
+{{-         $enabled = get $configuration "enabled" -}}
+{{-       end -}}
+{{-       if hasKey $configuration "mode" -}}
+{{-         $mode = get $configuration "mode" -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- toJson (dict "enabled" $enabled "mode" ($mode | default "")) -}}
+{{- end -}}
+
+{{/*
+Report whether the Router's response cache is used and whether any reachable
+response_cache plugin needs an embedding provider (mode is not exact).
+*/}}
+{{- define "semantic-router.responseCacheDemand" -}}
+{{- $config := .config | default (dict) -}}
+{{- $global := (get $config "global") | default (dict) -}}
+{{- $globalFields := include "semantic-router.responseCachePluginFields" (dict "plugins" ((get $global "plugins") | default (list)) "enabled" false "mode" "") | fromJson -}}
+{{- $store := false -}}
+{{- $semantic := false -}}
+{{- if get $globalFields "enabled" -}}
+{{-   $store = true -}}
+{{-   if ne (get $globalFields "mode") "exact" -}}
+{{-     $semantic = true -}}
+{{-   end -}}
+{{- end -}}
+{{- $recipes := (get $config "recipes") | default (list) -}}
+{{- $entrypoints := (get $config "entrypoints") | default (list) -}}
+{{- $reachable := dict -}}
+{{- $defaultRecipe := "" -}}
+{{- if eq (len $recipes) 1 -}}
+{{-   $defaultRecipe = ((get (first $recipes) "name") | default "") | toString -}}
+{{- else if gt (len $recipes) 1 -}}
+{{-   range $entrypoint := $entrypoints -}}
+{{-     if and (get $entrypoint "default") (eq $defaultRecipe "") -}}
+{{-       $defaultRecipe = ((get $entrypoint "recipe") | default "") | toString -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if $defaultRecipe -}}
+{{-   $_ := set $reachable $defaultRecipe true -}}
+{{- else if gt (len $recipes) 1 -}}
+{{-   range $recipe := $recipes -}}
+{{-     $_ := set $reachable (((get $recipe "name") | default "") | toString) true -}}
+{{-   end -}}
+{{- end -}}
+{{- range $entrypoint := $entrypoints -}}
+{{-   $api := ((get $entrypoint "api") | default "chat") | toString -}}
+{{-   $names := (get $entrypoint "model_names") | default (list) -}}
+{{-   if and (eq $api "chat") (gt (len $names) 0) -}}
+{{-     $name := ((get $entrypoint "recipe") | default "") | toString -}}
+{{-     if $name -}}
+{{-       $_ := set $reachable $name true -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- range $recipe := $recipes -}}
+{{-   $name := ((get $recipe "name") | default "") | toString -}}
+{{-   if hasKey $reachable $name -}}
+{{-     $recipeFields := include "semantic-router.responseCachePluginFields" (dict "plugins" ((get $recipe "plugins") | default (list)) "enabled" (get $globalFields "enabled") "mode" (get $globalFields "mode")) | fromJson -}}
+{{-     if get $recipeFields "enabled" -}}
+{{-       $store = true -}}
+{{-       if ne (get $recipeFields "mode") "exact" -}}
+{{-         $semantic = true -}}
+{{-       end -}}
+{{-     end -}}
+{{-     range $decision := ((get $recipe "decisions") | default (list)) -}}
+{{-       $algorithm := (get $decision "algorithm") | default (dict) -}}
+{{-       $escalate := (get $algorithm "escalate") | default (dict) -}}
+{{-       $native := and (eq (((get $algorithm "type") | default "") | toString) "escalate") (gt (len ((get $escalate "stages") | default (list))) 0) -}}
+{{-       $baseEnabled := get $recipeFields "enabled" -}}
+{{-       $baseMode := get $recipeFields "mode" -}}
+{{-       if $native -}}
+{{-         $baseEnabled = false -}}
+{{-         $baseMode = "" -}}
+{{-       end -}}
+{{-       $decisionFields := include "semantic-router.responseCachePluginFields" (dict "plugins" ((get $decision "plugins") | default (list)) "enabled" $baseEnabled "mode" $baseMode) | fromJson -}}
+{{-       if get $decisionFields "enabled" -}}
+{{-         $store = true -}}
+{{-         if ne (get $decisionFields "mode") "exact" -}}
+{{-           $semantic = true -}}
+{{-         end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- toJson (dict "store" $store "semantic" $semantic) -}}
+{{- end }}
+
+{{/*
 Resolve Response API Milvus address for dependency-based deployments.
 */}}
 {{- define "semantic-router.responseApi.milvusAddress" -}}
@@ -281,10 +444,57 @@ Resolve Response API Milvus address for dependency-based deployments.
 {{- end }}
 
 {{/*
+Resolve an alert threshold. A threshold set to 0 is kept: Sprig's `default`
+treats 0 as empty and would replace it with the chart default.
+*/}}
+{{- define "semantic-router.alertThreshold" -}}
+{{- $value := get .thresholds .key -}}
+{{- if or (not (hasKey .thresholds .key)) (kindIs "invalid" $value) -}}
+{{- .default -}}
+{{- else -}}
+{{- $value -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The Dashboard and Grafana can query the same Prometheus Service from different namespaces.
+*/}}
+{{- define "semantic-router.prometheus.url" -}}
+{{- $chart := .root.Subcharts.prometheus -}}
+{{- $host := include "prometheus.server.fullname" $chart -}}
+{{- $namespace := include "prometheus.namespace" $chart -}}
+{{- if ne $namespace .clientNamespace -}}
+{{- $host = printf "%s.%s" $host $namespace -}}
+{{- end -}}
+{{- $port := dig "server" "service" "servicePort" 80 (.root.Values.prometheus | default (dict)) -}}
+{{- printf "http://%s:%d" $host (int $port) -}}
+{{- end }}
+
+{{/*
+Resolve the bundled Grafana URL from the Service port the grafana subchart
+renders (grafana.service.port).
+*/}}
+{{- define "semantic-router.grafana.url" -}}
+{{- $host := include "grafana.fullname" .Subcharts.grafana -}}
+{{- $namespace := include "grafana.namespace" .Subcharts.grafana -}}
+{{- if ne $namespace (include "semantic-router.namespace" .) -}}
+{{- $host = printf "%s.%s" $host $namespace -}}
+{{- end -}}
+{{- $port := dig "service" "port" 80 (.Values.grafana | default (dict)) -}}
+{{- printf "http://%s:%d" $host (int $port) -}}
+{{- end }}
+
+{{/* The Jaeger Service has no metadata.namespace; Helm uses the release namespace. */}}
+{{- define "semantic-router.jaeger.host" -}}
+{{- include "jaeger.fullname" .Subcharts.jaeger -}}
+{{- if ne .Release.Namespace (include "semantic-router.namespace" .) }}.{{ .Release.Namespace }}{{ end -}}
+{{- end }}
+
+{{/*
 Resolve Jaeger OTLP endpoint for dependency-based deployments.
 */}}
 {{- define "semantic-router.jaeger.otlpEndpoint" -}}
-{{- $serviceName := .Values.dependencies.observability.jaeger.serviceName | default (printf "%s-jaeger" .Release.Name) -}}
+{{- $serviceName := .Values.dependencies.observability.jaeger.serviceName | default (include "semantic-router.jaeger.host" .) -}}
 {{- printf "%s:%d" $serviceName (int .Values.dependencies.observability.jaeger.otlpGrpcPort) -}}
 {{- end }}
 
@@ -354,6 +564,10 @@ the first listener when all of them serve TLS.
 {{- toYaml $primary -}}
 {{- end }}
 
+{{- define "semantic-router.configVersion" -}}
+v0.5
+{{- end -}}
+
 {{/*
 Resolve the Router config once so every template consumer observes the same
 atomic deployment-tooling override instead of Helm's recursive map coalescing.
@@ -370,12 +584,18 @@ atomic deployment-tooling override instead of Helm's recursive map coalescing.
 {{-   $config = deepCopy .Values.configOverride -}}
 {{- end -}}
 {{- $liveConfig := include "semantic-router.liveConfig" . -}}
-{{- if ne (trim $liveConfig) "" -}}
+{{- $preserveLiveConfig := ne (trim $liveConfig) "" -}}
+{{- if $preserveLiveConfig -}}
 {{-   $parsed := fromYaml $liveConfig -}}
 {{-   if hasKey $parsed "Error" -}}
 {{-     fail "the live Router ConfigMap contains invalid YAML; correct it or change configMap.applyValuesRevision to replace it explicitly" -}}
 {{-   end -}}
 {{-   $config = $parsed -}}
+{{- end -}}
+{{- $version := get $config "version" | default "" | toString -}}
+{{- $expectedVersion := include "semantic-router.configVersion" . -}}
+{{- if and .Release.IsUpgrade (or $preserveLiveConfig $version) (ne $version $expectedVersion) -}}
+{{-   fail (printf "cannot upgrade the Router with unsupported config version %q (expected %s). Run `vllm-sr config migrate` and supply the migrated configuration as configOverride with a new configMap.applyValuesRevision" (default "<missing>" $version) $expectedVersion) -}}
 {{- end -}}
 {{- toYaml $config -}}
 {{- end }}
@@ -387,3 +607,31 @@ Registry prefix from global.imageRegistry, applied to every image the chart runs
 {{- $registry := trimSuffix "/" (default "" .Values.global.imageRegistry) -}}
 {{- if $registry }}{{ printf "%s/" $registry }}{{ end -}}
 {{- end }}
+
+{{/*
+Fail when args set a Router port flag that disagrees with the chart value it
+is derived from. The Router accepts both -flag=N and -flag N. Values that
+match the optional "off" pattern turn the listener off and are allowed.
+*/}}
+{{- define "semantic-router.requirePortArg" -}}
+{{- $args := .args -}}
+{{- range $i, $raw := $args -}}
+{{- $arg := toString $raw -}}
+{{- if regexMatch (printf "^--?%s(=|$)" $.flag) $arg -}}
+{{- $value := "" -}}
+{{- $shown := $arg -}}
+{{- if contains "=" $arg -}}
+{{- $value = regexReplaceAll (printf "^--?%s=" $.flag) $arg "" -}}
+{{- else if lt (add1 $i) (len $args) -}}
+{{- $value = toString (index $args (add1 $i)) -}}
+{{- $shown = printf "%s %s" $arg $value -}}
+{{- else -}}
+{{- fail (printf "args set %s without a value: remove it from args and set %s, %s" $arg $.value $.derives) -}}
+{{- end -}}
+{{- $off := and $.off (regexMatch $.off $value) -}}
+{{- if and (ne $value $.want) (not $off) -}}
+{{- fail (printf "args set %s, but %s must match %s (%s): remove it from args and set %s, %s" $shown $.what $.value $.want $.value $.derives) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

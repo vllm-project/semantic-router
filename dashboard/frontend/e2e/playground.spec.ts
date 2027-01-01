@@ -1464,7 +1464,7 @@ test.describe('Playground Chat Component', () => {
     await expect.poll(() => readStoredQueuePrompts(page)).toEqual([])
   })
 
-  test('allows queued tasks to be reordered by dragging', async ({ page }) => {
+  test('allows queued tasks to be reordered by dragging and keyboard', async ({ page }) => {
     let requestCount = 0
     await page.route('**/api/router/v1/chat/completions', async (route) => {
       requestCount += 1
@@ -1507,6 +1507,28 @@ test.describe('Playground Chat Component', () => {
     await expect
       .poll(() => readStoredQueuePrompts(page))
       .toEqual(['Third queued task', 'Second queued task'])
+
+    const thirdReorder = thirdQueuedTask.getByRole('button', {
+      name: /Reorder queued task: Third queued task/,
+    })
+    await thirdReorder.focus()
+    await thirdReorder.press('ArrowDown')
+    await expect
+      .poll(() => readStoredQueuePrompts(page))
+      .toEqual(['Second queued task', 'Third queued task'])
+    await expect(thirdReorder).toBeFocused()
+
+    await thirdReorder.press('ArrowUp')
+    await expect
+      .poll(() => readStoredQueuePrompts(page))
+      .toEqual(['Third queued task', 'Second queued task'])
+    await expect(thirdReorder).toBeFocused()
+
+    await thirdReorder.press('ArrowUp')
+    await expect
+      .poll(() => readStoredQueuePrompts(page))
+      .toEqual(['Third queued task', 'Second queued task'])
+    await expect(thirdReorder).toBeFocused()
   })
 
   test('anchors the current user turn near the top and respects manual scrolling during streaming', async ({

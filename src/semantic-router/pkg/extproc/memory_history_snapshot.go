@@ -22,7 +22,10 @@ func cloneMemoryContents(contents []llmprotocol.Content) []llmprotocol.Content {
 		content := &result[index]
 		content.Citations = slices.Clone(content.Citations)
 		content.Cache = cloneMemoryValue(content.Cache)
-		content.ToolCall = cloneMemoryValue(content.ToolCall)
+		if content.ToolCall != nil {
+			content.ToolCall = cloneMemoryValue(content.ToolCall)
+			content.ToolCall.ExtraContent = nil
+		}
 		if content.ToolResult != nil {
 			content.ToolResult = cloneMemoryValue(content.ToolResult)
 			content.ToolResult.Content = cloneMemoryContents(content.ToolResult.Content)
