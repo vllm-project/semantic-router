@@ -192,15 +192,44 @@ func CountTokensApprox(text string) int {
 	if text == "" {
 		return 0
 	}
+	return countTokenParts(text).total()
+}
 
-	var cjkRunes int
-	var nonCJKWords int
-	var runTokens int
-	hasFields := false
+// tokenParts holds the additive parts of the CountTokensApprox estimate. A
+// caller that assembles text from pieces can add the parts of each piece and
+// total them once, which is what counting the joined text does; summing each
+// piece's total instead truncates once per piece and undercounts.
+type tokenParts struct {
+	cjkRunes int
+	words    int
+	runs     int
+}
+
+// add returns the parts of the two texts concatenated with a separator.
+func (p tokenParts) add(other tokenParts) tokenParts {
+	return tokenParts{
+		cjkRunes: p.cjkRunes + other.cjkRunes,
+		words:    p.words + other.words,
+		runs:     p.runs + other.runs,
+	}
+}
+
+// total applies the rounding CountTokensApprox applies to whole text.
+func (p tokenParts) total() int {
+	total := int(float64(p.cjkRunes)*1.5+float64(p.words)*1.3) + p.runs
+	if total == 0 && (p.cjkRunes > 0 || p.words > 0 || p.runs > 0) {
+		total = 1
+	}
+	return total
+}
+
+// countTokenParts returns the parts of the estimate for text, so callers can
+// total a set of pieces the way the joined text is counted.
+func countTokenParts(text string) tokenParts {
+	var parts tokenParts
 
 	// Split on whitespace lazily; within each field count CJK runes separately.
 	for field := range strings.FieldsSeq(text) {
-		hasFields = true
 		fieldCJKRunes := 0
 		hasNonCJK := false
 		for _, r := range field {
@@ -211,24 +240,18 @@ func CountTokensApprox(text string) int {
 			}
 		}
 
-		cjkRunes += fieldCJKRunes
+		parts.cjkRunes += fieldCJKRunes
 		if runs := characterRuns(trimTokenField(field)); runs > 1 {
-			runTokens += runs
+			parts.runs += runs
 			continue
 		}
 		// Plain non-CJK words and simple mixed fields (e.g. "Python函数") add one word.
 		if fieldCJKRunes == 0 || hasNonCJK {
-			nonCJKWords++
+			parts.words++
 		}
 	}
 
-	cjkTokens := float64(cjkRunes) * 1.5
-	wordTokens := float64(nonCJKWords) * 1.3
-	total := int(cjkTokens+wordTokens) + runTokens
-	if total == 0 && hasFields {
-		total = 1
-	}
-	return total
+	return parts
 }
 
 // characterRuns counts maximal non-CJK runs of letters, digits and other runes.
