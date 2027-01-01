@@ -39,6 +39,7 @@ import {
   cn,
 } from '../ui'
 import { formatInsightsCost } from '../utils/insightsCost'
+import { entrypointPrimaryRecipe, entrypointTargetRecipes } from '../utils/routingScopes'
 import { formatLatency } from './configPageModelHealthPresentation'
 import { modelProviderIds, providerLogoKey } from './configPageModelPresentation'
 import ConfigPageRecipesTrafficChart from './ConfigPageRecipesTrafficChart'
@@ -119,7 +120,9 @@ function PublicModelCardView({
   traffic?: PublicModelTrafficEntry
 }) {
   const navigate = useNavigate()
-  const recipeName = recipeDisplayName(config, card.entrypoint.recipe)
+  const primaryRecipe = entrypointPrimaryRecipe(card.entrypoint)
+  const weighted = Boolean(card.entrypoint.targets?.length)
+  const recipeName = recipeDisplayName(config, primaryRecipe)
   const targetModels = card.targets
     .map((target) => models.find((model) => model.name === target))
     .filter((model): model is NormalizedModel => Boolean(model))
@@ -133,7 +136,8 @@ function PublicModelCardView({
     ),
   ]
   const aliases = card.entrypoint.model_names.slice(1)
-  const editable = !isReadonly && card.api === 'chat'
+  const editable = !isReadonly && card.api === 'chat' && !weighted
+  const deletable = !isReadonly && card.api === 'chat' && !card.derived
   const description =
     card.recipe?.description ||
     (card.derived
@@ -197,7 +201,7 @@ function PublicModelCardView({
               <Badge size="sm" tone={card.api === 'systemone' ? 'violet' : 'outline'}>
                 {apiLabel(card)}
               </Badge>
-              {card.entrypoint.recipe === 'default' && card.api === 'chat' ? (
+              {primaryRecipe === 'default' && card.api === 'chat' ? (
                 <Badge size="sm" tone="brand">
                   default
                 </Badge>
@@ -240,9 +244,7 @@ function PublicModelCardView({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() =>
-                    navigate(
-                      `/routing/topology?scope=${encodeURIComponent(card.entrypoint.recipe)}`,
-                    )
+                    navigate(`/routing/topology?scope=${encodeURIComponent(primaryRecipe)}`)
                   }
                 >
                   <Network />
@@ -262,7 +264,7 @@ function PublicModelCardView({
                     Edit
                   </DropdownMenuItem>
                 ) : null}
-                {editable && !card.derived ? (
+                {deletable ? (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem variant="destructive" onSelect={() => onDelete(card)}>
@@ -345,13 +347,14 @@ export default function ConfigPageRecipesPublicModels(props: Props) {
   const cards = useMemo(() => {
     const matching = query
       ? allCards.filter((card) =>
-          [card.entrypoint.recipe, ...card.entrypoint.model_names].some((value) =>
-            value.toLocaleLowerCase().includes(query),
+          [...entrypointTargetRecipes(card.entrypoint), ...card.entrypoint.model_names].some(
+            (value) => value.toLocaleLowerCase().includes(query),
           ),
         )
       : allCards
     if (sort === 'config') return matching
-    const key = (card: PublicModelCard) => (sort === 'recipe' ? card.entrypoint.recipe : card.key)
+    const key = (card: PublicModelCard) =>
+      sort === 'recipe' ? entrypointPrimaryRecipe(card.entrypoint) : card.key
     return [...matching].sort((a, b) => sortCollator.compare(key(a), key(b)))
   }, [allCards, query, sort])
   const paged = usePagination(cards, {

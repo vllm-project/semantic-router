@@ -103,7 +103,7 @@ gateway that carries Gemini's thought signature in a 441-character tool-call id
 first tool under that id, and answers a later request with the call and its
 result under any other id with the gateway's `missing a thought_signature` 400.
 With `__mock_extra_content__` as well, the signature is in the call's
-`extra_content`, as in Gemini's own Chat API, and must come back there.
+`extra_content`, as in Gemini's own Chat API, and must come back there, under any id.
 A streamed Chat request for the model `mock-stall-after-role` gets one chunk with the
 assistant's role and empty content, then nothing for 60 seconds, as a stalled model
 server sends. Messages also recognizes `__mock_protocol_matrix__`
