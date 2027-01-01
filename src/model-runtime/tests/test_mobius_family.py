@@ -294,10 +294,10 @@ def test_calibrated_temperatures_read_as_the_engines_read_them(
     finally:
         calibrated.stop()
     family = MobiusFamily()
-    from vllm_srun.families.mobius.family import _temperatures
+    from vllm_srun.families.mobius.answers import read_temperatures
 
-    assert _temperatures(1.3) == {"noul": 1.3, "choice": 1.3, "score": 1.3}
-    assert _temperatures(None) == {"noul": 1.0, "choice": 1.0, "score": 1.0}
+    assert read_temperatures(1.3) == {"noul": 1.3, "choice": 1.3, "score": 1.3}
+    assert read_temperatures(None) == {"noul": 1.0, "choice": 1.0, "score": 1.0}
     for bad, match in (
         ({"choice": {"2": 1.0, "11+": 1.0}}, "unknown option-count buckets"),
         ({"noul": 0}, "positive"),

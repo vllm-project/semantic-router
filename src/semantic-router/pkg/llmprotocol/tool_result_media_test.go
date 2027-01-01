@@ -32,6 +32,46 @@ func TestMarkToolResultMedia(t *testing.T) {
 			marked:  []bool{false, false, false, true},
 		},
 		{
+			// OpenCode 2.7.0 over Chat Completions: each picture behind its file's name, a file without one alone,
+			// and an update of its instructions last.
+			name: "OpenCode 2's names and pictures after the tool results",
+			history: []Message{
+				call, tool("call_read", "Image read successfully: docs/diagram.png [image/png]"), tool("call_ls", "Image read successfully: b c.png [image/png]"),
+				user(text("docs/diagram.png"), image, image, text("b c.png"), image, text("<system-update>\nThe plan changed.\n</system-update>")), user(text("docs/diagram.png"), image),
+			},
+			marked: []bool{false, false, false, true, true},
+		},
+		{
+			name:    "a name the tool results don't say they read",
+			history: []Message{call, tool("call_read", "Image read successfully: docs/diagram.png [image/png]"), user(text("diagram.png"), image)},
+			marked:  []bool{false, false, false},
+		},
+		{
+			name:    "the user's own words that a tool result has too",
+			history: []Message{call, tool("call_read", "ok, Image read successfully: docs/diagram.png [image/png]"), user(text("ok"), image)},
+			marked:  []bool{false, false, false},
+		},
+		{
+			name:    "a word a file's name begins with",
+			history: []Message{call, tool("call_read", "Image read successfully: docs/diagram.png [image/png]"), user(text("docs"), image)},
+			marked:  []bool{false, false, false},
+		},
+		{
+			name:    "a file an earlier step read",
+			history: []Message{call, tool("call_read", "Image read successfully: a.png [image/png]"), call, tool("call_ls", "ok"), user(text("a.png"), image)},
+			marked:  []bool{false, false, false, false, false},
+		},
+		{
+			name:    "a file read before the last answer",
+			history: []Message{call, tool("call_read", "Image read successfully: a.png [image/png]"), {Role: RoleAssistant, Content: []Content{text("Done.")}}, user(text("a.png"), image)},
+			marked:  []bool{false, false, false, false},
+		},
+		{
+			name:    "OpenCode's update without media",
+			history: []Message{call, tool("call_read", "ok"), user(text("<system-update>\nThe plan changed.\n</system-update>"))},
+			marked:  []bool{false, false, false},
+		},
+		{
 			name:    "media alone after a tool result",
 			history: []Message{call, tool("call_read", "Image read successfully"), user(image), user(pdf)},
 			marked:  []bool{false, false, true, true},

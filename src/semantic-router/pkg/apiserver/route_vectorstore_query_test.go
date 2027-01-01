@@ -270,3 +270,54 @@ func TestVectorStoreSearchStillAnswersAQueryWithSurroundingSpace(t *testing.T) {
 		t.Fatal("a query with real text never reached the embedder")
 	}
 }
+
+func TestVectorStoreSearchFileIDFilter(t *testing.T) {
+	for _, mode := range []string{"vector", "hybrid"} {
+		t.Run(mode, func(t *testing.T) {
+			embedder := &recordingSearchEmbedder{}
+			server, id := vectorStoreSearchFixture(t, embedder)
+			for _, tc := range []struct {
+				name string
+				ids  any
+				want string
+			}{
+				{"scalar", "file_outage", "outage.txt"},
+				{"one ID", []string{"file_outage"}, "outage.txt"},
+				{"second ID matches", []string{"file_other", "file_outage"}, "outage.txt"},
+				{"both files", []string{"file_outage", "file_refund"}, "refund.txt"},
+				{"mixed types", []any{"file_outage", 1}, ""},
+				{"empty list", []string{}, ""},
+				{"blank element", []string{"file_outage", " "}, ""},
+				{"empty scalar", "", ""},
+				{"null", nil, ""},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					req := SearchRequest{Query: "refunds status", MaxNumResults: 1, Filters: map[string]any{"file_id": tc.ids}}
+					if mode == "hybrid" {
+						req.Hybrid = &vectorstore.HybridSearchConfig{Mode: "weighted"}
+					}
+					body, err := json.Marshal(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					before := len(embedder.seen)
+					request := httptest.NewRequest(http.MethodPost, apiStorageVectorStoresPath+"/"+id+"/search", strings.NewReader(string(body)))
+					response := httptest.NewRecorder()
+					server.handleSearchVectorStore(response, request)
+					if tc.want == "" {
+						if response.Code != http.StatusBadRequest || len(embedder.seen) != before {
+							t.Fatalf("want 400 before embedding, got %d %s", response.Code, response.Body.String())
+						}
+						return
+					}
+					if response.Code != http.StatusOK {
+						t.Fatalf("search: %d %s", response.Code, response.Body.String())
+					}
+					if got := searchFilenames(t, response.Body.Bytes()); !slices.Equal(got, []string{tc.want}) {
+						t.Fatalf("got %v, want only %s", got, tc.want)
+					}
+				})
+			}
+		})
+	}
+}

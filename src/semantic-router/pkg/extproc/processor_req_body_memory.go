@@ -16,6 +16,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/memory"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
 	httputil "github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/http"
 )
 
@@ -191,7 +192,7 @@ func (r *OpenAIRouter) prepareMemorySearchQuery(
 		return "", "", false
 	}
 
-	history := r.extractConversationHistory(request)
+	history := r.extractConversationHistory(ctx, request)
 	searchQuery, err := BuildSearchQuery(ctx.TraceContext, history, userContent, r.Config)
 	if err != nil {
 		logging.Warnf("Memory: Query rewriting failed, using original query (error_class=%T)", err)
@@ -213,17 +214,18 @@ func (r *OpenAIRouter) prepareMemorySearchQuery(
 // extractConversationHistory returns the routing view of the conversation that
 // memory query rewriting reads.
 func (r *OpenAIRouter) extractConversationHistory(
+	ctx *RequestContext,
 	request *llmprotocol.Request,
 ) []ConversationMessage {
 	if request == nil {
 		return nil
 	}
-	selector := r.routingInputSelector()
+	selector, authors := r.routingInputSelector(), ctx.turnAuthors()
 	history := make([]ConversationMessage, 0, len(request.Messages))
 	for _, message := range request.Messages {
 		text := semanticText(message.Content)
 		if message.Role == llmprotocol.RoleUser {
-			if textOnlyMessage(message) && selector.SkipsMessage(text) {
+			if textOnlyMessage(message) && selector.SkipsMessage(text) || messageWriter(message, authors) == routinginput.Harness {
 				continue
 			}
 			text, _ = selector.Strip(text)

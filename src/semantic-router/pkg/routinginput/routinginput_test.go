@@ -163,6 +163,83 @@ func TestAWalkRoutesOnTheLastUserMessageWhenRoutingInputLeavesNone(t *testing.T)
 			routed:   []string{"", "<m>memory</m>"},
 			want:     Outcome{SkippedMessages: 1, Fallback: true, MessageIndex: 1, ExcludedPrior: []string{"Client context: a"}},
 		},
+		"a question before what the harness wrote": {
+			messages: []UserText{
+				{Index: 0, Text: "a reminder", TextOnly: true, Writer: Harness},
+				{Index: 1, Text: "question", TextOnly: true},
+				{Index: 3, Text: "a report", TextOnly: true, Writer: Harness},
+				{Index: 4, Text: "Client context: b", TextOnly: true},
+			},
+			routed: []string{"", "question", "", ""},
+			want: Outcome{
+				SkippedMessages: 3, MessageIndex: 1, ExcludedPrior: []string{"a reminder"},
+				ExcludedCurrent: []string{"a report", "Client context: b"}, Harness: []string{"a report"},
+			},
+		},
+		"nothing but what the harness wrote": {
+			messages: []UserText{{Index: 0, Text: "a report", TextOnly: true, Writer: Harness}, {Index: 2, Text: "a reminder", TextOnly: true, Writer: Harness}},
+			routed:   []string{"", "a reminder"},
+			want:     Outcome{SkippedMessages: 1, MessageIndex: 2, ExcludedPrior: []string{"a report"}},
+		},
+		"a summary the question goes on from": {
+			messages: []UserText{{Index: 0, Text: "a <m>memory</m>summary", TextOnly: true, Writer: Summary}, {Index: 2, Text: "question", TextOnly: true}},
+			routed:   []string{"a summary", "question"},
+			want:     Outcome{StrippedBlocks: 1, MessageIndex: 2, ExcludedPrior: []string{"a <m>memory</m>summary"}},
+		},
+		"a summary that routing_input skips": {
+			messages: []UserText{{Index: 0, Text: "Client context: a summary", TextOnly: true, Writer: Summary}, {Index: 2, Text: "question", TextOnly: true}},
+			routed:   []string{"", "question"},
+			want:     Outcome{SkippedMessages: 1, MessageIndex: 2, ExcludedPrior: []string{"Client context: a summary"}},
+		},
+		"a summary before a reminder alone": {
+			messages: []UserText{{Index: 0, Text: "a summary", TextOnly: true, Writer: Summary}, {Index: 1, Text: "a reminder", TextOnly: true, Writer: Harness}},
+			routed:   []string{"a summary", "a reminder"},
+			want:     Outcome{MessageIndex: 1},
+		},
+		"nothing but the harness's, and routing_input skips the last": {
+			messages: []UserText{
+				{Index: 0, Text: "a summary", TextOnly: true, Writer: Summary},
+				{Index: 1, Text: "a notice", TextOnly: true, Writer: Harness},
+				{Index: 2, Text: "Client context: b", TextOnly: true, Writer: Harness},
+			},
+			routed: []string{"a summary", "a notice", ""},
+			want: Outcome{
+				SkippedMessages: 1, MessageIndex: 1, ExcludedPrior: []string{"a summary"},
+				ExcludedCurrent: []string{"Client context: b"}, Harness: []string{"Client context: b"},
+			},
+		},
+		"nothing but the harness's, and routing_input skips it all": {
+			messages: []UserText{
+				{Index: 0, Text: "Client context: a", TextOnly: true, Writer: Harness},
+				{Index: 1, Text: "<m>memory</m>", TextOnly: true, Writer: Harness},
+				{Index: 2}, // a picture alone
+			},
+			routed: []string{"", "<m>memory</m>", ""},
+			want:   Outcome{SkippedMessages: 1, MessageIndex: 1, ExcludedPrior: []string{"Client context: a"}},
+		},
+		"a harness's message with a picture is not left out": {
+			messages: []UserText{
+				{Index: 0, Text: "question", TextOnly: true},
+				{Index: 1, Text: "a summary", TextOnly: true, Writer: Summary},
+				{Index: 2, Text: "a report", Writer: Harness},
+			},
+			routed: []string{"question", "a summary", "a report"},
+			want:   Outcome{MessageIndex: 2},
+		},
+		"nor is one that routing_input matches": {
+			messages: []UserText{
+				{Index: 0, Text: "question", TextOnly: true},
+				{Index: 1, Text: "a summary", TextOnly: true, Writer: Summary},
+				{Index: 2, Text: "Client context: b"},
+			},
+			routed: []string{"question", "a summary", "Client context: b"},
+			want:   Outcome{MessageIndex: 2},
+		},
+		"a summary behind the question": {
+			messages: []UserText{{Index: 0, Text: "question", TextOnly: true}, {Index: 1, Text: "a summary", TextOnly: true, Writer: Summary}},
+			routed:   []string{"question", ""},
+			want:     Outcome{SkippedMessages: 1, MessageIndex: 0, ExcludedCurrent: []string{"a summary"}, Harness: []string{"a summary"}},
+		},
 		"a question before a skipped turn": {
 			messages: []UserText{{Index: 0, Text: "question", TextOnly: true}, {Index: 1, Text: "Client context: b", TextOnly: true}},
 			routed:   []string{"question", ""},
@@ -281,5 +358,21 @@ func TestStripPatternsCutTheirMatchesAfterTheBlocks(t *testing.T) {
 	}
 	if routed, removed := selector.Strip("Keep [WIP] and [1] as they are."); routed != "Keep [WIP] and [1] as they are." || removed != nil {
 		t.Fatalf("an unanchored bracket was cut: %q, %q", routed, removed)
+	}
+}
+
+// What the harness wrote is left out without any routing_input too.
+func TestTheWalkOfANilSelectorLeavesOutWhatTheHarnessWrote(t *testing.T) {
+	var nothing *Selector
+	walk := nothing.Walk(UserText{Index: 0, Text: "question", TextOnly: true}, UserText{Index: 1, Text: "a report", TextOnly: true, Writer: Harness})
+	if routed, skipped := walk.UserMessage(0, "question", true); routed != "question" || skipped {
+		t.Fatalf("the question routes as %q, skipped %v", routed, skipped)
+	}
+	if _, skipped := walk.UserMessage(1, "a report", true); !skipped {
+		t.Fatal("the report was not left out")
+	}
+	want := Outcome{SkippedMessages: 1, ExcludedCurrent: []string{"a report"}, Harness: []string{"a report"}}
+	if got := walk.Outcome(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Outcome() = %+v, want %+v", got, want)
 	}
 }

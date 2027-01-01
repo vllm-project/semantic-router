@@ -81,9 +81,13 @@ class NPUAccelerator(Accelerator):
         # name's family, is what CANN compiles and loads kernels for.
         soc = npu_soc.of(device.name)
         # Exact only where the fused ops were measured (the rocm.py precedent);
-        # other SoCs run the reference kernels until measured.
+        # other SoCs run the reference kernels until measured. The slots measured
+        # approximate never register here, even where their op ships: they stay
+        # off by default behind their own measured-SoC and opt-in gate.
         if soc is not None and soc in npu_fused.MEASURED_EXACT:
             for name, fn in npu_fused.available_wrappers().items():
+                if name in npu_fused.APPROXIMATE_SLOTS:
+                    continue
                 kernels.register(Kernel(name, fn, "torch-npu-fused", exact=True))
         # Native CANN ACLNN GDN slot: approximate (BF16 kernel with FP32 Q/K
         # L2 norm; quantized decision3 is unmeasured on 910B2), so it stays
@@ -110,6 +114,28 @@ class NPUAccelerator(Accelerator):
                     device.label,
                     problem,
                 )
+        # The fused attention is approximate (a different accumulation order than
+        # the eager reference) and only the mask-free non-causal shape is taken.
+        # Registration needs the measured soc_version on top; ``select`` then
+        # still needs the family's approximate consent, and the deployment opts
+        # in with ``VLLM_SRUN_FUSED_ATTN``. Without all of them the slot keeps
+        # the reference -- and, with it, the O(n^2) score matrix that answers
+        # 413 at long inputs.
+        if (
+            soc is not None
+            and soc in npu_fused.MEASURED_APPROXIMATE
+            and npu_fused.opted_in()
+        ):
+            for name, fn in npu_fused.approximate_wrappers().items():
+                kernels.register(Kernel(name, fn, "torch-npu-fused", exact=False))
+        # The slots measured approximate on this SoC: the fused RMSNorm rounds
+        # its output once where the reference normalizes in FP32 and casts
+        # after. Off by default (a family's consent alone cannot tell which
+        # approximation it agreed to), and the family's
+        # ``DtypePolicy.approximate_kernels`` has to allow the slot too
+        # (``KernelSet.select``).
+        for name, fn in npu_fused.approximate(soc).items():
+            kernels.register(Kernel(name, fn, "torch-npu-fused", exact=False))
         # The fla-npu Ascend C chunk: approximate (a bounded rounding path of
         # the reference; per-call divergence at the BF16 GDN floor). It
         # registers only on the explicit FLA_NPU_APPROXIMATE opt-in (off by

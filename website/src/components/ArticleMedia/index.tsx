@@ -2,8 +2,13 @@ import React, { useId, useState } from 'react'
 import useBaseUrl from '@docusaurus/useBaseUrl'
 import styles from './styles.module.css'
 
+/* Listed first: AV1 takes about half the bytes, and a browser that can't play it moves on to the next source. */
+export const AV1_MP4 = 'video/mp4; codecs="av01.0.09M.10"'
+
 type VideoProps = {
   src: string
+  /* The same film in AV1. */
+  av1?: string
   poster: string
   title: string
   landscape?: boolean
@@ -13,6 +18,7 @@ type VideoProps = {
 
 export function ArticleVideo({
   src,
+  av1,
   poster,
   title,
   landscape = false,
@@ -20,6 +26,7 @@ export function ArticleVideo({
   children,
 }: VideoProps) {
   const videoUrl = useBaseUrl(src)
+  const av1Url = useBaseUrl(av1)
   const posterUrl = useBaseUrl(poster)
 
   return (
@@ -36,6 +43,7 @@ export function ArticleVideo({
         width={landscape ? 1920 : 1080}
         height="1080"
       >
+        {av1 && <source src={av1Url} type={AV1_MP4} />}
         <source src={videoUrl} type="video/mp4" />
         <a href={videoUrl}>{title}</a>
       </video>
@@ -52,23 +60,37 @@ type FigureProps = {
   diagram?: boolean
   /* The dark-mode image, at the same size as src. */
   darkSrc?: string
+  /* The same figure in a taller shape for phones, where a wide one gets too small to read. */
+  phone?: { src: string, darkSrc?: string, width: number, height: number }
   children?: React.ReactNode
 }
 
-export function ArticleFigure({ src, alt, width, height, diagram = false, darkSrc, children }: FigureProps) {
+export function ArticleFigure({ src, alt, width, height, diagram = false, darkSrc, phone, children }: FigureProps) {
   const imageUrl = useBaseUrl(src)
   const darkUrl = useBaseUrl(darkSrc ?? src)
-  const image = (url: string, className: string) => (
-    <img
-      className={className}
-      src={url}
-      alt={alt}
-      width={width}
-      height={height}
-      loading="lazy"
-      decoding="async"
-    />
-  )
+  const phoneUrl = useBaseUrl(phone?.src ?? src)
+  const phoneDarkUrl = useBaseUrl(phone?.darkSrc ?? phone?.src ?? src)
+  const image = (url: string, className: string, phoneImage: string) => {
+    const picture = (
+      <img
+        className={className}
+        src={url}
+        alt={alt}
+        width={width}
+        height={height}
+        loading="lazy"
+        decoding="async"
+      />
+    )
+    return phone
+      ? (
+          <picture>
+            <source media="(max-width: 640px)" srcSet={phoneImage} width={phone.width} height={phone.height} />
+            {picture}
+          </picture>
+        )
+      : picture
+  }
   const figureClass = [styles.figure, diagram && styles.diagramFigure, darkSrc && styles.themedFigure].filter(Boolean).join(' ')
 
   return (
@@ -80,11 +102,11 @@ export function ArticleFigure({ src, alt, width, height, diagram = false, darkSr
         {darkSrc
           ? (
               <>
-                {image(imageUrl, `${styles.image} ${styles.lightOnly}`)}
-                {image(darkUrl, `${styles.image} ${styles.darkOnly}`)}
+                {image(imageUrl, `${styles.image} ${styles.lightOnly}`, phoneUrl)}
+                {image(darkUrl, `${styles.image} ${styles.darkOnly}`, phoneDarkUrl)}
               </>
             )
-          : image(imageUrl, styles.image)}
+          : image(imageUrl, styles.image, phoneUrl)}
       </div>
       {children && <figcaption className={styles.caption}>{children}</figcaption>}
     </figure>

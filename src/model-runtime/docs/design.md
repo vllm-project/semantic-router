@@ -142,6 +142,8 @@ src/model-runtime/
     heads/                  # shared readout heads (candidate, sequence, scores, token, pooled, relevance, span)
     plugins/
       base.py               # ModelFamily, LoadedModel, Engine, EngineModel, Accelerator, specs
+      binding.py            # internal views and ownership of a single load
+      execution.py          # batch policy, input, scheduler controls and executor protocol
       decisions.py          # DecisionModel: the decisions surface, golden comparison and outcomes per question
       registry.py           # entry-point discovery and selection
     registry/
@@ -152,6 +154,7 @@ src/model-runtime/
       golden_answers*.json  # golden references per family, per device class
       kernel_choices.json   # pinned autotuned kernel choices (Qwen3.5 decoders)
       policy.py             # licence and access policy, token handling
+    execution/local.py      # local batch dispatch and the managed executor for a served model
     scheduler/              # planner, batching (the batcher the engine arguments set), scheduler (one per model)
     placement.py            # device choice and memory budget
     devices.py              # `vllm-srun devices`: the host's devices and the one auto takes
@@ -171,6 +174,7 @@ src/model-runtime/
                             #   whisper.py, clap.py, lora.py, tree.py
       onnxruntime/          # ONNX Runtime sessions, execution providers, graph outputs
       vllm/                 # vLLM pooling runner in process; gathered hidden states
+    vllm_plugin/            # the reverse: MOBIUS-1 Flash in a `vllm serve` process, loaded by vLLM
     accel/                  # cpu, cuda, rocm, xpu, mps; kernels.py
     testing/
       fixtures.py           # tiny random-weight packages through each family's writer, and a tiny tokenizer
@@ -233,9 +237,22 @@ class ModelFamily(ABC):
     fixture_writer: ClassVar[str | None]   # module with write_fixture(output, variant, seed) and VARIANTS
 ```
 
-A loaded model plans, runs and finishes requests per surface. The scheduler
-only sees work items with token IDs, so every family uses the same admission,
-deadlines and batching:
+A family still returns a single `LoadedModel`. Each successful load creates an
+internal `ExecutionBinding`. The request frontend and live batching policy
+borrow the same model. The binding also holds a report of the load and a
+`ManagedLocalExecutor` that owns the model. Existing plugins implement the
+same methods as before.
+
+The scheduler owns admission, deadlines, batch formation and result delivery.
+For each batch, `LocalExecutor.run` selects the exact, approximate or
+shared-prefix method and applies cancellation and yield controls on the
+execution thread. A nested batch reuses the active device context. Direct
+scheduler users can still supply a loaded model and a device callback.
+
+`ServedModel` publishes readiness after verification, optional calibration
+and traffic activation. On shutdown, it waits for the scheduler to stop
+before closing the executor. If work is still running, the runtime keeps the
+binding and blocks a replacement load until cleanup succeeds.
 
 ```python
 class LoadedModel(ABC, Generic[ItemT, ResultT]):  # ItemT satisfies WorkItem
@@ -417,7 +434,33 @@ would follow timing noise), but never more than one forward does in 0.3 s
 memory holds. It logs the chosen values and their source, and `engine_args`
 reports them.
 
-The batcher (`scheduler/batching.py`) plans the rows of every queued request
+Decision 3.0 vision models with per-question states can preserve the released
+image batches for online requests. For example, use this entry in the file
+passed to `vllm-srun serve --models models.yaml`.
+
+```yaml
+models:
+  - model: vllm-sr/d3-mini
+    max_num_seqs: 8
+    max_num_batched_tokens: 4096
+    options:
+      strict_image_batches: true
+```
+
+This family option defaults to false. With it enabled, each request with
+images and no video keeps its own forwards in question order, up to eight
+questions per forward. The vision tower reads one image set per row, so the
+feature cache distinguishes the number of copies. This can use more memory
+and reduce batching across requests. If any released forward exceeds the
+serving row limit or the effective padded token budget (including the media
+lane limit), the whole request returns HTTP 413 `request_too_large` before
+any forward runs. This also applies when the `batch_invariant` probe detects
+different answers across batch sizes and lowers the serving row limit to one.
+Text and video batching and the startup golden check
+remain unchanged. This controls batch shapes, with no guarantee of identical
+floating-point answers across devices or kernels.
+
+By default the batcher (`scheduler/batching.py`) plans the rows of every queued request
 together (`coalesced`), one lane at a time (`LoadedModel.lane`; Decision 3.0:
 text rows and rows that read media), with a token budget per lane
 (`coalesced_token_budget(lane)`). Padded forwards take rows longest first; a
@@ -942,7 +985,11 @@ layers follow the package's `layer_types`, so a pruned backbone (d3-edge keeps
 12 of d3-lite's 24 layers, whose `full_attention_interval` no longer describes
 them) loads as it is. The FP32 readout scores the question's codes at the last
 position, and the answer is the softmax over them at the package temperature.
-A request's questions run in request order, eight per forward.
+A request's questions run in request order, eight per forward. A text forward
+that the batcher merges across requests (the default) pads its width to a
+multiple of 32 tokens when the padded shape replays a captured graph or the
+graph cache can still capture it, so prompts of nearby lengths share one graph
+([`decision3-buckets.md`](records/decision3-buckets.md)).
 
 A request's `images` (base64 PNG, JPEG or WebP data URLs) are decoded by PIL
 and processed as the Transformers 5.17 torchvision `Qwen2VLImageProcessor`
@@ -1080,7 +1127,22 @@ keys in place, where a variable-length kernel needs a copy of them in front of
 every block's own. Requests of up to 128 questions list them in front of the
 state, as the model was trained to read them; longer ones don't, which
 answers better than a list that long
-([record](records/rocm-mobius-1-many-questions.md)).
+([record](records/rocm-mobius-1-many-questions.md)). Packages on Qwen3.5 were
+trained with the list in every request, one question or many, so there a
+longer request is read in groups of 128, each with its list and its own read
+of the state. A package may say either for itself, and where the limit is:
+`"question_list": {"most": 16, "beyond": "none"}` in `decision_config.json`
+lists up to sixteen questions and none of more. Whatever the limit, a list
+that would take a request past the positions or tokens the model reads is left
+out, where the request would otherwise be refused.
+
+On a Qwen3.5 backbone a kept state also holds what its Gated DeltaNet layers
+left: each convolution's last inputs and each layer's final recurrent state
+(`models/segments.py`). Later rows run behind it as segments, which round
+otherwise than the state's own forward does, so there a state is kept for its
+own request only, asking twice gives the same bits, and it is dropped once the
+request's last question ran. A state that fits a forward with all its
+questions is never split.
 
 **Prompt layout and temperature per request.** Two optional
 `decision_config.json` fields, both covered by the identity, change how a
@@ -1133,7 +1195,17 @@ different requests together instead, rows of one length class per forward,
 while a request's own calls stay apart, so a request alone still runs the
 released forwards. A CPU keeps the calls apart here too: it gains no
 throughput, and two long rows in one forward need their dense masks together
-in host memory. The padded
+in host memory. Each input's `cache_key` hashes its call's network and limits
+and every input of the call (their token IDs and readout positions), since a
+call's rows pad together: a request repeated whole, such as a guard state an
+agent's tool loop sends again at each step, is answered from the result
+cache. Adding or removing a question changes the key of every other question
+in its call, so those miss. The call is also each input's `cache_group`: if
+any of its inputs was evicted, the whole call runs again, with the same
+padding; if that run expires, the inputs still cached keep their cached
+results. A request over the scheduler's batch limits
+(`max_num_batched_tokens`, `max_num_seqs`) can still split differently when
+only some of its calls run again. The padded
 layout passes the modeling code's additive float masks, so the forwards are
 bit-identical to the package's on a CPU ([record](records/vela3-parity.md)).
 The CPU never holds those masks at `[rows, 1, width, width]`: global layers
@@ -1142,6 +1214,10 @@ per SDPA call over every key with their rows of the dense mask. A tail under
 768 queries joins the call before it, because the CPU kernel blocks shorter
 calls differently, so each query's reduction, and every answer, stays
 unchanged.
+On CUDA and ROCm GPUs, rows of 4,096 tokens or more skip those `[rows, 1, width, width]`
+masks: global layers read a key mask (none without padding) and local layers
+attend in 128-query blocks over their ±128 keys, so memory grows with the
+width rather than its square ([record](records/gpu-vela3-long-rows.md)).
 The span and router layout, word units and span decoder are the Vela 2.0
 family's, which the package copies verbatim. A span question whose `threshold`
 is above the package's decodes the words at the package's threshold and keeps
@@ -1187,8 +1263,14 @@ identity. Over the base's text model sit gated LoRA adapters
 on per forward, on the rows `ForwardBatch.adapter` names. A gated Linear
 returns `base(x) + ((x.float() @ A.T) @ B.T * alpha / r).to(dtype)` on its
 rows and `base(x)` itself on the others, so a forward with every adapter off
-is the base's. Fused layers and graphs would bypass the gate, so a model with
-gated adapters runs eager on GPUs.
+is the base's. Fused layers call each gated Linear, so they keep the gate. Its
+graphs are captured per adapter and number of its rows (every adapter off
+included) and read the gated rows from device buffers each replay rewrites;
+d3-turbo's branched forwards, which run with every adapter off, replay their own,
+and so do its noncausal forwards (vela3-turbo's replay rows and span windows),
+under the noncausal masks. On a noncausal base (d3-lite, -mini and -flash), a
+span pass is a forward of the base's own layout, so its windows replay these
+graphs too.
 
 | Questions | Adapter | Forward |
 | --- | --- | --- |
@@ -1277,6 +1359,124 @@ wordings at `relation_threshold`, other questions at `span.threshold`. A Set
 question applies its own threshold, else 0.5 (the package always uses 0.5).
 A question the package would fail with an exception fails alone here, and a
 blank text state is refused, as on the other Vela families.
+
+### 8.10 MOBIUS (`mobius`)
+
+A mobius package is a decision core with an FP32 readout over 255 answer
+codes. Extension packages (`extensions/<name>/`) and a vision pack
+(`vision/`) may stand beside it. `decision_config.json`'s `base_family` names
+the model the core sits on (`families/mobius/bases.py`); the request spec,
+the state-once forward, the readout, the answers and the extension types are
+the same on each.
+
+| | `muse_glimmer` (MOBIUS-1) | `qwen3_5` |
+| --- | --- | --- |
+| Backbone | Muse Glimmer 1.5, attention in every layer | Qwen3.5, three Gated DeltaNet layers to each full-attention layer |
+| Prompt | The package's chat template | Layout `mobius-qwen/1` (`qwen_layout.py`): the same text and question list in Qwen's chat template with thinking off |
+| Recurrent depth | No | `recurrence`, below |
+| Extension packages | `d4-ext/1` | `d4-ext/2`, below |
+| Images | The pack's tower and the release's processor | The base's own tower and image processing |
+
+The `qwen3_5` layout tokenizes the state once for all of a request's questions
+and turns only the template's own markers into control tokens, so a request
+may hold any text, `<|im_end|>` included.
+
+**Recurrent depth.** A package may run blocks of layers more than once, with
+no new weights:
+
+```json
+"recurrence": {"blocks": [[8, 12]], "steps": [0.5, 0.5], "scope": "all"}
+```
+
+Each block, a half-open range of layers, runs once per step, and each pass
+moves the hidden states by its step from the pass's input towards its output,
+in FP32 and rounded once (`vllm_srun/recurrence.py`). With `scope` `all`
+states and questions make every pass, and in pass k a question reads what its
+state left in pass k. With `questions` a state passes each block once, and
+only the questions' rows run again, against what the state left in every
+layer. Both keep the state apart from the questions, so a request's state is
+still encoded once. A block of four layers run twice costs a 32-layer model
+four more layers, and a loop over the questions alone costs less where the
+state is long. The bucketed layouts, their graphs and the fused
+gated-delta layers run every pass.
+
+**Where an extension's rows stand.** A `d4-ext/2` package says in its
+`design` what its rows continue from (`families/mobius/extension_layout.py`):
+
+| Field | Meaning |
+| --- | --- |
+| `fork` 0 | The core's own read of the state, its question list included; the adapter runs on the package's own rows only |
+| `fork` = the layer count | A read of the state for this package, the adapter on it too; packages with the same adapter and design share one |
+| `header` | Whether a read of its own lists its branch questions (`branches`) or nothing (`none`) |
+| `pre` | A preamble once a request, in front of every branch: `types`, a relation's types, so a pair is its two names; `target`, the part a `verify` question judges, once more |
+| `unit_read` | The token a pointer reads for each word: `last` (with a letter or digit), `first`, or `edge`, which also reads the marks a word ends in on their own |
+
+Such a request is a tree of segments: the state, a preamble behind it, the
+branches behind that, every segment behind its ancestors' keys, values,
+convolution inputs and recurrent states, in each pass of a loop
+(`EngineModel.segments`). The core questions run first, in the forward they
+would have alone, and name their state (`BranchBatch.keys`); the extensions'
+rows then stand behind it without reading it again. So a request's core
+answers are the same bits with and without extension questions. Box questions
+continue from the core's read of the image in the same way; the text types
+never read an image, and in a request with one they continue from a read of
+the state's text.
+
+On a GPU all of a request's extension rows run in one forward, whatever their
+types (`models/static_segments.py`), where no segment stands more than two
+deep behind a kept state or a state of its own. Where one does, or where a
+later forward needs a state too, the states are read first, in a forward of
+their own, and kept. The layout is the bucketed one of a branched forward, a
+preamble or a state where the states stand and the branches where the blocks
+do, so it runs the same fused layers and replays from captured graphs, the
+second time its shape comes. Each adapter's rows are listed. The projections
+that read one input pick and widen those rows once and multiply their A
+factors in one product, and one kernel adds each B product to its projection's
+rows (`accel/triton_lora.py`), which leaves two launches a projection of
+seven. A loop over the questions alone, an adapter that starts at a later
+layer and a CPU run the tree level by level (`models/segments.py`).
+
+The graphs of one runner have their inputs and their outputs in the same
+memory (`fast.SharedBuffers`), since no two replays run at once: a kept
+state's keys, values and recurrent states would be most of what each graph
+holds. What outlives a forward is copied out before the next. On one MI325X in
+FP8, a 9B model with 8 core questions on 2,000 tokens takes 91 ms, and 118 ms
+with a `verify` question, where the levels took 252.
+
+**What a `verify` marks.** Its two branches, the decision and the marks, may
+disagree, and `returns` in its `extension.json` says which one rules. With
+`as_marked`, the default, the marks count where the marking branch finds any
+at all. With `consistent` the decision does: at the question's threshold or
+above nothing is marked; below it whatever the decode marks, and if that is
+nothing the sentence with the word it doubts most (`extensions.predictions`).
+Every place in an object state lies inside one of its strings and off JSON's
+escapes, and an extracted value is read from the caller's string
+(`families/mobius/places.py`).
+
+**Images on Qwen3.5.** The vision pack holds the base's tower
+(`vision/model.safetensors`, `model.visual.*`) and `processor_config.json` its
+image processing. A package without the pack loads no tower: it is a text
+model, in size and in speed. A small object in a small image is one 32-pixel
+token or two, so a `box` package may ask for enlarged images
+(`design.min_pixels`, at most 2.5 times a side) and then reads the image
+itself. Where `decision_config.json` sets `image_min_pixels` to the same
+number (and `image_max_zoom`), the core reads every image that way and one
+read serves both. The enlargement is the processor's own resize with a higher
+least size; a video's frames keep theirs.
+
+States with images run in the bucketed layout too and replay from its graphs
+(`ModelSpec.static_media`): they are embedded in front of the forward, which
+is given their embeddings and their positions on three axes. An image's rows
+travel to the device as uint8 levels, and the tower reads each level's FP32
+value from a table (`ImageInputs.levels`).
+
+A `track` package reads a video as the base writes one, in windows of 32
+frames: each pair of frames is one moment, `<1.2 seconds>` and its
+`<|video_pad|>` tokens, in front of what the state says beside the video. One
+block a target then reads every moment of the window, five readouts each:
+whether the target is visible, over two codes, and its four edges, over 128.
+Targets of one video at one rate share its windows. A `box` question `at` a
+time of a video reads its nearest moment through the same package.
 
 ## 9. Scheduler and planner
 
@@ -1374,7 +1574,13 @@ for the BF16-stored Linear weights of a `bf16_resident` family) plus a 2 GiB
 activation reserve, matched to the peaks in
 [the Decision 3.0 device memory record](records/decision3-device-memory.md) and
 [the BF16-resident one](records/bf16-resident-device-memory.md);
-`--memory-budget` caps it per model. A refusal names, per device, what the
+`--memory-budget` caps it per model. A decoder that a CPU computes in FP32, but
+whose FP32 weights exceed the memory the host (or its container) has available
+or the budget, keeps its BF16-stored Linear weights in BF16 and widens each for
+its product (`accel/widened_linear.py`,
+[record](records/cpu-bf16-held-fp32.md)): the same answers bit for bit in about
+two thirds of the memory, and a little slower. Its receipt says so
+(`linear_weights`). A refusal names, per device, what the
 model needs and how much is free; on a host with a GPU the GPU's reasons come
 first and the CPU's last. A model names the device capabilities it requires per
 accelerator (`ModelSpec.requires`; a backbone architecture declares its own
@@ -1429,9 +1635,12 @@ on a device cannot be interrupted, so on SIGTERM the server waits
 `--shutdown-grace-seconds` (8 s) for the requests and forwards in flight, then
 exits with status 4, logging each forward it abandoned. A model that fails
 to load releases its worker and device memory. A package or golden-answer
-failure, or a `--max-model-len` above the package's limit, is final; any
-other load failure (no device with enough free memory,
-a download, a busy device) is retried `--load-attempts` times in all (5),
+failure, a `--max-model-len` above the package's limit, a wrong `--device`
+name, an index its accelerator does not have, or a `cuda` device where CUDA is
+not available (PyTorch keeps its first CUDA device count until the process
+exits), is final; any other load failure (another accelerator that is not
+available, no device with enough free memory, a download, a busy
+device) is retried `--load-attempts` times in all (5),
 after `--load-retry-seconds` (5 s) doubling up to 300 s, while the model
 reports `loading` with the reason. An attempt, like the first load, reads the
 weights before it takes the device (`Engine.read`, section 5.2), so the other
@@ -1936,7 +2145,7 @@ hardware, with the records in `docs/records/<workstream>-*`. The techniques:
 
 | Where | Technique | Records |
 | --- | --- | --- |
-| Decision models | exact-shape HIP / CUDA graphs with host-built masks (and, on CUDA only, of Vela 2.0's forest forward), bit-exact fused Triton kernels (FP32 and BF16 streams on gfx942 and gfx1201), lean LoRA, shared-context trees (prefix plus GDN state hand-off), cross-request batching, pinned kernel choices, the 2 GiB guard; Decision 1.0 encoders keep one graph set and one reduced copy per layer stack | `rocm-mi325x-*`, `rocm-mi300x-fused.md` (each fast path on and off), `rocm-gfx1201-fused.md`, `cuda-vela-forest-graphs.md`, `decision1-performance.md`, `vela2-performance.md`, `decision3-graphs.md` |
+| Decision models | exact-shape HIP / CUDA graphs with host-built masks (and, on CUDA only, of Vela 2.0's forest forward), bit-exact fused Triton kernels (FP32 and BF16 streams on gfx942 and gfx1201), lean LoRA, shared-context trees (prefix plus GDN state hand-off), cross-request batching, pinned kernel choices, the 2 GiB guard; Decision 1.0 encoders keep one graph set and one reduced copy per layer stack | `rocm-mi325x-*`, `rocm-mi300x-fused.md` (each fast path on and off), `rocm-gfx1201-fused.md`, `cuda-vela-forest-graphs.md`, `decision1-performance.md`, `vela2-performance.md`, `decision3-graphs.md`, `decision3-buckets.md` |
 | Runtime core | one bundled call per request and process; a bundle's tasks for one model as one job group (one forward for every head reading the same input); per-model content-hash result cache; shortest-expected-finish scheduling that answers each job when its own batches ran and lets short requests run between the windows of a long one (section 9); package files verified in parallel | `router-latency-cpu.md` |
 | Encoders | packed (varlen) attention in length groups; banded local attention for long rows (from 1,024 tokens on CPU, 2,048 on GPU); oneDNN pre-packed FP32 linears on the CPU reference path, batch-invariant as probed at load, so concurrent requests merge without a window; power-of-two LoRA scalings folded into the B factor at load (bit-exact, one kernel less per adapter layer); dynamic cross-request batching (the default); encoder graphs per shape bucket on GPU, replayed only when padding stays small; a fused gfx942 rotary kernel; reduced copies in merged forwards only where the records show no decision changed (CPU `float32-packed` for Decision 1.0 Kai, Lex and Route and the Vela 2.0 0.3B; BF16 and int8 measured and refused elsewhere); Omni's four towers on the CPU's one OpenMP team, with NumPy's OpenBLAS on one thread; per-hardware kernel registry | `vela1-performance.md`, `embed-performance.md`, `decision1-performance.md`, `vela2-performance.md` |
 | Router | parallel signal goroutines with one `/v1/bundle` per request stage and runtime process; a per-deployment result cache; independent deployment/replica workers with a stable CPU thread budget; deadlines and fail-open; pure-Go keyword scoring and model selectors (AVX2 / FMA and NEON dot kernels with a pure-Go fallback) | `router-latency-cpu.md` (historical process layout), `router-latency-rocm.md`, `stores-algorithms.md`, `stores-consumers.md` |

@@ -12,7 +12,8 @@ recipes-check: build-sr-dsl ## Check the recipes tree: schemas, references, prob
 	@$(RECIPES_PYTHON) recipes/tools/check.py
 	@$(RECIPES_PYTHON) recipes/tools/build.py dsl --check
 	@$(RECIPES_PYTHON) recipes/tools/build.py support-matrix --check
-	@$(RECIPES_PYTHON) -m pytest -q -p no:cacheprovider recipes/tools
+	@$(RECIPES_PYTHON) -m pytest -q -p no:cacheprovider recipes/tools \
+		tools/ci/tests/test_recipe_conformance_workflow.py::RecipeConformanceWorkflowTests::test_only_files_the_bundles_read_start_the_live_previews
 
 recipes-validate: build-router vllm-sr-install-cli ## Validate every recipe with every style it supports, with the CLI and the Router
 	@$(LOG_TARGET)

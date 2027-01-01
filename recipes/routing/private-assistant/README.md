@@ -12,7 +12,7 @@ instruction, or one that follows a private one, never leaves the lower levels.
 ## Model details
 
 - **Entrypoint:** `vllm-sr/private-assistant`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
-- **Version:** 1.0.0.
+- **Version:** 1.0.1.
 - **Levels:** free, fast and general take everyday and private work; strong and max take hard work. The Open Weights
   recommendation style, the default, suggests open models for every level; the Hybrid AI style keeps the lower levels
   local and puts strong and max in the cloud. Any model can take a level's place.
@@ -80,7 +80,8 @@ Examples:
 - Plan: "Plan how to back up the family photo library to two places, with a restore test."
 - Implement: "Write a script that renames my scanned receipts by date."
 - Private: "Summarize this lease for Jane Doe, 12 Oak Street, and list what she owes each month."
-- Hard: "Find the race in this lock-free queue and prove the fix is linearizable."
+- Hard: "Design how our family of five moves to another country with two jobs, two schools and a house to sell: the order
+  of visas, leases and school deadlines, and how to prove the plan holds if one of them slips."
 
 ## Requirements
 

@@ -480,13 +480,18 @@ func (c *Classifier) askPreset(ctx context.Context, signalType, preset, stage st
 	}
 	results := newResponseSignalResults()
 	var answer modelservice.Answer
+	var answered bool
 	var askErr error
 	call := &systemOneCall{deployment: deployment, request: reading.state(asked.rule), rules: []askedRule{asked}}
 	c.askCall(ctx, results, &sync.Mutex{}, call, func(response modelservice.Response, err error) {
-		answer, askErr = response.Answers[asked.questionID()], err
+		answer, answered = response.Answers[asked.questionID()]
+		askErr = err
 	})
 	if askErr != nil {
 		return modelservice.Answer{}, askErr
+	}
+	if !answered {
+		return modelservice.Answer{}, fmt.Errorf("%s rule %q: %w: missing answer", signalType, asked.rule.Name, modelservice.ErrUnavailable)
 	}
 	if answer.Error != "" {
 		return answer, fmt.Errorf("%w: %s", modelservice.ErrUnavailable, answer.Error)
