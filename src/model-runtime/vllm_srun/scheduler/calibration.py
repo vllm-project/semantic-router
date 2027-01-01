@@ -138,19 +138,21 @@ def calibrate(
     budget: int,
     memory: Callable[[], tuple[int, Callable[[], int | None]]] | None = None,
     clock: Callable[[], float] = time.perf_counter,
+    integrated: bool = False,
 ) -> Calibration | None:
     """The token budget at most ``budget`` that ``model``'s merged forwards do best at, or None.
 
     ``execute`` runs work on the model's device. ``memory``, when the device
     reports it, returns the bytes a forward may still allocate and a probe
-    that returns the peak bytes allocated since it was taken. None when the
-    model has no calibration rows.
+    that returns the peak bytes allocated since it was taken. ``integrated``:
+    the device is a GPU that shares the host's memory. None when the model has
+    no calibration rows.
     """
 
     def run(items: list[Any]) -> None:
         execute(partial(model.run_approximate, items))
 
-    return calibrate_bound(model, run, budget, memory, clock)
+    return calibrate_bound(model, run, budget, memory, clock, integrated)
 
 
 def calibrate_bound(
@@ -159,11 +161,17 @@ def calibrate_bound(
     budget: int,
     memory: Callable[[], tuple[int, Callable[[], int | None]]] | None = None,
     clock: Callable[[], float] = time.perf_counter,
+    integrated: bool = False,
 ) -> Calibration | None:
-    """Sample rows from the policy and measure direct execution outside the queue."""
+    """Sample rows from the policy and measure direct execution outside the queue.
+
+    ``integrated``: the device is a GPU that shares the host's memory.
+    """
     started = clock()
     sizes = []
-    size = max(MIN_CALIBRATED_TOKENS, budget // 8)
+    # The class of an integrated GPU follows from the host's memory and says nothing about its
+    # speed, so its cheapest forward can be smaller than an eighth of the class's budget.
+    size = max(MIN_CALIBRATED_TOKENS, 0 if integrated else budget // 8)
     while size < budget:
         sizes.append(size)
         size *= 2
