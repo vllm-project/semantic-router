@@ -84,6 +84,27 @@ func TestInlineFileTokensFollowThePagesNotTheBytes(t *testing.T) {
 	}
 }
 
+// These synthetic PDF windows isolate the scanner's shared unpacking limit.
+func TestInlineFileTokensRetainLinearizedCountAtUnpackLimit(t *testing.T) {
+	hint := "1 0 obj<</Linearized 1/L 99999/O 14/E 5000/N 80/T 90000>>endobj"
+	oversized := objectStream(t, strings.Repeat(" ", pdfUnpackedBytes+4096))
+	noHint := pdf(oversized)
+	for _, tc := range []struct {
+		name, data string
+		want       int
+	}{
+		{"hint after unpack limit", pdf(hint, oversized), 80 * InputFilePageTokens},
+		{"size after unpack limit without hint", noHint, base64.StdEncoding.DecodedLen(len(noHint)) / InputFileBytesPerToken},
+		{"latest page count before unpack limit", pdf(hint, oversized, "2 0 obj<</Type/Pages/Count 1>>endobj"), InputFilePageTokens},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := InlineFileTokens(tc.data); got != tc.want {
+				t.Fatalf("InlineFileTokens = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // A file in the conversation counts the same wherever it is, all of it reserve,
 // which no refusal rests on.
 func TestInputEstimateCountsAnInlineFileAsReserve(t *testing.T) {

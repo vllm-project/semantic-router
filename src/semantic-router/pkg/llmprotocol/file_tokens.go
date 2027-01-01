@@ -75,7 +75,8 @@ func pdfPages(head, tail []byte) int {
 			return pages
 		}
 		if unpack == 0 {
-			return 0
+			// Stop scanning, but keep the linearization hint as a fallback.
+			break
 		}
 	}
 	return pdfNumber(pdfLinearized, head)
@@ -165,7 +166,7 @@ func pdfPagesInPart(part []byte, unpack *int64) (int, bool) {
 			return pages, true
 		}
 		if *unpack == 0 {
-			return 0, true
+			break
 		}
 	}
 	return 0, false
