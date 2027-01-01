@@ -8,15 +8,16 @@ changes. All of Decision 3.0's CPU references are re-recorded with 2.16.0. On
 the typed-decisions TEST set the move changes 0.6% of BF16 decisions, about as
 many for the better as for the worse.
 
-- **Date:** 2026-12-23 and 2026-12-28.
+- **Date:** 2026-12-23, 2026-12-28 and 2027-01-01.
 - **Hosts:** an AMD EPYC 9454 (Zen 4, Genoa) recorded the references without
   zentorch; an AMD EPYC 9755 (Zen 5, Turin) recorded those with it, because
   zentorch's kernels run from Turin onwards, and checked all of them. Both have
   AVX-512 with BF16.
 - **Packages:** Python 3.12, PyTorch 2.16.0+cpu and the lock; the revisions
   `registry/tables/decision3.py` pins. 32 threads, tcmalloc preloaded.
-- **zentorch:** 2.16.0.0, built from source for PyTorch 2.16.0 (zentorch
-  `0657295`, ZenDNN `b7ad86bb4`). PyPI has no zentorch for PyTorch 2.16 yet.
+- **zentorch:** 2.16.0.0 (zentorch `0657295`, ZenDNN `b7ad86bb4`). The PyPI
+  wheel recorded the references; the decisions ran on a build from the same
+  source, which records identical values.
 
 ## What moves
 
@@ -87,6 +88,7 @@ references:
 | FP32 | `cpu` | 8 of 8 sizes, 5 of 5 answers, exact |
 | FP32, zentorch | `cpu` | 8 of 8 sizes, 5 of 5 answers, within 1e-5 |
 
+- Both zentorch rows hold for the PyPI wheel and for the source build.
 - A second zentorch build (zentorch `43cf48a`, ZenDNN `e0169d77b`) matches the
   zentorch references exactly at all 8 sizes.
 - On the EPYC 9454 with `ATEN_CPU_CAPABILITY=avx2 ONEDNN_MAX_CPU_ISA=AVX2`, all
