@@ -2,8 +2,13 @@ import React, { useId, useState } from 'react'
 import useBaseUrl from '@docusaurus/useBaseUrl'
 import styles from './styles.module.css'
 
+/* Listed first: AV1 takes about half the bytes, and a browser that can't play it moves on to the next source. */
+export const AV1_MP4 = 'video/mp4; codecs="av01.0.09M.10"'
+
 type VideoProps = {
   src: string
+  /* The same film in AV1. */
+  av1?: string
   poster: string
   title: string
   landscape?: boolean
@@ -13,6 +18,7 @@ type VideoProps = {
 
 export function ArticleVideo({
   src,
+  av1,
   poster,
   title,
   landscape = false,
@@ -20,6 +26,7 @@ export function ArticleVideo({
   children,
 }: VideoProps) {
   const videoUrl = useBaseUrl(src)
+  const av1Url = useBaseUrl(av1)
   const posterUrl = useBaseUrl(poster)
 
   return (
@@ -36,6 +43,7 @@ export function ArticleVideo({
         width={landscape ? 1920 : 1080}
         height="1080"
       >
+        {av1 && <source src={av1Url} type={AV1_MP4} />}
         <source src={videoUrl} type="video/mp4" />
         <a href={videoUrl}>{title}</a>
       </video>

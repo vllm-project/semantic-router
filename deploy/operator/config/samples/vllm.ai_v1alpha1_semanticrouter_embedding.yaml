@@ -49,10 +49,3 @@ spec:
       max_entries: 5000
       ttl_seconds: 7200
       eviction_policy: "lru"
-
-      # HNSW indexing for fast similarity search
-      hnsw:
-        use_hnsw: true
-        hnsw_m: 16
-        hnsw_ef_construction: 200
-        max_memory_entries: 5000

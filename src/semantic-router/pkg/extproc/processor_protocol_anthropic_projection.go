@@ -130,9 +130,12 @@ func thinkingIsOff(request *llmprotocol.Request) bool {
 
 // offOrOn is what becomes of such a request at a model: "off", or "on" where its
 // family always thinks. For any other request it is "".
-func (r *OpenAIRouter) offOrOn(request *llmprotocol.Request, dispatch *providerDispatch) string {
+func (r *OpenAIRouter) offOrOn(ctx *RequestContext, request *llmprotocol.Request, dispatch *providerDispatch) string {
 	switch {
 	case !thinkingIsOff(request):
+		if r.noneIsASwitch(ctx, dispatch) {
+			return "off"
+		}
 		return ""
 	case alwaysThinks(r.getModelReasoningFamily(dispatch.effectiveBackendModel())):
 		return "on"

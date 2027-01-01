@@ -15,6 +15,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responsestore"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // ResponseAPIFilter owns optional Responses object CRUD. Generation is handled
@@ -195,7 +196,7 @@ func (r *OpenAIRouter) prepareResponseObjectState(
 			return nil, unavailable
 		}
 	}
-	state.Input, state.Instructions, state.HasTopLevelInstructions = snapshotResponseObjectRequest(sourceBody, request)
+	state.Input, state.Instructions, state.HasTopLevelInstructions = snapshotResponseObjectRequest(sourceBody, request, state.ShouldStore)
 	if request.AutoStore != nil {
 		autoStore := *request.AutoStore
 		state.AutoStore = &autoStore
@@ -354,13 +355,17 @@ func responseObjectNotFound(responseID string) *ext_proc.ProcessingResponse {
 	return createResponseAPIError(404, "Response not found: "+responseID)
 }
 
-func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Request) ([]responseapi.InputItem, string, bool) {
+// snapshotResponseObjectRequest reads a request's input, if it is to be stored, and its
+// top-level instructions as the client sent them.
+func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Request, stored bool) ([]responseapi.InputItem, string, bool) {
 	var wire struct {
-		Input        json.RawMessage `json:"input"`
 		Instructions json.RawMessage `json:"instructions"`
 	}
-	if json.Unmarshal(sourceBody, &wire) == nil {
-		items := parseResponseAPIInputItems(wire.Input)
+	var input struct {
+		Input json.RawMessage `json:"input"`
+	}
+	if wirejson.Unmarshal(sourceBody, &wire) == nil && (!stored || wirejson.Unmarshal(sourceBody, &input) == nil) {
+		items := parseResponseAPIInputItems(input.Input)
 		// Omitted means no top-level instructions: the decoded request's
 		// instruction blocks then hold only leading input items, listed above.
 		if len(wire.Instructions) == 0 {
@@ -380,7 +385,7 @@ func parseResponseAPIInputItems(input json.RawMessage) []responseapi.InputItem {
 		return nil
 	}
 	var items []responseapi.InputItem
-	if json.Unmarshal(input, &items) == nil {
+	if wirejson.Unmarshal(input, &items) == nil {
 		for index := range items {
 			if items[index].Type == "" {
 				items[index].Type = responseapi.ItemTypeMessage

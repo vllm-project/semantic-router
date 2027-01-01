@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 const defaultAnthropicMaxOutputTokens int64 = 4096
@@ -88,33 +89,28 @@ type anthropicContentWire struct {
 	signed bool
 }
 
-func (wire anthropicContentWire) MarshalJSON() ([]byte, error) {
+func (wire anthropicContentWire) MarshalJSON() ([]byte, error) { return wire.AppendJSON(nil) }
+
+func (wire anthropicContentWire) AppendJSON(out []byte) ([]byte, error) {
 	if wire.raw != nil {
-		return wire.raw, nil
+		return appendRawJSON(out, wire.raw)
 	}
-	type wireAlias anthropicContentWire
-	body, err := json.Marshal(wireAlias(wire))
-	if err != nil {
-		return nil, err
-	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
-		return nil, err
-	}
+	var always []string
 	switch wire.Type {
 	case "text":
-		object["text"], _ = json.Marshal(wire.Text)
+		always = []string{"text"}
 	case "thinking":
-		object["thinking"], _ = json.Marshal(wire.Thinking)
+		always = []string{"thinking"}
 		if wire.signed {
-			object["signature"], _ = json.Marshal(wire.Signature)
+			always = append(always, "signature")
 		}
 	case "redacted_thinking":
 		// data is required by Messages; omitempty alone would drop an empty
 		// payload and emit a block the API would reject.
-		object["data"], _ = json.Marshal(wire.Data)
+		always = []string{"data"}
 	}
-	return json.Marshal(object)
+	type wireAlias anthropicContentWire
+	return wirejson.AppendSorted(out, wireAlias(wire), always...)
 }
 
 type anthropicMediaSourceWire struct {
@@ -451,7 +447,7 @@ func decodeAnthropicTool(toolBody json.RawMessage, policy llmprotocol.Policy, di
 	var discriminator struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(toolBody, &discriminator); err != nil {
+	if err := wirejson.Unmarshal(toolBody, &discriminator); err != nil {
 		return llmprotocol.Tool{}, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_tool", "Anthropic tool is invalid", err)
 	}
 	if discriminator.Type != "" && discriminator.Type != "custom" {
@@ -590,8 +586,7 @@ func decodeAnthropicRequestContent(raw json.RawMessage, policy llmprotocol.Polic
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if text, ok := jsonString(raw); ok {
 		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}, nil
 	}
 	return decodeAnthropicContentArray(raw, policy, false, decodeAnthropicRequestContentBlock)
