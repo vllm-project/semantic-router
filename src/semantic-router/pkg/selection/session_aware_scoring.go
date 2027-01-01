@@ -49,6 +49,27 @@ func (s *SessionAwareSelector) adjustScores(
 			score, trace = s.scoreSwitchCandidate(selCtx, session, current, candidate.Model, score, currentBaseScore, currentAdjustedScore, idleExpired, continuation.Mass, trace)
 			score, trace = s.priceCacheSwitch(session, current, candidate.Model, continuation, score, currentTrace, trace)
 		}
+		if base != nil && len(base.RuntimeExecutionEstimates) > 0 {
+			if est, ok := base.RuntimeExecutionEstimates[candidate.Model]; ok {
+				clonedEst := est.Clone()
+				if !isCurrent && !idleExpired && clonedEst.SwitchingCost != nil {
+					cachePriced := trace.PrefixCachePenalty > 0 ||
+						(trace.CacheEconomics != nil && trace.CacheEconomics.Decision != CacheEconomicsFallback)
+					clonedEst.SwitchingCost.CacheLossAlreadyPriced = cachePriced
+					runtimePenalty := s.config.HandoffPenaltyWeight * clonedEst.SwitchingCost.NormalizedSwitchPenalty * 0.25
+					if cachePriced {
+						runtimePenalty = s.config.HandoffPenaltyWeight * clonedEst.SwitchingCost.NonCacheExecutionPenalty * 0.25
+					}
+					if runtimePenalty > 0 {
+						score -= runtimePenalty
+						trace.RuntimeSwitchCostPenalty = runtimePenalty
+						trace.NetSwitchAdvantage = score - currentAdjustedScore
+						trace.FinalScore = score
+					}
+				}
+				trace.RuntimeExecution = &clonedEst
+			}
+		}
 		adjusted = append(adjusted, CandidateScore{Candidate: candidate, Score: score})
 		traces[candidateScoreKey(selCtx.CandidateModels, i)] = trace
 	}

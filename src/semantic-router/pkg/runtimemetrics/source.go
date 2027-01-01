@@ -45,6 +45,7 @@ type Snapshot struct {
 	ObservedAt time.Time
 	Models     map[string]Model
 	Scheduling map[string]Scheduling
+	Evidence   *ExecutionEvidence
 }
 
 type Source interface {

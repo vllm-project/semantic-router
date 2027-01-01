@@ -204,7 +204,9 @@ func sessionPolicyMapForReplay(ctx *RequestContext) map[string]interface{} {
 		mapped = cloneReplayInterfaceMap(policy.ToMap())
 	}
 	for name, entry := range map[string]map[string]interface{}{
-		"utility": sessionPolicyTraceForReplay(ctx), "failover": sessionFailoverForReplay(ctx),
+		"utility":           sessionPolicyTraceForReplay(ctx),
+		"failover":          sessionFailoverForReplay(ctx),
+		"runtime_execution": runtimeExecutionForReplay(ctx),
 	} {
 		if entry == nil {
 			continue
@@ -215,6 +217,98 @@ func sessionPolicyMapForReplay(ctx *RequestContext) map[string]interface{} {
 		mapped[name] = entry
 	}
 	return mapped
+}
+
+func runtimeExecutionForReplay(ctx *RequestContext) map[string]interface{} {
+	if ctx == nil || ctx.dispatchSelection == nil {
+		return nil
+	}
+	sel := ctx.dispatchSelection
+	if len(sel.RuntimeExecutionEstimates) == 0 && sel.RuntimeManifest == nil && sel.RuntimeDispatchPlan == nil {
+		return nil
+	}
+	out := map[string]interface{}{}
+	if sel.RuntimeManifest != nil {
+		out["manifest"] = map[string]interface{}{
+			"adapter_type":                sel.RuntimeManifest.AdapterType,
+			"router_policy":               sel.RuntimeManifest.RouterPolicy,
+			"multi_instance_router":       sel.RuntimeManifest.MultiInstanceRouter,
+			"router_instances_configured": sel.RuntimeManifest.RouterInstancesConfigured,
+			"router_instances_healthy":    sel.RuntimeManifest.RouterInstancesHealthy,
+			"worker_scrape_enabled":       sel.RuntimeManifest.WorkerScrapeEnabled,
+			"get_loads_enabled":           sel.RuntimeManifest.GetLoadsEnabled,
+			"router_prometheus_enabled":   sel.RuntimeManifest.RouterPrometheusEnabled,
+			"scheduling_enabled":          sel.RuntimeManifest.SchedulingEnabled,
+			"feedback_loop_enabled":       sel.RuntimeManifest.FeedbackLoopEnabled,
+		}
+	}
+	if sel.RuntimeDispatchPlan != nil {
+		out["dispatch_plan"] = map[string]interface{}{
+			"logical_model":            sel.RuntimeDispatchPlan.LogicalModel,
+			"served_model_id":          sel.RuntimeDispatchPlan.ServedModelID,
+			"model_id_mapped":          sel.RuntimeDispatchPlan.ModelIDMapped,
+			"router_policy":            string(sel.RuntimeDispatchPlan.RouterPolicy),
+			"affinity_strength":        string(sel.RuntimeDispatchPlan.AffinityStrength),
+			"affinity_key":             sel.RuntimeDispatchPlan.AffinityKey,
+			"prefix_hash":              sel.RuntimeDispatchPlan.PrefixHash,
+			"disaggregated_pool":       sel.RuntimeDispatchPlan.DisaggregatedPool,
+			"disaggregated_complete":   sel.RuntimeDispatchPlan.DisaggregatedComplete,
+			"healthy_regular_replicas": sel.RuntimeDispatchPlan.HealthyRegularReplicas,
+			"open_circuit_workers":     sel.RuntimeDispatchPlan.OpenCircuitWorkers,
+			"continuity_preserved":     sel.RuntimeDispatchPlan.ContinuityPreserved,
+			"worker_pinning_attempted": sel.RuntimeDispatchPlan.WorkerPinningAttempted,
+		}
+	}
+	if len(sel.RuntimeExecutionEstimates) > 0 {
+		estimates := make(map[string]interface{}, len(sel.RuntimeExecutionEstimates))
+		for model, est := range sel.RuntimeExecutionEstimates {
+			entry := map[string]interface{}{
+				"logical_model":         est.LogicalModel,
+				"served_model":          est.ServedModel,
+				"state":                 string(est.State),
+				"provenance_source":     string(est.Provenance.Source),
+				"queue_saturation_risk": est.QueueSaturationRisk,
+				"kv_saturation_risk":    est.KVSaturationRisk,
+				"circuit_break_risk":    est.CircuitBreakRisk,
+				"slo_violation_risk":    est.SLOViolationRisk,
+				"composite_risk_score":  est.CompositeRiskScore,
+				"uncertainty":           est.Uncertainty,
+				"confidence":            est.Confidence,
+				"calibration_applied":   est.CalibrationApplied,
+			}
+			if est.ExpectedTTFTMs != nil {
+				entry["expected_ttft_ms"] = *est.ExpectedTTFTMs
+			}
+			if est.ExpectedTPOTMs != nil {
+				entry["expected_tpot_ms"] = *est.ExpectedTPOTMs
+			}
+			if est.ExpectedCompletionMs != nil {
+				entry["expected_completion_ms"] = *est.ExpectedCompletionMs
+			}
+			if est.EffectivePrefixReuseRatio != nil {
+				entry["effective_prefix_reuse_ratio"] = *est.EffectivePrefixReuseRatio
+			}
+			if est.SwitchingCost != nil {
+				entry["switching_cost"] = map[string]interface{}{
+					"from_model":                    est.SwitchingCost.FromModel,
+					"to_model":                      est.SwitchingCost.ToModel,
+					"is_switch":                     est.SwitchingCost.IsSwitch,
+					"estimated_lost_cached_tokens":  est.SwitchingCost.EstimatedLostCachedTokens,
+					"cold_prefill_latency_ms":       est.SwitchingCost.ColdPrefillLatencyMs,
+					"queue_contention_penalty_ms":   est.SwitchingCost.QueueContentionPenaltyMs,
+					"warm_state_loss_score":         est.SwitchingCost.WarmStateLossScore,
+					"context_transfer_overhead_ms":  est.SwitchingCost.ContextTransferOverheadMs,
+					"expected_total_switch_cost_ms": est.SwitchingCost.ExpectedTotalSwitchCostMs,
+					"normalized_switch_penalty":     est.SwitchingCost.NormalizedSwitchPenalty,
+					"cache_loss_already_priced":     est.SwitchingCost.CacheLossAlreadyPriced,
+					"non_cache_execution_penalty":   est.SwitchingCost.NonCacheExecutionPenalty,
+				}
+			}
+			estimates[model] = entry
+		}
+		out["candidate_estimates"] = estimates
+	}
+	return out
 }
 
 // replayDecisionRanking carries the ranking the engine recorded into the

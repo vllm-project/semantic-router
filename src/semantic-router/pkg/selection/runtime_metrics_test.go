@@ -47,7 +47,7 @@ func TestRuntimeMetricsKeepsImmediateLocalFeedbackWithoutDoubleCounting(t *testi
 		return 0
 	}
 	input := &SelectionContext{CandidateModels: candidates("a", "b")}
-	view, _, _, err := s.runtimeMetricsView(t.Context(), input)
+	view, _, _, _, err := s.runtimeMetricsView(t.Context(), input)
 	if err != nil || view.getInflight("a") != 8 || view.getLoad("a") != 4 {
 		t.Fatalf("overlapping counters were added: %+v %v", view, err)
 	}
@@ -415,5 +415,140 @@ func TestAdmitDoesNotInventIdleQueueForUnobservedPeers(t *testing.T) {
 	}
 	if strings.Contains(result.Reasoning, "excluded=[observed=queue]") {
 		t.Fatalf("moderate queue was treated as a hotspot against padded zeros: %s", result.Reasoning)
+	}
+}
+
+func TestRuntimeExecutionEvidenceDispatchPlanAndSwitchAwareScoring(t *testing.T) {
+	now := time.Now().UTC()
+	snapshot := runtimemetrics.Snapshot{
+		ObservedAt: now,
+		Models: map[string]runtimemetrics.Model{
+			"qwen-72b":  {HealthyReplicas: 2, Inflight: 2, Load: 1.0, Pressure: runtimemetrics.Pressure{KVUsage: f64Ptr(0.45), QueuedRequests: u64Ptr(0)}},
+			"llama-70b": {HealthyReplicas: 2, Inflight: 4, Load: 2.0, Pressure: runtimemetrics.Pressure{KVUsage: f64Ptr(0.72), QueuedRequests: u64Ptr(2)}},
+		},
+		Evidence: &runtimemetrics.ExecutionEvidence{
+			ObservedAt: now,
+			Pools: map[string]runtimemetrics.ModelPoolEvidence{
+				"qwen-72b": {
+					ServedModelID:          "qwen-72b",
+					TotalWorkers:           2,
+					HealthyRegularWorkers:  2,
+					RegularInflight:        2,
+					AverageRegularLoad:     1.0,
+					MaxWaitingRequests:     u64Ptr(0),
+					WorstKVCacheUsage:      f64Ptr(0.45),
+					PoolPrefixCacheHitRate: f64Ptr(0.82),
+					RouterMetrics: &runtimemetrics.RouterPrometheusEvidence{
+						TTFTSeconds: &runtimemetrics.HistogramSummary{SampleCount: 40, P95: f64Ptr(0.18)},
+						TPOTSeconds: &runtimemetrics.HistogramSummary{SampleCount: 40, P95: f64Ptr(0.010)},
+					},
+				},
+				"llama-70b": {
+					ServedModelID:          "llama-70b",
+					TotalWorkers:           2,
+					HealthyRegularWorkers:  2,
+					RegularInflight:        8,
+					AverageRegularLoad:     4.0,
+					MaxWaitingRequests:     u64Ptr(4),
+					WorstKVCacheUsage:      f64Ptr(0.84),
+					PoolPrefixCacheHitRate: f64Ptr(0.75),
+					RouterMetrics: &runtimemetrics.RouterPrometheusEvidence{
+						TTFTSeconds: &runtimemetrics.HistogramSummary{SampleCount: 40, P95: f64Ptr(0.42)},
+						TPOTSeconds: &runtimemetrics.HistogramSummary{SampleCount: 40, P95: f64Ptr(0.014)},
+					},
+				},
+			},
+			Manifest: runtimemetrics.CapabilityManifest{
+				AdapterType:             "vllm_router",
+				RouterPolicy:            "cache_aware",
+				GetLoadsEnabled:         true,
+				RouterPrometheusEnabled: true,
+				FeedbackLoopEnabled:     true,
+				GeneratedAt:             now,
+			},
+		},
+	}
+
+	cfg := DefaultMultiFactorConfig()
+	cfg.Weights = MultiFactorWeights{Quality: 0.45, Latency: 0.35, Load: 0.20}
+	cfg.RuntimeMetrics = metricsSourceFunc(func(context.Context) (runtimemetrics.Snapshot, error) {
+		return snapshot, nil
+	})
+	cfg.RuntimeEstimator = runtimemetrics.NewEstimator(runtimemetrics.DefaultEstimatorConfig())
+	cfg.RuntimeFeedback = runtimemetrics.NewFeedbackObserver(runtimemetrics.DefaultFeedbackConfig())
+	cfg.RuntimeDispatch = runtimemetrics.NewDispatchMapper(runtimemetrics.DispatchConfig{
+		RouterPolicy:        runtimemetrics.RouterPolicyCacheAware,
+		EmitAffinityHeaders: true,
+	})
+	baseSelector := NewMultiFactorSelector(cfg)
+	baseSelector.InitializeFromConfig(map[string]config.ModelParams{
+		"qwen-72b":  modelParamsWithTestQuality(0.82),
+		"llama-70b": modelParamsWithTestQuality(0.84), // slightly higher static quality, but switching costs warm prefix + queue/KV contention
+	})
+
+	sessionSelector := NewSessionAwareSelector(DefaultSessionAwareConfig())
+	sessionSelector.SetBaseSelector(baseSelector)
+	sessionSelector.InitializeFromConfig(map[string]config.ModelParams{
+		"qwen-72b":  modelParamsWithTestQuality(0.82),
+		"llama-70b": modelParamsWithTestQuality(0.84),
+	})
+
+	selCtx := &SelectionContext{
+		Query:                "Refactor the raft log compaction module to avoid lock contention.",
+		DecisionName:         "code_route",
+		SessionID:            "sess-runtime-1",
+		UserID:               "dev-1",
+		InputTokens:          5200,
+		ExpectedOutputTokens: 256,
+		CandidateModels:      candidates("qwen-72b", "llama-70b"),
+		AgenticSession: &AgenticSessionContext{
+			ID:                "sess-runtime-1",
+			TurnIndex:         3,
+			PreviousModel:     "qwen-72b",
+			ActiveToolLoop:    false,
+			ContextTokens:     5200,
+			HistoryTokens:     4800,
+			CacheWarmth:       0.88,
+			CacheWarmthOK:     true,
+		},
+	}
+
+	result, err := sessionSelector.Select(t.Context(), selCtx)
+	if err != nil {
+		t.Fatalf("Select failed: %v", err)
+	}
+	if result.SelectedModel != "qwen-72b" {
+		t.Fatalf("expected switch-aware runtime evidence to keep warm qwen-72b over slightly higher static quality llama-70b, got %q (reasoning=%s)",
+			result.SelectedModel, result.Reasoning)
+	}
+	if result.RuntimeManifest == nil || result.RuntimeManifest.RouterPolicy != "cache_aware" {
+		t.Fatalf("expected RuntimeManifest on SelectionResult, got %+v", result.RuntimeManifest)
+	}
+	if result.RuntimeDispatchPlan == nil || !result.RuntimeDispatchPlan.ContinuityPreserved {
+		t.Fatalf("expected RuntimeDispatchPlan with ContinuityPreserved=true, got %+v", result.RuntimeDispatchPlan)
+	}
+	if !strings.HasPrefix(result.RuntimeDispatchPlan.Headers["x-session-id"], "sr-") || result.RuntimeDispatchPlan.Headers["x-prefix-hash"] == "" {
+		t.Fatalf("expected deterministic x-session-id and x-prefix-hash headers in RuntimeDispatchPlan, got %+v", result.RuntimeDispatchPlan.Headers)
+	}
+	if len(result.RuntimeExecutionEstimates) != 2 {
+		t.Fatalf("expected 2 RuntimeExecutionEstimates, got %d", len(result.RuntimeExecutionEstimates))
+	}
+	if result.SessionPolicy == nil {
+		t.Fatal("expected SessionPolicy trace on SelectionResult")
+	}
+	traceMap := result.SessionPolicy.ToMap()
+	candidatesTrace, ok := traceMap["candidate_traces"].(map[string]interface{})
+	if !ok || len(candidatesTrace) != 2 {
+		t.Fatalf("expected 2 candidates in SessionPolicy.ToMap(), got %+v", traceMap["candidate_traces"])
+	}
+	llamaTrace, ok := candidatesTrace["llama-70b"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected llama-70b entry in candidate_traces, got %+v", candidatesTrace)
+	}
+	if penalty, ok := llamaTrace["runtime_switch_cost_penalty"].(float64); !ok || penalty <= 0 {
+		t.Fatalf("expected positive runtime_switch_cost_penalty on llama-70b trace, got %+v", llamaTrace)
+	}
+	if _, ok := llamaTrace["runtime_execution"].(map[string]interface{}); !ok {
+		t.Fatalf("expected runtime_execution map on llama-70b trace, got %+v", llamaTrace)
 	}
 }

@@ -413,6 +413,7 @@ func (r *OpenAIRouter) buildProviderDispatchResponse(
 		return errorResponse
 	}
 	appendRoutingHeaders(&state.setHeaders, dispatch.effectiveBackendModel())
+	r.appendRuntimeDispatchHeaders(state, dispatch, ctx)
 	setProviderRequestPath(&state.setHeaders, dispatch.profile, dispatch.targetFormat)
 	if dispatch.targetFormat == llmprotocol.OpenAIImageEditsV1 {
 		state.setHeaders = append(state.setHeaders, overwriteRequestHeader(

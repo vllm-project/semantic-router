@@ -14,8 +14,16 @@ import (
 // globals or a polling goroutine that survives configuration replacement.
 type Options struct {
 	Type, Endpoint, TokenEnv string
-	Timeout, Refresh         time.Duration
+	AdditionalEndpoints      []string
+	PrometheusEndpoints      []string
+	WorkerPrometheusURLs     map[string][]string
 	SchedulingEndpoints      map[string]string
+	RouterPolicy             string
+	ScrapeLoads              *bool
+	ScrapePrometheus         *bool
+	ScrapeWorkerMetrics      bool
+	FeedbackEnabled          *bool
+	Timeout, Refresh         time.Duration
 }
 
 // Factory builds an uncached source for one adapter type. The registry wraps
@@ -40,22 +48,14 @@ func RegisterAdapter(name string, factory Factory) {
 }
 
 type Registry struct {
-	mu      sync.Mutex
-	sources map[string]Source
+	mu        sync.Mutex
+	sources   map[string]Source
+	feedbacks map[string]*FeedbackObserver
+	estimator *Estimator
 }
 
 func (r *Registry) Source(options Options) Source {
-	if options.Timeout == 0 {
-		options.Timeout = 250 * time.Millisecond
-	}
-	if options.Refresh == 0 {
-		options.Refresh = time.Second
-	}
-	if len(options.SchedulingEndpoints) == 0 {
-		options.SchedulingEndpoints = nil
-	} else {
-		options.SchedulingEndpoints = maps.Clone(options.SchedulingEndpoints)
-	}
+	options = normalizeOptions(options)
 	identity, _ := json.Marshal(options)
 	key := string(identity)
 	r.mu.Lock()
@@ -75,6 +75,75 @@ func (r *Registry) Source(options Options) Source {
 	}
 	r.sources[key] = source
 	return source
+}
+
+// Feedback returns the shared FeedbackObserver for a runtime metrics transport
+// identity so request selection and response feedback share calibrated state.
+func (r *Registry) Feedback(options Options) *FeedbackObserver {
+	options = normalizeOptions(options)
+	identity, _ := json.Marshal(options)
+	key := string(identity)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if obs := r.feedbacks[key]; obs != nil {
+		return obs
+	}
+	if r.feedbacks == nil {
+		r.feedbacks = make(map[string]*FeedbackObserver)
+	}
+	cfg := DefaultFeedbackConfig()
+	if options.FeedbackEnabled != nil {
+		cfg.Enabled = *options.FeedbackEnabled
+	}
+	obs := NewFeedbackObserver(cfg)
+	r.feedbacks[key] = obs
+	return obs
+}
+
+// Estimator returns the shared SR-local execution Estimator.
+func (r *Registry) Estimator() *Estimator {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.estimator == nil {
+		r.estimator = NewEstimator(DefaultEstimatorConfig())
+	}
+	return r.estimator
+}
+
+func normalizeOptions(options Options) Options {
+	if options.Timeout == 0 {
+		options.Timeout = 250 * time.Millisecond
+	}
+	if options.Refresh == 0 {
+		options.Refresh = time.Second
+	}
+	if len(options.SchedulingEndpoints) == 0 {
+		options.SchedulingEndpoints = nil
+	} else {
+		options.SchedulingEndpoints = maps.Clone(options.SchedulingEndpoints)
+	}
+	if len(options.WorkerPrometheusURLs) == 0 {
+		options.WorkerPrometheusURLs = nil
+	} else {
+		cloned := make(map[string][]string, len(options.WorkerPrometheusURLs))
+		for k, v := range options.WorkerPrometheusURLs {
+			if len(v) > 0 {
+				cloned[k] = append([]string(nil), v...)
+			}
+		}
+		options.WorkerPrometheusURLs = cloned
+	}
+	if len(options.AdditionalEndpoints) == 0 {
+		options.AdditionalEndpoints = nil
+	} else {
+		options.AdditionalEndpoints = append([]string(nil), options.AdditionalEndpoints...)
+	}
+	if len(options.PrometheusEndpoints) == 0 {
+		options.PrometheusEndpoints = nil
+	} else {
+		options.PrometheusEndpoints = append([]string(nil), options.PrometheusEndpoints...)
+	}
+	return options
 }
 
 type unavailableSource struct{}

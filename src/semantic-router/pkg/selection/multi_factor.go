@@ -40,6 +40,9 @@ import (
 // objective. Optional hard ceilings prune candidates before optimization.
 type MultiFactorConfig struct {
 	RuntimeMetrics        runtimemetrics.Source
+	RuntimeFeedback       *runtimemetrics.FeedbackObserver
+	RuntimeEstimator      *runtimemetrics.Estimator
+	RuntimeDispatch       *runtimemetrics.DispatchMapper
 	RuntimeMetricsOnError string
 	RuntimeModelIDs       map[string]string
 	ExpectedOutputTokens  *int
@@ -488,7 +491,7 @@ func (s *MultiFactorSelector) CandidateEligible(selCtx *SelectionContext, candid
 		return false
 	}
 	if s.config.RuntimeMetrics != nil {
-		view, input, _, err := s.runtimeMetricsView(context.Background(), selCtx)
+		view, input, _, _, err := s.runtimeMetricsView(context.Background(), selCtx)
 		return err == nil && view.CandidateEligible(input, candidate)
 	}
 	s.mu.RLock()

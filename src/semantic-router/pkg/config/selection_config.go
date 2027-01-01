@@ -105,15 +105,41 @@ type RuntimeMetricsConfig struct {
 	// Optional, explicitly model-scoped Program scheduler owners for analysis.
 	SchedulingEndpoints map[string]string `yaml:"scheduling_endpoints,omitempty"`
 	// ModelIDs maps configured aliases to exact IDs served by this source.
-	ModelIDs       map[string]string `yaml:"model_ids,omitempty"`
-	Type           string            `yaml:"type" jsonschema:"enum=vllm_router"`
-	Endpoint       string            `yaml:"endpoint"`
-	BearerTokenEnv string            `yaml:"bearer_token_env,omitempty"`
-	TimeoutMillis  int               `yaml:"timeout_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`
-	RefreshMillis  int               `yaml:"refresh_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`
+	ModelIDs map[string]string `yaml:"model_ids,omitempty"`
+	// AdditionalEndpoints lists extra vLLM Router control-plane base URLs when
+	// SR sits in front of multiple unmodified vLLM Router replicas.
+	AdditionalEndpoints []string `yaml:"additional_endpoints,omitempty"`
+	// PrometheusEndpoints lists explicit router Prometheus /metrics URLs. When
+	// empty and ScrapePrometheus is enabled, Endpoint/metrics is used.
+	PrometheusEndpoints []string `yaml:"prometheus_endpoints,omitempty"`
+	// WorkerPrometheusURLs maps served model IDs to optional direct vLLM worker
+	// Prometheus URLs when operators explicitly opt in to worker scraping.
+	WorkerPrometheusURLs map[string][]string `yaml:"worker_prometheus_urls,omitempty"`
+	Type                 string              `yaml:"type" jsonschema:"enum=vllm_router"`
+	Endpoint             string              `yaml:"endpoint"`
+	BearerTokenEnv       string              `yaml:"bearer_token_env,omitempty"`
+	TimeoutMillis        int                 `yaml:"timeout_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`
+	RefreshMillis        int                 `yaml:"refresh_millis,omitempty" jsonschema:"minimum=1,maximum=60000"`
 	// OnError defaults to fail. local explicitly permits in-process fallback
 	// when a fleet observation is unavailable; unhealthy models never fall back.
 	OnError string `yaml:"on_error,omitempty" jsonschema:"enum=fail,enum=local"`
+	// RouterPolicy names the downstream vLLM Router worker policy (for example
+	// cache_aware, consistent_hash, power_of_two, round_robin, random, bucket).
+	RouterPolicy string `yaml:"router_policy,omitempty"`
+	// ScrapeLoads enables scraping GET /get_loads from vLLM Router.
+	ScrapeLoads *bool `yaml:"scrape_loads,omitempty"`
+	// ScrapePrometheus enables scraping Prometheus /metrics from vLLM Router.
+	ScrapePrometheus *bool `yaml:"scrape_prometheus,omitempty"`
+	// ScrapeWorkerMetrics enables optional direct scraping of worker /metrics.
+	ScrapeWorkerMetrics bool `yaml:"scrape_worker_metrics,omitempty"`
+	// FeedbackEnabled enables SR data-path execution feedback calibration.
+	FeedbackEnabled *bool `yaml:"feedback_enabled,omitempty"`
+	// SessionAffinityHeader overrides the session affinity header sent to vLLM Router.
+	SessionAffinityHeader string `yaml:"session_affinity_header,omitempty"`
+	// PrefixHashHeader overrides the prefix hash header sent to vLLM Router.
+	PrefixHashHeader string `yaml:"prefix_hash_header,omitempty"`
+	// EmitAffinityHeaders controls whether SR emits policy-compatible affinity headers.
+	EmitAffinityHeaders *bool `yaml:"emit_affinity_headers,omitempty"`
 }
 
 // QualityEvidenceConfig selects the versioned catalog index used as the
