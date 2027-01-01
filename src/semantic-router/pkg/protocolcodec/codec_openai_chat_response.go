@@ -28,6 +28,9 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 	response := decodeChatResponseEnvelope(wire)
 	response.Reported.Provider = reportedProvider(wire.Provider, policy.Limits)
 	var diagnostics llmprotocol.Diagnostics
+	if chatRepliesHaveExtraContent(wire.Choices) {
+		unknownFields = append(unknownFields, "choices[].message.extra_content")
+	}
 	appendUnknownFieldDiagnostics(&diagnostics, policy, llmprotocol.OpenAIChatV1, unknownFields)
 	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, map[string]bool{
 		"moderation": carriesValue(wire.Moderation), "citations": carriesValue(wire.Citations),
