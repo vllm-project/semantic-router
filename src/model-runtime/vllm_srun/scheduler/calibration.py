@@ -152,7 +152,7 @@ def calibrate(
     def run(items: list[Any]) -> None:
         execute(partial(model.run_approximate, items))
 
-    return calibrate_bound(model, run, budget, memory, clock)
+    return calibrate_bound(model, run, budget, memory, clock, integrated)
 
 
 def calibrate_bound(
@@ -161,8 +161,12 @@ def calibrate_bound(
     budget: int,
     memory: Callable[[], tuple[int, Callable[[], int | None]]] | None = None,
     clock: Callable[[], float] = time.perf_counter,
+    integrated: bool = False,
 ) -> Calibration | None:
-    """Sample rows from the policy and measure direct execution outside the queue."""
+    """Sample rows from the policy and measure direct execution outside the queue.
+
+    ``integrated``: the device is a GPU that shares the host's memory.
+    """
     started = clock()
     sizes = []
     # The class of an integrated GPU follows from the host's memory and says nothing about its

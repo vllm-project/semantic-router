@@ -1351,7 +1351,7 @@ def test_the_runtime_calibrates_an_integrated_gpu_from_the_smallest_budget(
     packages, integrated, smallest, monkeypatch
 ):
     """The CPU, which never calibrates, poses here as a GPU of the 64 to 160 GB class."""
-    devices, calibrate = CPUAccelerator.devices, calibration.calibrate
+    devices, calibrate = CPUAccelerator.devices, calibration.calibrate_bound
     monkeypatch.setattr(
         CPUAccelerator,
         "devices",
@@ -1367,7 +1367,7 @@ def test_the_runtime_calibrates_an_integrated_gpu_from_the_smallest_budget(
         results.append(calibrate(*args, **kwargs))
         return results[-1]
 
-    monkeypatch.setattr(calibration, "calibrate", record)
+    monkeypatch.setattr(calibration, "calibrate_bound", record)
     start_runtime(packages[LAYOUTS[0]]).stop()
     (chosen,) = results
     assert chosen.forwards[0].tokens == smallest
