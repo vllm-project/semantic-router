@@ -863,6 +863,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_121": {
+    "difficulty": {
+     "confidence": 0.8131076918182465,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.10136052164420194,
+      "1": 0.875405127878831,
+      "2": 0.023234350476967074
+     },
+     "score": 0.9218738288327651,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9872425385543837,
+     "probabilities": {
+      "code": 0.9914950257029225,
+      "math": 0.002616403657311061,
+      "other": 0.005888570639766477
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.7619031228658532,
+     "probabilities": {
+      "blue": 0.02246832489743583,
+      "green": 0.12502578436200104,
+      "other": 0.8214273421493898,
+      "red": 0.031078548591173268
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.01443889871948013,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.3886710587539953,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.6024126468763933,
@@ -921,7 +967,8 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_121": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-lite": {
@@ -1156,6 +1203,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_121": {
+    "difficulty": {
+     "confidence": 0.5247708794720614,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.7103252225656935,
+      "1": 0.26253014118332046,
+      "2": 0.027144636250985957
+     },
+     "score": 0.3168194136852924,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9822821686656799,
+     "probabilities": {
+      "code": 0.9881881124437866,
+      "math": 0.0005673406553505407,
+      "other": 0.011244546900862885
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "green",
+     "confidence": 0.577962097611814,
+     "probabilities": {
+      "blue": 0.012661654737995095,
+      "green": 0.6834715732088605,
+      "other": 0.24652070266233203,
+      "red": 0.05734606939081232
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.020879985725730684,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.04468375800295264,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.3760726907836498,
@@ -1214,7 +1307,8 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_121": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-mini": {
@@ -1449,6 +1543,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_121": {
+    "difficulty": {
+     "confidence": 0.6774984009213858,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.2056883529879706,
+      "1": 0.7849989339475906,
+      "2": 0.009312713064438868
+     },
+     "score": 0.8036243600764683,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.995012651999885,
+     "probabilities": {
+      "code": 0.9966751013332567,
+      "math": 0.002766012124284475,
+      "other": 0.0005588865424588619
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.48558297526464395,
+     "probabilities": {
+      "blue": 0.07009586587405404,
+      "green": 0.2931494073100476,
+      "other": 0.614187231448483,
+      "red": 0.022567495367415317
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.08585976192146184,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.39011998802065884,
+     "type": "noul"
+    }
+   },
    "npu": {
     "difficulty": {
      "confidence": 0.6818449684338312,
@@ -1599,7 +1739,8 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_121": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-nano": {
@@ -1834,6 +1975,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_121": {
+    "difficulty": {
+     "confidence": 0.34617186420113266,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.42990738573859216,
+      "1": 0.5641145761340884,
+      "2": 0.0059780381273193284
+     },
+     "score": 0.5760706523887271,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9935288469793196,
+     "probabilities": {
+      "code": 0.9956858979862132,
+      "math": 0.0008643077714198347,
+      "other": 0.003449794242367002
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.5846091158191696,
+     "probabilities": {
+      "blue": 0.010135972977711228,
+      "green": 0.2954618392019431,
+      "other": 0.6884568368643772,
+      "red": 0.005945350955968529
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.0021059567598467944,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.06188745005512647,
+     "type": "noul"
+    }
+   },
    "rocm": {
     "difficulty": {
      "confidence": 0.3483450639850084,
@@ -1892,7 +2079,8 @@
    "cpu:x86_64:avx2:bf16_emulated@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd:zentorch@bfloat16": "2.14.1+cpu",
    "cpu:x86_64:avx512:bf16_native:amd@bfloat16": "2.14.1+cpu",
-   "cpu@bfloat16": "2.14.1+cpu"
+   "cpu@bfloat16": "2.14.1+cpu",
+   "cuda:sm_121": "2.10.0+cu128"
   }
  },
  "vllm-sr/d3-turbo": {
@@ -2575,6 +2763,52 @@
      "type": "noul"
     }
    },
+   "cuda:sm_121": {
+    "difficulty": {
+     "confidence": 0.47774825310111835,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6615918777780068,
+      "1": 0.3286484131780653,
+      "2": 0.009759709043927894
+     },
+     "score": 0.3481678312659211,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9819151822546888,
+     "probabilities": {
+      "code": 0.9879434548364592,
+      "math": 0.00670070982173824,
+      "other": 0.005355835341802611
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6437476021044762,
+     "probabilities": {
+      "blue": 0.02101654275243437,
+      "green": 0.20818633361783187,
+      "other": 0.7328107015783571,
+      "red": 0.03798642205137657
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.007485875774156516,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14425312612932167,
+     "type": "noul"
+    }
+   },
    "rocm:gfx942": {
     "difficulty": {
      "confidence": 0.4748461132298185,
@@ -2625,6 +2859,7 @@
   "revision": "2235850e24a41221d669e87578e87f845dd3388b",
   "torch": {
    "cpu": "2.14.1+cpu",
+   "cuda:sm_121": "2.10.0+cu128",
    "rocm:gfx942": "2.14.0+rocm10.1.0"
   }
  }

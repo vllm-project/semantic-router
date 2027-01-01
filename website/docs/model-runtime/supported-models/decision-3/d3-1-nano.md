@@ -58,10 +58,8 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
+- NVIDIA GB10 (sm_121) (`cuda:sm_121`)
 - AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
-
-On an NVIDIA GPU no reference is recorded, so the model serves
-there with its self-check reported as `unverified`.
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
 validated hardware.
